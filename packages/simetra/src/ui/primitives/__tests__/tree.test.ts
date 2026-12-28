@@ -14,12 +14,15 @@ const wait = () =>
 
 function open(shape: Shape, over: Partial<TreeProps> = {}, start?: string) {
   const asked: string[] = []
-  const set: { shape(next: Shape, selected?: string): void } = {
-    shape: () => {},
-  }
+  const set: {
+    shape(next: Shape, selected?: string): void
+    redraw(): void
+  } = { shape: () => {}, redraw: () => {} }
   function Host() {
     const [{ now, childrenOf }, setNow] = useState(() => made(shape))
     const [selected, setSelected] = useState(start)
+    const [, redraw] = useState(0)
+    set.redraw = () => redraw((n) => n + 1)
     set.shape = (next, key) => {
       setNow(made(next))
       if (key !== undefined) setSelected(key)
@@ -66,6 +69,7 @@ function open(shape: Shape, over: Partial<TreeProps> = {}, start?: string) {
       fireEvent.keyUp(document.activeElement!, { key: name, code: name })
       await wait()
     },
+    redraw: () => act(() => set.redraw()),
     change: async (next: Shape, selected?: string) => {
       act(() => set.shape(next, selected))
       await wait()
@@ -128,6 +132,40 @@ describe("a whole tree", () => {
     expect(seen).toHaveBeenLastCalledWith("a2")
   })
 
+  // Мутації: борг фокуса лишається після натиску, який нічого не вилучив; дерево
+  // гортає на кожен рендер.
+  it("a Delete that takes nothing leaves no debt: the focus and the scroll stay the person's", async () => {
+    let seen = 0
+    Element.prototype.scrollIntoView = () => void seen++
+    const o = open(WHOLE, { isWhole: true, onDelete: () => false }, "a2")
+    await wait()
+    o.row("a2").focus()
+    await o.key("Delete")
+    const button = o.view.getByText("outside")
+    button.focus()
+    const before = seen
+    o.redraw()
+    await wait()
+    expect(document.activeElement).toBe(button)
+    expect(seen).toBe(before)
+  })
+
+  it("the focus chooses however it came; → on a leaf leads nowhere", async () => {
+    const o = open(WHOLE, { isWhole: true })
+    await wait()
+    act(() => o.row("a").focus())
+    await wait()
+    expect(o.selected()).toEqual(["a"])
+    await o.key("ArrowRight")
+    expect(o.focused()).toBe("a1")
+    await o.key("ArrowRight")
+    expect(o.focused()).toBe("a1")
+    // Фокус, який хтось вернув на старий рядок, вибраного не міняє.
+    act(() => o.row("b").focus())
+    await wait()
+    expect(o.selected()).toEqual(["a1"])
+  })
+
   it("another item is brought into sight before the selected one", async () => {
     const seen: (string | null)[] = []
     Element.prototype.scrollIntoView = function () {
@@ -143,7 +181,10 @@ describe("a whole tree", () => {
       WHOLE,
       {
         isWhole: true,
-        onDelete: () => void o.change({ "": ["a", "b"], a: ["a1"] }, "a"),
+        onDelete: () => {
+          void o.change({ "": ["a", "b"], a: ["a1"] }, "a")
+          return true
+        },
       },
       "a2"
     )

@@ -377,7 +377,9 @@ export function structureWith(
 
 /** Why the report would not take a change. */
 export type StructureRefusal =
-  | { readonly by: "limit" }
+  /** Too many fields one inside another, or side by side. */
+  | { readonly by: "depth" }
+  | { readonly by: "leaves" }
   | {
       /** The same field would stand twice: on one way, or in both sides of a table. */
       readonly by: "duplicate"
@@ -404,7 +406,9 @@ function refusedStructure(
   return (error?.issues ?? []).flatMap((issue): StructureRefusal[] => {
     if (issue.code !== "custom" || issue.path[0] !== "parts") return []
     const { rule, with: other } = issue.params ?? {}
-    if (rule === "report.limits") return [{ by: "limit" }]
+    // Глибину схема відмовляє на полі, а листки — на цілому боці таблиці.
+    if (rule === "report.limits")
+      return [{ by: issue.path.at(-1) === "field" ? "depth" : "leaves" }]
     if (rule !== "report.duplicate") return []
     const key = structureKeyAt(parts, issue.path)
     return [{ by: "duplicate", across: other !== undefined, key }]

@@ -1,6 +1,7 @@
 import {
   createElement,
   Fragment,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -14,7 +15,6 @@ import {
   reportRequestSettings,
   reportSettingsRefusals,
   reportSettingsSchema,
-  REPORT_DEPTH_MAX,
 } from "simetra/model"
 import { draftOwner, type MessageKey } from "simetra/ui/model"
 import { QuestionDialog } from "../../card/question-dialog"
@@ -54,7 +54,7 @@ import {
   type StructureInsert,
   type StructureItem,
 } from "./structure"
-import { StructureTree } from "./structure-tree"
+import { limitText, StructureTree } from "./structure-tree"
 import { Note, useTableNames } from "./tab-parts"
 import { useFieldChoices, useStructureFaces } from "./use-structure"
 
@@ -192,6 +192,23 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const [chosen, setChosen] = useState(REPORT_KEY)
   /** Куди людина зараз добирає поле. */
   const [inserting, setInserting] = useState<StructureInsert>()
+  const region = useRef<HTMLDivElement>(null)
+  // Кнопка нижньої частини, з якої добирали поле, зникає разом із вибраним: фокус,
+  // який вікно вибору вже не має кому вернути, стає на нове поле. Після черги, у
+  // якій його вертає саме вікно.
+  useEffect(() => {
+    if (inserting !== undefined) return
+    const after = setTimeout(() => {
+      if (document.activeElement?.contains(region.current) === true)
+        region.current
+          ?.querySelector<HTMLElement>(
+            '[role="treeitem"][aria-selected="true"]'
+          )
+          ?.focus()
+    })
+    return () => clearTimeout(after)
+  }, [inserting])
+  const aside = useRef(new Map<string, readonly string[]>())
   const { parts } = draft.settings
   const items = useMemo(() => structureOf(parts), [parts])
   const item = items.get(chosen) ?? items.get(REPORT_KEY)!
@@ -270,8 +287,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     const next = structureWith(parts, item.key, inserting!, field)
     const why = next && structureRefusal(draft.settings, next.parts)
     if (why === undefined) return undefined
-    if (why.by === "limit")
-      return message("report.fieldsLimit", { fields: String(REPORT_DEPTH_MAX) })
+    if (why.by !== "duplicate") return limitText(why.by, message)
     // Нове поле нижче — такого вже досить над ним, вище — воно стоїть під ним.
     if (!why.across)
       return message(
@@ -291,7 +307,13 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       { label, onClose: close },
       createElement(
         "div",
-        { className: "simetra-settings", "data-region": "report-settings" },
+        {
+          ref: region,
+          ...{
+            className: "simetra-settings",
+            "data-region": "report-settings",
+          },
+        },
         createElement("h2", { className: "simetra-settings__name" }, label),
         createElement(StructureTree, {
           ...{ settings: draft.settings, selected: item.key, faceOf },
@@ -330,7 +352,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
               ? createElement(PartPane, {
                   ...{ ...tabProps, key: item.key, item },
                   name: names[item.at]!.title,
-                  ...{ tab: "measures", onTab: () => {} },
+                  ...{ tab: "measures", onTab: () => {}, aside: aside.current },
                 })
               : createElement(PlacePane, {
                   ...{ key: item.key, item, name: chosenName },

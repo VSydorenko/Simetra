@@ -24,6 +24,8 @@ export interface FieldChoice {
   readonly title: string
   /** The titles of the way with its own at the end: «Client», «Country». */
   readonly way: readonly string[]
+  /** What else the search finds it by. */
+  readonly also?: string | undefined
   /** What the report takes; none for the period without a step. */
   readonly field?: StructureField | undefined
   readonly standard?: ReportStandardField | undefined
@@ -163,7 +165,7 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
         return {
           ...{ key: `${period.key}:${step}`, title, way: [title] },
           ...{ field: { field: period.key, step }, isOpenable: false },
-          standard: "period" as const,
+          ...{ standard: "period" as const, also: period.title },
         }
       })
     const ids = parent.key.split(WAY)
@@ -244,7 +246,7 @@ export function searchFields(
     left -= level.length
     for (const one of level) {
       if (one.field === undefined) continue
-      const way = one.way.join(" ").toLowerCase()
+      const way = [one.also, ...one.way].join(" ").toLowerCase()
       if (!words.every((word) => way.includes(word))) continue
       if (found.length === limit) return { found, stop: { by: "found" } }
       found.push(one)

@@ -177,6 +177,9 @@ describe("the search", () => {
     ])
     expect(ways("client.city")).toEqual([["Client.City"], undefined])
     expect(ways("month")).toEqual([["month"], undefined])
+    // Крок періоду знають і за словом «період».
+    expect(ways("period")[0]).toEqual(["month", "quarter", "year", "day"])
+    expect(ways("period day")).toEqual([["day"], undefined])
     expect(ways("  ")).toEqual([[], undefined])
   })
 

@@ -26,9 +26,12 @@ export function PartPane(
     name: string
     tab: string
     onTab(this: void, tab: string): void
+    /** Own measures switched off while the window is open, by the key of the part. */
+    aside: Map<string, readonly string[]>
   }
 ): ReactElement {
-  const { screen, draft, refusals, onChange, item, name, tab, onTab } = props
+  const { screen, draft, refusals, onChange, item, name, tab, onTab, aside } =
+    props
   const { message } = useTexts()
   const id = useId()
   const { at, part } = item
@@ -47,14 +50,18 @@ export function PartPane(
       createElement("input", {
         ...{ type: "checkbox", checked: own !== undefined },
         "data-action": "own-measures",
-        onChange: () =>
+        onChange: () => {
+          if (own !== undefined) aside.set(item.key, own)
           onChange(
             setOwnMeasures(
               draft,
               at,
-              own === undefined ? draft.settings.measures : undefined
+              own === undefined
+                ? (aside.get(item.key) ?? draft.settings.measures)
+                : undefined
             )
-          ),
+          )
+        },
       }),
       message("report.ownMeasures")
     ),

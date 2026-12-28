@@ -18,7 +18,9 @@ import {
 import {
   createElement,
   Fragment,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type ReactElement,
@@ -27,6 +29,7 @@ import {
 } from "react"
 import {
   REPORT_DEPTH_MAX,
+  REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
   type ReportSettings,
 } from "simetra/model"
@@ -103,6 +106,15 @@ const INSERTS: readonly Press[] = [
   "newTable",
 ]
 const isInsert = (press: Press) => INSERTS.includes(press)
+
+/** The limit of the tree in words: how deep, or how many side by side. */
+export const limitText = (
+  by: "depth" | "leaves",
+  message: ReturnType<typeof useTexts>["message"]
+) =>
+  by === "depth"
+    ? message("report.fieldsLimit", { fields: String(REPORT_DEPTH_MAX) })
+    : message("report.leavesLimit", { fields: String(REPORT_LEAVES_MAX) })
 
 /** Свої налаштування місця: знак у рядку й слова для диктора. */
 const MARKS = [
@@ -181,9 +193,9 @@ export function StructureTree(props: {
   const whyOf = (why: StructureRefusal | "tables") =>
     why === "tables"
       ? message("report.tablesLimit", { tables: String(REPORT_PARTS_MAX) })
-      : why.by === "limit"
-        ? message("report.fieldsLimit", { fields: String(REPORT_DEPTH_MAX) })
-        : message("report.moveTwice", { name: nameOf(why.key) })
+      : why.by === "duplicate"
+        ? message("report.moveTwice", { name: nameOf(why.key) })
+        : limitText(why.by, message)
   const quoted = (key: string | undefined) => `«${nameOf(key)}»`
   /** Що зробить натиск: із назвами, кого він зачепить. */
   const hintOf = (press: Press): string => {
@@ -254,34 +266,61 @@ export function StructureTree(props: {
     }
   }
 
-  const press = (one: Press) => {
-    if (!judged.answers.get(one)!.can) return
-    if (one === "add") return onInsert("inside")
+  /** Де поле стоїть тепер, словами. */
+  const placed = (
+    { parts: now, selected: key }: StructureChange,
+    nameIn: (key: string) => string
+  ) => {
+    const structure = structureOf(now)
+    const { parent } = structure.get(key)!
+    const siblings = structure.get(parent!)!.children
+    return message("report.doneMoved", {
+      ...{ name: nameIn(key), parent: nameIn(parent!) },
+      place: String(siblings.indexOf(key) + 1),
+      count: String(siblings.length),
+    })
+  }
+  // Поле, додане у вікні вибору, стало на місце поза деревом: наслідок кажемо й
+  // тоді. Будь-яка інша чужа зміна забирає старі слова.
+  const before = useRef({ parts, items, isOwn: false })
+  useEffect(() => {
+    const { parts: old, items: known, isOwn } = before.current
+    before.current = { parts, items, isOwn: false }
+    if (isOwn || (old === parts && known === items && known.has(selected)))
+      return
+    setDone(
+      items.get(selected)?.kind === "field" && !known.has(selected)
+        ? placed({ parts, selected }, nameOf)
+        : ""
+    )
+  }, [parts, items, selected])
+
+  const press = (one: Press): boolean => {
+    if (!judged.answers.get(one)!.can) return false
     if (
       one === "above" ||
       one === "instead" ||
       one === "newList" ||
-      one === "newTable"
-    )
-      return onInsert(one)
+      one === "newTable" ||
+      one === "add"
+    ) {
+      onInsert(one === "add" ? "inside" : one)
+      return false
+    }
     const next = judged.after.get(one)!
+    before.current.isOwn = true
     onChange(next)
     setAbout(undefined)
-    const now = structureOf(next.parts)
-    const place = now.get(next.selected)!
-    if (one === "remove")
-      return setDone(message("report.doneRemoved", { name: nameOf(item.key) }))
     // Назви — ті, які людина бачила, коли натискала.
-    const siblings = now.get(place.parent!)!.children
     setDone(
-      message("report.doneMoved", {
-        ...{ name: nameOf(item.key), parent: nameOf(place.parent) },
-        place: String(siblings.indexOf(next.selected) + 1),
-        count: String(siblings.length),
-      })
+      one === "remove"
+        ? message("report.doneRemoved", { name: nameOf(item.key) })
+        : placed(next, nameOf)
     )
+    return true
   }
   const choose = (key: string) => {
+    before.current.isOwn = false
     setDone("")
     setAbout(undefined)
     onSelect(key)
@@ -376,7 +415,7 @@ export function StructureTree(props: {
     createElement(
       "div",
       {
-        ...{ className: "simetra-structure__bar", role: "toolbar" },
+        ...{ className: "simetra-structure__bar", role: "group" },
         "aria-label": message("report.structure"),
         onMouseOver: (event: SyntheticEvent) => setAbout(pressAt(event)),
         onMouseLeave: () => setAbout(undefined),

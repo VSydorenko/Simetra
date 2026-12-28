@@ -46,7 +46,8 @@ export interface TreeProps {
   opened?: readonly string[] | undefined
   /** `Enter` and a double press. */
   onTake?: ((this: void, key: string) => void) | undefined
-  onDelete?: ((this: void, key: string) => void) | undefined
+  /** Answers whether anything has changed: only then the focus has to be brought back. */
+  onDelete?: ((this: void, key: string) => boolean) | undefined
   "data-region"?: string | undefined
 }
 
@@ -98,9 +99,7 @@ export function Tree(props: TreeProps): ReactElement {
   const hotkeys: CustomHotkeysConfig<string> = {
     customTake: act("Enter", (key) => live.current.onTake?.(key)),
     customDelete: act("Delete", (key) => {
-      if (live.current.onDelete === undefined) return
-      isFocusDue.current = true
-      live.current.onDelete(key)
+      isFocusDue.current = live.current.onDelete?.(key) === true
     }),
     // Завжди розгорнуте дерево згортати нічим: ← веде до вищого рядка.
     ...(isWhole
@@ -110,6 +109,15 @@ export function Tree(props: TreeProps): ReactElement {
               const parent = tree.getFocusedItem().getParent()
               if (parent === undefined || parent.getId() === ROOT) return
               parent.setFocused()
+              tree.updateDomFocus()
+            }),
+            canRepeat: true,
+          },
+          // → веде лише всередину: з листка наступний рядок був би чужим.
+          expandOrDown: {
+            ...act("ArrowRight", (key, tree) => {
+              if (live.current.childrenOf(key).length === 0) return
+              tree.focusNextItem()
               tree.updateDomFocus()
             }),
             canRepeat: true,
@@ -146,18 +154,28 @@ export function Tree(props: TreeProps): ReactElement {
     tree.scheduleRebuildTree()
   }
 
+  // Гортає лише нове вибране чи нове дерево: інакше кожен рендер вертав би людину,
+  // яка дивиться інший кінець. Першого кадру рядків ще немає, тож борг чекає на них.
+  const { alsoShown } = props
+  const isShowDue = useRef(true)
+  useLayoutEffect(() => {
+    isShowDue.current = true
+  }, [selected, roots, childrenOf, alsoShown])
   useLayoutEffect(() => {
     const row = box.current?.querySelector<HTMLElement>(
       '[aria-selected="true"]'
     )
     if (row == null) return
-    const near = { block: "nearest", inline: "nearest" } as const
-    // Вибраний — останнім: коли обидва не вміщаються, видно його.
-    if (props.alsoShown !== undefined)
-      box.current
-        ?.querySelector(`[data-key="${CSS.escape(props.alsoShown)}"]`)
-        ?.scrollIntoView?.(near)
-    row.scrollIntoView?.(near)
+    if (isShowDue.current) {
+      isShowDue.current = false
+      const near = { block: "nearest", inline: "nearest" } as const
+      // Вибраний — останнім: коли обидва не вміщаються, видно його.
+      if (alsoShown !== undefined)
+        box.current
+          ?.querySelector(`[data-key="${CSS.escape(alsoShown)}"]`)
+          ?.scrollIntoView?.(near)
+      row.scrollIntoView?.(near)
+    }
     if (!isFocusDue.current) return
     isFocusDue.current = false
     row.focus()
@@ -190,6 +208,12 @@ export function Tree(props: TreeProps): ReactElement {
           style: { "--tree-level": one.getItemMeta().level } as CSSProperties,
           // Натиск вибирає; розгортає лише знак ліворуч і стрілка.
           onClick: () => one.setFocused(),
+          // Перший фокус буває й не від стрілки: `Tab` чи ↓ з пошуку. Коли щось уже
+          // вибрано, фокус його не міняє: вікно, що закрилось, вертає його на рядок,
+          // з якого відкрито, а вибраним уже є інший.
+          onFocus: () => {
+            if (selected === undefined) props.onSelect(key)
+          },
           onDoubleClick: () => props.onTake?.(key),
         },
         isWhole

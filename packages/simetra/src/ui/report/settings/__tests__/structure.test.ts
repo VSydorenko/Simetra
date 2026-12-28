@@ -226,7 +226,8 @@ describe("what the report would not take", () => {
     ["a field twice on one way", "a(b)", "a(b(a))", "inside a"],
     ["a field in the rows and in the columns", "a × b", "a × b(a)", "across a"],
     ["the same field in neighbour branches", "a(c) b", "a(c) b(c)", undefined],
-    ["deeper than a report takes", "a(b(c))", "a(b(c(d(e(f(a))))))", "limit"],
+    ["deeper than a report takes", "a(b(c))", "a(b(c(d(e(f(a))))))", "depth"],
+    ["more side by side than a report takes", "a b c d", "a b c d e", "leaves"],
     ["a table without columns yet", "a", "a | b × ", undefined],
     ["a step out of a refused structure", "a(b(a)) c", "c a(b(a))", undefined],
   ])("%s", (_, from, to, answer) => {

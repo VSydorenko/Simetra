@@ -2008,6 +2008,56 @@ describe("the settings window", () => {
       ])
     })
 
+    it("a field added below says its place, and the focus stands on it", async () => {
+      await opened()
+      await act_("newTable")
+      await take("Product")
+      await choose("Columns")
+      const fill = inWindow()
+        .getAllByRole("button", { name: en["report.addField"] })
+        .find((one) => one.dataset.action === "fill")!
+      fill.focus()
+      fireEvent.click(fill)
+      await later()
+      await take("Store")
+      const said = () =>
+        structure().querySelector('[role="status"]')!.textContent
+      expect(said()).toBe("“Store” is now in “Columns”: 1 of 1")
+      expect(document.activeElement).toBe(item("Store"))
+      // Наступна чужа зміна старих слів не лишає.
+      await choose("Table: Product × Store · Quantity")
+      expect(said()).toBe("")
+    })
+
+    it("own measures switched off come back as they were while the window is open", async () => {
+      await opened()
+      await choose("List: Client / Product")
+      const own = () => inWindow().getByLabelText(en["report.ownMeasures"])
+      const shown = () =>
+        ["Quantity", "Sum"].map(
+          (name) =>
+            inWindow()
+              .getAllByLabelText<HTMLInputElement>(name)
+              .find((one) => one.closest("[hidden]") === null)!.checked
+        )
+      const tick = async (one: HTMLElement) => {
+        fireEvent.click(one)
+        await later()
+      }
+      await tick(own())
+      await tick(
+        inWindow()
+          .getAllByLabelText("Sum")
+          .find((one) => one.closest("[hidden]") === null)!
+      )
+      expect(shown()).toEqual([true, true])
+      await tick(own())
+      await choose("Client")
+      await choose("List: Client / Product")
+      await tick(own())
+      expect(shown()).toEqual([true, true])
+    })
+
     it("own measures: a table without any is led to; the shared ones say whose are apart", async () => {
       await opened()
       await act_("newList")

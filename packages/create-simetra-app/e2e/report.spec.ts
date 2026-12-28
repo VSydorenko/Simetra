@@ -817,6 +817,8 @@ function structureOf(page: Page) {
       return window.locator(`[data-press="${act}"]`).click()
     await menu.click()
     await page.getByRole("menuitem", { name: item }).click()
+    // Дія меню йде, коли воно зникло: натиск на інший рядок раніше перехопив би її.
+    await expect(page.getByRole("menu")).toHaveCount(0)
   }
   return {
     ...{ window, choice, item, press },

@@ -421,6 +421,8 @@ export const en = {
   "report.doneRemoved": "Taken away: {name}",
   "report.fieldsLimit":
     "Rows and columns take up to {fields} fields one inside another.",
+  "report.leavesLimit":
+    "Rows, and columns too, take up to {fields} fields side by side.",
   "report.twiceAbove": "This field already stands above.",
   "report.twiceBelow": "This field already stands below.",
   "report.twiceRows": "This field is already in the rows of this table.",
@@ -1070,6 +1072,7 @@ export const uk: Record<MessageKey, string> = {
   "report.doneRemoved": "Вилучено: {name}",
   "report.fieldsLimit":
     "Рядки й колонки разом беруть до {fields} полів одне в одному.",
+  "report.leavesLimit": "У рядках і в колонках поруч стоять до {fields} полів.",
   "report.twiceAbove": "Це поле вже є вище.",
   "report.twiceBelow": "Це поле вже є нижче.",
   "report.twiceRows": "Це поле вже є в рядках цієї таблиці.",

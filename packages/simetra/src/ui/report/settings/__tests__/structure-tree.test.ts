@@ -124,7 +124,7 @@ describe("the structure", () => {
       "Swap with «Client»"
     )
     expect(o.status()).toBe("")
-    fireEvent.mouseLeave(o.button("remove").closest('[role="toolbar"]')!)
+    fireEvent.mouseLeave(o.button("remove").closest('[role="group"]')!)
     await o.press("remove")
     expect(o.parts()).toEqual([{ rows: [node(1)] }])
     expect(o.status()).toBe("Taken away: Product")
@@ -257,6 +257,8 @@ describe("the choice of a field", () => {
     expect(o.rows()).toEqual(["Client", "Product"])
     fireEvent.keyDown(o.input, { key: "ArrowDown" })
     expect(document.activeElement).toBe(o.row("client"))
+    await wait()
+    expect(o.row("client").getAttribute("aria-selected")).toBe("true")
     for (const key of ["ArrowRight", "ArrowDown", "Enter"]) {
       fireEvent.keyDown(document.activeElement!, { key, code: key })
       fireEvent.keyUp(document.activeElement!, { key, code: key })
