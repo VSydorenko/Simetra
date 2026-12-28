@@ -245,12 +245,17 @@ export function reportDrillSettings({
   )
 }
 
-/** The settings of the same report with one more group under the rows of one part. */
+/**
+ * The settings of the same report with one more group under the rows of one part:
+ * under every block of them, or under one.
+ */
 export function reportGroupSettings(
   settings: ReportSettings,
   group: ReportDrillGroup,
   /** The place of the part in `settings.parts`. */
-  at: number
+  at: number,
+  /** The place of the only block in `rows` that takes the group. */
+  only?: number
 ): ReportDrillResult {
   return grouped(
     {
@@ -260,10 +265,11 @@ export function reportGroupSettings(
           ? part
           : {
               ...part,
-              rows: part.rows.map((block) => ({
-                ...block,
-                groups: [...block.groups, group],
-              })),
+              rows: part.rows.map((block, b) =>
+                only !== undefined && b !== only
+                  ? block
+                  : { ...block, groups: [...block.groups, group] }
+              ),
             }
       ),
     },

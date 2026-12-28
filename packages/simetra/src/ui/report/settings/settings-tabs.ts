@@ -17,8 +17,8 @@ import { actionColumns } from "../report-fields"
 import type { ReportScreen } from "../use-report-screen"
 import {
   addGroup,
+  canAddGroup,
   groupsOf,
-  hasGroup,
   orderOf,
   measuresOf,
   setGroups,
@@ -61,7 +61,9 @@ export function StructureTab(props: SettingsTabProps): ReactElement {
   const { message } = useTexts()
   const titleOf = useGroupTitles(screen)
   const groups = groupsOf(draft)
-  const free = useAllGroups(screen.entry).filter((one) => !hasGroup(draft, one))
+  const free = useAllGroups(screen.entry).filter((one) =>
+    canAddGroup(draft, one)
+  )
   const step = (at: number, by: -1 | 1) =>
     at + by < 0 || at + by >= groups.length
       ? undefined
