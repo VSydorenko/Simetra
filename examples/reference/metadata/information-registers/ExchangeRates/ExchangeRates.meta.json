@@ -1,0 +1,43 @@
+{
+  "$schema": "../../../../../node_modules/simetra/schemas/information-registers.schema.json",
+  "id": "a3af9edf-9218-41b4-a9be-5f2edc2c81d5",
+  "kind": "InformationRegister",
+  "name": "ExchangeRates",
+  "physicalName": "exchange_rates",
+  "kindLabel": "exchange_rates",
+  "scope": "org",
+  "title": {
+    "uk": "Курси валют"
+  },
+  "periodicity": "Second",
+  "dimensions": [
+    {
+      "id": "d074a4ef-f8c8-4d4a-92b5-233da8f5a515",
+      "name": "currency",
+      "physicalName": "currency_id",
+      "title": {
+        "uk": "Валюта"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Currency"
+      },
+      "required": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "98c1d8f8-2e57-4d19-b9d8-c2628f3974cb",
+      "name": "rate",
+      "physicalName": "rate",
+      "title": {
+        "uk": "Курс"
+      },
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 6,
+      "required": true
+    }
+  ]
+}

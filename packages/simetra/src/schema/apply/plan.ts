@@ -15,6 +15,8 @@ import {
   type RuleCode,
   type SqlParser,
   type SqlUnit,
+  registerKeyContracts,
+  type RegisterKeyContract,
 } from "simetra/compiler"
 import {
   diffCatalogModels,
@@ -177,6 +179,7 @@ import {
   type TransitionVerdict,
 } from "./promotion"
 import { kindLabelReuse, readLabelHolders } from "./kind-labels"
+import { registerRefusals, withRegisterChecks } from "./register-keys"
 import { readSessionSearchPath } from "./settings"
 import { currentDatabaseLocaleRefusal } from "./postgres-cluster"
 import { readServerFacts, serverVersionRefusal } from "./server"
@@ -538,12 +541,23 @@ async function backfillChecks(p: {
   /** Модель бажаної тіні. */
   desired: CatalogModel
   folders: readonly FolderContract[]
+  registers: readonly RegisterKeyContract[]
   names: TargetNames
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
 > {
-  const steps = withNotNullChecks(p.steps, p.parse, p.desired, p.folders)
+  const { steps, countable } = withRegisterChecks(
+    withNotNullChecks(p.steps, p.parse, p.desired, p.folders),
+    p.registers,
+    {
+      live: p.live,
+      desired: p.desired,
+      names: p.names,
+    }
+  )
+  const registers = await registerRefusals(p.reader, p.target, countable)
+  if (registers.length > 0) return { ok: false, diagnostics: registers }
   const tables = backfillWriteTables(steps).map((t) => {
     const table = { schema: t.before.schema, name: t.before.table }
     const live = p.names.table(table)
@@ -1337,6 +1351,7 @@ export async function buildPlan(
       physical: model.physical,
       objects: model.objects,
       folders: model.folders,
+      registers: registerKeyContracts(model),
     },
     names: SAME_NAMES,
     applied:
@@ -1383,6 +1398,7 @@ export async function buildPlan(
     live: live.extracted.model,
     desired: target.extracted.model,
     folders: model.folders,
+    registers: registerKeyContracts(model),
     names: SAME_NAMES,
   })
   if (!checked.ok) return refused([...diagnostics, ...checked.diagnostics])
@@ -1806,6 +1822,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         physical: c.model.physical,
         objects: c.model.objects,
         folders: c.model.folders,
+        registers: registerKeyContracts(c.model),
         promotion: {
           tables: new Set(newTables.map((t) => tableKey(t.schema, t.name))),
           dataColumns: new Set(
@@ -1862,6 +1879,46 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   ]
   if (locked.length > 0) return refused([...withClone, ...locked])
   const { model: cloneModel } = analysis
+  // Класи видалень і нереалізовані перейменування — копія після наміру
+  // проти бажаної тіні (спека промоції §7.2, §8). Раніше за
+  // лічбу рядків: її відмова радить правити дані, а це марно, коли самої
+  // промоції план не підтримує
+  const removals = classifyRemovals({
+    record,
+    intent: analysis.intent,
+    clone: cloneModel,
+    desired: target.extracted.model,
+    parse,
+    applied: c.appliedTables,
+  })
+  // Клас `platform` — лише за наявного механізму-заміни
+  // (спека промоції §8, §9.2): колонки `Ref` на перерахування — з бажаної моделі через реєстр
+  const unclassified = [
+    ...unrealizedRenames(analysis.steps, analysis.intent, record),
+    ...unclassifiedRemovals(removals),
+    ...platformReplacements({
+      record,
+      cloneEquivalence: analysis.equivalence,
+      shadowEquivalence: target.equivalence,
+      desired: target.extracted.model,
+      // Прийняті гранти й політики — з копії після наміру (спека промоції
+      // §8): у ній таблиці вже в нових іменах, як у тіні
+      clone: cloneModel,
+      valueElementColumns: valueElementColumns(c.model),
+      physical: c.model.physical,
+      attributeCase: c.model.project.naming.attributeCase,
+      parse,
+    }),
+    // Клас `property` — лише за еквівалентного відтворення в тіні
+    // (спека промоції §8): запис, метадані після `promote` чи ручна правка класу не доводять
+    ...propertyReproductions({
+      record,
+      cloneEquivalence: analysis.equivalence,
+      shadowEquivalence: target.equivalence,
+      parse,
+    }),
+  ]
+  if (unclassified.length > 0) return refused([...withClone, ...unclassified])
   const checked = await backfillChecks({
     reader: dbs.reader,
     target: o.target,
@@ -1870,6 +1927,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     live: live.extracted.model,
     desired: target.extracted.model,
     folders: c.model.folders,
+    registers: registerKeyContracts(c.model),
     names,
   })
   if (!checked.ok) return refused([...withClone, ...checked.diagnostics])
@@ -1897,44 +1955,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     facts ?? { triggers: new Map() }
   )
 
-  // Класи видалень і нереалізовані перейменування — копія після наміру
-  // проти бажаної тіні (спека промоції §7.2, §8)
-  const removals = classifyRemovals({
-    record,
-    intent: analysis.intent,
-    clone: cloneModel,
-    desired: target.extracted.model,
-    parse,
-    applied: c.appliedTables,
-  })
-  // Клас `platform` — лише за наявного механізму-заміни
-  // (спека промоції §8, §9.2): колонки `Ref` на перерахування — з бажаної моделі через реєстр
-  const unclassified = [
-    ...unrealizedRenames(planSteps, analysis.intent, record),
-    ...unclassifiedRemovals(removals),
-    ...platformReplacements({
-      record,
-      cloneEquivalence: analysis.equivalence,
-      shadowEquivalence: target.equivalence,
-      desired: target.extracted.model,
-      // Прийняті гранти й політики — з копії після наміру (спека промоції
-      // §8): у ній таблиці вже в нових іменах, як у тіні
-      clone: cloneModel,
-      valueElementColumns: valueElementColumns(c.model),
-      physical: c.model.physical,
-      attributeCase: c.model.project.naming.attributeCase,
-      parse,
-    }),
-    // Клас `property` — лише за еквівалентного відтворення в тіні
-    // (спека промоції §8): запис, метадані після `promote` чи ручна правка класу не доводять
-    ...propertyReproductions({
-      record,
-      cloneEquivalence: analysis.equivalence,
-      shadowEquivalence: target.equivalence,
-      parse,
-    }),
-  ]
-  if (unclassified.length > 0) return refused([...withClone, ...unclassified])
   // Заміна `UPDATE OF` підпискою з `whenChanged` звужує тригер до справжньої
   // зміни значення (спека промоції §8): план можливий, але автор має це
   // побачити
