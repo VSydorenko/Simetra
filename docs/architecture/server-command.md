@@ -455,8 +455,8 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 `FillInput`, на дроті — `wireFillRequestSchema`
 (`packages/simetra/src/model/runtime/envelope.ts`).
 
-**Порядок.** Походження → сесія користувача → звірка каталогу → межі й форма входу
-→ місце в межі викликів → `BEGIN` → `<t>_admit` цілі → `<t>_admit` джерела →
+**Порядок.** На дроті спершу кроки обробника ([Читання даних](data-read.md) «Конверт і
+обробник»). Далі `runtime.fill`: сесія користувача → межі й форма входу → місце в межі викликів → `BEGIN` → `<t>_admit` цілі → `<t>_admit` джерела →
 рядок бази → хук → `ROLLBACK`.
 
 - **Допуск до коду застосунку** судить база ([Ядро запису](write-core.md)
@@ -479,7 +479,7 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 | скоуп у `values` інший, ніж `target.scope` | `command.invalid` |
 | ТЧ для нового кореня скоупу | `command.invalid` |
 | понад `FILL_CHANGED_MAX` місць у `changed` | `payload-too-large` |
-| реквізит, якого операція не пише; невідоме каталогові джерело | `command.stale-client` |
+| реквізит, якого операція не пише; невідоме каталогові джерело | на дроті — `command.stale-client`; у `runtime.fill` — `command.invalid` з `path` |
 | хост без модулів, а `filling` оголошено | `filling-without-modules` |
 | рядка, скоупу чи джерела немає, не видно або без права | `command.forbidden` `no-right` |
 

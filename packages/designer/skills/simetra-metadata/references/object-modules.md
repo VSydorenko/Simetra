@@ -117,9 +117,9 @@ export const client = defineObjectModule<Catalogs.Client>({
 ## Filling a form: `filling`
 
 `filling` computes on the server what the form cannot: a price, the terms of a
-contract. It runs when a new record opens and after a person changes an
-attribute you name; an agent and your own form reach it through `fill`. It
-writes nothing.
+contract. A client reaches it through `writerOf(runtime).fill` (`simetra/data`), server code
+through `runtime.fill(session, input)`: once for a new record and again after a
+person changes an attribute you name. It writes nothing.
 
 1. Declare the event in the object's `.meta.json`:
 
@@ -151,22 +151,27 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   async filling({ ctx, cause, draft }) {
     const lines = draft.tabularSections?.lines ?? []
     if (cause.type === "new" || lines.length === 0) return {}
-    const before = (attribute: string, rowId: string, now: unknown) => {
-      const change = cause.changed.find(
+    const changeOf = (attribute: string, rowId?: string) =>
+      cause.changed.find(
         (one) =>
           one.attribute === attribute &&
           (one.section === undefined || one.rowId === rowId)
       )
-      return change === undefined ? now : change.previous
-    }
     const { date } = draft.values ?? {}
     const filled = []
     for (const { ref, product, quantity, price } of lines) {
-      const given = await priceOf(
-        ctx,
-        before("product", ref!, product),
-        before("date", ref!, date)
+      const was = { product: changeOf("product", ref!), date: changeOf("date") }
+      // A change without `previous` says nothing about the old price
+      const unknown = [was.product, was.date].some(
+        (change) => change !== undefined && change.previous === undefined
       )
+      const given = unknown
+        ? null
+        : await priceOf(
+            ctx,
+            was.product === undefined ? product : was.product.previous,
+            was.date === undefined ? date : was.date.previous
+          )
       // The price this hook gave itself follows the change, a typed one stays.
       const own = price == null || (given !== null && Number(price) === Number(given))
       const next = own ? await priceOf(ctx, product, date) : String(price)
@@ -190,6 +195,8 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   without it. Absent means unknown or a new line: then keep a price that is not
   empty. If the price in the source changed since, the hook takes its own old price for a
   typed one and leaves it.
+- In the example an empty price counts as not given: a price the person erased comes
+  back with the next answer. To keep it empty, fill only the lines named in `changed`.
 - `draft` is the whole record: for `new` the defaults under what the caller
   gave, for `change` the values of the form over the stored row. An erased value
   is `null`, also on a required attribute. `date` may be a day, a moment or absent.
@@ -205,7 +212,7 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
 - No price on that date: decide it in the hook. `null` clears the old price, an
   absent key leaves it.
 - The save does not call `filling`. A value that must be right in the database is counted
-  in `beforeWrite` too: an agent and an import may never ask for `fill`.
+  in `beforeWrite` too: an import or your own server code may never ask for `fill`.
 - `source` is the row the new record is filled from. Read it with `ctx.read`.
   Do not copy its `date`: the new document has its own.
 - `ctx` has only `object`, `user`, `act`, `read`, `at` and `diagnose`. The call
