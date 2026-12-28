@@ -2,6 +2,7 @@ import {
   formElements,
   KIND_REGISTRY,
   parseStandardElementId,
+  reportFieldColumns,
   scalarValueRule,
   takesScalarLiteral,
   type FormElement,
@@ -319,7 +320,7 @@ export function relatedListDiagnostics(
 export function reportElementDiagnostics(
   model: CompiledModel,
   object: SourceObject,
-  { reports = [], registers = [] }: RuntimeCatalog
+  { reports = [], registers = [], objects }: RuntimeCatalog
 ): Diagnostic[] {
   const presentation = (object.data as { presentation?: Presentation })
     .presentation
@@ -332,18 +333,15 @@ export function reportElementDiagnostics(
       ({ id }) => id === target("report", "presentation.report")
     )
     if (report === undefined) return []
-    const fitting = report.fields.filter(({ from }) =>
-      from.every(({ source, attribute }) => {
-        const { register, virtualTable } = report.sources.find(
-          ({ id }) => id === source
-        )!
-        return registers
-          .find(({ id }) => id === register)
-          ?.virtualTables.find(({ kind }) => kind === virtualTable)
-          ?.columns.some(
-            ({ name, ref }) => name === attribute && ref?.object === object.id
-          )
-      })
+    // Колонка поля, а не виміру: значення поля через посилання — реквізит цілі.
+    const columns = reportFieldColumns(
+      report,
+      // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
+      registers.find(({ id }) => id === report.sources[0]!.register)!,
+      objects
+    )
+    const fitting = report.fields.filter(
+      ({ id }) => columns.get(id)?.ref?.object === object.id
     )
     const field = target("field", "presentation.reportField")
     if (fitting.some(({ id }) => id === field)) return []

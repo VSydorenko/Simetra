@@ -63,7 +63,7 @@ beforeAll(async () => {
   }))
   for (const measure of report.measures)
     if ("onlyBy" in measure) delete measure.onlyBy
-  columns = reportFieldColumns(report, register)
+  columns = reportFieldColumns(report, register, catalog.objects)
 })
 
 const report = () => catalog.reports![0]!
@@ -109,6 +109,7 @@ const placeOf = (
   timezone: "Europe/Kyiv",
   columns,
   key,
+  measures: report().measures,
 })
 const drill = (
   key: ReportKeyPart[],
@@ -296,6 +297,18 @@ describe("reportDrillSettings: the filters", () => {
   })
 })
 
+// Мутація: гілку прибрано — відмова була б загальною `report.drill-value`.
+it("a value of a row the reader may not see is refused by its own code, wherever it stands in the chain", () => {
+  const closed = at("owner", { type: "noAccess" })
+  const seen = at("count", text("7"))
+  for (const key of [[closed], [closed, seen], [seen, closed]])
+    expect(drill(key)).toMatchObject({
+      code: "report.drill-no-access",
+      field: closed.field,
+      message: expect.stringContaining("[report.drill-no-access]") as unknown,
+    })
+})
+
 describe("reportDrillSettings: the rest of the settings", () => {
   const order = () => [{ by: measure("opening"), direction: "desc" as const }]
 
@@ -327,6 +340,23 @@ describe("reportDrillSettings: the rest of the settings", () => {
       order: order(),
     })
     expect(prepared(result)).not.toHaveProperty("error")
+  })
+
+  // Мутації: відбір за показником іде в розшифровку; відбір за полем, якого
+  // немає в колонках, зникає мовчки.
+  it("a filter by measures does not go along, one by a field of no column does", () => {
+    const over = (attribute: string) => ({
+      where: { attribute, op: "gt" as const, value: 1 },
+    })
+    const byMeasure = over(measure("closing"))
+    expect(drill([], { filters: [byMeasure] })).not.toHaveProperty("filters")
+    const left = [over(field("count")), over(uuid(999_999))]
+    expect(
+      drill([], { filters: [left[0]!, byMeasure, left[1]!] })
+    ).toMatchObject({ filters: left })
+    // Решта дій лишає той самий звіт.
+    const cell = reportCellSettings(placeOf([], { filters: [byMeasure] }))
+    expect(cell).toMatchObject({ settings: { filters: [byMeasure] } })
   })
 
   it("does not repeat a condition the report has already", () => {

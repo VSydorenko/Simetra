@@ -11,7 +11,9 @@ import {
   type Report,
   type ReportMeasure,
   type ReportVariant,
+  type RuntimeAttribute,
   type RuntimeCatalog,
+  type RuntimeObject,
   type RuntimeRegister,
   type RuntimeReport,
 } from "simetra/model"
@@ -248,6 +250,19 @@ export interface CatalogFacts {
   ) => unknown
   /** Чи є об'єкт записом каталогу. */
   inCatalog: (ref: MetadataRef) => boolean
+  /** Записи розділу `objects`: реквізити цілей полів через посилання. */
+  objects: readonly RuntimeObject[]
+}
+
+/** Реквізит цілі, який називає другий крок шляху поля. */
+export function throughOf(
+  objects: readonly RuntimeObject[],
+  dimension: RuntimeAttribute,
+  element: string
+): { object: RuntimeObject; attribute: RuntimeAttribute } | undefined {
+  const object = objects.find(({ id }) => id === dimension.ref?.object)
+  const attribute = object?.attributes.find(({ id }) => id === element)
+  return object && attribute && { object, attribute }
 }
 
 /**
@@ -258,7 +273,7 @@ export interface CatalogFacts {
  * результату він не міняє. Період і документ входять, бо
  * звіт має їх без оголошення: документ — лише коли його можна взяти. Версія
  * форми входить, бо за тим самим оголошенням стара вкладка складає налаштування
- * старої форми. Назви, підписи, розміщення швидких налаштувань і варіанти з
+ * старої форми. Поле через посилання несе ціль і форму її реквізиту. Назви, підписи, розміщення швидких налаштувань і варіанти з
  * їхнім виглядом не входять: варіант — лише пропозиція налаштувань, застосовані
  * вертаються в результаті.
  */
@@ -266,6 +281,7 @@ function reportReadHashOf(
   report: Omit<RuntimeReport, "readHash">,
   standard: Readonly<Record<string, unknown>>,
   columnOf: (source: string, column: string) => unknown,
+  throughShapeOf: (object: string, attribute: string) => unknown,
   resourceOf: (source: string, resource: string) => unknown
 ): string {
   const byId = <T extends { id: string }>(list: readonly T[]) =>
@@ -286,6 +302,13 @@ function reportReadHashOf(
         from: field.from.map((f) => ({
           source: f.source,
           shape: columnOf(f.source, f.column),
+          ...present(
+            "through",
+            f.through && {
+              object: f.through.object,
+              shape: throughShapeOf(f.through.object, f.through.attribute),
+            }
+          ),
         })),
       })),
       measures: byId(report.measures).map((m) =>
@@ -348,8 +371,13 @@ function reportOf(
 
   const fields = report.fields.map((field, i) => {
     const from = sources.flatMap((source) => {
-      const pointer = toPointer(["fields", i, "from", source.name])
-      const element = targetAt(references, pointer, "report.dimension")
+      const at = ["fields", i, "from", source.name]
+      const isPath = Array.isArray(field.from[source.name])
+      const element = targetAt(
+        references,
+        toPointer(isPath ? [...at, 0] : at),
+        "report.dimension"
+      )
       if (element === undefined) return []
       // Вимір каталог називає id, носій скоупу — видом скоупу.
       const attribute = known(
@@ -357,16 +385,29 @@ function reportOf(
           ? source.table.columns.find((c) => c.name === source.scope?.name)
           : source.table.columns.find((c) => c.id === element)
       )
-      return [{ source: source.id, attribute }]
+      const through = isPath
+        ? known(
+            throughOf(
+              facts.objects,
+              attribute,
+              target([...at, 1], "report.targetAttribute")
+            )
+          )
+        : undefined
+      return [{ source: source.id, attribute, through }]
     })
     if (from.length === 0) throw new Unresolved()
     return {
       id: field.id!,
       name: field.name,
-      // Без власної назви — назва виміру першого джерела, де вона є.
+      // Без власної назви — назва виміру чи реквізиту його цілі з першого
+      // джерела, де вона є.
       ...present(
         "title",
-        field.title ?? from.find((f) => f.attribute.title)?.attribute.title
+        field.title ??
+          from
+            .map((f) => (f.through ?? f).attribute.title)
+            .find((title) => title !== undefined)
       ),
       ...present("description", field.description),
       ...present("replaces", field.replaces),
@@ -374,6 +415,14 @@ function reportOf(
         source: f.source,
         attribute: f.attribute.name,
         column: f.attribute.column,
+        ...present(
+          "through",
+          f.through && {
+            object: f.through.object.id,
+            attribute: f.through.attribute.name,
+            column: f.through.attribute.column,
+          }
+        ),
       })),
     }
   })
@@ -464,6 +513,14 @@ function reportOf(
       (source, column) =>
         facts.shapeOf(
           known(sourceOf(source).table.columns.find((c) => c.column === column))
+        ),
+      (object, attribute) =>
+        facts.shapeOf(
+          known(
+            facts.objects
+              .find((o) => o.id === object)
+              ?.attributes.find((a) => a.name === attribute)
+          )
         ),
       (source, resource) =>
         facts.shapeOf(

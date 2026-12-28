@@ -616,6 +616,7 @@ describe("the menu of a cell", () => {
   }
   const anchor = keyPart(PRODUCT, "Anchor")
   const master = keyPart(CLIENT, "Master")
+  const masterId = (master.value as { id: string }).id
   const eq = (part: typeof anchor) => ({
     where: {
       ...{ attribute: part.field, op: "eq" },
@@ -922,6 +923,80 @@ describe("the menu of a cell", () => {
     expect(document.querySelector('[data-do="drill"]')).not.toBeNull()
   })
 
+  // Мутації: пункт прибрано; `noAccess` у верхній групі не враховано.
+  it("says why numbers behind «no access» cannot be broken down, also under such a group", async () => {
+    const made = byClient()
+    const rows = made.rows.map((row) => ({
+      ...row,
+      key: row.key.map((one) =>
+        one.field === CLIENT && (one.value as { id: string }).id === masterId
+          ? { ...one, value: { type: "noAccess" as const } }
+          : one
+      ),
+    }))
+    const seen: ReportCellInfo["keys"][] = []
+    const o = await withMenu(
+      { reportItems: { Sales: ({ keys }) => (seen.push(keys), []) } },
+      { ...made, rows }
+    )
+    for (const [open, record] of [
+      // Назва групи, число групи й число товару під нею.
+      [() => fireEvent.contextMenu(o.cell("no access")), false],
+      [() => fireEvent.click(o.cell("180.000"), { detail: 1 }), false],
+      [() => fireEvent.click(o.cell("165.000"), { detail: 1 }), true],
+    ] as const) {
+      open()
+      await later()
+      const item = document.querySelector<HTMLElement>('[data-do="drill"]')!
+      expect(item.textContent).toBe(
+        en["report.drill"] + en["report.drillNoAccess"]
+      )
+      expect(item.getAttribute("aria-disabled")).toBe("true")
+      // Диктор читає лише те, на чому стоїть фокус.
+      const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+      fireEvent.keyDown(menu, { key: "End" })
+      fireEvent.keyDown(document.activeElement!, { key: "Home" })
+      await later()
+      expect(document.activeElement).toBe(item)
+      fireEvent.click(item)
+      await later()
+      expect(document.querySelector('[data-region="report-drill"]')).toBeNull()
+      expect(document.querySelector('[data-do="open"]') !== null).toBe(record)
+      expect(document.querySelector('[data-do="filter:0"]')).toBeNull()
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+    }
+    expect(seen[0]).toEqual({ client: { type: "noAccess" } })
+    // Подвійний натиск робить першу дію, а вона не можна.
+    fireEvent.click(o.cell("180.000"), { detail: 2 })
+    await later()
+    expect(document.querySelector('[data-region="report-drill"]')).toBeNull()
+    expect(o.started).toEqual([])
+  })
+
+  it("the name of a group behind «no access» has nothing to format by", async () => {
+    const made = byProduct()
+    const rows = made.rows.map((row) => ({
+      ...row,
+      key: row.key.map((one) => ({
+        ...one,
+        value: { type: "noAccess" as const },
+      })),
+    }))
+    const o = await withMenu(
+      {},
+      { ...made, rows: rows.slice(0, 2) },
+      {
+        ...ENTRY,
+        variants: [{ ...BY_PRODUCT, filters: [] }],
+      }
+    )
+    fireEvent.contextMenu(o.cell("no access"))
+    await later()
+    expect(document.querySelector('[data-do="drill"]')).not.toBeNull()
+    expect(document.querySelector('[data-do="style"]')).toBeNull()
+  })
+
   it("the window goes with its numbers and does not come back with new ones", async () => {
     const o = await withMenu()
     fireEvent.click(o.cell("165.000"), { detail: 1 })
@@ -1211,6 +1286,164 @@ it("each instance of a screen is judged by its own settings", async () => {
   expect(sent.map((one) => one.settings)).toEqual([good.settings])
 })
 
+// Поле через посилання на екрані зветься `id` поля, а людина бачить його назву.
+it("a field through a reference is said by its title everywhere, never by its id", async () => {
+  const GROUP = id(14)
+  const entry: CatalogEntryReport = {
+    ...ENTRY,
+    fields: [
+      ...ENTRY.fields,
+      {
+        ...{ id: GROUP, name: "group", title: { en: "Group of the buyer" } },
+        from: [
+          {
+            ...{ source: id(2), attribute: "client" },
+            through: { object: TARGET.id, attribute: "title" },
+          },
+        ],
+      },
+    ],
+    variants: [
+      variant(103, "By group", [GROUP], {
+        screen: [GROUP],
+        filters: [
+          { where: { attribute: GROUP, op: "startsWith", value: "No" } },
+        ],
+      }),
+    ],
+  }
+  const later = () =>
+    act(async () => void (await new Promise((done) => setTimeout(done, 20))))
+  const o = open(entry, undefined, { openReport: () => () => {} })
+  await o.form()
+  const { result } = part([[STORE]], [], [QUANTITY])
+  const rows = result.rows.map((row) => ({
+    ...row,
+    key: row.key.map((one) => ({ ...one, field: GROUP })),
+  }))
+  await sent[0]!.answer(answer(sent[0]!.settings, { ...result, rows }))
+
+  // Рядок «Відбір» над числами.
+  expect(o.region.querySelector("dl")!.textContent).toContain(
+    "Group of the buyer"
+  )
+  const quick = o.region.querySelector(`[data-field-id="${GROUP}"]`)!
+  expect(quick.textContent).toContain("Group of the buyer")
+  fireEvent.click(cell(o, "1,295.000"), { detail: 1 })
+  await later()
+  fireEvent.click(document.querySelector('[data-do="filter"]')!)
+  await later()
+  expect(document.querySelector('[data-do="filter:0"]')!.textContent).toBe(
+    "Group of the buyer: North"
+  )
+  expect(document.body.textContent).not.toContain(GROUP)
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  await later()
+
+  fireEvent.click(o.region.querySelector('[data-action="settings"]')!)
+  await later()
+  const window = document.querySelector<HTMLElement>(
+    '[data-region="report-settings"]'
+  )!
+  for (const tab of ["report.filter", "report.structure"] as const) {
+    fireEvent.click(within(window).getByRole("tab", { name: en[tab] }))
+    await later()
+    expect(window.textContent, tab).toContain("Group of the buyer")
+    expect(document.body.textContent, tab).not.toContain(GROUP)
+  }
+})
+
+describe("a filter by a measure", () => {
+  const by = (attribute: string, value: string) => ({
+    where: { attribute, op: "gt" as const, value },
+  })
+  const FIELD = {
+    where: { attribute: STORE, op: "startsWith" as const, value: "N" },
+  }
+  const about = (o: ReturnType<typeof open>) =>
+    o.region.querySelector('[data-about="filter"]')!.textContent
+  const start = async (filters: ReportSettings["filters"]) => {
+    const settings = { ...reportVariantSettings(BY_CLIENT), filters }
+    const o = open(ENTRY, undefined, {}, { settings })
+    await o.form()
+    return o
+  }
+
+  it("is said by the name of the measure, with what the totals cover", async () => {
+    const o = await start([by(QUANTITY, "100"), FIELD])
+    expect(sent[0]!.settings.filters).toEqual([by(QUANTITY, "100"), FIELD])
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    expect(about(o)).toMatch(/^FilterQuantity is greater than 100.* and Store/)
+    expect(about(o)).toContain(`. ${en["report.totalsAll"]}`)
+    expect(o.region.textContent).not.toContain(QUANTITY)
+    expect(o.region.textContent).not.toContain("report.totalsAll")
+  })
+
+  it("a filter by a field alone says nothing of the totals", async () => {
+    const o = await start([FIELD])
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    expect(about(o)).toContain("Store")
+    expect(about(o)).not.toContain(en["report.totalsAll"])
+  })
+
+  /** Відповідь, у якій від частини лишився підсумок. */
+  const onlyTotal = (sales?: Parameters<typeof part>[3]) => {
+    const { result } = part([[CLIENT, PRODUCT]], [], [QUANTITY], sales)
+    const rows = result.rows.filter(({ level }) => level === 0)
+    expect(rows).toHaveLength(1)
+    return { ...result, rows }
+  }
+  const NONE = en["report.noRowPasses"]
+  const OLD = en["report.empty"]
+
+  it("that no row passes leaves the total and says so, in a single part too", async () => {
+    const o = await start([by(QUANTITY, "1000000")])
+    await sent[0]!.answer(answer(sent[0]!.settings, onlyTotal()))
+    const body = o.region.querySelector("tbody")!
+    expect(o.rows()).toBe(1)
+    expect(body.querySelector("[data-row-key]")!.textContent).toBe(
+      "Total1,435.000"
+    )
+    // Слова — під підсумком.
+    expect(body.textContent).toContain(`Total1,435.000${NONE}`)
+    expect(o.text()).not.toContain(OLD)
+  })
+
+  it("says it of the part alone when another one has rows", async () => {
+    const o = await start([by(QUANTITY, "1000000")])
+    const { settings } = sent[0]!
+    const parts = [settings.parts[0]!, settings.parts[0]!]
+    await sent[0]!.answer(
+      answer({ ...settings, parts }, [byClient(), onlyTotal()])
+    )
+    const [full, empty] = [...o.region.querySelectorAll("tbody")]
+    expect(full!.textContent).not.toContain(NONE)
+    expect(empty!.textContent).toContain(`Total1,435.000${NONE}`)
+    expect(o.text()).not.toContain(OLD)
+  })
+
+  it.each<[string, () => typeof FIELD, () => ReportResultPart]>([
+    ["by a field alone", () => FIELD, () => onlyTotal([])],
+    // Поле не лишає самого підсумку з числами; слова однаково старі.
+    ["by a field with a number in the total", () => FIELD, () => onlyTotal()],
+    [
+      "by a measure over no movements",
+      () => by(QUANTITY, "1000000") as never,
+      () => onlyTotal([]),
+    ],
+  ])(
+    "%s without rows keeps the words of an empty report",
+    async (_, filter, result) => {
+      const o = await start([filter()])
+      await sent[0]!.answer(answer(sent[0]!.settings, result()))
+      expect(o.text()).toContain(OLD)
+      expect(o.text()).not.toContain(NONE)
+      expect(o.rows()).toBe(0)
+    }
+  )
+})
+
 describe("the settings window", () => {
   const later = () =>
     act(async () => void (await new Promise((done) => setTimeout(done, 20))))
@@ -1453,6 +1686,34 @@ describe("the settings window", () => {
     await press("Form")
     expect(sent[0]!.settings.filters).toHaveLength(1)
     expect(row()).toBeNull()
+  })
+
+  // Редактора умови за показником вікно не має: лише слова й «Прибрати».
+  it("shows a filter by a measure in words, keeps it with «Form» and can remove it", async () => {
+    const filters = [
+      { where: { attribute: QUANTITY, op: "gt" as const, value: "100" } },
+    ]
+    const settings = { ...reportVariantSettings(BY_CLIENT), filters }
+    const o = open(ENTRY, undefined, {}, { settings })
+    await settle(o)
+    await tab("Filter")
+    const row = () =>
+      inWindow().getByText(/Quantity is greater than/, {
+        selector: ".simetra-settings__title",
+      }).textContent
+    expect(row()).toContain("100")
+    expect(document.body.textContent).not.toContain(QUANTITY)
+    await press("Form")
+    expect(sent[0]!.settings.filters).toEqual(filters)
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    await settle(o)
+    await tab("Filter")
+    fireEvent.click(
+      inWindow().getByRole("button", { name: /^Remove: Quantity/ })
+    )
+    await later()
+    await press("Form")
+    expect(sent[1]!.settings).not.toHaveProperty("filters")
   })
 
   it("the focus follows a moved row, and after a removal stands on the next one", async () => {

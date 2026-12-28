@@ -1,9 +1,16 @@
 import {
+  actingMeasures,
+  columnsOf,
+  compileFilter,
+  filterCollator,
+  filterFields,
   finestPeriodStep,
   formulaMeasures,
   measureClosure,
+  reportCellAttribute,
   reportDocumentFilter,
   reportFieldColumns,
+  reportFilterSides,
   reportMeasureFacts,
   reportNeedsBalance,
   reportRecorderInCatalog,
@@ -26,7 +33,8 @@ import {
   type TurnoverPeriodicity,
 } from "simetra/model"
 import { z } from "zod"
-import { decidingIssue } from "./read"
+import { decidingIssue, tableOf } from "./read"
+import type { LevelsThrough } from "./read-balance"
 
 /**
  * Звірка запиту звіту з каталогом, до бази (спека звітів §5.3): варіант за
@@ -60,8 +68,8 @@ export interface ReportPart {
   /** Measures the part shows, in order: its own or the shared ones. */
   shown: string[]
   /**
-   * Everything the answer is computed from: the shown measures, the measures
-   * of `order` and their components, in the declared order.
+   * Everything the answer is computed from: the shown measures, the acting ones
+   * and their components, in the declared order.
    */
   measures: RuntimeReport["measures"]
   /** Whether `measures` need a balance: `opening` or `closing`. */
@@ -80,6 +88,22 @@ export interface ResolvedReport {
   parts: ReportPart[]
   /** Columns of the fields by `id`, `period` and an available `recorder` too. */
   columns: ReadonlyMap<string, RuntimeAttribute>
+  /** Attributes of the targets of dimensions that the fields take. */
+  through: readonly LevelsThrough[]
+  /** The filters by fields: these alone say which movements are counted. */
+  filters: { where: Filter }[]
+  /**
+   * Measures that order the report or filter it: every part counts them, shown
+   * or not.
+   */
+  acting: string[]
+  /** The filters by measures joined by `and`: which counted rows are shown. */
+  having?: {
+    /** The measures it names. */
+    measures: string[]
+    /** Whether it holds over their cells; `null` is a cell without a number. */
+    holds: (cells: Readonly<Record<string, string | null>>) => boolean
+  }
   /** The one document the filters hold the report to. */
   document?: {
     /** Kind label: the value of the type column of the pair. */
@@ -124,7 +148,7 @@ export function reportCrossing(
   rows: ReportGroup[],
   cols: ReportGroup[] = []
 ): ReportCrossing {
-  const { register, settings } = resolved
+  const { register, settings, filters } = resolved
   const { shown, measures, balance } = part
   const groups = [...rows, ...cols]
   // За відкритого кінця місяці колонок ідуть до останнього руху, тож сусідні
@@ -137,10 +161,8 @@ export function reportCrossing(
       : groups
   const byRecorder =
     read.some(({ field }) => reportStandardFieldOf(field) === "recorder") ||
-    reportStandardPlaces(
-      { parts: [], filters: settings.filters },
-      reportStandardFieldOf
-    ).length > 0
+    reportStandardPlaces({ parts: [], filters }, reportStandardFieldOf).length >
+      0
   const step = finestPeriodStep(groups)
   const periodicity = byRecorder ? "recorder" : finestPeriodStep(read)
   return {
@@ -233,6 +255,59 @@ function whereOf(
   return renamed.length <= 1 ? renamed[0] : { and: renamed }
 }
 
+/**
+ * Відбори за показниками: суддя той самий, що й у правила оформлення, — над
+ * десятковим текстом клітинки.
+ */
+function havingOf(
+  trees: readonly Filter[],
+  sortLanguage: string
+): Pick<ResolvedReport, "having"> {
+  if (trees.length === 0) return {}
+  const where = trees.length === 1 ? trees[0]! : { and: [...trees] }
+  const measures = [...new Set(filterFields(where))]
+  return {
+    having: {
+      measures,
+      holds: compileFilter(
+        where,
+        new Map(
+          measures.map((id) => {
+            const attribute = reportCellAttribute(id)
+            return [id, { type: attribute.type, attribute, noNull: true }]
+          })
+        ),
+        filterCollator(sortLanguage)
+      ),
+    },
+  }
+}
+
+/** Поля через посилання: де лежить реквізит, який поле бере. */
+function throughOf(
+  { objects }: RuntimeCatalog,
+  report: RuntimeReport,
+  columns: ReadonlyMap<string, RuntimeAttribute>
+): LevelsThrough[] {
+  return report.fields.flatMap(({ id, from: [from] }) => {
+    if (from?.through === undefined) return []
+    // Ціль і реквізит гарантує схема каталогу.
+    const object = objects.find((o) => o.id === from.through!.object)!
+    const target = object.attributes.find(
+      ({ name }) => name === from.through!.attribute
+    )!
+    return [
+      {
+        attribute: columns.get(id)!,
+        dimension: from.column,
+        table: tableOf(object),
+        key: object.key,
+        columns: columnsOf(target),
+      },
+    ]
+  })
+}
+
 function resolve(
   catalog: RuntimeCatalog,
   report: RuntimeReport,
@@ -246,7 +321,7 @@ function resolve(
     (t) => t.kind === source.virtualTable
   )!
 
-  const columns = reportFieldColumns(report, register)
+  const columns = reportFieldColumns(report, register, catalog.objects)
   const available = reportRecorderInCatalog(catalog, register)
   const [refused] = reportSettingsRefusals(report, settings, {
     ...{ columns, recorderAvailable: available },
@@ -267,14 +342,16 @@ function resolve(
         ...(step === undefined ? {} : { step }),
       }))
     )
-  const measures = new Map(report.measures.map((m) => [m.id, m]))
-  const ordered = (settings.order ?? []).flatMap(({ by }) =>
-    measures.has(by) ? [by] : []
-  )
   const facts = reportMeasureFacts(report)
+  const acting = actingMeasures(settings, facts.isMeasure)
+  // Раз для всіх читачів: далі відбір за показником судить лише готові рядки.
+  const { fields: filters, measures: having } = reportFilterSides(
+    settings.filters,
+    facts.isMeasure
+  )
   const parts = settings.parts.map((part): ReportPart => {
     const shown = part.measures ?? settings.measures
-    const named = [...shown, ...ordered]
+    const named = [...shown, ...acting]
     const needed = measureClosure(named, facts.componentsOf)
     return {
       rows: placed(part.rows),
@@ -291,11 +368,11 @@ function resolve(
 
   const nameOf = (field: string) => columns.get(field)!.name
   const where = whereOf(
-    (settings.filters ?? []).map((filter) => filter.where as Filter),
+    filters.map(({ where }) => where),
     nameOf
   )
   const { document, rest } = reportDocumentFilter(
-    settings.filters,
+    filters,
     reportStandardFieldOf
   )
   const restWhere = whereOf(rest, nameOf)
@@ -307,6 +384,12 @@ function resolve(
     settings,
     parts,
     columns,
+    through: throughOf(catalog, report, columns),
+    ...{ filters, acting },
+    ...havingOf(
+      having.map(({ where }) => where),
+      catalog.sortLanguage
+    ),
     ...(document === undefined
       ? {}
       : {

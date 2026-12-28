@@ -160,6 +160,7 @@ const METADATA_KIND_SET: ReadonlySet<string> = new Set(METADATA_KINDS)
 const ELEMENT_NAME_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
   ...COLUMN_NAME_ROLES,
   "report.dimension",
+  "report.targetAttribute",
   "report.measureSource",
   "report.resource",
   "report.onlyBy",

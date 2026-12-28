@@ -76,6 +76,7 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
   // Закріплене місцем поле другого рядка не має: два «Клієнти» читались би як
   // вибір.
   const rows = shownRows(
+    entry,
     (id) => (held.some(({ column }) => column.name === id) ? [] : fieldOf(id)),
     variant,
     choice,

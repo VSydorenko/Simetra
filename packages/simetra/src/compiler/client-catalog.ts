@@ -164,7 +164,14 @@ const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
     name: f.name,
     ...present("title", f.title),
     ...present("replaces", f.replaces),
-    from: f.from.map((x) => ({ source: x.source, attribute: x.attribute })),
+    from: f.from.map(({ source, attribute, through }) => ({
+      source,
+      attribute,
+      ...present(
+        "through",
+        through && { object: through.object, attribute: through.attribute }
+      ),
+    })),
   })),
   measures: r.measures.map((m) =>
     "formula" in m

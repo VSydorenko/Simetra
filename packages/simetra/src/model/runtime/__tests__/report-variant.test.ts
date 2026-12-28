@@ -103,6 +103,25 @@ describe("what the report no longer has", () => {
     expect(settings.filters).toEqual(BODY.settings.filters)
   })
 
+  // Мутація: показник судять за колонками полів.
+  it("a filter by a measure holds while the report has the measure", () => {
+    const over = {
+      where: { attribute: SUM, op: "gt" as const, value: "10" },
+    }
+    const body = {
+      ...{ ...BODY, off: [over] },
+      settings: { ...BODY.settings, filters: [over] },
+    }
+    expect(read(undefined, undefined, body)).toMatchObject({
+      ...{ settings: { filters: [over] }, off: [over] },
+      ...{ stuck: [], gone: [] },
+    })
+    const without = reportOf(FIELDS, [MEASURES[1]!])
+    const { stuck, off, gone } = read(without, undefined, body)
+    expect({ stuck, off }).toEqual({ stuck: [over], off: [] })
+    expect(gone).toContain(SUM)
+  })
+
   it("so does one whose field takes other values now", () => {
     const columns = new Map(COLUMNS).set(
       DAY,

@@ -235,6 +235,11 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
   const facts = factsOf(model)
   const inCatalog = inCatalogOf(model)
   const registers = registersOf(model, facts, inCatalog)
+  const objects = model.objects.flatMap((object): RuntimeObject[] => {
+    const contract = contracts.get(object.id)
+    if (contract === undefined) return []
+    return [runtimeObject(object, contract, facts)]
+  })
   return {
     format: 1,
     platformVersion: PLATFORM_VERSION,
@@ -259,12 +264,9 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       publicReadOf: (objectId, table) =>
         publicReadOf(model, objectId, table).publicRead,
       inCatalog,
+      objects,
     }),
-    objects: model.objects.flatMap((object): RuntimeObject[] => {
-      const contract = contracts.get(object.id)
-      if (contract === undefined) return []
-      return [runtimeObject(object, contract, facts)]
-    }),
+    objects,
   }
 }
 

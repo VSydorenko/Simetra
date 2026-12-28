@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "602b195cb250372953ba4dd525bb77003f7e8d271b1ceda7347844f6c201e9a2",
+  "snapshotHash": "fe4be91738ff05bb3a6a420289ea4b17bb763268505f6f68f4d1fd9f2e1634e3",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -1920,6 +1920,26 @@
               "column": "product_id"
             }
           ]
+        },
+        {
+          "id": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b",
+          "name": "productGroup",
+          "title": {
+            "uk": "Група товару",
+            "en": "Product group"
+          },
+          "from": [
+            {
+              "source": "0c079537-1e13-459e-8d29-996f11353ee7",
+              "attribute": "product",
+              "column": "product_id",
+              "through": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "attribute": "parent",
+                "column": "parent_id"
+              }
+            }
+          ]
         }
       ],
       "measures": [
@@ -2047,9 +2067,51 @@
             "total": "bottom"
           },
           "format": []
+        },
+        {
+          "id": "aea4f67a-fa1f-4842-88a0-9bfb7fd7aed9",
+          "name": "byGroup",
+          "title": {
+            "uk": "За групами товарів",
+            "en": "By product group"
+          },
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b"
+                    },
+                    {
+                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "407bccee-2b55-48a7-99fe-39a9796effa3",
+            "8506bb7a-d01e-4bab-9bd3-669946f04b21",
+            "439f3f91-d7ae-444c-b86a-cd984469751c",
+            "1150b214-c419-4608-a8b5-05148f6320f5"
+          ],
+          "screen": [
+            "72eb9dc1-9b7b-4ed6-a956-2c07d913031b"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
         }
       ],
-      "readHash": "0279f8979ef6af01464c45614dda89855dd241209a1c48b064f1618bd714fa77"
+      "readHash": "0251a84935316ec5b6aca6ed3012506843b26521b342671ac8086e98e3be7f45"
     },
     {
       "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
@@ -2283,7 +2345,7 @@
           "format": []
         }
       ],
-      "readHash": "d8b9398ca85b62baf874509852fe391903ce9acd54662a785a9616d897b334e8"
+      "readHash": "d6359872fea3ea2763e4f824eb91e456735a1455f558764e45026786dbd7fa1a"
     }
   ],
   "objects": [

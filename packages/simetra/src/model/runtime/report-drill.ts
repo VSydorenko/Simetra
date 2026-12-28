@@ -1,6 +1,5 @@
 import { isDate } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
-import { filterFields } from "./catalog-report"
 import { encodeFilterValue } from "./filter-evaluator"
 import {
   periodDates,
@@ -9,6 +8,8 @@ import {
 } from "./period-selection"
 import { filterWithinLimits, type Filter, type FilterCondition } from "./read"
 import {
+  filterFields,
+  reportFilterSides,
   reportSettingsSchema,
   reportStandardFieldOf,
   type ReportApplied,
@@ -28,6 +29,8 @@ const REFUSALS = {
     "A field of the cell or of the new group is not a field of this report. Fields are those of the report, `period`, and `recorder` where it is available. Take the columns of the catalog that has the `readHash` of the result.",
   "report.drill-value":
     "A value of the cell cannot become a filter. A key value has the type of the column of its field, and a period is never empty. Pass the `key` of a row and the `path` of a column of the result as they came.",
+  "report.drill-no-access":
+    "A group of the cell takes its value from a row the reader may not see. Such rows are one group without an id, and no filter names them. Drill down from a cell without this group, or give the reader the right to read the object behind the field.",
   "report.drill-period":
     "The periods of the cell have no common day inside the period of the report. The key of a cell lies within it. Pass the key and the applied settings of one result.",
   "report.drill-limits":
@@ -77,6 +80,8 @@ export interface ReportDrill extends ReportCellPlace {
   group: ReportDrillGroup
   /** The place of the part of the cell in `parts`: each has its own measures. */
   part: number
+  /** The measures of the report: a filter by them does not go along. */
+  measures: readonly { id: string }[]
 }
 
 /** New settings, or why there are none. */
@@ -100,6 +105,8 @@ export function reportKeyCondition(
   column: CatalogEntryAttribute
 ): FilterCondition | undefined {
   if (value.type === "empty") return { attribute: field, op: "isNull" }
+  // Рядка зі значенням читач не бачить: `isNull` дав би іншу групу.
+  if (value.type === "noAccess") return undefined
   const operands = (): unknown[] => {
     if (value.type !== "value") {
       if (column.pair === undefined) return [value.id]
@@ -161,6 +168,8 @@ export function reportCellSettings({
     const { field, step, value } = part
     const column = columns.get(field)
     if (column === undefined) return refuse("report.drill-field", field)
+    if (value.type === "noAccess")
+      return refuse("report.drill-no-access", field)
     if (reportStandardFieldOf(field) !== "period") {
       const where = reportKeyCondition(part, column)
       if (where === undefined) return refuse("report.drill-value", field)
@@ -223,16 +232,31 @@ function grouped(
 /**
  * The settings that break one cell of a report down by another field: those of
  * {@link reportCellSettings} with this field as the only group and the measures
- * of the part. The total of the formed report is the cell.
+ * of the part. A filter by measures chose the rows of the report and said nothing
+ * of the movements under them, so the new report does not have it. The total of
+ * the formed report is the cell.
  */
 export function reportDrillSettings({
   group,
   part,
+  measures,
   ...place
 }: ReportDrill): ReportDrillResult {
   if (!place.columns.has(group.field))
     return refuse("report.drill-field", group.field)
-  const cell = reportCellSettings(place)
+  const { filters, ...rest } = place.applied.settings
+  // За переліком показників, а не за колонками: поле, якого в колонках немає,
+  // мовчки зникло б, і числа стали б ширші за клітинку.
+  const { fields } = reportFilterSides(filters, (id) =>
+    measures.some((one) => one.id === id)
+  )
+  const cell = reportCellSettings({
+    ...place,
+    applied: {
+      ...place.applied,
+      settings: fields.length === 0 ? rest : { ...rest, filters: fields },
+    },
+  })
   if ("refused" in cell) return cell
   const { settings } = cell
   return grouped(
