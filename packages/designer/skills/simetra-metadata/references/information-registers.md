@@ -6,8 +6,8 @@ value before a document; a taken record key; a change of the periodicity.
 An information register keeps one record per key: the scope, the dimensions and,
 in a periodic register, the period.
 
-Contents: periodicity; writing records from code; writing records from a screen
-(`writeRecords`); `expected`; refusals of a write; who may write; posting
+Contents: periodicity; writing records from code; the standard form and writing records
+from your own screen (`writeRecords`); `expected`; refusals of a write; who may write; posting
 refused; a plan that refuses the periodicity.
 
 ```json
@@ -217,7 +217,22 @@ default form does not offer it.
 
 ## Write records from a screen: `writeRecords`
 
-A screen writes with `writeRecords` of `useWriter()` (`writerOf(runtime)`
+The standard screen of an independent register (`RegisterHost`) already has a
+form: it adds, changes and deletes records, asks before deleting, shows a change
+made by someone else and offers to keep yours or take theirs, and is read-only
+without `write`. Write your own only when you need another look. Its limits:
+
+- A role with `append` and no `write` gets no «Add»: the form needs `write`.
+- A record the rights stop showing while `read` on the register stays is
+  reported as deleted.
+- The record has no version. After a lost answer, when a colleague meanwhile
+  deleted the new record or restored the old one unchanged, the form says «not
+  saved» although the attempt had landed; saving again creates the record again
+  or ends in a conflict.
+- A reload closes the open form, and the first «Back» after it changes nothing
+  visible.
+
+Your own screen writes with `writeRecords` of `useWriter()` (`writerOf(runtime)`
 outside React), not with `runtime.run`: the call is a mutation with a status, and
 the views of the register are read again after it. The operations are those of
 `write`, by logical names, all over one register, and `merge` and `replace`

@@ -1,4 +1,8 @@
-import { isAboutAnother, type CatalogEntry } from "simetra/model"
+import {
+  isAboutAnother,
+  type CatalogEntry,
+  type CatalogEntryRegister,
+} from "simetra/model"
 import type { CardWriteError } from "./draft"
 import { isTabularTooLarge } from "./outcomes"
 
@@ -6,6 +10,12 @@ import { isTabularTooLarge } from "./outcomes"
 export type RefusalTarget = Pick<
   CatalogEntry,
   "kind" | "name" | "keyName" | "versionName" | "attributes" | "tabularSections"
+>
+
+/** What of a register a refusal of its record may name. */
+export type RefusalRegister = Pick<
+  CatalogEntryRegister,
+  "kind" | "name" | "records"
 >
 
 /**
@@ -31,17 +41,38 @@ const NUMBER = /^\d+$/
 /**
  * Where a refusal of a write belongs in the form of `entry`: several places
  * when a data rule covers several attributes, none when it names nothing of
- * this object. The one parser of a refusal path in the interface tier.
+ * this object. In the form of a record of a register a place is an attribute
+ * of the key or a field; a refusal of the whole record, of the whole `filter`
+ * or of `expected`, which the user did not enter, has none.
+ *
+ * The one parser of a refusal path in the interface tier.
  */
 export function refusalPlaces(
   failure: CardWriteError | undefined,
-  entry: RefusalTarget
+  entry: RefusalTarget | RefusalRegister
 ): readonly RefusalPlace[] {
   if (failure === undefined) return []
   // Хук пише й інші об'єкти, а шлях рахується від об'єкта відмови: однойменне
   // поле цієї форми ні до чого.
   if (isAboutAnother("object" in failure ? failure.object : undefined, entry))
     return []
+  if (!("tabularSections" in entry)) {
+    const { pathKind, path = "" } = "path" in failure ? failure : {}
+    const [head, ...rest] = pathKind === "record" ? path.split(".") : []
+    const named =
+      head === "filter"
+        ? rest.slice(0, 1)
+        : head === "records"
+          ? rest.slice(1, 2)
+          : "attributes" in failure
+            ? (failure.attributes ?? [])
+            : []
+    // Не `fields`: періоду й носія скоупу там немає.
+    const columns = entry.records?.columns ?? []
+    return named
+      .filter((name) => columns.some((column) => column.name === name))
+      .map((field) => ({ field }))
+  }
   const isSection = (name: string) =>
     entry.tabularSections.some((s) => s.name === name)
   const isField = (name: string) =>

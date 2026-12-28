@@ -1,6 +1,7 @@
 import type { CommandError } from "simetra/model"
 import { refusalPlaces } from "simetra/ui/model"
 import { expect, it } from "vitest"
+import { PRICES } from "./record-form.support"
 import {
   catalogEntry,
   catalogEntrySection,
@@ -65,4 +66,48 @@ it.each<[string, CommandError, object[]]>([
   ["без місця", { code: "command.busy" }, []],
 ])("%s", (_, failure, places) => {
   expect(refusalPlaces(failure, entry)).toEqual(places)
+})
+
+const REGISTER = { object: { kind: "InformationRegister", name: "Rates" } }
+const inRecord = (path: string, more: object = {}) =>
+  at(path, { pathKind: "record", ...REGISTER, ...more })
+
+// Запис регістра: поле форми — і ключ (період, носій скоупу), і поля.
+it.each<[string, CommandError, object[]]>([
+  ["вимір ключа", inRecord("filter.goods"), [{ field: "goods" }]],
+  ["період ключа", inRecord("filter.period"), [{ field: "period" }]],
+  ["носій скоупу", inRecord("filter.org"), [{ field: "org" }]],
+  ["поле запису", inRecord("records.0.price"), [{ field: "price" }]],
+  ["елемент масиву", inRecord("records.0.note.2"), [{ field: "note" }]],
+  ["невідоме поле", inRecord("records.0.other"), []],
+  ["запис цілком", inRecord("records.0"), []],
+  ["відбір цілком", inRecord("filter"), []],
+  [
+    "відбір цілком, шлях конверта",
+    inRecord("filter", { pathKind: "structural" }),
+    [],
+  ],
+  ["бачене", inRecord("expected.0.price"), []],
+  ["шлях іншого виду", inRecord("filter.goods", { pathKind: "attribute" }), []],
+  [
+    "інший регістр з однойменним полем",
+    inRecord("filter.goods", {
+      object: { kind: "InformationRegister", name: "Other" },
+    }),
+    [],
+  ],
+  [
+    "правило кількох реквізитів",
+    { ...rule(["price", "note"]), ...REGISTER } as CommandError,
+    [{ field: "price" }, { field: "note" }],
+  ],
+  ["без місця", { code: "command.busy" }, []],
+])("запис регістра: %s", (_, failure, places) => {
+  expect(refusalPlaces(failure, PRICES)).toEqual(places)
+})
+
+it("шлях запису регістра не стає місцем форми об'єкта", () => {
+  expect(
+    refusalPlaces(at("filter.notes", { pathKind: "record" }), entry)
+  ).toEqual([])
 })

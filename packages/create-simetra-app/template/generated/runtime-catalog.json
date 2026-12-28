@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "36cbf3a513ab7d4470349c3f68e070b029110c97f6c97366d1a2b024b9ec41a6",
+  "snapshotHash": "ab13f07da61a6d4d6ff3159ab1959edb8aef6acf6202223e0536b7634927be8e",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -1209,6 +1209,7 @@
           "type": "Numeric",
           "required": true,
           "notNull": true,
+          "nonNegative": true,
           "precision": 15,
           "scale": 2,
           "insert": true,
@@ -1271,6 +1272,7 @@
             "type": "Numeric",
             "required": true,
             "notNull": true,
+            "nonNegative": true,
             "precision": 15,
             "scale": 2,
             "insert": true,
@@ -1342,6 +1344,7 @@
               "type": "Numeric",
               "required": true,
               "notNull": true,
+              "nonNegative": true,
               "precision": 15,
               "scale": 2,
               "insert": true,
@@ -1417,6 +1420,13 @@
           "kind": "check",
           "columns": [
             "period"
+          ]
+        },
+        {
+          "name": "product_prices_price_bounds",
+          "kind": "check",
+          "columns": [
+            "price"
           ]
         },
         {
