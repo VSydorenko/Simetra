@@ -1213,7 +1213,8 @@ describe("the rows are folded once, the balance is counted from the end", () => 
   async function functionRows(
     session: SessionClaims,
     groups: readonly string[],
-    { from, to }: { from: string | null; to: string | null }
+    { from, to }: { from: string | null; to: string | null },
+    amounts: readonly string[] = AMOUNTS.map(([, column]) => column)
   ): Promise<string[][]> {
     const byMonth = groups[0] === "month"
     const keys = groups.map((name) =>
@@ -1229,7 +1230,7 @@ describe("the rows are folded once, the balance is counted from the end", () => 
                    date_trunc('month', $1::timestamptz AT TIME ZONE 'Europe/Kyiv'),
                    $2::timestamptz AT TIME ZONE 'Europe/Kyiv', interval '1 month') d)`
       : "(SELECT $1::timestamptz AS a, $2::timestamptz AS b)"
-    const list = [...keys, ...AMOUNTS.map(([, c]) => `sum(t.${c})::text`)]
+    const list = [...keys, ...amounts.map((c) => `sum(t.${c})::text`)]
     await env.owner.query("BEGIN")
     try {
       await asRole(env.owner, "user", session)
@@ -1299,6 +1300,70 @@ describe("the rows are folded once, the balance is counted from the end", () => 
           expect(kept.length).toBeGreaterThan(groups.length)
           expect(sorted(plain(result)), groups.join()).toEqual(sorted(kept))
         }
+    }
+  )
+
+  // Функція дає рядок і ключеві, де є лише залишок; звіт без показників
+  // залишку його не читає, тож різниця — саме рядки без рухів.
+  it.each<[string, Dates]>([
+    // Короткі відрізки: у довгих кожен ключ засіву має рух.
+    ["closed", { from: "2025-04-01", to: "2025-04-20" }],
+    ["no end", { from: "2025-05-15", to: null }],
+    ...BOUNDS.filter(([name]) => name !== "closed" && name !== "no end"),
+  ])(
+    "%s bounds: turnovers alone equal the functions, but for the rows without movements",
+    async (_, period) => {
+      let still = 0
+      for (const reader of READERS)
+        for (const groups of [
+          ["good"],
+          ["region", "good"],
+          ["batch", "region", "good"],
+        ]) {
+          const result = await run(
+            sessions[reader],
+            settingsOf({
+              period,
+              groups,
+              measures: ["receipt", "expense", "unitsIn"],
+            })
+          )
+          const expected: string[][] = []
+          for (let length = 0; length <= groups.length; length++)
+            expected.push(
+              ...(await functionRows(
+                sessions[reader],
+                groups.slice(0, length),
+                result.applied.period,
+                // Останньої звіт не показує, а рядок вона тримає.
+                [
+                  "amount_receipt",
+                  "amount_expense",
+                  "units_receipt",
+                  "units_expense",
+                ]
+              ))
+            )
+          const moved = expected.filter((row) =>
+            row.slice(1).some((cell) => Number(cell) !== 0)
+          )
+          const kept = expected.filter(
+            ([key]) =>
+              key === "" ||
+              moved.some(
+                ([other]) => other === key || other!.startsWith(`${key}/`)
+              )
+          )
+          still += expected.length - kept.length
+          const byKey = (rows: string[][]) =>
+            new Map(rows.map(([key, ...cells]) => [key, cells]))
+          // Порожній відрізок у функції — теж нулі масштабу ресурсу.
+          expect(byKey(plain(result)), groups.join()).toEqual(
+            byKey(kept.map((row) => row.slice(0, -1)))
+          )
+        }
+      // Стан: ключі лише із залишком є там, де відрізок має початок.
+      if (period.from !== null) expect(still).toBeGreaterThan(0)
     }
   )
 
