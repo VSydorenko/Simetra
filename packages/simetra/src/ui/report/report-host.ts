@@ -1,8 +1,7 @@
 import { createElement, useEffect, useId, type ReactElement } from "react"
 import type { ReportChoice } from "simetra/data/react"
 import { PageTitle } from "../catalog"
-import { useTexts } from "../messages"
-import { MenuButton, MenuList, useMenuHandle } from "../primitives/menu"
+import { ReportMore } from "./report-more"
 import { ReportNumbers } from "./report-numbers"
 import { ReportBar, ReportBody, ReportFrame, ReportQuick } from "./report-quick"
 import { useReportScreen, type ReportScreenOptions } from "./use-report-screen"
@@ -47,9 +46,12 @@ export function ReportHost(props: ReportHostProps): ReactElement {
           name
         ),
       },
-      onOpenAgain === undefined
-        ? null
-        : createElement(More, { onOpenAgain: () => onOpenAgain(choice) })
+      createElement(ReportMore, {
+        screen,
+        ...(onOpenAgain === undefined
+          ? {}
+          : { onOpenAgain: () => onOpenAgain(choice) }),
+      })
     ),
     createElement(
       ReportBody,
@@ -58,22 +60,4 @@ export function ReportHost(props: ReportHostProps): ReactElement {
       createElement(ReportNumbers, { screen })
     )
   )
-}
-
-function More(props: { onOpenAgain(): void }): ReactElement {
-  const { message } = useTexts()
-  const handle = useMenuHandle()
-  return createElement(MenuList, {
-    handle,
-    itemsOf: () => [
-      {
-        id: "openAgain",
-        label: message("report.openAgain"),
-        onSelect: props.onOpenAgain,
-      },
-    ],
-    button: createElement(MenuButton, {
-      ...{ of: "report", label: message("report.more") },
-    }),
-  })
 }

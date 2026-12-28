@@ -98,7 +98,7 @@ export function ReportBar(props: {
 export function ReportQuick(props: { screen: ReportScreen }): ReactElement {
   const { screen } = props
   const { report, choice, choices, periodReady } = screen
-  const { settings, off } = choice
+  const { settings } = choice
   const { message } = useTexts()
   const timezone = useTimeZone()
   return createElement(
@@ -115,7 +115,7 @@ export function ReportQuick(props: { screen: ReportScreen }): ReactElement {
         new Date().toISOString()
       ),
       onChange: (period) =>
-        report.choose({ settings: { ...settings, period }, off }),
+        report.choose({ ...choice, settings: { ...settings, period } }),
       onReady: periodReady,
     }),
     createElement(QuickFilters, { screen })

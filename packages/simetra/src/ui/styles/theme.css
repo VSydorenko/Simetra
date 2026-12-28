@@ -398,19 +398,27 @@
    * Палітра рівнів аркуша звіту: складена з тонів, тож темна тема свого переліку
    * не має.
    */
-  .simetra-sheet[data-palette="blue"] {
+  .simetra-sheet[data-palette="blue"],
+  .simetra-swatch[data-palette="blue"] {
     --color-sheet-tone: var(--color-tone-blue);
   }
 
-  .simetra-sheet[data-palette="green"] {
+  .simetra-sheet[data-palette="green"],
+  .simetra-swatch[data-palette="green"] {
     --color-sheet-tone: var(--color-tone-green);
   }
 
-  .simetra-sheet[data-palette="warm"] {
+  .simetra-sheet[data-palette="warm"],
+  .simetra-swatch[data-palette="warm"] {
     --color-sheet-tone: var(--color-tone-orange);
   }
 
   .simetra-sheet:is(
+    [data-palette="blue"],
+    [data-palette="green"],
+    [data-palette="warm"]
+  ),
+  .simetra-swatch:is(
     [data-palette="blue"],
     [data-palette="green"],
     [data-palette="warm"]
@@ -452,7 +460,8 @@
     );
   }
 
-  .simetra-sheet[data-palette="mixed"] {
+  .simetra-sheet[data-palette="mixed"],
+  .simetra-swatch[data-palette="mixed"] {
     --color-sheet-line: var(--color-line-strong);
     --color-sheet-head: var(--color-surface-muted);
     --color-sheet-head-text: var(--color-text);

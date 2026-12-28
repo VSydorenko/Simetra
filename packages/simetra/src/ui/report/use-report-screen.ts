@@ -18,7 +18,8 @@ import {
 import { useCatalogIndex, useCatalogReport } from "../catalog"
 import { useTexts } from "../messages"
 import { reportColumns } from "./report-fields"
-import { isChanged } from "./screen-filters"
+import { isChanged, ownLook } from "./screen-filters"
+import type { SettingsDraft } from "./settings/settings-draft"
 
 type Variant = CatalogEntryReport["variants"][number]
 
@@ -70,6 +71,8 @@ export interface ReportScreen {
   chooseVariant(value: string | null): void
   /** Forms the report; an unfinished date of the period holds it back. */
   form(): void
+  /** Takes what the settings window has made and forms the report. */
+  apply(draft: SettingsDraft): void
   /** Tells whether the period on the screen can be used. */
   periodReady(is: boolean): void
   /** Another variant was chosen this many times: an unfinished date is dropped. */
@@ -173,6 +176,16 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       // періодом пікер сам її не скинув би.
       setChoices((times) => times + 1)
       report.choose({ settings: own })
+      formNow()
+    },
+    apply({ settings: next, off: aside, look: whole }) {
+      const own = ownLook(variant, whole)
+      // Дата, недописана на екрані, вже не чинна: період каже вікно.
+      setChoices((times) => times + 1)
+      report.choose({
+        ...{ settings: next, off: aside },
+        ...(own === undefined ? {} : { look: own }),
+      })
       formNow()
     },
     periodReady(is) {
