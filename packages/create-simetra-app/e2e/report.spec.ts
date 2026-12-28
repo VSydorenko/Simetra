@@ -597,6 +597,113 @@ test("a number in a card breaks down in a page; «Back» returns the card, its t
   }
 })
 
+test("all but one client: the sale without a client stays, in the report and in the list", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const create = async (
+    kind: "Catalog" | "Document",
+    name: string,
+    values: Record<string, unknown>
+  ) => {
+    const id = randomUUID()
+    const object = { kind, name }
+    await runtime.run(claims, { action: "create", object, id, values })
+    return id
+  }
+  const [taken, left] = ["Крім нього", "Лишається"]
+  const product = await create("Catalog", "Product", { description: "Скоба" })
+  // Рік, якого інші сценарії не беруть
+  for (const [name, client, quantity] of [
+    ["GoodsReceipt", undefined, "50"],
+    ["GoodsIssue", taken, "4"],
+    ["GoodsIssue", left, "3"],
+    ["GoodsIssue", undefined, "2"],
+  ] as const) {
+    const values: Record<string, unknown> = {
+      date: `2024-0${name === "GoodsReceipt" ? 1 : 5}-05T09:00:00Z`,
+    }
+    if (client !== undefined) {
+      const owner = await create("Catalog", "Client", {
+        ...{ description: client, owner: app.users.b.id },
+      })
+      values.client = owner
+      values.contract = await create("Catalog", "Contract", {
+        ...{ description: "Договір", owner },
+      })
+    }
+    const id = randomUUID()
+    const object = { kind: "Document", name } as const
+    const price = name === "GoodsIssue" ? { price: "10" } : {}
+    await runtime.run(claims, [
+      {
+        ...{ action: "create", object, id, values },
+        tabularSections: {
+          lines: [{ ref: randomUUID(), product, quantity, ...price }],
+        },
+      },
+      { action: "post", object, id },
+    ])
+  }
+  /** «Крім» у відкритій формі умови. */
+  const except = async (page: Page, field: string) => {
+    await page.getByRole("combobox", { name: "Умова" }).click()
+    await page.getByRole("option", { name: "крім" }).click()
+    await page.getByRole("combobox", { name: field }).fill(taken)
+    await page.getByRole("option", { name: taken }).click()
+    await page.getByRole("button", { name: "Застосувати" }).click()
+  }
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(15_000)
+    await page.goto(`${app.origin}/reports/sales`)
+    await page.waitForSelector("html[data-hydrated]")
+    await choosePeriod(page, "01.01.2024", "31.12.2024")
+    await page.getByRole("button", { name: /^Клієнт: / }).click()
+    await except(page, "Клієнт")
+    await form(page)
+    await expect
+      .poll(() => lines(page))
+      .toEqual([
+        "Лишається|3,000",
+        "Скоба|3,000",
+        "порожньо|2,000",
+        "Скоба|2,000",
+        "Разом|5,000",
+      ])
+    await expect(page.locator(".simetra-sheet__about")).toContainText(
+      `Клієнт: крім ${taken}`
+    )
+    // Збережене читається назад тим самим «крім».
+    await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    await expect(page.getByRole("button", { name: /^Клієнт: / })).toHaveText(
+      `Клієнт: крім ${taken}`
+    )
+
+    await page.goto(`${app.origin}/goods-issues`)
+    await page.waitForSelector("html[data-hydrated]")
+    const clients = () =>
+      page
+        .locator('[data-row-key] [data-field="client"]')
+        .evaluateAll((all) => all.map((one) => one.textContent))
+    await expect.poll(clients).toContain(taken)
+    await page.getByRole("button", { name: "Відбір", exact: true }).click()
+    await page.getByRole("combobox", { name: "Поле" }).click()
+    await page.getByRole("option", { name: "Контрагент" }).click()
+    await except(page, "Контрагент")
+    await expect(page.locator('[data-filter="client"]')).toContainText(
+      `крім ${taken}`
+    )
+    await expect.poll(clients).not.toContain(taken)
+    expect(await clients()).toEqual(expect.arrayContaining([left, ""]))
+  } finally {
+    await context.close()
+  }
+})
+
 test("a role taken away: the numbers go, and the refusal names the report", async ({
   app,
   browser,
