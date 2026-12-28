@@ -264,8 +264,7 @@ export const en = {
   "result.expand": "Expand",
   "result.collapse": "Collapse",
   "result.atLimit":
-    "There are more rows than one screen reads. Narrow the filter to see the rest.",
-  "result.shown": "Rows shown",
+    "{count} records are shown, which is the limit. Narrow the filter.",
   "register.records": "Records",
   "register.all": "All records",
   "register.inForce": "In force on",
@@ -699,9 +698,7 @@ export const uk: Record<MessageKey, string> = {
   "result.empty": "Нічого не знайдено",
   "result.expand": "Розгорнути",
   "result.collapse": "Згорнути",
-  "result.atLimit":
-    "Рядків більше, ніж читає один екран. Звузьте відбір, щоб побачити решту.",
-  "result.shown": "Показано рядків",
+  "result.atLimit": "Показано {count} записів — це межа, звузьте відбір",
   "register.records": "Записи",
   "register.all": "Усі записи",
   "register.inForce": "Чинні на дату",
