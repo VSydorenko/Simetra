@@ -1004,6 +1004,27 @@ describe("what the report no longer has", () => {
     expect(lastRequest(lost).filters).toEqual([FILTER(THROUGH)])
   })
 
+  // Мутація: показник доданого відбору стає полем екрана.
+  it("a saved filter by a measure the person added is no field of the screen", async () => {
+    const more = {
+      where: { attribute: SUM, op: "gt" as const, value: "10" },
+    }
+    const own = bodyOf()
+    const settings = {
+      ...own.settings,
+      filters: [more, FILTER(STORE)],
+    }
+    const o = await mount([], { initial: { settings } })
+    await o.act("saveAs")
+    await o.name("Mine")
+    const { body } = o.fake.row(OBJECT, o.choice().own!.id)!
+      .values as unknown as { body: ReportVariantBody }
+    expect(body.settings.filters).toEqual(settings.filters)
+    expect(body.look.screen).toEqual([STORE])
+    await o.reload()
+    expect(o.region().querySelectorAll("[data-note]")).toHaveLength(0)
+  })
+
   it("while it is stopped, nothing offers to form it, and its field is named once", async () => {
     const body = bodyOf({
       ...{ measures: [QUANTITY, SUM], filters: [FILTER(STORE)] },
