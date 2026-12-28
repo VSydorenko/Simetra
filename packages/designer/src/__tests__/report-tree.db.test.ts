@@ -407,7 +407,8 @@ describe("siblings inside one field", () => {
     }
   })
 
-  // Мутація: останній період — лише з рухів свого ланцюга.
+  // Мутації: останній період — лише з рухів свого ланцюга; ланцюг читає своє
+  // джерело, а не спільне.
   it.each<[string, Tree]>([
     ["documents", [["month", "recorder", "good"]]],
     ["goods first", [["month", "good", "recorder"]]],
@@ -425,12 +426,13 @@ describe("siblings inside one field", () => {
         // Березень: нуль у регіоні, але не в товарах.
         movement({ at: at("03"), region, good: a, cents: 200 }),
         movement({ at: at("03"), region, good: b, cents: -200 }),
-        // Квітень: нуль у товарі, але не в документах.
-        movement({ at: at("04"), region, good: a, cents: 500 }),
-        movement({ at: at("04"), region, good: a, cents: -500 }),
-        // Травень: нуль у товарі, але не в регіонах.
-        movement({ at: at("05"), region, good: a, cents: 700 }),
-        movement({ at: at("05"), region: second, good: a, cents: -700 }),
+        // Квітень: нуль у товарі, але не в регіонах.
+        movement({ at: at("04"), region, good: a, cents: 700 }),
+        movement({ at: at("04"), region: second, good: a, cents: -700 }),
+        // Травень, останній: нуль за повним ключем, але не в документах — у
+        // місячних підсумках руху немає.
+        movement({ at: at("05"), region, good: a, cents: 500 }),
+        movement({ at: at("05"), region, good: a, cents: -500 }),
       ]
       await seedMovements(env.owner, moved)
       const open: Dates = { from: "2025-01-01", to: null }
