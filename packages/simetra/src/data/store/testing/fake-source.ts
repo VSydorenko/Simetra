@@ -951,7 +951,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const history = tableOf(op.object).get(id)
     if (history !== undefined && valueAt(history, clock) !== null)
       // Як ядро запису: другого рядка ключ не дає.
-      throw new CommandFailure({ code: "command.conflict", reason: "exists" })
+      throw new CommandFailure({
+        code: "command.conflict",
+        reason: "exists",
+        object: op.object,
+      })
     const version = write(op.object, id, { ...op.values })
     writeSections(op.object, id, version, op.tabularSections)
     return answerOf(op.object, id, version, "create", null)

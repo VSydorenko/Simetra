@@ -1601,6 +1601,7 @@ describe("CoreSource: run and version", () => {
       error: {
         code: "command.conflict",
         reason: "version",
+        object: TASK,
         currentVersion: next,
         fate: "not_applied",
       },

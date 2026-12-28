@@ -266,6 +266,7 @@ describe("principal provision through the runtime", () => {
                 error: {
                   code: "command.conflict",
                   reason: "exists",
+                  object: users.id,
                   fate: "not_applied",
                 },
                 serverHash: catalog.snapshotHash,
