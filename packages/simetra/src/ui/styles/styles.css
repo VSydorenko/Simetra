@@ -1903,7 +1903,7 @@
     accent-color: var(--color-accent);
   }
 
-  .simetra-report__filter > label:not(.simetra-report__mark) {
+  .simetra-report__field {
     overflow-wrap: anywhere;
     font-size: var(--text-sm);
   }
@@ -1914,6 +1914,21 @@
     justify-content: space-between;
     min-width: 0;
     font-weight: var(--font-weight-normal);
+  }
+
+  .simetra-report__held {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    min-width: 0;
+    min-height: var(--spacing-control-md);
+    font-size: var(--text-sm);
+  }
+
+  .simetra-report__held > small {
+    flex: none;
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
   }
 
   .simetra-report__filter[data-on="false"] > .simetra-button {
@@ -2005,6 +2020,34 @@
     outline-offset: -2px;
   }
 
+  /* Серед іншого на сторінці: висота за вмістом, далі гортається сам аркуш */
+  .simetra-report[data-part] {
+    flex: none;
+    min-height: 0;
+  }
+
+  .simetra-report[data-part] > .simetra-report__top {
+    justify-content: flex-end;
+    /* Відступ згори вже дала вкладка картки чи сусід над звітом */
+    padding-top: 0;
+  }
+
+  .simetra-report[data-part] > .simetra-report__top > .simetra-report__title {
+    font-size: var(--text-base);
+    letter-spacing: normal;
+  }
+
+  .simetra-report[data-part] > .simetra-report__main,
+  .simetra-report[data-part] .simetra-report__out,
+  .simetra-report[data-part] .simetra-sheet {
+    flex: none;
+  }
+
+  .simetra-report[data-part] .simetra-sheet__area {
+    flex: none;
+    max-height: var(--spacing-area-max);
+  }
+
   @container simetra-report (min-width: 760px) {
     .simetra-report[data-quick="panel"] > .simetra-report__main {
       flex-direction: row-reverse;
@@ -2052,6 +2095,7 @@
       row-gap: var(--spacing);
     }
 
+    .simetra-report[data-quick="panel"] .simetra-report__held,
     .simetra-report[data-quick="panel"]
       .simetra-report__filter
       > .simetra-button {

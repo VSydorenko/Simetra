@@ -330,7 +330,10 @@ describe("the interface section", () => {
       }
     }
     collect(client.interface!.objects)
-    expect(FORM_ELEMENT_TYPES.filter((type) => !types.has(type))).toEqual([])
+    // Звіту потрібен регістр: його елемент доводить `report-element.test.ts`.
+    expect(FORM_ELEMENT_TYPES.filter((type) => !types.has(type))).toEqual([
+      "report",
+    ])
     const parameters = client.interface!.components[0]!.parameters
     expect(new Set(parameters.map((p) => p.type))).toEqual(
       new Set(LOGICAL_TYPES)

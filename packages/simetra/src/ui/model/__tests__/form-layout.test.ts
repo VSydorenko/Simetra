@@ -92,6 +92,7 @@ const say = (node: FormNode): string => {
     case "text":
       return `"${node.text.en}"`
     case "relatedList":
+    case "report":
       return `<${Number(node.id.slice(-12))}>`
     case "group":
       return `(${node.title?.en ?? ""}: ${node.nodes.map(say).join(" ")})`
@@ -101,7 +102,7 @@ const said = ({ main, tabs }: FormLayout) => ({
   main: main.map(say).join(" "),
   tabs: tabs.map(
     ({ name, nodes }) =>
-      `${"title" in name ? name.title.en : "section" in name ? name.section : `${name.among ? "among " : ""}${say(name.list)}`} = ${nodes.map(say).join(" ")}`
+      `${"title" in name ? name.title.en : "section" in name ? name.section : "report" in name ? `report ${Number(name.report.slice(-12))}` : `${name.among ? "among " : ""}${say(name.list)}`} = ${nodes.map(say).join(" ")}`
   ),
 })
 
@@ -310,9 +311,37 @@ it("сховане: списку немає ні вкладкою, ні на ч�
       ],
     },
     ALL,
-    ({ attribute }) => attribute === uuid(3)
+    (element) => element.type === "relatedList" && element.attribute === uuid(3)
   )
   expect(said(one).tabs).toEqual(["<41> = <41>"])
+})
+
+it("звіт — вкладка, як пов'язаний список: зі своєю назвою чи назвою звіту", () => {
+  const report = (id: number, title?: string): CatalogFormElement => ({
+    ...{ type: "report", id: uuid(id), report: uuid(70), field: uuid(71) },
+    ...(title === undefined ? {} : { title: { en: title } }),
+    ...own,
+  })
+  const form = {
+    arrangement: "stream",
+    threshold: 4,
+    elements: [a, report(60), group(30, b, report(61, "Mine"))],
+  } as const
+  const elements = [
+    ...form.elements,
+    tabs([91, "Both", c, report(62)], [92, "Numbers", report(63)]),
+  ]
+  const layout = (has: () => boolean, folder = false) =>
+    said(formLayout(entry, { ...form, elements }, () => true, has, folder)).tabs
+  expect(layout(ALL)).toEqual([
+    "report 70 = <60>",
+    "Mine = <61>",
+    "Both = c <62>",
+    "Numbers = <63>",
+  ])
+  expect(layout(() => false)).toEqual(["Both = c"])
+  // За ключем групи чисел не буває: порожній звіт читався б як «продажів немає».
+  expect(layout(ALL, true)).toEqual([])
 })
 
 it("смуга полів має той самий ключ, хоч частину їх сховано", () => {

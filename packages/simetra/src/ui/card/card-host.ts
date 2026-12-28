@@ -89,7 +89,7 @@ import {
 } from "./form-body"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
 import { LinesTable } from "./lines-table"
-import { useRelatedLists, useRelatedTabs } from "./related-list"
+import { useRelatedElements, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
 import { RecordHeading, RecordMarks, useObjectTitles } from "./record-heading"
 import {
@@ -1194,9 +1194,9 @@ export function CardScreen(props: {
   const ownRoot = useRef<HTMLDivElement | null>(null)
   const root = props.place ?? ownRoot
   const { open, setOpen, show, choose } = useOpenTab(object, id, root)
-  const lists = useRelatedLists(entry, rowScope, creating, open)
+  const relatedShown = useRelatedElements(entry, rowScope, creating, open)
   const folder = isFolder(entry, draft.values)
-  const layout = useFormLayout(entry, fields, lists.has, folder)
+  const layout = useFormLayout(entry, fields, relatedShown.has, folder)
   const places = useMemo(() => placesOf(layout), [layout])
   const registers = useMovementRegisters(object)
   // «Основного» новий запис може ще не мати: тоді відкрито першу вкладку, і вона
@@ -1307,7 +1307,11 @@ export function CardScreen(props: {
       : fields.find(({ name }) => fieldErrors[name] === error)
 
   useHeldLayout(root)
-  const related = useRelatedTabs({ object, id, rowScope }, root, lists.waits)
+  const related = useRelatedTabs(
+    { object, id, rowScope },
+    root,
+    relatedShown.waits
+  )
   // Чиста картка перехід уже відпустила: введене тепер зникло б без питання.
   useBlockedInput(root, leaving)
   useLayoutEffect(() => {
@@ -1443,7 +1447,7 @@ export function CardScreen(props: {
           movements: withMovements
             ? createElement(Movements, { registers, object, id, draft })
             : null,
-          list: related.list,
+          related: related.draw,
           field: (name) =>
             createElement(Field, {
               key: name,

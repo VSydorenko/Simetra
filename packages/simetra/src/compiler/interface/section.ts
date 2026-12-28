@@ -96,6 +96,20 @@ function leafOf(
         ),
         ...commonOf(element),
       }
+    case "report":
+      return {
+        type: "report",
+        id: idOf(element, pointer),
+        ...present("title", element.title),
+        report: address(`${pointer}/report`, "presentation.report"),
+        field: address(`${pointer}/field`, "presentation.reportField"),
+        ...present(
+          "variant",
+          element.variant &&
+            address(`${pointer}/variant`, "presentation.reportVariant")
+        ),
+        ...commonOf(element),
+      }
     case "component":
       return {
         type: "component",
