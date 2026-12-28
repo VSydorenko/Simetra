@@ -1,4 +1,4 @@
-import { parsePlPgSQLSync } from "@libpg-query/parser"
+import { parsePlPgSQLSync, scanSync } from "@libpg-query/parser"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import {
   loadPlpgsqlParser,
@@ -9,7 +9,11 @@ import {
 // Шпигун викликає справжній розбір: інші тести файлу мусять розбирати далі.
 vi.mock("@libpg-query/parser", async (orig) => {
   const real = await orig<typeof import("@libpg-query/parser")>()
-  return { ...real, parsePlPgSQLSync: vi.fn(real.parsePlPgSQLSync) }
+  return {
+    ...real,
+    parsePlPgSQLSync: vi.fn(real.parsePlPgSQLSync),
+    scanSync: vi.fn(real.scanSync),
+  }
 })
 
 let parse: PlpgsqlParser
@@ -467,11 +471,39 @@ describe("loadPlpgsqlParser", () => {
     ["an escape string", `E'${"x".repeat(9000)}'`],
     ["a quoted name", `(SELECT 1 AS "'${"x".repeat(9000)}'")`],
     ["a continued string", `'${"x".repeat(9000)}'\n'x'`],
+    // Продовження через сам `\r` вираз не бачить: його виказує лише сканер.
+    ["a string continued after CR", `'${"x".repeat(9000)}'\r'x'`],
   ])("refuses a long text it cannot prove to be a literal: %s", (_, text) => {
+    const scanned = vi.mocked(scanSync)
+    scanned.mockClear()
     expect(parse(afterLiteral(text))).toMatchObject({
       ok: false,
       unscanned: true,
     })
+    expect(scanned.mock.calls.filter(([t]) => t.length > 9000)).toEqual([])
+  })
+
+  it("reads a text whose replacement is not proven when nothing in it is long", () => {
+    // Вираз бере кінець вкладеного коментаря за рядок; сканер каже, що ні.
+    const nested = `/* /* */ '${"x".repeat(300)}' */ ''`
+    expect(parsed(afterLiteral(nested)).aliases).toEqual(["shadow"])
+  })
+
+  // На довгій лексемі сканер виходить за межі пам'яті модуля, спільного на
+  // процес: після серії збоїв він ламався б і на справних текстах.
+  it("never gives the scanner a long token, so later texts read the same", () => {
+    const text = (n: number) =>
+      afterLiteral(`'${n}'; b text := '${"x".repeat(9000 + n)}'`)
+    const short = afterLiteral("''")
+    const before = parsed(short)
+    const scanned = vi.mocked(scanSync)
+    scanned.mockClear()
+    for (let n = 0; n < 50; n++)
+      expect(parsed(text(n)).aliases).toEqual(["shadow"])
+    expect(scanned).toHaveBeenCalledTimes(50)
+    expect(scanned.mock.calls.filter(([t]) => t.length > 9000)).toEqual([])
+    // Пробіл у кінці — інший ключ кешу розбору.
+    expect(parsed(`${short} `)).toEqual(before)
   })
 
   it("caches results by text", () => {

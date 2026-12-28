@@ -200,50 +200,57 @@ function parseFunction(sql: string): PlpgsqlParse {
 const utf8 = new TextEncoder()
 
 /**
- * Коментар, квотоване ім'я, `$тег$…$тег$`, `E'…'` чи простий рядок. Вираз лише
- * шукає кандидатів на заміну: чи кандидат справді рядок, доводить сканер
- * Postgres.
+ * Коментар, текст у лапках чи `$тег$`, ім'я. Рядок береться з продовженнями
+ * через перевід рядка (друга група): для сканера це одна лексема. Вираз лише
+ * шукає кандидатів: чи замінений справді рядок, доводить сканер Postgres.
  */
-const QUOTED =
-  /--[^\n]*|\/\*[\s\S]*?\*\/|"[^"]*"|(\$(?:[^\W\d]\w*)?\$)[\s\S]*?\1|(?<!\w)[eE]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*'/g
+const LEXEME =
+  /--[^\n]*|\/\*[\s\S]*?\*\/|"[^"]*"|(\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)[\s\S]*?\1|(?:[eE]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*')((?:[ \t\r\f]|--[^\n]*)*\n(?:\s|--[^\n]*\n)*'(?:[^']|'')*')*|[\p{L}_][\p{L}\p{N}_$]*/gu
 
-/**
- * Рядок від цієї довжини замінюється: обгортка обриває відповідь на лексемі,
- * довшій за ~2 КБ в екранованому вигляді, а знак дає до шести байтів.
- */
+/** Простий рядок від цієї довжини замінюється ще до сканування. */
 const LONG_LITERAL = 256
 
 /**
- * Лексеми тексту без коментарів. Сканер обгортки не читає довгої лексеми, тож
- * після його збою довгі рядки замінює короткий заповнювач, якого в тексті немає.
- * Заміна чинна, лише коли сканер віддав окремою лексемою рівно `'заповнювач'`:
- * тоді там справді був простий рядок, а не коментар, `$…$`, ім'я, `E'…'` чи
- * частина рядка з продовженням. Без такого доказу текст непрочитаний —
- * `undefined`.
+ * Найдовша лексема, яку сканер обгортки читає надійно, у байтах екранованого
+ * JSON. На довшій (~1550) він виходить за межі своєї пам'яті, і це псує розбір
+ * наступних текстів процесу, тож такий текст до сканера не доходить.
+ */
+const SCANNED_TOKEN = 1500
+
+const scannable = (text: string) =>
+  text.length * 6 <= SCANNED_TOKEN ||
+  utf8.encode(JSON.stringify(text)).length <= SCANNED_TOKEN
+
+/**
+ * Лексеми тексту без коментарів. Довгі рядки спершу замінює короткий
+ * заповнювач, якого в тексті немає. Заміна чинна, лише коли сканер віддав
+ * окремою лексемою рівно `'заповнювач'`: тоді там справді був простий рядок, а
+ * не коментар, `$…$`, ім'я, `E'…'` чи частина рядка з продовженням. Без доказу
+ * сканується сам текст, якщо довгої лексеми в ньому немає; інакше він
+ * непрочитаний — `undefined`.
  */
 function scan(source: string): BodyToken[] | undefined {
   const tokensOf = (text: string) =>
     scanSync(text).tokens.filter(
       (t) => t.tokenName !== "SQL_COMMENT" && t.tokenName !== "C_COMMENT"
     )
-  try {
-    return tokensOf(source)
-  } catch {
-    // Далі — той самий текст без довгих рядків.
-  }
   let filler = "simetra_long_literal"
   while (source.includes(filler)) filler += "_"
   const literals: { text: string; short: string }[] = []
   let from = 0
   let shortened = ""
-  for (const { 0: text, index } of source.matchAll(QUOTED)) {
-    if (!text.startsWith("'") || text.length < LONG_LITERAL) continue
+  for (const match of source.matchAll(LEXEME)) {
+    const text = match[0]
+    const literal = text.startsWith("'") && match[2] === undefined
+    if (!literal || text.length < LONG_LITERAL) {
+      if (!scannable(text)) return undefined
+      continue
+    }
     const short = `'${filler}${literals.length}'`
     literals.push({ text, short })
-    shortened += source.slice(from, index) + short
-    from = index + text.length
+    shortened += source.slice(from, match.index) + short
+    from = match.index + text.length
   }
-  if (literals.length === 0) return undefined
   let shift = 0
   let next = 0
   const tokens = tokensOf(shortened + source.slice(from)).map((token) => {
@@ -255,7 +262,10 @@ function scan(source: string): BodyToken[] | undefined {
     shift += utf8.encode(literal.text).length - literal.short.length
     return { text: literal.text, start, end: token.end + shift }
   })
-  return next === literals.length ? tokens : undefined
+  if (next === literals.length) return tokens
+  return literals.every(({ text }) => scannable(text))
+    ? tokensOf(source)
+    : undefined
 }
 
 /** Лексема рядкового тіла: зсуви — у байтах UTF-8, як їх дає сканер. */
