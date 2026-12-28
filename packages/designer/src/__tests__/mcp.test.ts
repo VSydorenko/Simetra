@@ -44,7 +44,10 @@ import { expectClean } from "../../../simetra/test/support"
 const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // Гейт розміру описів `tools/list` (спека designer §3.2). Правило бюджету:
 // колишній бюджет + приріст × 1,05; резерв — дубль мапінгу без `$defs`.
-// Останній замір: джерело `turnoversByPeriod` у вході `data-read` з переліком
+// Останній замір: операція `write` регістра (вхід `data-command`) у схемі операції:
+// 57649 символів; до цього — 55424 (дерево без зміни):
+// 55525 + ceil((57649 − 55424) × 1,05) = 57862.
+// Раніше: джерело `turnoversByPeriod` у вході `data-read` з переліком
 // періодичностей (#1372): 55424 символи; до цього — 54839 (база гілки):
 // 54910 + ceil((55424 − 54839) × 1,05) = 55525.
 // Раніше: вид `Report` у переліках `kind` (кожне місце, де вид називає
@@ -109,7 +112,7 @@ const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // брати: між замірами каталог міг вирости іншими змінами.
 // Вхід `promote` — 4728 символів із 15120: його визначає
 // структура мапінгу (колонки розгортаються в корені й у кожній ТЧ), а не описи
-const TOOLS_LIST_BUDGET = 55525
+const TOOLS_LIST_BUDGET = 57862
 const clients: Client[] = []
 
 useTmpProjects()
@@ -502,7 +505,7 @@ describe("simetra mcp", TOOL_PIPELINE, () => {
     const { tools } = await (await connect(await project(), true)).listTools()
     const tool = tools.find((t) => t.name === "data-command")!
     expect(tool.description).toContain(
-      "create, update, markDeletion, delete, publish, unpublish, post, unpost."
+      "create, update, markDeletion, delete, publish, unpublish, post, unpost, write."
     )
     for (const action of ACT_REFUSED_ACTIONS)
       expect(tool.description).not.toContain(action)

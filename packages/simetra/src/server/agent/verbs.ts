@@ -9,7 +9,10 @@ import {
 /** The verb of an agent write tool. */
 export type AgentVerb = "write" | "remove"
 
-/** The verb of every runtime operation. */
+/**
+ * The verb of every runtime operation by its action; a `write` with the mode
+ * `replace` is the one exception ({@link operationVerb}).
+ */
 // Вичерпний запис за `OBJECT_OPERATIONS`: нова операція не компілюється без
 // рядка, тож не лишається поза дієсловами.
 export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
@@ -32,6 +35,8 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   // ключів §5.3); `describe` їх не показує.
   issuePrincipalKey: "write",
   revokePrincipalKey: "write",
+  // `replace` видаляє записи: його дієслово дає режим (`operationVerb`).
+  write: "write",
 }
 
 /** The actions of a verb an agent may run, in the order of `OBJECT_OPERATIONS`. */
@@ -41,11 +46,16 @@ export const actionsOf = (verb: AgentVerb): ObjectOperation[] =>
     (action) => OPERATION_VERBS[action] === verb && !isActRefused(action)
   )
 
-/** The verb of one operation. */
+/**
+ * The verb of one operation: that of its action, but `remove` for a `write`
+ * with the mode `replace`, which deletes the records it does not name.
+ */
 // Бере операцію, а не назву дії: дієслово запису регістра залежить від режиму
 // операції, а не лише від її дії.
 export const operationVerb = (op: Operation): AgentVerb =>
-  OPERATION_VERBS[op.action]
+  op.action === "write" && op.mode === "replace"
+    ? "remove"
+    : OPERATION_VERBS[op.action]
 
 /**
  * The verb of a batch, by its strongest operation: `remove` when any

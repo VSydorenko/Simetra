@@ -59,7 +59,7 @@ import { MARK_TARGET_UNKNOWN, SAVE_SHAPE_MISMATCH } from "./call-scope"
 import type { TransactionHandle } from "./db-transaction"
 import type { Statement } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
-import { encodeItem } from "./values"
+import { encodeItem, type RowOperation } from "./values"
 import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"
 import { newPrincipalKey, principalKeyHash } from "./principal-key"
 import {
@@ -95,7 +95,7 @@ export type PreparedOperation = PreparedFacts &
   )
 
 /** Операція до фактів пакета, яких ще не видно з неї самої. */
-type PreparedFacts = Operation & {
+type PreparedFacts = RowOperation & {
   id: string
   memberId?: string
   /**
@@ -137,7 +137,7 @@ function invalid(path?: string, pathKind?: ErrorPathKind): CommandError {
 
 function targetOf(
   catalog: RuntimeCatalog,
-  op: Operation
+  op: RowOperation
 ): Target | { error: CommandError } {
   const object = catalog.objects.find(
     (o) => o.kind === op.object.kind && o.name === op.object.name
@@ -157,7 +157,7 @@ function targetOf(
 function rootCreateOf(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): RootCreate | undefined {
   const root =
     op.action === "create" ? object.operations?.create?.root : undefined
@@ -204,7 +204,7 @@ function encodeMember(membership: RuntimeObject, values: unknown) {
 function rootInput(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): { id: string; memberId?: string } | { error: CommandError } {
   const creation = rootCreateOf(catalog, object, op)
   if (op.action !== "create") return { id: op.id }
@@ -245,7 +245,7 @@ function rootInput(
  */
 function encodeExpected(
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): { columns: Record<string, unknown> | null } | { error: CommandError } {
   if (op.action !== "update" || op.expectedValues === undefined) {
     return { columns: null }
@@ -264,7 +264,7 @@ function encodeExpected(
 
 // Без ключів зі значенням `undefined`: чернетку, яку хук повернув як є,
 // перевірка не відкине.
-const draftOf = (op: Operation): Draft<object> =>
+const draftOf = (op: RowOperation): Draft<object> =>
   op.action === "create" || op.action === "update"
     ? {
         ...(op.values === undefined ? {} : { values: op.values }),
@@ -368,7 +368,7 @@ export interface InputLimits {
  */
 function tabularOverLimit(
   object: RuntimeObject,
-  op: Operation,
+  op: RowOperation,
   max: number
 ): CommandError | undefined {
   if (op.action !== "create" && op.action !== "update") return undefined
@@ -425,6 +425,9 @@ export function prepareInput(
   const verified = new Map<string, boolean>()
   const keys: string[] = []
   const prepared = parsed.data.map((op, i) => {
+    // Фазу запису регістра цей рантайм ще не має: відмова до бази.
+    if (op.action === "write")
+      throw new Error("internal: the write phase of a register is not built")
     const found = targetOf(catalog, op)
     if ("error" in found) {
       // Невідомий об'єкт `object` не дає: операцію пакета називає індекс.
@@ -487,7 +490,7 @@ export function prepareInput(
  * змінює проведення; зняття позначки його не чіпає, тож іде нарівні з
  * відсутньою операцією.
  */
-function repostingOf(later: readonly Operation[]): Reposting {
+function repostingOf(later: readonly RowOperation[]): Reposting {
   const next = later.find(
     (op) =>
       op.action === "post" ||
@@ -545,7 +548,7 @@ const rowIdOf = (section: RuntimeSection, row: Record<string, unknown>) =>
  */
 function deleteOverlapOf(
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): string | undefined {
   if (op.action !== "update" || op.deleteIds === undefined) return undefined
   for (const [name, ids] of Object.entries(op.deleteIds)) {
@@ -847,7 +850,7 @@ async function runNested(
 function moduleOf(
   tx: TransactionHandle,
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): ObjectModule<object> | undefined {
   return OPERATION_EVENTS[op.action] === "write"
     ? tx.state.objectModules[`${object.kind}.${object.name}`]
@@ -1774,7 +1777,7 @@ export const actForbidden = (
 })
 
 /** Фаза відмови запису: оператори сигналу фази мапляться як її запис. */
-const writePhase = (object: RuntimeObject, op: Operation): ErrorPhase => ({
+const writePhase = (object: RuntimeObject, op: RowOperation): ErrorPhase => ({
   kind: "write",
   object,
   operation: op.action,
@@ -1876,7 +1879,7 @@ function decodeCoreRow(
 function recordChange(
   tx: TransactionHandle,
   object: RuntimeObject,
-  op: Operation,
+  op: RowOperation,
   { row, scope }: { row: Record<string, unknown>; scope: unknown },
   // Операція зміни, коли вона не дія фази: провізія змінює рядок як `update`.
   operation: ObjectOperation = op.action

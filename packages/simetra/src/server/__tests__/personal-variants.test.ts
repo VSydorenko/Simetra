@@ -5,7 +5,6 @@ import {
   CommandFailure,
   DOCUMENT_BODY_SCHEMAS,
   type MetadataRef,
-  type Operation,
   type RuntimeCatalog,
   type RuntimeObject,
 } from "simetra/model"
@@ -27,7 +26,7 @@ import {
   AgentWriteRefused,
 } from "../agent"
 import { mapDatabaseError } from "../errors"
-import { encodeItem } from "../values"
+import { encodeItem, type RowOperation } from "../values"
 import { ID } from "./fixtures"
 
 /**
@@ -72,7 +71,7 @@ const body = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
-const operation = (action: "create" | "update"): Operation => ({
+const operation = (action: "create" | "update"): RowOperation => ({
   action,
   object: REF,
   id: ID,
@@ -228,7 +227,7 @@ describe("the agent does not see an object closed to act", () => {
       action: "issueInvitation",
       object: REF,
       id: ID,
-    } as unknown as Operation
+    } as unknown as RowOperation
     await expect(agent().execute(session, [issue])).rejects.toThrow(
       AgentWriteRefused
     )
@@ -236,7 +235,7 @@ describe("the agent does not see an object closed to act", () => {
 
   it("refuses a batch with it in any place before the runtime", async () => {
     calls.length = 0
-    const first: Operation = { action: "create", object: ref(), id: ID }
+    const first: RowOperation = { action: "create", object: ref(), id: ID }
     expect(
       await failureOf(agent().execute(session, [first, operation("create")]))
     ).toStrictEqual({
