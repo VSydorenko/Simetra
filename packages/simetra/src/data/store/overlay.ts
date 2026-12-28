@@ -741,6 +741,36 @@ function policyOf(error: CommandError): Policy {
   }
 }
 
+/**
+ * Caller errors of the header `values` of `create`, `update` and `fill` and of
+ * the `creatorMember` record: a name outside the fields the operation writes
+ * (`headerWriteFields`) — the key, the version or an attribute without the
+ * grant. `call` — what the caller called, for the text of the error.
+ */
+export function refuseUnwritable(
+  action: "create" | "update",
+  call: What,
+  entry: CatalogEntry,
+  values: Values,
+  source: "values" | "creatorMember" = "values"
+): void {
+  // Той самий перелік судить T3 (`operationFits` через `objectColumns`):
+  // поле поза ним пішло б на дріт, і T3 відмовив би `stale-client` —
+  // хибно, бо каталоги збігаються. Гранти — статичні колонки ролі команд
+  // (однакові для всіх користувачів; право судить сервер), тож це помилка
+  // викликача, а не відмова права.
+  const writable = headerWriteFields(entry, action)
+  const writes = new Set(writable.map((f) => f.name))
+  const refused = Object.keys(values).find((name) => !writes.has(name))
+  if (refused !== undefined)
+    throw new DataError(
+      "data.field-not-writable",
+      source === "values"
+        ? what`${call}: values name ${knownField(entry.attributes, refused)}, which the ${ident(action)} does not write; it writes: ${namesOf(writable)}`
+        : what`${call}: creatorMember names ${knownField(entry.attributes, refused)}, which the membership object ${ident(`${entry.kind}.${entry.name}`)} does not write; it writes: ${namesOf(writable)}`
+    )
+}
+
 export function createOverlay(deps: {
   session: Session
   source: StoreSource
@@ -2775,36 +2805,6 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Caller errors of the header `values` of `create` and `update` and of the
-   * `creatorMember` record: a name outside the fields the operation writes
-   * (`headerWriteFields`) — the key, the version or an attribute without the
-   * grant.
-   */
-  function refuseUnwritable(
-    action: "create" | "update",
-    objectName: Ident,
-    entry: CatalogEntry,
-    values: Values,
-    source: "values" | "creatorMember" = "values"
-  ): void {
-    // Той самий перелік судить T3 (`operationFits` через `objectColumns`):
-    // поле поза ним пішло б на дріт, і T3 відмовив би `stale-client` —
-    // хибно, бо каталоги збігаються. Гранти — статичні колонки ролі команд
-    // (однакові для всіх користувачів; право судить сервер), тож це помилка
-    // викликача, а не відмова права.
-    const writable = headerWriteFields(entry, action)
-    const writes = new Set(writable.map((f) => f.name))
-    const refused = Object.keys(values).find((name) => !writes.has(name))
-    if (refused !== undefined)
-      throw new DataError(
-        "data.field-not-writable",
-        source === "values"
-          ? what`${ident(action)} on ${objectName}: values name ${knownField(entry.attributes, refused)}, which the ${ident(action)} does not write; it writes: ${namesOf(writable)}`
-          : what`${ident(action)} on ${objectName}: creatorMember names ${knownField(entry.attributes, refused)}, which the membership object ${ident(`${entry.kind}.${entry.name}`)} does not write; it writes: ${namesOf(writable)}`
-      )
-  }
-
-  /**
    * Мутація наявного рядка: `update` або `post`, з полями чи без них. Поля пише
    * `update` пакета, тож помилки викликача в них — помилки `update`.
    */
@@ -2842,7 +2842,7 @@ export function createOverlay(deps: {
     })
     if (!mapped.ok && "unknown" in mapped)
       throw unknownAttribute("update", on, o.entry.attributes)
-    refuseUnwritable("update", on, o.entry, values)
+    refuseUnwritable("update", what`update on ${on}`, o.entry, values)
     const baseValues = (options as Partial<UpdateOptions>).baseValues
     const based = baseValues !== undefined
     // Поле без клітинки не звірити й не покласти в `expectedValues`: така
@@ -2954,9 +2954,15 @@ export function createOverlay(deps: {
           ? membership
           : undefined
       )
-    refuseUnwritable("create", on, o.entry, values)
+    refuseUnwritable("create", what`create on ${on}`, o.entry, values)
     if (creatorMember !== undefined && membership !== undefined)
-      refuseUnwritable("create", on, membership, creatorMember, "creatorMember")
+      refuseUnwritable(
+        "create",
+        what`create on ${on}`,
+        membership,
+        creatorMember,
+        "creatorMember"
+      )
     const sent = Object.freeze({ ...values })
     // У черзі чекає лише створення ключа, який ще перечитують після
     // `unknown`: відмова осіла, а місце ключа зайняте.

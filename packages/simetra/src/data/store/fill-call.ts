@@ -20,6 +20,7 @@ import { DataError, ident, namesOf, what } from "../errors"
 import type { FillOptions, FillOutcome, FillRequest } from "../fill"
 import { checkLines, isRowKey } from "./command-package"
 import type { CoreSession } from "./core"
+import { refuseUnwritable } from "./overlay"
 import type { SectionLines, Values } from "./types"
 
 /*
@@ -124,6 +125,8 @@ function wireRequest(
     )
   )
     throw unknown(entry.attributes)
+  // Лише `content`: реквізит із самої причини людина могла змінити інакше.
+  refuseUnwritable(isNew ? "create" : "update", on, entry, values)
   const placeToWire = (
     attribute: CatalogEntryAttribute,
     change: FillChange
