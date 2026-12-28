@@ -10,6 +10,7 @@ import {
   OBJECT_ID,
   SECTION_ID,
   catalogEntryAttribute,
+  catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import type { FillOptions, FillRequest } from "../../fill"
 import { createFillCall } from "../fill-call"
@@ -56,10 +57,12 @@ interface Sent {
   fail(error: unknown): Promise<void>
 }
 
-async function opened(timeoutMs = 10_000) {
-  const h = harness({ objects: [{ ...DOC, rights: undefined }, org] })
-  h.core.onRightsChange(() => {})
-  await settle()
+async function opened(timeoutMs = 10_000, withRights = true) {
+  const h = harness({ objects: [{ ...DOC, rights: catalogRights() }, org] })
+  if (withRights) {
+    h.core.onRightsChange(() => {})
+    await settle()
+  }
   const sent: Sent[] = []
   const call = createFillCall({
     core: h.core,
@@ -341,6 +344,19 @@ describe("the content nobody may see any more", () => {
     await loseRows(h.core, h.fake)
     const { seen, sent } = await h.ask(fresh(S))
     await sent!.answer(ANSWER)
+    expect(seen.outcome).toMatchObject({ status: "filled" })
+  })
+
+  // Без очікування сам прихід першого знімка скидав би відповідь.
+  it("the first snapshot is awaited, so it does not drop the answer", async () => {
+    const h = await opened(10_000, false)
+    h.fake.holdRights = true
+    const { seen, sent } = await h.ask()
+    expect(sent).toBeUndefined()
+    h.fake.holdRights = false
+    h.fake.releaseRights()
+    await settle()
+    await h.sent[0]!.answer(ANSWER)
     expect(seen.outcome).toMatchObject({ status: "filled" })
   })
 
