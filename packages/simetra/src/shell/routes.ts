@@ -98,6 +98,50 @@ const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
 })
 
 /**
+ * Адреса сторінки, доки екран живий: `pick` — частина, якою він володіє.
+ * `isOver` — чи стоїть над сторінкою запис зі стану запису історії.
+ */
+function usePageSearch<Search extends object>(
+  pick: (search: Search) => Search,
+  isOver?: (state: object) => boolean
+) {
+  const search = useSearch({ strict: false }) as Search
+  const navigate = useNavigate()
+  const router = useRouter()
+  const here = useMatch({ strict: false }).pathname
+  const onSearch = useCallback(
+    async (
+      change: (latest: Search) => Search,
+      { replace }: { replace: boolean }
+    ): Promise<Search> => {
+      const settled = () => pick(router.latestLocation.search as Search)
+      // Людина вже йде на іншу сторінку, а ця ще на екрані, доки та
+      // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
+      if (!isSamePath(router.latestLocation.pathname, here)) return settled()
+      const over = isOver?.(router.latestLocation.state) === true
+      await navigate({
+        to: ".",
+        search: (all: Search) => {
+          const own = pick(all)
+          const gone = Object.keys(own).map((name) => [name, undefined])
+          // Параметри застосунку лишаються; `undefined` з адреси зникає.
+          return { ...all, ...Object.fromEntries(gone), ...change(own) }
+        },
+        // Поруч із відкритим записом список живий: нова адреса без стану
+        // закрила б його. Запис лишається, тож це не вихід, і сторож картки
+        // не питає; а новий запис історії «Назад» проходив би, не
+        // закриваючи запису.
+        ...(isOver === undefined ? {} : { state: true, ignoreBlocker: over }),
+        replace: replace || over,
+      } as never)
+      return settled()
+    },
+    [navigate, router, here, pick, isOver]
+  )
+  return { here, search, onSearch }
+}
+
+/**
  * The route options of the standard list of an object: the filter, the sort and
  * the searched text in the page address (`filter`, `sort`, `q`), a loader that preloads the list view
  * (narrowed to `selectedScope` of the router context), the `ListHost`
@@ -113,6 +157,7 @@ export function entityListRoute(
 ) {
   // Дескриптор звіряється на рівні модуля: хибний маршрут падає на імпорті.
   const { entry, catalog, timezone } = entryOf(entity)
+  const isOver = (state: object) => recordOver(state, entity.ref) !== undefined
   return {
     // Лише бере своє: хибне судить `ListHost`, бо людина має про нього дізнатись.
     validateSearch: (search: Record<string, unknown>): ListSearch =>
@@ -147,45 +192,7 @@ export function entityListRoute(
       ])
     },
     component: function EntityList(): ReactElement {
-      const search = useSearch({ strict: false }) as ListSearch
-      const navigate = useNavigate()
-      const router = useRouter()
-      const here = useMatch({ strict: false }).pathname
-      const onSearch = useCallback(
-        async (
-          change: (latest: ListSearch) => ListSearch,
-          { replace }: { replace: boolean }
-        ): Promise<ListSearch> => {
-          const settled = () =>
-            listSearch(router.latestLocation.search as ListSearch)
-          // Людина вже йде на іншу сторінку, а ця ще на екрані, доки та
-          // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
-          if (!isSamePath(router.latestLocation.pathname, here))
-            return settled()
-          const isOver =
-            recordOver(router.latestLocation.state, entity.ref) !== undefined
-          await navigate({
-            to: ".",
-            search: (all: ListSearch) => ({
-              // Параметри застосунку лишаються; `undefined` з адреси зникає.
-              ...all,
-              sort: undefined,
-              filter: undefined,
-              q: undefined,
-              ...change(listSearch(all)),
-            }),
-            // Поруч із відкритим записом список живий: нова адреса без стану
-            // закрила б його. Запис лишається, тож це не вихід, і сторож картки
-            // не питає; а новий запис історії «Назад» проходив би, не
-            // закриваючи запису.
-            state: true,
-            ignoreBlocker: isOver,
-            replace: replace || isOver,
-          } as never)
-          return settled()
-        },
-        [navigate, router, here]
-      )
+      const { here, search, onSearch } = usePageSearch(listSearch, isOver)
       return createElement(RecordsOver, {
         entity,
         here,
@@ -364,35 +371,8 @@ export function registerRoute(register: RegisterDescriptor) {
       staleReloadMode: "blocking" as const,
     },
     component: function RegisterPage(): ReactElement {
-      const search = useSearch({ strict: false }) as RegisterSearch
+      const { search, onSearch } = usePageSearch(registerSearch)
       const { today } = useLoaderData({ strict: false }) as { today: string }
-      const router = useRouter()
-      const navigate = useNavigate()
-      const here = useMatch({ strict: false }).pathname
-      const onSearch = useCallback(
-        async (
-          change: (latest: RegisterSearch) => RegisterSearch,
-          { replace }: { replace: boolean }
-        ): Promise<RegisterSearch> => {
-          const settled = () =>
-            registerSearch(router.latestLocation.search as RegisterSearch)
-          // Людина вже йде на іншу сторінку: її адреса — не цього регістра.
-          if (!isSamePath(router.latestLocation.pathname, here))
-            return settled()
-          await navigate({
-            to: ".",
-            search: (all: RegisterSearch) => ({
-              // Параметри застосунку лишаються; `undefined` з адреси зникає.
-              ...all,
-              ...{ sort: undefined, filter: undefined, at: undefined },
-              ...change(registerSearch(all)),
-            }),
-            replace,
-          } as never)
-          return settled()
-        },
-        [navigate, router, here]
-      )
       return createElement(RegisterHost, {
         ...{ register: register.ref, page: true, today, search, onSearch },
       })
