@@ -7,7 +7,6 @@ import {
   type ElementTarget,
 } from "simetra/compiler"
 import {
-  KIND_REGISTRY,
   judgeCatalogCompatibility,
   type ClientCatalog,
   type RuntimeCatalog,
@@ -112,13 +111,21 @@ describe("events diagnostics", () => {
     ).toEqual([`file.unknown-key ${RATE} /events`])
   })
 
-  it("поле events є в схемі лише видів з фактом реєстру", () => {
-    for (const [kind, def] of Object.entries(KIND_REGISTRY)) {
-      const { shape } = def.schema as unknown as {
-        shape: Record<string, unknown>
-      }
-      expect("events" in shape, kind).toBe(def.events !== undefined)
-    }
+  it.each([
+    ["невідома подія", { event: "onWrite" }, "file.schema /events/0/event"],
+    [
+      "порожній whenChanged",
+      { event: "filling", whenChanged: [] },
+      "file.schema /events/0/whenChanged",
+    ],
+    [
+      "зайвий ключ",
+      { event: "filling", title: "Fill" },
+      "file.unknown-key /events/0/title",
+    ],
+  ])("схема не приймає: %s", async (_case, entry, refusal) => {
+    const [code, pointer] = refusal.split(" ")
+    expect(await orderErrors([entry])).toEqual([`${code} ${DOC} ${pointer}`])
   })
 
   it("реквізит шапки, date, number і реквізит ТЧ — чисто", async () => {
@@ -143,7 +150,7 @@ describe("events diagnostics", () => {
     ["невідоме ім'я", "absent"],
     ["лінивий за типом", "note"],
     ["лінивий за оголошенням", "scan"],
-    ["ключ", "id"],
+    ["ключ", "ref"],
     ["перехід", "posted"],
     ["позначка", "deletionMark"],
     ["версія", "version"],
@@ -176,6 +183,21 @@ describe("events diagnostics", () => {
       ).toEqual([`events.when-changed-autosave ${PARTY} /events/0/whenChanged`])
     }
   )
+
+  // Платформну колонку «Користувачів» пише вставка провізії, а не людина.
+  it("довідник ролі users: userKind не змінює людина", async () => {
+    expect(
+      await errorsOf({
+        [PARTY]: catalog("Party", {
+          role: "users",
+          scope: "none",
+          saveMode: "explicit",
+          events: [filling(["userKind"])],
+        }),
+        [PARTY_MODULE]: "",
+      })
+    ).toEqual([`events.when-changed ${PARTY} /events/0/whenChanged/0`])
+  })
 
   it("filling без whenChanged на autosave дозволено", async () => {
     expect(

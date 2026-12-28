@@ -112,7 +112,6 @@ export const documentKind: KindDefinition = {
   referenceable: true,
   compositeIndexes: true,
   saveMode: "explicit",
-  events: ["filling"],
   presentation: true,
   defaultIcon: "file-text",
   identifiedElements: presentationIdentifiedElements,

@@ -108,8 +108,8 @@ function writablePaths(
       paths.add(`${section.name}.${attribute.name}`)
     }
   }
-  const table = mainTableIn(tables, object.id!)
-  if (table === undefined) return paths
+  // Події мають лише види з таблицею, а модель з помилками сюди не доходить.
+  const table = mainTableIn(tables, object.id!)!
   const kind = KIND_REGISTRY[object.kind]
   const users = kind.catalogRole?.(object.data) === "users"
   const { base, update } = commandWriteColumns(table, {
@@ -131,7 +131,8 @@ function writablePaths(
   ])
   for (const def of kind.standardColumns(object.data, undefined)) {
     const column = findStandardColumn(table, def, style)?.name
-    if (column === undefined || def.load === "lazy") continue
+    // Лінивий стандартний реквізит є лише в ролі без ключа `events`.
+    if (column === undefined) continue
     if (written.has(column) && !excluded.has(column)) {
       paths.add(standardLogicalName(def, style))
     }

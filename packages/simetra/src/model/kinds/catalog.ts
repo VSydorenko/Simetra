@@ -776,7 +776,6 @@ export const catalogKind: KindDefinition = {
       : []
   },
   saveMode: "autosave",
-  events: ["filling"],
   presentation: true,
   defaultIcon: "book",
   identifiedElements: presentationIdentifiedElements,

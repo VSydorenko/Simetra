@@ -77,7 +77,8 @@ export interface HookContext {
    * moment is returned as it is; today's day or nothing gives "now", one value
    * for the whole attempt from the database clock; any other day gives the last
    * instant of that day in the project time zone. An invalid value is refused.
-   * The application passes the date itself: `ctx.at(draft.values.date)`.
+   * The application passes the date itself: `ctx.at(draft.values?.date)`.
+   * Works in `filling` and `beforeWrite`.
    */
   at(value?: string | null): string
   /** The row of the phase. */
@@ -196,24 +197,36 @@ export type FillingContext = Pick<
   "object" | "user" | "act" | "read" | "at" | "diagnose"
 >
 
+/** A row of a tabular section in `filling`: any of its cells, each may be `null`. */
+type FillRow<R> = { [K in keyof R]?: R[K] | null }
+
+/** Sections by the entity type, as in `WrittenRow`: each a whole array of rows. */
+type FillSections<E> = E extends { tabularSections: infer S }
+  ? {
+      [K in keyof S]?: S[K] extends readonly (infer R)[] ? FillRow<R>[] : never
+    }
+  : Record<string, Record<string, unknown>[]>
+
 /**
  * The full candidate `filling` gets: the defaults or the stored row under the
  * working values of the caller, with every row of every tabular section. An
- * erased value is `null`, also on a required attribute.
+ * erased value is `null`, also on a required attribute. The `date` of a
+ * document may be a day `YYYY-MM-DD`, a moment or absent.
  */
 export interface FillDraft<E> {
   /** Attributes only: a tabular section goes to `tabularSections`. */
-  values?: { [K in keyof EntityHeader<E>]?: EntityHeader<E>[K] | null }
+  values?: FillRow<EntityHeader<E>>
   /** Whole section arrays. */
-  tabularSections?: Record<string, Record<string, unknown>[]>
+  tabularSections?: FillSections<E>
 }
 
 /**
  * What `filling` returns: the changes, in the shape of a draft. An absent key
  * leaves the value as it is and `null` erases it; a returned tabular section is
- * the whole array of its rows, and the server gives a key to a row without one.
- * The result must be consistent in itself: no form handler runs after it, so a
- * price comes together with the amount computed from it.
+ * the whole array of its rows. A row may omit cells and its key: the server
+ * gives a key to a new row. The result must be consistent in itself: no form
+ * handler runs after it, so a price comes together with the amount computed
+ * from it.
  */
 export type FillResult<E> = FillDraft<E>
 

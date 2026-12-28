@@ -18,7 +18,7 @@ import type { MetadataKind } from "../schemas/metadata-kind"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { parsePublicRead, type PublicRead } from "../schemas/public-read"
 import type { SaveMode } from "../schemas/save-mode"
-import type { ObjectEvent, ObjectEventName } from "../schemas/object-events"
+import type { ObjectEvent } from "../schemas/object-events"
 import type {
   AccessMapping,
   CustomAction,
@@ -786,11 +786,6 @@ export interface KindDefinition {
    */
   saveMode?: SaveMode
   /**
-   * Події, які вид дозволяє оголосити в `events`. Поле є в схемі лише там, де
-   * є цей факт, тож решту видів відмовляє сама схема (`file.unknown-key`).
-   */
-  events?: readonly ObjectEventName[]
-  /**
    * Вид приймає `presentation` (спека UI-1 §5.1): поле є в схемі лише там,
    * де є цей факт, а реквізити шапки виду несуть ознаки `offerToUser` і
    * `filledByCode`.
@@ -1299,10 +1294,6 @@ export function tabularParentColumn(): StandardColumnDef {
 // --- Пошук посилань -------------------------------------------------------
 
 /**
- * Колонки шапки, які пишуть кастомні дії (`effects.header`): посилання на
- * власні колонки об'єкта, тож перейменування реквізиту бачить індекс.
- */
-/**
  * Імена `whenChanged`: реквізит шапки чи пара `<ТЧ>.<реквізит>`. Обидві
  * частини пари мають один pointer, тож кожна несе свій проміжок, і
  * перейменування переписує лише свою. Невідоме ім'я звітує правило подій
@@ -1339,6 +1330,10 @@ export function objectEventReferences(obj: {
   )
 }
 
+/**
+ * Колонки шапки, які пишуть кастомні дії (`effects.header`): посилання на
+ * власні колонки об'єкта, тож перейменування реквізиту бачить індекс.
+ */
 export function customActionReferences(obj: {
   customActions: readonly CustomAction[]
 }): FoundElementReference[] {

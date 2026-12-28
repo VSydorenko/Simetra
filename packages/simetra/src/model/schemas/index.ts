@@ -48,7 +48,6 @@ export {
   objectEventSchema,
   objectEventsSchema,
   type ObjectEvent,
-  type ObjectEventName,
 } from "./object-events"
 export {
   DEFAULT_SEARCH_MODE,

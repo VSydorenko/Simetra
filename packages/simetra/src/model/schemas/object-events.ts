@@ -1,12 +1,10 @@
 import { z } from "zod"
 
 /**
- * Closed vocabulary of object events a metadata file may declare. Which events
- * an object has is a fact of its kind (`KindDefinition.events`).
+ * Closed vocabulary of object events a metadata file may declare. A kind takes
+ * events when its schema has the `events` key.
  */
 export const OBJECT_EVENTS = ["filling"] as const
-
-export type ObjectEventName = (typeof OBJECT_EVENTS)[number]
 
 /**
  * Оголошення подій об'єкта (спека життєвого циклу §5.5). Власного `id` запис не
