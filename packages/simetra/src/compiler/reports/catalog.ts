@@ -2,8 +2,11 @@ import {
   KIND_REGISTRY,
   REPORT_FORM_VERSION,
   parseExpression,
+  reportRecorderAvailable,
+  reportStandardColumns,
   type CatalogReportFormula,
   type ConditionTree,
+  type MetadataRef,
   type ReferenceRole,
   type Report,
   type ReportMeasure,
@@ -198,20 +201,24 @@ export interface CatalogFacts {
     objectId: string,
     table: RegisterContract["movements"]
   ) => unknown
+  /** Чи є об'єкт записом каталогу. */
+  inCatalog: (ref: MetadataRef) => boolean
 }
 
 /**
  * Хеш форми результату: джерела, колонки полів і показників, ресурси регістра
  * під показниками, дерева формул, `onlyBy` і масштаб формули. Ресурс входить
  * окремо від колонки: колонка підсумку не має `precision` і `scale`, а за
- * масштабом ресурсу типово округлюється формула. Версія форми входить, бо за
- * тим самим оголошенням стара вкладка складає налаштування старої форми. Назви,
- * підписи, розміщення швидких налаштувань і варіанти з їхнім виглядом не
- * входять: варіант — лише пропозиція налаштувань, застосовані вертаються в
- * результаті.
+ * масштабом ресурсу типово округлюється формула. Період і документ входять, бо
+ * звіт має їх без оголошення: документ — лише коли його можна взяти. Версія
+ * форми входить, бо за тим самим оголошенням стара вкладка складає налаштування
+ * старої форми. Назви, підписи, розміщення швидких налаштувань і варіанти з
+ * їхнім виглядом не входять: варіант — лише пропозиція налаштувань, застосовані
+ * вертаються в результаті.
  */
 function reportReadHashOf(
   report: Omit<RuntimeReport, "readHash">,
+  standard: Readonly<Record<string, unknown>>,
   columnOf: (source: string, column: string) => unknown,
   resourceOf: (source: string, resource: string) => unknown
 ): string {
@@ -221,6 +228,7 @@ function reportReadHashOf(
     canonicalize({
       form: REPORT_FORM_VERSION,
       ...present("scopeKind", report.scopeKind),
+      standard,
       sources: byId(report.sources).map((s) => ({
         id: s.id,
         register: s.register,
@@ -351,13 +359,20 @@ function reportOf(
     }
     const source = sourceOf(target([...at, "source"], "report.measureSource"))
     const resource = target([...at, "resource"], "report.resource")
-    const column = known(
-      known(reportTableOf(source.contract)).columns.find(
-        (c) =>
-          c.source?.resourceId === resource &&
-          c.source.measure === measure.value
-      )
-    ).name
+    const columnOf = (
+      table: ReturnType<typeof reportTableOf>,
+      value: string
+    ): string =>
+      known(
+        known(table).columns.find(
+          (c) => c.source?.resourceId === resource && c.source.measure === value
+        )
+      ).name
+    const table = reportTableOf(source.contract)
+    const byPeriod = source.contract.virtualTables.find(
+      (t) => t.kind === "turnoversByPeriod"
+    )
+    const column = columnOf(table, measure.value)
     return {
       ...header,
       source: source.id,
@@ -370,6 +385,14 @@ function reportOf(
         )
       ),
       column,
+      time:
+        measure.value === "opening" || measure.value === "closing"
+          ? {
+              opening: columnOf(table, "opening"),
+              receipt: columnOf(byPeriod, "receipt"),
+              expense: columnOf(byPeriod, "expense"),
+            }
+          : { turnover: columnOf(byPeriod, measure.value) },
     }
   }
 
@@ -395,10 +418,18 @@ function reportOf(
       variantOf(variant, v, target)
     ),
   }
+  // Джерело одне до Р4б, як і в `reportFieldColumns`.
+  const { period, recorder } = reportStandardColumns(sources[0]!.register)
   return {
     ...described,
     readHash: reportReadHashOf(
       described,
+      {
+        period: facts.shapeOf(period),
+        ...(reportRecorderAvailable(recorder, facts.inCatalog)
+          ? { recorder: facts.shapeOf(recorder) }
+          : {}),
+      },
       (source, column) =>
         facts.shapeOf(
           known(sourceOf(source).table.columns.find((c) => c.column === column))
