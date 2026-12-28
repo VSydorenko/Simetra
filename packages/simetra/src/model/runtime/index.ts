@@ -21,6 +21,7 @@ export {
   formulaMeasures,
   reportFieldColumns,
   reportRecorderAvailable,
+  reportRecorderInCatalog,
   reportStandardColumns,
   reportRef,
   reportVariantSettings,

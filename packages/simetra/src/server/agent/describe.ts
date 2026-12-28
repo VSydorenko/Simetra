@@ -3,7 +3,7 @@ import {
   keyColumnAttribute,
   REPORT_PERIOD_STEPS,
   REPORT_STANDARD_FIELDS,
-  reportRecorderAvailable,
+  reportRecorderInCatalog,
   reportRef,
   reportStandardColumns,
   reportVariantSettings,
@@ -409,9 +409,7 @@ export function describeReport(
   // а форма — з колонки оборотів за періодом. `recorder`, який запит відхилив
   // би, не названо.
   const standard = reportStandardColumns(registers[0]!)
-  const available = reportRecorderAvailable(standard.recorder, (ref) =>
-    catalog.objects.some((o) => o.kind === ref.kind && o.name === ref.name)
-  )
+  const available = reportRecorderInCatalog(catalog, registers[0]!)
   const standardFields = REPORT_STANDARD_FIELDS.filter(
     (name) => name !== "recorder" || available
   ).map((name): AgentReportField => ({

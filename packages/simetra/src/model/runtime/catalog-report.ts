@@ -296,6 +296,19 @@ export function reportRecorderAvailable(
   return targets.length > 0 && targets.every(({ object }) => inCatalog(object))
 }
 
+/**
+ * {@link reportRecorderAvailable} for a report over the register of a runtime
+ * catalog: one answer for a request and for what an agent is told.
+ */
+export const reportRecorderInCatalog = <A extends CatalogEntryAttribute>(
+  { objects }: { objects: readonly MetadataRef[] },
+  register: RegisterColumns<A>
+): boolean =>
+  reportRecorderAvailable(
+    reportStandardColumns(register).recorder,
+    ({ kind, name }) => objects.some((o) => o.kind === kind && o.name === name)
+  )
+
 /** The full settings of a declared variant: without its name, titles and look. */
 export function reportVariantSettings({
   id,
