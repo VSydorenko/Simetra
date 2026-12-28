@@ -50,6 +50,16 @@ describe("a condition and its filter", () => {
     [string, Partial<CatalogEntryAttribute>, ListCondition, ReportFilter]
   >([
     ["reference", REF, { in: [A, B] }, leaf("in", [A, B])],
+    [
+      "all but these",
+      REF,
+      { except: [A, B] },
+      {
+        where: {
+          or: [leaf("isNull").where, { not: leaf("in", [A, B]).where }],
+        },
+      },
+    ],
     ["empty", REF, { empty: true }, leaf("isNull")],
     ["text", { type: "String" }, { eq: "x" }, leaf("eq", "x")],
     [
@@ -103,6 +113,20 @@ describe("a condition and its filter", () => {
     ["does not equal", REF, leaf("ne", A)],
     ["or", REF, { where: { or: [leaf("eq", A).where, leaf("eq", B).where] } }],
     ["not", REF, { where: { not: leaf("eq", A).where } }],
+    // Без «порожнє» рядки без значення відпадають: це інша умова, ніж «крім».
+    ["not in", REF, { where: { not: leaf("in", [A]).where } }],
+    [
+      "emptiness of another field",
+      REF,
+      {
+        where: {
+          or: [
+            leaf("isNull", undefined, G).where,
+            { not: leaf("in", [A]).where },
+          ],
+        },
+      },
+    ],
     ["another field", REF, leaf("eq", A, G)],
     ["two fields", REF, both(leaf("eq", A), leaf("eq", B, G))],
     ["a strict bound", { type: "Integer" }, leaf("lt", 7)],

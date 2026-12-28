@@ -6,15 +6,20 @@ import {
   useState,
   type ReactElement,
 } from "react"
-import { useResult } from "simetra/data/react"
+import { useResult, type UseResultInput } from "simetra/data/react"
 import type { DataRuntime } from "simetra/data"
-import type { CatalogEntryRegister, CatalogIndex } from "simetra/model"
+import {
+  dayInZone,
+  type CatalogEntryRegister,
+  type CatalogIndex,
+  type Filter,
+} from "simetra/model"
 import { PageTitle, useCatalogIndex, useTimeZone } from "../catalog"
 import type { FieldColumn } from "../fields"
-import { ListBar, useListAddress } from "../list/list-bar"
+import { ListBar, ListBars, useListAddress } from "../list/list-bar"
 import type { ListSearch } from "../list/list-address"
 import { ChoiceNotice } from "../list/columns-button"
-import { useListChoice } from "../list/list-choice"
+import { useListChoice, type ListChoice } from "../list/list-choice"
 import { NothingFound, useTableFocus } from "../list/list-table"
 import { useTexts } from "../messages"
 import {
@@ -30,8 +35,13 @@ import {
   usualOrder,
   type RegisterSearch,
 } from "./register-address"
+import { useInForce } from "./in-force"
 import { registerColumns } from "./register-columns"
-import { RegisterStatus, RegisterTable } from "./register-table"
+import {
+  RegisterStatus,
+  RegisterTable,
+  type RegisterTableProps,
+} from "./register-table"
 import { SliceSwitch } from "./slice-switch"
 
 export interface RegisterHostProps {
@@ -80,6 +90,14 @@ export const preloadRegisterColumns = (
   catalog: CatalogIndex
 ): Promise<void> => preloadChoice(runtime, catalog, "listVariant", register.id)
 
+/** The register stands inside a card, not on a page of its own; internal. */
+export interface RegisterPart {
+  /** The dimension that names the record of the card, and the condition on it. */
+  pinned: { readonly column: string; readonly condition: Filter }
+  /** The title is on the screen; a tab with nothing else says it already. */
+  titled: boolean
+}
+
 /**
  * The standard screen of a register, on the parts of the standard list: the
  * movements of an accumulation register, or the records of an information
@@ -98,7 +116,7 @@ export function RegisterHost(props: RegisterHostProps): ReactElement {
     target: register.id,
     anew: false,
     children: (choice) =>
-      createElement(RegisterScreen, {
+      createElement(ChosenRegister, {
         // Інший регістр — інший екран: ні відбору, ні вибору старого.
         key: register.id,
         ...props,
@@ -108,13 +126,79 @@ export function RegisterHost(props: RegisterHostProps): ReactElement {
   }) as ReactElement
 }
 
+function ChosenRegister({
+  choice,
+  ...props
+}: RegisterHostProps & {
+  entry: CatalogEntryRegister
+  choice: ChosenDocumentChoice<"listVariant">
+}): ReactElement {
+  const known = useRegisterColumns(props.entry)
+  const offered = useMemo(() => ({ available: known, usual: known }), [known])
+  const { columns, edit, problem } = useListChoice(offered, choice)
+  return createElement(RegisterScreen, {
+    ...props,
+    known,
+    columns,
+    choice: choice.available
+      ? { store: choice.object, edit, problem }
+      : undefined,
+  })
+}
+
+/**
+ * {@link RegisterHost} inside a card: the records of one dimension value, as
+ * high as they are, up to a limit. It has no choice of columns: the choice is
+ * kept for the register, and one made without the pinned dimension would take
+ * that dimension off the page of the register.
+ */
+export function PartRegister(
+  props: Required<Pick<RegisterHostProps, "register" | "search">> & {
+    onSearch(change: (latest: RegisterSearch) => RegisterSearch): void
+    part: RegisterPart
+  }
+): ReactElement {
+  const { register, part } = props
+  const entry = registerOf(useCatalogIndex(), register)
+  const all = useRegisterColumns(entry)
+  const { column } = part.pinned
+  // Вимір у кожному рядку той самий.
+  const known = useMemo(
+    () => all.filter(({ name }) => name !== column),
+    [all, column]
+  )
+  const timezone = useTimeZone()
+  // День читається раз: вкладку малює браузер, коли права вже відомі.
+  const [today] = useState(() => dayInZone(new Date().toISOString(), timezone))
+  return createElement(RegisterScreen, {
+    ...props,
+    ...{ entry, known, today, columns: known },
+    choice: undefined,
+  })
+}
+
+function useRegisterColumns(
+  entry: CatalogEntryRegister
+): readonly FieldColumn[] {
+  const { message } = useTexts()
+  return useMemo(() => registerColumns(entry, message), [entry, message])
+}
+
 function RegisterScreen(
   props: RegisterHostProps & {
     entry: CatalogEntryRegister
-    choice: ChosenDocumentChoice<"listVariant">
+    /** Every column a person may see and filter by here. */
+    known: readonly FieldColumn[]
+    /** The shown ones; `undefined` — the choice is still being read. */
+    columns: readonly FieldColumn[] | undefined
+    /** What keeps the choice of columns; without it there is nothing to choose. */
+    choice:
+      (Pick<ListChoice, "edit" | "problem"> & { store: string }) | undefined
+    part?: RegisterPart
   }
 ): ReactElement {
-  const { register: object, entry, choice, today, onSearch } = props
+  const { register: object, entry, known, choice, today, part } = props
+  const { onSearch } = props
   const catalog = useCatalogIndex()
   const { message, title } = useTexts()
   const timezone = useTimeZone()
@@ -125,16 +209,10 @@ function RegisterScreen(
   const titleOf = ({ name, attribute }: FieldColumn) =>
     title(`catalog.${object}.${name}`, attribute.title, name)
 
-  const offered = useMemo(() => {
-    const columns = registerColumns(entry, message)
-    return { available: columns, usual: columns }
-  }, [entry, message])
-  const known = offered.available
-  const chosen = useListChoice(offered, choice)
-
+  const pinned = part?.pinned.condition
   const read = (search: RegisterSearch) =>
     resolveRegister(entry, catalog, known, {
-      ...{ search, timezone, today, selectedScope },
+      ...{ search, timezone, today, selectedScope, pinned },
     })
   const [ownAt, setOwnAt] = useState<unknown>()
   const usual = useMemo(() => usualOrder(entry), [entry])
@@ -158,9 +236,9 @@ function RegisterScreen(
     onChange: () => {},
   })
   const at = onSearch === undefined ? ownAt : props.search?.at
-  const { input, address, order, date } = useMemo(
+  const { input, inForce, address, order, date } = useMemo(
     () => read({ ...listed, at }),
-    [entry, catalog, known, listed, at, timezone, today, selectedScope]
+    [entry, catalog, known, listed, at, timezone, today, selectedScope, pinned]
   )
   const onSlice = (next: string | undefined) => {
     if (onSearch === undefined) return setOwnAt(next)
@@ -187,74 +265,102 @@ function RegisterScreen(
   const grid = useRef<HTMLDivElement | null>(null)
   const onFocus = useTableFocus(grid)
   const isFiltered = address.filter.size > 0
+  const table: RegisterTableProps = {
+    register: entry,
+    view,
+    columns: props.columns,
+    grid,
+    labelledBy: titleId,
+    titleOf,
+    order,
+    onSort: change.onSort,
+    size: part === undefined ? "page" : "content",
+    contentKey,
+    empty: createElement(NothingFound, {
+      title: message(
+        date === undefined ? "register.empty" : "register.emptyOnDate"
+      ),
+      text: undefined,
+      isFiltered,
+      onClearSearch: () => {},
+      onResetFilter: () => change.onFilter(() => new Map()),
+    }),
+  }
   return createElement(
     "div",
     {
       "data-region": "register",
       "data-object": object,
       "data-view-state": viewStateOf(view.status),
-      className: "simetra-list simetra-list--page",
+      className: `simetra-list simetra-list--${part === undefined ? "page" : "part"}`,
       onFocus,
     },
     createElement(
-      "div",
-      { className: "simetra-list__top" },
-      createElement(
-        "h1",
-        { id: titleId, className: "simetra-list__title" },
-        name
-      ),
-      props.page ? createElement(PageTitle, null, name) : null,
+      ListBars,
+      { untitled: part?.titled === false },
       createElement(
         "div",
-        { "data-region": "panel", className: "simetra-list__panel" },
-        createElement(RegisterStatus, { view, hasFilter: true })
-      )
-    ),
-    createElement(ListBar, {
-      known,
-      available: known,
-      shown: chosen.columns ?? [],
-      titleOf,
-      address,
-      order,
-      change,
-      rowScope: scope ? { kind: scope.kind, value: scope.value } : null,
-      store: choice.available ? choice.object : undefined,
-      edit: chosen.edit,
-      reasonId,
-      grid,
-      search: hasSlice(entry)
-        ? createElement(SliceSwitch, { date, onChange: onSlice })
-        : undefined,
-    }),
-    choice.available
-      ? createElement(ChoiceNotice, {
-          store: choice.object,
-          problem: chosen.problem,
-          id: reasonId,
-        })
-      : null,
-    createElement(RegisterTable, {
-      register: entry,
-      view,
-      columns: chosen.columns,
-      grid,
-      labelledBy: titleId,
-      titleOf,
-      order,
-      onSort: change.onSort,
-      size: "page",
-      contentKey,
-      empty: createElement(NothingFound, {
-        title: message(
-          date === undefined ? "register.empty" : "register.emptyOnDate"
+        { className: "simetra-list__top" },
+        createElement(
+          part === undefined ? "h1" : "h2",
+          {
+            id: titleId,
+            className:
+              part?.titled === false
+                ? "simetra-hidden-text"
+                : "simetra-list__title",
+          },
+          name
         ),
-        text: undefined,
-        isFiltered,
-        onClearSearch: () => {},
-        onResetFilter: () => change.onFilter(() => new Map()),
-      }),
-    })
+        props.page ? createElement(PageTitle, null, name) : null,
+        createElement(
+          "div",
+          { "data-region": "panel", className: "simetra-list__panel" },
+          createElement(RegisterStatus, { view, hasFilter: true })
+        )
+      ),
+      createElement(ListBar, {
+        known,
+        available: known,
+        shown: props.columns ?? [],
+        titleOf,
+        address,
+        order,
+        change,
+        rowScope: scope ? { kind: scope.kind, value: scope.value } : null,
+        store: choice?.store,
+        edit: choice?.edit,
+        reasonId,
+        grid,
+        search: hasSlice(entry)
+          ? createElement(SliceSwitch, { date, onChange: onSlice })
+          : undefined,
+      })
+    ),
+    choice === undefined
+      ? null
+      : createElement(ChoiceNotice, {
+          store: choice.store,
+          problem: choice.problem,
+          id: reasonId,
+        }),
+    // Лише в картці: на сторінці зріз був би на кожен ключ регістра.
+    part === undefined || inForce === undefined
+      ? createElement(RegisterTable, table)
+      : createElement(MarkedTable, { ...table, inForce })
   )
+}
+
+/** {@link RegisterTable} that marks the records in force. */
+function MarkedTable({
+  inForce,
+  ...props
+}: RegisterTableProps & { inForce: UseResultInput["query"] }): ReactElement {
+  const isInForce = useInForce(
+    props.register,
+    props.view,
+    inForce,
+    props.contentKey
+  )
+  return createElement(RegisterTable, { ...props, isInForce })
 }

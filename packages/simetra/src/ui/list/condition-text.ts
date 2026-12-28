@@ -37,6 +37,14 @@ export function ConditionText(props: {
       return [
         createElement(ValueList, { attribute, values: condition.in, rowScope }),
       ]
+    if ("except" in condition)
+      return [
+        message("filter.except"),
+        " ",
+        createElement(ValueList, {
+          ...{ attribute, values: condition.except, rowScope },
+        }),
+      ]
     const { from, to } = condition
     if (to === undefined) return [message("period.start"), " ", value(from)]
     if (from === undefined) return [message("period.end"), " ", value(to)]

@@ -65,21 +65,37 @@ export function resolveRegister(
   register: CatalogEntryRegister,
   catalog: CatalogIndex,
   columns: readonly FieldColumn[],
-  options: RegisterQueryOptions
+  options: RegisterQueryOptions & {
+    /** What every read is narrowed by besides the address: the record of a card. */
+    pinned?: Filter | undefined
+  }
 ): {
   /** What `useResult` reads. */
   input: UseResultInput
+  /**
+   * The records in force today, narrowed by nothing a person chose; `undefined`
+   * — the register tells no such thing, or the query already reads those.
+   */
+  inForce: UseResultInput["query"] | undefined
   address: ListAddress
   order: OrderBy
   /** The date the records are in force on; `undefined` — all of them. */
   date: string | undefined
 } {
-  const { search, timezone, today } = options
+  const { search, timezone, today, pinned } = options
   const scope = registerScope(register, catalog, options.selectedScope ?? {})
-  const fixed: Filter[] =
-    scope === undefined
+  const fixed: Filter[] = [
+    ...(scope === undefined
       ? []
-      : [{ attribute: scope.attribute, op: "eq", value: scope.value }]
+      : [
+          {
+            attribute: scope.attribute,
+            op: "eq" as const,
+            value: scope.value,
+          },
+        ]),
+    ...(pinned === undefined ? [] : [pinned]),
+  ]
   const usual = usualOrder(register)
   const read = readListAddress(columns, search, { timezone, fixed, usual })
   const wanted = hasSlice(register) ? dateOf(search.at, today) : undefined
@@ -89,22 +105,34 @@ export function resolveRegister(
       ? read
       : { ...read, dropped: [...read.dropped, "at"] }
   const order = address.orderBy ?? usual
-  const [first, ...rest] = [...fixed, ...address.conditions]
+  const now = hasSlice(register) ? zonedDayEnd(today, timezone) : undefined
+  const sliceAt = (moment: string) =>
+    ({ virtualTable: "sliceLast", at: moment }) as const
+  const queryOf = (
+    source: UseResultInput["query"]["source"],
+    [first, ...rest]: readonly Filter[]
+  ): UseResultInput["query"] => ({
+    register: { kind: register.kind, name: register.name },
+    source,
+    ...(first === undefined
+      ? {}
+      : { where: rest.length === 0 ? first : { and: [first, ...rest] } }),
+  })
   return {
     input: {
       query: {
-        register: { kind: register.kind, name: register.name },
-        source:
-          at === undefined
-            ? registerTable(register)
-            : { virtualTable: "sliceLast", at },
-        ...(first === undefined
-          ? {}
-          : { where: rest.length === 0 ? first : { and: [first, ...rest] } }),
+        ...queryOf(at === undefined ? registerTable(register) : sliceAt(at), [
+          ...fixed,
+          ...address.conditions,
+        ]),
         ...(order.length === 0 ? {} : { orderBy: order }),
       },
       include: refInclude(columns, catalog),
     },
+    inForce:
+      now === undefined || at !== undefined
+        ? undefined
+        : queryOf(sliceAt(now), fixed),
     address,
     order,
     date: at === undefined ? undefined : wanted,

@@ -1,11 +1,4 @@
-import {
-  createElement,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  type ReactElement,
-} from "react"
+import { createElement, useId, useMemo, useRef, type ReactElement } from "react"
 import { useCanEach, useResult } from "simetra/data/react"
 import type { CatalogEntryRegister } from "simetra/model"
 import type { FormState } from "simetra/ui/model"
@@ -21,6 +14,7 @@ import {
   standardColumn,
 } from "../register/register-columns"
 import { RegisterStatus, RegisterTable } from "../register/register-table"
+import { useRereadOnChange } from "../register/reread-on-change"
 import { postingColumns } from "./posting"
 
 /** The movements of one document in one register. */
@@ -59,19 +53,8 @@ function RegisterMovements(props: {
     include,
   })
   // Власна команда вигляду регістра не зачіпає, а сигналів застосунок може не
-  // мати: перечитує нова версія документа. Показ вигляд читає сам.
-  const opened = useRef(false)
-  useEffect(
-    () => () => {
-      opened.current = false
-    },
-    []
-  )
-  useEffect(() => {
-    if (opened.current) view.refresh()
-    opened.current = true
-    // `refresh` новий на кожен знімок: залежність від нього читала б без кінця.
-  }, [version])
+  // мати: перечитує нова версія документа.
+  useRereadOnChange(view, version)
   const path = `catalog.${register.kind}.${register.name}`
   const name = title(path, register.title, register.name)
   return createElement(

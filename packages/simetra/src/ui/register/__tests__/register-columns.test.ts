@@ -37,6 +37,15 @@ describe("колонки регістра", () => {
     expect(names(lines.visible)).toEqual(["goods", "period"])
   })
 
+  // Картка товару: вимір закріплено, і його серед колонок немає.
+  it("вузький рядок без вимірів: період і число зверху", () => {
+    const columns = registerColumns(PRICES).filter((c) => c.name !== "goods")
+    const shape = rowShape(PRICES, columns)
+    expect(names([shape.lead!, shape.value!])).toEqual(["period", "price"])
+    const [price] = columns.filter(({ name }) => name === "price")
+    expect(rowShape(PRICES, [price!]).value).toBeUndefined()
+  })
+
   it("два ресурси чи забагато колонок — двох ліній немає", () => {
     const two = {
       ...PRICES,

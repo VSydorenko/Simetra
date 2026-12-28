@@ -11,6 +11,7 @@ import {
 import type { FieldColumn } from "../fields"
 import {
   conditionKind,
+  exceptOf,
   readListAddress,
   type ConditionKind,
   type ListCondition,
@@ -114,6 +115,11 @@ export function conditionOf(
   { where }: ReportFilter,
   timezone: string
 ): ListCondition | undefined {
+  const other = exceptOf(where as Filter)
+  if (other !== undefined)
+    return other.attribute === column.name && kinds.includes("except")
+      ? { except: other.values }
+      : undefined
   const leaves = leavesOf(where as Filter)?.map((leaf) =>
     // Для посилання форма знає лише перелік; рівність — перелік з одного.
     leaf.op === "eq" && !kinds.includes("eq")

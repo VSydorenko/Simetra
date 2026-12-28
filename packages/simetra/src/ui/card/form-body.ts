@@ -230,7 +230,7 @@ export function FormBody(
   }
 ): ReactElement {
   const { object, entry, layout, movements, marks, onOpen } = props
-  const { byId } = useCatalogIndex()
+  const { byId, registerById } = useCatalogIndex()
   const { message, title } = useTexts()
   const text: Drawing["text"] = (id, own) =>
     title(`catalog.${object}.${id}`, own, "")
@@ -244,7 +244,9 @@ export function FormBody(
       name
     )
   const listTitle = (list: RelatedListNode, among: boolean): string => {
-    const { kind, name, title: own, attributes } = byId.get(list.object)!
+    const target = registerById.get(list.object) ?? byId.get(list.object)!
+    const { kind, name, title: own } = target
+    const attributes = "fields" in target ? target.fields : target.attributes
     const path = `catalog.${kind}.${name}`
     const said = title(path, own, name)
     const by = attributes.find(({ id }) => id === list.attribute)
