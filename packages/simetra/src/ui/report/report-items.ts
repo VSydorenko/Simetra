@@ -73,7 +73,8 @@ export type OpenReport = (report: string, options?: OpenReportOptions) => void
 
 /**
  * The items of one report: called when the menu of a cell opens, at once and
- * without waiting for anything. An item that has no sense for the cell is not
+ * without waiting for anything; on a page without a clipboard, such as one
+ * outside HTTPS, also when the pointer comes to a cell. An item that has no sense for the cell is not
  * returned. They stand first, so a double press on a number runs the first one.
  */
 export type ReportItemsOf = (

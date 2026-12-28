@@ -605,6 +605,17 @@ describe("the menu of a cell", () => {
     expect(copied(place(o, 5, 0))).toEqual([["text/plain", "Bolt"]])
   })
 
+  // Мутація: пункти питають і там, де меню є й без них.
+  it("with a clipboard every menu has «Copy»: hovering asks the application nothing", () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText() {} } })
+    const asked = vi.fn(menuOf)
+    const o = mount({ menuOf: asked })
+    fireEvent.mouseOver(place(o, 1, 1))
+    expect(place(o, 1, 1).hasAttribute("data-pressable")).toBe(true)
+    expect(asked).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
   it("without actions a press on a number opens nothing", () => {
     const o = mount()
     act(() => void fireEvent.click(place(o, 1, 1), { detail: 1 }))

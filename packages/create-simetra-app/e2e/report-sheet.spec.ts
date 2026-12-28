@@ -171,20 +171,32 @@ test("a number with a menu looks like a link under the pointer; an empty one doe
   }
   const LINK = ["underline", "pointer"]
   const PLAIN = ["none", "auto"]
+  // У DOM лише рядки біля вікна: «Разом» — аж унизу першої таблиці.
+  const reach = async (row: string) => {
+    const { cell } = looks(row, 1)
+    await expect(async () => {
+      const step = (await cell.count()) > 0 ? 0 : 300
+      await area.evaluate((node, by) => void (node.scrollTop += by), step)
+      expect(step).toBe(0)
+    }).toPass({ intervals: [50] })
+    await cell.scrollIntoViewIfNeeded()
+  }
   // Рядок, підсумок групи й «Разом».
   for (const row of ["c0p0d1", "c0", "total"]) {
     const { cell, of } = looks(row, 1)
-    await cell.scrollIntoViewIfNeeded()
+    await reach(row)
     expect(await of(), row).toEqual(PLAIN)
     await cell.hover()
     expect(await of(), row).toEqual(LINK)
   }
+  await area.evaluate((node) => void (node.scrollTop = 0))
   const { cell, of } = looks("c0p0d0", 0)
-  await cell.scrollIntoViewIfNeeded()
   await cell.hover()
   expect(await of()).toEqual(PLAIN)
+  await looks("c0", 1).cell.hover()
+  await cell.hover()
   // Попереднє число вже не посилання.
-  expect(await looks("total", 1).of()).toEqual(PLAIN)
+  expect(await looks("c0", 1).of()).toEqual(PLAIN)
   await cell.click()
   await expect(page.getByRole("menu")).toHaveCount(0)
   await looks("c0", 1).cell.click()

@@ -92,6 +92,9 @@ interface CellMenu {
 export const columnTitle = ({ over, title }: SheetPart["columns"][number]) =>
   over === "" ? title : `${over} · ${title}`
 
+/** Поза HTTPS буфера немає; `Ctrl+C` там діє й далі. */
+const clipboardOf = () => navigator.clipboard as Clipboard | undefined
+
 const collapseKey = (part: string, row: string) => `${part} ${row}`
 
 /** Рядки поза згорнутими групами. */
@@ -276,8 +279,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     const press = pressOf(place)
     if (menuOf === undefined || press === undefined) return []
     const items = menuOf(press)
-    // Поза HTTPS буфера немає; `Ctrl+C` там діє й далі.
-    const clipboard = navigator.clipboard as Clipboard | undefined
+    const clipboard = clipboardOf()
     return clipboard === undefined
       ? items
       : [
@@ -339,7 +341,10 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     return (
       press !== undefined &&
       press.cell?.type !== "missing" &&
-      itemsOf(place).length > 0
+      menuOf !== undefined &&
+      // «Копіювати» є в кожному меню, тож пунктів питаємо лише без нього: серед них
+      // код застосунку, а він діє на відкриття меню, не на рух миші.
+      (clipboardOf() !== undefined || itemsOf(place).length > 0)
     )
   }
   // Позначку ставимо на саму клітинку, а не через стан: наведення не малює рядків,
