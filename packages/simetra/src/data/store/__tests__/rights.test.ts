@@ -18,6 +18,7 @@ import {
   canSubscribe,
   deniesSomePair,
   judgeCan,
+  judgeRows,
   readAllowed,
   rightsFactsOf,
   type CanAnswer,
@@ -379,9 +380,7 @@ describe("canSubscribe", () => {
         topic(HOURS, SCOPE, OTHER),
         false,
       ],
-      // Відоме обмеження: запис регістра не несе `publicRead`, тож клієнт
-      // судить лише рядок права, хоч база такий канал відкрила б.
-      ["без рядка read (зокрема publicRead)", snap([]), topic(HOURS), false],
+      ["без рядка read", snap([]), topic(HOURS), false],
       ["нескоуплений з global", snap([shared()], []), plain, true],
       [
         "нескоуплений з everyUser",
@@ -410,6 +409,17 @@ describe("canSubscribe", () => {
     ]
     it.each(registerCases)("%s", (_name, snapshot, channel, expected) => {
       expect(canSubscribe(snapshot, channel, catalog)).toBe(expected)
+    })
+
+    // Як і в об'єкта: канал відкрито без рядка `read` і поза своїми скоупами.
+    it("publicRead регістра без рядка read", () => {
+      const open = catalogIndex(
+        [],
+        registers().map((r) => ({ ...r, publicRead: "authenticated" }))
+      )
+      expect(canSubscribe(snap([], []), topic(HOURS), open)).toBe(true)
+      expect(canSubscribe(snap([], []), plain, open)).toBe(true)
+      expect(canSubscribe(snap([], [], null), topic(HOURS), open)).toBe(false)
     })
   })
 })
@@ -1287,6 +1297,122 @@ describe("judgeCan: the class of an unknown", () => {
   ]
   it.each(cases)("%s", (_name, snapshot, entry, options, window, expected) => {
     expect(judgeCan(snapshot, "read", entry, options, window)).toBe(expected)
+  })
+})
+
+// Пункт меню регістра: зникнути може лише те, чого людина напевно не читає,
+// а зайвий пункт відкрив би порожній екран.
+describe("judgeRows: read of a register by the rows of the snapshot", () => {
+  const hours = (over: Partial<RightsRow> = {}) =>
+    row({ object: HOURS_LABEL, ...over })
+  const container = (scope: string | null) =>
+    hours({ level: "container", container: CONTAINER, scope })
+  const scopedRegister = { kindLabel: HOURS_LABEL, scopeKind: KIND }
+  const plain = { kindLabel: HOURS_LABEL, scopeKind: undefined }
+  const open = (publicRead: "anon" | "authenticated") => ({
+    ...scopedRegister,
+    publicRead,
+  })
+  const guest = snap([], [], null)
+  it.each<
+    [
+      string,
+      RightsSnapshot | undefined,
+      Parameters<typeof judgeRows>[2],
+      string | null | undefined,
+      false | "snapshot" | "server",
+    ]
+  >([
+    ["знімка немає", undefined, scopedRegister, SCOPE, "snapshot"],
+    ["знімка немає, publicRead", undefined, open("anon"), SCOPE, "snapshot"],
+    ["рядків немає", snap([]), scopedRegister, SCOPE, false],
+    ["рядків немає, без скоупу", snap([]), scopedRegister, undefined, false],
+    ["рядок скоупу", snap([hours()]), scopedRegister, SCOPE, "server"],
+    [
+      "лише рядок, обмежений виміром",
+      snap([hours({ extent: "dimension", dimensionId: OTHER })]),
+      scopedRegister,
+      SCOPE,
+      "server",
+    ],
+    [
+      "лише контейнер цього скоупу",
+      snap([container(SCOPE)]),
+      scopedRegister,
+      SCOPE,
+      "server",
+    ],
+    [
+      "лише контейнер без скоупу",
+      snap([container(null)]),
+      scopedRegister,
+      SCOPE,
+      "server",
+    ],
+    [
+      "лише контейнер чужого скоупу",
+      snap([container(OTHER)]),
+      scopedRegister,
+      SCOPE,
+      false,
+    ],
+    [
+      "лише рядок чужого скоупу",
+      snap([hours({ scope: OTHER })]),
+      scopedRegister,
+      SCOPE,
+      false,
+    ],
+    [
+      "рядок чужого скоупу, скоупу не названо",
+      snap([hours({ scope: OTHER })]),
+      scopedRegister,
+      null,
+      "server",
+    ],
+    [
+      "глобальний рядок скоупленого не відкриває",
+      snap([hours({ level: "global", scope: null })]),
+      scopedRegister,
+      SCOPE,
+      false,
+    ],
+    [
+      "нескоуплений скоупу питання не читає",
+      snap([hours({ level: "global", scope: null })]),
+      plain,
+      SCOPE,
+      "server",
+    ],
+    [
+      "рядок іншої дії",
+      snap([hours({ action: "write" })]),
+      scopedRegister,
+      SCOPE,
+      false,
+    ],
+    ["рядок іншого об'єкта", snap([row()]), scopedRegister, SCOPE, false],
+    [
+      "publicRead authenticated без рядків, користувач",
+      snap([]),
+      open("authenticated"),
+      SCOPE,
+      "server",
+    ],
+    [
+      "publicRead authenticated без рядків, гість",
+      guest,
+      open("authenticated"),
+      undefined,
+      false,
+    ],
+    ["publicRead anon, гість", guest, open("anon"), undefined, "server"],
+  ])("%s", (_name, snapshot, target, scope, expected) => {
+    expect(judgeRows(snapshot, "read", target, scope)).toBe(expected)
+  })
+
+  it("publicRead не відкриває іншої дії", () => {
+    expect(judgeRows(snap([]), "write", open("anon"), SCOPE)).toBe(false)
   })
 })
 

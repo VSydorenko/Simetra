@@ -54,7 +54,7 @@ const actsInScope = (row: RightsRow, scope: string | null): boolean =>
  */
 const publicReadCovers = (
   snapshot: RightsSnapshot,
-  entry: CatalogEntry
+  entry: { readonly publicRead?: CatalogEntry["publicRead"] | undefined }
 ): boolean =>
   entry.publicRead === "anon" ||
   (entry.publicRead === "authenticated" && snapshot.userId !== null)
@@ -240,19 +240,40 @@ export function can(
   return action !== "read" && rows.length > 0 ? "unknown" : false
 }
 
+/** Що `judgeRows` знає про ціль: звіт не має ні скоупу питання, ні `publicRead`. */
+export interface RowsTarget {
+  readonly kindLabel: string
+  /** Вид скоупу, за яким ціль ділиться; немає — рядки судяться всі разом. */
+  readonly scopeKind?: string | undefined
+  readonly publicRead?: CatalogEntry["publicRead"] | undefined
+}
+
 /**
- * Право на дію над звітом (`use`). Звіт запису каталогу об'єктів не має, а
- * формує числа одразу за всіма скоупами, де людина має право, тож про один
- * скоуп не питаємо: `false` — лише без жодного рядка дії, решту судить сервер.
+ * Право на звіт (`use`) чи регістр (`read`) — за самими рядками знімка. Меж
+ * читання клієнт тут не знає (контракт прав є не в кожного регістра, у звіту
+ * його немає), тож `true` не буває: є рядок — вирішить база. `false` — лише
+ * коли жоден рядок дії не може нічого відкрити. Скоуплену ціль у названому
+ * скоупі відкриває рядок цього скоупу (`actsInScope`) чи рядок контейнера без
+ * скоупу: чий то контейнер, знімок не каже. Без скоупу в питанні досить
+ * будь-якого рядка дії. Звіт формує числа за всіма скоупами людини, тож його
+ * ціль виду скоупу не називає.
  */
-export function judgeReport(
+export function judgeRows(
   snapshot: RightsSnapshot | undefined,
   action: string,
-  kindLabel: string
+  target: RowsTarget,
+  scope?: string | null
 ): false | "snapshot" | "server" {
   if (snapshot === undefined) return "snapshot"
+  if (action === "read" && publicReadCovers(snapshot, target)) return "server"
+  const asked = target.scopeKind === undefined ? null : (scope ?? null)
   return snapshot.rights.some(
-    (r) => r.action === action && r.object === kindLabel
+    (r) =>
+      r.action === action &&
+      r.object === target.kindLabel &&
+      (asked === null ||
+        actsInScope(r, asked) ||
+        (r.level === "container" && r.scope === null))
   )
     ? "server"
     : false
@@ -312,9 +333,7 @@ export function answerOf(answer: CoreCanAnswer | undefined): CanAnswer {
  * скоупленого об'єкта скоупу не перевіряє, як і SQL. Інакше — скоуп у межі
  * тенанта й безрядкове право `read`: рядок рівня `scope` свого скоупу
  * (скоуплений) чи будь-який не контейнерний рядок (нескоуплений,
- * `has_right`). Лише контейнерне право канал не відкриває. `publicRead`
- * регістра каталог не несе, тож без рядка `read` такий канал база відкриває,
- * а клієнт — ні.
+ * `has_right`). Лише контейнерне право канал не відкриває.
  */
 export function canSubscribe(
   snapshot: RightsSnapshot,
