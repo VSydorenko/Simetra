@@ -1991,6 +1991,8 @@ describe("hook context", () => {
     "gives action, isNew, id and mark on %s",
     async (action, op, isNew, mark) => {
       const seen: BeforeWriteContext[] = []
+      // Адреса документа агента, а не id: регістр шляху значить
+      const act = { sub: "https://agent.example/Client/App.json" }
       const { runtime } = await withModules({
         "Catalog.Client": {
           beforeWrite({ ctx, draft }) {
@@ -2002,7 +2004,7 @@ describe("hook context", () => {
           },
         },
       })
-      await runtime.run({ ...session, act: { sub: "agent-1" } }, op)
+      await runtime.run({ ...session, act }, op)
       for (const ctx of seen) {
         expect({
           object: ctx.object,
@@ -2019,7 +2021,7 @@ describe("hook context", () => {
           isNew,
           mark,
           user: USER,
-          act: { sub: "agent-1" },
+          act,
         })
         // Інваріант 6: рівно ключі контракту — жодного клієнта бази.
         const expected = Object.keys(KEYS).filter(

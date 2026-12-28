@@ -166,7 +166,8 @@ export default defineObjectModule<Documents.GoodsIssue>({
   hook (`command.internal`, `candidate-section-unknown`).
 - On `markDeletion`, `publish` and `unpublish` `candidate` equals `stored`.
 - Ids come in lower case in every hook, as the database prints them: compare them and use them
-  as keys of a `Map` directly. An id inside a text attribute stays as it is.
+  as keys of a `Map` directly. An id inside a text attribute stays as it is, and so
+  does `ctx.act.sub`: it is the address of an agent, not an id.
 
 ## The context
 

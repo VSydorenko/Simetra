@@ -397,7 +397,7 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
   const common: FillingContext = {
     object: { kind: object.kind, name: object.name },
     user: tx.user,
-    ...(tx.act === undefined ? {} : { act: { sub: tx.act.sub.toLowerCase() } }),
+    ...(tx.act === undefined ? {} : { act: { sub: tx.act.sub } }),
     at(value) {
       if (!valid()) throw misuse()
       // Годинник процесу «зараз» не замінює: відповідь без часу — вада T3.
