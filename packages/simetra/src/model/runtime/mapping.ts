@@ -26,6 +26,7 @@ import type {
 } from "./interface-catalog"
 import type { Shortage } from "./module"
 import type { Operation } from "./operation"
+import type { Problem } from "./problem"
 import {
   errorAttributeFromWire,
   errorAttributeToWire,
@@ -729,26 +730,43 @@ export function operationFromWire(
 // ------------------------------------------------------- errors, changes
 
 /**
- * An error in wire form as the mappers see it: the read form plus the `fate`,
- * the `message` and the `operationIndex` of a write, which they keep untouched
- * (`wireCommandErrorSchema` refuses them).
+ * An error in wire form as the mappers see it: the read form plus the fields
+ * only a write has (`wireCommandErrorSchema` refuses them). The mappers translate
+ * the paths of `problems` and keep the rest untouched.
  */
 export type WireMappedError = WireCommandError &
-  Partial<Pick<WireWriteError, "fate" | "message" | "operationIndex">>
+  Partial<
+    Pick<
+      WireWriteError,
+      "fate" | "message" | "operationIndex" | "problems" | "problemsTruncated"
+    >
+  >
+
+/** Проблеми з перекладеними шляхами: місце в об'єкті відмови, як у `path`. */
+const mapProblems = (
+  problems: readonly Problem[],
+  map: (kind: ErrorPathKind, path: string) => string
+): Problem[] =>
+  problems.map((problem) =>
+    problem.path === undefined
+      ? problem
+      : { ...problem, path: map("attribute", problem.path) }
+  )
 
 /**
  * Maps a command error to its wire form: `object` becomes its UUID, `path`
  * maps through that object's entry by its `pathKind`, `attributes` map as
  * `attribute` paths (constraint attributes of the object, never prefixed), of a
- * register by its columns.
- * Without a known `object`, `path` and `attributes` stay unchanged (the
- * server sets `object` on every error with either).
+ * register by its columns, and the `path` of every problem as an `attribute`
+ * path. Without a known `object` all of them stay unchanged (the server sets
+ * `object` on every error with any).
  */
 export function errorToWire(
   index: CatalogIndex,
   error: CommandError
 ): WireMappedError {
-  const { object, path, pathKind, attributes, shortage, ...rest } = error
+  const { object, path, pathKind, attributes, shortage, problems, ...rest } =
+    error
   // Місце несумісності моделі (`section`, `id`) лишається в процесі: відмова
   // старту не має рантайму й дротом не йде.
   delete rest.section
@@ -774,6 +792,7 @@ export function errorToWire(
     ...(attributes === undefined
       ? {}
       : { attributes: attributes.map(constrained) }),
+    ...(problems === undefined ? {} : { problems: mapProblems(problems, map) }),
     ...(shortage === undefined
       ? {}
       : { shortage: shortageToWire(index, shortage) }),
@@ -785,7 +804,8 @@ export function errorFromWire(
   index: CatalogIndex,
   error: WireMappedError
 ): CommandError {
-  const { object, path, pathKind, attributes, shortage, ...rest } = error
+  const { object, path, pathKind, attributes, shortage, problems, ...rest } =
+    error
   const entry = object === undefined ? undefined : index.targetById.get(object)
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathFromWire(index, entry.id, kind, p)
@@ -803,6 +823,7 @@ export function errorFromWire(
     ...(attributes === undefined
       ? {}
       : { attributes: attributes.map(constrained) }),
+    ...(problems === undefined ? {} : { problems: mapProblems(problems, map) }),
   }
   // Схема передачі гарантує пару `path` + `pathKind`; половина пари
   // відкидається, а не пропускається далі без виду.

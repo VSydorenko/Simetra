@@ -4,6 +4,7 @@ import { COMMAND_CORE_ERRORS } from "./core"
 import type { LocalizedString } from "../schemas/localized-string"
 import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
+import type { Problem } from "./problem"
 
 /**
  * Error codes a command or the runtime factory reports
@@ -331,6 +332,14 @@ interface CommandErrorFields {
    * person and the agent, but not to the events of the technical journal.
    */
   message?: LocalizedString
+  /**
+   * All reasons of a write refused with `command.rejected`, found at once, up to
+   * `PROBLEMS_MAX`; `reason` is the code of the first one. Every `path` is of the
+   * kind `attribute` and names a place of `object`.
+   */
+  problems?: Problem[]
+  /** There were more problems than `problems` carries. */
+  problemsTruncated?: true
   /**
    * What became of the write (the diagnostic journal spec §5.3): set on every
    * error of a write and only there; it crosses the wire (`wireWriteErrorSchema`).

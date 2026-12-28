@@ -35,6 +35,7 @@ import {
   runOperationResultSchema,
 } from "./result"
 import { rejectMessageSchema } from "./reject-message"
+import { problemSchema, PROBLEMS_MAX } from "./problem"
 import { rightsValueSchema, rightsVersionSchema } from "./rights-snapshot"
 import { reportSettingsSchema } from "./report"
 import { INTEGER_TEXT, isPlainObject } from "./values"
@@ -175,6 +176,9 @@ export const wireWriteErrorSchema = z
     fate: z.enum(WRITE_FATES),
     // Лише запис: читання хуків не має.
     message: rejectMessageSchema.optional(),
+    // Лише запис: перевірок перед записом читання не має. Шляхи — фізичні.
+    problems: z.array(problemSchema).max(PROBLEMS_MAX).optional(),
+    problemsTruncated: z.literal(true).optional(),
     // Лише запис: операцій читання не має.
     operationIndex: z.int().min(0).optional(),
   })

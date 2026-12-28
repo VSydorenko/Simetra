@@ -1,6 +1,7 @@
 import type { LocalizedString } from "../schemas/localized-string"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { ObjectOperation, Operation } from "./operation"
+import type { Problem } from "./problem"
 import type { ReadResultOf, ServerReadQuery } from "./read"
 
 /** The attributes of a generated entity type, without its tabular sections. */
@@ -79,7 +80,7 @@ export interface HookContext {
    * for the whole attempt from the database clock; any other day gives the last
    * instant of that day in the project time zone. An invalid value is refused.
    * The application passes the date itself: `ctx.at(draft.values?.date)`.
-   * Works in `filling` and `beforeWrite`.
+   * Works in `filling`, `beforeWrite` and `fillCheck`.
    */
   at(value?: string | null): string
   /**
@@ -245,6 +246,13 @@ export type FillingContext = Pick<
   "object" | "user" | "act" | "read" | "at" | "diagnose"
 >
 
+/**
+ * The context of `fillCheck`: the reading part of `HookContext`, as in
+ * `filling`. The check returns its problems, so it has no `reject`, and it
+ * writes nothing.
+ */
+export type FillCheckContext = FillingContext
+
 /** A row of a tabular section in `filling`: any of its cells, each may be `null`. */
 type FillRow<R> = { [K in keyof R]?: R[K] | null }
 
@@ -341,6 +349,31 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     /** The stored row, or the defaults of a new one, under the draft. */
     candidate: Candidate<E>
   }): Draft<E> | Promise<Draft<E>>
+  /**
+   * Returns everything the object lacks, at once; an empty list lets the write
+   * go on. Runs on `create`, `update` and `post`, after `beforeWrite` and before
+   * the row is stored or posted, once the database admitted the person. The
+   * platform adds the empty required attributes to the same refusal
+   * (`command.rejected` with `problems`), so do not repeat them here.
+   *
+   * It runs also when the platform already found an empty required attribute:
+   * any value of `candidate` may be `null` or absent, and the check must not
+   * throw on it. The platform keeps the order of the list and at most
+   * `PROBLEMS_MAX` problems.
+   */
+  fillCheck?(args: {
+    ctx: FillCheckContext
+    /** The row as it is to be stored: the stored one under the draft. */
+    candidate: Candidate<E>
+    /** The stored row, as the last writer left it; absent for a new row. */
+    stored?: Candidate<E>
+    /**
+     * The document is to be posted: the operation is `post`, a `post` of the
+     * same document follows in the batch, or it is an `update` of a posted
+     * document. `false` for a draft: ask then only for what a draft needs.
+     */
+    forPosting: boolean
+  }): readonly Problem[] | Promise<readonly Problem[]>
   onWrite?(args: { ctx: HookContext; row: WrittenRow<E> }): void | Promise<void>
   /**
    * After the core `post` wrote the movements, also when an `update` of a posted
@@ -362,6 +395,7 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
 export const OBJECT_MODULE_KEYS = [
   "filling",
   "beforeWrite",
+  "fillCheck",
   "onWrite",
   "posting",
   "undoPosting",
