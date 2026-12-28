@@ -962,6 +962,11 @@ export interface DerivedFunction extends QualifiedName {
    */
   reads?: true
   /**
+   * Двійник віртуальної таблиці без згортання: SQL застосунку його не кличе, а
+   * відмова радить цю функцію — саму віртуальну таблицю.
+   */
+  grouped?: QualifiedName
+  /**
    * Функція членства: вона лише читає, але довіра — тільки дійсному
    * членству (`validMembershipFunctions` конвеєра), тож окремий факт.
    */
@@ -1229,8 +1234,8 @@ function isRegister(object: ParsedObject): boolean {
  */
 export function derivedFunctionLabels(
   object: Pick<ParsedObject, "kind" | "data">
-): { label: string; description: string }[] {
-  const labels: { label: string; description: string }[] = []
+): { label: string; description: string; groupedLabel?: string }[] {
+  const labels: ReturnType<typeof derivedFunctionLabels> = []
   if (predefinedItemsOf(object).length > 0) {
     labels.push({ label: PREDEFINED_LABEL, description: "predefined lookup" })
   }
@@ -1306,6 +1311,7 @@ export function derivedFunctionLabels(
       labels.push({
         label: rowsLabel,
         description: `ungrouped rows of the ${kind} virtual table`,
+        groupedLabel: label,
       })
     }
   }
@@ -1345,7 +1351,7 @@ export function derivedFunctions(
     name: QualifiedName,
     description: string,
     pointer = "/physicalName",
-    fact: { reads?: true; membership?: true } = {}
+    fact: Pick<DerivedFunction, "reads" | "membership" | "grouped"> = {}
   ) =>
     result.push({ ...name, file: object.file, pointer, description, ...fact })
   // Двійника віртуальної таблиці тут немає, хоч він і читає: міра його рядка —
@@ -1476,13 +1482,20 @@ export function derivedFunctions(
   for (const object of objects) {
     const table = mainTableOf(physical, object.id ?? "")
     if (table === undefined) continue
-    for (const { label, description } of derivedFunctionLabels(object)) {
+    for (const { label, description, groupedLabel } of derivedFunctionLabels(
+      object
+    )) {
       add(
         object,
         derived(table, label),
         `${description} of ${object.name}`,
         undefined,
-        readLabels.has(label) ? { reads: true } : {}
+        {
+          ...(readLabels.has(label) ? { reads: true } : {}),
+          ...(groupedLabel === undefined
+            ? {}
+            : { grouped: derived(table, groupedLabel) }),
+        }
       )
     }
     // Функції членства — згенеровані одиниці, але RPC кличе їх за іменем,
