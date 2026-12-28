@@ -10,6 +10,7 @@ import {
   frozenValues,
   dataRequestSchema,
   operationFromWire,
+  expectedRefusalOf,
   operationSchema,
   postAction,
   readPartFromWire,
@@ -48,6 +49,7 @@ import {
   registerSource,
   type RegisterTableSource,
 } from "simetra/model"
+import { canonical } from "../forms"
 import { scopeOf } from "../object-store"
 import type { ServerFunctionAdapter } from "../../adapter"
 import type {
@@ -83,6 +85,9 @@ type ServedOperation = Extract<
   Operation,
   { action: "create" | "update" | "markDeletion" | "post" | "unpost" }
 >
+
+/** Запис набору записів регістра: рядка й версії не має. */
+type RegisterWrite = Extract<Operation, { action: "write" }>
 
 /** An object as the fake takes it: a reference or `"<kind>.<name>"`. */
 export type FakeObject = MetadataRef | ObjectName
@@ -203,7 +208,11 @@ export interface FakeSource {
    * catalog entry has the `post` operation is posted and unposted by the state
    * rules of the server: `markDeletion` with `mark: true` of a posted row also
    * unposts it, in the same operation, and with `mark: false` is refused
-   * `posted`; its movements are not modelled.
+   * `posted`; its movements are not modelled. A `write` changes the `records`
+   * of its register by the modes and the rules of `expected` of the server;
+   * the period is not truncated to the periodicity, and rights and the
+   * obligatory scope of `filter` are not modelled. A package mixes no `write`
+   * with an operation on an object.
    */
   readonly server: Omit<ServerPort, "run"> & {
     run(request: RunRequest): Promise<unknown>
@@ -229,6 +238,11 @@ export interface FakeSource {
    * rejection that is not a server refusal (the transport broke).
    */
   afterWrite: "applied" | "unknown" | "lost" | undefined
+  /**
+   * While `true`, a `run` breaks on its way: the server never gets it, and the
+   * client hears the same as after {@link afterWrite} `lost`. Default `false`.
+   */
+  breaksBeforeRun: boolean
   /** The catalog snapshot hash a `version` part answers. */
   snapshotHash: string
   /**
@@ -351,7 +365,8 @@ export interface FakeSource {
   ): readonly Values[]
   /**
    * Replaces the rows of one source of a register, by the logical names of its
-   * columns; returns the tick. The fake computes no balances from movements,
+   * columns; returns the tick. A `write` of {@link server} changes only
+   * `records`: the fake computes no slice, no balances from movements,
    * takes no parameter of the source into account and hides no row by scope.
    */
   setRegisterRows(
@@ -359,6 +374,11 @@ export interface FakeSource {
     source: FakeRegisterSource,
     rows: readonly Values[]
   ): number
+  /** The rows of one source of a register now. */
+  registerRows(
+    register: FakeObject,
+    source: FakeRegisterSource
+  ): readonly Values[]
   /** The row at moment `at` (default: now), visibility aside. */
   row(object: FakeObject, key: Key, at?: number): ServerRow | undefined
   /**
@@ -957,6 +977,144 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     return answerOf(op.object, id, version, "create", null)
   }
 
+  /**
+   * Одна операція `write` над поточними записами: нові записи регістра чи
+   * відмова. Ключ — колонки `records.key`, неназваний вимір порожній.
+   */
+  const writtenRecords = (
+    entry: CatalogEntryRegister,
+    op: RegisterWrite,
+    operationIndex: number,
+    stored: readonly Values[]
+  ): readonly Values[] => {
+    const object: MetadataRef = { kind: entry.kind, name: entry.name }
+    const refuse = (path: string) =>
+      new CommandFailure({
+        code: "command.invalid",
+        path,
+        object,
+        operationIndex,
+        pathKind: path.includes(".") ? "record" : "structural",
+      })
+    const { columns, key } = entry.records!
+    const keyNames = new Set(
+      key.map((column) => keyColumnAttribute(columns, column)!.name)
+    )
+    const fields = columns.map((c) => c.name).filter((n) => !keyNames.has(n))
+    const keyOf = (row: Values) =>
+      canonical([...keyNames].map((name) => row[name] ?? null))
+    const same = (a: unknown, b: unknown) =>
+      canonical(a ?? null) === canonical(b ?? null)
+    /** Повні записи за ключем; повтор ключа й поля `filter` — відмова. */
+    const keyed = (input: "records" | "expected", rows: readonly Values[]) => {
+      const out = new Map<string, { at: number; row: Values }>()
+      rows.forEach((row, at) => {
+        for (const name of Object.keys(row))
+          if (Object.hasOwn(op.filter, name))
+            throw refuse(`${input}.${at}.${name}`)
+        const full = { ...op.filter, ...row }
+        if (out.has(keyOf(full))) throw refuse(`${input}.${at}`)
+        out.set(keyOf(full), { at, row: full })
+      })
+      return out
+    }
+    if (op.mode !== "replace" && op.records.length === 0)
+      throw refuse("records")
+    const records = keyed("records", op.records)
+    const covered = (row: Values) =>
+      Object.entries(op.filter).every(([name, value]) => same(row[name], value))
+    // Межі звірки: `merge` — ключі `records`, `replace` — усе за `filter`.
+    const touched = (row: Values) =>
+      op.mode === "replace" ? covered(row) : records.has(keyOf(row))
+    if (op.expected !== undefined) {
+      const expected = keyed("expected", op.expected)
+      for (const [id, { at, row }] of expected) {
+        if (!touched(row)) throw refuse(`expected.${at}`)
+        const changed = records.get(id)?.row
+        for (const name of fields)
+          if (
+            (changed === undefined || Object.hasOwn(changed, name)) &&
+            !Object.hasOwn(row, name)
+          )
+            throw refuse(`expected.${at}.${name}`)
+      }
+      const seen = stored.filter(touched)
+      const agrees =
+        seen.length === expected.size &&
+        seen.every((row) => {
+          const base = expected.get(keyOf(row))?.row
+          return (
+            base !== undefined &&
+            Object.entries(base).every(([name, value]) =>
+              same(row[name], value)
+            )
+          )
+        })
+      if (!agrees)
+        throw new CommandFailure({
+          ...{ code: "command.conflict", object, operationIndex },
+        })
+    }
+    const present = new Set(stored.map(keyOf))
+    const empty = Object.fromEntries(columns.map((c) => [c.name, null]))
+    return [
+      ...stored.flatMap((row) => {
+        const change = records.get(keyOf(row))?.row
+        if (change === undefined)
+          return op.mode === "replace" && covered(row) ? [] : [row]
+        return [op.mode === "keepExisting" ? row : { ...row, ...change }]
+      }),
+      ...[...records]
+        .filter(([id]) => !present.has(id))
+        .map(([, { row }]) => ({ ...empty, ...row })),
+    ]
+  }
+
+  /** Пакет записів регістрів: операція бачить те, що лишила попередня. */
+  const runRegisterWrites = (
+    request: RunRequest,
+    wires: readonly WireOperation[]
+  ) => {
+    const operations = wires.map((wire, at) => {
+      const decoded = operationFromWire(index, wire)
+      if (!decoded.ok)
+        throw new CommandFailure(
+          "invalid" in decoded
+            ? decoded.invalid
+            : { code: "command.stale-client" }
+        )
+      const op = decoded.value as RegisterWrite
+      const name = nameOf(op.object)
+      const entry = index.registerByRef.get(name)!
+      if (entry.kernelHash === undefined)
+        throw new Error(`fake: write of ${name} is not served`)
+      if (request.kernels[entry.id] !== entry.kernelHash)
+        throw new CommandFailure({
+          code: "command.stale-client",
+          object: op.object,
+        })
+      // Дріт вимагає `expected` від того, хто міняє чи видаляє.
+      const refusal = expectedRefusalOf(op)
+      if (refusal !== undefined)
+        throw new CommandFailure({
+          ...{ code: "command.invalid", reason: refusal.reason },
+          ...{ path: "expected", pathKind: "structural" },
+        })
+      const id = registerId(op.object, "records")
+      const history = registerRows.get(id) ?? []
+      const stored = valueAt(history, clock) ?? []
+      history.push({
+        value: writtenRecords(entry, op, at, stored),
+        at: ++clock,
+      })
+      registerRows.set(id, history)
+      rollback.push(() => history.pop())
+      return { row: null, previousVersion: null, writtenVersion: null }
+    })
+    // Запис регістра не має ні `id`, ні версії, тож змін відповідь не несе.
+    return { operations, changes: [], epoch: fake.epoch }
+  }
+
   const invalid = (reason: string, object: MetadataRef) =>
     new CommandFailure({ code: "command.invalid", reason, object })
 
@@ -974,6 +1132,12 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     if (!envelope.success) throw new CommandFailure({ code: "command.invalid" })
     const wires =
       request.batch === undefined ? [request.operation] : request.batch
+    const writes = wires.filter((wire) => wire.action === "write")
+    if (writes.length > 0) {
+      if (writes.length < wires.length)
+        throw new Error("fake: a package mixes a register with an object")
+      return runRegisterWrites(request, wires)
+    }
     const ops = wires.map((wire) => decodeRun(request, wire))
     judgeChain(ops)
     // Версія, яку лишила остання операція над ключем (носій версій T3).
@@ -1263,6 +1427,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
 
   /** `run` as the server ends it: a refusal rolls back, {@link FakeSource.afterWrite} — after the commit. */
   const serveRun = (request: RunRequest) => {
+    if (fake.breaksBeforeRun)
+      throw new Error("fake: the transport broke before the server")
     let value: ReturnType<typeof runWrite>
     rollback = []
     try {
@@ -1495,6 +1661,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     rightsVersion: "0".repeat(64),
     rightsError: undefined,
     afterWrite: undefined,
+    breaksBeforeRun: false,
     holdRights: false,
     releaseRights() {
       for (const answer of heldRights.splice(0)) answer()
@@ -1645,6 +1812,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       history.push({ at: ++clock, value: rows.map((row) => ({ ...row })) })
       registerRows.set(id, history)
       return clock
+    },
+    registerRows(register, source) {
+      sourceOf(register, source)
+      const history = registerRows.get(registerId(register, source)) ?? []
+      return valueAt(history, clock) ?? []
     },
     row(object, key, at = clock) {
       const entry = entryOf(object)
