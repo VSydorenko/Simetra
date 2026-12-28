@@ -159,6 +159,9 @@ for (const width of [1280, 390]) {
       // Другий рядок ще порожній: ціни першого він не спиняє
       await page.locator('[data-do="addLine"]').click()
       await page.locator('[data-do="addLine"]').click()
+      // На телефоні відкритий лише один рядок: вертаємось у перший
+      if (width === 390)
+        await page.getByRole("button", { name: "1", exact: true }).click()
       await choose(page, o.bolt)
       await expect(cell(page, "Price")).toHaveValue("12.50")
       await cell(page, "Quantity").fill("4")
@@ -176,6 +179,20 @@ for (const width of [1280, 390]) {
         fullPage: true,
       })
 
+      // Порожній рядок проведення не проходить, а причина називає рядок і поле
+      const lines = page.locator("tr[data-line-key]")
+      await button(page, "Save and post").click()
+      await expect(
+        page.getByText("Lines, line 2, Product: Fill in this field.")
+      ).toBeVisible()
+      expect(await o.linesOf()).toEqual([])
+      await page.screenshot({
+        path: testInfo.outputPath(`form-fill-empty-line-${width}.png`),
+        fullPage: true,
+      })
+      await lines.nth(1).locator('[data-action="more"]').click()
+      await page.locator('[role="menuitem"][data-do="removeLine"]').click()
+      await expect(lines).toHaveCount(1)
       await button(page, "Save and post").click()
       await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
       expect(await o.linesOf()).toMatchObject([
