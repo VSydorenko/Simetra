@@ -316,8 +316,31 @@ export const notice: RuntimeRegister = {
   constraints: [],
 }
 
+export const TAGS_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c62"
+export const TAGS = { kind: "InformationRegister" as const, name: "Tags" }
+
+/** Лише ключ: ні ресурсів, ні реквізитів, тож запис з ключем у `filter` порожній. */
+export const tags: RuntimeRegister = {
+  id: TAGS_ID,
+  kind: "InformationRegister",
+  name: "Tags",
+  kindLabel: "tags",
+  scopeKind: prices.scopeKind,
+  fields: [{ ...CHANNEL, role: "dimension" }],
+  records: {
+    table: { schema: "public", name: "tags" },
+    columns: [{ ...ORG, ...key, required: true, notNull: true }, CHANNEL],
+    key: ["org_id", "channel_code"],
+  },
+  virtualTables: [],
+  readHash: "5".repeat(64),
+  signal: true,
+  ...writeOf("tags", ["org_id", "channel_code"]),
+  constraints: [],
+}
+
 /** Каталог команд із регістрами, які пише `write`, і одним без запису. */
 export const writeCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...registerCatalog,
-  registers: [stock, rates, prices, notice],
+  registers: [stock, rates, prices, notice, tags],
 })

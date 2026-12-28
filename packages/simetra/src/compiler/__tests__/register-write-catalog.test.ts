@@ -129,6 +129,21 @@ describe("the write operation of a register in the catalog", () => {
     expect(registerOf("TaskHours")).not.toHaveProperty("constraints")
   })
 
+  // За типом T3 відрізняє період від носія скоупу: обидва в ключі, але не
+  // виміри.
+  it("only the period of the standard key attributes is a DateTime", () => {
+    const { records, fields } = registerOf("SubjectPrice")
+    const own = fields.map((f) => f.name)
+    expect(
+      records!.columns
+        .filter((c) => !own.includes(c.name))
+        .map((c) => [c.name, c.type === "DateTime"])
+    ).toEqual([
+      ["org", false],
+      ["period", true],
+    ])
+  })
+
   // Ключ запису лише вставляють; обов'язкове — те, без чого вставка впаде.
   it("marks what a write inserts and changes", () => {
     const flags = (

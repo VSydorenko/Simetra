@@ -41,6 +41,8 @@ import { heldLogin, runtime, type Env } from "./tenant-creation.support"
 
 const QUOTE: MetadataRef = { kind: "Document", name: "Quote" }
 const TARIFFS: MetadataRef = { kind: "InformationRegister", name: "Tariffs" }
+const RATES: MetadataRef = { kind: "InformationRegister", name: "DayRates" }
+const TAGS: MetadataRef = { kind: "InformationRegister", name: "ItemTags" }
 const WRITER = uuid(99401)
 const JOURNAL = uuid(99402)
 
@@ -63,6 +65,28 @@ const layer = (): Layer => ({
     dimensions: [field(99411, "item")],
     resources: [field(99412, "amount", { required: true })],
   },
+  "information-registers/DayRates/DayRates.meta.json": {
+    id: uuid(99430),
+    kind: "InformationRegister",
+    name: "DayRates",
+    physicalName: "day_rates",
+    kindLabel: "day_rates",
+    scope: "org",
+    periodicity: "Day",
+    dimensions: [field(99431, "item")],
+    resources: [field(99432, "amount")],
+    attributes: [field(99433, "note")],
+  },
+  // Лише ключ
+  "information-registers/ItemTags/ItemTags.meta.json": {
+    id: uuid(99440),
+    kind: "InformationRegister",
+    name: "ItemTags",
+    physicalName: "item_tags",
+    kindLabel: "item_tags",
+    scope: "org",
+    dimensions: [field(99441, "item")],
+  },
   "documents/Quote/Quote.meta.json": {
     id: uuid(99420),
     kind: "Document",
@@ -80,7 +104,7 @@ const layer = (): Layer => ({
     {
       grants: [
         grant([QUOTE], ["read", "create", "update"], "any"),
-        grant([TARIFFS], ["read", "append", "write"], "any"),
+        grant([TARIFFS, RATES, TAGS], ["read", "append", "write"], "any"),
       ],
     }
   ),
@@ -210,6 +234,89 @@ describe("one transaction with the object", () => {
     // Перший запис справді пройшов: відмовив другий.
     expect(first).toBeNull()
     expect(await stored(2)).toEqual({ tariffs: [], quotes: 0 })
+  })
+})
+
+// Те, на що спирається форма запису: увесь ключ, разом з періодом, у `filter`.
+describe("the whole key in filter", () => {
+  const ITEM = 9
+  const FIELDS = { amount: 10, note: 5 }
+  const key = (day: number) => ({
+    org,
+    item: ITEM,
+    period: `2026-03-0${day}T12:00:00Z`,
+  })
+  const add = (day: number, fields: object) =>
+    write({
+      object: RATES,
+      filter: key(day),
+      records: [{ ...fields }],
+      expected: [],
+    })
+  const move = (from: number, to: number) => [
+    write({
+      object: RATES,
+      mode: "replace",
+      filter: key(from),
+      records: [],
+      expected: [FIELDS],
+    }),
+    add(to, FIELDS),
+  ]
+  const rates = async () => {
+    const { rows } = await env.owner.query<{ period: Date; amount: number }>(
+      "SELECT period, amount FROM public.day_rates WHERE item = $1 ORDER BY period",
+      [ITEM]
+    )
+    // Початок дня — у поясі проєкту: пів доби далі це той самий день і в UTC.
+    return rows.map((r) => [
+      new Date(r.period.getTime() + 43_200_000).getUTCDate(),
+      r.amount,
+    ])
+  }
+
+  it("a change of the key moves the record; a taken key rolls it back", async () => {
+    await commands.run(sessionOf(writer), add(1, FIELDS))
+    await commands.run(sessionOf(writer), move(1, 2))
+    expect(await rates()).toEqual([[2, 10]])
+
+    await commands.run(sessionOf(writer), add(3, { amount: 30, note: 1 }))
+    expect(
+      await commandRefusal(commands.run(sessionOf(writer), move(2, 3)))
+    ).toEqual({
+      code: "command.conflict",
+      reason: "fields",
+      object: RATES,
+      operation: "write",
+      operationIndex: 1,
+      fate: "not_applied",
+    })
+    expect(await rates()).toEqual([
+      [2, 10],
+      [3, 30],
+    ])
+  })
+
+  it("a register without fields takes an empty record, in expected too", async () => {
+    const tag = (expected: object[]) =>
+      commands.run(
+        sessionOf(writer),
+        write({
+          object: TAGS,
+          filter: { org, item: ITEM },
+          records: [{}],
+          expected: expected as Record<string, unknown>[],
+        })
+      )
+    await tag([])
+    await tag([{}])
+    // `[]` — «тут нічого немає», і це вже неправда.
+    expect(await commandRefusal(tag([]))).toMatchObject({
+      code: "command.conflict",
+      object: TAGS,
+    })
+    const { rows } = await env.owner.query("SELECT item FROM public.item_tags")
+    expect(rows).toEqual([{ item: ITEM }])
   })
 })
 

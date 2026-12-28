@@ -22,7 +22,14 @@ import {
   setup,
   type Override,
 } from "./harness"
-import { DOC, PRICES, RATES, STOCK, writeCatalog } from "./register-fixtures"
+import {
+  DOC,
+  PRICES,
+  RATES,
+  STOCK,
+  TAGS,
+  writeCatalog,
+} from "./register-fixtures"
 
 /**
  * Операція `write` регістра в T3 (спека запису регістра §5.3): вхід до бази,
@@ -180,6 +187,24 @@ describe("write: what the kernel gets", () => {
       "a replace of a register without any key names nothing",
       { object: NOTICE, mode: "replace", filter: {}, records: [] },
       sent({}, [], null, "replace", "notice_write"),
+    ],
+    [
+      // Увесь ключ у `filter`, полів немає: порожній запис — запис, а не
+      // порожній набір.
+      "an empty record of a register without fields, in expected too",
+      {
+        object: TAGS,
+        filter: { org: COMPANY, channel: "web" },
+        records: [{}],
+        expected: [{}],
+      },
+      sent(
+        { org_id: COMPANY, channel_code: "web" },
+        [{}],
+        [{}],
+        "merge",
+        "tags_write"
+      ),
     ],
     [
       // Порівнюють зі збереженим: документ поза профілем у базі не мусить
