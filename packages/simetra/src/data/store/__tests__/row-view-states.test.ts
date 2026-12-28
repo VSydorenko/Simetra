@@ -112,7 +112,7 @@ const remove = async (h: Harness, card: { refresh(): void }) => {
 
 describe("RowMutation: the actions of each state in each row variant", () => {
   it.each([
-    ["failed", BUSY, ["cancel", "retry"]],
+    ["failed", BUSY, ["action", "cancel", "carries", "retry"]],
     ["conflict", CONFLICT, ["cancel", "overwrite"]],
     ["unknown", UNAVAILABLE, ["dismiss"]],
   ] as const)("live %s: %j", async (state, error, expected) => {

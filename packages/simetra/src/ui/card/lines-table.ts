@@ -17,16 +17,17 @@ import { isUnknownValue } from "simetra/data"
 import {
   sectionLineFields,
   type CatalogEntrySection,
+  type CatalogIndex,
   type CommandError,
 } from "simetra/model"
 import {
-  applicationReason,
   refusalPlaces,
   type CardWriteError,
   type DraftLine,
   type FormChange,
   type FormSection,
   type MessageKey,
+  type OpenReason,
 } from "simetra/ui/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
@@ -41,7 +42,7 @@ import {
   type HostTarget,
   type RowScope,
 } from "../fields"
-import { useTextOptions, useTexts } from "../messages"
+import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import {
   MenuButton,
@@ -52,8 +53,8 @@ import {
 } from "../primitives/menu"
 import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
+import { toldWithoutPlace, useRefusalPlace } from "../refusal-place"
 import { useReturnFocus } from "../return-focus"
-import { toldWithoutPlace, useRefusalPlace } from "./posting"
 import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
   NoLines,
@@ -68,6 +69,7 @@ import {
   type ColumnTitles,
   type RequiredColumns,
 } from "./section-frame"
+import type { CardReason } from "./refusal-reasons"
 import { ValueBox } from "./value-box"
 
 /** A control of the table by the line and its marker, never by its place. */
@@ -166,10 +168,8 @@ interface LineProps {
   toggle(this: void, rowId: string): void
   /** The refusal above the table is about this line. */
   refused: boolean
-  /** The column whose cell shows the refusal itself, not a pointer to it. */
-  refusedColumn: string | undefined
-  /** The refusal {@link refusedColumn} shows. */
-  refusal: CardWriteError | undefined
+  /** The open reasons about the line and its cells, in the order of the form. */
+  reasons: readonly OpenReason[]
   /** How the line differs from the one on the server, in a conflict. */
   mark: LineMark | undefined
   titles: ColumnTitles
@@ -177,29 +177,70 @@ interface LineProps {
 }
 
 const NO_TARGETS: LineProps["targets"] = {}
+const NO_REASONS: readonly OpenReason[] = []
+
+/** What the card sends the focus to; a new object — a new request. */
+export interface LinesGoal {
+  readonly section: string
+  /** None — the table itself. */
+  readonly rowId?: string | undefined
+  /** None — the first editor of the line. */
+  readonly column?: string | undefined
+}
+
+/** The columns with an editor. A field outside them no write takes: an editor would promise too much. */
+export function editableColumns(
+  section: CatalogEntrySection,
+  columns: readonly FieldColumn[],
+  readOnly: readonly string[] | undefined,
+  catalog: CatalogIndex
+): ReadonlySet<string> {
+  const written = new Set(sectionLineFields(section).map(({ name }) => name))
+  return new Set(
+    columns
+      .filter(
+        ({ name, attribute }) =>
+          written.has(name) &&
+          readOnly?.includes(name) !== true &&
+          isEditableType(attribute, catalog)
+      )
+      .map(({ name }) => name)
+  )
+}
 
 type ByName = Readonly<Record<string, unknown>>
 
 const sameByName = (a: ByName, b: ByName) =>
   Object.keys({ ...a, ...b }).every((name) => a[name] === b[name])
 
+/** The column of a reason about a cell; none — about the whole line. */
+const columnOf = (place: OpenReason["place"]) =>
+  place?.section === undefined ? undefined : place.field
+
 /** Набір в одній клітинці малює один рядок: решта має ті самі властивості. */
 const sameLine = (before: LineProps, after: LineProps) =>
   (Object.keys(after) as (keyof LineProps)[]).every((name) =>
-    // Ці два складає кожен кадр: порівнюється вміст, а не об'єкт.
+    // Ці складає кожен кадр: порівнюється вміст, а не об'єкт.
     name === "targets" || name === "header"
       ? sameByName(before[name], after[name])
-      : Object.is(before[name], after[name])
+      : name === "reasons"
+        ? before.reasons.length === after.reasons.length &&
+          before.reasons.every((one, i) => one === after.reasons[i])
+        : Object.is(before[name], after[name])
   )
 
 const Line = memo(function Line(props: LineProps): ReactElement {
   const { section, headingId, columns, editable, line, place, menu } = props
   const { errors, blocked, rowScope, header, targets, acts, mark, titles } =
     props
-  const { required, open, toggle, refused, refusedColumn, refusal } = props
+  const { required, open, toggle, refused, reasons } = props
   const { message } = useTexts()
   const id = `${headingId}-${line.key}`
   const lead = columns[0]
+  // Причина про весь рядок стоїть у першій колонці, а описує перше поле, у яке
+  // можна стати: перша колонка редактора може не мати.
+  const first = columns.find((column) => editable.has(column.name))
+  const whole = reasons.filter(({ place }) => columnOf(place) === undefined)
   return createElement(
     "tr",
     {
@@ -228,15 +269,19 @@ const Line = memo(function Line(props: LineProps): ReactElement {
     ),
     ...columns.map((column) => {
       const { name, attribute } = column
-      const error =
-        errors?.[name] ?? (name === refusedColumn ? refusal : undefined)
-      const errorId = `${id}-${name}-error`
+      const codec = errors?.[name]
+      const own = [
+        ...(codec === undefined ? [] : [{ index: -1, refusal: codec }]),
+        ...reasons.filter(({ place }) => columnOf(place) === name),
+      ]
+      const said = column === lead ? [...whole, ...own] : own
+      const errorIdOf = (of: string) => `${id}-${of}-error`
       // Невідоме цій версії значення поле видало б за порожнє; з відмовою воно —
       // недописане людиною.
       const edits =
         !blocked &&
         editable.has(name) &&
-        (errors?.[name] !== undefined || !isUnknownValue(line.values, name))
+        (codec !== undefined || !isUnknownValue(line.values, name))
       const value = line.values[name]
       const target = targets[name]
       const view = createElement(RefView, {
@@ -256,7 +301,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
           "data-differs": mark?.fields.has(name) ? "" : undefined,
           // Недописане й невибране мають відмову: їх порожніми не названо.
           "data-empty":
-            error === undefined && isEmptyValue(line.values, name)
+            own.length === 0 && isEmptyValue(line.values, name)
               ? ""
               : undefined,
         },
@@ -270,13 +315,16 @@ const Line = memo(function Line(props: LineProps): ReactElement {
                 "aria-labelledby": `${columnId(headingId, column)} ${id}`,
                 "aria-describedby":
                   [
-                    ...(error === undefined ? [] : [errorId]),
+                    ...(said.length === 0 ? [] : [errorIdOf(name)]),
+                    ...(column === first && column !== lead && whole.length > 0
+                      ? [errorIdOf(lead!.name)]
+                      : []),
                     ...(required[name] === undefined
                       ? []
                       : [requiredId(headingId, column)]),
                   ].join(" ") || undefined,
                 "aria-required": required[name] === "save" || undefined,
-                "aria-invalid": error === undefined ? undefined : true,
+                "aria-invalid": own.length === 0 ? undefined : true,
                 attribute,
                 value,
                 rowScope,
@@ -297,22 +345,39 @@ const Line = memo(function Line(props: LineProps): ReactElement {
               view
             )
           : null,
-        refused && refusedColumn === undefined && column === lead
+        refused && column === lead
           ? createElement(
               "span",
               { "data-refused": "", className: "simetra-card__line-refused" },
               message("lines.refusedLine")
             )
           : null,
-        error === undefined
+        // Згорнутий рядок самих причин не показує.
+        reasons.length > 0 && column === lead
+          ? createElement(
+              "span",
+              {
+                "data-line-reasons": reasons.length,
+                className: "simetra-card__line-refused",
+              },
+              message("card.reasons", { count: String(reasons.length) })
+            )
+          : null,
+        said.length === 0
           ? null
           : createElement(
               "div",
-              { id: errorId, className: "simetra-field__error" },
-              createElement(
-                "span",
-                { "data-field-error": error.code },
-                createElement(RefusalText, { error })
+              { id: errorIdOf(name), className: "simetra-field__error" },
+              said.map(({ index, refusal }) =>
+                createElement(
+                  "div",
+                  { key: index, "data-field-error": refusal.code },
+                  createElement(RefusalText, {
+                    error: own.some((one) => one.index === index)
+                      ? refusal
+                      : toldWithoutPlace(refusal),
+                  })
+                )
               )
             )
       )
@@ -356,6 +421,12 @@ export function LinesTable(props: {
   decision?: ReactNode
   /** What the refusal in `shown` left undone, said before it. */
   refusalLead: MessageKey | undefined
+  /** The open reasons that stand in this table, in the order of the form. */
+  reasons: readonly CardReason[]
+  /** The refusal the {@link reasons} came with. */
+  refusal: CardWriteError | undefined
+  /** What has to take the focus. */
+  goal: LinesGoal | undefined
   /** The scope of the record: it narrows the targets of the references. */
   rowScope: RowScope | null | undefined
   /** The working values of the header of the record. */
@@ -369,6 +440,7 @@ export function LinesTable(props: {
   commit(this: void): void
 }): ReactElement {
   const { object, section, shown, change, commit } = props
+  const { reasons, refusal, goal } = props
   const { lines, blocked, lineErrors, error, server } = shown
   const marks = useMemo(
     () =>
@@ -378,11 +450,10 @@ export function LinesTable(props: {
     [section, server]
   )
   const { message } = useTexts()
-  const options = useTextOptions()
   const catalog = useCatalogIndex()
   const headingId = useId()
   const entry = useCatalogEntry(object)
-  const place = useRefusalPlace(object, entry, error)
+  const place = useRefusalPlace(entry, error)
   // Назва самої ТЧ уже стоїть над відмовою.
   const inside = refusalPlaces(error, entry).some(
     (at) => at.section !== undefined && (at.line ?? at.field) !== undefined
@@ -391,20 +462,11 @@ export function LinesTable(props: {
     () => namedColumns(section, props.columns),
     [section, props.columns]
   )
-  // Поля поза цим переліком запис не бере: редактор обіцяв би зайве.
-  const editable = useMemo(() => {
-    const written = new Set(sectionLineFields(section).map(({ name }) => name))
-    return new Set(
-      columns
-        .filter(
-          ({ name, attribute }) =>
-            written.has(name) &&
-            props.readOnly?.includes(name) !== true &&
-            isEditableType(attribute, catalog)
-        )
-        .map(({ name }) => name)
-    )
-  }, [section, columns, props.readOnly, catalog])
+  const { readOnly } = props
+  const editable = useMemo(
+    () => editableColumns(section, columns, readOnly, catalog),
+    [section, columns, readOnly, catalog]
+  )
   // Картка складає скоуп щокадру: інший об'єкт перемалював би всі рядки.
   const { rowScope: given } = props
   const rowScope = useMemo(
@@ -452,18 +514,34 @@ export function LinesTable(props: {
   )
   const refusedLine =
     refusedAt?.line === undefined ? undefined : lines[refusedAt.line]?.key
-  // Причину словами застосунку каже сама клітинка: загальний текст коду там
-  // нічого не додав би, тож лишає вказівку на смугу.
-  const refusedColumn =
-    error === undefined || applicationReason(error, options) === undefined
-      ? undefined
-      : columns.find(({ name }) => name === refusedAt?.field)?.name
   const [seen, setSeen] = useState<typeof error>(undefined)
   if (error !== seen) {
     setSeen(error)
     if (refusedLine !== undefined) setOpened(new Set([...opened, refusedLine]))
   } else if (refusedCells.length > 0)
     setOpened(new Set([...opened, ...refusedCells]))
+  const byLine = new Map<string, OpenReason[]>()
+  for (const { spot, reason } of reasons)
+    if (spot?.rowId !== undefined)
+      byLine.set(spot.rowId, [...(byLine.get(spot.rowId) ?? []), reason])
+  const wholeSection = reasons.filter(({ spot }) => spot?.rowId === undefined)
+  // Нова відмова розгортає лише рядок із першою причиною, решта — з позначкою:
+  // усі відкриті рядки відсунули б підсумки за екран.
+  const [told, setTold] = useState<CardWriteError>()
+  if (refusal !== told) {
+    setTold(refusal)
+    const [firstLine] = byLine.keys()
+    if (firstLine !== undefined) setOpened(new Set([...opened, firstLine]))
+  }
+  // Поле згорнутого рядка фокуса не візьме: спершу відкрити. Ціль, яка вже була,
+  // коли таблиця стала наново, виконала попередня.
+  const [asked, setAsked] = useState(goal)
+  if (goal !== asked) {
+    setAsked(goal)
+    if (goal?.section === section.name && goal.rowId !== undefined)
+      setOpened(new Set([...opened, goal.rowId]))
+  }
+  const reached = useRef(goal)
   const pressed = useRef<string>(undefined)
   const toggle = useCallback((rowId: string) => {
     pressed.current = rowId
@@ -476,6 +554,22 @@ export function LinesTable(props: {
   /** Де стояв фокус, коли контрол зник; фокус тим часом на рамці таблиці. */
   const left = useRef<Spot>(undefined)
   const frame = () => box.current?.querySelector<HTMLElement>('[role="region"]')
+  useLayoutEffect(() => {
+    if (goal === reached.current) return
+    reached.current = goal
+    if (goal === undefined || goal.section !== section.name) return
+    const { rowId } = goal
+    const name = goal.column ?? columns.find((c) => editable.has(c.name))?.name
+    const at =
+      rowId === undefined
+        ? frame()
+        : elementAt(
+            box.current,
+            name === undefined ? menuOf(rowId) : { rowId, by: "field", name }
+          )
+    at?.focus()
+    ;(at?.closest("td") ?? at)?.scrollIntoView?.({ block: "nearest" })
+  })
   // Перед `useReturnFocus`: фокус іде одразу на місце, а не через рамку.
   useLayoutEffect(() => {
     const goal = next.current
@@ -685,6 +779,24 @@ export function LinesTable(props: {
             )
       ),
     }),
+    wholeSection.length === 0
+      ? null
+      : createElement(
+          "div",
+          { id: `${headingId}-reasons`, className: "simetra-field__error" },
+          wholeSection.map(({ reason: { index, place, refusal: one } }) => {
+            // Рядка форма не впізнала, а колонку відмова назвала.
+            const named = titles[columnOf(place) ?? ""]
+            return createElement(
+              "div",
+              { key: index, "data-section-error": one.code },
+              named === undefined ? null : `${named}: `,
+              createElement(RefusalText, {
+                error: named === undefined ? toldWithoutPlace(one) : one,
+              })
+            )
+          })
+        ),
     createElement(
       "div",
       { "aria-live": "polite", className: "simetra-card__section-note" },
@@ -714,6 +826,8 @@ export function LinesTable(props: {
         controls:
           blocked === undefined && lines.length > 0 && editable.size > 0,
         foot,
+        describedBy:
+          wholeSection.length === 0 ? undefined : `${headingId}-reasons`,
       },
       lines.map((line, index) =>
         createElement(Line, {
@@ -728,9 +842,7 @@ export function LinesTable(props: {
           open: opened.has(line.key),
           toggle,
           refused: line.key === refusedLine,
-          ...(line.key === refusedLine
-            ? { refusedColumn, refusal: error }
-            : { refusedColumn: undefined, refusal: undefined }),
+          reasons: byLine.get(line.key) ?? NO_REASONS,
           errors: lineErrors[line.key],
           mark: marks?.get(line.key),
           titles,

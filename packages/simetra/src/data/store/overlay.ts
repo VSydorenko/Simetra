@@ -31,6 +31,7 @@ import {
   nextMutationId,
 } from "./closed-mutation"
 import {
+  carriesContent,
   commandPackage,
   isRowKey,
   type PerformableAction,
@@ -500,6 +501,8 @@ interface JournalEntry {
   readonly action: PerformableAction
   /** Команда створює рядок: `create` чи `post` нового рядка. */
   readonly creates: boolean
+  /** The attempt writes fields or lines; kept when {@link content} is erased. */
+  readonly carries: boolean
   /** The mark of a `markDeletion`; `undefined` for the other actions. */
   readonly mark: boolean | undefined
   /** A `create` of a scope kind root: no id is sent (P4 spec §6.13). */
@@ -1288,6 +1291,9 @@ export function createOverlay(deps: {
       cells: new Map(),
       callEpoch: session.versions.current(),
       ...spec,
+      carries:
+        spec.creates ||
+        (spec.content !== undefined && carriesContent(spec.content)),
       policy: "await",
       overOwnDay: false,
       // Стан до старту: передачу бази судять раніше, ніж `begin`.
@@ -2628,6 +2634,9 @@ export function createOverlay(deps: {
           id,
           state,
           error: errorOf(),
+          ...(removed || hidden
+            ? {}
+            : { action: entry.action, carries: entry.carries }),
           ...actionsOf(state, entry, removed, hidden),
         })
         break

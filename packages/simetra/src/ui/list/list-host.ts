@@ -494,6 +494,7 @@ export function ListRow(props: ListRowProps): ReactElement {
     end: createElement(StateCell, {
       state,
       errorCode: row.state === "failed" ? row.mutation.error.code : undefined,
+      failed: row.state === "failed" ? row.mutation : undefined,
       stale: row.stale,
       marks:
         states.length === 0

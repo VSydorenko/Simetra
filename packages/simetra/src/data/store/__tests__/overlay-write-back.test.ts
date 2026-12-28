@@ -813,7 +813,9 @@ describe("mutation actions", () => {
       mutation: { state: "failed", error: { code: "command.busy" } },
     })
     expect(Object.keys(mutationOf(failed)!).sort()).toEqual([
+      "action",
       "cancel",
+      "carries",
       "error",
       "id",
       "retry",
@@ -1346,7 +1348,7 @@ describe("the table of refusals of a write (client-write.md «Помилки»)"
      */
     readonly retry: boolean
   }
-  const FAILED = ["cancel", "retry"]
+  const FAILED = ["action", "cancel", "carries", "retry"]
   const rows: Row[] = [
     {
       name: "conflict",
