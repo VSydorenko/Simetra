@@ -228,6 +228,11 @@ describe("sql.function-body-statement: the body is an allowlist", () => {
           statement: "unread",
         },
         {
+          name: "a comment too long to scan",
+          sql: plpgsql(`/* ${"x".repeat(9000)} */ NULL`),
+          statement: "longText",
+        },
+        {
           // Вираз plpgsql читається як `SELECT`.
           name: "an unqualified temporary table read by PERFORM",
           sql: plpgsql(`${TEMP}; PERFORM 1 FROM t`),
@@ -248,6 +253,12 @@ describe("sql.function-body-statement: the body is an allowlist", () => {
   )("$name in $file → $statement", async ({ file, sql, statement }) => {
     const result = await compile(await acceptDebt(files({ [file]: sql })))
     expect(brief(result.diagnostics)).toEqual([bodyStatement(file, statement)])
+  })
+
+  it("accepts a long string literal", async () => {
+    const sql = plpgsql(`v := '${"x".repeat(9000)}'`)
+    const result = await compile(await acceptDebt(files({ [EXTRA]: sql })))
+    expect(brief(result.diagnostics)).toEqual([])
   })
 
   // `SET ROLE` і `SET SESSION AUTHORIZATION` — `VariableSetStmt` переліку:

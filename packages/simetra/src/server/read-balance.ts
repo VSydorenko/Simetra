@@ -185,13 +185,14 @@ export const documentOrder = (
 /**
  * {@link documentPlace} of a row of `t` as text that sorts byte by byte in the
  * same order: a rank of one statement says nothing of a row of another. The
- * separator is below any character of a label.
+ * separator is below any character of a label: a space would put a label after
+ * a longer one that begins with it.
  */
 export const documentPlaceText = (
   moment: string,
   { pair, column }: RuntimeAttribute
 ): string =>
-  `pg_catalog.concat_ws(' ', ${[
+  `pg_catalog.concat_ws(pg_catalog.chr(1), ${[
     utcText(moment),
     `t.${ident(pair!.typeColumn)}`,
     `t.${ident(column)}`,

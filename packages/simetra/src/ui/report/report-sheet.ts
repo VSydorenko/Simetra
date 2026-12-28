@@ -683,7 +683,9 @@ function PartTable(props: PartTableProps): ReactElement {
           createElement(
             "span",
             null,
-            part.caption,
+            part.isTitled
+              ? createElement("strong", null, part.caption)
+              : part.caption,
             part.caption !== undefined && props.about ? " · " : null,
             props.about
           )

@@ -507,6 +507,22 @@ describe("the states", () => {
     )
   })
 
+  it("a title given to a part stands out, a name made of its groups does not", () => {
+    const titled = part([[CLIENT]], [], [SUM])
+    const plain = part([[PRODUCT]], [], [SUM])
+    const o = mount({
+      parts: sheetParts(
+        [{ ...titled.settings, title: "Income" }, plain.settings],
+        [titled.result, plain.result],
+        context({ view: STEPS })
+      ),
+    })
+    const strong = (key: string) =>
+      o.table(key).querySelector("caption strong")?.textContent
+    expect(strong("0")).toBe("Income")
+    expect(strong("1")).toBeUndefined()
+  })
+
   it("says that nothing was found only when every part is empty", () => {
     const o = mount({ parts: [EMPTY, TABLE] })
     expect(o.c.textContent).not.toContain(en["report.emptyHint"])

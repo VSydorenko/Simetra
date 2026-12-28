@@ -514,6 +514,10 @@ describe("no numbers", () => {
       { code: "command.invalid", reason: "report-blocks-balance" },
       ...([true, en["report.blocksBalance"]] as const),
     ],
+    [
+      { code: "command.invalid", reason: "report-crossings" },
+      ...([true, en["report.tooManyBranches"]] as const),
+    ],
     [{ code: "command.timeout" }, true, en["report.timeout"]],
     [{ code: "command.unavailable" }, true, en["outcome.tryAgain"]],
     [{ code: "command.stale-client" }, false, en["outcome.staleClient"]],

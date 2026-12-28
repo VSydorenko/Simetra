@@ -63,6 +63,8 @@ export interface SheetPart {
    * does not name.
    */
   readonly caption: string | undefined
+  /** The caption is the title someone gave the part, not a name made of its groups. */
+  readonly isTitled?: boolean
   /**
    * The filters of this part alone: its numbers differ from those of the others,
    * and only here a person sees why.

@@ -92,6 +92,13 @@ export const LIMIT_REASONS = {
    * holds before the numbers are counted, one by measures after.
    */
   reportFilterMixed: "report-filter-mixed",
+  /**
+   * Report settings with more than `REPORT_CROSSINGS_MAX` pairs of a branch of
+   * rows and a branch of columns, all parts together: each pair reads the
+   * register once more. Remove a field beside others, a branch of columns or a
+   * part.
+   */
+  reportCrossings: "report-crossings",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

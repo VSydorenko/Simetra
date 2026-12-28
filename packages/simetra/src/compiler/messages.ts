@@ -2,6 +2,7 @@ import {
   BATCH_MAX,
   FILTER_OPERATORS,
   ORDER_BY_MAX,
+  REPORT_CROSSINGS_MAX,
   REPORT_DEPTH_MAX,
   REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
@@ -2057,6 +2058,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — гілок рядків і гілок колонок, кожна до поля без інших у ньому: по ${REPORT_LEAVES_MAX}, полів одне в одному в рядках і колонках разом: ${REPORT_DEPTH_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
     },
   },
+  "report.crossings": {
+    en: () =>
+      `A variant has more than ${REPORT_CROSSINGS_MAX} pairs of a branch of rows and a branch of columns`,
+    uk: () =>
+      `Варіант має понад ${REPORT_CROSSINGS_MAX} пар із гілки рядків і гілки колонок`,
+    hint: {
+      en: "Each pair reads the register once more, so all parts are counted together: in a part, branches of rows by branches of columns, where no rows and no cols count as one. Remove a field that stands beside others, a branch of cols, or a part, or move the part to a variant of its own.",
+      uk: "Кожна пара читає регістр ще раз, тож частини рахуються разом: у частині — гілки рядків на гілки колонок, а порожній rows чи відсутній cols — це одна гілка. Приберіть поле, що стоїть поруч з іншими, гілку cols або частину чи перенесіть частину в окремий варіант.",
+    },
+  },
   "report.duplicate": {
     en: (p) =>
       p.first === undefined
@@ -2503,7 +2514,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             ? `Function ${p.function} at line ${p.line} is written in a language other than sql and plpgsql`
             : p.statement === "unread"
               ? `Function ${p.function} at line ${p.line} has a part the compiler could not read`
-              : `Function ${p.function} at line ${p.line} runs ${p.statement}, which a function body may not run`,
+              : p.statement === "longText"
+                ? `Function ${p.function} at line ${p.line} has a string, comment or quoted text too long for the compiler to read; the function itself may be correct`
+                : `Function ${p.function} at line ${p.line} runs ${p.statement}, which a function body may not run`,
     uk: (p) =>
       p.statement === "nonLiteralExecute"
         ? `Функція ${p.function} у рядку ${p.line} виконує EXECUTE нелітерального тексту`
@@ -2513,10 +2526,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             ? `Функція ${p.function} у рядку ${p.line} написана мовою, іншою за sql і plpgsql`
             : p.statement === "unread"
               ? `Функція ${p.function} у рядку ${p.line} має частину, яку компілятор не прочитав`
-              : `Функція ${p.function} у рядку ${p.line} виконує ${p.statement}, якого тілу функції виконувати не можна`,
+              : p.statement === "longText"
+                ? `Функція ${p.function} у рядку ${p.line} має рядок, коментар чи текст у лапках, задовгий для читання компілятором; сама функція може бути справною`
+                : `Функція ${p.function} у рядку ${p.line} виконує ${p.statement}, якого тілу функції виконувати не можна`,
     hint: {
-      en: "The body of a function or procedure, in any .sql file and in SQL debt too, runs only allowlisted statements: SELECT, INSERT, UPDATE, DELETE, MERGE, LOCK, SET LOCAL, CALL, NOTIFY, REFRESH MATERIALIZED VIEW of a view of the model, DO, and temporary tables of the body itself (CREATE TEMP TABLE … ON COMMIT DROP and their DROP). The text of a literal EXECUTE and a DO block follow the same list. A non-literal EXECUTE, a call of a function that executes SQL text (query_to_xml, ts_stat, dblink, cron.schedule and the like), another language or a part the compiler cannot read cannot be judged, so they are refused too. Rewrite the function without the statement or move the change into metadata or a migration.",
-      uk: "Тіло функції чи процедури, у будь-якому файлі .sql і в боргу теж, виконує лише оператори з дозвільного переліку: SELECT, INSERT, UPDATE, DELETE, MERGE, LOCK, SET LOCAL, CALL, NOTIFY, REFRESH MATERIALIZED VIEW подання моделі, DO і тимчасові таблиці самого тіла (CREATE TEMP TABLE … ON COMMIT DROP та їхній DROP). Текст літерального EXECUTE і блок DO — за тим самим переліком. Нелітеральний EXECUTE, виклик функції, що виконує текст SQL (query_to_xml, ts_stat, dblink, cron.schedule тощо), іншу мову чи частину, яку компілятор не прочитав, судити неможливо, тож вони теж заборонені. Перепишіть функцію без цього оператора або перенесіть зміну в метадані чи міграцію.",
+      en: "The body of a function or procedure, in any .sql file and in SQL debt too, runs only allowlisted statements: SELECT, INSERT, UPDATE, DELETE, MERGE, LOCK, SET LOCAL, CALL, NOTIFY, REFRESH MATERIALIZED VIEW of a view of the model, DO, and temporary tables of the body itself (CREATE TEMP TABLE … ON COMMIT DROP and their DROP). The text of a literal EXECUTE and a DO block follow the same list. A non-literal EXECUTE, a call of a function that executes SQL text (query_to_xml, ts_stat, dblink, cron.schedule and the like), another language or a part the compiler cannot read cannot be judged, so they are refused too. A plain '…' string may have any length when it is one literal (join parts with ||, not with a line break between quotes); split any other text longer than about 300 characters (a comment, $…$, E'…', a quoted name) into shorter parts. Otherwise rewrite the function without the statement or move the change into metadata or a migration.",
+      uk: "Тіло функції чи процедури, у будь-якому файлі .sql і в боргу теж, виконує лише оператори з дозвільного переліку: SELECT, INSERT, UPDATE, DELETE, MERGE, LOCK, SET LOCAL, CALL, NOTIFY, REFRESH MATERIALIZED VIEW подання моделі, DO і тимчасові таблиці самого тіла (CREATE TEMP TABLE … ON COMMIT DROP та їхній DROP). Текст літерального EXECUTE і блок DO — за тим самим переліком. Нелітеральний EXECUTE, виклик функції, що виконує текст SQL (query_to_xml, ts_stat, dblink, cron.schedule тощо), іншу мову чи частину, яку компілятор не прочитав, судити неможливо, тож вони теж заборонені. Простий рядок '…' може мати будь-яку довжину, коли це один літерал (частини з'єднуйте через ||, а не переводом рядка між лапками); інший текст, довший за приблизно 300 знаків (коментар, $…$, E'…', ім'я в лапках), поділіть на коротші частини. Інакше перепишіть функцію без цього оператора або перенесіть зміну в метадані чи міграцію.",
     },
   },
   "sql.function-body-session-setting": {

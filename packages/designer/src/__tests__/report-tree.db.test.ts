@@ -300,6 +300,16 @@ describe("siblings inside one field", () => {
       [["quarter", "month", "recorder"]],
       APART,
     ],
+    // Найбільша глибина ланцюга: у таблиці разом з обох боків і в списку.
+    [
+      "region → good → batch × year → quarter → month",
+      [["region", ["good", "batch"]]],
+      [["year", ["quarter", "month"]]],
+    ],
+    [
+      "quarter → month → region → good → batch → document",
+      [["quarter", ["month", ["region", ["good", ["batch", "recorder"]]]]]],
+    ],
   ])(
     "%s: the movements, for a full and a narrow reader",
     async (_, rows, cols = [], chunks = [BALANCE, TURNOVERS]) => {

@@ -79,6 +79,7 @@ function formText(
 ): readonly [MessageKey, isInPlace?: boolean] {
   if (rule === "report.part-empty" && path[2] === "cols")
     return ["report.colsEmpty", true]
+  if (rule === "report.crossings") return ["report.tooManyBranches"]
   if (rule === "report.variant-empty") return ["report.noMeasures"]
   if (rule === "report.limits" && path.at(-1) === "measures")
     return ["report.measuresLimit"]

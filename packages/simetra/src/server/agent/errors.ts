@@ -215,6 +215,13 @@ const EXACT_HINTS: readonly {
   {
     where: {
       code: "command.invalid",
+      reason: LIMIT_REASONS.reportCrossings,
+    },
+    hint: "The report has too many branches (report-crossings): in every part each branch of `rows` is read with each branch of `cols`, and all parts together have a limit of such pairs. Remove a field that stands beside others, a branch of `cols` or a part, or form two reports.",
+  },
+  {
+    where: {
+      code: "command.invalid",
       reason: COMMAND_CORE_ERRORS.folderFixed.message,
     },
     hint: "Nothing was saved: a record of this catalog is a folder or an item from its creation, and `isFolder` may be set only in create. Send the update without it. To replace an item by a folder, create a new folder.",
@@ -336,6 +343,13 @@ const problemsHint = ({
       (problems.some(({ message }) => message !== undefined)
         ? " `message` is the text of the application: tell it to the user in their language."
         : "")
+
+/**
+ * The hint of a report past the time of a read. The code alone advises to retry,
+ * and a report that is too long would be too long again.
+ */
+export const REPORT_TIMEOUT_HINT =
+  "The report took all the time of one read (command.timeout): every branch of `rows` across every branch of `cols` reads the register again, in every part. Do not send the same call again. Narrow it: a shorter period, a filter by a field, or remove a part, a branch of `cols` or a field that stands beside others in `rows`."
 
 /** The hint of an error whose write did not happen, or of a read. */
 const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>

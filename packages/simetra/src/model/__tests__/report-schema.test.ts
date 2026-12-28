@@ -6,6 +6,7 @@ import {
   REPORT_STANDARD_FIELDS,
   reportHeldFields,
   reportResultSchema,
+  reportCrossings,
   reportKeyParts,
   reportNodes,
   reportPlace,
@@ -230,18 +231,32 @@ describe("reportSchema", () => {
         ],
         [
           "too many fields one inside another",
-          [list(...names(5))],
-          `.0.rows${".0.rows".repeat(4)}.0.field report.limits`,
+          [list(...names(7))],
+          `.0.rows${".0.rows".repeat(6)}.0.field report.limits`,
         ],
         [
           "too many fields of rows and columns together, in one of the branches",
           [
             {
-              rows: [leafOf("x"), ...nested(...groups("a", "b", "c"))],
-              cols: [leafOf("d"), ...nested(...groups("d", "e"))],
+              rows: [leafOf("x"), ...nested(...groups("a", "b", "c", "f"))],
+              cols: [leafOf("d"), ...nested(...groups("d", "e", "g"))],
             },
           ],
-          ".0.cols.1.rows.0.field report.limits",
+          ".0.cols.1.rows.0.rows.0.field report.limits",
+        ],
+        [
+          "17 crossings, 16 of them in one part",
+          [{ rows: [wide(4)], cols: Array(4).fill(leafOf("y")) }, { rows: [] }],
+          ".1 report.crossings",
+        ],
+        [
+          "17 crossings of three parts, one of them the total alone",
+          [
+            { rows: [], cols: groups("d", "e", "f", "g") },
+            { rows: groups("a", "b", "c", "f"), cols: groups("d", "e", "g") },
+            { rows: [] },
+          ],
+          ".2 report.crossings",
         ],
         [
           "a field inside itself, also not at once",
@@ -611,11 +626,31 @@ it.each(["rows", "cols"])(
     let rows: object[] = [{ field: id(3) }]
     for (let n = 1; n < 10_000; n++) rows = [{ field: id(3), rows }]
     const parts = [{ rows: [], [side]: rows }]
-    const at = `parts.0.${side}${".0.rows".repeat(4)}.0.field report.limits`
+    const at = `parts.0.${side}${".0.rows".repeat(6)}.0.field report.limits`
     for (const schema of [reportRequestSettingsSchema, reportSettingsSchema])
       expect(refusals(schema, { ...settings(), parts })).toEqual([at])
   }
 )
+
+// Мутації: найбільша частина замість суми; без колонок — нуль.
+it("the crossings are the sum over the parts, and a tree without fields counts as one", () => {
+  const some = (n: number) => groups(...names(n))
+  const parts = [
+    { rows: some(3) },
+    { rows: [], cols: [] },
+    { rows: [wide(4)], cols: some(3) },
+  ]
+  expect(parts.map((one) => reportCrossings([one]))).toEqual([3, 1, 12])
+  expect(reportCrossings(parts)).toBe(16)
+  expect(reportCrossings([])).toBe(0)
+  const written = parts.map(({ rows }, p) => ({
+    rows,
+    ...(p === 2 ? { cols: some(3).map(() => leafOf("y")) } : {}),
+  }))
+  expect(
+    refusals(reportSchema, variant({ parts: written })(example()))
+  ).toEqual([])
+})
 
 describe("what only the client reads", () => {
   const kept = () => ({

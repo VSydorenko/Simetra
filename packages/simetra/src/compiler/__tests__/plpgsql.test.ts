@@ -1,6 +1,7 @@
-import { parsePlPgSQLSync } from "@libpg-query/parser"
+import { parsePlPgSQLSync, scanSync } from "@libpg-query/parser"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import {
+  LEXEME,
   loadPlpgsqlParser,
   type PlpgsqlFunction,
   type PlpgsqlParser,
@@ -9,7 +10,11 @@ import {
 // Шпигун викликає справжній розбір: інші тести файлу мусять розбирати далі.
 vi.mock("@libpg-query/parser", async (orig) => {
   const real = await orig<typeof import("@libpg-query/parser")>()
-  return { ...real, parsePlPgSQLSync: vi.fn(real.parsePlPgSQLSync) }
+  return {
+    ...real,
+    parsePlPgSQLSync: vi.fn(real.parsePlPgSQLSync),
+    scanSync: vi.fn(real.scanSync),
+  }
 })
 
 let parse: PlpgsqlParser
@@ -421,6 +426,121 @@ describe("loadPlpgsqlParser", () => {
     expect(
       parse(fn(`BEGIN PERFORM '${"x".repeat(2000)}'; RETURN NEW; END`)).ok
     ).toBe(true)
+  })
+
+  // Сканер бібліотеки обриває відповідь на лексемі понад ~2 КБ. Псевдонім і
+  // ініціалізатор запису беруться лише з лексем і їхніх зсувів у байтах.
+  const afterLiteral = (literal: string) =>
+    fn(
+      `DECLARE\n  a text := ${literal};\n  Shadow ALIAS FOR NEW;\n  r record := ROW('ї', 1);\nBEGIN RETURN NEW; END`
+    )
+  it.each([
+    ["1 000 characters", `'${"x".repeat(1000)}'`],
+    ["10 000 characters", `'${"x".repeat(10_000)}'`],
+    ["Cyrillic", `'${"ґ".repeat(10_000)}'`],
+    ["doubled quotes", `'${"it''s ".repeat(2000)}'`],
+    ["backslashes", `'${'\\"'.repeat(3000)}\\'`],
+    ["two literals", `'${"x".repeat(9000)}' || '${"ї".repeat(9000)}'`],
+    [
+      "an apostrophe in a comment before it",
+      `/* it's */ -- it's\n '${"x".repeat(9000)}'`,
+    ],
+    [
+      "an apostrophe in a dollar-quoted text before it",
+      `$q$it's$q$ || '${"x".repeat(9000)}'`,
+    ],
+    ["an escaped apostrophe before it", `E'it\\'s' || '${"x".repeat(9000)}'`],
+    ["text of an alias", `'${"x".repeat(9000)}; inner ALIAS FOR new; '`],
+    [
+      "text of the filler",
+      `'simetra_long_literal0';\n  q record := ROW(2);\n  b text := '${"x".repeat(9000)}'`,
+    ],
+  ])("reads what follows a long literal: %s", (_, literal) => {
+    const r = parsed(afterLiteral(literal))
+    expect(r.aliases).toEqual(["shadow"])
+    expect(r.unreadLines).toEqual([])
+    expect(
+      r.statements.flatMap((s) => s.expressions.map((e) => e.query))
+    ).toContain("ROW('ї', 1)")
+  })
+
+  // Замінити довгий рядок можна лише там, де сканер доводить простий рядок.
+  it.each([
+    ["a block comment", `/* '${"x".repeat(9000)}' */ ''`],
+    ["a nested comment", `/* /* */ '${"x".repeat(9000)}' */ ''`],
+    ["a dollar-quoted text", `$q$ '${"x".repeat(9000)}' $q$`],
+    ["an escape string", `E'${"x".repeat(9000)}'`],
+    ["a quoted name", `(SELECT 1 AS "'${"x".repeat(9000)}'")`],
+    ["a continued string", `'${"x".repeat(9000)}'\n'x'`],
+    // Продовження через сам `\r` вираз не бачить: його виказує лише сканер.
+    ["a string continued after CR", `'${"x".repeat(9000)}'\r'x'`],
+  ])("refuses a long text it cannot prove to be a literal: %s", (_, text) => {
+    const scanned = vi.mocked(scanSync)
+    scanned.mockClear()
+    expect(parse(afterLiteral(text))).toMatchObject({
+      ok: false,
+      unscanned: true,
+    })
+    expect(scanned.mock.calls.filter(([t]) => t.length > 9000)).toEqual([])
+  })
+
+  // Перебір поділів коментаря на `--…` тривав би тут понад секунду, а на
+  // довшій лінії не скінчився б.
+  it("reads a dashed comment after a string at once", () => {
+    const dashed = afterLiteral(`'x' ${"-".repeat(37)}\n || ''`)
+    const started = performance.now()
+    expect(parsed(dashed).aliases).toEqual(["shadow"])
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  // Вираз напряму: незакритий текст Postgres відмовляє ще до сканування.
+  it.each([
+    ["dashes", "-"],
+    ["comments", "\n-- c"],
+    ["comment starts", "-- "],
+    ["spaces and line breaks", " \n "],
+    ["doubled quotes", "''"],
+    ["continued strings", "\n'x'"],
+    ["escaped quotes", "\\'"],
+    ["unclosed comments", ` /* ${"c".repeat(40)}`],
+    ["a dollar tag", " $a$"],
+  ])("finds lexemes in linear time: %s", (_, part) => {
+    for (const start of ["'x' ", "E'x"]) {
+      const text = `${start}${part.repeat(20_000)}`
+      const started = performance.now()
+      expect([...text.matchAll(LEXEME)].length).toBeGreaterThan(0)
+      expect(performance.now() - started).toBeLessThan(1000)
+    }
+  })
+
+  it("finds lexemes in linear time: different unclosed dollar tags", () => {
+    const text = Array.from({ length: 20_000 }, (_, i) => `$t${i}$`).join(" ")
+    const started = performance.now()
+    expect([...text.matchAll(LEXEME)].length).toBeGreaterThan(0)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
+  it("reads a text whose replacement is not proven when nothing in it is long", () => {
+    // Вираз бере кінець вкладеного коментаря за рядок; сканер каже, що ні.
+    const nested = `/* /* */ '${"x".repeat(300)}' */ ''`
+    expect(parsed(afterLiteral(nested)).aliases).toEqual(["shadow"])
+  })
+
+  // На довгій лексемі сканер виходить за межі пам'яті модуля, спільного на
+  // процес: після серії збоїв він ламався б і на справних текстах.
+  it("never gives the scanner a long token, so later texts read the same", () => {
+    const text = (n: number) =>
+      afterLiteral(`'${n}'; b text := '${"x".repeat(9000 + n)}'`)
+    const short = afterLiteral("''")
+    const before = parsed(short)
+    const scanned = vi.mocked(scanSync)
+    scanned.mockClear()
+    for (let n = 0; n < 50; n++)
+      expect(parsed(text(n)).aliases).toEqual(["shadow"])
+    expect(scanned).toHaveBeenCalledTimes(50)
+    expect(scanned.mock.calls.filter(([t]) => t.length > 9000)).toEqual([])
+    // Пробіл у кінці — інший ключ кешу розбору.
+    expect(parsed(`${short} `)).toEqual(before)
   })
 
   it("caches results by text", () => {
