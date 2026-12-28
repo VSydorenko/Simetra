@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest"
 import {
   dateInZone,
   firstInstantOf,
+  lastInstantOf,
   momentToZonedTime,
   periodDates,
   qualifiedDayStartFrom,
+  zonedDayEnd,
   zonedDayStart,
 } from "simetra/model"
 import { withRollback } from "./connection"
@@ -124,6 +126,29 @@ describe("day expressions in the project time zone", () => {
         expect(zonedDayStart(date!, zone!), `${zone} ${date}`).toBe(
           start!.replace(".000Z", "Z")
         )
+      }
+    })
+  })
+
+  // Кінець дня рахує клієнт («Чинні на дату»), межу звіту — база.
+  it("the last instant of a day in T0 is the one the database takes", async () => {
+    await withRollback(async (client) => {
+      await client.query("SET LOCAL TimeZone = 'America/New_York'")
+      const days = [
+        // Доба 23 і 25 годин.
+        ["Europe/Kyiv", "2026-03-29", "2026-03-29T20:59:59.999999Z"],
+        ["Europe/Kyiv", "2026-10-25", "2026-10-25T21:59:59.999999Z"],
+        // Наступна північ настає двічі; наступної півночі немає.
+        ["America/Havana", "2020-10-31", "2020-11-01T03:59:59.999999Z"],
+        ["America/Havana", "2025-03-08", "2025-03-09T04:59:59.999999Z"],
+        ["America/Santiago", "2024-09-07", "2024-09-08T03:59:59.999999Z"],
+      ] as const
+      for (const [zone, date, end] of days) {
+        const { rows } = await client.query<{ end: string }>(
+          `SELECT to_char(${lastInstantOf(`'${date}'::date`, `'${zone}'`)} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS end`
+        )
+        expect(rows[0]!.end, `${zone} ${date}`).toBe(end)
+        expect(zonedDayEnd(date, zone), `${zone} ${date}`).toBe(end)
       }
     })
   })

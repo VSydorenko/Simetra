@@ -24,10 +24,10 @@ import {
  * (користувачі, ролі, рядки) перестворює стару базу. Піднімається разом зі
  * зміною `DEMO_USERS` чи цього модуля.
  */
-export const SEED_VERSION = "4"
+export const SEED_VERSION = "5"
 
 /**
- * Рядки користувача: спільні `Country`, `Client`, `Contract` і `Product` засіву
+ * Рядки користувача: спільні `Country`, `Client`, `Contract`, `Product` і ціни засіву
  * чи власні `Client`.
  */
 export type SeedRows =
@@ -214,7 +214,9 @@ export function databasePorts(o: {
     },
     grantRole: (admin, user, role) => grantRole(o.runtime, admin, user, role),
     sharedRows: (owner, count) =>
-      withClient(ownerUrl, (client) => seed(client, { count, owner })),
+      withClient(ownerUrl, (client) =>
+        seed(client, { count, owner, root: o.root })
+      ),
     ownRows: (owner, rows) => insertOwnClients(ownerUrl, { owner, ...rows }),
   }
 }
