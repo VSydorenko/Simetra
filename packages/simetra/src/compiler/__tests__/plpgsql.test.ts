@@ -483,6 +483,15 @@ describe("loadPlpgsqlParser", () => {
     expect(scanned.mock.calls.filter(([t]) => t.length > 9000)).toEqual([])
   })
 
+  // Перебір поділів коментаря на `--…` тривав би тут понад секунду, а на
+  // довшій лінії не скінчився б.
+  it("reads a dashed comment after a string at once", () => {
+    const dashed = afterLiteral(`'x' ${"-".repeat(37)}\n || ''`)
+    const started = performance.now()
+    expect(parsed(dashed).aliases).toEqual(["shadow"])
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
   it("reads a text whose replacement is not proven when nothing in it is long", () => {
     // Вираз бере кінець вкладеного коментаря за рядок; сканер каже, що ні.
     const nested = `/* /* */ '${"x".repeat(300)}' */ ''`
