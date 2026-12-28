@@ -47,7 +47,7 @@ import type {
   CommandReference,
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
-import { referenceResolver } from "./catalog-command/contracts"
+import { lockActionsOf, referenceResolver } from "./catalog-command/contracts"
 import {
   tableRights,
   type PeriodPart,
@@ -991,6 +991,7 @@ function runtimeObject(
     operations,
     admit: contract.functions.admit,
     lock: contract.functions.lock,
+    lockActions: lockActionsOf(contract),
     constraints: constraints(table, facts, numbering),
   }
 }

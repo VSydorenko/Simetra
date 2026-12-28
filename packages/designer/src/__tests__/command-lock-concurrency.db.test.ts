@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto"
 import type pg from "pg"
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
+import { COMMAND_SETTING } from "simetra/model"
 import { executeGrants } from "../../../simetra/src/compiler/sql/execute-grants"
 import { loadSqlParser } from "../../../simetra/src/compiler/sql/parse"
 import { generatedUnit } from "../../../simetra/src/compiler/sql/units"
@@ -12,10 +21,14 @@ import {
 import {
   MARK_KEEPER_ROLE_ID,
   ROLE_FILE,
+  asStackSuperuser,
+  claimsFor,
+  commandAs,
   markPropagationLayer,
   markRuntimeLayer,
   policyDomain,
   profileLayer,
+  setLocalSetting,
   uuid,
   waitForLock,
   withSql,
@@ -31,6 +44,7 @@ import {
   committed,
   heldResource,
   planOn,
+  seedMember,
   seedRuntimeActor,
   withModelTarget,
   type RuntimeActor,
@@ -39,7 +53,8 @@ import {
 /**
  * `<t>_lock` між сесіями й після оновлення бази (ADR-0204). Порядок замків і
  * склад функцій схеми видно лише в Postgres: перший — між з'єднаннями над
- * закоміченими даними, другий — після плану над попередньою версією.
+ * закоміченими даними, другий — після плану над попередньою версією. Тут і
+ * гілка `post`: її вердикт і силу замка дають політики й сусідня сесія.
  *
  * Модель одна: `Party` — дерево груп, `Deal` — дерево під нею. `Deal`
  * публікується, а його обробник може присвоїти батька, тож замок ієрархії
@@ -47,6 +62,25 @@ import {
  */
 
 const DEAL_PUBLISHER_ID = uuid(8890)
+/** Без права `post` і з ним: саме `post` вимагає `update` ще в ролі. */
+const TASK_POSTER_ID = uuid(8892)
+const TASK_CHANGER_ID = uuid(8893)
+const taskRole = (id: string, name: string, ...actions: string[]) => ({
+  [ROLE_FILE(name)]: role(
+    id,
+    name,
+    { scopeKind: "org" },
+    {
+      grants: [
+        grant(
+          [{ kind: "Document", name: "Task" }],
+          ["read", "update", ...actions],
+          "any"
+        ),
+      ],
+    }
+  ),
+})
 const handler = {
   layer: {
     "catalogs/Deal/Deal.meta.json": {
@@ -66,6 +100,8 @@ const handler = {
         ],
       }
     ),
+    ...taskRole(TASK_POSTER_ID, "TaskPoster", "post"),
+    ...taskRole(TASK_CHANGER_ID, "TaskChanger"),
     "event-subscriptions/DealParent/DealParent.meta.json": {
       id: uuid(8891),
       kind: "EventSubscription",
@@ -82,8 +118,25 @@ const handler = {
   },
 }
 
+/** Модель версії, у якій одна функція замка вже є, а гілки `post` ще немає. */
+async function withoutPostBranch(model: CompiledModel): Promise<CompiledModel> {
+  const parse = await loadSqlParser()
+  const post = /\n {2}ELSIF \$1 = 'post' THEN\n[\s\S]*?(?=\n {2}ELSE\n)/
+  return {
+    ...model,
+    sqlUnits: model.sqlUnits.map((unit) =>
+      unit.identity.includes("_lock(text,uuid,") && post.test(unit.sql)
+        ? {
+            ...unit,
+            ...generatedUnit(unit.sql.replace(post, ""), "public", parse),
+          }
+        : unit
+    ),
+  }
+}
+
 /**
- * Модель попередньої версії платформи: замок мають лише документи з рухами,
+ * Модель ще давнішої версії платформи: замок мають лише документи з рухами,
  * дві функції з двома аргументами. Тіло — заглушка: план порівнює функції за
  * підписом і текстом, а не за поведінкою.
  */
@@ -190,15 +243,20 @@ describe("<t>_lock after an update of the database from the previous version", (
       )
     ).rows.map((r) => r.fn)
 
-  it("leaves one function per object, no old overload and nothing to plan again", async () => {
-    // Стан: база справді на попередній версії.
-    expect(await lockFunctions()).toEqual(
-      expect.arrayContaining([
-        "task_lock(uuid,bigint)",
-        "task_mark_lock(uuid,bigint)",
-      ])
-    )
-    expect((await applyOn(env.url, env.model)).status).toBe("committed")
+  /** Таблиці, чий замок має гілку `post`. */
+  const postLocks = async () =>
+    (
+      await env.owner.query<{ name: string }>(
+        `SELECT p.proname AS name FROM pg_proc p
+          WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE '%\\_lock'
+            AND p.prosrc LIKE '%$1 = ''post'' THEN%'
+          ORDER BY 1`
+      )
+    ).rows.map((r) => r.name)
+
+  /** Після оновлення: по одній функції, лише роль команд, повторний план порожній. */
+  const updated = async (model: CompiledModel) => {
+    expect((await applyOn(env.url, model)).status).toBe("committed")
     expect(await lockFunctions()).toEqual(
       env.model.catalogCommands
         .map((c) => `${c.table.name}_lock(text,uuid,bigint,jsonb,text[])`)
@@ -211,7 +269,248 @@ describe("<t>_lock after an update of the database from the previous version", (
           AND a.grantee <> p.proowner`
     )
     expect(rows).toEqual([{ role: "simetra_command" }])
-    expect((await planOn(env.url, env.model)).status).toBe("unchanged")
+    expect((await planOn(env.url, model)).status).toBe("unchanged")
+  }
+
+  it("from two functions of a document: one function per object, no old overload", async () => {
+    // Стан: база справді на попередній версії.
+    expect(await lockFunctions()).toEqual(
+      expect.arrayContaining([
+        "task_lock(uuid,bigint)",
+        "task_mark_lock(uuid,bigint)",
+      ])
+    )
+    await updated(await withoutPostBranch(env.model))
+    expect(await postLocks()).toEqual([])
+  })
+
+  it("from one function without a post branch: the same function takes a post, and its body is valid", async () => {
+    await updated(env.model)
+    expect(await postLocks()).toEqual(
+      env.model.catalogCommands
+        .flatMap((c) => (c.posting === undefined ? [] : [c.table.name]))
+        .map((table) => `${table}_lock`)
+        .sort()
+    )
+    // Розширення — лише на час перевірки: план побачив би в ньому чужий об'єкт.
+    await first.query("BEGIN")
+    const failed = await asStackSuperuser(first, async () => {
+      await first.query(
+        "CREATE EXTENSION IF NOT EXISTS plpgsql_check SCHEMA extensions"
+      )
+      return first.query<{ message: string }>(
+        `SELECT c.message FROM extensions.plpgsql_check_function_tb('public.task_lock(text,uuid,bigint,jsonb,text[])'::regprocedure) c
+          WHERE c.level = 'error'`
+      )
+    })
+    expect(failed.rows).toEqual([])
+  })
+})
+
+/**
+ * Гілка `post` проти ядра `<doc>_post`: T3 кличе спершу замок, тож людина
+ * дістає відповідь замка, і вона мусить бути відповіддю ядра.
+ */
+describe("<doc>_lock('post')", () => {
+  let poster: string
+  let changer: string
+  let task: string
+  let foreign: string
+  /** Версія рядка `task` після вставки. */
+  let current: string
+  beforeAll(async () => {
+    const { org } = env.actor
+    poster = (await seedMember(env.owner, [org], [TASK_POSTER_ID])).user
+    changer = (await seedMember(env.owner, [org], [TASK_CHANGER_ID])).user
+    const other = await seedRuntimeActor(env.owner, [TASK_POSTER_ID])
+    ;[task, foreign] = [randomUUID(), randomUUID()]
+    await committed(env.owner, async () => {
+      for (const [id, scope] of [
+        [task, org],
+        [foreign, other.org],
+      ])
+        await env.owner.query(
+          "INSERT INTO public.task (id, org_id, date) VALUES ($1, $2, now())",
+          [id, scope]
+        )
+    })
+    const { rows } = await env.owner.query<{ version: string }>(
+      "SELECT version::text AS version FROM public.task WHERE id = $1",
+      [task]
+    )
+    current = rows[0]!.version
+  })
+
+  interface Call {
+    user?: string
+    id?: string
+    version?: string | null
+    values?: string
+    action?: string
+    context?: Partial<Record<"action" | "object" | "root", string>>
+  }
+  const LOCK = `SELECT public.task_lock($1::text, $2::uuid, $3::bigint, $4::jsonb, NULL) AS r`
+  const contextOf = ({ id = task, action = "post", context }: Call) => ({
+    action,
+    object: "task",
+    root: id,
+    ...context,
+  })
+  /** Один виклик у власній транзакції сесії `first`; рядок чи відмова. */
+  const ask = async (call: Call, sql: string, params: unknown[]) => {
+    const { user = poster } = call
+    const answered = await commandAs<{ r: string }>(
+      first,
+      claimsFor("user", user),
+      contextOf(call) as Parameters<typeof commandAs>[2],
+      sql,
+      { params }
+    )
+    return "rows" in answered
+      ? (JSON.parse(answered.rows[0]!.r) as Record<string, unknown>)
+      : answered
+  }
+  const lock = (call: Call = {}) => {
+    const { id = task, version = current, values = null, action } = call
+    return ask(call, LOCK, [action ?? "post", id, version, values])
+  }
+  const kernel = (call: Call = {}) => {
+    const { id = task, version = current } = call
+    return ask(call, "SELECT public.task_post($1::uuid, $2::bigint) AS r", [
+      id,
+      version,
+    ])
+  }
+  beforeEach(async () => {
+    await first.query("BEGIN")
+  })
+
+  const NO_RIGHT = {
+    code: "42501",
+    message: "command.forbidden",
+    detail: "no-right",
+  }
+  const CONTEXT = { code: "42501", message: "command.context", detail: "phase" }
+  const invalid = (detail: string) => ({
+    code: "22023",
+    message: "command.invalid",
+    detail,
+  })
+
+  it("takes the right to post; the right to change alone is not enough", async () => {
+    expect(await lock()).toMatchObject({
+      id: task,
+      posted: false,
+      version: current,
+    })
+    // Контроль: змінити той самий рядок `changer` може, проходить і замок.
+    const updated = await ask(
+      { user: changer, action: "update" },
+      LOCK.replace("NULL)", "ARRAY['id', 'date'])"),
+      ["update", task, current, null]
+    )
+    expect(updated).toMatchObject({ id: task, version: current })
+    expect(await lock({ user: changer })).toEqual(NO_RIGHT)
+  })
+
+  it.each<[string, () => Call, object | (() => object)]>([
+    ["no right", () => ({ user: changer }), NO_RIGHT],
+    // Версію людина без права не вгадує: права бракує раніше.
+    [
+      "no right and another version",
+      () => ({ user: changer, version: "999" }),
+      NO_RIGHT,
+    ],
+    ["a row of another tenant", () => ({ id: foreign }), NO_RIGHT],
+    ["a row that does not exist", () => ({ id: randomUUID() }), NO_RIGHT],
+    [
+      "another version",
+      () => ({ version: "999" }),
+      () => ({
+        code: "P0001",
+        message: "command.conflict",
+        detail: "version",
+        hint: current,
+      }),
+    ],
+    ["no version", () => ({ version: null }), invalid("p_expected_version")],
+    [
+      "the context of another action",
+      () => ({ context: { action: "update" } }),
+      CONTEXT,
+    ],
+    [
+      "the context of another row",
+      () => ({ context: { root: foreign } }),
+      CONTEXT,
+    ],
+    [
+      "the context of another object",
+      () => ({ context: { object: "task_report" } }),
+      CONTEXT,
+    ],
+  ])("refuses as the kernel does: %s", async (_, call, refusal) => {
+    const same = call()
+    const expected = typeof refusal === "function" ? refusal() : refusal
+    expect(await lock(same)).toEqual(expected)
+    expect(await kernel(same)).toEqual(expected)
+  })
+
+  it("refuses expected values: a post is judged by the version only", async () => {
+    expect(await lock({ values: '{"date": null}' })).toEqual(
+      invalid("p_expected_values")
+    )
+    expect(await lock({ values: '{"date": null}', version: null })).toEqual(
+      invalid("p_expected_version")
+    )
+  })
+
+  it.each([
+    ["posted", "post", "document.posted"],
+    ["deletion_mark", "markDeletion", "document.deletion-marked"],
+  ])(
+    "returns a row with %s: its state is judged by the kernel",
+    async (column, action, message) => {
+      await setLocalSetting(
+        first,
+        COMMAND_SETTING,
+        JSON.stringify(contextOf({ action }))
+      )
+      const { rows } = await first.query<{ version: string }>(
+        `UPDATE public.task SET ${column} = true WHERE id = $1 RETURNING version::text AS version`,
+        [task]
+      )
+      const { version } = rows[0]!
+      expect(await lock({ version })).toMatchObject({
+        id: task,
+        version,
+        [column]: true,
+      })
+      expect(await kernel({ version })).toMatchObject({ message })
+    }
+  )
+
+  // Слабший замок пройшов би повз, а силу піднімав би вже `UPDATE` ядра.
+  it("waits for a foreign FOR KEY SHARE", async () => {
+    await holder.query("BEGIN")
+    await holder.query(
+      "SELECT 1 FROM public.task WHERE id = $1 FOR KEY SHARE",
+      [task]
+    )
+    await openCommand(second, poster, contextOf({}) as never)
+    const { rows } = await second.query<{ pid: number }>(
+      "SELECT pg_backend_pid() AS pid"
+    )
+    const done = second.query<{ r: string }>(LOCK, [
+      "post",
+      task,
+      current,
+      null,
+    ])
+    running.push(done)
+    await withObserver((observer) => waitForLock(observer, rows[0]!.pid))
+    await holder.query("COMMIT")
+    expect(JSON.parse((await done).rows[0]!.r)).toMatchObject({ id: task })
   })
 })
 

@@ -1,5 +1,6 @@
 import {
   KIND_REGISTRY,
+  LOCK_ACTIONS,
   authorColumns,
   choiceConditions,
   deletionMarkColumn,
@@ -13,6 +14,7 @@ import {
   type Attribute,
   type AttributeCase,
   type Catalog,
+  type LockAction,
   type MetadataRef,
   postsMovements,
   type PhysicalSnapshot,
@@ -188,6 +190,20 @@ export interface CatalogMarking {
    * власного обходу `owners` не має.
    */
   closure: string[]
+}
+
+/**
+ * Операції, які приймає `<t>_lock`, у порядку `LOCK_ACTIONS`: гілки функції й
+ * факт каталогу рантайму беруть їх звідси, тож не розійдуться. `post` — кожен
+ * документ із рухами.
+ */
+export function lockActionsOf({
+  actions,
+  posting,
+}: Pick<CatalogCommandContract, "actions" | "posting">): LockAction[] {
+  return LOCK_ACTIONS.filter((action) =>
+    action === "post" ? posting !== undefined : actions[action] !== undefined
+  )
 }
 
 /** ТЧ довідника в контракті ядра; ключ ТЧ у `p_item.tabular` — `table.name`. */

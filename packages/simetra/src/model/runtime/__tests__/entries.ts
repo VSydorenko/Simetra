@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { standardElementId } from "../../schemas"
 import {
+  LOCK_ACTIONS,
   catalogEntryAttributeSchema,
   operationFactsOf,
   type CatalogEntry,
@@ -235,12 +236,12 @@ const runtimeSection = (): RuntimeSection => ({
  */
 export const lockEntry = (
   operations: RuntimeObject["operations"] = {}
-): Pick<RuntimeObject, "lock"> =>
-  (["update", "markDeletion", "publish", "unpublish"] as const).some(
-    (o) => operations[o] !== undefined
-  )
-    ? { lock: { schema: "public", name: "task_lock" } }
+): Pick<RuntimeObject, "lock" | "lockActions"> => {
+  const lockActions = LOCK_ACTIONS.filter((o) => operations[o] !== undefined)
+  return lockActions.some((o) => o !== "post")
+    ? { lock: { schema: "public", name: "task_lock" }, lockActions }
     : {}
+}
 
 /** A runtime catalog object: the shared part plus its runtime extensions. */
 export const runtimeObject = (

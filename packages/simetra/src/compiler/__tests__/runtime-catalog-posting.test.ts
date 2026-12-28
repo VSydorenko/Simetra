@@ -987,6 +987,19 @@ describe("запис документа: операції проведення",
   })
 })
 
+// Літерали обчислено до появи гілки `post` у замку й фактів заповнення:
+// відкрита вкладка й збережений запит регістра лишаються чинними.
+describe("замок проведення не міняє хешів", () => {
+  it("kernelHash документа й readHash регістра", () => {
+    expect(report().kernelHash).toBe(
+      "a366982d41eb32fb8f1641c558752124c4aba93a26e3d0e77e71aef190867362"
+    )
+    expect(catalog.registers!.find((r) => r.id === HOURS)!.readHash).toBe(
+      "4419f35a72c29ca42e115f3181886393899caab5f9525c6b459f037fb9a04e4d"
+    )
+  })
+})
+
 describe("kernelHash покриває нові поля", () => {
   const base = () => structuredClone(report().operations!)
   const hash = (change: (o: ReturnType<typeof base>) => void) => {

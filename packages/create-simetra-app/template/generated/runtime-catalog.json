@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "d57b8e83b4e69bc7c408a7f4980188b754f8b667ea656cb21f4b53d93d75d8b7",
+  "snapshotHash": "093d5dac1c43903fae12f16b06d289ca701eb69525d079516090267ce29d4c68",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2679,6 +2679,10 @@
         "schema": "app",
         "name": "client_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "client_pkey",
@@ -3011,6 +3015,10 @@
         "schema": "app",
         "name": "client_file_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "client_file_pkey",
@@ -3279,6 +3287,10 @@
         "schema": "app",
         "name": "contract_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "contract_pkey",
@@ -3539,6 +3551,10 @@
         "schema": "app",
         "name": "country_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "country_pkey",
@@ -3843,6 +3859,10 @@
         "schema": "app",
         "name": "global_role_assignments_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "global_role_assignments_pkey",
@@ -4266,6 +4286,10 @@
         "schema": "app",
         "name": "global_roles_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "global_roles_pkey",
@@ -4618,6 +4642,10 @@
         "schema": "app",
         "name": "personal_variants_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "personal_variants_pkey",
@@ -4936,6 +4964,10 @@
         "schema": "app",
         "name": "product_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "product_pkey",
@@ -5208,6 +5240,9 @@
         "schema": "app",
         "name": "users_lock"
       },
+      "lockActions": [
+        "update"
+      ],
       "constraints": [
         {
           "name": "users_pkey",
@@ -5810,6 +5845,11 @@
         "schema": "app",
         "name": "goods_issue_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "goods_issue_pkey",
@@ -6318,6 +6358,11 @@
         "schema": "app",
         "name": "goods_receipt_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "goods_receipt_pkey",
@@ -6768,6 +6813,11 @@
         "schema": "app",
         "name": "payment_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "payment_pkey",

@@ -818,6 +818,8 @@ const LOCKED_OPERATIONS = [
  */
 export const LOCK_ACTIONS = [...LOCKED_OPERATIONS, "post"] as const
 
+export type LockAction = (typeof LOCK_ACTIONS)[number]
+
 const operationFactSchema = z.strictObject({
   /** The action the rights context of the operation names. */
   right: z.enum(STANDARD_ACTIONS),
@@ -1060,7 +1062,7 @@ export const runtimeObjectSchema = catalogEntrySchema
      * The operations `lock` accepts as `p_action`, in the order of
      * `LOCK_ACTIONS`. Outside `operations`, as `lock`: a new branch of the lock
      * changes no command, yet a host that asks for it needs a database that has
-     * it, so both catalogs must carry equal lists.
+     * it, so both catalogs must carry equal lists. Present exactly with `lock`.
      */
     lockActions: z.array(z.enum(LOCK_ACTIONS)).optional(),
     constraints: z.array(runtimeConstraintSchema),
@@ -1111,6 +1113,16 @@ export const runtimeObjectSchema = catalogEntrySchema
         message: locked
           ? "catalog.lock-missing: the object has an operation that changes an existing row, but no lock function. Every object with update, markDeletion, publish or unpublish carries lock. Rebuild both catalogs with `simetra compile --out <dir>`."
           : "catalog.lock-unused: the object has a lock function, but no operation that changes an existing row. lock comes only with update, markDeletion, publish or unpublish. Rebuild both catalogs with `simetra compile --out <dir>`.",
+      })
+    }
+    if ((object.lock === undefined) !== (object.lockActions === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["lockActions"],
+        message:
+          object.lockActions === undefined
+            ? "catalog.lock-actions-missing: the object has a lock function, but no lockActions. lockActions names the operations lock accepts and comes exactly with lock. Rebuild both catalogs with `simetra compile --out <dir>`."
+            : "catalog.lock-actions-unused: the object has lockActions, but no lock function. lockActions names the operations lock accepts and comes exactly with lock. Rebuild both catalogs with `simetra compile --out <dir>`.",
       })
     }
     // Клієнт судить про команди за фактами, а ядро — за `operations`.
