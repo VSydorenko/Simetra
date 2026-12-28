@@ -202,6 +202,53 @@ describe("personal document body through the command runtime", () => {
     })
   })
 
+  // Об'єкт агентові закритий: `act` відмовляє й власникові, до коду застосунку й
+  // так само, як без хука, навіть коли версія ще й чужа.
+  it("a session with act runs no hook, and the refusal is the one without a hook", async () => {
+    let hooks = 0
+    const plain = await runtimeOf()
+    const hooked = await runtimeOf({
+      objectModules: {
+        [`Catalog.${REF.name}`]: {
+          beforeWrite: ({ draft }) => {
+            hooks++
+            return draft
+          },
+        },
+      },
+    })
+    const agent = { ...session, act: { sub: "agent" } }
+    const id = await seed(1)
+    const { version } = (await card(plain, id))!
+    const mark = {
+      action: "markDeletion",
+      object: REF,
+      id,
+      mark: true,
+    } as const
+    for (const operation of [
+      create(randomUUID()),
+      update(id, version, { description: "agent" }),
+      update(id, version + 1, { description: "agent" }),
+      { ...mark, expectedVersion: version },
+    ]) {
+      const refusals = []
+      for (const runtime of [plain, hooked])
+        refusals.push(await failureOf(runtime.run(agent, operation)))
+      expect(refusals[0]).toEqual({
+        code: "command.forbidden",
+        reason: "no-right",
+        operation: operation.action,
+        fate: "not_applied",
+      })
+      expect(refusals[1]).toEqual(refusals[0])
+    }
+    expect(hooks).toBe(0)
+    // Контроль: без `act` той самий хук іде.
+    await hooked.run(session, { ...mark, expectedVersion: version })
+    expect(hooks).toBe(1)
+  })
+
   it("judges what a beforeWrite hook returns", async () => {
     const runtime = await runtimeOf({
       objectModules: {

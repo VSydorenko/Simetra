@@ -700,6 +700,37 @@ describe("unpost with markDeletion and the guard of a posted document (К3-12, �
     expect(await sumOf("task_hours_totals", x)).toBe("0")
   })
 
+  // `m` лише позначає: зміна документа й пакет із проведенням відмовляють у
+  // замку, раніше за перший хук.
+  it("without the right to update no hook runs: update, [update, post]", async () => {
+    const lines = [line("1", await region())]
+    const id = randomUUID()
+    const created = await (await rt()).run(as("w"), createOp(id, lines))
+    const version = versionOf(created.operations[0]!.row!)
+    const seen: string[] = []
+    const hooked = await rt({
+      "Document.TaskReport": {
+        beforeWrite({ ctx, draft }) {
+          seen.push(ctx.action)
+          return draft
+        },
+        posting() {
+          seen.push("posting")
+        },
+      },
+    })
+    const update = updateOp({ id }, lines, version)
+    for (const input of [update, [update, op("post", { id })]])
+      expect(await commandRefusal(hooked.run(as("m"), input))).toMatchObject({
+        code: "command.forbidden",
+        reason: "no-right",
+        operation: "update",
+      })
+    expect(seen).toEqual([])
+    await hooked.run(as("w"), [update, op("post", { id })])
+    expect(seen).toEqual(["update", "posting"])
+  })
+
   it("К3-12: a ctx.run in posting that changes its own document is refused, the movements roll back with it", async () => {
     const x = await region()
     const d = await draft([line("3", x)])
