@@ -4,12 +4,12 @@ import {
   type ReportSettings,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import { nested } from "../../../../model/__tests__/report-tree"
 import { moved } from "../../../primitives/row-focus"
 import {
   addGroup,
   blocksOf,
   freeGroups,
-  groupsOf,
   measuresOf,
   orderOf,
   removeFilter,
@@ -21,6 +21,7 @@ import {
   setParts,
   setScreen,
   withRule,
+  type BlockPlace,
   type LookRule,
   type SettingsDraft,
 } from "../settings-draft"
@@ -33,7 +34,7 @@ const by = (field: string, value = "1") => ({
 })
 const settings: ReportSettings = {
   ...{ variant: id(8), period: { from: null, to: null } },
-  parts: [{ rows: [{ groups: [{ field: CLIENT }, { field: PRODUCT }] }] }],
+  parts: [{ rows: nested({ field: CLIENT }, { field: PRODUCT }) }],
   measures: [SUM],
   filters: [by(CLIENT), by(PRODUCT)],
   order: [
@@ -54,13 +55,23 @@ const ROWS = { part: 0, side: "rows", block: 0 } as const
 const COLS = { ...ROWS, side: "cols" } as const
 const year = { field: PERIOD, step: "year" as const }
 const month = { field: PERIOD, step: "month" as const }
-const group = (...fields: string[]) => ({
-  groups: fields.map((field) => ({ field })),
-})
+/** Поля блока без того, що стоїть усередині них. */
+const groupsOf = (
+  { settings }: SettingsDraft,
+  { part, side, block }: BlockPlace
+) =>
+  blocksOf(settings.parts[part]!, side)[block]!.map((node) => {
+    const own = { ...node }
+    delete own.rows
+    return own
+  })
+/** Гілка дерева, поле в полі. */
+const branch = (...fields: string[]) =>
+  nested(...fields.map((field) => ({ field })))
 /** Дві таблиці: клієнти × товари й список товарів. */
 const two = setParts(draft, [
-  { rows: [group(CLIENT)], cols: [group(PRODUCT)] },
-  { rows: [group(PRODUCT)] },
+  { rows: branch(CLIENT), cols: branch(PRODUCT) },
+  { rows: branch(PRODUCT) },
 ])
 
 describe("the groups", () => {
@@ -117,7 +128,7 @@ describe("the groups", () => {
   // Копію рівняють текстом: слід прибраного був би «зміненим» звітом.
   it("columns and own measures put in and taken away leave no trace", () => {
     const cols = addGroup(
-      setBlocks(draft, COLS, [{ groups: [] }]),
+      setBlocks(draft, COLS, [[]]),
       ...([COLS, { field: id(4) }] as const)
     )
     const own = setOwnMeasures(cols, 0, [SUM])
@@ -130,6 +141,70 @@ describe("the groups", () => {
   })
 })
 
+describe("a tree with fields side by side", () => {
+  const [A, B, C] = [id(11), id(12), id(13)]
+  const rows = [
+    { field: A, rows: [{ field: B, rows: [{ field: C }] }, { field: C }] },
+    { field: A, rows: [{ field: C }] },
+  ]
+  const own = {
+    ...{ measures: [SUM], order: [{ by: SUM, direction: "asc" as const }] },
+    ...{ filters: [by(CLIENT)], title: "Mine", off: [by(PRODUCT)] },
+  }
+  const part = { rows, cols: [{ field: PRODUCT }], ...own }
+  const one = setParts(draft, [part])
+  const fields = (blocks: ReturnType<typeof blocksOf>) =>
+    blocks.map((block) => block.map(({ field }) => field))
+
+  it("is shown as branches, and they give the same tree back", () => {
+    const blocks = blocksOf(part, "rows")
+    expect(fields(blocks)).toEqual([
+      [A, B, C],
+      [A, C],
+      [A, C],
+    ])
+    expect(setBlocks(one, ROWS, blocks)).toEqual(one)
+  })
+
+  it("a branch is changed without the others, and an empty one is no field yet", () => {
+    const [, second, third] = rows[0]!.rows.concat(rows[1]!)
+    const next = addGroup(one, { ...ROWS, block: 1 }, month)
+    expect(next.settings.parts[0]!.rows).toEqual([
+      { field: A, rows: [rows[0]!.rows[0], { ...second, rows: [month] }] },
+      third,
+    ])
+    const blocks = [...blocksOf(part, "rows"), []]
+    expect(setBlocks(one, ROWS, blocks)).toEqual(one)
+    const grown = addGroup(one, { ...ROWS, block: 3 }, { field: B }, blocks)
+    expect(grown.settings.parts[0]!.rows).toEqual([...rows, { field: B }])
+  })
+
+  it("what the window does not show of a part outlives every change of it", () => {
+    const { measures, ...rest } = own
+    const place = { ...ROWS, block: 2 }
+    for (const next of [
+      addGroup(one, place, month),
+      setGroups(one, place, []),
+      setBlocks(one, ROWS, []),
+      setBlocks(one, COLS, []),
+      setBlocks(one, COLS, [[]]),
+    ])
+      expect(next.settings.parts[0]).toMatchObject({ measures, ...rest })
+    const shared = setOwnMeasures(one, 0, undefined).settings.parts[0]
+    expect(shared).toEqual({ rows, cols: part.cols, ...rest })
+    // Спільного порядку така частина не чує, тож через неї він не зникає.
+    expect(orderOf(addGroup(one, place, month))).toEqual(orderOf(one))
+  })
+
+  it("a table that waits for columns is not a list", () => {
+    expect(setBlocks(one, COLS, [[]]).settings.parts[0]!.cols).toEqual([])
+    expect(setBlocks(one, COLS, []).settings.parts[0]).not.toHaveProperty(
+      "cols"
+    )
+    expect(blocksOf({ rows: [], cols: [] }, "cols")).toEqual([[]])
+  })
+})
+
 describe("the groups a block may still take", () => {
   const ALL = [
     ...[CLIENT, PRODUCT, SUM, id(4)].map((field) => ({ field })),
@@ -138,13 +213,17 @@ describe("the groups a block may still take", () => {
   const form = (parts: SettingsDraft["settings"]["parts"]) =>
     reportSettingsSchema.safeParse({ ...settings, parts, order: [] }).success
   const parts = {
-    list: { rows: [group(CLIENT)] },
-    table: { rows: [group(CLIENT)], cols: [group(PRODUCT)] },
+    list: { rows: branch(CLIENT) },
+    table: { rows: branch(CLIENT), cols: branch(PRODUCT) },
     blocks: {
-      rows: [group(CLIENT), group(CLIENT, SUM)],
-      cols: [group(PRODUCT), { groups: [month] }],
+      rows: [...branch(CLIENT), ...branch(CLIENT, SUM)],
+      cols: [...branch(PRODUCT), month],
     },
-    full: { rows: [group(CLIENT, SUM)], cols: [group(PRODUCT, id(4))] },
+    inside: {
+      rows: [{ field: CLIENT, rows: [{ field: SUM }, month] }],
+      cols: branch(PRODUCT),
+    },
+    full: { rows: branch(CLIENT, SUM), cols: branch(PRODUCT, id(4)) },
   }
 
   it.each(Object.entries(parts))(
@@ -168,7 +247,10 @@ describe("the groups a block may still take", () => {
     expect(freeGroups(parts.full, at, ALL)).toEqual({ free: [], isFull: true })
     expect(freeGroups(parts.table, at, ALL).isFull).toBe(false)
     // Межу дає найдовший блок іншого боку.
-    const long = { ...parts.blocks, cols: [group(PRODUCT), group(SUM, id(4))] }
+    const long = {
+      ...parts.blocks,
+      cols: [...branch(PRODUCT), ...branch(SUM, id(4))],
+    }
     expect(freeGroups(long, { ...at, block: 1 }, ALL).isFull).toBe(true)
     expect(freeGroups(long, at, ALL).isFull).toBe(false)
   })

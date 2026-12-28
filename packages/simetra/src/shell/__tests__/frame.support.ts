@@ -86,7 +86,7 @@ export const REPORT: CatalogEntryReport = {
   variants: ["All", "Mine"].map((name, i) => ({
     ...{ id: id(810 + i), name, title: { en: name } },
     period: { named: "thisMonth" as const },
-    parts: [{ rows: [{ groups: [] }] }],
+    parts: [{ rows: [] }],
     ...{ measures: [id(801)], screen: [], format: [] },
     view: { palette: "blue", layout: "steps", total: "bottom" },
   })),

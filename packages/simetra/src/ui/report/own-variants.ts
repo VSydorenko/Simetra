@@ -18,7 +18,9 @@ import {
   filterFields,
   fittingReportChoice,
   reportLookOf,
+  reportNodes,
   reportVariantSettings,
+  reportWritten,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type Filter,
@@ -169,20 +171,24 @@ export function ownVariantBody(
   { settings, off = [], look }: ReportChoice,
   nameOf: (id: string) => string | undefined
 ): ReportVariantBody {
-  const { parts, measures, filters = [], order = [] } = settings
+  const { parts } = settings
+  const written = reportWritten(settings)
   const whole = wholeLook(variant, { settings, off, look })
   const ids = new Set([
-    ...measures,
-    ...parts.flatMap(({ rows, cols = [], measures: own = [] }) => [
-      ...own,
-      ...[...rows, ...cols].flatMap(({ groups }) =>
-        groups.map(({ field }) => field)
-      ),
+    ...written.flatMap(({ measures = [], order = [] }) => [
+      ...measures,
+      ...order.map(({ by }) => by),
     ]),
-    ...[...filters, ...off].flatMap(({ where }) =>
-      filterFields(where as Filter)
+    ...parts.flatMap(({ rows, cols }) =>
+      [...reportNodes(rows), ...reportNodes(cols)].map(
+        ({ chain }) => chain.at(-1)!.field
+      )
     ),
-    ...order.map(({ by }) => by),
+    ...[
+      ...written.flatMap(({ filters = [] }) => filters),
+      ...parts.flatMap((part) => part.off ?? []),
+      ...off,
+    ].flatMap(({ where }) => filterFields(where as Filter)),
     ...whole.screen,
     ...whole.format.map(({ when }) => when.attribute),
   ])

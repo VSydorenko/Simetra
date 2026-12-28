@@ -25,8 +25,7 @@ export function readReportChoice(value: unknown): ReportChoice | undefined {
   const own = reportSettingsSchema.safeParse(settings)
   if (!own.success) return undefined
   // Вимкнені відбори судить та сама схема: форма в них однакова.
-  const aside = reportSettingsSchema.safeParse({ ...own.data, filters: off })
-  const filters = aside.success ? aside.data.filters : undefined
+  const { data: filters } = reportSettingsSchema.shape.filters.safeParse(off)
   const variant = reportOwnVariantSchema.safeParse(of)
   const seen = look === undefined ? undefined : reportLookSchema.safeParse(look)
   return {

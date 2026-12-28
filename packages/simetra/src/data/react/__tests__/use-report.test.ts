@@ -40,7 +40,7 @@ const REPORT: CatalogEntryReport = {
   variants: [
     {
       ...{ id: id(4), name: "main", period: { named: "thisMonth" } },
-      ...{ parts: [{ rows: [{ groups: [] }] }], measures: [id(5)] },
+      ...{ parts: [{ rows: [] }], measures: [id(5)] },
       ...{ screen: [], format: [] },
       view: { palette: "blue", layout: "steps", total: "bottom" },
     },

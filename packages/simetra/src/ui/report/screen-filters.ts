@@ -149,6 +149,31 @@ function without(
 }
 
 /**
+ * The settings without the `nth` of the filters equal to `filter`, counted from the
+ * shared ones through those of the parts: from the very place where it stands.
+ */
+export function withoutFilter(
+  settings: ReportSettings,
+  filter: ReportFilter,
+  nth: number
+): ReportSettings {
+  let left = nth
+  const from = <T extends { filters?: ReportFilter[] | undefined }>(
+    of: T
+  ): T => {
+    const filters = of.filters?.filter(
+      (one) => !same(one, filter) || left-- !== 0
+    )
+    if (filters?.length === of.filters?.length) return of
+    const next = { ...of, filters }
+    if (filters?.length === 0) delete next.filters
+    return next
+  }
+  const own = from(settings)
+  return { ...own, parts: own.parts.map(from) }
+}
+
+/**
  * The variant with the filters the person keeps on the screen: they alone say
  * what stands there, once the person has chosen them.
  */
@@ -373,15 +398,26 @@ export function isChanged(
   variant: Variant,
   { settings, off, look }: ReportChoice
 ): boolean {
-  const said = ({ parts, measures, filters = [], order = [] }: ReportBody) =>
-    // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
-    canonical([parts, measures, filters.map(canonical).sort(), order])
+  // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
+  const joined = (filters: readonly ReportFilter[] = []) =>
+    filters.map(canonical).sort()
+  const said = ({ parts, measures, filters, order = [] }: ReportBody) =>
+    canonical([
+      parts.map(({ title, filters: own, ...part }) => ({
+        ...{ ...part, filters: joined(own) },
+        // Назва розробника — усіма мовами й у налаштування не йде.
+        title: typeof title === "string" ? title : undefined,
+        // Вимкнене чисел не міняло, як і вимкнене всього звіту.
+        off: undefined,
+      })),
+      ...[measures, joined(filters), order],
+    ])
   return (
     said(variant) !== said(settings) ||
     ownLook(variant, look ?? {}, { settings, off }) !== undefined
   )
 }
 type ReportBody = Pick<
-  ReportSettings,
+  ReportSettings | Variant,
   "parts" | "measures" | "filters" | "order"
 >

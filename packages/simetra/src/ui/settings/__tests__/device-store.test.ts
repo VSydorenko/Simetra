@@ -109,7 +109,7 @@ describe("the lists of records", () => {
     const id = "00000000-0000-4000-8000-000000000001"
     const settings = {
       ...{ variant: id, period: { from: "2026-12-01", to: null } },
-      ...{ parts: [{ rows: [{ groups: [] }] }], measures: [id] },
+      ...{ parts: [{ rows: [] }], measures: [id] },
     }
     const bare = { object: "Report.Sales", key: "v1", used: 1 }
     const report = { ...bare, settings }
@@ -133,7 +133,7 @@ describe("the lists of records", () => {
     const id = "00000000-0000-4000-8000-000000000001"
     const settings = {
       ...{ variant: id, period: { from: "2026-12-01", to: null } },
-      ...{ parts: [{ rows: [{ groups: [] }] }], measures: [id] },
+      ...{ parts: [{ rows: [] }], measures: [id] },
     }
     const off = [
       { where: { attribute: id, op: "in" as const, value: ["secret"] } },

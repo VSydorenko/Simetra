@@ -16,7 +16,7 @@ const VARIANT = "00000000-0000-4000-8000-000000000101"
 const report = { ...REPORT, variants: [{ id: VARIANT }] as never }
 const settings: ReportSettings = {
   ...{ variant: VARIANT, period: { from: null, to: null } },
-  ...{ parts: [{ rows: [{ groups: [{ field: CLIENT }] }] }], measures: [SUM] },
+  ...{ parts: [{ rows: [{ field: CLIENT }] }], measures: [SUM] },
 }
 const paths = (over: Partial<ReportSettings>) =>
   reportSettingsRefusals(
@@ -37,8 +37,8 @@ it("every refusal is told, each at its own place, in the order of the request", 
     paths({
       period: { from: "0000-01-01", to: null },
       parts: [
-        { rows: [{ groups: [{ field: GONE }] }, { groups: [] }] },
-        { rows: [{ groups: [{ field: PRODUCT }] }], measures: [GONE] },
+        { rows: [{ field: GONE }] },
+        { rows: [{ field: PRODUCT }], measures: [GONE] },
       ],
       measures: [QUANTITY, GONE],
       order: [{ by: GONE, direction: "asc" }],
@@ -51,7 +51,7 @@ it("every refusal is told, each at its own place, in the order of the request", 
     })
   ).toEqual([
     "period.from",
-    "parts.0.rows.0.groups.0.field",
+    "parts.0.rows.0.field",
     "measures.1",
     "parts.1.measures.0",
     "order.0.by",

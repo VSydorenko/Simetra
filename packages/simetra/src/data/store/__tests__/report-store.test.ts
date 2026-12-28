@@ -39,7 +39,7 @@ const REPORT: CatalogEntryReport = {
       id: id(4),
       name: "main",
       period: { named: "thisMonth" },
-      parts: [{ rows: [{ groups: [] }] }],
+      parts: [{ rows: [] }],
       measures: [id(5)],
       ...{ screen: [], format: [] },
       view: { palette: "blue", layout: "steps", total: "bottom" },
@@ -61,8 +61,8 @@ const answer = (value: string, settings: ReportSettings): ReportResult => ({
   },
   parts: [
     {
-      columns: [{ id: "c", block: 0, measure: id(5), path: [] }],
-      rows: [{ block: 0, level: 0, key: [], cells: [{ value }] }],
+      columns: [{ id: "c", node: [], measure: id(5), path: [] }],
+      rows: [{ node: [], key: [], cells: [{ value }] }],
     },
   ],
 })
@@ -295,15 +295,44 @@ describe("the instances of a report", () => {
       store.report(REPORT, name, { initial: { settings } }).getSnapshot()
     expect(started("mine", mine)).toMatchObject({ settings: mine, gone: [] })
     const gone = id(99)
-    const groups = [{ field: gone }]
     for (const [i, [part, left]] of [
       [{ measures: [gone, id(5)] }, {}],
-      [{ parts: [{ rows: [{ groups }] }] }, {}],
+      [{ parts: [{ rows: [{ field: gone }] }] }, {}],
       [{ order: [{ by: gone, direction: "asc" as const }] }, { order: [] }],
     ].entries())
       expect(started(`bad ${i}`, { ...mine, ...part })).toMatchObject({
         ...{ settings: { ...mine, ...left }, gone: [gone] },
       })
+  })
+
+  // Типи пропущеного `reportRequestSettings` не бачать, а сервер відмовить.
+  it("asks without the title and the filters switched off of a part; what was formed keeps them", async () => {
+    const { store, sent } = await overCore()
+    const { settings } = store.report(REPORT, "a").getSnapshot()
+    const where = { attribute: id(6), op: "isNull" as const }
+    const bare = { rows: [], filters: [{ where }] }
+    const parts = [{ ...bare, title: "Mine", off: [{ where }] }]
+    const fixed = [
+      { where: { attribute: id(6), op: "ne" as const, value: "x" } },
+    ]
+    const mine = { ...settings, parts }
+    const handle = store.report(REPORT, "mine", {
+      ...{ initial: { settings: mine }, fixed },
+    })
+    handle.subscribe(() => {})
+    handle.form()
+    await settle()
+    const asked = { ...settings, filters: fixed, parts: [bare] }
+    expect(sent.at(-1)!.settings).toStrictEqual(asked)
+    await sent.at(-1)!.answer("1")
+    const seen = handle.getSnapshot()
+    expect(seen.status).toBe("ready")
+    expect(seen.result!.applied.settings).toStrictEqual(asked)
+    expect(seen.resultSettings).toStrictEqual({ ...asked, parts })
+    // Вибране далі їх не міняє: вони про ці числа.
+    handle.choose({ settings: { ...mine, parts: [{ rows: [] }] } })
+    expect(handle.getSnapshot().resultSettings!.parts).toStrictEqual(parts)
+    store.close(REPORT.id, "a")
   })
 
   it("is not formed while a filter it cannot take, or an empty list of measures, waits", async () => {
@@ -521,7 +550,7 @@ describe("forming", () => {
     expect(h.handle.getSnapshot().settings).toEqual({
       variant: id(4),
       period: { named: "thisMonth" },
-      parts: [{ rows: [{ groups: [] }] }],
+      parts: [{ rows: [] }],
       measures: [id(5)],
     })
     expect(h.sent).toEqual([])
