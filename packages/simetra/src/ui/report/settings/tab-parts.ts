@@ -26,7 +26,7 @@ export function useGroupTitles({ entry, titleOf }: ReportScreen) {
 export interface TableName {
   /** As over the sheet; the only one of a report may have none. */
   readonly name: string | undefined
-  /** With what it is: a list or a table. */
+  /** With what it is, also of the only one: a list or a table and its fields. */
   readonly title: string
 }
 
@@ -41,7 +41,12 @@ export function useTableNames(
   const { message } = useTexts()
   const options = { ...useTextOptions(), timezone: useTimeZone() }
   const parts = partsOf(settings, entry)
-  const names = partNames(parts, { report: entry, title: titleOf, options })
+  const words = { report: entry, title: titleOf, options }
+  const names = partNames(parts, words)
+  // Єдину частину над аркушем називає сам звіт, а в дереві назва потрібна й їй:
+  // її дає сусідство з частиною, схожої на яку не буває.
+  const alone = (part: (typeof parts)[number]) =>
+    partNames([part, { rows: [{ field: "" }], measures: [] }], words)[0]!
   let fresh = 0
   return settings.parts.map(({ rows, cols, title }, i) => {
     const isNew = !title && cols?.length === 0 && rows.length === 0
@@ -52,7 +57,7 @@ export function useTableNames(
     }
     const kind = message(cols === undefined ? "report.list" : "report.table")
     const name = names[i]
-    return { name, title: name === undefined ? kind : `${kind}: ${name}` }
+    return { name, title: `${kind}: ${name ?? alone(parts[i]!)}` }
   })
 }
 

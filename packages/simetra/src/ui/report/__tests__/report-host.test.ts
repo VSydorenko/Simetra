@@ -1536,7 +1536,7 @@ describe("the settings window", () => {
       document.querySelector<HTMLElement>('[data-region="exit-question"]')
     fireEvent.click(within(ask()!).getByRole("button", { name: "Stay" }))
     await later()
-    expect(tree()).toEqual(["Whole report", "  List"])
+    expect(tree()).toEqual(["Whole report", "  List: Total"])
     await press("Cancel")
     fireEvent.click(within(ask()!).getByRole("button", { name: "Discard" }))
     await later()
@@ -1606,7 +1606,7 @@ describe("the settings window", () => {
     await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
     await later()
     expect(isOpen()).toBe(true)
-    expect(tree()).toEqual(["Whole report", "  List"])
+    expect(tree()).toEqual(["Whole report", "  List: Total"])
   })
 
   it("a rule that cannot be read is not dropped: the window leads to it", async () => {
@@ -1711,7 +1711,7 @@ describe("the settings window", () => {
       await opened()
       expect(tree()).toEqual([
         "Whole report",
-        "  List",
+        "  List: Client / Product",
         ...["    Client", "      Product"],
       ])
       await act_("newTable")
@@ -1776,7 +1776,7 @@ describe("the settings window", () => {
       await act_("swapUp")
       expect(tree().slice(2)).toEqual(["    Product", "      Client"])
       await act_("swapDown")
-      await choose("List")
+      await choose("List: Client / Product")
       const title = inWindow().getByLabelText<HTMLInputElement>("List", {
         selector: "input",
       })
@@ -1828,7 +1828,7 @@ describe("the settings window", () => {
       ).not.toBeNull()
       fireEvent.keyDown(document.activeElement!, { key: "Escape" })
       await later()
-      await choose("List")
+      await choose("List: Client / Product")
       await act_("add")
       await take("Client")
       expect(tree().slice(2)).toEqual([

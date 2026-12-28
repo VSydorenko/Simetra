@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react"
 import { createElement, Fragment, useId, type ReactElement } from "react"
 import { REPORT_TITLE_MAX } from "simetra/model"
 import { useTexts } from "../../messages"
@@ -132,15 +133,13 @@ export function PlacePane(props: {
         null,
         isField ? `${message("report.fieldOf")}: ${name}` : name
       ),
-      createElement(
-        Button,
-        {
-          variant: isField ? "ghost" : "secondary",
-          "data-action": isField ? "replace" : "fill",
-          onClick: onInsert,
-        },
-        message(isField ? "report.replaceMore" : "report.addField")
-      )
+      isField
+        ? createElement(
+            Button,
+            { variant: "ghost", "data-action": "replace", onClick: onInsert },
+            message("report.replaceMore")
+          )
+        : null
     ),
     refusal === undefined
       ? null
@@ -159,6 +158,14 @@ export function PlacePane(props: {
             ? "report.colsNote"
             : "report.rowsNote"
       )
-    )
+    ),
+    isField
+      ? null
+      : createElement(
+          Button,
+          { "data-action": "fill", onClick: onInsert },
+          createElement(Plus, { size: 14, "aria-hidden": true }),
+          message("report.addField")
+        )
   )
 }

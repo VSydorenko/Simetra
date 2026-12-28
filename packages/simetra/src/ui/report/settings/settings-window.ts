@@ -317,6 +317,17 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
         createElement(
           "footer",
           { className: "simetra-settings__actions" },
+          // Шлях один: спершу застосувати, тоді зберегти застосоване.
+          own.canCreate
+            ? createElement(
+                Button,
+                {
+                  ...{ variant: "ghost", "data-action": "save-as" },
+                  onClick: () => form() && own.ask("create"),
+                },
+                message("report.saveAsMore")
+              )
+            : null,
           createElement(
             "span",
             {
@@ -326,17 +337,6 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
             refusedText()
           ),
           createElement(Button, { onClick: close }, message("action.cancel")),
-          // Шлях один: спершу застосувати, тоді зберегти застосоване.
-          own.canCreate
-            ? createElement(
-                Button,
-                {
-                  "data-action": "save-as",
-                  onClick: () => form() && own.ask("create"),
-                },
-                message("report.saveAsMore")
-              )
-            : null,
           own.canCreate &&
             own.current !== undefined &&
             (isChanged || own.isUnsaved)

@@ -195,19 +195,20 @@ export function StructureTree(props: {
     switch (press) {
       case "add":
         return item.kind === "report"
-          ? message("report.hintAddList")
+          ? message("report.hintAddReport")
           : item.kind === "side"
             ? message(
                 item.side === "cols"
                   ? "report.hintAddCols"
                   : "report.hintAddRows"
               )
-            : message(
-                item.kind === "field"
-                  ? "report.hintAddInside"
-                  : "report.hintAddPart",
-                { name: nameOf(item.key) }
-              )
+            : item.kind === "field"
+              ? message("report.hintAddInside", { name: nameOf(item.key) })
+              : message(
+                  item.part.cols === undefined
+                    ? "report.hintAddList"
+                    : "report.hintAddTable"
+                )
       case "remove": {
         const inside =
           item.kind === "field"

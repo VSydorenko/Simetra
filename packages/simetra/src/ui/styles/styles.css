@@ -4161,7 +4161,7 @@
     border-top: 1px solid var(--color-line);
   }
 
-  .simetra-settings__actions > :first-child {
+  .simetra-settings__actions > span {
     flex: 1;
   }
 
@@ -4387,8 +4387,17 @@
     color: var(--color-tone-red);
   }
 
+  /* Другий рядок того самого пункту: порожнє місце — не окремий пункт дерева */
+  .simetra-tree__row:has(> .simetra-structure__empty) {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-block: calc(var(--spacing) * 1.5);
+  }
+
   .simetra-structure__empty {
-    flex: none;
+    order: 1;
+    flex: 1 0 100%;
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 5) 0;
     color: var(--color-text-tertiary);
     font-size: var(--text-sm);
   }
@@ -5316,8 +5325,9 @@
     }
 
     /* Причина — над кнопками: збоку від чотирьох від неї лишався б стовпчик */
-    .simetra-settings__actions > :first-child:not(:empty) {
+    .simetra-settings__actions > span:not(:empty) {
       flex-basis: 100%;
+      order: -1;
     }
 
     .simetra-settings__grid {
