@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import type { CompiledModel } from "simetra/compiler"
-import type { StandardAction } from "simetra/model"
+import { buildRuntimeCatalog, type CompiledModel } from "simetra/compiler"
+import type { LockAction } from "simetra/model"
 import { hasEmptySearchPath, pinnedSettingProblem } from "../sql/closed-forms"
 import { executeGrants } from "../sql/execute-grants"
+import { sha256HexSync } from "../sha256"
 import { publicReadPublishedLayer } from "../../../test/db/public-read-published.support"
 import {
   personalVariants,
@@ -148,7 +149,8 @@ const branch = (table: string, operation: string, from = model) =>
 const FIELDS_INPUT = Array.from({ length: 5 }, () => "p_expected_values")
 const UPDATE_INPUT = ["p_expected_version", "p_keys", ...FIELDS_INPUT]
 const TRANSITION_INPUT = ["p_expected_version", "p_expected_values"]
-const JUDGED = ["row NO KEY UPDATE", "no-right", "version", "no-right"]
+const RIGHT_AND_VERSION = ["no-right", "version", "no-right"]
+const JUDGED = ["row NO KEY UPDATE", ...RIGHT_AND_VERSION]
 
 describe("<t>_lock: the shell", () => {
   it("one function for every object with a command kernel, and no other lock", () => {
@@ -196,14 +198,30 @@ describe("<t>_lock: the shell", () => {
 
   it("has a branch for exactly the operations of the object, each with its own literal action", () => {
     const seen = new Set<string>()
+    const catalogs = new Map(
+      [model, published].map((from) => [from, buildRuntimeCatalog(from)])
+    )
     const contracts = [model, published].flatMap((from) =>
       from.catalogCommands.map((contract) => ({ from, ...contract }))
     )
-    for (const { from, table, actions, kindLabel } of contracts) {
+    for (const { from, table, actions, posting, kindLabel } of contracts) {
       const branches = branchesOf(lockSql(table.name, from))
-      const operations = (
-        ["update", "markDeletion", "publish", "unpublish"] as const
-      ).filter((o) => actions[o] !== undefined)
+      const rights: Partial<Record<LockAction, string>> = {
+        update: actions.update,
+        markDeletion: actions.markDeletion,
+        publish: actions.publish,
+        unpublish: actions.unpublish,
+        // Ядро `post` має лише документ із рухами.
+        post: posting === undefined ? undefined : "post",
+      }
+      const operations = (Object.keys(rights) as LockAction[]).filter(
+        (o) => rights[o] !== undefined
+      )
+      expect(
+        catalogs.get(from)!.objects.find((o) => o.table.name === table.name)!
+          .lockActions,
+        table.name
+      ).toEqual(operations)
       expect([...branches.keys()], table.name).toEqual([
         "before",
         ...operations,
@@ -212,12 +230,11 @@ describe("<t>_lock: the shell", () => {
       for (const operation of operations) {
         seen.add(operation)
         const text = branches.get(operation)!
-        const right: StandardAction = actions[operation]!
         expect(
           [
             ...text.matchAll(/command_action\(\)\) IS DISTINCT FROM '(\w+)'/g),
           ].map((m) => m[1])
-        ).toEqual([right])
+        ).toEqual([rights[operation]])
         expect(text).toContain(
           `command_root('${kindLabel}')) IS DISTINCT FROM $2`
         )
@@ -226,6 +243,7 @@ describe("<t>_lock: the shell", () => {
     }
     expect([...seen].sort()).toEqual([
       "markDeletion",
+      "post",
       "publish",
       "unpublish",
       "update",
@@ -281,6 +299,13 @@ describe("<t>_lock: the order of a branch", () => {
       [...TRANSITION_INPUT, "phase", ...JUDGED],
       () => published,
     ],
+    // Одразу сила ядра `post`; стан рядка судить воно, а не замок.
+    [
+      "a post",
+      "task_report",
+      "post",
+      [...TRANSITION_INPUT, "phase", "row UPDATE", ...RIGHT_AND_VERSION],
+    ],
   ])("%s", (_, table, operation, steps, from = () => model) => {
     expect(branch(table, operation, from())).toEqual(steps)
   })
@@ -312,6 +337,39 @@ describe("<t>_lock: the order of a branch", () => {
       return [table.name]
     })
     expect(closed).toEqual(["personal_variants"])
+  })
+})
+
+describe("the post branch and the post kernel", () => {
+  const kernel = () => unitOf(model, "task_report_post(uuid,int8)").sql
+
+  // Літерал обчислено до появи гілки: проведення без замка наперед лишилось тим
+  // самим, байт у байт.
+  it("the kernel is the text it was before the branch", () => {
+    expect(sha256HexSync(kernel())).toBe(
+      "2cf41f8c300155acdb3479d1c087cdadc631c32984592a438b5acf8b7b0d1997"
+    )
+  })
+
+  it("every step of the branch is a step of the kernel, in its order", () => {
+    const lines = (sql: string) => sql.split("\n").map((l) => l.trim())
+    const branchLines = lines(
+      branchesOf(lockSql("task_report"))
+        .get("post")!
+        // Поля бази приймає лише замок: у ядра такого параметра немає.
+        .replace(/ {4}IF \$4 IS NOT NULL THEN\n.*\n {4}END IF;\n/, "")
+        .replaceAll("$2", "$1")
+        .replaceAll("$3", "$2")
+    ).filter((l) => l !== "")
+    expect(branchLines.length).toBeGreaterThan(10)
+    let from = 0
+    const own = lines(kernel())
+    for (const line of branchLines) {
+      const at = own.indexOf(line, from)
+      expect(at, line).toBeGreaterThanOrEqual(from)
+      from = at + 1
+    }
+    expect(branchLines.join("\n")).not.toMatch(/document\./)
   })
 })
 

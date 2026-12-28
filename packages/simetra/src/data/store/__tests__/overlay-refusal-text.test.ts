@@ -29,9 +29,14 @@ const BARE = {
 } as const
 const TOLD: CommandError = {
   ...BARE,
+  // `path` мають інші коди: зникає кожне поле.
   path: "title",
   pathKind: "attribute",
-  message: { uk: TEXT },
+  problems: [
+    { code: "client-debt", path: "title", message: { uk: TEXT } },
+    { code: "fill.required", path: "lines.1.qty" },
+  ],
+  problemsTruncated: true,
   shortage: {
     register: { kind: "AccumulationRegister", name: "Stock" },
     resource: "quantity",

@@ -86,6 +86,15 @@ describe("operationSchema", () => {
     })
   })
 
+  it("PHASE_STEPS checks what is missing on create, update and post alone", () => {
+    const steps: Record<ObjectOperation, PhaseSteps | undefined> = PHASE_STEPS
+    expect(
+      Object.entries(steps)
+        .filter(([, cells]) => cells?.fillCheck === true)
+        .map(([action]) => action)
+    ).toEqual(["create", "update", "post"])
+  })
+
   // Спека ключів §5.3: принципал за `id`, `key` — лише у відкликанні.
   it.each<[string, unknown, boolean]>([
     ["an issue", { action: "issuePrincipalKey", object: OBJECT, id: ID }, true],

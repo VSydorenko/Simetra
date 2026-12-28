@@ -1300,8 +1300,8 @@ describe("createDataHandler: steps 4–6", () => {
           Promise.reject(
             new CommandFailure({
               code: "command.rejected",
-              message: SECRET as never,
-            })
+              text: SECRET,
+            } as never)
           ),
       },
       runOf(createClient),

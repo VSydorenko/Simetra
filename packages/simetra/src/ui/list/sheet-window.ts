@@ -22,19 +22,16 @@ export interface SheetWindow {
   /** The room of the rows before and after them, px. */
   readonly before: number
   readonly after: number
-  /** Brings a row into view under the sticky header; it is drawn at once. */
+  /** Brings a row into view; it is drawn at once. */
   scrollTo(index: number): void
 }
 
-/** Скільки згори області закривають липкі шапка таблиці й смуга над нею, px. */
-function coverOf(area: HTMLElement, head: HTMLElement | null): number {
+/** Скільки згори області закриває липка смуга над старими числами, px. */
+function coverOf(area: HTMLElement): number {
   const band = area.querySelector("[data-band]")?.getBoundingClientRect()
-  return Math.max(
-    head?.offsetHeight ?? 0,
-    band === undefined
-      ? 0
-      : Math.ceil(band.bottom - area.getBoundingClientRect().top)
-  )
+  return band === undefined
+    ? 0
+    : Math.max(0, Math.ceil(band.bottom - area.getBoundingClientRect().top))
 }
 
 /**
@@ -77,13 +74,13 @@ export function useSheetWindow(
           node.scrollTop
       )
     )
-    // Скільки місця закривають липкі шапка й назви: клітинка з фокусом під них
+    // Скільки місця закривають липкі смуга й назви: клітинка з фокусом під них
     // не стає. Стилем, бо докручує її браузер.
     const top = head.current
     const table = from.parentElement
     if (top !== null && table !== null) {
       const name = top.querySelector<HTMLElement>("[data-pinned]")
-      table.style.setProperty("--sheet-head", `${coverOf(node, top)}px`)
+      table.style.setProperty("--sheet-cover", `${coverOf(node)}px`)
       table.style.setProperty("--sheet-pinned", `${name?.offsetWidth ?? 0}px`)
     }
     const row = from.querySelector("[data-row-key]")
@@ -102,7 +99,7 @@ export function useSheetWindow(
       const node = area
       if (node === null) return
       const top = margin + index * height
-      const cover = coverOf(node, head.current)
+      const cover = coverOf(node)
       if (top - cover < node.scrollTop) node.scrollTop = top - cover
       else if (top + height > node.scrollTop + node.clientHeight)
         node.scrollTop = top + height - node.clientHeight

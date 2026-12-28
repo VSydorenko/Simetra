@@ -627,6 +627,52 @@ describe("errorToWire / errorFromWire", () => {
     expect(errorFromWire(index, wire)).toEqual(logical)
   })
 
+  it("maps the path of every problem by the object of the refusal", () => {
+    const logical: CommandError = {
+      code: "command.rejected",
+      reason: "fill.required-on-post",
+      object: TASK,
+      operation: "post",
+      problems: [
+        { code: "fill.required-on-post", path: "title" },
+        { code: "app.price", path: "lines.2.qty", message: { uk: "Немає" } },
+        { code: "app.lines", path: "lines" },
+        { code: "app.subject", path: "subject" },
+        { code: "app.unknown", path: "nobody.1.qty" },
+        { code: "app.whole" },
+      ],
+      problemsTruncated: true,
+      fate: "not_applied",
+    }
+    const wire = errorToWire(index, logical)
+    expect(wire).toEqual({
+      ...logical,
+      object: OBJECT_ID,
+      problems: [
+        { code: "fill.required-on-post", path: "title_col" },
+        {
+          code: "app.price",
+          path: `${SECTION_ID}.2.qty_col`,
+          message: { uk: "Немає" },
+        },
+        { code: "app.lines", path: SECTION_ID },
+        { code: "app.subject", path: "subject_id" },
+        { code: "app.unknown", path: "nobody.1.qty" },
+        { code: "app.whole" },
+      ],
+    })
+    expect(wireWriteErrorSchema.parse(wire)).toEqual(wire)
+    expect(errorFromWire(index, wire)).toEqual(logical)
+  })
+
+  it("keeps the paths of the problems of an error without an object", () => {
+    const bare: CommandError = {
+      code: "command.rejected",
+      problems: [{ code: "app.price", path: "title" }],
+    }
+    expect(errorToWire(index, bare)).toEqual(bare)
+  })
+
   // Відмова старту не має рантайму й дротом не йде: місце
   // несумісності лишається в процесі, схема передачі не росте.
   it("drops the in-process section and id of a model mismatch from the wire form", () => {

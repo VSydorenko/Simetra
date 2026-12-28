@@ -8,6 +8,7 @@ export {
 } from "../src/compiler/__tests__/fixtures/reference-domain"
 export * from "../src/compiler/__tests__/helpers"
 export * from "../src/model/runtime/__tests__/rich-text-cases"
+export * from "../src/model/runtime/__tests__/emptiness-cases"
 export {
   STARTER_KIT_SAMPLE,
   UNKNOWN_NODE_SAMPLE,

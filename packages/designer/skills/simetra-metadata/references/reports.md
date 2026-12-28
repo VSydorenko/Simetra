@@ -334,13 +334,14 @@ return (
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
 - `fixedNote` says beside a fixed filter where it comes from.
-- `ReportMore` is the «…» with the settings window: a person changes the period, groups,
+- `ReportBar` has the variant, «Form» and «Settings…», which opens the settings window: a person changes the period, groups,
   measures, filters, order, rules of look and palette. `ReportFrame` draws the window. What
   the person changes stays with the open report and never touches your declaration; `view`,
   `format` and `screen` of the variant are only where the person starts. A button of your
   own opens the same window with `screen.settings.open()`. `settingsPlace` of
   `useReportScreen` lets your route keep it open, so that «Back» closes the window; without
   it «Back» leaves the page.
+- `ReportMore` is the «…» with the saved variants of the person.
 
 ## The menu of a number, and opening a report from code
 

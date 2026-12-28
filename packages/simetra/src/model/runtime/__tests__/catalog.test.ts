@@ -363,12 +363,24 @@ describe("runtimeObjectSchema: operationFacts", () => {
     }
   )
 
+  it.each<[string, object]>([
+    ["a lock without lockActions", { lockActions: undefined }],
+    ["lockActions without a lock", { lock: undefined }],
+  ])("lockActions comes exactly with lock: %s", (_, change) => {
+    const entry = withFacts(undefined)
+    const refused = (from: object) =>
+      pathsOf(from).filter(([key]) => key === "lockActions")
+    expect(refused(entry)).toEqual([])
+    expect(refused({ ...entry, ...change })).toEqual([["lockActions"]])
+  })
+
   it("refuses facts without operations", () => {
     expect(
       pathsOf({
         ...withFacts(FACTS),
         operations: undefined,
         lock: undefined,
+        lockActions: undefined,
       })
     ).toEqual([["operationFacts"]])
   })

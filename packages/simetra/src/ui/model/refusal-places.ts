@@ -2,6 +2,8 @@ import {
   isAboutAnother,
   type CatalogEntry,
   type CatalogEntryRegister,
+  type Problem,
+  type WriteFate,
 } from "simetra/model"
 import type { CardWriteError } from "./draft"
 import { isTabularTooLarge } from "./outcomes"
@@ -39,11 +41,33 @@ export type RefusalPlace =
 const NUMBER = /^\d+$/
 
 /**
+ * The reasons of a refusal, each as a refusal of its own with one problem: so a
+ * place and a text are read alike for one reason and for many. A refusal with
+ * at most one problem is its own only reason, as is one whose fate matters more
+ * than its reasons.
+ */
+export function refusalReasons<
+  E extends { readonly code: string; readonly fate?: WriteFate },
+>(refusal: E): readonly E[] {
+  const problems =
+    "problems" in refusal ? (refusal.problems as readonly Problem[]) : []
+  return problems.length < 2 ||
+    (refusal.fate ?? "not_applied") !== "not_applied"
+    ? [refusal]
+    : problems.map((problem) => ({
+        ...refusal,
+        reason: problem.code,
+        problems: [problem],
+      }))
+}
+
+/**
  * Where a refusal of a write belongs in the form of `entry`: several places
- * when a data rule covers several attributes, none when it names nothing of
- * this object. In the form of a record of a register a place is an attribute
- * of the key or a field; a refusal of the whole record, of the whole `filter`
- * or of `expected`, which the user did not enter, has none.
+ * when a data rule covers several attributes or a refusal gives several
+ * reasons, none when it names nothing of this object. In the form of a record
+ * of a register a place is an attribute of the key or a field; a refusal of the
+ * whole record, of the whole `filter` or of `expected`, which the user did not
+ * enter, has none.
  *
  * The one parser of a refusal path in the interface tier.
  */
@@ -56,17 +80,25 @@ export function refusalPlaces(
   // поле цієї форми ні до чого.
   if (isAboutAnother("object" in failure ? failure.object : undefined, entry))
     return []
+  // Місця цієї відмови несуть лише її причини, а шлях кожної — реквізит об'єкта.
+  const reasons =
+    failure.code !== "command.rejected"
+      ? undefined
+      : ("problems" in failure ? (failure.problems ?? []) : []).flatMap(
+          ({ path = [] }) => path
+        )
   if (!("tabularSections" in entry)) {
     const { pathKind, path = "" } = "path" in failure ? failure : {}
     const [head, ...rest] = pathKind === "record" ? path.split(".") : []
     const named =
-      head === "filter"
+      reasons ??
+      (head === "filter"
         ? rest.slice(0, 1)
         : head === "records"
           ? rest.slice(1, 2)
           : "attributes" in failure
             ? (failure.attributes ?? [])
-            : []
+            : [])
     // Не `fields`: періоду й носія скоупу там немає.
     const columns = entry.records?.columns ?? []
     return named
@@ -101,6 +133,7 @@ export function refusalPlaces(
     return rest.length === 0 ? [{ field: head }] : []
   }
 
+  if (reasons !== undefined) return reasons.flatMap(at)
   if ("path" in failure && failure.path !== undefined) {
     if (failure.pathKind === "attribute") return at(failure.path)
     // Структурний шлях веде до ТЧ лише з номером рядка: інакше це голова

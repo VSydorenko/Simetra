@@ -15,6 +15,7 @@ import {
   type RuntimeRegister,
 } from "simetra/model"
 import type { DatabaseError } from "./port"
+import { rejection } from "./problems"
 
 /**
  * The target of a server read: a catalog object or a register, whose source the query names.
@@ -832,13 +833,16 @@ function choiceMismatchOf(
       ? undefined
       : pathOf(table, error.column)
   if (table === undefined || attribute === undefined) return INTERNAL
-  return {
-    code: "command.rejected",
-    reason: E.choiceMismatch.message,
-    path: linePathOf(table, attribute, error.detail) ?? attribute,
-    pathKind: "attribute",
-    object: refOf(table.object),
-  }
+  return rejection(
+    table.object,
+    phase?.kind === "write" ? phase.operation : undefined,
+    [
+      {
+        code: E.choiceMismatch.message,
+        path: linePathOf(table, attribute, error.detail) ?? attribute,
+      },
+    ]
+  )
 }
 
 const REFERENCED = "referenced"

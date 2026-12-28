@@ -13,12 +13,18 @@ describe("причина словами застосунку", () => {
   const both = { uk: "Клієнт закритий", en: "The client is closed" }
   const code = "command.rejected"
   const fate = "not_applied"
+  const told = (message?: object) => ({
+    code,
+    fate,
+    problems: [{ code: "client-closed", ...(message && { message }) }],
+  })
   it.each<[string, object, string, string | undefined]>([
-    ["мовою людини", { code, fate, message: both }, "uk", both.uk],
-    ["запасною англійською", { code, fate, message: both }, "de", both.en],
-    ["єдиною мовою", { code, fate, message: { uk: both.uk } }, "en", both.uk],
-    ["без тексту", { code, fate }, "uk", undefined],
-    ["доля старша", { code, fate: "unknown", message: both }, "uk", undefined],
+    ["мовою людини", told(both), "uk", both.uk],
+    ["запасною англійською", told(both), "de", both.en],
+    ["єдиною мовою", told({ uk: both.uk }), "en", both.uk],
+    ["без тексту", told(), "uk", undefined],
+    ["без переліку", { code, fate }, "uk", undefined],
+    ["доля старша", { ...told(both), fate: "unknown" }, "uk", undefined],
     // `message` помилки рантайму даних — рядок для розробника.
     [
       "помилка рантайму даних",
@@ -134,6 +140,8 @@ describe("таблиця наслідків", () => {
 
   it.each([
     ["choice.mismatch", "outcome.choiceMismatch"],
+    ["fill.required", "outcome.fillIn"],
+    ["fill.required-on-post", "outcome.fillIn"],
     ["credit-limit", "outcome.rejected"],
   ] as const)("command.rejected з причиною %s → %s", (reason, expected) => {
     expect(consequenceText({ code: "command.rejected", reason }).key).toBe(

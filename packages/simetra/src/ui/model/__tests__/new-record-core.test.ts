@@ -1018,10 +1018,12 @@ it("нова картка: з утратою доступу причина за�
     code: "command.rejected",
     reason: "client-closed",
     fate: "not_applied",
-    message: { uk: TEXT },
+    problems: [{ code: "client-closed", message: { uk: TEXT } }],
   })
   await o.save()
-  expect(o.form.getState().error).toMatchObject({ message: { uk: TEXT } })
+  expect(o.form.getState().error).toMatchObject({
+    problems: [{ message: { uk: TEXT } }],
+  })
   await o.events.accessLost()
   await settle()
   expect(JSON.stringify(o.form.getState())).not.toContain(TEXT)

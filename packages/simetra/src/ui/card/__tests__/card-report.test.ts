@@ -274,6 +274,7 @@ it("the tab forms the numbers of its record once, when it is opened", async () =
   expect(o.filters()).toEqual([[mine(1), EMPTY]])
   expect(o.sent[0]!.settings.variant).toBe(id(711))
   expect(o.shown()).toContain("1.00")
+  expect(o.report()!.querySelector('[data-action="settings"]')).not.toBeNull()
   await o.go(en["card.main"])
   await o.go("Flow")
   expect(o.shown()).toContain("1.00")

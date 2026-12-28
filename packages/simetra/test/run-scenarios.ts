@@ -37,7 +37,12 @@ export interface RunScenario {
   readonly batch: readonly ScenarioStep[]
   readonly expected:
     | { readonly state: DocumentState; readonly value: FieldValue }
-    | { readonly refusal: Pick<CommandError, "code" | "reason" | "path"> }
+    | {
+        readonly refusal: Pick<
+          CommandError,
+          "code" | "reason" | "path" | "problems"
+        >
+      }
 }
 
 const post = { action: "post" } as const
@@ -51,7 +56,12 @@ const create = { action: "create" } as const
 
 const VERSION = { code: "command.conflict", reason: "version" } as const
 const NO_CHAIN = { code: "command.invalid", path: "expectedVersion" } as const
-const SHORTAGE = { code: "command.rejected", reason: "shortage" } as const
+// Місце й слова відмови хука несе лише перелік причин.
+const SHORTAGE = {
+  code: "command.rejected",
+  reason: "shortage",
+  problems: [{ code: "shortage" }],
+} satisfies Pick<CommandError, "code" | "reason" | "problems">
 const invalid = (reason: string) =>
   ({ code: "command.invalid", reason }) as const
 

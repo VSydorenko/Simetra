@@ -7,6 +7,7 @@ import {
   quoteIdent,
   type AttributeCase,
   type Dml,
+  type LockAction,
   type PhysicalSnapshot,
   type PhysicalTable,
   COMMAND_CORE_ERRORS,
@@ -96,6 +97,7 @@ import { sqlLiteral } from "../stages/model"
 import { findStandardColumn, standardColumn } from "../standard-column"
 import { rightsCheck } from "./rights-check"
 import {
+  lockActionsOf,
   memberCheckFunctionName,
   type CatalogCommandContract,
   type CatalogCommandSection,
@@ -3019,9 +3021,11 @@ function postingStateFunction(
  * застосунку. Рядок повертає без змін; стан (проведено, позначено,
  * предвизначено) далі судить ядро операції.
  *
- * Гілка — на кожну операцію, яку об'єкт має, а дія контексту, право й правило
+ * Гілка — на кожну операцію `lockActionsOf`, а дія контексту, право й правило
  * версії в ній — літерали: параметр обирає гілку, але звірки не обійде.
- * Порядок і частини — ті самі, що в ядрі операції, тож відмова однакова.
+ * Порядок і частини — ті самі, що в ядрі операції, тож відмова однакова. Сила
+ * замка — теж: `post` бере `FOR UPDATE` одразу, бо підвищення сили в ядрі дало
+ * б `40P01` проти сусіда, що вже тримає `FOR KEY SHARE`.
  *
  * `p_keys` — колонки входу, разом із `tabular`, до коду застосунку: за ними
  * замок бачить зміну батька й поле, якому не дали очікуваного значення. Їх
@@ -3049,6 +3053,7 @@ function lockFunction(
     steps: {
       input: string[]
       locks: string[]
+      strength?: RowLockStrength
       check?: Omit<VersionCheck, "version">
       fields?: string[]
     }
@@ -3056,7 +3061,10 @@ function lockFunction(
     ...steps.input,
     ...parts.context(right, root),
     ...steps.locks,
-    ...parts.lockedOld(root, "NO KEY UPDATE", { version, ...steps.check }),
+    ...parts.lockedOld(root, steps.strength ?? "NO KEY UPDATE", {
+      version,
+      ...steps.check,
+    }),
     ...parts.rightsIf(right, "update", "v_old", E.forbidden.noRight),
     ...(steps.fields ?? []),
   ]
@@ -3068,9 +3076,8 @@ function lockFunction(
   // Ціль поширення версії не несе. Що рядок справді ціль, база не перевіряє:
   // `NULL` передає лише T3 і лише для фази цілі.
   const target = marking?.target === true
-  const branches: [operation: string, lines: string[]][] = [
-    [
-      "update",
+  const branches: Record<LockAction, () => string[]> = {
+    update: () =>
       branch(actions.update, {
         input: [
           ...ifThen(
@@ -3085,26 +3092,22 @@ function lockFunction(
         check: { values },
         fields: fields.check,
       }),
-    ],
-    ...(actions.markDeletion === undefined
-      ? []
-      : [
-          [
-            "markDeletion",
-            branch(actions.markDeletion, {
-              input: [...(target ? [] : versionRequired), ...noValues],
-              locks: closureLocks(contract),
-              check: { optional: target },
-            }),
-          ] satisfies [string, string[]],
-        ]),
-    ...(["publish", "unpublish"] as const).flatMap(
-      (operation): [string, string[]][] => {
-        const right = actions[operation]
-        return right === undefined ? [] : [[operation, transition(right)]]
-      }
-    ),
-  ]
+    markDeletion: () =>
+      branch(must(actions.markDeletion), {
+        input: [...(target ? [] : versionRequired), ...noValues],
+        locks: closureLocks(contract),
+        check: { optional: target },
+      }),
+    publish: () => transition(must(actions.publish)),
+    unpublish: () => transition(must(actions.unpublish)),
+    // Документ ієрархії не має, тож advisory-замка тут, як і в ядрі, немає.
+    post: () =>
+      branch("post", {
+        input: [...versionRequired, ...noValues],
+        locks: [],
+        strength: "UPDATE",
+      }),
+  }
   return coreFunction(
     contract.functions.lock,
     "p_action text, p_id uuid, p_expected_version bigint, p_expected_values jsonb, p_keys text[]",
@@ -3119,9 +3122,9 @@ function lockFunction(
     ],
     [
       ...parts.closedToAct,
-      ...branches.flatMap(([operation, lines], i) => [
+      ...lockActionsOf(contract).flatMap((operation, i) => [
         `${i === 0 ? "IF" : "ELSIF"} ${action} = ${sqlLiteral(operation)} THEN`,
-        ...indent(lines),
+        ...indent(branches[operation]()),
       ]),
       // Сюди ж іде й `NULL`: жодна умова з ним не істинна.
       "ELSE",

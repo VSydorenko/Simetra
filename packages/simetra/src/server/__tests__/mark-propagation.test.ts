@@ -837,12 +837,6 @@ describe("a refusal inside a target phase", () => {
       { code: "command.rejected", reason: "no-right" },
     ],
     [
-      "ctx.reject whose code is outside the journal grammar",
-      [{ hook: (ctx) => ctx.reject("борг клієнта") }],
-      { code: "command.rejected", reason: "борг клієнта" },
-      { code: "command.rejected" },
-    ],
-    [
       "ctx.read without the right",
       [
         { hook: (ctx) => ctx.read({ object: CLIENT, id: key(9) }) },
@@ -994,6 +988,25 @@ describe("a refusal inside a target phase", () => {
     }
   )
 
+  // Код — той самий, що в `problems`: іншого дріт не несе, а в журнал він ніс би
+  // дані рядка.
+  it("ctx.reject with a code outside its grammar is an anomaly of the hook", async () => {
+    const { error, log } = await fails({
+      hook: (ctx) => ctx.reject("борг клієнта"),
+    })
+    expect(error).toStrictEqual({
+      code: "command.internal",
+      fate: "not_applied",
+    })
+    const records = recordsOf(log)
+    expect(records.map(({ event }) => [event.name, event.code])).toStrictEqual([
+      ["runtime.target-refused", "command.internal"],
+      ["runtime.hook-error", undefined],
+    ])
+    expect(records[1]!.cause!.message).toContain("reject-code")
+    expect(JSON.stringify(records)).not.toContain("борг")
+  })
+
   it("the root keeps the full error of its own hook", async () => {
     const { runtime, log } = await marking(TARGETS, {
       "Catalog.Party": {
@@ -1004,8 +1017,7 @@ describe("a refusal inside a target phase", () => {
       code: "command.rejected",
       reason: "party.closed",
       operation: "markDeletion",
-      path: "code",
-      pathKind: "attribute",
+      problems: [{ code: "party.closed", path: "code" }],
       object: PARTY,
       fate: "not_applied",
     })
@@ -1026,8 +1038,7 @@ describe("a refusal inside a target phase", () => {
       code: "command.rejected",
       reason: "client.closed",
       operation: "markDeletion",
-      path: "code",
-      pathKind: "attribute",
+      problems: [{ code: "client.closed", path: "code" }],
       object: CLIENT,
       fate: "not_applied",
     })

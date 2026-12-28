@@ -1491,14 +1491,12 @@ describe("таблиця рядків — згорнутий рядок", () => 
   it("причину словами застосунку каже клітинка: поле нею описане, вказівки на смугу немає", async () => {
     const o = await lines()
     const message = { uk: "Вкажіть ціну", en: "Give a price" }
-    const refusal = {
+    o.server.refuse({
       code: "command.rejected",
       reason: "price-missing",
       fate: "not_applied",
-      path: "lines.1.qty",
-      pathKind: "attribute",
-    } as const
-    o.server.refuse({ ...refusal, message })
+      problems: [{ code: "price-missing", path: "lines.1.qty", message }],
+    })
     await save(o)
     const cell = o.at(1, "qty").closest("td")!
     expect(cell.querySelector("[data-field-error]")?.textContent).toMatch(

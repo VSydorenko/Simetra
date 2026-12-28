@@ -92,12 +92,29 @@ async function post(
   built: RuntimeCatalog,
   shortage: Shortage
 ): Promise<DataResponse> {
+  const sections = built.objects.find(
+    (o) => o.id === TASK_REPORT
+  )!.tabularSections
   const { runtime } = await setup(
-    // Ядро проведення відповідає рядком документа: ключ, версія, скоуп.
-    (text) =>
-      text.endsWith("AS r")
-        ? { rows: [{ r: JSON.stringify({ id: ID, version: 2, org_id: ORG }) }] }
-        : undefined,
+    // Замок і ядро проведення відповідають рядком документа: ключ, версія,
+    // скоуп; рядків ТЧ, які судить перевірка, немає.
+    (text) => {
+      const row = JSON.stringify({ id: ID, version: 2, org_id: ORG })
+      if (text.includes("::text AS tabular"))
+        return {
+          rows: [
+            {
+              row,
+              tabular: JSON.stringify(
+                Object.fromEntries(
+                  sections.map(({ table }) => [table.name, []])
+                )
+              ),
+            },
+          ],
+        }
+      return text.endsWith("AS r") ? { rows: [{ r: row }] } : undefined
+    },
     {
       catalog: built,
       objectModules: {
@@ -141,6 +158,8 @@ describe("shortage through the data handler", () => {
       code: "command.rejected",
       reason: "not-enough-hours",
       operation: "post",
+      object: TASK_REPORT,
+      problems: [{ code: "not-enough-hours" }],
       shortage: {
         register: TASK_HOURS,
         resource: "hours_spent",
@@ -157,6 +176,8 @@ describe("shortage through the data handler", () => {
       code: "command.rejected",
       reason: "not-enough-hours",
       operation: "post",
+      object: { kind: "Document", name: "TaskReport" },
+      problems: [{ code: "not-enough-hours" }],
       fate: "not_applied",
       shortage,
     })
@@ -226,6 +247,8 @@ describe("shortage of a register with a pair dimension", () => {
       code: "command.rejected",
       reason: "not-enough-hours",
       operation: "post",
+      object: TASK_REPORT,
+      problems: [{ code: "not-enough-hours" }],
       shortage: {
         register: TASK_HOURS,
         resource: "hours_spent",
@@ -248,6 +271,8 @@ describe("shortage of a register with a pair dimension", () => {
       code: "command.rejected",
       reason: "not-enough-hours",
       operation: "post",
+      object: { kind: "Document", name: "TaskReport" },
+      problems: [{ code: "not-enough-hours" }],
       fate: "not_applied",
       shortage: pairShortage,
     })

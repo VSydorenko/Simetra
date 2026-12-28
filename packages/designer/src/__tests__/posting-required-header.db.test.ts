@@ -18,9 +18,10 @@ import { sessionOf } from "./support/db"
 import { heldLogin, runtime, type Env } from "./tenant-creation.support"
 
 /**
- * Порожній обов'язковий реквізит шапки при проведенні (#1180). DB, бо суперечку
- * «`NOT NULL` ресурсу регістра чи реквізит документа» вирішує порядок операторів
- * ядра `post` у Postgres.
+ * Порожній обов'язковий реквізит шапки при проведенні (#1180). Людині його
+ * називає крок перевірки, а ядро лишається сторожем: DB, бо суперечку «`NOT NULL`
+ * ресурсу регістра чи реквізит документа» вирішує порядок операторів ядра `post`
+ * у Postgres.
  */
 const BILL = { kind: "Document", name: "Bill" } as const
 
@@ -143,11 +144,10 @@ describe("post of a draft with an empty required attribute of the header (#1180)
   ])("%s, %s: the refusal names it", async (path, _why, values) => {
     const id = randomUUID()
     expect(await post(id, values)).toEqual({
-      code: "command.constraint",
-      kind: "notNull",
-      attributes: [path],
-      path,
-      pathKind: "attribute",
+      code: "command.rejected",
+      reason: "fill.required-on-post",
+      problems: [{ code: "fill.required-on-post", path }],
+      operation: "post",
       object: BILL,
       fate: "not_applied",
     })

@@ -868,8 +868,16 @@ function completionOf(
   const droppedCounts = valid(
     journal.appDropped > 0 ? { dropped: journal.appDropped } : undefined
   )
-  if (resultCounts !== undefined || droppedCounts !== undefined) {
-    event.counts = { ...resultCounts, ...droppedCounts }
+  // Скільки причин мала відмова: самих кодів, місць і текстів подія не несе.
+  const problemCounts = valid(
+    safely(() => {
+      const count = failure?.error.problems?.length
+      return count === undefined ? undefined : { count }
+    })
+  )
+  const counts = { ...resultCounts, ...problemCounts, ...droppedCounts }
+  if (Object.keys(counts).length > 0) {
+    event.counts = counts
   }
   return event
 }

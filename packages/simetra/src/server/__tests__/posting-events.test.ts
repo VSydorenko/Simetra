@@ -566,6 +566,8 @@ describe("ctx.reject with shortage", () => {
       reason: "not-enough-stock",
       operation: "post",
       shortage,
+      object: DOC,
+      problems: [{ code: "not-enough-stock" }],
     })
     expect(sqls(db).at(-1)).toMatchObject({ text: "ROLLBACK" })
   })
@@ -634,6 +636,8 @@ describe("ctx.reject with shortage", () => {
       reason: "not-enough-stock",
       operation: "post",
       shortage,
+      object: DOC,
+      problems: [{ code: "not-enough-stock" }],
     })
   })
 
@@ -649,8 +653,7 @@ describe("ctx.reject with shortage", () => {
       reason: "bad",
       operation: "post",
       shortage,
-      path: "code",
-      pathKind: "attribute",
+      problems: [{ code: "bad", path: "code" }],
       object: DOC,
     })
   })
