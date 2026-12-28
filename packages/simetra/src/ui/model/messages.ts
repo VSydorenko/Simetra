@@ -451,6 +451,7 @@ export const en = {
   "report.timeout":
     "The report takes too long to form. Narrow the period or the filters.",
   "report.forbidden": "You have no right to form this report. No access to",
+  "report.previousHere": "These are the previous numbers.",
   "report.previousKept": "The previous numbers are below.",
   "report.formedAt": "Formed",
   "report.scope": "Access",
@@ -1020,6 +1021,7 @@ export const uk: Record<MessageKey, string> = {
     "Завелика таблиця. Приберіть групу з її рядків чи колонок.",
   "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
+  "report.previousHere": "Тут попередні числа.",
   "report.previousKept": "Нижче попередні числа.",
   "report.formedAt": "Сформовано",
   "report.scope": "Доступ",

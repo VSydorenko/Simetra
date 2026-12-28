@@ -23,11 +23,14 @@ const LOSSES = {
 export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
   const { report, own, nameOf, openingLoss, dropFilter, settings, choice } =
     props.screen
+  const { stoppedBy } = props.screen
   const { message } = useTexts()
   const catalog = useCatalogIndex()
   const columns = reportColumns({ report: props.screen.entry, catalog })
   const { opening, error, reading } = own
   const region = useRef<HTMLDivElement>(null)
+  // Причину каже перша зі смуг, що зупиняють: на неї вказує «Сформувати».
+  const stop = report.stuck.length > 0 ? "stuck 0" : "empty"
   const band = (
     key: string,
     text: ReactNode,
@@ -40,7 +43,11 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
         ...{ key, tone: "warning", actions },
         ...(code === undefined ? {} : { code }),
       },
-      createElement("span", { "data-note": key }, text)
+      createElement(
+        "span",
+        { "data-note": key, ...(key === stop ? { id: stoppedBy } : {}) },
+        text
+      )
     )
   const quoted = (ids: readonly string[]) => {
     const known = [...new Set(ids)].flatMap((id) => nameOf(id) ?? [])
@@ -66,12 +73,17 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
     message("report.openSettings")
   )
   // Збережене каже про втрату щоразу, доки варіант не збережено наново.
-  const gone =
+  const fallen =
     choice.own !== undefined
       ? (reading?.gone ?? [])
       : own.hasChosen
         ? []
         : report.gone
+  // Поле зупиненого відбору вже назвала його смуга.
+  const told = new Set(
+    report.stuck.flatMap(({ where }) => filterFields(where as Filter))
+  )
+  const gone = fallen.filter((id) => !told.has(id))
   const moved =
     choice.own === undefined ? [] : [...(reading?.moved ?? new Map())]
   const loss = own.loss ?? openingLoss

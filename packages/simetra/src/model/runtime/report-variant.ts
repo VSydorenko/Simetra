@@ -61,7 +61,10 @@ export interface KeptReportChoice {
 
 /** A kept choice as the report of today takes it. */
 export interface FittingReportChoice extends KeptReportChoice {
-  /** The ids of what fell away; the rest of the choice stays in force. */
+  /**
+   * The ids of what the report no longer has, the field of a `stuck` filter too;
+   * the rest of the choice stays in force.
+   */
   readonly gone: readonly string[]
   /** What stands now in the place of a replaced field or measure, by the old id. */
   readonly moved: ReadonlyMap<string, string>
@@ -186,6 +189,9 @@ export function fittingReportChoice(
   const settings = judged.success
     ? judged.data
     : { ...kept.settings, variant: filled.variant }
+
+  for (const { where } of settings.filters ?? [])
+    for (const id of filterFields(where as Filter)) stays(id, columns.has(id))
 
   const aside = filtersOf(kept.off ?? [])
   const off = aside.filter((one) => {

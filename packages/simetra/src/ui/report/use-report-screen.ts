@@ -2,6 +2,7 @@ import {
   createElement,
   Fragment,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -115,6 +116,11 @@ export interface ReportScreen {
   readonly probe: ReactElement
   /** Forms the report; an unfinished date of the period holds it back. */
   form(): void
+  /**
+   * The report waits for the person (`stuck`, `isEmpty` of `useReport`) and is
+   * not formed: the `id` of the text of `ReportNotes` that says why.
+   */
+  readonly stoppedBy: string | undefined
   /**
    * One more rule for the numbers on the screen, seen at once: the same one again
    * is taken away, another style of the same condition takes its place. The
@@ -270,6 +276,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     () => reportLookOf(formed ?? variant, fit(resultLook)),
     [formed, variant, fit, resultLook]
   )
+  const noteId = useId()
   const current = changed ? CHANGED : (ownVariant?.id ?? variant.id)
   return {
     ...{ entry, report, choice, fixed, variant, current, choices, own },
@@ -278,6 +285,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       openingLoss: own.hasChosen ? undefined : opening.loss,
     },
     probe: createElement(Fragment, null, opening.probe, probe),
+    stoppedBy: report.stuck.length > 0 || report.isEmpty ? noteId : undefined,
     nameOf: (id) => nameNow(id) ?? own.names[id],
     ...{ form, titleOf, fixedNote, resultLook: seen },
     name: title(path, entry.title, entry.name),

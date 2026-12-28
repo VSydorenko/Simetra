@@ -889,6 +889,40 @@ describe("what the report no longer has", () => {
     expect(o.choice().own?.id).toBe(key(1))
   })
 
+  it("while it is stopped, nothing offers to form it, and its field is named once", async () => {
+    const body = bodyOf({
+      ...{ measures: [QUANTITY, SUM], filters: [FILTER(STORE)] },
+    })
+    const o = await mount([[1, "Mine", body]], {
+      entry: {
+        ...without(STORE),
+        measures: without(SUM).measures,
+      },
+    })
+    const main = () =>
+      o.region().querySelector<HTMLElement>('[data-action="form"]')!
+    const band = () => o.region().querySelector("[data-band]")
+    // Числа варіанта розробника лишаються під стрічкою.
+    await o.press("Form", o.region())
+    await o.answer()
+    expect(main().getAttribute("aria-disabled")).not.toBe("true")
+    await o.choose("Mine")
+    expect(note(o, "gone")).toBe("The report no longer has: «Old sum».")
+    expect(band()!.textContent).toBe("These are the previous numbers.")
+    expect(band()!.querySelector("button")).toBeNull()
+    expect(main().getAttribute("aria-disabled")).toBe("true")
+    expect(
+      document.getElementById(main().getAttribute("aria-describedby")!)!
+        .textContent
+    ).toBe(note(o, "stuck 0"))
+    await o.press("Take the filter away")
+    expect(note(o, "stuck 0")).toBeUndefined()
+    expect(note(o, "gone")).toContain("«Store»")
+    expect(note(o, "gone")).toContain("«Old sum»")
+    expect(main().getAttribute("aria-disabled")).not.toBe("true")
+    expect(main().hasAttribute("aria-describedby")).toBe(false)
+  })
+
   it("a condition the field no longer takes is said apart from a field that is gone", async () => {
     // Число в умові поля, яке тепер тримає текст.
     const day = {

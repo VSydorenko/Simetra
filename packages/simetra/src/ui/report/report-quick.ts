@@ -73,7 +73,7 @@ export function ReportBar(props: {
   heading?: ReactNode
   children?: ReactNode
 }): ReactElement {
-  const { variants, current, chooseVariant, form } = props.screen
+  const { variants, current, chooseVariant, form, stoppedBy } = props.screen
   const { message } = useTexts()
   const variantLabel = useId()
   return createElement(
@@ -97,7 +97,10 @@ export function ReportBar(props: {
     ),
     createElement(
       Button,
-      { variant: "primary", "data-action": "form", onClick: form },
+      {
+        ...{ variant: "primary", "data-action": "form", onClick: form },
+        ...{ disabled: stoppedBy !== undefined, "aria-describedby": stoppedBy },
+      },
       message("report.form")
     ),
     props.children

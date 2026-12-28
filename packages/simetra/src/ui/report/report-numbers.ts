@@ -162,7 +162,7 @@ const WORDS: Partial<
  * were formed with, the fixed filters too, stands over them.
  */
 export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
-  const { report, entry, name, form: onForm, resultLook } = props.screen
+  const { report, entry, name, resultLook, stoppedBy } = props.screen
   const { status, result } = report
   const { message, title } = useTexts()
   const options = useTextOptions()
@@ -198,7 +198,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const hasSheet = parts !== undefined
   const [heading, hint] = hasSheet
     ? [] // Поки рішення за людиною, порада «Сформувати» нічого не дала б.
-    : report.stuck.length > 0 || report.isEmpty
+    : stoppedBy !== undefined
       ? (["report.idle"] as const)
       : (WORDS[status] ?? [])
   const { menuOf, window } = useCellMenu(
@@ -225,7 +225,8 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     hasSheet
       ? createElement(ReportSheet, {
           label: name,
-          ...{ about, parts, view, onForm, menuOf },
+          ...{ about, parts, view, menuOf },
+          onForm: stoppedBy === undefined ? props.screen.form : undefined,
           place: report.kept() as SheetPlace | undefined,
           onPlace: report.keep,
           state: SHEET_STATE[status],

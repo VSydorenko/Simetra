@@ -97,7 +97,8 @@ describe("what the report no longer has", () => {
   })
 
   it("a filter in force stops the report and stays where it was", () => {
-    const { settings, stuck } = read(undefined, lacking(DAY))
+    const { settings, stuck, gone } = read(undefined, lacking(DAY))
+    expect(gone).toEqual([DAY])
     expect(stuck).toEqual(BODY.settings.filters)
     expect(settings.filters).toEqual(BODY.settings.filters)
   })
@@ -107,7 +108,10 @@ describe("what the report no longer has", () => {
       DAY,
       catalogEntryAttribute({ name: "day", type: "Integer" })
     )
-    expect(read(undefined, columns).stuck).toHaveLength(1)
+    // Поле є, не підходить лише умова.
+    expect(read(undefined, columns)).toMatchObject({
+      ...{ stuck: [{}], gone: [] },
+    })
   })
 
   it("without the last measure the choice is kept as it was", () => {
