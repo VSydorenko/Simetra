@@ -1854,7 +1854,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         p.reason === "live"
           ? `An element replaces only a removed one: remove ${p.id} from "replaces", or remove "${p.name}".`
           : p.reason === "repeated"
-            ? `One element takes the place of a removed one, and names it once: keep ${p.id} in "replaces" of one element.`
+            ? `One element takes the place of a removed one, and names it once: keep ${p.id} in "replaces" of one element, a field for a field with the same values and a measure for a measure.`
             : p.reason === "collection"
               ? `A field replaces a field, a measure replaces a measure: remove ${p.id} from "replaces".`
               : p.reason === "value"
@@ -1864,7 +1864,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         p.reason === "live"
           ? `Елемент замінює лише прибраний: приберіть ${p.id} з "replaces" або приберіть "${p.name}".`
           : p.reason === "repeated"
-            ? `Місце прибраного елемента бере один елемент і називає його раз: лишіть ${p.id} у "replaces" одного елемента.`
+            ? `Місце прибраного елемента бере один елемент і називає його раз: лишіть ${p.id} у "replaces" одного елемента — поля за поле з тими самими значеннями, показника за показник.`
             : p.reason === "collection"
               ? `Поле замінює поле, показник — показник: приберіть ${p.id} з "replaces".`
               : p.reason === "value"
