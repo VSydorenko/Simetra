@@ -4,22 +4,11 @@ import { createElement } from "react"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog } from "simetra/model"
 import { en } from "simetra/ui/model"
-import {
-  OBJECTS,
-  S,
-  TASK,
-  key,
-} from "../../../data/store/__tests__/core-support"
-import {
-  grant,
-  readRow,
-  snapshotOf,
-} from "../../../data/store/__tests__/rights-support"
+import { OBJECTS, TASK, key } from "../../../data/store/__tests__/core-support"
 import { serverEvents } from "../../../data/store/testing/server-events"
 import { answer, newPress, settleFocus } from "../../__tests__/dialog.support"
 import {
   flush,
-  mayDo,
   openedOver,
   priceRow,
   pricesOf,
@@ -142,22 +131,12 @@ describe("набране в новому записі", () => {
     await o.tap(o.add()!)
     o.type("price", "43")
     // Змінились права на сам товар: рядок сховано, доки його не перечитано.
-    o.fake.hold = () => true
-    grant(
-      o.fake,
-      snapshotOf([
-        readRow(S),
-        readRow(S, { action: "update" }),
-        readRow(S, { object: "organization" }),
-        ...mayDo("read", "write"),
-      ])
-    )
-    await act(() => serverEvents(o.runtime).rightsReissued())
-    await flush()
-    expect(o.rows()).toHaveLength(0)
+    const events = serverEvents(o.runtime)
+    await act(() => events.rightsNarrowed({ hold: true }))
+    // Вкладки вже немає зовсім, а не лише її рядків.
+    expect(document.querySelector('[data-region="register"]')).toBeNull()
     expect(o.input("price")!.value).toBe("43.00")
-    o.fake.hold = undefined
-    while (o.fake.pending.length > 0) act(() => o.fake.take().answer())
+    await act(() => events.release())
     await o.settleAll()
     expect(o.input("price")!.value).toBe("43.00")
     o.press(en["action.save"])

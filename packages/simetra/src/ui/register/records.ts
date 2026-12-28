@@ -22,7 +22,6 @@ import {
   keyValueOf,
   recordKeyOfValues,
   type RegisterKeyValue,
-  type RegisterRecord,
   type RegisterRecordPlace,
 } from "./open-record"
 import { RecordWindow, type RecordWindowProps } from "./record-window"

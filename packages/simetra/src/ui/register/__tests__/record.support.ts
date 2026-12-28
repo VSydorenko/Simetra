@@ -40,6 +40,7 @@ import {
 } from "../../../data/store/testing/test-runtime"
 import { CommandFailure } from "../../../model/runtime"
 import {
+  catalogRights,
   KERNEL_HASH,
   OBJECT_ID,
   SCOPE_KIND_ID,
@@ -230,9 +231,12 @@ export async function openedOver(
   options: ScreenOptions = {}
 ) {
   const { register = pricesOf(), actions = ["read", "write"] } = options
+  // Картка ховає рядок за зміною прав лише в об'єкта з їхнім контрактом.
+  const rights =
+    options.presentation === undefined ? {} : { rights: catalogRights() }
   const objects = OBJECTS.map((one) =>
     one.id === OBJECT_ID
-      ? { ...one, presentation: { attribute: "title" } }
+      ? { ...one, ...rights, presentation: { attribute: "title" } }
       : one
   )
   const fake = createFakeSource({

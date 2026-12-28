@@ -14,7 +14,6 @@ import {
   dayInZone,
   type CatalogEntryRegister,
   type CatalogIndex,
-  type Filter,
 } from "simetra/model"
 import { PageTitle, useCatalogIndex, useTimeZone } from "../catalog"
 import type { FieldColumn } from "../fields"
