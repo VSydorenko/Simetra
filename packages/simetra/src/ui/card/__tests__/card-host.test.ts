@@ -35,6 +35,7 @@ import {
   taskValues,
 } from "../../../data/store/__tests__/core-support"
 import {
+  ORGANIZATION_ID,
   catalogEntry,
   catalogEntryAttribute,
   catalogRights,
@@ -2610,6 +2611,23 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expectNoCode(o.c, "command.forbidden")
     await act(async () => click(o.c, "action.copyCode"))
     expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
+  })
+
+  it("конфлікт пов'язаного об'єкта — звичайна відмова своїм текстом, введене на місці", async () => {
+    const o = await refused({
+      code: "command.conflict",
+      object: ORGANIZATION_ID,
+      fate: "not_applied",
+    })
+    expect(reason(o.c)).toBe(text("outcome.relatedConflict"))
+    const band = o.c
+      .querySelector("[data-save-error]")!
+      .closest(".simetra-notice")!
+    expect(band.getAttribute("data-tone")).toBe("danger")
+    expect(draftState(o.c)).toBe("failed")
+    expect(input(o.c, "title")?.value).toBe("mine")
+    expect(button(o.c, "action.save")!.disabled).toBe(false)
+    expect(button(o.c, "action.takeServer")).toBeUndefined()
   })
 
   it("відмова сервера біля поля — текст, код лише в атрибуті, без кнопки", async () => {
