@@ -1839,7 +1839,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     // Однакові тексти — та сама назва тепер належить іншому елементові.
     en: (p) =>
       p.component !== undefined
-        ? `"${p.name}" changed under the same id: its formula names "${p.component}", which has a new id`
+        ? `"${p.name}" changed under the same id: its ${p.property} names "${p.component}", which has a new id`
         : p.after === undefined
           ? `"${p.name}" changed under the same id: ${p.property} no longer has "${p.before}"`
           : p.after === p.before
@@ -1847,7 +1847,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             : `"${p.name}" changed under the same id: ${p.property} was "${p.before}" and is now "${p.after}"`,
     uk: (p) =>
       p.component !== undefined
-        ? `"${p.name}" змінився під тим самим id: його формула називає "${p.component}", а той має новий id`
+        ? `"${p.name}" змінився під тим самим id: його ${p.property} називає "${p.component}", а той елемент має новий id`
         : p.after === undefined
           ? `"${p.name}" змінився під тим самим id: ${p.property} більше не має "${p.before}"`
           : p.after === p.before

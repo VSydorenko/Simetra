@@ -201,6 +201,28 @@ function fromOf(state: ReportState, { at }: Item) {
 const measureKind = (measure: ReportMeasure) =>
   "formula" in measure ? "computed" : "aggregate"
 
+/**
+ * Що записати в `replaces` нового елемента: сам старий `id` і все, що він уже
+ * замінив. Живе або вже замінене іншим сюди не йде — таку пораду відхилила б
+ * перевірка `replaces`. Порожньо — для джерела: воно `replaces` не має.
+ */
+function adviceOf(before: Item, now: ReportState, after: Item): string[] {
+  if (after.collection !== "fields" && after.collection !== "measures") {
+    return []
+  }
+  const others = now.items.filter((item) => item !== after)
+  return [
+    ...new Set([
+      ...(before.collection === after.collection
+        ? [after.id!, ...before.replaces]
+        : []),
+      ...after.replaces,
+    ]),
+  ].filter(
+    (id) => !others.some((item) => item.id === id || item.replaces.includes(id))
+  )
+}
+
 /** Зміни змісту одного елемента, що живе в обох станах. */
 function contentChanges(
   was: ReportState,
@@ -208,6 +230,7 @@ function contentChanges(
   now: ReportState,
   after: Item
 ): Diagnostic[] {
+  const advice = adviceOf(before, now, after)
   const changed = (
     at: Path,
     params: {
@@ -220,15 +243,7 @@ function contentChanges(
     diagnostic("report.content-changed", now.file, toPointer(at), {
       name: after.name,
       ...params,
-      // Готовий рядок поради: новий елемент переймає й те, що замінив старий.
-      // Джерела збережений варіант не називає, тож `replaces` воно не має.
-      ...(after.collection === "fields" || after.collection === "measures"
-        ? {
-            replaces: JSON.stringify([
-              ...new Set([after.id!, ...before.replaces, ...after.replaces]),
-            ]),
-          }
-        : {}),
+      ...(advice.length === 0 ? {} : { replaces: JSON.stringify(advice) }),
     })
   if (before.collection !== after.collection) {
     return [
@@ -245,11 +260,15 @@ function contentChanges(
     return [...old.bySource].flatMap(([source, part]) => {
       const next = current.bySource.get(source)
       if (next === undefined) {
+        const component = renewed(was, [source], now, [
+          ...current.bySource.keys(),
+        ])
         return current.known
           ? [
               changed([...after.at, "from"], {
                 property: "from",
                 before: part.text,
+                ...(component === undefined ? {} : { component }),
               }),
             ]
           : []
@@ -285,10 +304,7 @@ function contentChanges(
   return partsOf(was, before).flatMap((part, i) => {
     const current = next[i]!
     if (!differs(part, current)) return []
-    const component =
-      part.property === "formula"
-        ? renewedComponent(was, part, now, current)
-        : undefined
+    const component = renewedIn(was, part, now, current)
     return [
       changed(current.at, {
         property: part.property,
@@ -303,27 +319,46 @@ function contentChanges(
 const differs = (was: Part, now: Part) =>
   was.key !== undefined && now.key !== undefined && was.key !== now.key
 
+const has = (state: ReportState, id: string) =>
+  state.items.some((item) => item.id === id)
+
 /**
- * Складник, що дістав новий `id`: формула та сама, а число вже інше. Інші
- * відмінності дерева — зміна самої формули, і складника тоді не названо.
+ * Елемент, що дістав новий `id` замість прибраного: `was` і `now` — `id`, які
+ * називають два стани одного місця. Лише коли кожна відмінність така; інакше
+ * автор назвав інший елемент, і змінився сам зміст.
  */
-function renewedComponent(
+function renewed(
+  before: ReportState,
+  was: readonly string[],
+  now: ReportState,
+  is: readonly string[]
+): string | undefined {
+  const fresh = is.filter((id, i) => id !== was[i])
+  const gone = was.filter((id, i) => id !== is[i])
+  return fresh.every((id) => !has(before, id)) &&
+    gone.every((id) => !has(now, id))
+    ? now.items.find((item) => item.id === fresh[0])?.name
+    : undefined
+}
+
+/** Складник формули чи джерело показника з новим `id`: зміст, а не назва. */
+function renewedIn(
   was: ReportState,
   before: Part,
   now: ReportState,
   after: Part
 ): string | undefined {
-  const old = formulaOf(was, before.at, before.text)!
-  const current = formulaOf(now, after.at, after.text)!
-  if (old.shape !== current.shape) return undefined
-  const has = (state: ReportState, id: string) =>
-    state.items.some((item) => item.id === id)
-  const renewed = current.names.filter((id, i) => id !== old.names[i])
-  const replaced = old.names.filter((id, i) => id !== current.names[i])
-  return renewed.every((id) => !has(was, id)) &&
-    replaced.every((id) => !has(now, id))
-    ? now.items.find((item) => item.id === renewed[0])?.name
-    : undefined
+  if (before.property === "formula") {
+    const old = formulaOf(was, before.at, before.text)!
+    const current = formulaOf(now, after.at, after.text)!
+    return old.shape === current.shape
+      ? renewed(was, old.names, now, current.names)
+      : undefined
+  }
+  if (before.property !== "source") return undefined
+  const sourceOf = (state: ReportState, { at }: Part) =>
+    targetAt(state.references, toPointer(at), "report.measureSource")!
+  return renewed(was, [sourceOf(was, before)], now, [sourceOf(now, after)])
 }
 
 /**
@@ -352,18 +387,16 @@ function replacesChanges(was: ReportState, now: ReportState): Diagnostic[] {
     })
   )
   const lost = was.items.flatMap((old) => {
+    // Спадкоємця іншого роду відхиляє перевірка роду.
+    const same = now.items.filter((i) => i.collection === old.collection)
     const heir =
-      now.items.find((item) => item.id === old.id) ??
-      now.items.find((item) => item.replaces.includes(old.id!))
+      same.find((item) => item.id === old.id) ??
+      same.find((item) => item.replaces.includes(old.id!))
     if (heir === undefined) return []
     return old.replaces
       .filter(
         (id) =>
-          !now.items.some(
-            (item) =>
-              item.collection === old.collection &&
-              (item.id === id || item.replaces.includes(id))
-          )
+          !has(now, id) && !same.some((item) => item.replaces.includes(id))
       )
       .map((id) =>
         refused(
@@ -393,6 +426,9 @@ export function reportContentDiagnostics(
     const was = before.get(now.id)
     if (was === undefined) return []
     const changes = now.items.flatMap((after) => {
+      // Повтор `id` (скопійований елемент) називає стадія 2: котрий із двох
+      // старий, звідси не видно.
+      if (now.items.some((i) => i !== after && i.id === after.id)) return []
       const old = was.items.find((item) => item.id === after.id)
       return old?.id === undefined ? [] : contentChanges(was, old, now, after)
     })

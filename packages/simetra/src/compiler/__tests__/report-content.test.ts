@@ -167,7 +167,7 @@ describe("the content of a report under the same id", () => {
     expect(await refusals(files(), files(change))).toEqual([])
   })
 
-  it.each([
+  it.each<[string, { kind: string; element?: string }, string]>([
     ["a resource", { kind: "AccumulationRegister", element: "qty" }, "amount"],
     [
       "a dimension",
@@ -232,8 +232,9 @@ describe("the content of a report under the same id", () => {
       "/measures/1/source",
       "/measures/2/source",
     ])
-    expect(found[0]!.params).toMatchObject({ before: "warehouse" })
-    expect(found[0]!.params).not.toHaveProperty("after")
+    for (const { params } of found) {
+      expect(params).toMatchObject({ component: "stock" })
+    }
   })
 
   it("names the component that has a new id, not the formula", async () => {
@@ -304,6 +305,59 @@ describe("the content of a report under the same id", () => {
       after: "AccumulationRegister.Other",
     })
     expect(source.params).not.toHaveProperty("replaces")
+  })
+
+  it("advises only ids that replaces may name", async () => {
+    // Поле прибрано, а його `id` узяв показник: це не заміна.
+    const [moved] = await refusals(
+      files((r) => {
+        r.fields.push({
+          ...{ id: OLD, name: "place", from: { stock: "warehouse" } },
+        })
+        r.fields.shift()
+        r.variants = [
+          {
+            ...r.variants[0]!,
+            parts: [{ rows: [{ groups: [{ field: "place" }] }] }],
+            filters: [],
+            order: [],
+          },
+        ]
+      }),
+      files((r) => {
+        withExtra()(r)
+      })
+    )
+    expect(moved!.params).toMatchObject({
+      property: "collection",
+      before: "fields",
+      after: "measures",
+    })
+    expect(moved!.params).not.toHaveProperty("replaces")
+
+    // Старий показник повернуто, а наступник змінився під своїм `id`.
+    const [restored] = await refusals(
+      files(withExtra({ replaces: [OLDER] })),
+      files((r) => {
+        withExtra({ value: "expense" })(r)
+        r.measures.push(extra({ id: OLDER, name: "older" }))
+      })
+    )
+    expect(restored!.params).toMatchObject({ replaces: JSON.stringify([OLD]) })
+  })
+
+  it("leaves a copied element with the same id to the check of ids", async () => {
+    const copied = await refusals(
+      files(),
+      files((r) => {
+        r.measures.push({
+          ...r.measures[OPENING]!,
+          name: "copy",
+          value: "receipt",
+        })
+      })
+    )
+    expect(copied.map(({ code }) => code)).toEqual(["identity.id-duplicate"])
   })
 
   it("still judges the rest when a file of the base state is broken", async () => {
@@ -380,6 +434,44 @@ describe("replaces against the base state", () => {
         ? []
         : [replaces(pointer, { reason: "lost", id: OLDER, name: "extra" })]
     )
+  })
+
+  it("lets a measure drop an id that a field has again", async () => {
+    // Базі поля вже бракувало, тож рід заміни тоді судити було нема з чим.
+    expect(
+      await refusals(
+        files(withExtra({ replaces: [OLDER] })),
+        files((r) => {
+          withExtra()(r)
+          r.fields[1]!.id = OLDER
+        })
+      )
+    ).toEqual([])
+  })
+
+  it("names only the wrong collection when a field replaces a measure", async () => {
+    expect(
+      await refusals(
+        files(withExtra({ replaces: [OLDER] })),
+        files((r) => {
+          r.fields[1]!.replaces = [OLD, OLDER]
+        })
+      )
+    ).toEqual([
+      replaces("/fields/1/replaces/0", { reason: "collection", id: OLD }),
+    ])
+  })
+
+  it("does not let a field keep the id a measure replaced", async () => {
+    expect(
+      await refusals(
+        files(withExtra({ replaces: [OLDER] })),
+        files((r) => {
+          withExtra()(r)
+          r.fields[1]!.replaces = [OLDER]
+        })
+      )
+    ).toEqual([replaces("/measures/4", { reason: "lost", id: OLDER })])
   })
 
   it("lets another measure take the old id over", async () => {
