@@ -44,7 +44,7 @@ import { Add, Note, Refusals, useGroupTitles, useTableNames } from "./tab-parts"
 /** Усі групи, які звіт може дати: поля, кроки періоду, документ. */
 function useAllGroups(entry: CatalogEntryReport): ReportDrillGroup[] {
   const catalog = useCatalogIndex()
-  return [...actionColumns({ report: entry, catalog }).keys()].flatMap(
+  return [...actionColumns({ report: entry, catalog }).declared.keys()].flatMap(
     (field): ReportDrillGroup[] =>
       reportStandardFieldOf(field) === "period"
         ? [...REPORT_PERIOD_STEPS].reverse().map((step) => ({ field, step }))

@@ -7,7 +7,7 @@ import {
   dataResponseSchema,
   errorFromWire,
   jsonBytes,
-  reportFieldColumns,
+  reportFields,
   reportName,
   runResponseSchema,
   type CommandError,
@@ -794,7 +794,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       registersOf: ({ sources }) =>
         sources.map(({ register }) => index.targetById.get(register)!.name),
       columnsOf: (report) =>
-        reportFieldColumns(
+        reportFields(
           report,
           index.registerById.get(report.sources[0]!.register)!,
           [...index.byId.values()]

@@ -7,7 +7,7 @@ import {
   REPORT_STANDARD_FIELDS,
   reportRecorderInCatalog,
   reportRef,
-  reportFieldColumns,
+  reportFields,
   reportStandardColumns,
   reportVariantSettings,
   standardElementId,
@@ -457,7 +457,7 @@ export function describeReport(
     catalog.registers!.find((x) => x.id === register)!
   )
   // Форма значення — та, за якою запит судить групи й відбори поля.
-  const columns = reportFieldColumns(r, registers[0]!, catalog.objects)
+  const columns = reportFields(r, registers[0]!, catalog.objects)
   const columnForm = ({ id }: RuntimeReport["fields"][number]) => {
     const column = columns.get(id)
     if (column === undefined) return undefined

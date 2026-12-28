@@ -2,7 +2,7 @@ import {
   formElements,
   KIND_REGISTRY,
   parseStandardElementId,
-  reportFieldColumns,
+  reportFields,
   scalarValueRule,
   takesScalarLiteral,
   type FormElement,
@@ -334,7 +334,7 @@ export function reportElementDiagnostics(
     )
     if (report === undefined) return []
     // Колонка поля, а не виміру: значення поля через посилання — реквізит цілі.
-    const columns = reportFieldColumns(
+    const columns = reportFields(
       report,
       // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
       registers.find(({ id }) => id === report.sources[0]!.register)!,

@@ -1,11 +1,14 @@
 import {
-  reportFieldColumns,
+  reportFields,
+  reportFieldsWithout,
   reportRecorderAvailable,
   reportStandardFieldOf,
+  standardElementId,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
   type ReportDrillGroup,
+  type ReportFields,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 
@@ -19,32 +22,28 @@ export interface ReportOf {
   readonly catalog: CatalogIndex
 }
 
-/** The columns behind the fields of a report, `period` and `recorder` among them. */
-export function reportColumns({
+/** The fields of a report, `period` and `recorder` among them. */
+export const reportColumns = ({
   report,
   catalog,
-}: ReportOf): Map<string, CatalogEntryAttribute> {
-  const register = catalog.registerById.get(report.sources[0]!.register)
-  return register === undefined
-    ? new Map()
-    : reportFieldColumns(report, register, [...catalog.byId.values()])
-}
+}: ReportOf): ReportFields<CatalogEntryAttribute> =>
+  // Регістр джерела гарантує схема каталогу.
+  reportFields(report, catalog.registerById.get(report.sources[0]!.register)!, [
+    ...catalog.byId.values(),
+  ])
 
 /** Ті, за якими звіт можна ще раз групувати й відбирати. */
 export function actionColumns(
   of: ReportOf
-): Map<string, CatalogEntryAttribute> {
-  const columns = reportColumns(of)
-  for (const [id, column] of columns) {
-    if (
-      reportStandardFieldOf(id) === "recorder" &&
-      !reportRecorderAvailable(column, ({ kind, name }) =>
-        of.catalog.byRef.has(`${kind}.${name}`)
-      )
-    )
-      columns.delete(id)
-  }
-  return columns
+): ReportFields<CatalogEntryAttribute> {
+  const fields = reportColumns(of)
+  const recorder = standardElementId(of.report.id, { logicalName: "recorder" })
+  return reportRecorderAvailable(
+    fields.declared.get(recorder)!,
+    ({ kind, name }) => of.catalog.byRef.has(`${kind}.${name}`)
+  )
+    ? fields
+    : reportFieldsWithout(fields, recorder)
 }
 
 const STEPS = {

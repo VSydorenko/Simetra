@@ -265,7 +265,7 @@ export interface CatalogFacts {
   objects: readonly RuntimeObject[]
 }
 
-/** Реквізит цілі, який називає другий крок шляху поля. */
+/** Реквізит цілі, який називає крок шляху після `dimension`. */
 export function throughOf(
   objects: readonly RuntimeObject[],
   dimension: RuntimeAttribute,
@@ -315,10 +315,10 @@ function reportReadHashOf(
           shape: columnOf(f.source, f.column),
           ...present(
             "through",
-            f.through && {
-              object: f.through.object,
-              shape: throughShapeOf(f.through.object, f.through.attribute),
-            }
+            f.through?.map(({ object, attribute }) => ({
+              object,
+              shape: throughShapeOf(object, attribute),
+            }))
           ),
         })),
       })),
@@ -397,15 +397,18 @@ function reportOf(
           : source.table.columns.find((c) => c.id === element)
       )
       const through = isPath
-        ? known(
-            throughOf(
-              facts.objects,
-              attribute,
-              target([...at, 1], "report.targetAttribute")
-            )
-          )
+        ? [
+            known(
+              throughOf(
+                facts.objects,
+                attribute,
+                target([...at, 1], "report.targetAttribute")
+              )
+            ),
+          ]
         : undefined
-      return [{ source: source.id, attribute, through }]
+      const dimension = element === source.scope?.id ? undefined : element
+      return [{ source: source.id, attribute, dimension, through }]
     })
     if (from.length === 0) throw new Unresolved()
     return {
@@ -417,7 +420,7 @@ function reportOf(
         "title",
         field.title ??
           from
-            .map((f) => (f.through ?? f).attribute.title)
+            .map((f) => (f.through?.at(-1) ?? f).attribute.title)
             .find((title) => title !== undefined)
       ),
       ...present("description", field.description),
@@ -425,14 +428,15 @@ function reportOf(
       from: from.map((f) => ({
         source: f.source,
         attribute: f.attribute.name,
+        ...present("dimension", f.dimension),
         column: f.attribute.column,
         ...present(
           "through",
-          f.through && {
-            object: f.through.object.id,
-            attribute: f.through.attribute.name,
-            column: f.through.attribute.column,
-          }
+          f.through?.map(({ object, attribute }) => ({
+            object: object.id,
+            attribute: known(attribute.id),
+            column: attribute.column,
+          }))
         ),
       })),
     }
@@ -509,7 +513,7 @@ function reportOf(
       variantOf(variant, v, target)
     ),
   }
-  // Джерело одне до Р4б, як і в `reportFieldColumns`.
+  // Джерело одне до Р4б, як і в `reportFields`.
   const { period, recorder } = reportStandardColumns(sources[0]!.register)
   return {
     ...described,
@@ -530,7 +534,7 @@ function reportOf(
           known(
             facts.objects
               .find((o) => o.id === object)
-              ?.attributes.find((a) => a.name === attribute)
+              ?.attributes.find((a) => a.id === attribute)
           )
         ),
       (source, resource) =>

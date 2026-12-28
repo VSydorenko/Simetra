@@ -9,7 +9,8 @@ import {
   measureClosure,
   reportCellAttribute,
   reportDocumentFilter,
-  reportFieldColumns,
+  reportFields,
+  reportFieldsWithout,
   reportFilterSides,
   reportMeasureFacts,
   reportNeedsBalance,
@@ -25,6 +26,8 @@ import {
   standardElementId,
   type CommandError,
   type Filter,
+  type ReportColumns,
+  type ReportFields,
   type ReportNode,
   type ReportPeriodStep,
   type ReportRequestSettings,
@@ -131,7 +134,7 @@ export interface ResolvedReport {
   /** In the order of the settings. */
   parts: ReportPart[]
   /** Columns of the fields by `id`, `period` and an available `recorder` too. */
-  columns: ReadonlyMap<string, RuntimeAttribute>
+  columns: ReportColumns<RuntimeAttribute>
   /** Attributes of the targets of dimensions that the fields take. */
   through: readonly LevelsThrough[]
 }
@@ -322,19 +325,39 @@ function havingOf(
   }
 }
 
+/**
+ * Поля, які рушій уміє порахувати: оголошені, щонайбільше з одним кроком через
+ * посилання. Решта для запиту поки не існує: хибне число гірше за відмову.
+ */
+// Завдання 2 #1716: рушій піде довшими шляхами, і цього звуження не стане.
+function servedFields(
+  { fields: declared }: RuntimeReport,
+  fields: ReportFields<RuntimeAttribute>
+): ReportFields<RuntimeAttribute> {
+  const isLong = (id: string) =>
+    (declared.find((one) => one.id === id)?.from[0]?.through?.length ?? 0) > 1
+  const served = new Map([...fields.declared].filter(([id]) => !isLong(id)))
+  return {
+    declared: served,
+    get: (ref) => served.get(ref),
+    has: (ref) => served.has(ref),
+    path: (ref) =>
+      served.has(ref) ? fields.path(ref) : { refused: "unknown" },
+  }
+}
+
 /** Поля через посилання: де лежить реквізит, який поле бере. */
 function throughOf(
   { objects }: RuntimeCatalog,
   report: RuntimeReport,
-  columns: ReadonlyMap<string, RuntimeAttribute>
+  columns: ReportColumns<RuntimeAttribute>
 ): LevelsThrough[] {
   return report.fields.flatMap(({ id, from: [from] }) => {
-    if (from?.through === undefined) return []
+    if (from?.through === undefined || !columns.has(id)) return []
+    const [step] = from.through
     // Ціль і реквізит гарантує схема каталогу.
-    const object = objects.find((o) => o.id === from.through!.object)!
-    const target = object.attributes.find(
-      ({ name }) => name === from.through!.attribute
-    )!
+    const object = objects.find((o) => o.id === step!.object)!
+    const target = object.attributes.find((a) => a.id === step!.attribute)!
     return [
       {
         attribute: columns.get(id)!,
@@ -360,14 +383,21 @@ function resolve(
     (t) => t.kind === source.virtualTable
   )!
 
-  const columns = reportFieldColumns(report, register, catalog.objects)
+  const fields = reportFields(report, register, catalog.objects)
   const available = reportRecorderInCatalog(catalog, register)
+  const served = servedFields(report, fields)
   const [refused] = reportSettingsRefusals(report, settings, {
-    ...{ columns, recorderAvailable: available },
+    ...{ columns: served, recorderAvailable: available },
     sortLanguage: catalog.sortLanguage,
   })
   if (refused !== undefined)
     invalid(["settings", ...refused.path].join("."), refused.reason)
+  const columns = available
+    ? served
+    : reportFieldsWithout(
+        served,
+        standardElementId(report.id, { logicalName: "recorder" })
+      )
 
   const groupOf = ({ field, step }: ReportNode): ReportGroup => ({
     field,
@@ -445,9 +475,6 @@ function resolve(
       ...conditionsOf(filters),
     }
   })
-
-  const recorderId = standardElementId(report.id, { logicalName: "recorder" })
-  if (!available) columns.delete(recorderId)
 
   return {
     report,

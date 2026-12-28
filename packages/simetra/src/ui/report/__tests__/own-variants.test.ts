@@ -48,7 +48,9 @@ import {
   PRODUCT,
   QUANTITY,
   REPORT,
+  BUYER_TITLE,
   RUNTIME_OBJECTS,
+  TARGET,
   STORE,
   SUM,
   catalog as sheet,
@@ -1176,8 +1178,8 @@ describe("what the report no longer has", () => {
           ...{ id: THROUGH, name: "through", title: { en: "Its name" } },
           from: [
             {
-              ...{ source: ENTRY.sources[0]!.id, attribute: "client" },
-              through: { object: RUNTIME_OBJECTS[0]!.id, attribute: "title" },
+              ...{ source: ENTRY.sources[0]!.id, attribute: "buyer" },
+              through: [{ object: TARGET.id, attribute: BUYER_TITLE }],
             },
           ],
         },

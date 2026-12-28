@@ -34,7 +34,8 @@ beforeAll(async () => {
   )
   const { fields } = catalog.reports![0]!
   const path = fields.find(({ id }) => id === PATH_FIELD)!
-  const through = path.from[0]!.through!
+  const [through] = path.from[0]!.through!
+  const target = catalog.objects.find(({ id }) => id === through!.object)!
   for (const [id, attribute, column] of [
     [PARENT, "parent", "parent_id"],
     [RATING, "itemAmount", "item_amount"],
@@ -42,7 +43,18 @@ beforeAll(async () => {
     fields.push({
       ...path,
       ...{ id, name: attribute },
-      from: [{ ...path.from[0]!, through: { ...through, attribute, column } }],
+      from: [
+        {
+          ...path.from[0]!,
+          through: [
+            {
+              ...{ object: target.id, column },
+              attribute: target.attributes.find((a) => a.name === attribute)!
+                .id!,
+            },
+          ],
+        },
+      ],
     })
 })
 
@@ -207,8 +219,8 @@ describe("names", () => {
       const attribute = item.attributes.find(({ name }) => name === "itemOrg")!
       Object.assign(attribute, { name: "org", column: "org_id" })
       const path = report(c).fields.find(({ id }) => id === PATH_FIELD)!
-      Object.assign(path.from[0]!.through!, {
-        attribute: "org",
+      Object.assign(path.from[0]!.through![0]!, {
+        attribute: attribute.id,
         column: "org_id",
       })
     })

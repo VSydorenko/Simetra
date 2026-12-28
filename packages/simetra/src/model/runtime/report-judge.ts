@@ -1,12 +1,11 @@
 import { standardElementId } from "../schemas/element-id"
-import type { CatalogEntryAttribute } from "./catalog"
-import { formulaMeasures, type CatalogEntryReport } from "./catalog-report"
-import { CommandFailure } from "./errors"
 import {
-  compileFilter,
-  filterCollator,
-  type FieldInfo,
-} from "./filter-evaluator"
+  formulaMeasures,
+  type CatalogEntryReport,
+  type ReportColumns,
+} from "./catalog-report"
+import { CommandFailure } from "./errors"
+import { compileFilter, filterCollator } from "./filter-evaluator"
 import { conditionLeaves } from "../kinds/presentation"
 import type { Filter, FilterCondition } from "./read"
 import { reportCellAttribute } from "./report-cell"
@@ -40,8 +39,8 @@ export interface ReportSettingsRefusal {
 }
 
 export interface ReportJudgeOptions {
-  /** The columns of `reportFieldColumns`, `recorder` among them. */
-  readonly columns: ReadonlyMap<string, CatalogEntryAttribute>
+  /** `reportFields` of the catalog, `recorder` among them. */
+  readonly columns: ReportColumns
   /** Whether every document of the register is in the catalog. */
   readonly recorderAvailable: boolean
   readonly sortLanguage: string
@@ -142,14 +141,14 @@ export function reportSettingsRefusals(
   }
 
   // Лист судить той самий суддя, що й умови оголошення.
-  const fields: FieldInfo = new Map(
-    [
-      ...columns,
-      ...report.measures.map(
-        ({ id }) => [id, reportCellAttribute(id)] as const
-      ),
-    ].map(([id, attribute]) => [id, { type: attribute.type, attribute }])
-  )
+  const infoOf = (id: string) => {
+    const attribute = measures.has(id)
+      ? reportCellAttribute(id)
+      : columns.get(id)
+    return new Map(
+      attribute && [[id, { type: attribute.type, attribute }] as const]
+    )
+  }
   const collator = filterCollator(sortLanguage)
   for (const { at, filters = [] } of written)
     filters.forEach(({ where }, i) => {
@@ -158,7 +157,7 @@ export function reportSettingsRefusals(
         [...at, "filters", i, "where"].join("/")
       ))
         try {
-          compileFilter(leaf, fields, collator)
+          compileFilter(leaf, infoOf(leaf.attribute), collator)
         } catch (error) {
           if (!(error instanceof CommandFailure)) throw error
           // `where.value.0` → `filters.<i>.where.….value.0`.

@@ -58,6 +58,9 @@ export const REPORT_CROSSINGS_MAX = 16
 /** Characters of the title a person gives a part. */
 export const REPORT_TITLE_MAX = 200
 
+/** Names of a path to a field: the dimension and the attributes after it. */
+export const REPORT_PATH_MAX = 6
+
 /** What a group by `period` may be cut into. */
 // Від найдрібнішого: порядок читає `finestPeriodStep`.
 export const REPORT_PERIOD_STEPS = ["day", "month", "quarter", "year"] as const

@@ -1,5 +1,6 @@
 import { isDate } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
+import type { ReportColumns } from "./catalog-report"
 import { encodeFilterValue } from "./filter-evaluator"
 import {
   periodDates,
@@ -56,10 +57,10 @@ export interface ReportCellPlace {
   /** `timezone` of the catalog. */
   timezone: string
   /**
-   * `reportFieldColumns` of the catalog; without `recorder` where
+   * `reportFields` of the catalog; without `recorder` where
    * `reportRecorderAvailable` says no, or the request refuses it.
    */
-  columns: ReadonlyMap<string, CatalogEntryAttribute>
+  columns: ReportColumns
   /**
    * `reportKeyParts` of the row and of the column of the cell, together.
    */

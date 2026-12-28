@@ -147,7 +147,9 @@ describe("prepareReport: the resolved form", () => {
       report: reportOf(compiled).id,
       variant: variantId(),
     })
-    expect(resolved(byId)).toStrictEqual(resolved(run(variantBody())))
+    // `columns` — функції над тим самим каталогом: рівність їх не порівняє.
+    const formOf = (of: typeof byId) => ({ ...resolved(of), columns: null })
+    expect(formOf(byId)).toStrictEqual(formOf(run(variantBody())))
   })
 
   it("names the source attributes and takes the components of derived measures", () => {

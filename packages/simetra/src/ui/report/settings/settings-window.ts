@@ -100,7 +100,8 @@ function useRefusals(
     }
     const judged = reportSettingsRefusals(entry, reportRequestSettings(asked), {
       columns,
-      recorderAvailable: actionColumns(of).size === columns.size,
+      recorderAvailable:
+        actionColumns(of).declared.size === columns.declared.size,
       // Мова не впливає на те, чи прийме умову обчислювач.
       sortLanguage: "en",
     }).map(({ path, reason }) => ({

@@ -29,7 +29,9 @@ export {
   catalogEntryReportSchema,
   fittingReportLook,
   formulaMeasures,
-  reportFieldColumns,
+  reportFieldRef,
+  reportFields,
+  reportFieldsWithout,
   reportLookOf,
   reportLookSchema,
   reportRecorderAvailable,
@@ -42,7 +44,12 @@ export {
   runtimeReportSchema,
   type CatalogEntryReport,
   type CatalogReportFormula,
+  type ReportColumns,
+  type ReportFields,
   type ReportLook,
+  type ReportPath,
+  type ReportPathRefusal,
+  type ReportPathStep,
   type RuntimeReport,
 } from "./catalog-report"
 export {

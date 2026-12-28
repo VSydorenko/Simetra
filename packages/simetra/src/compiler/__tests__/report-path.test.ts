@@ -9,7 +9,7 @@ import {
   type CompiledModel,
 } from "simetra/compiler"
 import {
-  reportFieldColumns,
+  reportFields,
   runtimeCatalogSchema,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -46,6 +46,8 @@ beforeAll(async () => {
   server = buildRuntimeCatalog(model)
 })
 const item = () => server.objects.find((o) => o.name === "Item")!
+const attributeId = (name: string) =>
+  item().attributes.find((a) => a.name === name)!.id!
 
 describe("a path in from", () => {
   it.each<[string, string[], string, string, object]>([
@@ -188,7 +190,7 @@ describe("a path in from", () => {
 })
 
 const columnsOf = (catalog: RuntimeCatalog) =>
-  reportFieldColumns(
+  reportFields(
     catalog.reports![0]!,
     catalog.registers!.find((r) => r.name === "Stock")!,
     catalog.objects
@@ -200,12 +202,15 @@ describe("a path in the catalog", () => {
     expect(from).toEqual([
       expect.objectContaining({
         attribute: "item",
+        dimension: expect.any(String) as unknown,
         column: "item_id",
-        through: {
-          object: item().id,
-          attribute: "itemSku",
-          column: "item_sku",
-        },
+        through: [
+          {
+            object: item().id,
+            attribute: attributeId("itemSku"),
+            column: "item_sku",
+          },
+        ],
       }),
     ])
     // Власної назви поле не має: її дає реквізит, а не вимір.
@@ -217,9 +222,10 @@ describe("a path in the catalog", () => {
     expect(fieldOf(client as never).from[0]).toEqual({
       source: fieldOf(server).from[0]!.source,
       attribute: "item",
-      through: { object: item().id, attribute: "itemSku" },
+      dimension: fieldOf(server).from[0]!.dimension,
+      through: [{ object: item().id, attribute: attributeId("itemSku") }],
     })
-    const own = reportFieldColumns(
+    const own = reportFields(
       client.reports![0]!,
       client.registers!.find((r) => r.name === "Stock")!,
       client.objects
@@ -255,12 +261,12 @@ describe("a path in the catalog", () => {
 
   it("the schema refuses an attribute the target does not have", () => {
     const broken = structuredClone(server)
-    fieldOf(broken).from[0]!.through!.attribute = "nope"
+    fieldOf(broken).from[0]!.through![0]!.attribute = uuid(1)
     expect(
       runtimeCatalogSchema
         .safeParse(broken)
         .error?.issues.map((i) => i.path.join("."))
-    ).toContain("reports.0.fields.2.from.0.through")
+    ).toContain("reports.0.fields.2.from.0.through.0")
   })
 
   it("readHash changes with the attribute and with its shape", async () => {

@@ -82,13 +82,16 @@ it("an agent that knows no names finds a report and forms its variant as describ
   expect(spy).toHaveBeenCalledExactlyOnceWith(session, request)
   // Опис дає рівно ті налаштування, що й виклик за `id` варіанта.
   const resolved = prepareReport(catalog, "user", request)
-  expect(resolved).toEqual(
-    prepareReport(catalog, "user", {
-      report: request.report,
-      variant: settings.variant,
-    })
-  )
+  const byVariant = prepareReport(catalog, "user", {
+    report: request.report,
+    variant: settings.variant,
+  })
   expect(resolved).not.toHaveProperty("error")
+  // `columns` — функції над тим самим каталогом: рівність їх не порівняє.
+  expect({ ...resolved, columns: null }).toEqual({
+    ...byVariant,
+    columns: null,
+  })
 })
 
 // Умова Е1. Мутація: назва частини їде в налаштуваннях опису — виклик їх відхилив би.

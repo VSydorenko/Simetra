@@ -1,0 +1,239 @@
+import { describe, expect, it } from "vitest"
+import type { CatalogEntryAttribute } from "../catalog"
+import {
+  reportFieldRef,
+  reportFields,
+  reportFieldsWithout,
+} from "../catalog-report"
+import { REPORT_PATH_MAX } from "../report"
+import { catalogEntryAttribute } from "./entries"
+
+// Поле звіту: оголошене чи вільний шлях через посилання.
+
+const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
+const [ITEM, REGION, REGISTER, REPORT, SOURCE] = [1, 2, 3, 4, 5].map(id)
+const [PRODUCT, PLACE, PAIRED, QUANTITY, NOTE_DIMENSION] = [
+  ...[11, 12, 13, 14, 15],
+].map(id)
+const [SKU, GROUP, REGION_OF, OWNER, PHOTO, REGION_NAME] = [
+  ...[21, 22, 23, 24, 25, 26],
+].map(id)
+const PARENT = `${ITEM}#parent`
+const [BY_PRODUCT, BY_GROUP, BY_SCOPE] = [31, 32, 33].map(id)
+
+const refTo = (object: string): Partial<CatalogEntryAttribute> => ({
+  type: "Ref",
+  ref: { object, constraint: "fk" },
+})
+const pair: Partial<CatalogEntryAttribute> = {
+  type: "Ref",
+  pair: {
+    typeColumn: "owner_type",
+    targets: [
+      { object: { kind: "Catalog", name: "Item" }, label: "item" },
+      { object: { kind: "Catalog", name: "Region" }, label: "region" },
+    ],
+  },
+}
+const attribute = (
+  own: string | undefined,
+  name: string,
+  rest: Partial<CatalogEntryAttribute> = {}
+) =>
+  catalogEntryAttribute({
+    ...(own === undefined ? {} : { id: own }),
+    ...{ name, column: name, type: "String", ...rest },
+  })
+
+const COLUMNS = [
+  attribute(undefined, "org", { type: "UUID", service: true }),
+  attribute(PRODUCT, "product", refTo(ITEM!)),
+  attribute(PLACE, "place"),
+  attribute(PAIRED, "paired", pair),
+  attribute(NOTE_DIMENSION, "note", { type: "Json" }),
+  // Посилання навмисно: відмову дає корінь, а не сам крок.
+  attribute(`${REGISTER}#period`, "period", refTo(ITEM!)),
+  attribute(`${REGISTER}#recorder`, "recorder", refTo(ITEM!)),
+  attribute(QUANTITY, "quantity", refTo(ITEM!)),
+]
+const register = {
+  id: REGISTER!,
+  fields: [
+    ...[PRODUCT, PLACE, PAIRED, NOTE_DIMENSION].map((one) => ({
+      ...{ id: one!, role: "dimension" },
+    })),
+    { id: QUANTITY!, role: "resource" },
+  ],
+  virtualTables: [{ kind: "turnoversByPeriod", columns: COLUMNS }],
+}
+const objects = [
+  {
+    id: ITEM!,
+    attributes: [
+      attribute(PARENT, "parent", refTo(ITEM!)),
+      attribute(SKU, "sku", { notNull: true }),
+      attribute(GROUP, "group", refTo(REGION!)),
+      attribute(OWNER, "owner", pair),
+      attribute(PHOTO, "photo", { load: "lazy" }),
+      attribute(REGION_OF, "elsewhere", refTo(id(99))),
+    ],
+  },
+  { id: REGION!, attributes: [attribute(REGION_NAME, "name")] },
+]
+const from = (
+  name: string,
+  dimension?: string,
+  through: [object: string, attribute: string][] = []
+) => [
+  {
+    ...{ source: SOURCE!, attribute: name },
+    ...(dimension === undefined ? {} : { dimension }),
+    ...(through.length === 0
+      ? {}
+      : {
+          through: through.map(([object, one]) => ({ object, attribute: one })),
+        }),
+  },
+]
+const report = {
+  id: REPORT!,
+  sources: [{ id: SOURCE!, name: "stock", register: REGISTER! }],
+  fields: [
+    { id: BY_PRODUCT!, name: "item", from: from("product", PRODUCT) },
+    {
+      ...{ id: BY_GROUP!, name: "group" },
+      from: from("product", PRODUCT, [
+        [ITEM!, PARENT],
+        [ITEM!, GROUP!],
+        [REGION!, REGION_NAME!],
+      ]),
+    },
+    { id: BY_SCOPE!, name: "org", from: from("org") },
+  ],
+}
+const fields = reportFields(report, register, objects)
+const way = (...names: (string | undefined)[]) => names.join("/")
+const refusalOf = (ref: string) => {
+  const path = fields.path(ref)
+  return "refused" in path ? path.refused : undefined
+}
+
+describe("a path", () => {
+  it.each([
+    ["one name: the column of the dimension itself", way(PLACE), "place"],
+    ["several kinds at once as the last step", way(PRODUCT, OWNER), "Ref"],
+    ["three names", way(PRODUCT, GROUP, REGION_NAME), "String"],
+    [
+      "six names of a cycle of references",
+      way(PRODUCT, PARENT, PARENT, PARENT, PARENT, SKU),
+      "String",
+    ],
+  ])("%s", (_, ref, of) => {
+    const column = fields.get(ref)!
+    expect([column.name, column.type]).toContain(of)
+    expect(fields.has(ref)).toBe(true)
+    expect(refusalOf(ref)).toBeUndefined()
+  })
+
+  it("the column is named by the whole path and may be empty", () => {
+    const ref = way(PRODUCT, PARENT, SKU)
+    expect(fields.get(ref)).toMatchObject({ name: ref, column: ref })
+    expect(fields.get(ref)).not.toHaveProperty("notNull")
+    expect(fields.get(way(PRODUCT, OWNER))!.pair!.typeColumn).toBe(
+      `${way(PRODUCT, OWNER)}_type`
+    )
+  })
+
+  it("names the object of every step", () => {
+    expect(fields.path(way(PRODUCT, GROUP, REGION_NAME))).toMatchObject({
+      root: { name: "product" },
+      steps: [
+        { object: ITEM, attribute: { name: "group" } },
+        { object: REGION, attribute: { name: "name" } },
+      ],
+    })
+  })
+
+  it.each([
+    [
+      "seven names",
+      way(PRODUCT, ...Array<string>(5).fill(PARENT), SKU),
+      "length",
+    ],
+    ["a resource", way(QUANTITY), "root"],
+    ["period with more names", way(`${REGISTER}#period`, SKU), "root"],
+    ["recorder with more names", way(`${REGISTER}#recorder`, SKU), "root"],
+    [
+      "recorder of the report with more names",
+      way(`${REPORT}#recorder`, SKU),
+      "unknown",
+    ],
+    ["a declared scope carrier with more names", way(BY_SCOPE, SKU), "unknown"],
+    ["a step after several kinds at once", way(PRODUCT, OWNER, SKU), "step"],
+    ["a dimension of several kinds with more names", way(PAIRED, SKU), "step"],
+    ["a step after a value", way(PRODUCT, SKU, SKU), "step"],
+    ["an attribute of another object", way(PRODUCT, REGION_NAME), "unknown"],
+    ["an object out of the catalog", way(PRODUCT, REGION_OF, SKU), "unknown"],
+    ["an attribute that cannot be grouped by", way(PRODUCT, PHOTO), "type"],
+    ["a dimension that cannot be grouped by", way(NOTE_DIMENSION), "type"],
+    ["no name after the slash", way(PRODUCT, ""), "unknown"],
+    ["nothing", "", "unknown"],
+  ])("refuses %s", (_, ref, why) => {
+    expect(refusalOf(ref)).toBe(why)
+    expect(fields.get(ref)).toBeUndefined()
+    expect(fields.has(ref)).toBe(false)
+  })
+
+  it("the limit of names", () => {
+    expect(REPORT_PATH_MAX).toBe(6)
+  })
+})
+
+describe("a declared field", () => {
+  it("takes the same column as its path, under its own id", () => {
+    const own = fields.get(BY_GROUP!)!
+    const free = fields.get(way(PRODUCT, PARENT, GROUP, REGION_NAME))!
+    expect(own).toEqual({ ...free, name: BY_GROUP, column: BY_GROUP })
+  })
+
+  it("the scope carrier has no path", () => {
+    expect(fields.get(BY_SCOPE!)!.name).toBe("org")
+  })
+
+  it("the declared ones are listed, then the standard ones; paths are not", () => {
+    fields.get(way(PRODUCT, SKU))
+    expect([...fields.declared.keys()]).toEqual([
+      ...[BY_PRODUCT, BY_GROUP, BY_SCOPE],
+      ...[`${REPORT}#period`, `${REPORT}#recorder`],
+    ])
+  })
+
+  it("one of them can be left out", () => {
+    const recorder = `${REPORT}#recorder`
+    const left = reportFieldsWithout(fields, recorder)
+    expect(left.has(recorder)).toBe(false)
+    expect(left.get(recorder)).toBeUndefined()
+    expect([...left.declared.keys()]).not.toContain(recorder)
+    expect(left.has(way(PRODUCT, SKU))).toBe(true)
+  })
+})
+
+describe("how the settings name a field", () => {
+  it.each([
+    [
+      "the id of the declared one with the same steps",
+      way(PRODUCT),
+      BY_PRODUCT,
+    ],
+    [
+      "the same for several steps",
+      way(PRODUCT, PARENT, GROUP, REGION_NAME),
+      BY_GROUP,
+    ],
+    ["a path that no field takes", way(PRODUCT, PARENT, GROUP), undefined],
+    ["the id of a declared one", BY_GROUP!, BY_GROUP],
+    ["a standard field", `${REPORT}#period`, undefined],
+  ])("%s", (_, ref, own) => {
+    expect(reportFieldRef(report, ref)).toBe(own ?? ref)
+  })
+})

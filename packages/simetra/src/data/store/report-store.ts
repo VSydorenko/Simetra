@@ -3,10 +3,10 @@ import {
   fittingReportChoice,
   reportRequestSettings,
   reportStartSettings,
-  type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CommandError,
   type FittingReportChoice,
+  type ReportColumns,
   type ReportLook,
   type ReportOwnVariant,
   type ReportRequestSettings,
@@ -150,10 +150,8 @@ export interface ReportStoreDeps {
   readonly port: ReportPort
   /** The logical names of the registers the report reads. */
   registersOf(report: CatalogEntryReport): readonly string[]
-  /** The columns behind the fields of the report, of `reportFieldColumns`. */
-  columnsOf(
-    report: CatalogEntryReport
-  ): ReadonlyMap<string, CatalogEntryAttribute>
+  /** The columns behind the fields of the report, of `reportFields`. */
+  columnsOf(report: CatalogEntryReport): ReportColumns
   readonly timeoutMs: number
 }
 

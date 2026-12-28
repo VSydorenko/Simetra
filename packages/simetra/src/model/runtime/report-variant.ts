@@ -1,11 +1,11 @@
 import { z } from "zod"
-import type { CatalogEntryAttribute } from "./catalog"
 import {
   fittingReportLook,
   reportFilterHolds,
   reportLookSchema,
   reportMemberType,
   type CatalogEntryReport,
+  type ReportColumns,
   type ReportLook,
 } from "./catalog-report"
 import type { Filter } from "./read"
@@ -119,11 +119,11 @@ const once = <T>(list: readonly T[], keyOf: (one: T) => string): T[] => {
 
 /**
  * The choice without what the report no longer has. `columns` — of
- * `reportFieldColumns`.
+ * `reportFields`.
  */
 export function fittingReportChoice(
   report: Pick<CatalogEntryReport, "fields" | "measures" | "variants">,
-  columns: ReadonlyMap<string, CatalogEntryAttribute>,
+  columns: ReportColumns,
   kept: KeptReportChoice
 ): FittingReportChoice {
   const next = successors(report)

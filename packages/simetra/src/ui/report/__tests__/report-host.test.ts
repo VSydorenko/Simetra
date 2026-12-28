@@ -55,6 +55,7 @@ import {
   part,
   registerOf,
   RUNTIME_OBJECTS,
+  BUYER_TITLE,
   TARGET,
   runtimeRegister,
 } from "./sheet-examples"
@@ -1412,8 +1413,8 @@ it("a field through a reference is said by its title everywhere, never by its id
         ...{ id: GROUP, name: "group", title: { en: "Group of the buyer" } },
         from: [
           {
-            ...{ source: id(2), attribute: "client" },
-            through: { object: TARGET.id, attribute: "title" },
+            ...{ source: id(2), attribute: "buyer" },
+            through: [{ object: TARGET.id, attribute: BUYER_TITLE }],
           },
         ],
       },
