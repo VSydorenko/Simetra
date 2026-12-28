@@ -52,6 +52,7 @@ export function harness(
     objects?: typeof OBJECTS
     interface?: ClientCatalog["interface"]
     reports?: ClientCatalog["reports"]
+    registers?: ClientCatalog["registers"]
     /** `presentation.openMode` of every object. */
     openMode?: CatalogInterfaceObject["openMode"]
     /** The form code of the objects, which `interface` then declares. */
@@ -73,6 +74,7 @@ export function harness(
     ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
     ...(options.interface && { interface: options.interface }),
     ...(options.reports && { reports: options.reports }),
+    ...(options.registers && { registers: options.registers }),
     ...(openMode === undefined
       ? {}
       : {
@@ -93,7 +95,10 @@ export function harness(
   const { forms } = options
   const app = simetraApp(catalog, forms && { forms })
   // Епоха — умова підтвердження запису: без неї відповідь не має рядка.
-  const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
+  const fake = createFakeSource({
+    ...{ objects, epoch: "e".repeat(64) },
+    ...(options.registers && { registers: options.registers }),
+  })
   seed(fake, 1, 3)
   const { runtime, wire } = createTestRuntime({
     fake,
