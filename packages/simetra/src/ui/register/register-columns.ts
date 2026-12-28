@@ -130,7 +130,8 @@ export interface RowShape {
   /**
    * The resource at the end of the first line; `undefined` — a second resource
    * or too many columns: without their titles the values would say nothing, so
-   * the table keeps its header and scrolls.
+   * the table keeps its header and scrolls. A row whose only column is the
+   * resource has nothing to stand before it either.
    */
   readonly value: FieldColumn | undefined
 }
@@ -141,10 +142,11 @@ export function rowShape(
 ): RowShape {
   const [dimension] = withRole(register, columns, "dimension")
   const [resource, second] = withRole(register, columns, "resource")
+  const lead = dimension ?? columns[0]
   return {
-    lead: dimension ?? columns[0],
+    lead,
     value:
-      dimension === undefined ||
+      resource === lead ||
       second !== undefined ||
       columns.length > NARROW_COLUMNS_MAX
         ? undefined
