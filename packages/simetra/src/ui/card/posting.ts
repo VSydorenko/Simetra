@@ -229,7 +229,7 @@ export function useRecordKeyTaken(
 ): { detail: ReactElement; alone: boolean } | undefined {
   const { message, title } = useTexts()
   const options = useTextOptions()
-  const { recordKeyByName } = useCatalogIndex()
+  const { registerByRef } = useCatalogIndex()
   if (
     error === undefined ||
     !("reason" in error) ||
@@ -239,8 +239,8 @@ export function useRecordKeyTaken(
   )
     return undefined
   const { kind, name } = error.object
-  const key = recordKeyByName.get(`${kind}.${name}`)
-  if (key === undefined) return undefined
+  const register = registerByRef.get(`${kind}.${name}`)
+  if (register === undefined) return undefined
   const path = `catalog.${kind}.${name}`
   const said = consequenceText(error)
   return {
@@ -248,9 +248,15 @@ export function useRecordKeyTaken(
       "span",
       { "data-record-key": `${kind}.${name}` },
       message("posting.recordKeyTaken"),
-      `: ${key.fields
-        .map((f) => title(`${path}.${f.name}`, f.title, f.name))
-        .join(", ")} (${title(path, key.register.title, name)}). `,
+      `: ${(error.attributes ?? [])
+        .map((field) =>
+          title(
+            `${path}.${field}`,
+            register.movements?.columns.find((c) => c.name === field)?.title,
+            field
+          )
+        )
+        .join(", ")} (${title(path, register.title, name)}). `,
       message("posting.recordKeyTakenFix")
     ),
     // Доля `unknown` важливіша за причину: її текст лишається.

@@ -1,6 +1,7 @@
 import {
   compileFilter,
   reportCellAttribute,
+  type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
@@ -11,10 +12,12 @@ import {
 } from "simetra/model"
 import {
   numberText,
+  periodText,
   resolveText,
   valueText,
   type ValueTextOptions,
 } from "simetra/ui/model"
+import { fieldTitle, reportColumns } from "./report-fields"
 import type {
   SheetCell,
   SheetHead,
@@ -42,6 +45,16 @@ export interface PartSettings extends Settings {
 type Path = readonly ReportKeyPart[]
 type Variant = CatalogEntryReport["variants"][number]
 
+/** A record a report is grouped by, as the server names it. */
+export interface ReportRecord {
+  readonly entry: CatalogEntry
+  readonly key: string
+  readonly presentation: string | null
+  readonly date?: string | undefined
+  /** The field takes several kinds: the name starts with the kind. */
+  readonly ofPair: boolean
+}
+
 export interface SheetContext {
   readonly report: CatalogEntryReport
   readonly catalog: CatalogIndex
@@ -49,6 +62,8 @@ export interface SheetContext {
   readonly view: Pick<SheetView, "layout" | "total">
   readonly collator: FilterCollator
   readonly options: Omit<ValueTextOptions, "unknown">
+  /** The name of a record, by the rule of its card and of the lists. */
+  recordName(record: ReportRecord): string
   /** The title of a field or a measure in the interface language. */
   title(element: {
     readonly name: string
@@ -58,7 +73,7 @@ export interface SheetContext {
 
 const NUMBER = { type: "Numeric" } as const
 
-/** Реквізит регістра, з якого поле чи показник бере тип. */
+/** Реквізит регістра, з якого показник бере тип. */
 function attributeOf(
   { report, catalog }: Pick<SheetContext, "report" | "catalog">,
   source: string,
@@ -66,15 +81,6 @@ function attributeOf(
 ): CatalogEntryAttribute | undefined {
   const register = report.sources.find(({ id }) => id === source)?.register
   return catalog.registerById.get(register ?? "")?.movements?.columns.find(is)
-}
-
-/** The type of a declared field: the attribute of the first source it is in. */
-export function fieldAttribute(
-  of: Pick<SheetContext, "report" | "catalog">,
-  { from }: CatalogEntryReport["fields"][number]
-): CatalogEntryAttribute | undefined {
-  const { source, attribute } = from[0]!
-  return attributeOf(of, source, ({ name }) => name === attribute)
 }
 
 const same = (a: Path, b: Path) => JSON.stringify(a) === JSON.stringify(b)
@@ -169,6 +175,88 @@ function headOf(
   return head
 }
 
+/** What a group shows: its cell and its name in one line. */
+export function groupWords(
+  context: Pick<SheetContext, "report" | "catalog" | "options" | "recordName">
+): {
+  cellOf(part: ReportKeyPart): SheetCell
+  nameOf(part: ReportKeyPart): string
+  /** The deepest record of a chain that has a card. */
+  targetOf(
+    path: Path
+  ): { object: string; key: string; label: string } | undefined
+} {
+  const { catalog, options } = context
+  const attributes = reportColumns(context)
+  const cellOf = ({ field, step, value }: ReportKeyPart): SheetCell => {
+    switch (value.type) {
+      case "empty":
+        return { type: "empty" }
+      case "hiddenRef":
+        return { type: "hiddenRef", id: value.id }
+      case "ref": {
+        const { ref, id: key, presentation, date } = value
+        const object = ref && `${ref.kind}.${ref.name}`
+        const entry = object === null ? undefined : catalog.byRef.get(object)
+        if (object === null || entry === undefined)
+          return { type: "ref", label: presentation ?? key, target: null }
+        const ofPair = attributes.get(field)?.pair !== undefined
+        return {
+          type: "ref",
+          label: context.recordName({
+            ...{ entry, key, presentation, date, ofPair },
+          }),
+          target: { object, key },
+        }
+      }
+      case "value": {
+        if (step !== undefined)
+          return {
+            type: "text",
+            text: periodText(String(value.value), step, options),
+          }
+        const attribute = attributes.get(field)
+        const shown =
+          attribute === undefined
+            ? undefined
+            : valueText(attribute, value.value, options)
+        // Поле без відомого типу показуємо, як прислав сервер.
+        return shown?.type === "text" ||
+          shown?.type === "empty" ||
+          shown?.type === "unknown"
+          ? shown
+          : { type: "text", text: String(value.value) }
+      }
+    }
+  }
+  const nameOf = (part: ReportKeyPart): string => {
+    const cell = cellOf(part)
+    if (cell.type === "text") return cell.text
+    if (cell.type === "ref") return cell.label
+    return resolveText(
+      cell.type === "hiddenRef"
+        ? "value.hiddenRef"
+        : cell.type === "empty"
+          ? "value.empty"
+          : "value.unknown",
+      options
+    )
+  }
+  return {
+    ...{ cellOf, nameOf },
+    targetOf: (path) =>
+      path.reduce<ReturnType<ReturnType<typeof groupWords>["targetOf"]>>(
+        (found, part) => {
+          const cell = cellOf(part)
+          return cell.type === "ref" && cell.target !== null
+            ? { ...cell.target, label: cell.label }
+            : found
+        },
+        undefined
+      ),
+  }
+}
+
 /** The table of one part of a report result. */
 export function sheetPart(
   key: string,
@@ -176,17 +264,16 @@ export function sheetPart(
   result: ReportResultPart,
   context: SheetContext
 ): SheetPart {
-  const { report, catalog, options, title, view } = context
+  const { report, options, title, view } = context
   const { measures } = settings
   const total = resolveText("result.total", options)
   const isTable = (settings.cols?.length ?? 0) > 0
-  const attributes = new Map(
-    report.fields.map((field) => [field.id, fieldAttribute(context, field)])
-  )
-  const fieldTitle = ({ field }: { readonly field: string }) => {
-    const found = report.fields.find(({ id }) => id === field)
-    return found === undefined ? field : title(found)
-  }
+  const attributes = reportColumns(context)
+  const groupTitle = (group: Block["groups"][number]) =>
+    fieldTitle(report, group, {
+      title,
+      message: (key) => resolveText(key, options),
+    })
   const declared = new Map(report.measures.map((one) => [one.id, one]))
   const measureTitle = (id: string) => {
     const found = declared.get(id)
@@ -205,51 +292,7 @@ export function sheetPart(
     ])
   )
 
-  const groupCell = ({ field, value }: ReportKeyPart): SheetCell => {
-    switch (value.type) {
-      case "empty":
-        return { type: "empty" }
-      case "hiddenRef":
-        return { type: "hiddenRef", id: value.id }
-      case "ref": {
-        const object = value.ref && `${value.ref.kind}.${value.ref.name}`
-        return {
-          type: "ref",
-          label: value.presentation ?? value.id,
-          target:
-            object !== null && catalog.byRef.has(object)
-              ? { object, key: value.id }
-              : null,
-        }
-      }
-      case "value": {
-        const attribute = attributes.get(field)
-        const shown =
-          attribute === undefined
-            ? undefined
-            : valueText(attribute, value.value, options)
-        // Поле без відомого типу показуємо, як прислав сервер.
-        return shown?.type === "text" ||
-          shown?.type === "empty" ||
-          shown?.type === "unknown"
-          ? shown
-          : { type: "text", text: String(value.value) }
-      }
-    }
-  }
-  const nameOf = (part: ReportKeyPart): string => {
-    const cell = groupCell(part)
-    if (cell.type === "text") return cell.text
-    if (cell.type === "ref") return cell.label
-    return resolveText(
-      cell.type === "hiddenRef"
-        ? "value.hiddenRef"
-        : cell.type === "empty"
-          ? "value.empty"
-          : "value.unknown",
-      options
-    )
-  }
+  const { cellOf: groupCell, nameOf } = groupWords(context)
 
   // Колонки: порядок показу й місце кожної в рядку сервера. Клітинки рядка
   // переставляє той самий перелік, тож число не опиниться під чужою назвою.
@@ -272,6 +315,8 @@ export function sheetPart(
   const columns = order.map((from, i) => ({
     id: result.columns[from]?.id ?? `none:${i}`,
     measure: measures[i % measures.length]!,
+    title: measureTitle(measures[i % measures.length]!),
+    path: leaves[Math.floor(i / measures.length)]!.path,
   }))
   const heads = leaves.map(({ block, path }): Leaf => {
     if (!isTable) return { names: [], keys: [] }
@@ -375,6 +420,11 @@ export function sheetPart(
         level: row.level,
         isLeaf: row.level === groups.length,
         startsBlock: block > 0 && i === 0,
+        path: row.key,
+        valueAt: (column) => {
+          const cell = row.cells[order[column]!]
+          return cell !== undefined && "value" in cell ? cell.value : undefined
+        },
         ...styled(row.key.map(groupCell), cells, row),
       })
     })
@@ -385,7 +435,7 @@ export function sheetPart(
     key,
     caption:
       isTable && measures.length === 1 ? measureTitle(measures[0]!) : undefined,
-    corner: cornerOf(settings.rows, view.layout, depth, fieldTitle),
+    corner: cornerOf(settings.rows, view.layout, depth, groupTitle),
     head,
     columns,
     rows: isEmpty ? [] : rows,

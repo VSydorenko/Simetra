@@ -9,6 +9,11 @@ export {
   type RegisterHostProps,
 } from "./register/register-host"
 export type { RegisterSearch } from "./register/register-address"
+export type {
+  RegisterKeyValue,
+  RegisterRecord,
+  RegisterRecordPlace,
+} from "./register/open-record"
 export type { MissingReason, ResultCell, ResultTarget } from "./result/types"
 export {
   PeriodPicker,
@@ -29,12 +34,27 @@ export {
   type ReportFrameProps,
 } from "./report/report-quick"
 export { ReportNumbers } from "./report/report-numbers"
+export { useDerivedReport, type DerivedReport } from "./report/derived-report"
+export { useOpenReport } from "./report/open-report"
+export type {
+  OpenReport,
+  OpenReportOptions,
+  ReportCellInfo,
+  ReportCellKey,
+  ReportFilterValue,
+  ReportItem,
+  ReportItems,
+  ReportItemsOf,
+} from "./report/report-items"
 export { ReportSheet, type ReportSheetProps } from "./report/report-sheet"
 export type {
+  SheetAction,
   SheetCell,
   SheetHead,
+  SheetMenuItem,
   SheetPart,
   SheetPlace,
+  SheetPress,
   SheetRow,
   SheetStyle,
   SheetView,
@@ -84,6 +104,7 @@ export {
   type ExitBy,
   type ExitGuard,
   type NavigationAdapter,
+  type OpenReportStart,
   type ProceedExit,
 } from "./navigation"
 export {

@@ -525,6 +525,24 @@ async function twice(o: Opened, between: () => void, row: CardSnapshot) {
 const row = (values: Record<string, unknown>, version = 1) =>
   snapshot(live(version, { status: "Open", org: SCOPE, ...values }))
 
+it("зайнятий ключ іншого об'єкта, який створював хук: свого рядка не шукає, введене лишається", async () => {
+  const o = opened()
+  type(o.form, "title", "A")
+  o.form.save()
+  await o.writer.attempts[0]!.refuse("failed", {
+    ...EXISTS,
+    object: { kind: "InformationRegister", name: "Prices" },
+  })
+  expect(o.form.getState()).toMatchObject({
+    stage: "new",
+    state: "failed",
+    canSave: true,
+    values: { title: "A" },
+  })
+  o.form.save()
+  expect(o.writer.attempts).toHaveLength(2)
+})
+
 describe("знайдений рядок: різниця, якої вже не записати чи яку прибрано", () => {
   it("поле лише для створення: різницю показано, перенесення бере решту", async () => {
     const o = opened(createOnly())

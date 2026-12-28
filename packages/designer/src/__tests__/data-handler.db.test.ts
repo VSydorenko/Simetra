@@ -511,6 +511,7 @@ describe("data handler: the epoch of expectedVersion", () => {
       expect(refusalOf(refused)).toEqual({
         code: "command.conflict",
         reason: "version",
+        object: objectId(GAUGE),
         currentVersion: version,
         fate: "not_applied",
       })

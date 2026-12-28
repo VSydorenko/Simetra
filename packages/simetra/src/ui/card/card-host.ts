@@ -952,6 +952,7 @@ function Status(
   return createElement(HostStatus, {
     view,
     refusal: said,
+    refusalObject: entry,
     refusalField: refusalField ?? place,
     refusalLead: refusalLead(refusal, draft),
     refusalDetail: reason?.detail,
@@ -1467,7 +1468,9 @@ export function CardScreen(props: {
           marks,
           onOpen: choose,
           movements: withMovements
-            ? createElement(Movements, { registers, object, id, draft })
+            ? createElement(Movements, {
+                ...{ registers, object, id, draft, rowScope },
+              })
             : null,
           related: related.draw,
           field: (name) =>

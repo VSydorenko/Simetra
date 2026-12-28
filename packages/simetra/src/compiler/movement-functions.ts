@@ -19,7 +19,6 @@ import {
 } from "simetra/model"
 import { compareStrings, toPointer } from "./diagnostics"
 import { isMovementColumn } from "./movement-columns"
-import { recordMoment } from "./record-period"
 import type { SqlParser } from "./sql/parse"
 import { functionIdentity } from "./sql/identity"
 import {
@@ -377,13 +376,13 @@ class Context {
 
     const period = standardColumn("period")
     if (period !== undefined) {
-      const moment =
+      // Момент як є: до періодичності його обрізає функція рухів, однаково з
+      // моментом запиту автора (`movementRegisters`).
+      values.set(
+        period.name,
         movement.period !== undefined
           ? expression(movement.period, "period").join(", ")
           : `d.${key(documentTable, headerDefs, "date")}`
-      values.set(
-        period.name,
-        recordMoment(register, moment, this.project.timezone)
       )
     }
     const movementType = standardColumn("movementType")

@@ -1,5 +1,8 @@
 # Information registers: the period, the record key and writing records
 
+Contents: periodicity; which period for a register written by documents; read the
+value before a document; a taken record key; a change of the periodicity.
+
 An information register keeps one record per key: the scope, the dimensions and,
 in a periodic register, the period.
 
@@ -40,8 +43,43 @@ date matters. Do not cut the moment yourself, and do not add an attribute with
 the exact time to work around `Day`.
 
 A register written by posting (`"writeMode": "RecorderSubordinate"`, documents in
-`recorderTypes`) takes the same values. Its period is the date of the document,
-or `period` of the movement.
+`recorderTypes`) takes the same values and one more, `Recorder`. Its period is the
+date of the document, or `period` of the movement.
+
+## Which period for a register written by documents
+
+- `Recorder`: each document keeps its own record at its exact moment. Choose it
+  when a document both writes the register and reads the value before itself (a
+  price list, a rate indexation), or when several documents of one moment are normal.
+- `Day`, `Month`, `Quarter`, `Year`: one record per key and period; a second document
+  of the same period with the same key is refused.
+- `Second`: like `Day`, but the value may change during the day.
+
+With `Day` or `Second` only the movement query reads the state before its
+document. Server events can read the record of the document itself: `beforeWrite`
+and `onWrite` the old one, `posting` the new one. If an event needs the state
+before the document, use `Recorder`.
+
+An independent register has no document: `Recorder` there is
+`register.recorder-periodicity`, use `Second`.
+
+## Read the value before a document
+
+`sliceLast` takes the document as the bound only in a `Recorder` register; in
+others `recorder` is refused with `register.source-parameter`.
+
+- In the movement query: `<register>_slice_last(d.date, '<kind label>', d.id)`.
+  It runs without the rights of the user, so name the scope column yourself. Take
+  the value in `CROSS JOIN LATERAL (SELECT … WHERE <scope and dimensions> LIMIT 1)`:
+  a plain join on the keys reads the whole history of the register each time.
+- In a server event (`beforeWrite`, `onWrite`, `posting`): `ctx.read` with `source: { virtualTable: "sliceLast",
+  at: <date of the document>, recorder: { object, id } }`. It runs with the rights
+  of the user: a hidden record looks absent. No record of the document itself is
+  in the result, whatever date it had; `inclusive: true` adds them.
+- In `filling` and `beforeWrite` of a new document `at` alone is enough.
+
+The read takes no lock: two documents posted at the same time can read the same
+previous value.
 
 ## Write records from code: the operation `write`
 
@@ -129,6 +167,28 @@ await runtime.run(session, [
 - The price on a date is `sliceLast`: read
   `source: { virtualTable: "sliceLast", at }` and name the products in `where`
   with `in`. It gives the last record up to `at`, and no row when there is none.
+
+## Show a register in the card of a record
+
+The form of an object shows the records of a register that name the record: the
+prices of a product, the movements of a product. The author declares it, the
+default form does not offer it.
+
+```json
+{
+  "type": "relatedList",
+  "id": "<uuid>",
+  "object": { "kind": "InformationRegister", "name": "ProductPrices" },
+  "attribute": "product"
+}
+```
+
+- `attribute` is a dimension that references the object of the form, alone or
+  among several `allowedTypes`. A resource, an attribute or the recorder is
+  refused with `form.related-list-target`.
+- The tab is there only for a person with `read` on the register, and not for a
+  new record. Every read is narrowed to the record of the card.
+- A register with `sliceLast` marks the records in force today with «In force».
 
 ## Write records from a screen: `writeRecords`
 
@@ -323,11 +383,13 @@ Another movement already wrote a record with the same key: the refusal names the
 register in `object` and the fields of the key in `attributes`, never the values.
 Change these values, remove the repetition in the lines of the document, or unpost the document that wrote the other
 record. If two documents of one day are normal for the application, the
-periodicity is too coarse: use `Second`.
+periodicity is too coarse: use `Recorder`.
 
 ## A plan refuses to change the periodicity
 
-A finer periodicity (`Month` to `Day` to `Second`) always passes. The rest depends
+A finer periodicity (`Month` to `Day` to `Second` to `Recorder`) always passes. After
+a change to `Recorder` post the documents of the register again: old records stay at
+the start of the old period, so a document can read the value of a later one. The rest depends
 on the records, and the refusal carries their count and the query that shows them:
 
 - `plan.register-period-untruncated`: a coarser periodicity, or another time zone
@@ -336,10 +398,12 @@ on the records, and the refusal carries their count and the query that shows the
   period with `period` at its start, then plan again. Do it with SQL as the owner
   of the database, or with one batch of `write`: `replace` with the whole key and
   empty `records` for each record to remove, then `merge` at the start of the
-  period, with every field to keep. Records older than this rule are changed only with SQL.
+  period, with every field to keep. A batch holds up to 500 operations: send more
+  records in several batches, name the whole key of each record and keep all
+  operations on one key in one batch. Records older than this rule are changed only with SQL.
   For another time zone, also together with the periodicity, first apply
   `"Second"`, move the records, then apply the zone and the periodicity you need.
-- `plan.register-key-duplicates`: the change takes the period or a dimension out of
+- `plan.register-key-duplicates`: the change takes the period, a dimension or (from `Recorder`) the document out of
   the key, and records would repeat. Leave one record per key, or keep the field.
   A `replace` that removes a record names its whole key, `period` included.
 - `plan.not-null-violation` on a register that becomes periodic: its records have

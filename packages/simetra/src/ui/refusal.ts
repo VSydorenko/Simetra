@@ -1,4 +1,5 @@
 import { createElement, useState } from "react"
+import type { MetadataRef } from "simetra/model"
 import { applicationReason, consequenceText } from "simetra/ui/model"
 import { inputRefusalText } from "./fields/input-refusal"
 import { useTextOptions, useTexts } from "./messages"
@@ -14,8 +15,10 @@ import { Button } from "./primitives/button"
 export function RefusalText(props: {
   /** A refusal of a command or of the data runtime; `fate` of a write decides before the code. */
   error: Parameters<typeof consequenceText>[0]
+  /** The object of the form that sent the write: a conflict of another object then has its own text. */
+  object?: MetadataRef
 }) {
-  const { key, params } = consequenceText(props.error)
+  const { key, params } = consequenceText(props.error, props.object)
   // Відмову вводу дає саме поле: порад команди вона не потребує.
   const { message } = useTexts()
   const reason = applicationReason(props.error, useTextOptions())

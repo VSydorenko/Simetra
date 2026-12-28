@@ -273,13 +273,18 @@ describe("register read forms", () => {
 
   const at = "2026-03-01T10:00:00Z"
   const recorder = { object: { kind: "Document", name: "Receipt" }, id: DOC }
+  // Межа за документом — одне правило для залишку й зрізу
+  const BOUNDED = ["balance", "sliceLast"] as const
   it.each<[string, object]>([
+    ["nothing", {}],
     ["a moment alone", { at }],
     ["a document at its moment", { at, recorder }],
     ["its own movements left out", { at, recorder, inclusive: false }],
-  ])("accepts a balance bounded by %s", (_, fields) => {
-    const query = page({ virtualTable: "balance", ...fields })
-    expect(readQuerySchema.safeParse(query).success).toBe(true)
+  ])("accepts a balance and a slice bounded by %s", (_, fields) => {
+    for (const virtualTable of BOUNDED) {
+      const query = page({ virtualTable, ...fields })
+      expect(readQuerySchema.safeParse(query).data).toEqual(query)
+    }
   })
 
   // Функція віртуальної таблиці ці поля мовчки ігнорує: без відмови запит
@@ -298,18 +303,12 @@ describe("register read forms", () => {
     ],
     ["inclusive alone", { inclusive: true }, "inclusive"],
     ["inclusive: false alone", { inclusive: false }, "inclusive"],
-  ])("refuses a balance with %s", (_, fields, name) => {
-    expect(failure(page({ virtualTable: "balance", ...fields }))?.path).toEqual(
-      ["source", name]
-    )
-  })
-
-  it.each<[string, object]>([
-    ["at a moment", { at: "2026-03-01T10:00:00Z" }],
-    ["without a moment", {}],
-  ])("accepts sliceLast %s", (_, fields) => {
-    const query = page({ virtualTable: "sliceLast", ...fields })
-    expect(readQuerySchema.safeParse(query).data).toEqual(query)
+  ])("refuses a balance and a slice with %s", (_, fields, name) => {
+    for (const virtualTable of BOUNDED)
+      expect(failure(page({ virtualTable, ...fields }))?.path).toEqual([
+        "source",
+        name,
+      ])
   })
 
   it.each<[string, object, PropertyKey[]]>([

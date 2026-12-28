@@ -94,8 +94,10 @@ const claims = session as SessionClaims
 // `describe` (#1413): до — 47494, після — 53228 символів → бюджет 55 890
 // (53228 × 1,05). Операція `write` регістра (варіант схеми з поясненнями у
 // входах `write` і `remove`, #1127): до — 55198, після — 59644 символи →
-// бюджет 62 627 (59644 × 1,05).
-const AGENT_TOOLS_BUDGET = 62_627
+// бюджет 62 627 (59644 × 1,05). Запис регістра в описах `describe`, `write` і
+// `remove` (#1127): до — 60286, після — 61267 символів → бюджет 64 331
+// (61267 × 1,05).
+const AGENT_TOOLS_BUDGET = 64_331
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -250,6 +252,18 @@ describe("descriptors", () => {
     expect(description).toContain("does not post it again")
     expect(description).toContain("sent whole in one call")
     expect(description).not.toContain("action: 'unpost'")
+  })
+
+  // Запис регістра (#1127): режим обирає інструмент, а ключ не міняють правкою.
+  it("write і remove ділять режими запису регістра й кажуть, як змінити ключ", () => {
+    const [write, remove] = ["write", "remove"].map(
+      (name) => tools.find((t) => t.name === name)!.description
+    )
+    for (const text of [write, remove]) expect(text).toContain("ONE register")
+    expect(write).toMatch(/'merge' or 'keepExisting' here; 'replace' .* remove/)
+    expect(write).toMatch(/two operations in one remove batch, 'replace' of/)
+    expect(remove).toContain("with mode 'replace'")
+    expect(remove).not.toMatch(/'merge'|'keepExisting'/)
   })
 
   it("правило версії — одне визначення в схемі входу write і remove", () => {
@@ -1257,7 +1271,13 @@ describe("write fate", () => {
     // агента в коло.
     [
       { code: "command.conflict", reason: "fields", operation: "write" },
-      [/Read them again/, /new `expected`/, /`error\.operationIndex`/],
+      [
+        /Read them again/,
+        /new `expected`/,
+        /every record under `filter`/,
+        /`continuation\.offset` after a `truncated` page/,
+        /`error\.operationIndex`/,
+      ],
     ],
     [
       { code: "command.forbidden", reason: "skipped", operation: "write" },
@@ -1310,6 +1330,8 @@ describe("write fate", () => {
       fate: "not_applied",
     })
     expect(r.hint).toMatch(/current version/)
+    // Чужий об'єкт змінив код застосунку: перечитувати свій рядок марно.
+    expect(r.hint).toMatch(/not the object of your call.*repeat your call/)
     expect(r.hint).not.toMatch(/`expected`/)
   })
 
@@ -1329,6 +1351,7 @@ describe("write fate", () => {
       expect(r.hint).toMatch(/may or may not have been saved/)
       expect(r.hint).toMatch(/blind retry may duplicate/)
       expect(r.hint).toMatch(/Read the affected objects by key/)
+      expect(r.hint).toMatch(/a register have no id: by the attributes of/)
       expect(r.hint).toContain(code)
       expect(r.hint).toMatch(/requestId/)
     }
@@ -1339,6 +1362,7 @@ describe("write fate", () => {
     expect(r.hint).toMatch(/write is saved/)
     expect(r.hint).toMatch(/Do not repeat the call/)
     expect(r.hint).toMatch(/Read the affected objects by key/)
+    expect(r.hint).toMatch(/a register have no id: by the attributes of/)
     expect(r.hint).toContain("command.internal")
     expect(r.hint).toMatch(/requestId/)
   })

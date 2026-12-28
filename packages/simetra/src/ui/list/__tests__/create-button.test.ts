@@ -122,6 +122,7 @@ async function opened(
                   route ? () => void open(options) : undefined,
                 useExitGuard: () => {},
                 leave: (proceed: () => void) => proceed(),
+                openReport: () => undefined,
                 useLeaving: () => false,
               },
             },

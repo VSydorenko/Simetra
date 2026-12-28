@@ -26,7 +26,7 @@ export function CardReport(props: {
   alone: boolean
 }): ReactElement {
   const { object, node, id, alone } = props
-  const { title } = useTexts()
+  const { title, message } = useTexts()
   const entry = useReportById()(node.report)!
   const start = useMemo(() => {
     const variant = entry.variants.find((one) => one.id === node.variant)
@@ -45,6 +45,7 @@ export function CardReport(props: {
     instance: `card ${node.id} ${id}`,
     ...start,
     auto: true,
+    fixedNote: message("report.fixed"),
   })
   const headingId = useId()
   return createElement(

@@ -727,19 +727,15 @@ export function isSignalObject(
 
 /**
  * The access contract of a register's main table when the register takes a
- * change channel (`docs/architecture/registers.md` «Сигнал»): the kind
- * registry names the table a source of reading (`records` or `movements`) and
- * the table has an access contract. An information register subordinate to a
- * recorder names no source. The one entry for the channel oracle, the runtime
- * catalog and the signals of the movement functions and of the record set
+ * change channel (`docs/architecture/registers.md` «Сигнал»): every register
+ * is read, by its records or by its movements, so the access contract of the
+ * table decides. The one entry for the channel oracle, the runtime catalog and the signals of the movement functions and of the record set
  * kernel (`registerInvalidate`).
  */
 export function registerChannelAccess(
   access: readonly AccessContract[],
   register: RegisterContract
 ): AccessContract | undefined {
-  // Канал — лише в того, що читається з каталогу (регістри «Сигнал»).
-  if (register.source === undefined) return undefined
   return access.find(
     (a) =>
       a.objectId === register.registerId &&
