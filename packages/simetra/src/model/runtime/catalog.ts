@@ -453,7 +453,8 @@ const registerTableSchema = z.strictObject({
  * `fields` — реквізити регістра за роллю. Основну таблицю несе рівно одне з
  * полів: `records` — записи незалежного регістра відомостей з ключем запису
  * (носій скоупу, виміри, період; в одинака без скоупу порожній), `movements` —
- * рухи регістра накопичення з ключем рядка (реєстратор, номер рядка).
+ * рухи регістра накопичення чи підлеглого регістра відомостей з ключем рядка
+ * (реєстратор, номер рядка).
  * Віртуальна таблиця несе власні колонки результату й ключ групування.
  * `readHash` — хеш форми читання, за яким клієнт звіряє сумісність
  * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»);
@@ -555,9 +556,12 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
       key: z.array(z.string()),
     })
   ),
-  /** Лише в регістра з ядром запису: разом із `kernelHash` і `constraints`. */
+  /** Лише в регістра з ядром запису: разом із `kernelHash`. */
   operations: runtimeRegisterOperationsSchema.optional(),
-  /** Обмеження таблиці записів: за ними T3 називає реквізит відмови бази. */
+  /**
+   * Обмеження таблиці регістра відомостей: за ними T3 називає реквізит відмови
+   * бази, а в підлеглого — зайнятий ключ запису.
+   */
   constraints: z.array(runtimeConstraintSchema).optional(),
 })
 
@@ -641,7 +645,7 @@ export function registerIssues(
         code: "custom",
         path: at(),
         message:
-          "catalog.register-source: the register has both records and movements, or neither. An entry carries exactly one of them: records for an independent information register, movements for an accumulation register. Rebuild both catalogs with `simetra compile --out <dir>`.",
+          "catalog.register-source: the register has both records and movements, or neither. An entry carries exactly one of them: records for an independent information register, movements for a register that documents write. Rebuild both catalogs with `simetra compile --out <dir>`.",
       })
     for (const source of ["records", "movements"] as const) {
       const table = register[source]
@@ -778,28 +782,6 @@ export function operationFactsOf(
   return facts
 }
 
-/**
- * The record key of a register the document writes by posting, when the
- * register has no entry in `registers`: it names the register and the fields of
- * the key in the refusal `register.record-key-taken`. Not a source to read.
- */
-export const catalogRecordKeySchema = z.strictObject({
-  register: z.strictObject({
-    id: z.guid(),
-    ...metadataRefSchema.shape,
-    title: localizedStringSchema.optional(),
-  }),
-  fields: z
-    .array(
-      z.strictObject({
-        name: z.string(),
-        title: localizedStringSchema.optional(),
-      })
-    )
-    .min(1),
-})
-export type CatalogRecordKey = z.infer<typeof catalogRecordKeySchema>
-
 /** A catalog object of the shared catalog part. */
 export const catalogEntrySchema = z.strictObject({
   id: z.guid(),
@@ -896,7 +878,6 @@ export const catalogEntrySchema = z.strictObject({
    * місця правила.
    */
   saveMode: saveModeSchema,
-  recordKeys: z.array(catalogRecordKeySchema).optional(),
   attributes: z.array(catalogEntryAttributeSchema),
   tabularSections: z.array(catalogEntrySectionSchema),
 })
@@ -934,15 +915,6 @@ export const runtimeObjectSchema = catalogEntrySchema
      */
     documentBody: z.strictObject({ attribute: z.string() }).optional(),
     description: localizedStringSchema.optional(),
-    /** Таблиця й `UNIQUE` ключа — лише серверу: за ними T3 упізнає `23505`. */
-    recordKeys: z
-      .array(
-        catalogRecordKeySchema.extend({
-          table: qualifiedNameSchema,
-          constraint: z.string(),
-        })
-      )
-      .optional(),
     attributes: z.array(runtimeAttributeSchema),
     tabularSections: z.array(runtimeSectionSchema),
     operations: runtimeOperationsSchema.optional(),
@@ -1111,9 +1083,13 @@ export const runtimeCatalogSchema = z
           message,
         })
       const { operations } = register
-      for (const field of ["kernelHash", "constraints"] as const)
-        if ((register[field] === undefined) !== (operations === undefined))
-          at(field, `${field} comes with operations.write and only with it`)
+      if ((register.kernelHash === undefined) !== (operations === undefined))
+        at(
+          "kernelHash",
+          "kernelHash comes with operations.write and only with it"
+        )
+      if (operations !== undefined && register.constraints === undefined)
+        at("constraints", "operations.write needs constraints")
       if (
         operations !== undefined &&
         !sameValue(operations.write.key, register.records?.key)

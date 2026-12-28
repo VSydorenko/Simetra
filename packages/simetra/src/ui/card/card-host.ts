@@ -1467,7 +1467,9 @@ export function CardScreen(props: {
           marks,
           onOpen: choose,
           movements: withMovements
-            ? createElement(Movements, { registers, object, id, draft })
+            ? createElement(Movements, {
+                ...{ registers, object, id, draft, rowScope },
+              })
             : null,
           related: related.draw,
           field: (name) =>

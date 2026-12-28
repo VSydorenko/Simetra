@@ -93,6 +93,8 @@ export const en = {
   "movements.expense": "Expense",
   "movements.empty":
     "No movements to show: there are none, or you have no right to read this register.",
+  "movements.denied":
+    "You have no right to read the registers this document writes to.",
   "movements.notPosted": "The document is not posted: it has no movements.",
   "movements.ofSaved": "The movements are of the saved document.",
   "lines.line": "line",
@@ -534,6 +536,7 @@ export const uk: Record<MessageKey, string> = {
   "movements.expense": "Витрата",
   "movements.empty":
     "Рухів не видно: їх немає або бракує права читати цей регістр.",
+  "movements.denied": "Немає права читати регістри, у які пише цей документ.",
   "movements.notPosted": "Документ не проведено, рухів немає.",
   "movements.ofSaved": "Рухи показано за збереженим документом.",
   "lines.line": "рядок",
