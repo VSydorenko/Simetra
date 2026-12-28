@@ -3850,6 +3850,12 @@
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   }
 
+  /* Аркуш унизу екрана лише проявляється: зі зменшеного він відривався б від краю */
+  .simetra-select__popup[data-touch][data-starting-style],
+  .simetra-select__popup[data-touch][data-ending-style] {
+    transform: none;
+  }
+
   .simetra-select__popup[data-touch] .simetra-menu__item {
     min-height: calc(var(--spacing) * 11);
   }
