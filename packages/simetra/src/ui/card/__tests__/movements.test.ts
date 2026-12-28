@@ -212,6 +212,21 @@ it("скасоване й проведене знову показує нові 
   expect(card.table("Stock")).not.toContain("5.000")
 })
 
+it("кожен показ вкладки — одне читання", async () => {
+  const card = await opened(true)
+  await card.press("movements.title")
+  expect(card.reads()).toBe(1)
+  const other = [
+    ...document.querySelectorAll<HTMLElement>('[role="tab"]'),
+  ].find((tab) => tab.getAttribute("aria-selected") === "false")!
+  fireEvent.click(other)
+  await flush()
+  card.fake.setRegisterRows(STOCK_NAME, "movements", [movement("8")])
+  await card.press("movements.title")
+  expect(card.table("Stock")).toContain("8.000")
+  expect(card.reads()).toBe(2)
+})
+
 // Правка проведеного перепроводить його, а секція весь час відкрита.
 it("нова версія проведеного документа перечитує відкриті рухи", async () => {
   const card = await opened(true)

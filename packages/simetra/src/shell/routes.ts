@@ -17,6 +17,7 @@ import {
   listQuery,
   preloadListColumns,
   preloadRegisterColumns,
+  registerQuery,
   type ListSearch,
   type RegisterSearch,
 } from "simetra/ui"
@@ -322,6 +323,18 @@ export function reportRoute(report: ReportDescriptor) {
   }
 }
 
+/**
+ * Скільки сторінка чекає читань регістра. Відбір за колонкою без індексу база
+ * рахує й секунди: далі екран стає без рядків, а хост бере те саме читання.
+ */
+const ROWS_WAIT_MS = 1_000
+
+async function noLongerThan(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, ms)))
+  await Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
+
 /** Частина адреси, якою володіє регістр. */
 const registerSearch = ({
   sort,
@@ -336,9 +349,13 @@ const registerSearch = ({
 /**
  * The route options of the standard screen of a register: the filter, the sort
  * and the date of the records in force in the page address (`filter`, `sort`,
- * `at`), a loader that reads the columns the person chose and the day of the
+ * `at`), a loader that preloads the first rows (narrowed to `selectedScope` of
+ * the router context) and the columns the person chose and reads the day of the
  * project, the `RegisterHost` component and the `staticData` by which the menu
- * and the bar find the route. The rows are read by the browser. Use it as
+ * and the bar find the route. The records in force on a date (`at`) are read by
+ * the browser: that read may take seconds, and the page would wait for it. The
+ * server HTML waits for the rows, a second at most; in the browser the screen
+ * opens at once and takes the read that is already on its way. Use it as
  * `createFileRoute("/registers/stock")(registerRoute(Stock))`.
  */
 export function registerRoute(register: RegisterDescriptor) {
@@ -348,18 +365,37 @@ export function registerRoute(register: RegisterDescriptor) {
     // Лише бере своє: хибне судить `RegisterHost`, бо людина має про нього дізнатись.
     validateSearch: (search: Record<string, unknown>): RegisterSearch =>
       registerSearch(search),
+    loaderDeps: ({ search }: { search: RegisterSearch }): RegisterSearch =>
+      registerSearch(search),
     loader: {
       handler: async ({
         context,
+        deps,
       }: {
         context: SimetraRouterContext
+        deps: RegisterSearch
       }): Promise<{ today: string }> => {
-        const runtime = context.data?.current()
-        if (runtime !== undefined)
-          await preloadRegisterColumns(runtime, entry, catalog)
         // День читається тут, а не під час рендера: сервер і перший кадр
         // браузера по різні боки півночі дали б різний.
-        return { today: dayInZone(new Date().toISOString(), timezone) }
+        const today = dayInZone(new Date().toISOString(), timezone)
+        const runtime = context.data?.current()
+        if (runtime === undefined) return { today }
+        const { selectedScope } = context
+        const rows = registerQuery(entry, catalog, {
+          ...{ search: deps, timezone, today, selectedScope },
+        })
+        // Зріз буває повільним, а пакет один: чекали б і вибір колонок, і
+        // права, тобто вся сторінка.
+        const first =
+          typeof rows.source === "string" ? runtime.preload(rows) : undefined
+        const page = Promise.all([
+          // У браузері перехід рядків не чекає: екран стає одразу, а хост бере
+          // читання, що вже летить. Розмітка сервера без них була б порожня.
+          typeof window === "undefined" ? first : undefined,
+          preloadRegisterColumns(runtime, entry, catalog),
+        ])
+        await noLongerThan(page, ROWS_WAIT_MS)
+        return { today }
       },
       staleReloadMode: "blocking" as const,
     },

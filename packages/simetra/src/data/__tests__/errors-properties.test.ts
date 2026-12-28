@@ -248,7 +248,10 @@ const runtimeWith = (
     ...options,
   } as Parameters<typeof createDataRuntime>[0])
 
-const EMPTY_CORE = { format: 1, objects: {}, sections: {}, subsets: [] }
+const EMPTY_CORE = {
+  ...{ format: 1, objects: {}, sections: {} },
+  ...{ subsets: [], results: [] },
+}
 
 /** Знімок SSR: рядок із ключем-сторожем, який тримає ядро над сервером. */
 const rendered = async (
@@ -1630,8 +1633,12 @@ function constructed(): Scan {
     if (all !== literal.length) opaque.push(relative(DATA, file))
     for (const [name, { code, own, builds }] of Object.entries(HELPERS)) {
       const defined = new RegExp(`(?:const|function)\\s+${name}\\b`).test(text)
-      if (!defined) continue
-      if (own) add(file, code, -1)
+      // Помічник буває спільний для кількох файлів ядра.
+      const imported = new RegExp(
+        `import \\{[^}]*\\b${name}\\b[^}]*\\} from "\\./`
+      ).test(text)
+      if (!defined && !imported) continue
+      if (own && defined) add(file, code, -1)
       for (const m of text.matchAll(
         new RegExp(`(?<!function )\\b${name}\\(`, "g")
       )) {
@@ -1667,8 +1674,9 @@ describe("every site that builds a code has a scenario", () => {
   })
 
   it("the helper calls outside the count pass only literals", () => {
-    // `bad` і `parseRuns` у ssr.ts беруть літеральний `what`: їх не лічать.
-    expect(sites.get("store/ssr.ts")?.get("data.snapshot-invalid")).toBe(0)
+    // `bad` і `parseRuns` у ssr.ts і result-view.ts беруть літеральний `what`: їх не лічать.
+    for (const file of ["store/ssr.ts", "store/result-view.ts"])
+      expect(sites.get(file)?.get("data.snapshot-invalid"), file).toBe(0)
   })
 
   it("the table holds no value of a channel handed out without reaching the call", () => {

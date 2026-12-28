@@ -99,7 +99,7 @@ import type {
   SiteCode,
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
-import type { ResultSpec } from "./result-view"
+import type { PreloadedResult, ResultSpec } from "./result-view"
 import {
   createRightsLosses,
   type RightsLoss,
@@ -240,6 +240,10 @@ export interface CoreSession {
    * synchronously, before the promise.
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
+  preload(
+    spec: ResultSpec,
+    options?: { ttlMs?: number }
+  ): Promise<PreloadedResult>
   /**
    * The list strategy of an object (`docs/architecture/data-read.md`
    * «Адаптер джерела»): what the runtime settings say, `window` by
@@ -3247,7 +3251,7 @@ export function createCore(options: {
       },
     },
     reread,
-    preload: (spec, preloadOptions) => registry.preload(spec, preloadOptions),
+    preload: registry.preload,
     residencyOf: (object) =>
       options.residency?.get(objectOf(object).entry.id) ?? "window",
     token: () => session.token(),
@@ -3416,7 +3420,17 @@ export function createCore(options: {
       session.commit(
         (scope) => {
           try {
-            applySnapshot(ssr, scope, parsed)
+            // Свій знімок прав іншої версії: залишок, порахований за правами
+            // рендера, показувати не можна, а втрати, що його прибрала б, уже
+            // не буде.
+            applySnapshot(
+              ssr,
+              scope,
+              rights === undefined ||
+                rights.rightsVersion === sent?.rightsVersion
+                ? parsed
+                : { ...parsed, results: [] }
+            )
           } finally {
             // Слот, якого не взяв жоден вигляд, не лишається без власника.
             ops.sweep(scope)
@@ -3443,6 +3457,19 @@ export function createCore(options: {
       const fromSnapshot = new Set(
         [...registry.subsets()].filter((s) => s.hydrated)
       )
+      // Результат зі знімка не читало ще жодне завантаження: рядка в сховищі
+      // він не має, тож довіру міряє його вимога. Читає її звірка, як і решту
+      // виглядів знімка: екран на межі Suspense підписується вже після неї.
+      const results = resultViews(registry).filter(
+        ({ settled, targetState }) => settled && targetState.gen === 0
+      )
+      session.commit(
+        () => {
+          for (const s of results) requireConfirmation(s, session.epochs.next())
+        },
+        session.token(),
+        "hydration"
+      )
       registry.endHydration()
       // Читання прав, заплановане гідратацією, — з новим бюджетом (`docs/architecture/client-data.md` «Кеш прав клієнта»):
       // вимога, що стоїть, поновлюється до звірки,
@@ -3462,6 +3489,7 @@ export function createCore(options: {
       )
         reconcile(HYDRATION_TRUST)
       else reconcile(HYDRATION_TRUST, {}, fromSnapshot)
+      for (const s of results) registry.load(s, HYDRATION_TRUST)
       // Кінець гідратації знімає «читання заплановане гідратацією»: далі
       // відповідь судить власний політ звірки (його старт уже сповістив) чи
       // вимога знімка; без них — суд бази.

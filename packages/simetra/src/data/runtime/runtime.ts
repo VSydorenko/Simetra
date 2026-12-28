@@ -45,6 +45,7 @@ import type {
   PreloadedView,
   ViewSpec,
 } from "../store/types"
+import type { PreloadedResult, ResultSpec } from "../store/result-view"
 import { bindRuntimeHandle, type RuntimeRequest } from "./handle"
 
 /** The data runtime of one user session (`docs/architecture/client-data.md` «Сесія й рантайм»). */
@@ -60,6 +61,14 @@ export interface DataRuntime {
    * `rows` mean «there are none» only with `status` `ready` or `refreshing`. Throws synchronously on a refused spec (a `DataError`: `data.view-spec-invalid`, `data.unknown-object`, …).
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<PreloadedView>
+  /**
+   * The same for a result of a register. The first subscription shows the rows
+   * without a read of its own; a result nobody watches any more is read again.
+   */
+  preload(
+    spec: ResultSpec,
+    options?: { ttlMs?: number }
+  ): Promise<PreloadedResult>
   /**
    * Reads the rights snapshot for a server loader, so that the server HTML
    * and the first client frame answer {@link DataRuntime.can} from it. Never
@@ -754,7 +763,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     resume() {
       if (closedWith === undefined) core.resume()
     },
-    preload: (spec, preloadOptions) => core.preload(spec, preloadOptions),
+    preload: core.preload,
     preloadRights: () => core.preloadRights(),
     residencyOf: (object) => core.residencyOf(object),
     can: (action, object, canOptions) =>
