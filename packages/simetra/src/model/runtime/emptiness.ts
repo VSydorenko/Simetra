@@ -1,4 +1,5 @@
 import type { CatalogEntryAttribute, RuntimeAttribute } from "./catalog"
+import { isStandardField } from "./standard-attribute"
 
 /**
  * Code points of the `\s` of Postgres in a database of the platform, spelled
@@ -23,16 +24,21 @@ function isBlank(text: string): boolean {
 
 /**
  * Whether an attribute with this logical value is empty for `required`,
- * `requiredForItem` and `requiredOnPost`, one rule for the three: `null` or
- * absent, a polymorphic reference without one of its halves, and a single
- * `String` or `Text` of whitespace only. An array is a value, also an empty one
- * and one of blank texts. The kernels and the CHECKs of the database judge by
- * the same condition and stay the guard.
+ * `requiredForItem` and `requiredOnPost`: `null` or absent, a polymorphic
+ * reference without one of its halves, and a single `String` or `Text` of
+ * whitespace only. The last one is a value in a standard attribute that posting
+ * does not require: the database has a CHECK against a blank text only on
+ * declared attributes, so it stores a file named " ". An array is a value, also
+ * an empty one and one of blank texts. The kernels and the CHECKs of the
+ * database judge by the same condition and stay the guard.
  */
 // Пара — до умови ядра «будь-яка колонка NULL» (`emptyCondition` T1). Ядро
 // судить і колонку мітки перерахування як текст, але мітка порожньою не буває.
 export function isAttributeEmpty(
-  attribute: Pick<CatalogEntryAttribute, "type" | "array" | "pair">,
+  attribute: Pick<
+    CatalogEntryAttribute,
+    "id" | "type" | "array" | "pair" | "requiredOnPost"
+  >,
   value: unknown
 ): boolean {
   if (value === null || value === undefined) return true
@@ -41,6 +47,8 @@ export function isAttributeEmpty(
     const { type, id } = value as { type?: unknown; id?: unknown }
     return (type ?? null) === null || (id ?? null) === null
   }
+  if (isStandardField(attribute) && attribute.requiredOnPost !== true)
+    return false
   return (
     (attribute.type === "String" || attribute.type === "Text") &&
     typeof value === "string" &&

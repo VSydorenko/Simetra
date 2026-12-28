@@ -1,3 +1,4 @@
+import { standardElementId } from "../../schemas/element-id"
 import type { CatalogEntryAttribute } from "../catalog"
 
 /**
@@ -9,16 +10,26 @@ import type { CatalogEntryAttribute } from "../catalog"
  */
 export interface EmptinessCase {
   readonly name: string
-  readonly attribute: Pick<CatalogEntryAttribute, "type" | "array" | "pair">
+  readonly attribute: Pick<
+    CatalogEntryAttribute,
+    "id" | "type" | "array" | "pair" | "requiredOnPost"
+  >
   /** Логічне значення; у базі пара — дві колонки, мітка типу й id. */
   readonly value: unknown
   readonly empty: boolean
 }
 
-const string = { type: "String" } as const
-const text = { type: "Text" } as const
-const strings = { type: "String", array: true } as const
+const declared = { id: "55555555-5555-4555-8555-555555555555" }
+const string = { ...declared, type: "String" } as const
+const text = { ...declared, type: "Text" } as const
+const strings = { ...declared, type: "String", array: true } as const
+/** Стандартний реквізит (`fileName` файлу): база судить у ньому лише `NULL`. */
+const standard = {
+  id: standardElementId(declared.id, { logicalName: "fileName" }),
+  type: "Text",
+} as const
 const pair = {
+  ...declared,
   type: "Ref",
   pair: {
     typeColumn: "subject_type",
@@ -54,6 +65,24 @@ export const EMPTINESS_CASES: readonly EmptinessCase[] = [
     attribute: string,
     value: "a  ",
     empty: false,
+  },
+  {
+    name: "null of a standard attribute",
+    attribute: standard,
+    value: null,
+    empty: true,
+  },
+  {
+    name: "spaces in a standard attribute",
+    attribute: standard,
+    value: "  ",
+    empty: false,
+  },
+  {
+    name: "spaces in a standard attribute that posting requires",
+    attribute: { ...standard, requiredOnPost: true },
+    value: "  ",
+    empty: true,
   },
   // Якір `$` не стає кінцем рядка тексту.
   {
