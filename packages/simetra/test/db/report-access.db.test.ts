@@ -32,6 +32,7 @@ import {
   teamReport,
 } from "../../src/compiler/__tests__/fixtures/rights-report"
 import { uuid } from "../../src/compiler/__tests__/helpers"
+import { nested } from "../../src/model/__tests__/report-tree"
 import type { ReadStatementRunner } from "../../src/server/read"
 import {
   prepareReport,
@@ -343,7 +344,7 @@ const settingsOf = (
   variant: reportOf(id).variants[0]!.id,
   period: { from: "2026-03-01", to: "2026-03-31" },
   parts: [
-    { rows: [{ groups: groups.map((name) => ({ field: field(id, name) })) }] },
+    { rows: nested(...groups.map((name) => ({ field: field(id, name) }))) },
   ],
   measures: [elementOf(reportOf(id).measures, measure)],
   ...(where === undefined ? {} : { filters: [{ where }] }),
@@ -388,7 +389,7 @@ function numbersOf(
   const part = resolved.parts[0]!
   return reportNumbers(
     catalog,
-    reportCrossing(resolved, part, part.rows[0]!),
+    reportCrossing(resolved, part, part.rows.chains[0]!, part.cols.chains[0]!),
     access,
     moments,
     send,
