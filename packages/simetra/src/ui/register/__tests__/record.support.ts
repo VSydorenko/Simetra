@@ -13,6 +13,7 @@ import {
   standardElementId,
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
+  type ClientCatalog,
   type CommandError,
   type RightsRow,
 } from "simetra/model"
@@ -219,6 +220,8 @@ export interface ScreenOptions {
   timezone?: string
   locale?: string
   strict?: boolean
+  /** Розділ інтерфейсу каталогу: рантайм його не читає. */
+  presentation?: ClientCatalog["interface"]
 }
 
 /** Екран `ui` над рядками цін; `ui` кличеться щокадру. */
@@ -278,7 +281,12 @@ export async function openedOver(
       { locale: options.locale ?? "en" },
       createElement(
         CatalogProvider,
-        { catalog },
+        {
+          catalog:
+            options.presentation === undefined
+              ? catalog
+              : { ...catalog, interface: options.presentation },
+        },
         createElement(
           SelectedScopeProvider,
           { value: scope },

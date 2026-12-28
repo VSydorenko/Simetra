@@ -11,11 +11,7 @@ import {
   pressEscape,
   settleFocus,
 } from "../../__tests__/dialog.support"
-import {
-  PartRegister,
-  RegisterHost,
-  type RegisterHostProps,
-} from "../register-host"
+import { RegisterHost, type RegisterHostProps } from "../register-host"
 import {
   PRICES,
   flush,
@@ -36,8 +32,6 @@ const FIRST = priceRow(1, "2026-12-22", "41.50")
 const SECOND = priceRow(2, "2026-12-20", "9.00")
 const at = (day: string) => `${day}T00:00:00Z`
 
-const PINNED = { attribute: "goods", op: "eq", value: key(1) } as const
-
 beforeAll(stubLayout)
 beforeEach(() => {
   newPress()
@@ -46,22 +40,15 @@ beforeEach(() => {
 
 async function opened(
   props: Partial<RegisterHostProps> = {},
-  options: ScreenOptions = {},
-  /** Частина картки товару 1, а не сторінка. */
-  inCard = false
+  options: ScreenOptions = {}
 ) {
   let given = props
   const o = await openedOver(
     () =>
-      inCard
-        ? createElement(PartRegister, {
-            ...{ register: PRICES, search: {}, onSearch: () => {} },
-            part: { pinned: PINNED, titled: false },
-          })
-        : createElement(RegisterHost, {
-            ...{ register: PRICES, today: TODAY },
-            ...given,
-          }),
+      createElement(RegisterHost, {
+        ...{ register: PRICES, today: TODAY },
+        ...given,
+      }),
     { rows: [FIRST, SECOND], ...options }
   )
   const rows = () => [
@@ -314,59 +301,4 @@ it("відкритий запис маршруту стоїть на екран�
   act(() => o.form()!.focus())
   act(pressEscape)
   expect(place.onClose).toHaveBeenCalledTimes(1)
-})
-
-describe("у картці товару", () => {
-  const card = (options: ScreenOptions = {}) => opened({}, options, true)
-  /** Вимір видно, а змінити його не можна. */
-  const expectPinned = (o: Awaited<ReturnType<typeof card>>) => {
-    expect(o.input("goods")).toBeNull()
-    expect(o.slot("goods").textContent).toContain("Nail 1")
-  }
-
-  it("новий запис — цього товару, і фокус стає на його рядок", async () => {
-    const o = await card()
-    expect(o.rows()).toHaveLength(1)
-    await o.tap(o.add()!)
-    expectPinned(o)
-    // Над карткою, а не поруч: інша вкладка забрала б набране.
-    expect(document.querySelector('[role="dialog"]')).toMatchObject({
-      dataset: { view: "window" },
-    })
-    o.type("price", "43")
-    await o.save()
-    expect(o.stored()).toContainEqual(
-      expect.objectContaining({ goods: key(1), period: at(TODAY), price: "43" })
-    )
-    expect(o.note()).toBe(en["list.created"])
-    expect(document.activeElement).toBe(o.row("43.00"))
-  })
-
-  it("наявний запис іншому товару не віддати; після видалення фокус на «Додати»", async () => {
-    const o = await card()
-    await o.tap(o.row("41.50"))
-    expectPinned(o)
-    o.press(en["action.delete"])
-    await o.settleAll()
-    answer(en["remove.confirm"])
-    await o.settleAll()
-    expect(o.stored()).toEqual([SECOND])
-    expect(document.activeElement).toBe(o.add())
-  })
-
-  it("набране переживає перечитані права", async () => {
-    const o = await card()
-    await o.tap(o.add()!)
-    o.type("price", "43")
-    await o.allow("read", "write")
-    expect(o.input("price")!.value).toBe("43.00")
-  })
-
-  it("без права писати «Додати» немає, а запис лише видно", async () => {
-    const o = await card({ actions: ["read"] })
-    expect(o.add()).toBeNull()
-    await o.tap(o.row("41.50"))
-    expect(o.input("price")).toBeNull()
-    expect(o.button(en["action.save"])).toBeUndefined()
-  })
 })

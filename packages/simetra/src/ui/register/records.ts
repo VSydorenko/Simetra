@@ -1,6 +1,5 @@
 import {
   createElement,
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -14,7 +13,6 @@ import { Plus } from "lucide-react"
 import { useCan, type UseResultResult } from "simetra/data/react"
 import { zonedDayStart, type CatalogEntryRegister } from "simetra/model"
 import { useTimeZone } from "../catalog"
-import { WindowsBelow } from "../fields/ref-windows"
 import { OfferButtons, useOfferReason } from "../list/create-button"
 import type { ListAddress } from "../list/list-address"
 import { useTexts } from "../messages"
@@ -27,7 +25,7 @@ import {
   type RegisterRecord,
   type RegisterRecordPlace,
 } from "./open-record"
-import { RecordWindow } from "./record-window"
+import { RecordWindow, type RecordWindowProps } from "./record-window"
 import { standardColumn } from "./register-columns"
 import { shownRows, type RegisterTableProps } from "./register-table"
 
@@ -177,6 +175,14 @@ export function useRecordRow(input: {
   }
 }
 
+/** What the window of a record tells the rows under it. */
+export interface RecordRows extends Pick<
+  RecordWindowProps,
+  "onOpen" | "onWritten" | "onDeleted"
+> {
+  finalFocus(this: void): HTMLElement | null
+}
+
 /** What the screen of a register draws of its records. */
 export interface RegisterRecords {
   readonly add: ReactNode
@@ -209,23 +215,35 @@ export function useRegisterRecords(input: {
   today: string
   root: RefObject<HTMLElement | null>
   /**
-   * In a card: the dimension that names its record. The form is a window over
-   * the card then, not a panel: another tab beside a panel would take away what
-   * is entered.
+   * The window stands apart from the rows, and its owner draws it: here it finds
+   * what it tells the rows. Without it the window is drawn beside them.
    */
-  pinned?: Readonly<Record<string, RegisterKeyValue>> | undefined
+  apart?: RefObject<RecordRows | null> | undefined
 }): RegisterRecords {
   const { name, register, place, view, address, date, today, root } = input
-  const { pinned } = input
-  const below = useContext(WindowsBelow)
+  const { apart } = input
   const timezone = useTimeZone()
   const row = useRecordRow({ register, view, root })
-  if (place === undefined || register.records === undefined) return NO_RECORDS
-  const { opened, onOpen, onClose } = place
-  const open = (record: RegisterRecord) => {
-    row.opened("key" in record ? record.key : undefined)
-    onOpen(record)
+  const rows: RecordRows = {
+    onOpen(record) {
+      row.opened("key" in record ? record.key : undefined)
+      place?.onOpen(record)
+    },
+    onWritten: row.written,
+    onDeleted: () => row.opened(undefined),
+    finalFocus: row.placeOfFocus,
   }
+  // Вікно над карткою переживає рядки під ним, тож питає завжди чинні.
+  useLayoutEffect(() => {
+    if (apart === undefined) return
+    apart.current = rows
+    return () => {
+      if (apart.current === rows) apart.current = null
+    }
+  })
+  if (place === undefined || register.records === undefined) return NO_RECORDS
+  const { opened, onClose } = place
+  const open = rows.onOpen
   const onAdd = () => {
     const period = standardColumn(register, "period")?.name
     // «Сьогодні» — поточна мить: її поставить саме вікно.
@@ -253,19 +271,12 @@ export function useRegisterRecords(input: {
     }),
     note: row.note,
     window:
-      opened === undefined
+      opened === undefined || apart !== undefined
         ? null
-        : createElement(
-            WindowsBelow.Provider,
-            { value: pinned === undefined ? below : below + 1 },
-            createElement(RecordWindow, {
-              ...{ register: name, record: opened, onOpen: open, onClose },
-              ...(pinned === undefined ? {} : { pinned, view: "window" }),
-              onWritten: row.written,
-              onDeleted: () => row.opened(undefined),
-              finalFocus: row.placeOfFocus,
-            })
-          ),
+        : createElement(RecordWindow, {
+            ...{ register: name, record: opened, onClose },
+            ...rows,
+          }),
     table: {
       onOpenRecord: ({ values }) => {
         const key = recordKeyOfValues(register, values)

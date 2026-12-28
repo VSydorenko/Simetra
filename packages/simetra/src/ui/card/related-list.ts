@@ -21,7 +21,14 @@ import { linkCondition, valuesOf } from "../fields/ref-search"
 import { WindowsBelow } from "../fields/ref-windows"
 import { PART_ROWS_EMPTY } from "../list/geometry"
 import { PartList } from "../list/list-host"
+import { useNavigation } from "../navigation"
 import { Skeleton } from "../primitives/skeleton"
+import type {
+  RegisterRecord,
+  RegisterRecordPlace,
+} from "../register/open-record"
+import { RecordWindow } from "../register/record-window"
+import type { RecordRows } from "../register/records"
 import type { RegisterSearch } from "../register/register-address"
 import { PartRegister } from "../register/register-host"
 import {
@@ -205,6 +212,18 @@ export function useRelatedTabs(
   const isRegister = ({ object }: RelatedListNode) => registerById.has(object)
   const [memory, setMemory] = useState<Readonly<Record<string, ListMemory>>>({})
   const [adding, setAdding] = useState<RelatedListNode>()
+  const [shown, setShown] = useState<OpenRecord>()
+  const rows = useRef<RecordRows | null>(null)
+  const { leave } = useNavigation()
+  const placeOf = (node: RelatedListNode): RegisterRecordPlace => ({
+    opened: shown?.node.id === node.id ? shown.record : undefined,
+    onOpen(record) {
+      const open = () => setShown({ node, record })
+      if (shown === undefined) open()
+      else leave(open)
+    },
+    onClose: () => setShown((now) => (now === shown ? undefined : now)),
+  })
   const update = (
     { id }: RelatedListNode,
     change: (last: ListMemory) => ListMemory
@@ -233,6 +252,7 @@ export function useRelatedTabs(
               key: node.id,
               ...saved,
               ...{ node, alone, memory: memory[node.id] ?? NOTHING },
+              ...{ place: placeOf(node), rows },
               // Про створене сказано під тим відбором, під яким його створили.
               onSearch: (change) =>
                 update(node, ({ search }) => ({ search: change(search) })),
@@ -242,9 +262,8 @@ export function useRelatedTabs(
               },
             }),
     window:
-      adding === undefined
-        ? null
-        : createElement(NewRelated, {
+      adding !== undefined
+        ? createElement(NewRelated, {
             ...saved,
             ...{ node: adding, card },
             onCreated(created) {
@@ -252,7 +271,14 @@ export function useRelatedTabs(
               setAdding(undefined)
             },
             onClose: () => setAdding(undefined),
-          }),
+          })
+        : shown !== undefined
+          ? createElement(RelatedRecord, {
+              ...saved,
+              ...{ node: shown.node, record: shown.record, card, rows },
+              place: placeOf(shown.node),
+            })
+          : null,
   }
 }
 
@@ -263,6 +289,61 @@ interface RelatedListProps extends RecordOfCard {
   memory: ListMemory
   onSearch(change: (latest: RegisterSearch) => RegisterSearch): void
   onCreate(): void
+  /** Of a register: its open record and what the window tells the rows. */
+  place: RegisterRecordPlace
+  rows: RefObject<RecordRows | null>
+}
+
+/** The record of a register open over the card, and its tab. */
+interface OpenRecord {
+  readonly node: RelatedListNode
+  readonly record: RegisterRecord
+}
+
+/** The register of a related list and the condition that it names the record. */
+function useDimension(node: RelatedListNode, { object, id }: RecordOfCard) {
+  const register = useCatalogIndex().registerById.get(node.object)!
+  const dimension = register.fields.find((one) => one.id === node.attribute)!
+  const pinned = useMemo(
+    () => linkCondition(dimension, object, id),
+    [dimension, object, id]
+  )
+  return { name: `${register.kind}.${register.name}`, pinned }
+}
+
+/**
+ * The form of a record of a register over the card, as {@link NewRelated}: a
+ * modal window apart from the tab, so neither another tab nor a card read anew
+ * takes away what is entered. The dimension of the card is shown, not entered.
+ */
+function RelatedRecord(
+  props: RecordOfCard &
+    OpenRecord & {
+      place: RegisterRecordPlace
+      rows: RefObject<RecordRows | null>
+      card: RefObject<HTMLElement | null>
+    }
+): ReactElement {
+  const { node, record, place, rows, card, rowScope } = props
+  const { name, pinned } = useDimension(node, props)
+  const below = useContext(WindowsBelow)
+  return createElement(
+    CardScope,
+    { rowScope },
+    createElement(
+      WindowsBelow.Provider,
+      { value: below + 1 },
+      createElement(RecordWindow, {
+        ...{ register: name, record, view: "window" },
+        pinned: { [pinned.attribute]: pinned.value },
+        onOpen: (next) => (rows.current?.onOpen ?? place.onOpen)(next),
+        onWritten: (key) => rows.current?.onWritten(key),
+        onDeleted: (key) => rows.current?.onDeleted(key),
+        onClose: place.onClose,
+        finalFocus: () => rows.current?.finalFocus() ?? card.current,
+      })
+    )
+  )
 }
 
 /**
@@ -270,13 +351,8 @@ interface RelatedListProps extends RecordOfCard {
  * of the card. Rendered on the open tab only, as {@link RelatedList}.
  */
 function RelatedRegister(props: RelatedListProps): ReactElement {
-  const { object, id, node, rowScope, alone, memory, onSearch } = props
-  const register = useCatalogIndex().registerById.get(node.object)!
-  const dimension = register.fields.find((one) => one.id === node.attribute)!
-  const pinned = useMemo(
-    () => linkCondition(dimension, object, id),
-    [dimension, object, id]
-  )
+  const { node, rowScope, alone, memory, onSearch, place, rows } = props
+  const { name, pinned } = useDimension(node, props)
   return createElement(
     CardScope,
     { rowScope },
@@ -284,10 +360,8 @@ function RelatedRegister(props: RelatedListProps): ReactElement {
       "div",
       { "data-related": node.id, className: "simetra-card__related" },
       createElement(PartRegister, {
-        register: `${register.kind}.${register.name}`,
-        search: memory.search,
-        onSearch,
-        part: { pinned, titled: !alone },
+        ...{ register: name, search: memory.search, onSearch, record: place },
+        part: { pinned, titled: !alone, window: rows },
       })
     )
   )

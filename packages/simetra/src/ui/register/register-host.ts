@@ -6,6 +6,7 @@ import {
   useState,
   type FocusEvent,
   type ReactElement,
+  type RefObject,
 } from "react"
 import { useResult, type UseResultInput } from "simetra/data/react"
 import type { DataRuntime } from "simetra/data"
@@ -42,7 +43,7 @@ import {
   type RegisterKeyValue,
   type RegisterRecordPlace,
 } from "./open-record"
-import { useRegisterRecords } from "./records"
+import { useRegisterRecords, type RecordRows } from "./records"
 import { registerColumns } from "./register-columns"
 import {
   RegisterStatus,
@@ -113,6 +114,8 @@ export interface RegisterPart {
   }
   /** The title is on the screen; a tab with nothing else says it already. */
   titled: boolean
+  /** The window of a record, which the card draws over itself. */
+  window: RefObject<RecordRows | null>
 }
 
 /**
@@ -174,7 +177,7 @@ function ChosenRegister({
  * that dimension off the page of the register.
  */
 export function PartRegister(
-  props: Required<Pick<RegisterHostProps, "register" | "search">> & {
+  props: Required<Pick<RegisterHostProps, "register" | "search" | "record">> & {
     onSearch(change: (latest: RegisterSearch) => RegisterSearch): void
     part: RegisterPart
   }
@@ -183,7 +186,6 @@ export function PartRegister(
   const entry = registerOf(useCatalogIndex(), register)
   const all = useRegisterColumns(entry)
   const { attribute: column } = part.pinned
-  const record = useOpenRecord(register, undefined)
   // Вимір у кожному рядку той самий.
   const known = useMemo(
     () => all.filter(({ name }) => name !== column),
@@ -194,7 +196,7 @@ export function PartRegister(
   const [today] = useState(() => dayInZone(new Date().toISOString(), timezone))
   return createElement(RegisterScreen, {
     ...props,
-    ...{ entry, known, today, columns: known, record },
+    ...{ entry, known, today, columns: known },
     choice: undefined,
   })
 }
@@ -291,10 +293,7 @@ function RegisterScreen(
   const records = useRegisterRecords({
     ...{ name: object, register: entry, place: props.record },
     ...{ view, address, date, today, root },
-    pinned: useMemo(
-      () => pinned && { [pinned.attribute]: pinned.value },
-      [pinned]
-    ),
+    apart: part?.window,
   })
   const onFocus = (event: FocusEvent) => {
     onTableFocus(event)
