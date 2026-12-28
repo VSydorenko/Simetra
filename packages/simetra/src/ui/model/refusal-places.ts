@@ -39,7 +39,9 @@ const NUMBER = /^\d+$/
  * when a data rule covers several attributes, none when it names nothing of
  * this object. In the form of a record of a register a place is an attribute
  * of the key or a field; a refusal of the whole record, of the whole `filter`
- * or of `expected`, which the user did not enter, has none. The one parser of a refusal path in the interface tier.
+ * or of `expected`, which the user did not enter, has none.
+ *
+ * The one parser of a refusal path in the interface tier.
  */
 export function refusalPlaces(
   failure: CardWriteError | undefined,
