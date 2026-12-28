@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "ab13f07da61a6d4d6ff3159ab1959edb8aef6acf6202223e0536b7634927be8e",
+  "snapshotHash": "a261c3a400f14f8cf8d4b4a6c919f1a983933eaba56e88d821d3812fe7f01ff3",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -5290,9 +5290,6 @@
           {
             "section": "lines",
             "attribute": "product"
-          },
-          {
-            "attribute": "date"
           }
         ]
       },

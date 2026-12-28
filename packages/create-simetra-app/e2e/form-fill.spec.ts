@@ -240,9 +240,20 @@ for (const width of [1280, 390]) {
       ).toEqual([0, "12.50".length])
       await expect(total(page)).toHaveText("25.00")
 
-      // «Зберегти» одразу після вибору: натиск чекає ціни й не губиться
+      // Ціну введено, доки сервер ще рахує: лишається вона, а суми — за нею
       hold()
       await choose(page, o.nut)
+      await price.fill("7")
+      await page.keyboard.press("Tab")
+      await release()
+      await expect(status(page)).toHaveText("")
+      await expect(price).toHaveValue("7.00")
+      await expect(amount(page)).toHaveText("14.00")
+      await expect(total(page)).toHaveText("14.00")
+
+      // «Зберегти» одразу після вибору: натиск чекає ціни й не губиться
+      hold()
+      await choose(page, o.bolt)
       await button(page, "Save").click()
       await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true")
       await expect(status(page)).toHaveText(FILLING)
@@ -254,7 +265,7 @@ for (const width of [1280, 390]) {
       await release()
       await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
       expect(await o.linesOf()).toMatchObject([
-        { price: "40.00", amount: "80.00" },
+        { price: "12.50", amount: "25.00" },
       ])
     } finally {
       await context.close()
@@ -262,12 +273,12 @@ for (const width of [1280, 390]) {
     }
   })
 
-  test(`another date: the prices follow it, a typed one stays, ${width} px wide`, async ({
+  test(`another date keeps the prices, a product chosen then takes the price of that date, ${width} px wide`, async ({
     app,
     browser,
   }) => {
     const o = await goods(app)
-    const { context, page, hold, release } = await opened(app, browser, width)
+    const { context, page } = await opened(app, browser, width)
     const date = page.locator('main input[data-field="date"]')
     /** Ціна рядка; на телефоні відкрито лише один рядок, тож спершу він. */
     const priceOf = async (line: number, value: string) => {
@@ -290,31 +301,20 @@ for (const width of [1280, 390]) {
         await page.keyboard.press("Tab")
       }
       await priceOf(1, "12.50")
-      await (await priceOf(2, "40.00")).fill("33")
+      await priceOf(2, "40.00")
       await date.fill("2026-01-20")
       await page.keyboard.press("Tab")
-      await priceOf(1, "10.00")
-      await priceOf(2, "33.00")
-      await expect(total(page)).toHaveText("86.00")
+      await choose(page, o.bolt, 2)
+      await priceOf(2, "10.00")
+      await priceOf(1, "12.50")
+      await expect(total(page)).toHaveText("45.00")
 
-      // Друга зміна дати про введене досі знає; натиск чекає відповіді
-      hold()
-      await date.fill("2026-03-01")
       await button(page, "Save").click()
-      await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true")
-      expect(await o.linesOf()).toEqual([])
-      await release()
       await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
       expect((await o.linesOf()).map(({ price }) => price).sort()).toEqual([
+        "10.00",
         "12.50",
-        "33.00",
       ])
-
-      // Збережений документ: ціна з регістра йде за датою, введена — ні
-      await date.fill("2026-01-20")
-      await page.keyboard.press("Tab")
-      await priceOf(1, "10.00")
-      await priceOf(2, "33.00")
     } finally {
       await context.close()
       await o.undo()

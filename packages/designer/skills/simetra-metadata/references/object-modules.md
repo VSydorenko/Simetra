@@ -126,7 +126,7 @@ person changes an attribute you name. It writes nothing.
 
    ```json
    "events": [
-     { "event": "filling", "whenChanged": ["date", "lines.product"] }
+     { "event": "filling", "whenChanged": ["lines.product"] }
    ]
    ```
 
@@ -150,44 +150,23 @@ const amountOf = (quantity: unknown, price: string | null) =>
 
 export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   async filling({ ctx, cause, draft }) {
-    const lines = draft.tabularSections?.lines ?? []
-    if (cause.type === "new" || lines.length === 0) return {}
-    const { changed } = cause
-    const products = lines.map(({ product }) => product)
-    const now = await pricesOf(ctx, products, draft.values?.date)
-    const dated = changed.find(
-      (one) => one.section === undefined && one.attribute === "date"
+    if (cause.type === "new") return {}
+    const chosen = new Set(
+      cause.changed.flatMap(({ attribute, rowId }) =>
+        attribute === "product" ? [idOf(rowId)] : []
+      )
     )
-    const before =
-      dated?.previous === undefined
-        ? new Map<string, string>()
-        : await pricesOf(ctx, products, dated.previous)
-    const filled = lines.map(({ ref, product, quantity, price }) => {
-      const placeOf = (attribute: string) =>
-        changed.findIndex(
-          (one) =>
-            one.section !== undefined &&
-            one.rowId === ref &&
-            one.attribute === attribute
-        )
-      const chosen = placeOf("product")
-      // `changed` is in order: a price typed after the product is the person's
-      const another =
-        chosen !== -1 &&
-        idOf(changed[chosen]!.previous) !== idOf(product) &&
-        placeOf("price") < chosen
-      const old = before.get(idOf(product))
-      // The price of the old date follows the date, an agreed one stays
-      const own =
-        dated !== undefined &&
-        (price == null ? old === undefined : Number(price) === Number(old))
-      const next =
-        another || own
-          ? (now.get(idOf(product)) ?? null)
-          : price == null
-            ? null
-            : String(price)
-      return { ref, price: next, amount: amountOf(quantity, next) }
+    const lines = draft.tabularSections?.lines ?? []
+    const isChosen = (line: (typeof lines)[number]) => chosen.has(idOf(line.ref))
+    const prices = await pricesOf(
+      ctx,
+      lines.filter(isChosen).map(({ product }) => product),
+      draft.values?.date
+    )
+    const filled = lines.map((line) => {
+      if (!isChosen(line)) return line
+      const price = prices.get(idOf(line.product)) ?? null
+      return { ...line, price, amount: amountOf(line.quantity, price) }
     })
     return {
       values: {
@@ -199,9 +178,8 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
 })
 ```
 
-- The rule of the price in the example: another product takes its own price, also over a
-  price typed before the choice; a new date changes only a price equal to the price of the
-  old date.
+- The example prices only the lines whose product was chosen. Another date leaves the prices
+  as they are: whether it should price them again is a decision of the application.
 - `cause` is `{ type: "new" }` or `{ type: "change", changed }`. `changed` lists
   every value changed since the last answer, in the order of the last change, with the key of
   the line (`rowId`).
