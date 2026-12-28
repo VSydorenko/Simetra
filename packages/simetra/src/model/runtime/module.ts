@@ -248,6 +248,33 @@ export interface FillDraft<E> {
   tabularSections?: FillSections<E>
 }
 
+/** Names of the tabular sections of an entity type. */
+type SectionName<E> = Extract<keyof FillSections<E>, string>
+
+/**
+ * One state of the object of a phase: the stored one, or the candidate, which is
+ * the stored one under the draft. A copy: changing it changes nothing of the
+ * write.
+ *
+ * `null` is a value that was erased or is stored empty. An absent key means that
+ * nobody named the attribute and it has no constant default: the database may
+ * still fill it (the current time, an automatic number) or refuse the row. The
+ * same holds for the cells of a new line.
+ */
+export interface Candidate<E> {
+  /** Attributes only: the lines come from {@link Candidate.rows}. */
+  readonly values: FillRow<EntityHeader<E>>
+  /**
+   * All lines of one tabular section, in the order of the draft when it names
+   * the section, with the key of each and without the owner and the number: they
+   * may go back into the draft as they are. The stored lines are read once per
+   * section, only when a hook asks, with the rights of the person.
+   */
+  rows<S extends SectionName<E>>(
+    section: S
+  ): Promise<NonNullable<FillSections<E>[S]>>
+}
+
 /**
  * What `filling` returns: the changes, in the shape of a draft. An absent key
  * leaves the value as it is and `null` erases it; a returned tabular section is

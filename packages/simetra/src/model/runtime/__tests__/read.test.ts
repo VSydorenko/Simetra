@@ -2,11 +2,14 @@ import { z } from "zod"
 import { describe, expect, expectTypeOf, it } from "vitest"
 import {
   FILTER_OPERATORS,
+  HOOK_READ_LIMITS,
   READ_LIMIT_MAX,
+  TABULAR_LINES_MAX,
   filterSchema,
   knownFormAllowed,
   knownSchema,
   readQuerySchema,
+  readQuerySchemaOf,
   type Filter,
   type ReadCount,
   type ReadGroups,
@@ -506,5 +509,46 @@ describe("groups read forms", () => {
     expectTypeOf<
       ReadResultOf<Extract<RegisterReadQuery, { groupBy: unknown }>>
     >().toEqualTypeOf<ReadGroups>()
+  })
+})
+
+describe("межі читання дає вхід", () => {
+  const hook = readQuerySchemaOf(HOOK_READ_LIMITS)
+  const object = { kind: "Catalog", name: "Product" }
+  const register = { kind: "InformationRegister", name: "Prices" }
+  const lines = values(TABULAR_LINES_MAX)
+  const wide = (n: number) => ({
+    where: { attribute: "product", op: "in", value: [...lines, ...values(n)] },
+    limit: TABULAR_LINES_MAX,
+  })
+  const forms: [string, Record<string, unknown>][] = [
+    ["a page of an object", { object }],
+    ["a page of lines", { object, tabularSection: "lines" }],
+    ["a page of a register", { register, source: "records" }],
+  ]
+
+  it.each(forms)("хук бере стільки, скільки рядків у ТЧ: %s", (_, form) => {
+    expect(hook.safeParse({ ...form, ...wide(0) }).success).toBe(true)
+    const refused = hook.safeParse({ ...form, ...wide(1) })
+    expect(refused.error?.issues[0]).toMatchObject({
+      path: ["where", "value"],
+      message: `in takes an array of 1 to ${TABULAR_LINES_MAX} values`,
+    })
+    const page = { ...form, limit: TABULAR_LINES_MAX + 1 }
+    expect(hook.safeParse(page).error?.issues[0]?.path).toEqual(["limit"])
+  })
+
+  it.each(forms)("мережевий запит лишається при своїх: %s", (_, form) => {
+    const refused = (query: object) =>
+      readQuerySchema.safeParse({ ...form, limit: 1, ...query }).error
+        ?.issues[0]?.path
+    const where = (n: number) => ({
+      where: { attribute: "product", op: "in", value: values(n) },
+    })
+    expect(refused(where(200))).toBeUndefined()
+    expect(refused(where(201))).toEqual(["where", "value"])
+    const most = "register" in form ? 2_000 : 200
+    expect(refused({ limit: most })).toBeUndefined()
+    expect(refused({ limit: most + 1 })).toEqual(["limit"])
   })
 })
