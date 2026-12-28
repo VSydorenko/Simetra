@@ -197,15 +197,15 @@ export function referencesByFile(
 }
 
 /**
- * Id цілі за місцем і роллю; `undefined` — ім'я не розв'язалось. Токен
+ * Посилання за місцем і роллю; `undefined` — ім'я не розв'язалось. Токен
  * потрібен лише виразу: в одному місці там кілька посилань тієї самої ролі.
  */
-export function targetAt(
+export function referenceAt(
   refs: FileReferences,
   pointer: string,
   role: ReferenceRole,
   span?: Span
-): string | undefined {
+): ResolvedReference | undefined {
   return refs
     .get(pointer)
     ?.find(
@@ -213,7 +213,17 @@ export function targetAt(
         r.role === role &&
         (span === undefined ||
           (r.span?.start === span.start && r.span.end === span.end))
-    )?.to.id
+    )
+}
+
+/** Id цілі за місцем і роллю ({@link referenceAt}). */
+export function targetAt(
+  refs: FileReferences,
+  pointer: string,
+  role: ReferenceRole,
+  span?: Span
+): string | undefined {
+  return referenceAt(refs, pointer, role, span)?.to.id
 }
 
 /**

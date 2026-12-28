@@ -149,7 +149,7 @@ export const linkCondition = (
   attribute: CatalogEntryAttribute,
   object: string,
   id: string
-): TargetCondition => ({
+): TargetCondition & { readonly op: "eq" } => ({
   attribute: attribute.name,
   op: "eq",
   value: attribute.pair === undefined ? id : { type: object, id },

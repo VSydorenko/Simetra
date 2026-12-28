@@ -1,6 +1,7 @@
 import { createElement, useMemo, type ReactElement } from "react"
 import type { UseReportResult } from "simetra/data/react"
 import {
+  LIMIT_REASONS,
   momentToZonedTime,
   reportName,
   reportRef,
@@ -41,7 +42,12 @@ const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
   "command.timeout": "report.timeout",
   "command.forbidden": "report.forbidden",
 }
-const TOO_MUCH = new Set<unknown>(["too-many-groups", "response-too-large"])
+/** Причини `command.invalid`, що мають свої слова. */
+const REASONS: ReadonlyMap<unknown, MessageKey> = new Map([
+  [LIMIT_REASONS.tooManyGroups, "report.tooMuch"],
+  [LIMIT_REASONS.responseTooLarge, "report.tooMuch"],
+  [LIMIT_REASONS.reportBlocksBalance, "report.blocksBalance"],
+])
 
 /** Частини з показниками, які вони показують, також коли ті спільні. */
 const partsOf = ({ parts, measures }: ReportSettings): PartSettings[] =>
@@ -71,9 +77,8 @@ function tooBig({
 }
 
 const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
-  code === "command.invalid" && TOO_MUCH.has(reason)
-    ? "report.tooMuch"
-    : REFUSALS[code]
+  (code === "command.invalid" ? REASONS.get(reason) : undefined) ??
+  REFUSALS[code]
 
 /** Чому звіт не сформовано й що зробити. */
 function Refusal(props: {
@@ -161,19 +166,15 @@ const WORDS: Partial<
  * were formed with, the fixed filters too, stands over them.
  */
 export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
-  const { report, entry, name, form: onForm } = props.screen
+  const { report, entry, name, form: onForm, resultLook } = props.screen
   const { status, result } = report
   const { message, title } = useTexts()
   const options = useTextOptions()
   const timezone = useTimeZone()
   const catalog = useCatalogIndex()
   const { collator } = useCatalogReport(reportName(entry))
-  // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
-  // інакше під старими числами стояла б чужа шапка.
   const applied = result?.applied
-  const variant = entry.variants.find(
-    ({ id }) => id === applied?.settings.variant
-  )
+  const { format, view } = resultLook
   const recordName = useReportRecordName()
   const context = useMemo(
     (): Omit<SheetContext, "format" | "view"> => ({
@@ -188,23 +189,29 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   // результат. Прибраний результат міняє залежність, і чисел тут не лишається.
   const parts = useMemo(
     () =>
-      result === undefined || variant === undefined
+      result === undefined
         ? undefined
         : sheetParts(partsOf(result.applied.settings), result.parts, {
             ...context,
-            ...{ format: variant.format, view: variant.view },
+            ...{ format, view },
           }),
-    [result, variant, context]
+    [result, format, view, context]
   )
   const about = useAbout(applied, context)
 
-  const hasSheet = parts !== undefined && variant !== undefined
+  const hasSheet = parts !== undefined
   const [heading, hint] = hasSheet
     ? []
     : status === "idle" && props.screen.isOutdated
       ? (["report.idle", "report.outdated"] as const)
       : (WORDS[status] ?? [])
-  const { menuOf, window } = useCellMenu(applied, context)
+  const { menuOf, window } = useCellMenu(
+    ...([applied, context, report.resultLook, props.screen.fixed] as const),
+    {
+      toggle: props.screen.toggleRule,
+      ask: (rule) => props.screen.settings.open({ rule }),
+    }
+  )
   return createElement(
     "div",
     { className: "simetra-report__out" },
@@ -221,7 +228,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     hasSheet
       ? createElement(ReportSheet, {
           label: name,
-          ...{ about, parts, view: variant.view, onForm, menuOf },
+          ...{ about, parts, view, onForm, menuOf },
           place: report.kept() as SheetPlace | undefined,
           onPlace: report.keep,
           state: SHEET_STATE[status],

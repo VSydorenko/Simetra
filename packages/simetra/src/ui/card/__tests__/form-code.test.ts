@@ -545,6 +545,42 @@ describe("картка нового запису", () => {
     expect(views()).toEqual({ amounts: ["20"], total: "20" })
   })
 
+  it("ціну, введену пізніше за причину `fill`, лишено, а суми рядка й документа — за нею", async () => {
+    const answers: ((value: unknown) => void)[] = []
+    await openedNew({
+      entry: {
+        ...{ attributes, tabularSections },
+        filling: { whenChanged: [{ attribute: "note" }] },
+      },
+      forms: { [TASK]: loads(count) },
+      fill: () => new Promise((resolve) => void answers.push(resolve)),
+    })
+    const answer = async (value: unknown) => {
+      answers.at(-1)!(value)
+      await flush()
+    }
+    await answer({})
+    await addLine()
+    type(field("note"), "c2")
+    goTo(cell(0, "price"))
+    type(cell(0, "price"), "7")
+    goTo(field("note"))
+    await flush()
+    const ref =
+      document.querySelector<HTMLElement>("[data-line-key]")!.dataset.lineKey!
+    const hook = {
+      values: { total: 50 },
+      tabularSections: {
+        [tabularSections[0]!.id]: [{ id: ref, price: 25, amount: 50 }],
+      },
+    }
+    await answer(hook)
+    await answer(hook)
+    expect(cell(0, "price").value).toBe("7")
+    expect(shown()).toEqual({ amounts: ["14"], total: "14" })
+    expect(answers).toHaveLength(3)
+  })
+
   it("вихід рахує рядок і документ, сусідній той самий; «Зберегти» з фокусом у полі несе суму", async () => {
     const o = await create(loads(count))
     typeNew(o, "title", "new")

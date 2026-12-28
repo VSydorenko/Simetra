@@ -9,7 +9,7 @@ import runtimeCatalog from "../../generated/runtime-catalog.json"
 import { requiredEnv } from "./config"
 import { defer } from "./defer"
 import { journal } from "./journal"
-import { objectModules } from "./object-modules"
+import { objectModules } from "../../generated/object-modules.server"
 
 /** Хеш каталогу сервера: його несе кожна відповідь, і відмови до обробника теж. */
 export const serverHash: string = runtimeCatalog.snapshotHash

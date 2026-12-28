@@ -90,7 +90,7 @@ const FORMED = "2026-03-31T22:30:00.000000Z"
 const placeOf = (
   key: ReportKeyPart[],
   change: Partial<ReportSettings> = {}
-): Omit<ReportDrill, "group"> => ({
+): Omit<ReportDrill, "group" | "part"> => ({
   applied: {
     report: report().id,
     readHash: report().readHash,
@@ -113,9 +113,10 @@ const placeOf = (
 const drill = (
   key: ReportKeyPart[],
   change: Partial<ReportSettings> = {},
-  group: ReportDrill["group"] = { field: field("item") }
+  group: ReportDrill["group"] = { field: field("item") },
+  part = 0
 ) => {
-  const result = reportDrillSettings({ ...placeOf(key, change), group })
+  const result = reportDrillSettings({ ...placeOf(key, change), group, part })
   return "refused" in result ? result.refused : result.settings
 }
 const prepared = (settings: ReturnType<typeof drill>) =>
@@ -350,7 +351,7 @@ describe("reportDrillSettings: the rest of the settings", () => {
     const narrowed = (shown?: ReportDrill["shown"]) => {
       const result = reportDrillSettings({
         ...placeOf([seven], { filters }),
-        ...{ group: { field: field("item") }, shown },
+        ...{ group: { field: field("item") }, part: 0, shown },
       })
       return "settings" in result && result.settings.filters
     }
@@ -360,6 +361,22 @@ describe("reportDrillSettings: the rest of the settings", () => {
     ])
     // Відбору варіанта, якого екран не показує, людина не бачила: він лишається.
     expect(narrowed()).toEqual([...filters, { where: eq }])
+  })
+
+  // Мутація: завжди перша частина.
+  it("takes the measures of the part of the cell", () => {
+    const of = (...measures: string[]) => ({
+      rows: [{ groups: [] }],
+      ...(measures.length === 0 ? {} : { measures }),
+    })
+    const parts = [of(measure("closing")), of(measure("growth")), of()]
+    const measuresOf = (part: number) =>
+      (drill([], { parts }, undefined, part) as ReportSettings).measures
+    expect([0, 1, 2].map(measuresOf)).toEqual([
+      [measure("closing")],
+      [measure("growth")],
+      [measure("opening")],
+    ])
   })
 
   it("drops the order for a drill by the period or the document", () => {

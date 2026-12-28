@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "0a60f5321c68c6cb98f197a1bd0d5119383b4404608181f000ed1c665c311829",
+  "snapshotHash": "9b89332fe6f4bb8e50af1759f0fb2b1a119ab3b920851407b209337f3be2ec3e",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -1209,6 +1209,7 @@
           "type": "Numeric",
           "required": true,
           "notNull": true,
+          "nonNegative": true,
           "precision": 15,
           "scale": 2,
           "insert": true,
@@ -1271,6 +1272,7 @@
             "type": "Numeric",
             "required": true,
             "notNull": true,
+            "nonNegative": true,
             "precision": 15,
             "scale": 2,
             "insert": true,
@@ -1342,6 +1344,7 @@
               "type": "Numeric",
               "required": true,
               "notNull": true,
+              "nonNegative": true,
               "precision": 15,
               "scale": 2,
               "insert": true,
@@ -1417,6 +1420,13 @@
           "kind": "check",
           "columns": [
             "period"
+          ]
+        },
+        {
+          "name": "product_prices_price_bounds",
+          "kind": "check",
+          "columns": [
+            "price"
           ]
         },
         {
@@ -5327,12 +5337,10 @@
           {
             "section": "lines",
             "attribute": "product"
-          },
-          {
-            "attribute": "date"
           }
         ]
       },
+      "hasModule": true,
       "numbering": {
         "attribute": "number"
       },
@@ -5960,6 +5968,7 @@
         "mode": "contains"
       },
       "saveMode": "explicit",
+      "hasModule": true,
       "numbering": {
         "attribute": "number"
       },
@@ -6468,6 +6477,7 @@
       },
       "saveMode": "explicit",
       "filling": {},
+      "hasModule": true,
       "basedOn": [
         "f53156a9-403c-45a9-96c8-2abc32eea583"
       ],

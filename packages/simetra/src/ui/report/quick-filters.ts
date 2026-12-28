@@ -20,6 +20,7 @@ import {
   enteredFilter,
   shownRows,
   withRow,
+  withScreen,
   type ScreenField,
   type ScreenRow,
 } from "./screen-filters"
@@ -44,17 +45,11 @@ export function useScreenField(
   }
 }
 
-/**
- * The filters on the screen: those the developer brought to it and those an action
- * on a cell added. A mark switches one off without losing its value, the value
- * opens the form of a condition. Nothing here forms the report.
- */
-export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
-  const { entry, variant, choice, fixed, titleOf, report } = props.screen
+/** Відбори місця, у якому стоїть звіт: їх видно, а зняти не можна. */
+export function useHeldFilters({ entry, fixed }: ReportScreen) {
   const timezone = useTimeZone()
-  const { message } = useTexts()
   const fieldOf = useScreenField(entry)
-  const held = entry.fields.flatMap(({ id }) =>
+  return entry.fields.flatMap(({ id }) =>
     // Закріплене лише показують: вибрати його в формі не мусить бути можна.
     fieldOf(id, ({ attribute }) => conditionKinds(attribute)).flatMap((field) =>
       fixed.flatMap((filter) => {
@@ -65,6 +60,19 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
       })
     )
   )
+}
+
+/**
+ * The filters on the screen: those the developer brought to it and those an action
+ * on a cell added. A mark switches one off without losing its value, the value
+ * opens the form of a condition. Nothing here forms the report.
+ */
+export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
+  const { entry, variant, choice, titleOf, report } = props.screen
+  const timezone = useTimeZone()
+  const { message } = useTexts()
+  const fieldOf = useScreenField(entry)
+  const held = useHeldFilters(props.screen)
   // Закріплене місцем поле другого рядка не має: два «Клієнти» читались би як
   // вибір.
   const rows = shownRows(
@@ -95,7 +103,14 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
         title: titleBy(row.column.name),
         onSwitch: (isOn) => change(row, { filter: row.chosen!.filter, isOn }),
         onCondition: (condition) => {
-          const filter = enteredFilter(row, variant, condition, timezone)
+          const filter = enteredFilter(
+            ...([
+              row,
+              withScreen(variant, choice),
+              condition,
+              timezone,
+            ] as const)
+          )
           if (filter !== undefined) change(row, { filter, isOn: true })
         },
       })
@@ -104,7 +119,7 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
 }
 
 /** Відбір місця, у якому стоїть звіт: видно, а зняти не можна. */
-function FixedRow(props: {
+export function FixedRow(props: {
   column: ScreenField["column"]
   condition: ListCondition
   title: string
@@ -133,7 +148,7 @@ function FixedRow(props: {
   )
 }
 
-function FilterRow(props: {
+export function FilterRow(props: {
   row: ScreenRow
   title: string
   onSwitch(isOn: boolean): void

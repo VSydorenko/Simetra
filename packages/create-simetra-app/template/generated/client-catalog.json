@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "0a60f5321c68c6cb98f197a1bd0d5119383b4404608181f000ed1c665c311829",
+  "snapshotHash": "9b89332fe6f4bb8e50af1759f0fb2b1a119ab3b920851407b209337f3be2ec3e",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -1068,6 +1068,7 @@
           "type": "Numeric",
           "required": true,
           "notNull": true,
+          "nonNegative": true,
           "precision": 15,
           "scale": 2,
           "insert": true,
@@ -1120,6 +1121,7 @@
             "type": "Numeric",
             "required": true,
             "notNull": true,
+            "nonNegative": true,
             "precision": 15,
             "scale": 2,
             "insert": true,
@@ -1181,6 +1183,7 @@
               "type": "Numeric",
               "required": true,
               "notNull": true,
+              "nonNegative": true,
               "precision": 15,
               "scale": 2,
               "insert": true,
@@ -4229,9 +4232,6 @@
           {
             "section": "lines",
             "attribute": "product"
-          },
-          {
-            "attribute": "date"
           }
         ]
       },

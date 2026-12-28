@@ -1,6 +1,7 @@
 # Reports: `Report`
 
 Contents: when to declare one; the file; fields and measures; formulas;
+changing a report in use;
 variants; period and document; the look of a variant; on a card and on your own screen; the menu of a number; scope and rights; the request and the answer; refusals.
 
 A report declares how to total an accumulation register: fields to group and
@@ -83,6 +84,36 @@ SQL, view or totals in application code for it.
 - A measure may not be called `sum`, `count`, `doc`, `row`, `true`, `false`,
   `null`, `and`, `or` or `not` (`report.name-reserved`).
 
+## Changing a report in use
+
+A saved variant of a person names fields and measures by `id`, so the content
+under an `id` never changes: another number would show under the old title.
+`simetra compile` compares the file with the last commit and refuses with
+`report.content-changed`. A change that is already committed is seen only with
+`simetra compile --base origin/main`, so CI runs that.
+
+- Fixed: `object` of a source; every value in `from` of a field; `source`,
+  `resource` and `value` of an aggregate; the formula of a computed measure.
+- Free: names, titles, order, `scale`, `onlyBy`, the variants; a rename with
+  `simetra rename`, also of the register, its dimensions and resources.
+
+To fix a wrong formula, make it a new measure in the same place: remove its
+`id`, write the old one in `replaces`, change the formula, and run `simetra fix`,
+which gives the new `id`:
+
+```json
+{ "name": "growth", "replaces": ["<old id>"], "formula": "(closing - opening) / opening * 100", "scale": 1 }
+```
+
+- A computed measure over a measure with a new `id` needs a new `id` too.
+- Only a field and a measure have `replaces`. A source over another register
+  gets a new `id` without it, and so do all its fields and measures, with it.
+- `replaces` names ids that no element of the report has, each once, a field
+  for a field and a measure for a measure. A field replaces only one with the same
+  values: the same target objects or the same type. Otherwise leave the old `id` out: a
+  saved variant with it stops and asks the person, instead of a filter that filters nothing. Keep the ids that are there: a
+  replacement passes them to the next one (`report.replaces`).
+
 ## Variants
 
 - At least one with at least one measure; the first is the default
@@ -98,8 +129,10 @@ SQL, view or totals in application code for it.
   the part a table: `"cols": [{ "groups": [{ "field": "period", "step": "month"
   }] }]`; a block of columns needs at least one group. Its own `measures` replace those of
   the variant.
-- **Not formed yet**, refused as `report.unsupported`: a second part, a second
-  block of rows and a second block of columns.
+- Several blocks of `rows` stand one under another, several blocks of `cols` side
+  by side. A group by `period` in the rows, a balance and two blocks of `cols`
+  do not go together (`report.blocks-balance`): keep one block of columns, or
+  show turnovers, or put the period into `cols`.
 - A group is `{ "field": "<name>" }`; a group by `period` is
   `{ "field": "period", "step": "month" }` (`report.period-step`), see
   "Period and document".
@@ -109,7 +142,9 @@ SQL, view or totals in application code for it.
   `condition.operator-unknown`. A filter does not name `period`: narrow the
   `period` of the variant (`report.filter-period`).
 - `order`: by a field or a measure, shown or not. A field that is not grouped
-  has no effect. The default is by the fields, ascending.
+  has no effect. The default is by the fields, ascending. A measure orders the
+  rows by their total column (of the first block of `cols`) and never the
+  columns: periods stand by date.
 - A measure, a grouped field and an `order` member do not repeat
   (`report.duplicate`). At most 4 parts, 4 blocks of rows and 4 of columns in a
   part, 4 groups in a block of rows together with a block of columns, 4 order members, 16 measures and,
@@ -136,7 +171,12 @@ movements) without declaring them, so no field or measure may take their names
   only periods with movements have rows. A day without a row had no movements,
   or they came to zero; its balance is the one of the row before it. With a
   filter by one document no period without movements has a row.
-- A row shows a balance only when the rows below it add up to it. A row of a
+- In `cols` a period without movements has a column while a balance is not
+  zero, also with no field after it; a period after `recorder` in `cols` has
+  one only with movements. A part that shows no balance, and a report
+  filtered to one document, have no such columns.
+- A row shows a balance only when the rows below it add up to it; groups of
+  `cols` count as groups below too. A row of a
   document with groups by other fields below it has none (`notApplicable`), and
   with a filter by one document neither has such a row of a period: read the
   lower rows or the grand total. Put `recorder` or `period` as the last group to
@@ -168,6 +208,23 @@ By month, then by document:
 
 The filter on `product` is there because `onlyBy` still applies: `opening` and
 `closing` of the file above have `"onlyBy": ["product"]`.
+
+Goods down, months across. `opening` and `closing` stand on the rows of a good;
+they are `notApplicable` on the grand total over all goods (`onlyBy`):
+
+```json
+{
+  "name": "monthsAcross",
+  "period": { "named": "thisYear" },
+  "parts": [
+    {
+      "rows": [{ "groups": [{ "field": "product" }] }],
+      "cols": [{ "groups": [{ "field": "period", "step": "month" }] }]
+    }
+  ],
+  "measures": ["opening", "closing"]
+}
+```
 
 - A filter on `recorder` in a request is `{ "attribute": "<id of recorder>",
   "op": "eq", "value": { "type": "Document.GoodsReceipt", "id": "<uuid>" } }`.
@@ -232,7 +289,9 @@ const screen = useReportScreen({
 })
 return (
   <ReportFrame screen={screen} quick="strip" part>
-    <ReportBar screen={screen} />
+    <ReportBar screen={screen}>
+      <ReportMore screen={screen} />
+    </ReportBar>
     <ReportBody>
       <ReportQuick screen={screen} />
       <ReportNumbers screen={screen} />
@@ -246,10 +305,17 @@ return (
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
 - `fixedNote` says beside a fixed filter where it comes from.
+- `ReportMore` is the «…» with the settings window: a person changes the period, groups,
+  measures, filters, order, rules of look and palette. `ReportFrame` draws the window. What
+  the person changes stays with the open report and never touches your declaration; `view`,
+  `format` and `screen` of the variant are only where the person starts. A button of your
+  own opens the same window with `screen.settings.open()`. `settingsPlace` of
+  `useReportScreen` lets your route keep it open, so that «Back» closes the window; without
+  it «Back» leaves the page.
 
 ## The menu of a number, and opening a report from code
 
-A press on a number opens its menu: break down by a field, filter, order, group, open
+A press on a number opens its menu: break down by a field, filter, order, group, format, open
 the record, copy. Break down, filter, order and group open the same report again as a page
 of its own, formed at once, so they need a page of the report made with `reportRoute`: a
 report that stands only in a card has none of them. Nothing else is declared. Add items of
@@ -337,9 +403,16 @@ started from (required):
   the ready `settings` of every variant. Then the tool `report` with
   `{ "report": { "kind": "Report", "name": "StockFlow" }, "settings": { … } }`.
 - `parts` go as in the settings, each with `columns` and `rows`; `block` is the
-  number of the block in the part. `rows` is a tree laid flat: the grand total first, a parent before its
-  children. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
-  do not add or round it.
+  number of the block in the part, in a column that of `cols`. `rows` is a tree
+  laid flat: the grand total first, a parent before its children; each block of
+  rows has its own. `cells[i]` belongs to `columns[i]`. A number is final decimal
+  text: do not add or round it.
+- A column is `{ "id", "block", "measure", "path" }`. In a part without `cols`
+  there is one column per measure, `id` is the measure and `path` is empty. With
+  `cols` there is a column for every group of the columns and every measure, `id`
+  is `c0`, `c1`, …, and `path` is the key of the column, in the form of a row
+  `key`: an empty `path` is the total of the row. A cell is where the row `key`
+  meets the column `path`.
 - A row where every resource of the register, shown or not, has zero movements
   and, in a report that shows a balance, zero balance is left out. So a row of
   zeros can appear (received 5, spent 5), and a balance measure, also one used
@@ -356,10 +429,12 @@ started from (required):
   metadata. `hiddenRef` is a row the reader may not see. Its name
   is not given; its numbers and the totals are right, and every hidden row stays
   a row of its own.
-- `missing` instead of a value: `undefined` — division by zero;
+- `missing` instead of a value: `none` — a row and a column with no movements
+  and, for a balance, a balance of zero; `undefined` — division by zero;
   `notApplicable` — a level outside `onlyBy`: group by its fields, or filter
   each of them to one value; or a balance of a row whose lower rows do not add
-  up to it (see "Period and document"), or of a filtered document
+  up to it (see "Period and document"), also of a column beside a document that
+  did not touch it, or of a filtered document
   without movements in the period. Zero is always a real number.
 - A key part of `period` also has `"step"`; the value of `recorder` is a `ref`
   or a `hiddenRef`.
@@ -374,10 +449,10 @@ started from (required):
 | `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
 | `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
-| `command.invalid`, `report-unsupported` | the report does not form what `path` names yet: remove it |
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
+| `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several blocks of columns: keep one block in `cols`, or remove the balance measures and those computed from them from `measures` and `order` |
 | `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder` |
-| `command.invalid`, `too-many-groups` | over 10 000 rows with the totals: shorten the period, filter, remove a group |
+| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter, remove a group or its block, take a longer step, for cells also remove measures |
 | `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
 | `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
 | `command.timeout` | the time of a read ran out: the same fix |

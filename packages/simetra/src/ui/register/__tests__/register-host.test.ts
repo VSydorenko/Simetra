@@ -27,12 +27,12 @@ import {
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
-import { installStyles } from "../../__tests__/stylesheet"
 import { CatalogProvider } from "../../catalog"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../../list/geometry"
 import { NavigationProvider } from "../../navigation"
 import type { RegisterSearch } from "../register-address"
 import { RegisterHost } from "../register-host"
+import { stubLayout } from "./record.support"
 import { DOC_PRICES, PRICES, SALES, STOCK } from "./registers.support"
 
 const STOCK_NAME = "AccumulationRegister.Stock"
@@ -43,22 +43,7 @@ afterEach(() => {
   cleanup()
   for (const runtime of runtimes.splice(0)) runtime.dispose()
 })
-// jsdom розкладки не має, а рядки малює віртуалізатор: розміри дають заглушки.
-beforeAll(() => {
-  installStyles("simetra-virtual")
-  const measure = (name: string, value: number) =>
-    Object.defineProperty(HTMLElement.prototype, name, {
-      configurable: true,
-      get: () => value,
-    })
-  measure("scrollHeight", 3_000 * ROW_HEIGHT)
-  measure("clientHeight", LIST_HEIGHT)
-  measure("clientWidth", 1000)
-  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-    const height = this.hasAttribute("data-scroll") ? LIST_HEIGHT : ROW_HEIGHT
-    return { top: 0, bottom: height, height } as DOMRect
-  }
-})
+beforeAll(stubLayout)
 const flush = () => act(async () => void (await settle()))
 
 const movement = (n: number, document: string) => ({

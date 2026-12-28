@@ -3,6 +3,7 @@ import { reportName, reportVariantSettings } from "simetra/model"
 import type { ReportNode } from "simetra/ui/model"
 import { useReportById } from "../catalog"
 import { useTexts } from "../messages"
+import { ReportMore } from "../report/report-more"
 import { ReportNumbers } from "../report/report-numbers"
 import {
   ReportBar,
@@ -70,6 +71,7 @@ export function CardReport(props: {
             ? screen.name
             : title(`catalog.${object}.${node.id}`, node.title, "")
         ),
+        children: createElement(ReportMore, { screen }),
       }),
       createElement(
         ReportBody,

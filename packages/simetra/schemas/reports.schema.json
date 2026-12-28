@@ -169,6 +169,17 @@
             },
             "additionalProperties": false
           },
+          "replaces": {
+            "description": "Ids of the removed elements whose place this one takes: a saved variant that names one of them moves here.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+            }
+          },
           "from": {
             "type": "object",
             "propertyNames": {
@@ -253,6 +264,17 @@
                 },
                 "additionalProperties": false
               },
+              "replaces": {
+                "description": "Ids of the removed elements whose place this one takes: a saved variant that names one of them moves here.",
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                  "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                }
+              },
               "source": {
                 "type": "string",
                 "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
@@ -329,6 +351,17 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "replaces": {
+                "description": "Ids of the removed elements whose place this one takes: a saved variant that names one of them moves here.",
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                  "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+                }
               },
               "formula": {
                 "type": "string",

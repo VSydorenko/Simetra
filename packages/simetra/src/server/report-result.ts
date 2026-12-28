@@ -1,10 +1,14 @@
 import {
+  LIMIT_REASONS,
+  REPORT_CELLS_MAX,
+  REPORT_COLUMNS_MAX,
   REPORT_ROWS_MAX,
   compareRows,
   fieldOrderable,
   filterCollator,
   reportCellAttribute,
   reportGroupKey,
+  reportRef,
   reportStandardFieldOf,
   standardElementId,
   type CommandError,
@@ -352,73 +356,166 @@ function inOrder(
   return out
 }
 
-/** Числа перетину таблицею: колонки спільні для всіх рядків. */
-function tableOfPairs(
+/** Рядки чи колонки одного блоку, ще без назв і порядку. */
+type Lines = ReadonlyMap<string, NumbersPair>
+
+/** Частина, прочитана з бази: перетин стоїть за блоком рядків і колонок. */
+interface PartNumbers {
+  part: ReportPart
+  /** У списку «блок колонок» один і груп не має. */
+  crossings: CrossingNumbers[][]
+  rows: Lines[]
+  cols: Lines[]
+}
+
+/**
+ * Рядки й колонки блоку — об'єднання ключів з усіх його перетинів: вони читають
+ * різні джерела, і рух, який в одному звівся до нуля, в іншому рядок дає.
+ */
+function linesOf(
   resolved: ResolvedReport,
   part: ReportPart,
-  { pairs, cellOf }: CrossingNumbers,
+  crossings: CrossingNumbers[][]
+): PartNumbers {
+  const union = (
+    of: readonly CrossingNumbers[],
+    own: "row" | "col",
+    other: "row" | "col"
+  ): Lines => {
+    const lines = new Map<string, NumbersPair>()
+    for (const { pairs } of of)
+      for (const pair of pairs) {
+        if (pair[other].length > 0) continue
+        const path = pathOf(resolved, pair[own])
+        if (!lines.has(path)) lines.set(path, pair)
+      }
+    return lines
+  }
+  return {
+    part,
+    crossings,
+    rows: crossings.map((across) => union(across, "row", "col")),
+    cols: crossings[0]!.map((_, c) =>
+      union(
+        crossings.map((across) => across[c]!),
+        "col",
+        "row"
+      )
+    ),
+  }
+}
+
+/** Частина результату: колонки спільні для рядків усіх блоків. */
+function partOf(
+  resolved: ResolvedReport,
+  { part, crossings, rows, cols }: PartNumbers,
   targets: Targets,
   collator: FilterCollator
 ): ReportResultPart {
-  const [rowGroups, colGroups] = [part.rows[0]!, part.cols[0]]
+  // Те саме десяткове число база пише на різних рівнях і в різних перетинах
+  // по-різному, а екран зводить дерево колонок за рівністю ключів: запис на
+  // всю частину один, перший.
+  const written = new Map<string, ReportKeyValue>()
   const naming = (key: readonly ReportKeyPart[]) =>
-    key.map((one) => ({ ...one, value: named(one.value, targets) }))
-  // Той самий `pathOf` зводить пари з рядками й колонками: `1.0` і `1.00` —
-  // одна група, хоч база пише їх на різних рівнях по-різному.
-  const at = (row: readonly ReportKeyPart[], col: readonly ReportKeyPart[]) =>
-    `${pathOf(resolved, row)} ${pathOf(resolved, col)}`
-  const values = new Map(
-    pairs.map((pair) => [at(pair.row, pair.col), pair.values])
-  )
-  const rows = inOrder(
-    resolved,
-    rowGroups,
-    pairs
-      .filter(({ col }) => col.length === 0)
-      .map((pair) => ({
-        ...pair,
-        key: naming(pair.row),
-        cell: (id) => cellOf({ row: pair.row.length, col: 0 }, id, pair.values),
-      })),
-    targets,
-    collator
-  )
-  const cols: Pick<Line, "key">[] =
-    colGroups === undefined
-      ? [{ key: [] }]
-      : inOrder(
+    key.map((one) => {
+      const id = `${one.field} ${pathOf(resolved, [one])}`
+      const value = written.get(id) ?? named(one.value, targets)
+      written.set(id, value)
+      return { ...one, value }
+    })
+  const isTable = part.cols.length > 0
+  // Колонка списку — підсумок рядка: вона є, хоч би що дала база.
+  const heads = isTable
+    ? cols.flatMap((lines, block) =>
+        inOrder(
           resolved,
-          colGroups,
-          pairs
-            .filter(({ row }) => row.length === 0)
-            .map((pair) => ({ ...pair, key: naming(pair.col) })),
+          part.cols[block]!,
+          [...lines.values()].map((pair) => ({
+            ...pair,
+            key: naming(pair.col),
+          })),
           targets,
           collator
-        )
-  const columns = cols.flatMap(({ key }) =>
-    part.shown.map((measure) => ({ block: 0, measure, path: key }))
+        ).map(({ key }) => ({ block, key, path: pathOf(resolved, key) }))
+      )
+    : [{ block: 0, key: [], path: pathOf(resolved, []) }]
+  const columns = heads.flatMap((head) =>
+    part.shown.map((measure) => ({ ...head, measure }))
   )
   return {
-    columns: columns.map((column, i) => ({
+    columns: columns.map(({ block, key, measure }, i) => ({
       // Список має по колонці на показник, а в таблиці їх стільки, скільки
       // ланцюгів.
-      id: colGroups === undefined ? column.measure : `c${i}`,
-      ...column,
+      id: isTable ? `c${i}` : measure,
+      ...{ block, measure, path: key },
     })),
-    rows: rows.map(({ key }) => ({
-      block: 0,
-      level: key.length,
-      key,
-      cells: columns.map(({ measure, path }) =>
-        cellOf(
-          { row: key.length, col: path.length },
-          measure,
-          values.get(at(key, path))
-        )
-      ),
-    })),
+    rows: rows.flatMap((lines, block) => {
+      const across = crossings[block]!
+      // Той самий `pathOf` зводить пари з рядками й колонками: `1.0` і `1.00` —
+      // одна група, хоч база пише їх на різних рівнях по-різному.
+      const pairs = across.map(
+        (crossing) =>
+          new Map(
+            crossing.pairs.map(({ row, col, values }) => [
+              `${pathOf(resolved, row)} ${pathOf(resolved, col)}`,
+              values,
+            ])
+          )
+      )
+      return inOrder(
+        resolved,
+        part.rows[block]!,
+        [...lines.values()].map((pair) => ({
+          ...pair,
+          key: naming(pair.row),
+          // Порядок — за підсумковою колонкою першого блоку.
+          cell: (id) =>
+            across[0]!.cellOf(
+              { row: pair.row.length, col: 0 },
+              id,
+              pair.values
+            ),
+        })),
+        targets,
+        collator
+      ).map(({ key }) => {
+        const own = pathOf(resolved, key)
+        return {
+          block,
+          level: key.length,
+          key,
+          cells: columns.map(({ block: col, key: head, path, measure }) =>
+            across[col]!.cellOf(
+              { row: key.length, col: head.length },
+              measure,
+              pairs[col]!.get(`${own} ${path}`) ??
+                // Підсумок рядка чи колонки від сусіднього блоку не залежить.
+                (head.length === 0
+                  ? lines.get(own)
+                  : key.length === 0
+                    ? cols[col]!.get(path)
+                    : undefined
+                )?.values
+            )
+          ),
+        }
+      })
+    }),
   }
 }
+
+const tooMany = (
+  { report }: ResolvedReport,
+  path: string
+): { error: CommandError } => ({
+  error: {
+    code: "command.invalid",
+    reason: LIMIT_REASONS.tooManyGroups,
+    path,
+    pathKind: "structural",
+    object: reportRef(report),
+  },
+})
 
 /**
  * Forms the result in the caller's transaction, after the judgment and the
@@ -432,22 +529,52 @@ export async function reportResult(
   moments: ReportMoments,
   run: ReadStatementRunner
 ): Promise<ReportResult | { error: CommandError }> {
-  // Частина й блоки одні: решту відхиляє `prepareReport`.
-  const part = resolved.parts[0]!
-  const numbers = await reportNumbers(
-    catalog,
-    reportCrossing(resolved, part, part.rows[0]!, part.cols[0]),
-    access,
-    moments,
-    run,
-    { part: 0, max: REPORT_ROWS_MAX }
-  )
-  if ("error" in numbers) return numbers
+  const parts: PartNumbers[] = []
+  // Межі — на весь звіт: кожен наступний оператор дістає залишок пар, а
+  // клітинки лічаться до побудови, бо в розрідженій таблиці їх на порядки
+  // більше за пари.
+  let pairs = REPORT_ROWS_MAX
+  let cells = REPORT_CELLS_MAX
+  for (const [p, part] of resolved.parts.entries()) {
+    const crossings: CrossingNumbers[][] = []
+    for (const rows of part.rows) {
+      const across: CrossingNumbers[] = []
+      for (const cols of part.cols.length === 0 ? [[]] : part.cols) {
+        const numbers = await reportNumbers(
+          catalog,
+          reportCrossing(resolved, part, rows, cols),
+          access,
+          moments,
+          run,
+          { part: p, max: pairs }
+        )
+        if ("error" in numbers) return numbers
+        pairs -= numbers.pairs.length
+        across.push(numbers)
+      }
+      crossings.push(across)
+    }
+    const numbers = linesOf(resolved, part, crossings)
+    const sizeOf = (blocks: readonly Lines[]) =>
+      blocks.reduce((sum, { size }) => sum + size, 0)
+    // Колонка списку є й без жодного рядка бази.
+    const chains = part.cols.length === 0 ? 1 : sizeOf(numbers.cols)
+    const columns = chains * part.shown.length
+    if (columns > REPORT_COLUMNS_MAX)
+      return tooMany(resolved, `settings.parts.${p}.cols`)
+    cells -= sizeOf(numbers.rows) * columns
+    if (cells < 0) return tooMany(resolved, `settings.parts.${p}`)
+    parts.push(numbers)
+  }
   const targets = await targetsOf(
     catalog,
-    numbers.pairs.flatMap(({ row, col }) => [row, col]),
+    parts
+      .flatMap(({ rows, cols }) => [...rows, ...cols])
+      .flatMap((lines) => [...lines.values()])
+      .flatMap(({ row, col }) => [row, col]),
     run
   )
+  const collator = filterCollator(catalog.sortLanguage)
   const { report, source, settings } = resolved
   return {
     applied: {
@@ -461,14 +588,6 @@ export async function reportResult(
           : [{ source: source.id, ids: [...access.scopes] }],
       formedAt: access.now,
     },
-    parts: [
-      tableOfPairs(
-        resolved,
-        part,
-        numbers,
-        targets,
-        filterCollator(catalog.sortLanguage)
-      ),
-    ],
+    parts: parts.map((part) => partOf(resolved, part, targets, collator)),
   }
 }

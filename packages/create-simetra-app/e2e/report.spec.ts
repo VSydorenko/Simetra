@@ -773,6 +773,101 @@ test("all but one client: the sale without a client stays, in the report and in 
   }
 })
 
+for (const width of [1280, 390])
+  test(`the settings window: groups, a filter, an order and a rule, kept after a reload (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(
+      browser,
+      app,
+      app.users.b.cookie,
+      width < 760 ? { hasTouch: true, isMobile: true } : {}
+    )
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await choosePeriod(page, "01.03.2025", "31.12.2025")
+      const window = page.getByRole("dialog", { name: "Налаштування: Продажі" })
+      const open = async () => {
+        await page.getByRole("button", { name: "Інші дії зі звітом" }).click()
+        await page.getByRole("menuitem", { name: "Налаштування…" }).click()
+        await expect(window).toBeVisible()
+      }
+      const tab = (name: string) => window.getByRole("tab", { name }).click()
+      const choose = async (box: string, option: string) => {
+        await window.getByRole("combobox", { name: box }).click()
+        await page.getByRole("option", { name: option, exact: true }).click()
+      }
+
+      await open()
+      await tab("Структура")
+      await window.getByRole("button", { name: "Прибрати: Клієнт" }).click()
+      await choose("+ Група…", "Місяць")
+      await tab("Порядок")
+      await choose("+ Поле чи показник…", "Кількість")
+      await tab("Відбір")
+      await window.getByRole("button", { name: /^Товар: / }).click()
+      await page.getByRole("combobox", { name: "Умова" }).click()
+      await page.getByRole("option", { name: "крім" }).click()
+      await page.getByRole("combobox", { name: "Товар" }).fill("Гайка")
+      await page.getByRole("option", { name: "Гайка" }).click()
+      await page.getByRole("button", { name: "Застосувати" }).click()
+      await tab("Оформлення")
+      await window.getByRole("textbox", { name: "Значення" }).fill("10")
+      await window.getByRole("button", { name: "Додати правило" }).click()
+      await window.getByRole("button", { name: "Сформувати" }).click()
+      await expect(window).toHaveCount(0)
+      // Травень — дванадцять накладних по дві; березень — нічна накладна на сім.
+      const LINES = [
+        "Болт|31,000",
+        "березень 2025|7,000",
+        "травень 2025|24,000",
+        "Разом|31,000",
+      ]
+      await expect.poll(() => lines(page)).toEqual(LINES)
+      const red = page.locator('.simetra-sheet [data-style="red"]')
+      await expect(red).toHaveText(["7,000"])
+
+      // Вибране лишається після перезавантаження, і вікно відкриває його ж.
+      await page.reload()
+      await page.waitForSelector("html[data-hydrated]")
+      await form(page)
+      await expect.poll(() => lines(page)).toEqual(LINES)
+      await expect(red).toHaveText(["7,000"])
+      await open()
+      await tab("Відбір")
+      await expect(window.getByRole("button", { name: /^Товар: / })).toHaveText(
+        "Товар: крім Гайка"
+      )
+      // «Назад» закриває вікно, а не звіт; зі зміною — спершу питає.
+      const address = page.url()
+      await page.goBack()
+      await expect(window).toHaveCount(0)
+      await expect(page).toHaveURL(address)
+      await open()
+      await tab("Структура")
+      await window.getByRole("button", { name: "Прибрати: Місяць" }).click()
+      await page.goBack()
+      await page.getByRole("button", { name: "Лишитися", exact: true }).click()
+      await expect(window).toBeVisible()
+      await window.getByRole("button", { name: "Скасувати" }).click()
+      await page.getByRole("button", { name: "Відкинути", exact: true }).click()
+      await expect(window).toHaveCount(0)
+      expect(await lines(page)).toEqual(LINES)
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth
+        )
+      ).toBe(0)
+    } finally {
+      await context.close()
+    }
+  })
+
 test("a role taken away: the numbers go, and the refusal names the report", async ({
   app,
   browser,

@@ -22,7 +22,7 @@ import {
 } from "simetra/server"
 import { reportPageErrors } from "./browser"
 import { authOptions } from "../template/src/server/auth"
-import { objectModules } from "../template/src/server/object-modules"
+import { objectModules } from "../template/generated/object-modules.server"
 import type { AuthSettings } from "../template/src/server/config"
 import {
   TEMPLATE,

@@ -63,6 +63,6 @@ dev-залежність. Устрій — [designer.md](designer.md).
   ([спека профілю](../superpowers/specs/2026-11-08-postgres-profile-design.md) §10.2);
 - `pnpm metadata:check` — `simetra compile --all` над кожною текою метаданих
   репо; pre-commit запускає його з `--staged` (компілюється вміст індексу Git),
-  CI — без нього;
+  CI — з `--base`, спільним предком із базовою гілкою;
 - `pnpm build:packages && pnpm test:packaging` — збірка пакетів і гейт по
   tarball-ах у проєкті споживача ([release.md](release.md)).

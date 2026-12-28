@@ -822,7 +822,7 @@ export function existingForm(
           base: clash ? undefined : seen,
         })
       },
-      filled: () => runner?.forgetStarts(),
+      filled: (kept) => runner?.filled(hostNow(), kept),
       perform: (action) => {
         const state = getState()
         if (action === "save" ? state.canSave : state.post !== undefined)

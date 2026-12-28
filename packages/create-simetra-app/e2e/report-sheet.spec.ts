@@ -295,6 +295,7 @@ test.describe("a finger", () => {
     const { table, list } = await widths()
     expect(table).toBeLessThanOrEqual(140)
     expect(list).toBeGreaterThan(140)
-    expect(list).toBeLessThanOrEqual(216)
+    // Назва й дві сходинки: відступ глибокої групи дати документа не ріже.
+    expect(list).toBeLessThanOrEqual(208 + 2 * 12)
   })
 })

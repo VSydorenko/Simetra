@@ -437,6 +437,9 @@ function registersOf(
         header: false,
         // Регістр не має обов'язковості при проведенні: вона лише в документа.
         requiredOnPost: new Set(),
+        ...(write === undefined
+          ? {}
+          : { hints: { numbered: undefined, timed: undefined } }),
         overrides: model.presentation.objects.find(
           (p) => p.objectId === object.id
         )?.standardAttributes,
@@ -892,6 +895,9 @@ function runtimeObject(
       object.data as { saveMode?: SaveMode }
     ),
     ...fillingOf(object),
+    ...(facts.model.moduleFiles.some((m) => m.ownerObjectId === object.id)
+      ? { hasModule: true as const }
+      : {}),
     ...basedOnOf(object, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
@@ -1415,7 +1421,8 @@ function attributes(
     /** Колонки реквізитів, обов'язкових для елемента довідника з групами. */
     notNullForItem?: ReadonlySet<string>
     /**
-     * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
+     * Підказки вводу (межі числа, автонумерація) — реквізитам об'єкта й полям
+     * регістра з операцією запису: їх вводить людина. Рухи пише проведення, а
      * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
      * система, `timed` — колонка дати, якій система дає час.
      */

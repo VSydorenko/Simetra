@@ -13,6 +13,11 @@ export {
   type RegisterQueryOptions,
   type RegisterSearch,
 } from "./register/register-address"
+export type {
+  RegisterKeyValue,
+  RegisterRecord,
+  RegisterRecordPlace,
+} from "./register/open-record"
 export type { MissingReason, ResultCell, ResultTarget } from "./result/types"
 export {
   PeriodPicker,
@@ -24,6 +29,7 @@ export {
   useReportScreen,
   type ReportScreen,
   type ReportScreenOptions,
+  type ReportSettingsPlace,
 } from "./report/use-report-screen"
 export {
   ReportBar,
@@ -32,6 +38,12 @@ export {
   ReportQuick,
   type ReportFrameProps,
 } from "./report/report-quick"
+export { ReportMore } from "./report/report-more"
+export type {
+  LookRule as ReportLookRule,
+  SettingsDraft as ReportSettingsDraft,
+} from "./report/settings/settings-draft"
+export type { SettingsStart as ReportSettingsStart } from "./report/settings/settings-window"
 export { ReportNumbers } from "./report/report-numbers"
 export { useDerivedReport, type DerivedReport } from "./report/derived-report"
 export { useOpenReport } from "./report/open-report"

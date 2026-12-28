@@ -1276,20 +1276,6 @@ function kindTableVerbatimHint(p: Record<string, unknown>): {
   }
 }
 
-/** Чого рушій звіту ще не бере, за `feature` (`report.unsupported`). */
-const UNSUPPORTED: Readonly<
-  Record<"en" | "uk", Readonly<Record<string, string>>>
-> = {
-  en: {
-    parts: "a second part",
-    blocks: "a second block of rows or of columns",
-  },
-  uk: {
-    parts: "другої частини",
-    blocks: "другого блоку рядків чи колонок",
-  },
-}
-
 /** Що перевищило межу звіту, за ключем місця (`report.limits`). */
 const LIMITED_MEMBERS: Readonly<
   Record<"en" | "uk", Readonly<Record<string, string>>>
@@ -1552,9 +1538,19 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) => `${p.kind} "${p.object}" оголошує events і не має файлу модуля`,
     hint: {
       en: (p) =>
-        `A declared event is handled by the object module: nothing would run without it. Add ${p.file} with defineObjectModule, or remove events.`,
+        `A declared event is handled by the object module: nothing would run without it. Add ${p.file} with "export default defineObjectModule<…>({ … })", or remove events.`,
       uk: (p) =>
-        `Оголошену подію обробляє модуль об'єкта: без нього нічого не виконається. Додайте ${p.file} з defineObjectModule чи приберіть events.`,
+        `Оголошену подію обробляє модуль об'єкта: без нього нічого не виконається. Додайте ${p.file} з "export default defineObjectModule<…>({ … })" чи приберіть events.`,
+    },
+  },
+  "module.object-without-hooks": {
+    en: (p) =>
+      `${p.kind} "${p.object}" has a module file, but the server runs no hooks on this object`,
+    uk: (p) =>
+      `${p.kind} "${p.object}" має файл модуля, а хуків над цим об'єктом сервер не виконує`,
+    hint: {
+      en: "Only a catalog or a document that commands write has hooks, so this module would never run. Move the rule to the module of such an object, or delete the file.",
+      uk: "Хуки має лише довідник або документ, який пишуть команди, тож цей модуль не виконався б ніколи. Перенесіть правило в модуль такого об'єкта або видаліть файл.",
     },
   },
   "based-on.source-kind": {
@@ -1825,6 +1821,76 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Формула рахується з уже порахованих показників: приберіть ім'я, яке веде назад до цього показника.",
     },
   },
+  "report.replaces": {
+    // `reason`: `live` і `repeated` — у самому файлі, решта — проти бази.
+    en: (p) =>
+      p.reason === "live"
+        ? `"replaces" names ${p.id}, and "${p.name}" of this report still has that id`
+        : p.reason === "repeated"
+          ? `"replaces" names ${p.id}, and "${p.name}" already replaces it`
+          : p.reason === "collection"
+            ? `"replaces" of an element of ${p.now} names ${p.id}, which stands for "${p.name}" of ${p.was}`
+            : p.reason === "value"
+              ? `"replaces" names ${p.id}, which stands for "${p.name}" with values of ${p.was}, and this field has values of ${p.now}`
+              : `No element replaces ${p.id} any more; it was in "replaces" of "${p.name}" or of the element "${p.name}" replaced`,
+    uk: (p) =>
+      p.reason === "live"
+        ? `"replaces" називає ${p.id}, а цей id досі має "${p.name}" цього звіту`
+        : p.reason === "repeated"
+          ? `"replaces" називає ${p.id}, а його вже замінює "${p.name}"`
+          : p.reason === "collection"
+            ? `"replaces" елемента з ${p.now} називає ${p.id}, а це місце "${p.name}" з ${p.was}`
+            : p.reason === "value"
+              ? `"replaces" називає ${p.id}, а це місце "${p.name}" зі значеннями ${p.was}; значення цього поля — ${p.now}`
+              : `${p.id} більше ніхто не замінює; він стояв у "replaces" елемента "${p.name}" або того, що "${p.name}" замінив`,
+    hint: {
+      en: (p) =>
+        p.reason === "live"
+          ? `An element replaces only a removed one: remove ${p.id} from "replaces", or remove "${p.name}".`
+          : p.reason === "repeated"
+            ? `One element takes the place of a removed one, and names it once: keep ${p.id} in "replaces" of one element, a field for a field with the same values and a measure for a measure.`
+            : p.reason === "collection"
+              ? `A field replaces a field, a measure replaces a measure: remove ${p.id} from "replaces".`
+              : p.reason === "value"
+                ? `A field replaces a field with the same values: a saved filter would keep a value of the old ones and filter nothing. Remove ${p.id} from "replaces": the saved variant then stops and asks the person.`
+                : `A variant a person saved may still name the oldest id, so an element keeps every id it replaced and passes them to its successor: add "${p.id}" to "replaces" of "${p.name}".`,
+      uk: (p) =>
+        p.reason === "live"
+          ? `Елемент замінює лише прибраний: приберіть ${p.id} з "replaces" або приберіть "${p.name}".`
+          : p.reason === "repeated"
+            ? `Місце прибраного елемента бере один елемент і називає його раз: лишіть ${p.id} у "replaces" одного елемента — поля за поле з тими самими значеннями, показника за показник.`
+            : p.reason === "collection"
+              ? `Поле замінює поле, показник — показник: приберіть ${p.id} з "replaces".`
+              : p.reason === "value"
+                ? `Поле замінює поле з тими самими значеннями: збережений відбір лишився б зі старим значенням і нічого не відбирав би. Приберіть ${p.id} з "replaces": збережений варіант тоді зупиниться й спитає людину.`
+                : `Збережений варіант людини може називати найперший id, тож елемент тримає кожен id, який замінив, і передає їх наступникові: додайте "${p.id}" у "replaces" елемента "${p.name}".`,
+    },
+  },
+  "report.content-changed": {
+    // Однакові тексти — та сама назва тепер належить іншому елементові.
+    en: (p) =>
+      p.component !== undefined
+        ? `"${p.name}" changed under the same id: its ${p.property} names "${p.component}", which has a new id`
+        : p.after === undefined
+          ? `"${p.name}" changed under the same id: ${p.property} no longer has "${p.before}"`
+          : p.after === p.before
+            ? `"${p.name}" changed under the same id: "${p.before}" in ${p.property} is now another element`
+            : `"${p.name}" changed under the same id: ${p.property} was "${p.before}" and is now "${p.after}"`,
+    uk: (p) =>
+      p.component !== undefined
+        ? `"${p.name}" змінився під тим самим id: його ${p.property} називає "${p.component}", а той елемент має новий id`
+        : p.after === undefined
+          ? `"${p.name}" змінився під тим самим id: ${p.property} більше не має "${p.before}"`
+          : p.after === p.before
+            ? `"${p.name}" змінився під тим самим id: "${p.before}" у ${p.property} — тепер інший елемент`
+            : `"${p.name}" змінився під тим самим id: ${p.property} було "${p.before}", стало "${p.after}"`,
+    hint: {
+      en: (p) =>
+        `A saved variant names elements by id and would show another number under the old title, so other content needs a new id: ${p.component === undefined ? "restore the content" : `restore the id of "${p.component}"`}, or remove "id" of "${p.name}"${p.replaces === undefined ? "" : `, write "replaces": ${p.replaces} in it`} and run \`simetra fix\`.`,
+      uk: (p) =>
+        `Збережений варіант називає елементи за id і показав би інше число під старою назвою, тож інший зміст потребує нового id: ${p.component === undefined ? "поверніть зміст" : `поверніть id елемента "${p.component}"`} або приберіть "id" в "${p.name}"${p.replaces === undefined ? "" : `, запишіть у ньому "replaces": ${p.replaces}`} і запустіть \`simetra fix\`.`,
+    },
+  },
   "report.formula-scale": {
     // `field` дає лише схема T0 (межа), `component` — лише складник.
     en: (p) =>
@@ -1886,16 +1952,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Період у звіту один, і він завжди на екрані: звузьте "period" варіанта.',
     },
   },
-  "report.unsupported": {
-    en: (p) =>
-      `A report does not form ${UNSUPPORTED.en[String(p.feature)] ?? "this"} yet`,
-    uk: (p) =>
-      `Звіт ще не формує ${UNSUPPORTED.uk[String(p.feature)] ?? "цього"}`,
-    hint: {
-      en: "A report now forms one part with one block of rows and one of columns: remove this member; declare a second variant or report for another breakdown.",
-      uk: "Зараз звіт формує одну частину з одним блоком рядків і одним блоком колонок: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
-    },
-  },
   "report.recorder-unavailable": {
     en: () => 'A report over this register cannot name "recorder"',
     uk: () => 'Звіт над цим регістром не може назвати "recorder"',
@@ -1911,6 +1967,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: 'The balance is taken at the moment of one document: write { "attribute": "recorder", "op": "eq", "value": … }, not under "or" or "not", or remove the measures with "opening" and "closing" and the formulas and order over them.',
       uk: 'Залишок береться на момент одного документа: пишіть { "attribute": "recorder", "op": "eq", "value": … } не під "or" чи "not" або приберіть показники з "opening" і "closing" та формули й порядок над ними.',
+    },
+  },
+  "report.blocks-balance": {
+    en: () =>
+      "A balance by periods of rows does not stand across several blocks of columns",
+    uk: () =>
+      "Залишок за періодами в рядках не стоїть у кількох блоках колонок",
+    hint: {
+      en: 'A row of a period is there where something moved, and each block of columns has its own movements: keep one block in "cols" of this part, or remove the measures with "opening" and "closing" and the formulas and order over them, or move the group by "period" to "cols".',
+      uk: 'Рядок періоду є там, де був рух, а рухи в кожного блоку колонок свої: лишіть у "cols" цієї частини один блок, або приберіть показники з "opening" і "closing" та формули й порядок над ними, або перенесіть групу за "period" до "cols".',
     },
   },
   "report.variant-empty": {

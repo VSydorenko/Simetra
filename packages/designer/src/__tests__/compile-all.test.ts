@@ -9,19 +9,24 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
 import { runTool } from "../cli/command"
 import {
   findMetadataDirs,
-  readHeadMetadata,
+  readBaseMetadata,
   stageMetadataDirs,
 } from "../cli/metadata-dirs"
 import { toolByName } from "../tools/catalog"
 import { tmpProject } from "./helpers/tmp-project"
 import { expectClean } from "../../../simetra/test/support"
+import {
+  REPORT_FILE,
+  stockReportFiles,
+} from "../../../simetra/src/compiler/__tests__/fixtures/stock-report"
+import { uuid } from "../../../simetra/src/compiler/__tests__/helpers"
 
 const exec = promisify(execFile)
 const BIN = resolve(__dirname, "../../bin/simetra.mjs")
@@ -53,7 +58,7 @@ async function gitProject(): Promise<{ root: string; project: string }> {
 const BROKEN = "{ not json"
 
 const noStdin = async (): Promise<string> => ""
-const runAll = (cwd: string, extra: { staged?: boolean } = {}) =>
+const runAll = (cwd: string, extra: { staged?: boolean; base?: string } = {}) =>
   runTool(compile, { _: [], all: true, ...extra }, noStdin, cwd)
 
 // Компіляція кількох тек і робочих дерев git справжнім ланцюжком команди — бюджет `TOOL_PIPELINE`
@@ -271,14 +276,14 @@ describe("compile --all / --staged", TOOL_PIPELINE, () => {
 
     it("a repo without commits has an empty baseline", async () => {
       const { root, project } = await gitProject()
-      expect(await readHeadMetadata(root, "metadata")).toEqual(new Map())
+      expect(await readBaseMetadata(root, "metadata")).toEqual(new Map())
       expect(project).toBeTruthy()
       expect((await runAll(root)).exitCode).toBe(0)
     })
 
-    it("readHeadMetadata keys are relative to the metadata dir", async () => {
+    it("readBaseMetadata keys are relative to the metadata dir", async () => {
       const { root } = await committed()
-      const head = await readHeadMetadata(root, "metadata")
+      const head = await readBaseMetadata(root, "metadata")
       expect(head?.has("project.meta.json")).toBe(true)
       expect(head?.has("catalogs/Contract/Contract.meta.json")).toBe(true)
     })
@@ -286,11 +291,249 @@ describe("compile --all / --staged", TOOL_PIPELINE, () => {
     it("outside git compile warns that assigned-once fields are not checked", async () => {
       const p = await tmpProject()
       roots.push(p.root)
-      expect(await readHeadMetadata(p.root, "metadata")).toBeUndefined()
+      expect(await readBaseMetadata(p.root, "metadata")).toBeUndefined()
       const r = await runAll(p.root)
       expect(r.exitCode).toBe(0)
-      expect(r.stderr).toContain("assigned-once fields are not checked")
+      expect(r.stderr).toContain(
+        "assigned-once fields and the content of reports are not checked"
+      )
       expect(r.stderr.match(/warning:/g)).toHaveLength(1)
+    })
+  })
+
+  // Закомічене `HEAD` не відрізняє від бази, тож суддя тут — лише `--base`.
+  describe("--base: the common ancestor with another commit", () => {
+    type Json = Record<string, unknown>
+    type Report = { measures: Json[] }
+    const REGISTER = "metadata/accumulation-registers/Stock/Stock.meta.json"
+    const REPORT = `metadata/${REPORT_FILE}`
+    const EXTRA = uuid(710_001)
+    const NEXT = uuid(710_002)
+    const LAST = uuid(710_003)
+
+    const commit = async (root: string, message = "step") => {
+      await git(root, "add", "-A")
+      await git(root, "commit", "-q", "-m", message)
+    }
+    const edit = async (
+      root: string,
+      path: string,
+      change: (data: Json) => void
+    ) => {
+      const file = join(root, path)
+      const data = JSON.parse(await readFile(file, "utf8")) as Json
+      change(data)
+      await writeFile(file, JSON.stringify(data))
+    }
+    /** Показник `extra`; без `patch` — прибрати його. */
+    const measure = (root: string, patch?: Json) =>
+      edit(root, REPORT, (data) => {
+        const report = data as Report
+        report.measures = report.measures.filter((m) => m.name !== "extra")
+        if (patch === undefined) return
+        report.measures.push({
+          name: "extra",
+          source: "stock",
+          resource: "qty",
+          value: "receipt",
+          ...patch,
+        })
+      })
+    const relabel = (root: string) =>
+      edit(root, REGISTER, (data) => {
+        data.kindLabel = "other_stock"
+      })
+
+    /** `main` зі звітом і гілка `work` від нього. */
+    async function branched() {
+      const root = await emptyDir()
+      await git(root, "init", "-q", "-b", "main")
+      await git(root, "config", "user.email", "t@example.com")
+      await git(root, "config", "user.name", "t")
+      for (const [path, text] of stockReportFiles()) {
+        await mkdir(dirname(join(root, "metadata", path)), { recursive: true })
+        await writeFile(join(root, "metadata", path), text)
+      }
+      await measure(root, { id: EXTRA })
+      await commit(root, "init")
+      await git(root, "checkout", "-q", "-b", "work")
+      return root
+    }
+    const codes = (r: { stdout: string }) =>
+      [...r.stdout.matchAll(/ error ([a-z.-]+)/g)].map((m) => m[1]).sort()
+
+    it("sees committed changes that HEAD hides, of fields assigned once and of reports", async () => {
+      const root = await branched()
+      await relabel(root)
+      await measure(root, { id: EXTRA, value: "expense" })
+      await commit(root)
+      expect(codes(await runAll(root))).toEqual([])
+      const r = await runAll(root, { base: "main" })
+      expect(r.exitCode).toBe(1)
+      expect(codes(r)).toEqual([
+        "identity.assigned-once-changed",
+        "report.content-changed",
+      ])
+    })
+
+    it("does not blame a branch for what main changed after it", async () => {
+      const root = await branched()
+      await git(root, "checkout", "-q", "main")
+      await relabel(root)
+      await commit(root)
+      await git(root, "checkout", "-q", "work")
+      await measure(root, { id: EXTRA, title: { en: "Extra" } })
+      await commit(root)
+      expect(codes(await runAll(root, { base: "main" }))).toEqual([])
+
+      // Злиттєвий коміт, який CI перевіряє в PR: предок — уже вершина main.
+      await git(root, "merge", "-q", "--no-edit", "main")
+      expect(codes(await runAll(root, { base: "main" }))).toEqual([])
+      await measure(root, { id: EXTRA, value: "expense" })
+      await commit(root)
+      expect(codes(await runAll(root, { base: "main" }))).toEqual([
+        "report.content-changed",
+      ])
+    })
+
+    it("sees an id that came back with other content, though each step was clean", async () => {
+      const root = await branched()
+      for (const step of [undefined, { id: EXTRA, value: "expense" }]) {
+        await measure(root, step)
+        expect(codes(await runAll(root))).toEqual([])
+        await commit(root)
+      }
+      expect(codes(await runAll(root, { base: "main" }))).toEqual([
+        "report.content-changed",
+      ])
+    })
+
+    it("accepts a chain of replacements", async () => {
+      const root = await branched()
+      for (const step of [
+        { id: NEXT, value: "expense", replaces: [EXTRA] },
+        { id: LAST, value: "closing", replaces: [NEXT, EXTRA] },
+      ]) {
+        await measure(root, step)
+        await commit(root)
+      }
+      expect(codes(await runAll(root, { base: "main" }))).toEqual([])
+    })
+
+    it("judges the index with --staged", async () => {
+      const root = await branched()
+      await relabel(root)
+      await commit(root)
+      expect(codes(await runAll(root, { staged: true }))).toEqual([])
+      expect(codes(await runAll(root, { staged: true, base: "main" }))).toEqual(
+        ["identity.assigned-once-changed"]
+      )
+    })
+
+    it("warns that a moved directory counts as new", async () => {
+      const root = await branched()
+      await mkdir(join(root, "app"))
+      await git(root, "mv", "metadata", "app/metadata")
+      await commit(root)
+      const r = await runAll(root, { base: "main" })
+      expect(r.exitCode).toBe(0)
+      expect(r.stderr).toContain("app/metadata is not in the base commit")
+      expect((await runAll(root)).stderr).toBe("")
+    })
+
+    it.each<[string, string, (root: string) => Promise<string | void>, string]>(
+      [
+        ["an empty value", "", async () => {}, "has no value"],
+        ["an unknown commit", "nope", async () => {}, 'no commit "nope"'],
+        ["a negated commit", "^main", async () => {}, 'no commit "^main"'],
+        [
+          "a commit of another history",
+          "alien",
+          async (root) => {
+            await git(root, "checkout", "-q", "--orphan", "alien")
+            await commit(root)
+            await git(root, "checkout", "-q", "work")
+          },
+          "no common ancestor. Rule",
+        ],
+        [
+          "a shallow clone",
+          "origin/main",
+          async (root) => {
+            await relabel(root)
+            await commit(root)
+            const clone = await emptyDir()
+            await git(clone, "clone", "-q", "--depth=1", `file://${root}`, "c")
+            return join(clone, "c")
+          },
+          "clone is shallow",
+        ],
+        [
+          "a repository without commits",
+          "main",
+          async (root) => {
+            await rm(join(root, ".git"), { recursive: true })
+            await git(root, "init", "-q")
+            await git(root, "add", "-A")
+          },
+          "has no commits",
+        ],
+        [
+          "a directory outside git",
+          "main",
+          (root) => rm(join(root, ".git"), { recursive: true }),
+          "not in a Git repository",
+        ],
+      ]
+    )("refuses %s", async (_, base, prepare, text) => {
+      const root = await branched()
+      const at = (await prepare(root)) ?? root
+      const r = await runAll(at, { base })
+      expect(r.exitCode).toBe(2)
+      expect(r.stderr).toContain("compile.base-unavailable")
+      expect(r.stderr).toContain(text)
+    })
+
+    it("refuses the index of a directory that is gone from the working tree", async () => {
+      const root = await branched()
+      await rename(join(root, "metadata"), join(root, "aside"))
+      const r = await runAll(root, { staged: true, base: "main" })
+      expect(r.exitCode).toBe(2)
+      expect(r.stderr).toContain("no directory metadata")
+    })
+
+    it("a hook of a linked worktree compares too, though Git sets GIT_DIR there", async () => {
+      const root = await branched()
+      const linked = join(await emptyDir(), "linked")
+      await git(root, "worktree", "add", "-q", "-b", "side", linked)
+      const hook = join(root, ".git/hooks/pre-commit")
+      const seen = join(linked, "seen")
+      await writeFile(
+        hook,
+        `#!/bin/sh\necho "$GIT_DIR" > "${seen}"\nexec node "${BIN}" compile --all --staged\n`,
+        { mode: 0o755 }
+      )
+      await relabel(linked)
+      await git(linked, "add", "metadata")
+      await expect(git(linked, "commit", "-m", "step")).rejects.toMatchObject({
+        stderr: expect.stringContaining("identity.assigned-once-changed"),
+      })
+      // Стан, який судимо: Git справді передав хукові `GIT_DIR`.
+      expect((await readFile(seen, "utf8")).trim()).not.toBe("")
+    })
+
+    it("the command passes the flag on, also without a value", async () => {
+      const root = await branched()
+      await relabel(root)
+      await commit(root)
+      const run = (...args: string[]) =>
+        exec("node", [BIN, "compile", "--all", ...args], { cwd: root }).then(
+          () => 0,
+          (e: { code: number }) => e.code
+        )
+      expect(
+        await Promise.all([run(), run("--base", "main"), run("--base")])
+      ).toEqual([0, 1, 2])
     })
   })
 })

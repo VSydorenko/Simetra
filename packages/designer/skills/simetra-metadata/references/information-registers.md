@@ -6,8 +6,8 @@ value before a document; a taken record key; a change of the periodicity.
 An information register keeps one record per key: the scope, the dimensions and,
 in a periodic register, the period.
 
-Contents: periodicity; writing records from code; writing records from a screen
-(`writeRecords`); `expected`; refusals of a write; who may write; posting
+Contents: periodicity; writing records from code; the standard form and writing records
+from your own screen (`writeRecords`); `expected`; refusals of a write; who may write; posting
 refused; a plan that refuses the periodicity.
 
 ```json
@@ -177,18 +177,15 @@ not change it.
   import that names no price gets the same one as a person. It reads `sliceLast`
   with `at: ctx.at(date)` and the products in `where` with `in`, at most 200 at
   a time.
-- Name both the product and the date in `whenChanged`:
-  `["lines.product", "date"]`. Without the date the prices of the old date stay.
-- After another date tell a price of the register from a typed one: read the
-  prices on `ctx.at(previous)`, where `previous` comes from the change of the date
-  in `cause.changed`. A line with the same price gets the new one; another price is
-  typed by a person, keep it. No `previous`: change nothing. Compare numbers, not
-  texts: the form gives `10.5`, the register `10.50`.
-- Return a line without the key `price` with its `ref` and still without `price`:
-  the person is typing there. Return every line: one you leave out is removed.
+- Name the product in `whenChanged`: `["lines.product"]`. A chosen product takes its
+  price on the date of the document; another date then leaves the prices as they are.
+  Whether a new date should price the lines again is a decision of the application.
+- Return every line: one you leave out is removed. Change only the lines whose product is
+  in `cause.changed`.
 - In `beforeWrite` a line without `price` gets it only when the line is new or
   names another product; otherwise a change of the quantity would change the price.
-- Give the changed amounts in the same answer: form code does not run after it.
+- Give the changed amounts in the same answer: form code does not run after it. A price
+  the person typed while the server was counting stays, and the form code counts its amount.
 - An empty price means there is no record up to that date, or the person has no
   `read` on the register: the read gives no rows, not an error. Give the role of
   the document `read` on the register, and let posting require the price.
@@ -214,10 +211,27 @@ default form does not offer it.
 - The tab is there only for a person with `read` on the register, and not for a
   new record. Every read is narrowed to the record of the card.
 - A register with `sliceLast` marks the records in force today with «In force».
+- With the right to write an independent register the person adds, changes and
+  deletes records there; the dimension of the card is shown and cannot be changed.
 
 ## Write records from a screen: `writeRecords`
 
-A screen writes with `writeRecords` of `useWriter()` (`writerOf(runtime)`
+The standard screen of an independent register (`RegisterHost`) already has a
+form: it adds, changes and deletes records, asks before deleting, shows a change
+made by someone else and offers to keep yours or take theirs, and is read-only
+without `write`. Write your own only when you need another look. Its limits:
+
+- A role with `append` and no `write` gets no «Add»: the form needs `write`.
+- A record the rights stop showing while `read` on the register stays is
+  reported as deleted.
+- The record has no version. After a lost answer, when a colleague meanwhile
+  deleted the new record or restored the old one unchanged, the form says «not
+  saved» although the attempt had landed; saving again creates the record again
+  or ends in a conflict.
+- A reload closes the open form, and the first «Back» after it changes nothing
+  visible.
+
+Your own screen writes with `writeRecords` of `useWriter()` (`writerOf(runtime)`
 outside React), not with `runtime.run`: the call is a mutation with a status, and
 the views of the register are read again after it. The operations are those of
 `write`, by logical names, all over one register, and `merge` and `replace`

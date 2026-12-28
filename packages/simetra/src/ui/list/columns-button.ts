@@ -3,7 +3,6 @@ import {
   createElement,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactElement,
@@ -14,6 +13,7 @@ import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Notice } from "../primitives/notice"
 import { Popover } from "../primitives/popover"
+import { moved, useRowFocus } from "../primitives/row-focus"
 import { Switch } from "../primitives/switch"
 import { RefusalText } from "../refusal"
 import { UnreadableText } from "../settings/unreadable-text"
@@ -94,30 +94,13 @@ function ColumnsForm({
     shown.some(({ name }) => name === column.name)
   const rows = [...shown, ...available.filter((column) => !isShown(column))]
   const list = useRef<HTMLUListElement | null>(null)
-  // Рядок переїжджає разом із тим, що в ньому натиснуто, і браузер забирає
-  // фокус: вертаємо його на той самий елемент рядка.
-  const moved = useRef<{ name: string; part: string } | undefined>(undefined)
+  const keepFocus = useRowFocus(list, "column")
   // Форма стоїть у порталі, і запит контейнера списку її не бачить: ширину
   // питаємо в самого списку, коли форму відкрито.
   const [narrow] = useState(isNarrow)
-  useLayoutEffect(() => {
-    const last = moved.current
-    if (last === undefined) return
-    moved.current = undefined
-    ;[...(list.current?.querySelectorAll<HTMLElement>("[data-column]") ?? [])]
-      .find((row) => row.dataset.column === last.name)
-      ?.querySelector<HTMLElement>(last.part)
-      ?.focus()
-  })
   const move = (at: number, by: number) => {
-    const next = [...shown]
-    const [column] = next.splice(at, 1)
-    next.splice(at + by, 0, column!)
-    moved.current = {
-      name: column!.name,
-      part: `[data-move="${by < 0 ? "up" : "down"}"]`,
-    }
-    edit.show(next)
+    keepFocus(shown[at]!.name, `[data-move="${by < 0 ? "up" : "down"}"]`)
+    edit.show(moved(shown, at, by))
   }
 
   return createElement(
@@ -159,7 +142,7 @@ function ColumnsForm({
             // Порожній список себе не пояснює: остання колонка лишається.
             disabled: on && shown.length === 1,
             onChange: () => {
-              moved.current = { name: column.name, part: "input" }
+              keepFocus(column.name, "input")
               edit.show(
                 on
                   ? shown.filter(({ name }) => name !== column.name)
