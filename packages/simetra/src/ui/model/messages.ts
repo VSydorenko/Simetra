@@ -448,6 +448,8 @@ export const en = {
     "The period and the filters of the whole report act here too. Those below are added, for this table only.",
   "report.ownOrder": "An order of its own, not that of the whole report",
   "report.byName": "by name",
+  "report.closedLeftOut":
+    "Rows you have no access to are left out of the report.",
   "report.noFields": "no fields yet",
   "report.structureOf": "Structure of the report",
   "report.markMeasures": "measures of its own",
@@ -1103,6 +1105,8 @@ export const uk: Record<MessageKey, string> = {
     "Період і відбори всього звіту діють і тут. Нижче — додаткові, лише для цієї таблиці.",
   "report.ownOrder": "Свій порядок, а не як у всього звіту",
   "report.byName": "за назвою",
+  "report.closedLeftOut":
+    "Рядки, до яких у вас немає доступу, у звіт не входять.",
   "report.noFields": "полів ще немає",
   "report.structureOf": "Структура звіту",
   "report.markMeasures": "свої показники",

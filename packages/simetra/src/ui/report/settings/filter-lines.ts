@@ -34,8 +34,18 @@ import {
   type ScreenField,
 } from "../screen-filters"
 import type { ReportScreen } from "../use-report-screen"
-import type { FieldChoice, FieldChoices } from "./field-choice"
+import { isThrough, type FieldChoice, type FieldChoices } from "./field-choice"
 import { FieldWindow, wayText } from "./field-window"
+import {
+  asKind,
+  MEASURE_KIND_NAMES,
+  MEASURE_KINDS,
+  measureCondition,
+  measureFilter,
+  MeasureForm,
+  type MeasureCondition,
+  type MeasureKind,
+} from "./measure-filter"
 import { RowButton } from "./setting-rows"
 import { NamedSelect } from "./tab-parts"
 
@@ -47,9 +57,9 @@ interface Line {
   readonly filter?: ReportFilter | undefined
   readonly isOn: boolean
   /** The kind chosen while there is no value of it yet. */
-  readonly kind?: ConditionKind | undefined
+  readonly kind?: ConditionKind | MeasureKind | undefined
   /** What was entered of the other kinds: a kind chosen again brings it back. */
-  readonly aside: ReadonlyMap<ConditionKind, ReportFilter>
+  readonly aside: ReadonlyMap<ConditionKind | MeasureKind, ReportFilter>
 }
 
 export interface FilterLinesProps {
@@ -94,12 +104,12 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
     ...{ id: next.current++, aside: new Map() },
   })
 
-  /** Поле чи показник колонкою форми умови; немає — за ним не відібрати. */
+  const isMeasure = (id: string) => entry.measures.some((one) => one.id === id)
+  /** Поле колонкою форми умови; немає — за ним не відібрати. */
   const fieldOf = (id: string): ScreenField | undefined => {
-    const attribute = entry.measures.some((one) => one.id === id)
-      ? reportCellAttribute(id)
-      : (filterAttribute({ report: entry, catalog }, id) ??
-        choices.find({ field: id })?.attribute)
+    const attribute =
+      filterAttribute({ report: entry, catalog }, id) ??
+      choices.find({ field: id })?.attribute
     if (attribute === undefined) return undefined
     const column = { name: id, attribute: { ...attribute, name: id } }
     const kinds = kindsOf(column)
@@ -157,6 +167,10 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
       ? filterMember(of, id, words).title
       : wayText(choice)
   }
+  const isBehind = (id: string) => {
+    const choice = choices.find({ field: id })
+    return choice !== undefined && isThrough(choice)
+  }
   const [isAdding, setAdding] = useState(false)
   const byField = useFilterChoices(choices, screen)
 
@@ -165,6 +179,34 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
     { ref: list, className: "simetra-lines" },
     props.children,
     lines.map((line) => {
+      const shell = {
+        ...{ key: line.id, line },
+        onSwitch: () => change(line, { isOn: !line.isOn }),
+        onRemove: () => remove(line),
+      }
+      if (line.field !== undefined && isMeasure(line.field)) {
+        const measure = line.field
+        const said = line.filter && measureCondition(line.filter)
+        if (line.filter === undefined || said !== undefined)
+          return createElement(MeasureLine, {
+            ...{ ...shell, measure, said, title: titleOf(measure) },
+            onKind(kind) {
+              const aside = new Map(line.aside)
+              if (said !== undefined) aside.set(said.kind, line.filter!)
+              const same = said && asKind(said, kind)
+              const filter =
+                same === undefined
+                  ? aside.get(kind)
+                  : measureFilter(measure, same)
+              change(line, { kind, aside, filter, isOn: filter !== undefined })
+            },
+            onNumbers(kind, numbers) {
+              const filter = measureFilter(measure, { kind, numbers })
+              if (filter !== undefined)
+                change(line, { kind, filter, isOn: true })
+            },
+          })
+      }
       const field = line.field === undefined ? undefined : fieldOf(line.field)
       const condition =
         line.filter && field && conditionOf(field, line.filter, timezone)
@@ -180,10 +222,9 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
               }),
             })
       return createElement(FilterLine, {
-        key: line.id,
-        ...{ line, title, condition },
+        ...{ ...shell, title, condition },
+        isThrough: line.field !== undefined && isBehind(line.field),
         field: isSaid ? field : undefined,
-        onSwitch: () => change(line, { isOn: !line.isOn }),
         onKind(kind) {
           const before = condition && conditionKind(condition)
           const aside = new Map(line.aside)
@@ -225,9 +266,12 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
           )
           if (filter !== undefined) change(line, { filter, isOn: true })
         },
-        onRemove: () => remove(line),
         shown:
-          shown === undefined || line.field === undefined || !isSaid
+          shown === undefined ||
+          line.field === undefined ||
+          !isSaid ||
+          // Показник серед швидких відборів не стоїть.
+          isMeasure(line.field)
             ? undefined
             : {
                 isOn: shown.has(line.field),
@@ -250,7 +294,9 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
           title: message("report.filterByField"),
           choices: byField,
           refusalOf: ({ field }) =>
-            field === undefined || fieldOf(field.field) !== undefined
+            field === undefined ||
+            isMeasure(field.field) ||
+            fieldOf(field.field) !== undefined
               ? undefined
               : message("report.noFilterBy"),
           onTake: ({ field }) => {
@@ -306,24 +352,32 @@ function useFilterChoices(
   return is
 }
 
-function FilterLine(props: {
-  line: Line
-  title: ReactNode
-  field: ScreenField | undefined
-  condition: ListCondition | undefined
-  shown: { isOn: boolean; toggle(this: void): void } | undefined
+interface ShellProps {
+  readonly line: Line
+  readonly title: ReactNode
   onSwitch(this: void): void
-  onKind(this: void, kind: ConditionKind): void
-  onCondition(this: void, condition: ListCondition): void
   onRemove(this: void): void
-}): ReactElement {
-  const { line, title, field, condition, shown } = props
+}
+
+/** What every line has: the mark, the name, the condition with its value, «Remove». */
+function LineShell(
+  props: ShellProps & {
+    /** The title stands for the whole filter: nothing to choose beside it. */
+    isWhole?: boolean
+    kinds: readonly { value: string; label: string }[]
+    kind: string | undefined
+    onKind(this: void, kind: string): void
+    /** The value in words; none is chosen yet without it. */
+    value: ReactNode
+    /** Without a form the condition has no value to enter. */
+    form: ((close: (this: void) => void) => ReactNode) | undefined
+    shown?: { isOn: boolean; toggle(this: void): void } | undefined
+    note?: string
+  }
+): ReactElement {
+  const { line, title, isWhole = false, kinds, kind, form, shown, note } = props
   const { message } = useTexts()
   const id = useId()
-  const kind =
-    line.kind ??
-    (condition === undefined ? field?.kinds[0] : conditionKind(condition))
-  const column = field?.column
   return createElement(
     "div",
     {
@@ -344,11 +398,11 @@ function FilterLine(props: {
       "label",
       {
         ...{ htmlFor: id, className: "simetra-lines__title" },
-        "data-whole": field === undefined ? "" : undefined,
+        "data-whole": isWhole ? "" : undefined,
       },
       title
     ),
-    column === undefined || kind === undefined
+    isWhole || kind === undefined
       ? null
       : createElement(
           Fragment,
@@ -360,17 +414,12 @@ function FilterLine(props: {
               `${message("filter.kind")}: `,
               title
             ),
-            options: field!.kinds.map((one) => ({
-              value: one,
-              label: message(KIND_LABELS[one]),
-            })),
-            value: kind,
+            ...{ options: kinds, value: kind },
             onChange: (next) => {
-              const found = field!.kinds.find((one) => one === next)
-              if (found !== undefined && found !== kind) props.onKind(found)
+              if (next !== null && next !== kind) props.onKind(next)
             },
           }),
-          kind === "empty"
+          form === undefined
             ? createElement("span")
             : createElement(Popover, {
                 trigger: [
@@ -383,33 +432,14 @@ function FilterLine(props: {
                       title,
                       ": "
                     ),
-                    condition === undefined
-                      ? message("value.notSelected")
-                      : createElement(ConditionText, {
-                          ...{ column, condition, rowScope: null },
-                          isBare: true,
-                        })
+                    props.value ?? message("value.notSelected")
                   ),
                   createElement(ChevronDown, {
                     ...{ key: "glyph", size: "1em", "aria-hidden": true },
                   }),
                 ],
-                label: String(message("report.bound")),
-                children: (close) =>
-                  createElement(ConditionForm, {
-                    key: kind,
-                    ...{ columns: [column], titleOf: () => String(title) },
-                    filter: new Map(
-                      condition === undefined
-                        ? []
-                        : [[column.name, condition] as const]
-                    ),
-                    ...{ kind, rowScope: null },
-                    onApply: (_, given) => {
-                      close()
-                      props.onCondition(given)
-                    },
-                  }),
+                label: message("report.bound"),
+                children: form,
               })
         ),
     shown === undefined
@@ -432,6 +462,114 @@ function FilterLine(props: {
     createElement(RowButton, {
       ...{ part: "remove", words: message("action.remove"), of: title },
       ...{ glyph: X, onClick: props.onRemove },
-    })
+    }),
+    note === undefined
+      ? null
+      : createElement("p", { className: "simetra-lines__note" }, note)
   )
+}
+
+function FilterLine(
+  props: ShellProps & {
+    field: ScreenField | undefined
+    /** An attribute behind a reference: the row it stands in may be closed. */
+    isThrough: boolean
+    condition: ListCondition | undefined
+    shown: { isOn: boolean; toggle(this: void): void } | undefined
+    onKind(this: void, kind: ConditionKind): void
+    onCondition(this: void, condition: ListCondition): void
+  }
+): ReactElement {
+  const { field, isThrough, condition, onKind, onCondition, ...shell } = props
+  const { message } = useTexts()
+  const kinds = field?.kinds ?? []
+  const kind =
+    kinds.find((one) => one === shell.line.kind) ??
+    (condition === undefined ? kinds[0] : conditionKind(condition))
+  const column = field?.column
+  return createElement(LineShell, {
+    ...{ ...shell, kind, isWhole: column === undefined },
+    kinds: kinds.map((one) => ({
+      ...{ value: one, label: message(KIND_LABELS[one]) },
+    })),
+    onKind(next) {
+      const found = kinds.find((one) => one === next)
+      if (found !== undefined) onKind(found)
+    },
+    // Чого людина не бачить, того й «крім» не пропустить: підсумок менший за повний.
+    ...(isThrough && kind === "except"
+      ? { note: message("report.closedLeftOut") }
+      : {}),
+    value:
+      condition &&
+      column &&
+      createElement(ConditionText, {
+        ...{ column, condition, rowScope: null, isBare: true },
+      }),
+    form:
+      column === undefined || kind === undefined || kind === "empty"
+        ? undefined
+        : (close) =>
+            createElement(ConditionForm, {
+              key: kind,
+              ...{ columns: [column], titleOf: () => String(shell.title) },
+              filter: new Map(
+                condition === undefined
+                  ? []
+                  : [[column.name, condition] as const]
+              ),
+              ...{ kind, rowScope: null },
+              onApply: (_, given) => {
+                close()
+                onCondition(given)
+              },
+            }),
+  })
+}
+
+/** A measure compared with a number: it judges the rows after they are summed. */
+function MeasureLine(
+  props: Omit<ShellProps, "title"> & {
+    title: string
+    measure: string
+    said: MeasureCondition | undefined
+    onKind(this: void, kind: MeasureKind): void
+    onNumbers(this: void, kind: MeasureKind, numbers: readonly string[]): void
+  }
+): ReactElement {
+  const { measure, said, onKind, onNumbers, ...shell } = props
+  const { message } = useTexts()
+  const kind =
+    MEASURE_KIND_NAMES.find((one) => one === shell.line.kind) ??
+    said?.kind ??
+    "gt"
+  const column = { name: measure, attribute: reportCellAttribute(measure) }
+  const [from, to] = said?.numbers ?? []
+  return createElement(LineShell, {
+    ...{ ...shell, kind },
+    kinds: MEASURE_KIND_NAMES.map((one) => ({
+      ...{ value: one, label: message(MEASURE_KINDS[one]) },
+    })),
+    onKind(next) {
+      const found = MEASURE_KIND_NAMES.find((one) => one === next)
+      if (found !== undefined) onKind(found)
+    },
+    value:
+      said &&
+      createElement(ConditionText, {
+        column,
+        condition: kind === "range" ? { from, to } : { eq: from },
+        ...{ rowScope: null, isBare: true },
+      }),
+    form: (close) =>
+      createElement(MeasureForm, {
+        ...{ key: kind, measure, kind, title: shell.title },
+        numbers: said?.numbers ?? [],
+        onApply: (numbers) => {
+          close()
+          onNumbers(kind, numbers)
+        },
+      }),
+    note: message("report.totalsAll"),
+  })
 }

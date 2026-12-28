@@ -16,6 +16,7 @@ import {
 } from "simetra/data"
 import { DataRuntimeProvider, type ReportChoice } from "simetra/data/react"
 import type {
+  CatalogEntry,
   CatalogEntryReport,
   DataResponse,
   ReportResultPart,
@@ -31,6 +32,10 @@ import {
   ok,
 } from "../../../data/__tests__/support"
 import { settle } from "../../../data/store/__tests__/core-support"
+import {
+  catalogEntry,
+  catalogEntryAttribute,
+} from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"
@@ -154,13 +159,15 @@ function open(
     openCard?: NavigationAdapter["openCard"]
     reportItems?: ReportItems
     log?: (entry: unknown) => void
+    /** Objects beside those of the example. */
+    objects?: readonly CatalogEntry[]
   } = {},
   initial?: ReportChoice
 ) {
   const whole = {
     ...clientCatalog(),
     timezone: "Europe/Kyiv",
-    objects: [...catalog.byId.values(), TARGET],
+    objects: [...catalog.byId.values(), TARGET, ...(app.objects ?? [])],
     registers,
     reports: [entry],
   }
@@ -172,6 +179,7 @@ function open(
           // Вікно налаштувань питає право на кожен об'єкт каталогу екрана.
           objects: [
             ...RUNTIME_OBJECTS,
+            ...(app.objects ?? []),
             ...[...catalog.byId.values()].filter((one) =>
               RUNTIME_OBJECTS.every(({ id }) => id !== one.id)
             ),
@@ -1843,8 +1851,7 @@ describe("the settings window", () => {
     expect(row()).toBeNull()
   })
 
-  // Редактора умови за показником вікно не має: лише слова й «Прибрати».
-  it("shows a filter by a measure in words, keeps it with «Form» and can remove it", async () => {
+  it("a filter by a measure is a comparison with a number, and goes away with its line", async () => {
     const filters = [
       { where: { attribute: QUANTITY, op: "gt" as const, value: "100" } },
     ]
@@ -1852,20 +1859,25 @@ describe("the settings window", () => {
     const o = open(ENTRY, undefined, {}, { settings })
     await settle(o)
     await tab("Filter")
-    const row = () =>
-      inWindow().getByText(/Quantity is greater than/, {
-        selector: ".simetra-lines__title",
-      }).textContent
-    expect(row()).toContain("100")
+    const line = () =>
+      document.querySelector<HTMLElement>(
+        `[data-region="selected"] [data-field-id="${QUANTITY}"]`
+      )!
+    expect(line().querySelector('[role="combobox"]')!.textContent).toBe(
+      "is greater than"
+    )
+    expect(line().textContent).toContain("Quantity: 100")
+    // Діє після згортання: підсумок лишається повним, і про це сказано.
+    expect(line().textContent).toContain(en["report.totalsAll"])
+    // Серед швидких відборів показник не стоїть.
+    expect(line().textContent).not.toContain(en["report.onScreen"])
     expect(document.body.textContent).not.toContain(QUANTITY)
     await press("Form")
     expect(sent[0]!.settings.filters).toEqual(filters)
     await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
     await settle(o)
     await tab("Filter")
-    fireEvent.click(
-      inWindow().getByRole("button", { name: /^Remove: Quantity/ })
-    )
+    fireEvent.click(line().querySelector('[data-part="remove"]')!)
     await later()
     await press("Form")
     expect(sent[1]!.settings).not.toHaveProperty("filters")
@@ -2168,6 +2180,57 @@ describe("the settings window", () => {
         expect(lines()[0]!.textContent).toContain(en["record.unreadable"])
       })
 
+      it("«except» by a field behind a reference says that closed rows are left out", async () => {
+        const GROUP = id(14)
+        // Товар → його група: обидва посилання, друге — за першим.
+        const holder = catalogEntry({
+          ...{ id: id(644), kind: "Catalog", name: "Ware", kindLabel: "ware" },
+          attributes: [
+            ...TARGET.attributes,
+            catalogEntryAttribute({
+              ...{ id: id(645), name: "group", type: "Ref" },
+              ref: { object: TARGET.id, constraint: "group" },
+            }),
+          ],
+        })
+        const [register] = catalog.registerById.values()
+        const to = { client: TARGET.id, product: holder.id } as const
+        const columns = register!.movements!.columns.map((column) =>
+          column.name === "client" || column.name === "product"
+            ? {
+                ...column,
+                ref: { object: to[column.name], constraint: column.name },
+              }
+            : column
+        )
+        const entry: CatalogEntryReport = {
+          ...ENTRY,
+          fields: [
+            ...ENTRY.fields,
+            {
+              ...{ id: GROUP, name: "group", title: { en: "Group" } },
+              from: [
+                {
+                  ...{ source: id(2), attribute: "product" },
+                  through: { object: holder.id, attribute: "group" },
+                },
+              ],
+            },
+          ],
+          variants: [{ ...BY_CLIENT, screen: [CLIENT, GROUP], filters: [] }],
+        }
+        const o = open(entry, [registerOf(columns)], { objects: [holder] })
+        await settle(o)
+        const note = en["report.closedLeftOut"]
+        expect(lines()).toHaveLength(2)
+        for (const line of lines()) expect(line.textContent).not.toContain(note)
+        await kindTo(lines()[0]!, "except")
+        await kindTo(lines()[1]!, "except")
+        // Сам вимір видно завжди: закритими бувають рядки за посиланням.
+        expect(lines()[0]!.textContent).not.toContain(note)
+        expect(lines()[1]!.textContent).toContain(note)
+      })
+
       it("by a measure too, but never by the period", async () => {
         await opened()
         await tab("Filter")
@@ -2188,10 +2251,17 @@ describe("the settings window", () => {
         )
         expect(offered).not.toContain("Period")
         await take("Quantity")
-        await enter(lines().at(-1)!, "5")
+        const line = () => lines().at(-1)!
+        await enter(line(), "5")
+        // Інше порівняння тримає число, діапазон просить друге.
+        await kindTo(line(), "is at most")
+        expect(line().textContent).toContain("5")
+        await kindTo(line(), "range")
+        expect(line().textContent).toContain(en["value.notSelected"])
+        await kindTo(line(), "is at most")
         await press("Form")
-        expect(sent[1]!.settings.filters?.at(-1)).toMatchObject({
-          where: { attribute: QUANTITY },
+        expect(sent[1]!.settings.filters?.at(-1)).toEqual({
+          where: { attribute: QUANTITY, op: "lte", value: "5" },
         })
       })
 
