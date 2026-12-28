@@ -88,42 +88,36 @@ describe("the record key of an information register", () => {
 })
 
 describe("the catalogs", () => {
-  const document = (c: { objects: readonly { name: string }[] }) =>
-    c.objects.find((o) => o.name === "RateChange")
-
-  it("the document names the register it writes; the client gets no table", () => {
-    const register = {
-      kind: "InformationRegister",
-      name: "ContractRates",
+  it("a register that documents write carries the constraint of its key; the client gets the fields", () => {
+    const of = (c: { registers?: readonly { name: string }[] }) =>
+      c.registers!.find((r) => r.name === "ContractRates")!
+    const { key } = registerKeyContracts(model).find(
+      (r) => r.table.name === "contract_rates"
+    )!
+    expect(of(catalog)).toMatchObject({
+      movements: { table: { name: "contract_rates" } },
+      constraints: expect.arrayContaining([
+        { name: key!.constraint, kind: "unique", columns: key!.columns },
+      ]),
+    })
+    expect(of(catalog)).not.toHaveProperty("operations")
+    const client = of(buildClientCatalog(catalog, model))
+    expect(client).not.toHaveProperty("constraints")
+    expect(client).toMatchObject({
       title: { uk: "Ставки договорів" },
-    }
-    const names = ["org", "contract", "period", "recorder"]
-    const server = document(catalog)
-    expect(server).toMatchObject({
-      recordKeys: [
-        {
-          register,
-          fields: names.map((name) => ({ name })),
-          table: { name: "contract_rates" },
-        },
-      ],
+      movements: {
+        columns: expect.arrayContaining([
+          expect.objectContaining({
+            name: "contract",
+            title: { uk: "Договір" },
+          }),
+        ]),
+      },
     })
-    const [key] = (
-      document(buildClientCatalog(catalog, model)) as unknown as {
-        recordKeys: object[]
-      }
-    ).recordKeys
-    expect(Object.keys(key!)).toEqual(["register", "fields"])
-    expect(key).toMatchObject({
-      register,
-      fields: [{}, { title: { uk: "Договір" } }, {}, {}],
-    })
-  })
-
-  it("a document that writes no such register has no key", () => {
+    // Рухи накопичення ключа запису не мають
     expect(
-      catalog.objects.find((o) => o.name === "ServiceAccrual")
-    ).not.toHaveProperty("recordKeys")
+      catalog.registers!.find((r) => r.name === "IncomeExpenses")
+    ).not.toHaveProperty("constraints")
   })
 
   it("periodicity: only information registers; neither the read hash nor the judgement asks it", () => {
@@ -148,7 +142,6 @@ describe("the catalogs", () => {
         ...r,
         periodicity: undefined,
       })),
-      objects: catalog.objects.map((o) => ({ ...o, recordKeys: undefined })),
     })
     expect(judgeCatalogCompatibility(catalog, before)).toEqual({
       status: "compatible",

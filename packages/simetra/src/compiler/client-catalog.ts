@@ -98,11 +98,6 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("presentation", o.presentation),
   ...present("search", o.search),
   saveMode: o.saveMode,
-  // Без таблиці й обмеження: вони лише для T3.
-  ...present(
-    "recordKeys",
-    o.recordKeys?.map(({ register, fields }) => ({ register, fields }))
-  ),
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
 })
@@ -134,6 +129,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   readHash: r.readHash,
   signal: r.signal,
   ...present("rights", r.rights),
+  ...present("kernelHash", r.kernelHash),
 })
 
 // Звіт без колонок SQL, віртуальної таблиці, ознаки публічного читання й

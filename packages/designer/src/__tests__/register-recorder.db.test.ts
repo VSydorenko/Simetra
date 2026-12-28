@@ -10,7 +10,9 @@ import { fromPgPool, type CommandRuntime } from "simetra/server"
 import { ORG_KIND_ID } from "../../../simetra/test/support"
 import { heldPostingTarget } from "./posting-runtime.support"
 import {
+  BLIND_WRITER,
   LABELS,
+  NEWEST,
   NOTICE,
   NOTICE_WRITER,
   PRICES,
@@ -288,15 +290,35 @@ it("a register without a scope and dimensions: one last record in the full order
   expect(await newest(docs[0]!.id)).toEqual([])
 })
 
-it("one document with the same key twice is refused by the register and its fields", async () => {
-  const error = await commandRefusal(posted("Quote", MOMENT, 6, 6))
-  expect(error).toMatchObject({
+it("one document with the same key twice is refused by the register and its fields, also without the right to read it", async () => {
+  const taken = {
     code: "command.constraint",
     reason: "register.record-key-taken",
     object: PRICES,
     attributes: ["org", "item", "period", "recorder"],
-  })
+  }
+  expect(await commandRefusal(posted("Quote", MOMENT, 6, 6))).toMatchObject(
+    taken
+  )
+  const reader = user
+  user = (await seedMember(env.owner, [env.users.org!], [BLIND_WRITER])).user
+  try {
+    expect(await commandRefusal(posted("Quote", MOMENT, 6, 6))).toMatchObject(
+      taken
+    )
+  } finally {
+    user = reader
+  }
   expect(await slice(6, null)).toEqual([])
+  // `Newest` не читає жодна роль, а назвати його ключ каталог усе одно має чим
+  expect(
+    env.catalog.registers!.find((r) => r.name === NEWEST.name)?.constraints
+  ).toContainEqual(
+    expect.objectContaining({
+      kind: "unique",
+      columns: ["period", "recorder_type", "recorder_id"],
+    })
+  )
 })
 
 it("posting reads the price in force before its own document, also when it is posted again", async () => {

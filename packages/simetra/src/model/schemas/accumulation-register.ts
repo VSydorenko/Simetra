@@ -1,7 +1,11 @@
 import { z } from "zod"
 import { publicReadSchema } from "./public-read"
 import { accessSchema, customActionsSchema } from "./rights"
-import { registerAttributesSchema, registerFieldSchema } from "./attribute"
+import {
+  refuseMaxBytes,
+  registerAttributesSchema,
+  registerFieldSchema,
+} from "./attribute"
 import {
   elementNameSchema,
   metadataIdSchema,
@@ -82,6 +86,7 @@ export const accumulationRegisterSchema = z.strictObject({
       "Resources: the summed value fields of a record; Integer or Numeric only.",
   }),
   attributes: registerAttributesSchema
+    .superRefine((attributes, ctx) => refuseMaxBytes(attributes, ctx))
     .default([])
     .meta({ description: "Attributes: extra information of a record." }),
 })

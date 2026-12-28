@@ -15,7 +15,9 @@ import {
 } from "../schemas/attribute"
 import { constantSchema } from "../schemas/constant"
 import { tabularSectionSchema } from "../schemas/tabular-section"
+import { accumulationRegisterSchema } from "../schemas/accumulation-register"
 import { registerAttributesSchema } from "../schemas/attribute"
+import { informationRegisterSchema } from "../schemas/information-register"
 
 const schema = z.object(valueTypeShape).superRefine(refineValueType)
 
@@ -572,8 +574,8 @@ describe("attribute load", () => {
 })
 
 // `maxBytes` (`docs/architecture/server-command.md` «Межі входу»): лише для
-// значень без межі типу; реквізит регістра його не задає — регістр у каталозі
-// рантайму лише читається (`docs/architecture/registers.md` «Каталог рантайму»).
+// значень без межі типу; реквізит регістра задає його лише там, де записи
+// пише команда, — у незалежного регістра відомостей.
 describe("attribute maxBytes", () => {
   const issues = (
     schema: z.ZodType,
@@ -584,7 +586,13 @@ describe("attribute maxBytes", () => {
       path: i.path,
     }))
   const typeRule = "type.max-bytes-type"
-  const registerProbe = z.strictObject({ attributes: registerAttributesSchema })
+  const limited = { attributes: [{ name: "a", type: "Text", maxBytes: 1 }] }
+  const refusedOfRegister = [
+    {
+      rule: "attribute.max-bytes-not-allowed",
+      path: ["attributes", 0, "maxBytes"],
+    },
+  ]
 
   it.each<[string, z.ZodType, Record<string, unknown>, unknown[]]>([
     ["Text", attributeSchema, { name: "a", type: "Text", maxBytes: 1 }, []],
@@ -620,15 +628,27 @@ describe("attribute maxBytes", () => {
       [{ rule: typeRule, path: ["maxBytes"] }],
     ],
     [
-      "a register attribute",
-      registerProbe,
-      { attributes: [{ name: "a", type: "Text", maxBytes: 1 }] },
-      [
-        {
-          rule: "attribute.max-bytes-not-allowed",
-          path: ["attributes", 0, "maxBytes"],
-        },
-      ],
+      "an independent information register",
+      informationRegisterSchema,
+      { kind: "InformationRegister", name: "Rates", ...limited },
+      [],
+    ],
+    [
+      "a subordinate information register",
+      informationRegisterSchema,
+      {
+        kind: "InformationRegister",
+        name: "Rates",
+        writeMode: "RecorderSubordinate",
+        ...limited,
+      },
+      refusedOfRegister,
+    ],
+    [
+      "an accumulation register",
+      accumulationRegisterSchema,
+      { kind: "AccumulationRegister", name: "Stock", ...limited },
+      refusedOfRegister,
     ],
   ])("%s", (_, schema, input, expected) => {
     expect(issues(schema, input)).toEqual(expected)

@@ -385,12 +385,18 @@ function registersOf(
         if (element.id !== undefined) roles.set(element.id, role)
       }
     }
+    const write = model.registerWrites.find(
+      (w) => w.objectId === contract.registerId
+    )
+    const namesOf = (columns: readonly { name: string }[] = []) =>
+      columns.map((c) => c.name)
     const described = attributes(
       fields,
       table,
       {
-        insert: new Set(),
-        update: new Set(),
+        // Ключ запису лише вставляють: інший ключ — інший запис.
+        insert: new Set([...namesOf(write?.key), ...namesOf(write?.fields)]),
+        update: new Set(namesOf(write?.fields)),
         references: [
           // Цілі пар — з метаданих регістра, як у ядра об'єкта.
           ...resolver.attributes(
@@ -582,7 +588,26 @@ function registersOf(
         ? rightsOf(object.id, described, { table }, facts)
         : {}),
     }
-    registers.push({ ...entry, readHash: registerReadHashOf(entry) })
+    const operations = write && {
+      write: {
+        function: { schema: write.function.schema, name: write.function.name },
+        key: namesOf(write.key),
+      },
+    }
+    registers.push({
+      ...entry,
+      readHash: registerReadHashOf(entry),
+      ...(operations === undefined
+        ? {}
+        : {
+            operations,
+            kernelHash: kernelHashOf(operations),
+          }),
+      // Ключ запису тримає `UNIQUE`: за його іменем T3 називає регістр і поля.
+      ...(contract.recordKey === undefined
+        ? {}
+        : { constraints: constraints(table, facts) }),
+    })
   }
   return registers.length === 0
     ? {}
@@ -703,9 +728,12 @@ function adoptedFactsOf(
 /**
  * The kernel contract hash of a catalog entry (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): SHA-256 of
  * the canonical form of its operations — command functions and contexts.
- * An entry without operations hashes the empty form.
+ * An entry without operations hashes the empty form. The operations of a
+ * register carry the columns of the record key.
  */
-export function kernelHashOf(operations: RuntimeObject["operations"]): string {
+export function kernelHashOf(
+  operations: RuntimeObject["operations"] | RuntimeRegister["operations"]
+): string {
   // Лише форма ядра: перейменування, подання, права й новий реквізит хешу не
   // змінюють, тож стара збірка після сумісної зміни пише далі.
   return sha256HexSync(canonicalize(operations ?? {}))
@@ -856,7 +884,6 @@ function runtimeObject(
       object.kind,
       object.data as { saveMode?: SaveMode }
     ),
-    ...recordKeysOf(object.id, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {
@@ -1210,68 +1237,6 @@ function operationsOf(
         }
       : {}),
   }
-}
-
-/**
- * Ключі запису підлеглих регістрів, у які документ пише рухи: запису в
- * `registers` такий регістр не має, а відмова зайнятого ключа мусить його назвати.
- */
-function recordKeysOf(
-  documentId: string,
-  model: CompiledModel
-): Pick<RuntimeObject, "recordKeys"> {
-  const written = new Set(
-    model.contracts.posting
-      .find((p) => p.documentId === documentId)
-      ?.movements.map((m) => m.registerId)
-  )
-  const recordKeys = registerKeyContracts(model).flatMap(
-    ({ registerId, subordinate, table: at, key }) => {
-      // Ключ без полів назвати нічим: такий регістр тримає один запис
-      if (!subordinate || !key?.columns.length || !written.has(registerId))
-        return []
-      const register = must(
-        model.objects.find((o) => o.id === registerId),
-        registerId
-      )
-      const table = must(
-        model.physical.tables.find(
-          (t): t is ObjectTable =>
-            isObjectTable(t) && t.schema === at.schema && t.name === at.name
-        ),
-        at.name
-      )
-      const entity = must(objectEntity(model, register), register.name)
-      const fields = entityFields(model, table, {
-        standard: entity.standard,
-        elements: entity.elements,
-      })
-      return [
-        {
-          register: {
-            id: registerId,
-            kind: register.kind,
-            name: register.name,
-            ...present("title", labelsOf(register.data).title),
-          },
-          table: { schema: at.schema, name: at.name },
-          constraint: key.constraint,
-          // У порядку ключа: виміри, далі період. Пара — одне поле: ключ
-          // називає обидві її колонки.
-          fields: key.columns
-            .flatMap((c) => fields.filter((f) => f.columns[0] === c))
-            .map((f) => ({
-              name: f.name,
-              ...present(
-                "title",
-                f.standard?.title ?? labelsOf(f.element).title
-              ),
-            })),
-        },
-      ]
-    }
-  )
-  return recordKeys.length === 0 ? {} : { recordKeys }
 }
 
 /**

@@ -38,6 +38,8 @@ export const document = (
 })
 export const WRITER = uuid(99401)
 export const NOTICE_WRITER = uuid(99402)
+/** Проводить документи, але регістра `Prices` не читає. */
+export const BLIND_WRITER = uuid(99405)
 const ACTIONS = ["read", "create", "update", "post", "unpost"]
 
 const field = (n: number, name: string) => ({
@@ -190,6 +192,12 @@ export const pricesLayer = (periodicity = "Recorder"): Layer => {
     }),
     ...recorder(99430, "Quote"),
     ...recorder(99440, "Recall"),
+    [ROLE_FILE("BlindWriter")]: role(
+      BLIND_WRITER,
+      "BlindWriter",
+      { scopeKind: "org" },
+      { grants: [grant(KINDS.map(document), ACTIONS, "any")] }
+    ),
     [ROLE_FILE("PriceWriter")]: role(
       WRITER,
       "PriceWriter",

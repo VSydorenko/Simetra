@@ -812,6 +812,56 @@ describe("register entries of the catalogs", () => {
   })
 })
 
+// Клієнт судить про запис за `kernelHash`, а сервер — за `operations`: одне без
+// другого дало б форму запису там, де його немає. Обмеження має й підлеглий
+// регістр: за ними називають зайнятий ключ.
+describe("the write operation of a register entry", () => {
+  const { movements, ...rest } = runtimeRegister({ virtualTables: [] })
+  const write = {
+    ...rest,
+    kind: "InformationRegister",
+    records: movements!,
+    operations: {
+      write: {
+        function: { schema: "public", name: "stock_write" },
+        key: movements!.key,
+      },
+    },
+    kernelHash: KERNEL_HASH,
+    constraints: [],
+  } as const
+  const without = (key: keyof typeof write) => {
+    const copy: Record<string, unknown> = { ...write }
+    delete copy[key]
+    return copy
+  }
+  const paths = (register: object) =>
+    runtimeCatalogSchema
+      .safeParse({ ...runtimeCatalog(), registers: [register] })
+      .error?.issues.map((i) => i.path) ?? []
+
+  it.each<[string, object, (string | number)[][]]>([
+    ["all three", write, []],
+    ["no operations", without("operations"), [["registers", 0, "kernelHash"]]],
+    ["no kernelHash", without("kernelHash"), [["registers", 0, "kernelHash"]]],
+    [
+      "no constraints",
+      without("constraints"),
+      [["registers", 0, "constraints"]],
+    ],
+    [
+      "a key other than that of the records",
+      {
+        ...write,
+        operations: { write: { ...write.operations.write, key: ["org_id"] } },
+      },
+      [["registers", 0, "operations"]],
+    ],
+  ])("%s", (_name, register, expected) => {
+    expect(paths(register)).toEqual(expected)
+  })
+})
+
 describe("client catalog: the rules of a catalog the data runtime relies on", () => {
   const organization = {
     ...catalogEntry({ name: "Organization" }),
