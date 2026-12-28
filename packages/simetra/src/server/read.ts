@@ -79,6 +79,11 @@ const VERSION_CAST: BaseCastType = "bigint"
 export const ident = (name: string) => `"${name.replaceAll('"', '""')}"`
 /** A string literal quoted for SQL text. */
 export const literal = (text: string) => `'${text.replaceAll("'", "''")}'`
+/** The SQL text of a moment: fixed-width UTC with microseconds, as `normalDateTime`. */
+// Текст не залежить від поясу й `DateStyle` сесії. Функції — зі схемою: точніше
+// за типами перевантаження в `public` інакше підмінило б відповідь.
+export const utcText = (moment: string) =>
+  `pg_catalog.to_char(${moment} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
 
 /** A statement of a read: catalog identifiers and bound parameters only. */
 export interface ReadStatement {

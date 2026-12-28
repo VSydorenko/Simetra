@@ -27,6 +27,7 @@ import {
   type CallJournal,
 } from "./call-scope"
 import { Chain, factsOf } from "./batch-version"
+import type { CallLimit } from "./call-limit"
 import type { TransactionHandle } from "./db-transaction"
 import {
   actForbidden,
@@ -80,6 +81,10 @@ export interface RuntimeState {
   readRoles: { user?: string; anonymous: string }
   /** Time budget of one `run` call with its retries, ms (`docs/architecture/server-command.md` «Час»). */
   budgetMs: number
+  /** Time budget of one `trial` transaction, ms. */
+  trialBudgetMs: number
+  /** The limit of simultaneous `trial` calls of one user. */
+  trialLimit: CallLimit
   /** `lock_timeout` of a command transaction, ms. */
   lockTimeoutMs: number
   /**
@@ -376,6 +381,34 @@ export function claimsText(
     if (error instanceof CommandFailure) throw error
     throw new CommandFailure(INTERNAL)
   }
+}
+
+/**
+ * Application code that leaves nothing behind: one `trial` transaction within
+ * the user's limit of simultaneous calls. The body gets the queue of a command
+ * under the command role; its value is the answer, the transaction always
+ * rolls back.
+ */
+// Місце беруть до з'єднання: понад межу виклик не чекає пулу, який межа й
+// береже.
+export async function runTrial<T>(
+  state: RuntimeState,
+  claims: ClaimsText,
+  body: (tx: TransactionHandle) => Promise<T>
+): Promise<T> {
+  rejectNested()
+  return state.trialLimit(subjectOf(claims), async () =>
+    valueOrThrow(
+      await inTransaction(state, "trial", { claims, role: "command" }, body)
+    )
+  )
+}
+
+/** `sub` тексту, який отримає база: геттер сесії дав би межі інший ключ. */
+function subjectOf(claims: ClaimsText): string {
+  const sent = sessionClaimsSchema.safeParse(JSON.parse(claims))
+  if (!sent.success) throw new CommandFailure(UNAUTHENTICATED)
+  return sent.data.sub
 }
 
 /** A command: validation, attempts with retry, then `afterCommit` (§6.5). */

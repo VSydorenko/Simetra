@@ -39,7 +39,7 @@ import {
   type DatabaseClient,
   type DatabaseError,
 } from "./port"
-import { ident, literal } from "./read"
+import { ident, literal, utcText } from "./read"
 import { headsOf, isShellHead } from "./session-rules"
 import type { ClaimsText, RuntimeState, Statement } from "./transaction"
 
@@ -113,12 +113,15 @@ const transactionTimeout = (param: string) =>
 // Режим злиття сигналів скидається тут же: значення з
 // `ALTER ROLE … SET` ролі входу інакше гасило б сигнал на фазу з першої фази.
 // Порожній рядок — не режим злиття: `simetra.signal` гасить лише точне значення.
+// Годинник бази — тим самим оператором: «зараз» хука (`ctx.at`) одне на спробу
+// й не коштує кругового запиту.
 const COMMAND_CLAIMS_TEXT =
   `${CLAIMS_TEXT}, pg_catalog.set_config(${literal(SIGNAL_MODE_SETTING)}, '', true), ` +
   `pg_catalog.set_config('statement_timeout', $2, true), ` +
   `pg_catalog.set_config('lock_timeout', $3, true), ` +
   `pg_catalog.set_config('idle_in_transaction_session_timeout', $4, true), ` +
-  transactionTimeout("$4")
+  `${transactionTimeout("$4")}, ` +
+  `${utcText("pg_catalog.transaction_timestamp()")} AS now`
 // Налаштування транзакції читання — теж одним оператором
 // (`docs/architecture/data-read.md` «Транзакція й пакет»): `set_config('role',
 // …, true)` діє як `SET LOCAL ROLE`, тож роль — без окремого кругового запиту.
@@ -420,10 +423,11 @@ async function runAttempts<T>(
  * Режими оболонки (`docs/architecture/server-transaction.md` «Рядок режиму»):
  * закрита таблиця, ключ — об'єднання літералів. `write` — команда й короткі
  * записи; `read` — читання поза знімком; `snapshot` — де кілька операторів
- * мусять бачити один знімок; `start` — створення рантайму, до якого стану
+ * мусять бачити один знімок; `trial` — код застосунку над одним знімком, що
+ * нічого не лишає по собі; `start` — створення рантайму, до якого стану
  * рантайму ще немає.
  */
-export type TransactionMode = "write" | "read" | "snapshot" | "start"
+export type TransactionMode = "write" | "read" | "snapshot" | "trial" | "start"
 
 /** Ролі, на які тіло перемикається через `asRole`: закритий перелік. */
 type ShellRole = "command" | "files"
@@ -563,9 +567,8 @@ type Sum<T> = { value: T } | { terminal: Terminal; exit: Exit }
 
 /**
  * Бюджет часу режиму (`docs/architecture/server-transaction.md` «Рядок
- * режиму»): `command` — межа команди перед кожним оператором і перед `COMMIT`,
- * бюджет `budgetMs`; `read` — {@link ReadBudget} без прелюдії перед `COMMIT`,
- * бюджет `readBudgetMs`; `none` — без межі.
+ * режиму»): `command` — межа команди перед кожним оператором і на межі кінця;
+ * `read` — {@link ReadBudget} без прелюдії перед `COMMIT`; `none` — без межі.
  */
 type Budget = "command" | "read" | "none"
 
@@ -586,6 +589,8 @@ interface ModeRow<C> {
   /** Мапер режиму; `state` — `undefined` лише в режимі `start`. */
   map(state: RuntimeState | undefined): Mapper
   budget: Budget
+  /** Тривалість бюджету, мс; `state` — `undefined` лише в режимі `start`. */
+  budgetMs(state: RuntimeState | undefined): number
   /**
    * Повтор усієї транзакції на `40001`/`40P01`
    * (`docs/architecture/server-transaction.md` «Рядок режиму»); інакше — мапер.
@@ -593,6 +598,11 @@ interface ModeRow<C> {
   retry: boolean
   /** Кадр команди `inCommand` на проміжок `BEGIN`…доля з'єднання. */
   frame: boolean
+  /**
+   * Кінець після тіла, що повернулось: `rollback` — ніколи `COMMIT`, а значення
+   * стоїть за будь-якої відповіді `ROLLBACK`, бо ефекту в нього немає.
+   */
+  end: "commit" | "rollback"
   /**
    * Збій `COMMIT`: `judge` — відмова за мапером із `commitSent`; `stands` —
    * транзакція лише читала, значення стоїть, доля з'єднання — від мапера.
@@ -603,7 +613,7 @@ interface ModeRow<C> {
 }
 
 /**
- * What the body of a `write` transaction, its phases and hooks see of the
+ * What the body of a `write` or `trial` transaction, its phases and hooks see of the
  * transaction queue: they send statements and ask for a refusal; recording a
  * refusal, the budget and the end of the transaction belong to the shell.
  * The same object as the queue, not a wrapper: hooks compare it by identity.
@@ -649,6 +659,12 @@ export interface TransactionHandle {
   user: string
   act: { sub: string } | undefined
   actClaim: boolean
+  /**
+   * The clock of the database at the start of the attempt, fixed-width UTC with
+   * microseconds: "now" of `ctx.at`. `undefined` until the setup statement
+   * answered it.
+   */
+  readonly now: string | undefined
   /**
    * Counts `count` phases the server starts on its own (a `ctx.run` call,
    * deletion-mark targets) in one synchronous step; `false` when the attempt
@@ -733,6 +749,7 @@ class Transaction implements TransactionHandle {
    * (`claims ? 'act'`), а не лише `act` з рядковим `sub`.
    */
   actClaim = false
+  now: string | undefined
   /** Породжені фази спроби: їх почав сервер, а не вхідний пакет (Ф1). */
   private spawnedPhases = 0
   /** Цілі позначки спроби, з усіх коренів: замки ієрархій спільні до `COMMIT`. */
@@ -997,7 +1014,8 @@ class Transaction implements TransactionHandle {
   /**
    * Кроки 3–5 вироку (server-transaction.md «Вирок і власник кінця
    * транзакції») після тіла, що повернулось: `true` — значення стоїть,
-   * з'єднання вже звільнено; `false` — відмова в пам'яті.
+   * з'єднання вже звільнено; `false` — відмова в пам'яті. Режим із кінцем
+   * `rollback` проходить ту саму межу, але замість `COMMIT` відкочує.
    */
   async #commit(): Promise<boolean> {
     if (this.#terminal !== undefined) return false
@@ -1009,7 +1027,8 @@ class Transaction implements TransactionHandle {
         return false
       }
       // Нижча межа — лише коли далі йде `COMMIT`; її відмова — у пам'яті.
-      if (!this.#leftWork) await this.prelude(undefined).catch(() => undefined)
+      if (!this.#leftWork && this.row.end === "commit")
+        await this.prelude(undefined).catch(() => undefined)
     }
     // Межа відмов — одна синхронна точка: пам'ять і ознака без `await` до
     // `client.query(COMMIT)`; відмова до неї — `COMMIT` не йде, лише
@@ -1017,6 +1036,12 @@ class Transaction implements TransactionHandle {
     // злив позаду), тож `commitSent` маперу дає лише сам `COMMIT`.
     if (this.#leftWork) this.fail(refusal(INTERNAL))
     if (this.#terminal !== undefined) return false
+    if (this.row.end === "rollback") {
+      this.#mark("rolled_back")
+      this.#fated = true
+      await endFailed(this.client, false, this.record)
+      return true
+    }
     let answer: { tag: string } | { raw: unknown }
     // `in-doubt` — лише в транзакції запису: у читанні значення стоїть і
     // без відповіді `COMMIT`.
@@ -1308,6 +1333,12 @@ interface WriteConfig {
   role: ShellRole
 }
 
+/** Конфігурація режиму `trial`: код застосунку — лише під роллю команд. */
+interface TrialConfig {
+  claims: ClaimsText
+  role: "command"
+}
+
 /** Конфігурація режимів читання: claims і роль запиту (чи сховища). */
 interface ReadConfig {
   claims: ClaimsText
@@ -1319,6 +1350,7 @@ interface ModeConfig {
   write: WriteConfig
   read: ReadConfig
   snapshot: ReadConfig
+  trial: TrialConfig
   start: undefined
 }
 
@@ -1349,6 +1381,38 @@ const stateOf = (state: RuntimeState | undefined): RuntimeState => {
   return state
 }
 
+/**
+ * Налаштування режимів із кодом застосунку: claims, межі часу від бюджету
+ * `budgetMs` режиму, годинник бази й роль.
+ */
+async function commandSetup(
+  queue: Transaction,
+  { claims, role }: WriteConfig,
+  { lockTimeoutMs }: RuntimeState,
+  budgetMs: number,
+  deadline: number
+): Promise<void> {
+  // `statement_timeout` — від залишку бюджету: повтор після витраченого
+  // часу не отримує повної стелі.
+  const ms = timeoutMs(
+    Math.min(STATEMENT_CEILING_MS, deadline - performance.now())
+  )
+  const { rows } = await Transaction.own(
+    queue,
+    statement(
+      COMMAND_CLAIMS_TEXT,
+      claims,
+      String(ms),
+      String(lockTimeoutMs),
+      String(budgetMs + 1000)
+    )
+  )
+  const now = rows[0]?.now
+  if (typeof now === "string") queue.now = now
+  queue.useStatementTimeout(ms)
+  await queue.asRole(role)
+}
+
 /** Налаштування читання: claims, стеля оператора, запобіжник і роль запиту. */
 async function readSetup(
   queue: Transaction,
@@ -1375,8 +1439,10 @@ const READ_ROW = {
   setup: readSetup,
   map: readMap,
   budget: "read",
+  budgetMs: (runtime) => stateOf(runtime).readBudgetMs,
   retry: false,
   frame: false,
+  end: "commit",
   commitFailure: "stands",
   handle: (queue) => queue.body(),
 } satisfies Omit<ModeRow<ReadConfig>, "begin">
@@ -1388,25 +1454,9 @@ const READ_ROW = {
 const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
   write: {
     begin: "BEGIN ISOLATION LEVEL READ COMMITTED",
-    async setup(queue, { claims, role }, runtime, deadline) {
+    setup: (queue, config, runtime, deadline) => {
       const state = stateOf(runtime)
-      // `statement_timeout` — від залишку бюджету: повтор після витраченого
-      // часу не отримує повної стелі.
-      const ms = timeoutMs(
-        Math.min(STATEMENT_CEILING_MS, deadline - performance.now())
-      )
-      await Transaction.own(
-        queue,
-        statement(
-          COMMAND_CLAIMS_TEXT,
-          claims,
-          String(ms),
-          String(state.lockTimeoutMs),
-          String(state.budgetMs + 1000)
-        )
-      )
-      queue.useStatementTimeout(ms)
-      await queue.asRole(role)
+      return commandSetup(queue, config, state, state.budgetMs, deadline)
     },
     map: (runtime) => {
       const state = stateOf(runtime)
@@ -1414,8 +1464,10 @@ const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
         terminalOf(raw, state, phase, commitSent, error, deletes)
     },
     budget: "command",
+    budgetMs: (runtime) => stateOf(runtime).budgetMs,
     retry: true,
     frame: true,
+    end: "commit",
     commitFailure: "judge",
     handle: (queue) => queue,
   },
@@ -1427,6 +1479,25 @@ const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
     begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
     ...READ_ROW,
   },
+  // Код застосунку без наслідків: `READ ONLY` відмовляє запис, а відкат гасить
+  // і те, чого `READ ONLY` не забороняє (`NOTIFY`). Кадр і повна черга — як у
+  // команди: хук діє через той самий `ctx`, а виклик рантайму з нього записав би
+  // справді.
+  trial: {
+    begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    setup: (queue, config, runtime, deadline) => {
+      const state = stateOf(runtime)
+      return commandSetup(queue, config, state, state.trialBudgetMs, deadline)
+    },
+    map: readMap,
+    budget: "command",
+    budgetMs: (runtime) => stateOf(runtime).trialBudgetMs,
+    retry: false,
+    frame: true,
+    end: "rollback",
+    commitFailure: "stands",
+    handle: (queue) => queue,
+  },
   // Створення рантайму: стану ще немає, тож без налаштувань і бюджету;
   // каталогу немає — мапер без нього.
   start: {
@@ -1434,8 +1505,10 @@ const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
     setup: async () => {},
     map: () => (raw, _phase, _commitSent, error) => startTerminal(raw, error),
     budget: "none",
+    budgetMs: () => Infinity,
     retry: false,
     frame: false,
+    end: "commit",
     commitFailure: "stands",
     handle: (queue) => queue.body(),
   },
@@ -1500,12 +1573,6 @@ async function attempt<C, T>(
   return row.frame ? inCommand({ command, tx: queue, depth: 0 }, run) : run()
 }
 
-/** Бюджет рядка, мс: відлік — разом із чеканням з'єднання. */
-function budgetOf(budget: Budget, state: RuntimeState | undefined): number {
-  if (budget === "none") return Infinity
-  return stateOf(state)[budget === "command" ? "budgetMs" : "readBudgetMs"]
-}
-
 /**
  * Вхід за рядком режиму: спроби (повтор — лише в рядку з повтором) з одним
  * дедлайном бюджету й однією ознакою команди на весь виклик. Пакет журналу —
@@ -1521,7 +1588,8 @@ function enter<C, T>(
   const journal = currentCall()
   return runAttempts(
     row.retry ? stateOf(runtime).maxAttempts : 1,
-    budgetOf(row.budget, runtime),
+    // Відлік — разом із чеканням з'єднання.
+    row.budgetMs(runtime),
     (command, deadline, n) =>
       attempt(source, runtime, row, config, deadline, command, journal, n, body)
   )
@@ -1531,7 +1599,8 @@ function enter<C, T>(
  * Єдина оболонка транзакції сервера: з'єднання, `BEGIN`, налаштування режиму,
  * тіло, `COMMIT` і доля з'єднання. Результат — сума `#finish`: значення чи
  * `Terminal` з виходом тіла. `write` сам повторює спроби: тіло виконується
- * на кожну спробу, тож знімок входу копіює саме тіло. Читання розгортає
+ * на кожну спробу, тож знімок входу копіює саме тіло. `trial` завжди
+ * відкочує: значення тіла — єдиний його наслідок. Читання розгортає
  * {@link valueOrThrow}.
  */
 export function inTransaction<T>(
@@ -1542,13 +1611,19 @@ export function inTransaction<T>(
 ): Promise<Sum<T>>
 export function inTransaction<T>(
   state: RuntimeState,
+  mode: "trial",
+  config: TrialConfig,
+  body: (tx: TransactionHandle) => Promise<T>
+): Promise<Sum<T>>
+export function inTransaction<T>(
+  state: RuntimeState,
   mode: "read" | "snapshot",
   config: ReadConfig,
   body: (tx: ShellBody) => Promise<T>
 ): Promise<Sum<T>>
 export function inTransaction<T>(
   state: RuntimeState,
-  mode: "write" | "read" | "snapshot",
+  mode: "write" | "read" | "snapshot" | "trial",
   config: WriteConfig | ReadConfig,
   body: (tx: TransactionHandle) => Promise<T>
 ): Promise<Sum<T>> {

@@ -69,6 +69,7 @@ import {
 import { defaultSink } from "./default-sink"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
+import { callLimit } from "./call-limit"
 import {
   anomalyDetail,
   currentCall,
@@ -172,6 +173,18 @@ export interface CommandRuntimeOptions {
    * with `command.timeout`.
    */
   commandBudgetMs?: number
+  /**
+   * Time budget of one call that runs application code and always rolls back
+   * (`filling`), in milliseconds (integer ≥ 1000); default 5 000. A call past
+   * it rejects with `command.timeout`.
+   */
+  trialBudgetMs?: number
+  /**
+   * Simultaneous calls of one user that run application code and always roll
+   * back (`filling`), counted in this runtime (integer ≥ 1); default 4. A call
+   * over it rejects with `command.busy` before a connection is taken.
+   */
+  maxConcurrentTrials?: number
   /**
    * Operations of one `run` batch (integer 1…`BATCH_MAX`); default
    * `BATCH_MAX`. A longer batch rejects with `command.invalid`
@@ -921,6 +934,10 @@ export async function createCommandRuntime(
     limitSchema.parse(options.readStatementTimeoutMs) ?? 15_000
   const readBudgetMs = budgetSchema.parse(options.readBudgetMs) ?? 15_000
   const budgetMs = budgetSchema.parse(options.commandBudgetMs) ?? 60_000
+  const trialBudgetMs = budgetSchema.parse(options.trialBudgetMs) ?? 5_000
+  const trialLimit = callLimit(
+    limitSchema.parse(options.maxConcurrentTrials) ?? 4
+  )
   const lockTimeoutMs = limitSchema.parse(options.lockTimeoutMs) ?? 5_000
   const signalMergeThreshold =
     limitSchema.parse(options.signalMergeThreshold) ?? SIGNAL_MERGE_THRESHOLD
@@ -945,6 +962,8 @@ export async function createCommandRuntime(
         readTimeout,
         readBudgetMs,
         budgetMs,
+        trialBudgetMs,
+        trialLimit,
         lockTimeoutMs,
         signalMergeThreshold,
       }),
@@ -968,6 +987,8 @@ type Limits = Pick<
   | "readTimeout"
   | "readBudgetMs"
   | "budgetMs"
+  | "trialBudgetMs"
+  | "trialLimit"
   | "lockTimeoutMs"
   | "signalMergeThreshold"
 >

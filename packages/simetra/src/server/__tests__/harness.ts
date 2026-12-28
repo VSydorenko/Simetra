@@ -81,7 +81,10 @@ export const commandClaims = (
     ", pg_catalog.set_config('lock_timeout', $3, true)" +
     ", pg_catalog.set_config('idle_in_transaction_session_timeout', $4, true)" +
     ", CASE WHEN pg_catalog.current_setting('server_version_num')::int >= 170000" +
-    " THEN pg_catalog.set_config('transaction_timeout', $4, true) END",
+    " THEN pg_catalog.set_config('transaction_timeout', $4, true) END" +
+    // «Зараз» спроби — тим самим оператором.
+    ", pg_catalog.to_char(pg_catalog.transaction_timestamp() AT TIME ZONE 'UTC'," +
+    ` 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS now`,
   params: [JSON.stringify(session), statement, lock, idle],
 })
 /** `BEGIN` транзакції серверного читання: один знімок на всі частини. */
@@ -108,6 +111,8 @@ export const readSetup = (
     ", pg_catalog.set_config('role', $4, true)",
   params: [JSON.stringify(claims), statement, guard, role],
 })
+/** The database clock the default answers give to a command. */
+export const HARNESS_NOW = "2026-06-15T09:30:00.123456Z"
 /** The row version epoch the default answers give. */
 export const HARNESS_EPOCH = "f".repeat(64)
 
@@ -197,6 +202,7 @@ export function answer(
   params: readonly (string | null)[] = []
 ): Answer {
   if (text.includes("current_user_id")) return { rows: [{ user_id: USER }] }
+  if (text === commandClaims().text) return { rows: [{ now: HARNESS_NOW }] }
   if (text.includes("applied_runtime_catalog"))
     return appliedCatalogAnswer(applied)
   // Факти про схему й функцію каталогу: база застосована.

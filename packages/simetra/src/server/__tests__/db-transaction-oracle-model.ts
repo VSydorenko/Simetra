@@ -1,7 +1,7 @@
 /**
  * Модель вичерпного оракула кінця транзакції: вирок — таблиця
  * `docs/architecture/server-transaction.md` «Вирок і власник кінця
- * транзакції» (рядки В1–В9) з кодами-літералами
+ * транзакції» (рядки В1–В10) з кодами-літералами
  * `docs/architecture/server-command.md` «Помилки», «Час», «Утрата з'єднання» —
  * чиста функція комбінації добутку й журнал за подією.
  * Файл нічого не імпортує з `src`: його читають як специфікацію, а оракул
@@ -10,7 +10,8 @@
 
 // --- виміри добутку ---------------------------------------------------------
 
-export type Mode = "write" | "write-attach" | "read" | "snapshot" | "start"
+export type Mode =
+  "write" | "write-attach" | "trial" | "read" | "snapshot" | "start"
 /**
  * Де відмова: відкриття (`connect`, `BEGIN`, перше налаштування — В1),
  * `body` — оператор `x` тіла, `prelude` — нижча межа бюджету (крок 3).
@@ -108,7 +109,7 @@ export interface Eager {
   state: OpState
   late: LateMethod | undefined
   /**
-   * Пізня дія — з коду поза кадром команди (лише `write`): мітка «з журналу»
+   * Пізня дія — з коду поза кадром команди (лише режими з хуками): мітка «з журналу»
    * не залежить від кадру.
    */
   outside?: true
@@ -140,6 +141,11 @@ export interface Lazy {
 
 export const isWrite = (mode: Mode) =>
   mode === "write" || mode === "write-attach"
+/**
+ * Режими з кодом застосунку: кадр команди, повна ручка тіла й бюджет команди.
+ * `trial` серед них, але не пише: його кінець — завжди `ROLLBACK`.
+ */
+export const runsHooks = (mode: Mode) => isWrite(mode) || mode === "trial"
 
 // --- відповіді порту й відмови тіла ------------------------------------------
 
@@ -186,7 +192,8 @@ export const HOOK_ENTRY_MESSAGE = "hook context used outside its hook"
 
 // --- вирок -------------------------------------------------------------------
 
-export type Row = "В1" | "В2" | "В3" | "В4" | "В5" | "В6" | "В7" | "В8" | "В9"
+export type Row =
+  "В1" | "В2" | "В3" | "В4" | "В5" | "В6" | "В7" | "В8" | "В9" | "В10"
 
 /** Запис, якого вирок вимагає: значення (чи мітка запису) і номер спроби. */
 export interface Wanted {
@@ -243,6 +250,7 @@ export interface Seen {
 export const BEGIN: Record<Mode, string> = {
   write: "BEGIN ISOLATION LEVEL READ COMMITTED",
   "write-attach": "BEGIN ISOLATION LEVEL READ COMMITTED",
+  trial: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
   read: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
   snapshot: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
   start: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
@@ -250,6 +258,7 @@ export const BEGIN: Record<Mode, string> = {
 export const SETUP: Record<Mode, string[]> = {
   write: ["claims", "role:simetra_command"],
   "write-attach": ["claims", "role:simetra_command"],
+  trial: ["claims", "role:simetra_command"],
   read: ["read-setup"],
   snapshot: ["read-setup"],
   start: [],
@@ -466,7 +475,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   // `BudgetExpired` — не відмова оператора: `x` до порту не
   // йде, а пам'ять лишається порожньою. Тіло, що ловить, дає значення;
   // тіло, що кидає її далі (`threw-failure` у стані `done`), — В3 з її кодом.
-  const readExpired = !isWrite(e.mode) && e.clock === "exhausted"
+  const readExpired = !runsHooks(e.mode) && e.clock === "exhausted"
   const xAnswer = () => {
     calls.push("x")
     if (fails("body")) refused(kind as Exclude<Kind, "ok">)
@@ -491,7 +500,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
       // Тіло повернулось — злив виконує й поставлене до виходу; кинуло —
       // оператор, що ще не почався, відмовляє без порту й без пам'яті.
       if (returned) {
-        if (isWrite(e.mode) && e.clock === "exhausted") {
+        if (runsHooks(e.mode) && e.clock === "exhausted") {
           record({ code: "command.timeout", destroy: false })
         } else if (!readExpired) {
           if (lowered) prelude()
@@ -531,7 +540,7 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
   }
   // В5 старше за В4: вичерпаний бюджет вирішує й тоді, коли тіло
   // лишило роботу; запис про пізню дію лишається (журнал — за подією).
-  if (isWrite(e.mode) && e.clock === "exhausted") {
+  if (runsHooks(e.mode) && e.clock === "exhausted") {
     return end("В5", "command.timeout")
   }
   const leftWork =
@@ -550,6 +559,17 @@ function attemptVerdict(e: Eager, lazy: Lazy, seen: Seen): AttemptExpected {
     if (memory !== undefined) return end("В2", memory)
   }
   if (leftWork) return end("В4", "command.internal")
+  // В10: `trial` не фіксує нічого; значення стоїть за будь-якої відповіді
+  // `ROLLBACK`, вона вирішує лише долю з'єднання.
+  if (e.mode === "trial") {
+    rollback()
+    return {
+      row: "В10",
+      result: { value: "value", transaction: "rolled_back" },
+      calls,
+      logs,
+    }
+  }
   calls.push("COMMIT")
   if (commitLogged(e.mode, lazy.commit)) {
     logs.push(
