@@ -617,6 +617,22 @@ function momentBound(
   )
 }
 
+/**
+ * Межа «до документа» — стан без самого документа: його запис на старішому
+ * моменті (документу змінили дату, період був обрізаний) кортеж не виключає.
+ * `IS NOT TRUE`: неповна пара не порожнить вибірку.
+ */
+function withoutDocument(
+  table: VirtualTableContract,
+  moment: MomentColumns
+): string {
+  const $ = parameters(table)
+  return (
+    `(${$("p_inclusive")} IS TRUE OR ` +
+    `(${moment.recorderType} ${op("=")} ${$("p_recorder_type")} AND ${moment.recorderId} ${op("=")} ${$("p_recorder_id")}) IS NOT TRUE)`
+  )
+}
+
 /** Віртуальні таблиці з рухів і похідних таблиць, а не з самих записів. */
 type MovementTableKind = Exclude<VirtualTableKind, "sliceLast">
 
@@ -709,11 +725,15 @@ function renderSlice(
     ? [moment.period, moment.recorderType, moment.recorderId]
     : [moment.period]
   const bound = `${at} IS NULL OR ${until}`
+  const own = [
+    ...(recorder === undefined ? [] : [column(recorder.active)]),
+    ...(byDocument ? [withoutDocument(table, moment)] : []),
+  ]
   return (
     `SELECT ${single ? "" : `DISTINCT ON (${key.join(", ")}) `}` +
     `${table.columns.map((c) => column(c.name)).join(", ")} ` +
     `FROM ${qualified(records.table)} t ` +
-    `WHERE ${recorder === undefined ? bound : `${column(recorder.active)} AND (${bound})`} ` +
+    `WHERE ${own.length === 0 ? bound : [...own, `(${bound})`].join(" AND ")} ` +
     `ORDER BY ${[...key, ...latest.map((c) => `${c} DESC`)].join(", ")}` +
     (single ? " LIMIT 1" : "")
   )

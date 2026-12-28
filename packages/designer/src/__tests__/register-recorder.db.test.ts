@@ -1,11 +1,21 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { channelTopic, type ObjectModule, type Operation } from "simetra/model"
+import {
+  channelTopic,
+  type HookContext,
+  type ObjectModule,
+  type Operation,
+} from "simetra/model"
 import { fromPgPool, type CommandRuntime } from "simetra/server"
 import { ORG_KIND_ID } from "../../../simetra/test/support"
-import { heldPostingTarget } from "./posting-runtime.support"
+import {
+  heldPostingFiles,
+  postingRuntimeFiles,
+} from "./posting-runtime.support"
 import {
   BLIND_WRITER,
+  INDEXATION,
+  INDEXER,
   LABELS,
   NEWEST,
   NOTICE,
@@ -17,6 +27,8 @@ import {
   TARIFF,
   WRITER,
   document,
+  indexationLayer,
+  indexationSql,
   pricesLayer,
   type Kind,
 } from "./register-recorder.support"
@@ -41,7 +53,11 @@ import {
  * DB, бо порядок кортежу, `UNIQUE` і межу виконує Postgres.
  */
 
-const target = heldPostingTarget(pricesLayer())
+const target = heldPostingFiles(async () =>
+  (await postingRuntimeFiles(pricesLayer(), indexationLayer())).set(
+    ...indexationSql()
+  )
+)
 let url = ""
 const login = heldLogin(() => url, "register_recorder")
 let env: Env
@@ -52,7 +68,7 @@ beforeAll(async () => {
   const opened = await target.open()
   url = opened.url
   env = { ...opened, ...(await login.open()) }
-  user = (await seedMember(env.owner, [env.users.org!], [WRITER])).user
+  user = (await seedMember(env.owner, [env.users.org!], [WRITER, INDEXER])).user
   commands = await runtime(env, fromPgPool(env.direct), { objectModules: {} })
 }, 120_000)
 afterAll(async () => {
@@ -85,6 +101,24 @@ async function act(action: "post" | "unpost", { kind, id }: Doc) {
     id,
     expectedVersion: Number(rows[0]!.version),
   })
+}
+
+/** Правка проведеного документа: клієнт зберігає й проводить одним пакетом. */
+async function repost(
+  name: Kind | typeof INDEXATION,
+  id: string,
+  values: object
+) {
+  const object = { kind: "Document" as const, name }
+  const { rows } = await env.owner.query<{ version: number }>(
+    `SELECT version::int AS version FROM public.${name.toLowerCase()} WHERE id = $1`,
+    [id]
+  )
+  const expectedVersion = rows[0]!.version
+  await run(
+    { action: "update", object, id, values, expectedVersion },
+    { action: "post", object, id }
+  )
 }
 
 /** Проведений документ; значення ресурсу в кожного своє, тож ним і впізнаємо. */
@@ -140,6 +174,7 @@ async function slice(
 
 const MOMENT = "2026-03-05T10:00:07.900Z"
 const EARLIER = "2026-03-05T10:00:07.899Z"
+const LATER = "2026-03-09T08:00:00.000Z"
 
 describe("documents of one moment", () => {
   it("keep one record each; the slice and the bound follow the kind label byte by byte, then the id", async () => {
@@ -316,51 +351,91 @@ it("one document with the same key twice is refused by the register and its fiel
   )
 })
 
-it("posting reads the price in force before its own document, also when it is posted again", async () => {
+it("every event reads the price without its own document, whatever date the document had", async () => {
   const item = 8
-  const seen: number[][] = []
+  const first = await posted("Quote", EARLIER, item)
+  const seen: Record<string, number[][]> = {}
+  // Момент пізніший за всі записи: власний старий відсіває не кортеж
+  const read = async (event: string, { ctx }: { ctx: HookContext }) => {
+    const { rows } = await ctx.read({
+      register: PRICES,
+      source: {
+        virtualTable: "sliceLast",
+        at: LATER,
+        recorder: { object: document("Quote"), id: ctx.id },
+      },
+      where: { attribute: "item", op: "eq", value: item },
+      limit: 10,
+    })
+    ;(seen[event] ??= []).push(rows.map((r) => r.amount as number))
+  }
   const module: ObjectModule<object> = {
-    async posting({ ctx }) {
-      const own = await ctx.read({ object: document("Quote"), id: ctx.id })
-      const { rows } = await ctx.read({
-        register: PRICES,
-        source: {
-          virtualTable: "sliceLast",
-          at: own.rows[0]!.date as string,
-          recorder: { object: document("Quote"), id: ctx.id },
-        },
-        where: { attribute: "item", op: "eq", value: item },
-        limit: 10,
-      })
-      seen.push(rows.map((r) => r.amount as number))
+    async beforeWrite(args) {
+      await read("beforeWrite", args)
+      return args.draft
     },
+    onWrite: (args) => read("onWrite", args),
+    posting: (args) => read("posting", args),
   }
   const plain = commands
   commands = await runtime(env, fromPgPool(env.direct), {
     objectModules: { "Document.Quote": module },
   })
   try {
-    const first = await posted("Quote", EARLIER, item)
     const second = await posted("Quote", MOMENT, item)
-    // Правка проведеного: старий запис документа теж не видно
-    const { rows } = await env.owner.query<{ version: number }>(
-      "SELECT version::int AS version FROM public.quote WHERE id = $1",
-      [second.id]
-    )
-    await run(
-      {
-        action: "update",
-        object: document("Quote"),
-        id: second.id,
-        values: { amount: ++amounts },
-        expectedVersion: rows[0]!.version,
-      },
-      { action: "post", object: document("Quote"), id: second.id }
-    )
-    expect(seen).toEqual([[], [first.amount], [first.amount]])
+    await repost("Quote", second.id, { amount: ++amounts })
+    await repost("Quote", second.id, { date: LATER })
   } finally {
     commands = plain
   }
+  const before = [[first.amount], [first.amount], [first.amount]]
+  expect(seen).toEqual({
+    beforeWrite: before,
+    onWrite: before,
+    posting: before,
+  })
+})
+
+it("a movement query reads the price before its document: a new date does not index its own record; a refusal brings the record back", async () => {
+  const item = 9
+  const { amount } = await posted("Quote", EARLIER, item)
+  const id = randomUUID()
+  const object = { kind: "Document", name: INDEXATION }
+  await run(
+    {
+      action: "create",
+      object,
+      id,
+      values: { org: env.users.org, date: MOMENT, item, percent: 100 },
+    },
+    { action: "post", object, id }
+  )
+  expect(await slice(item, null)).toEqual([2 * amount])
+  await repost(INDEXATION, id, { date: LATER })
+  expect(await slice(item, null)).toEqual([2 * amount])
+  expect(await slice(item, MOMENT)).toEqual([amount])
+  // Запис іншого документа між старою й новою датою — чинний
+  const between = await posted("Quote", "2026-03-07T08:00:00Z", item)
+  await repost(INDEXATION, id, { percent: 100 })
+  expect(await slice(item, null)).toEqual([2 * between.amount])
+
+  const plain = commands
+  commands = await runtime(env, fromPgPool(env.direct), {
+    objectModules: {
+      "Document.Indexation": {
+        posting: () => Promise.reject(new Error("refused")),
+      },
+    },
+  })
+  try {
+    await commandRefusal(
+      repost(INDEXATION, id, { date: "2026-03-20T08:00:00Z", percent: 300 })
+    )
+  } finally {
+    commands = plain
+  }
+  expect(await slice(item, LATER)).toEqual([2 * between.amount])
+  expect(await slice(item, null)).toEqual([2 * between.amount])
 })
 
 describe("a subordinate register under the rights of the reader", () => {

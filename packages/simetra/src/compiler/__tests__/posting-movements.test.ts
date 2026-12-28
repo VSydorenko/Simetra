@@ -167,7 +167,7 @@ describe("функції рухів: форма одиниць", () => {
 describe("<doc>_post_movements", () => {
   const shape = () => shapeOf("post_movements")
 
-  it("порядок: контекст → замок FOR UPDATE → стан → право → запит → слот → DELETE → INSERT", () => {
+  it("порядок: контекст → замок FOR UPDATE → стан → право → DELETE відомостей → запит → слот → DELETE → INSERT", () => {
     const s = shape()
     const locked = at(
       s,
@@ -196,9 +196,10 @@ describe("<doc>_post_movements", () => {
       locked,
       ifAt(s, "v_old.posted IS DISTINCT FROM false"),
       ifAt(s, rightsIf("post")),
+      deletes[0]!,
       ...[queries[0]!, queries[2]!],
       ...[slots[0]!, slots[2]!],
-      ...deletes,
+      ...deletes.slice(1),
       ...inserts,
     ])
     expect(lockStrengths(s[locked]!.expressions[0]!.tree)).toEqual([
@@ -426,9 +427,15 @@ const oracleBranches = (m: CompiledModel) =>
 
 describe("функції рухів: invalidate регістра", () => {
   it("post: лічильник після DELETE і INSERT кожного регістра з каналом, далі invalidate за ненульовим", () => {
-    expect(tailOf(unitOf("post_movements").sql)).toEqual([
+    const tail = tailOf(unitOf("post_movements").sql)
+    // Рухи регістра відомостей видаляються до запиту рухів, решта — після слота
+    const slotted = tail.indexOf(`${del("task_hours")};`)
+    expect(tail.slice(0, 2)).toEqual([
       `${del("report_note")};`,
       "GET DIAGNOSTICS v_c1 = ROW_COUNT;",
+    ])
+    expect(tail.slice(2, slotted).join("\n")).toContain("LOOP")
+    expect(tail.slice(slotted)).toEqual([
       `${del("task_hours")};`,
       "GET DIAGNOSTICS v_c2 = ROW_COUNT;",
       `${del("task_turnover")};`,
@@ -502,6 +509,7 @@ describe("функції рухів: invalidate регістра", () => {
       movementQueries: model.sqlUnits.filter(isMovementQuery),
       physical: model.physical,
       attributeCase: model.project.naming.attributeCase,
+      timezone: model.project.timezone,
       module: "test",
       units: model.sqlUnits,
       parse: await loadSqlParser(),

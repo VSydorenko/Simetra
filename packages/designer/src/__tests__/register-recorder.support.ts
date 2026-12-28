@@ -40,6 +40,7 @@ export const WRITER = uuid(99401)
 export const NOTICE_WRITER = uuid(99402)
 /** Проводить документи, але регістра `Prices` не читає. */
 export const BLIND_WRITER = uuid(99405)
+export const INDEXER = uuid(99406)
 const ACTIONS = ["read", "create", "update", "post", "unpost"]
 
 const field = (n: number, name: string) => ({
@@ -211,3 +212,52 @@ export const pricesLayer = (periodicity = "Recorder"): Layer => {
     ),
   }
 }
+
+/** Документ, чий запит рухів читає ціну до себе й пише збільшену. */
+export const INDEXATION = "Indexation"
+
+export const indexationLayer = (): Layer => ({
+  "information-registers/Prices/Prices.meta.json": {
+    recorderTypes: [...KINDS, INDEXATION].map((name) => ({
+      kind: "Document",
+      name,
+    })),
+  },
+  [`documents/${INDEXATION}/${INDEXATION}.meta.json`]: {
+    id: uuid(99480),
+    kind: "Document",
+    name: INDEXATION,
+    physicalName: "indexation",
+    kindLabel: "indexation",
+    scope: "org",
+    numbering: { autonumber: false },
+    attributes: [field(99481, "item"), field(99482, "percent")],
+    registerMovements: [PRICES],
+    posting: { movements: [] },
+  },
+  [ROLE_FILE("PriceIndexer")]: role(
+    INDEXER,
+    "PriceIndexer",
+    { scopeKind: "org" },
+    {
+      grants: [grant([{ kind: "Document", name: INDEXATION }], ACTIONS, "any")],
+    }
+  ),
+})
+/** Зріз регістра з обрізаним періодом межі за документом не має. */
+export const indexationSql = (periodicity = "Recorder"): [string, string] => [
+  `documents/${INDEXATION}/${INDEXATION}.sql`,
+  `-- @movements Prices
+SELECT d.date, d.item, r.amount + r.amount * d.percent / 100
+FROM public.indexation d
+CROSS JOIN LATERAL (
+  SELECT s.amount
+  FROM public.prices_slice_last(d.date${periodicity === "Recorder" ? ", 'indexation', d.id" : ""}) s
+  WHERE s.org_id = d.org_id AND s.item = d.item
+  LIMIT 1
+) r
+WHERE d.id = p_document_id
+ORDER BY d.item
+-- @end
+`,
+]

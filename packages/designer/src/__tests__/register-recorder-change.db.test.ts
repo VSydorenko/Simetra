@@ -12,10 +12,18 @@ import {
 } from "simetra/model"
 import { fromPgPool } from "simetra/server"
 import {
-  heldPostingTarget,
+  heldPostingFiles,
   postingRuntimeFiles,
 } from "./posting-runtime.support"
-import { WRITER, document, pricesLayer } from "./register-recorder.support"
+import {
+  INDEXATION,
+  INDEXER,
+  WRITER,
+  document,
+  indexationLayer,
+  indexationSql,
+  pricesLayer,
+} from "./register-recorder.support"
 import { applyOn, planOn, seedMember, sessionOf } from "./support/db"
 import { heldLogin, runtime, type Env } from "./tenant-creation.support"
 
@@ -29,20 +37,24 @@ import { heldLogin, runtime, type Env } from "./tenant-creation.support"
 const DAY = "2026-03-05"
 const at = (hour: string) => `${DAY}T${hour}:00:00Z`
 
-const target = heldPostingTarget(pricesLayer("Day"))
+const files = async (periodicity: string) =>
+  (await postingRuntimeFiles(pricesLayer(periodicity), indexationLayer())).set(
+    ...indexationSql(periodicity)
+  )
+const target = heldPostingFiles(() => files("Day"))
 let opened: Awaited<ReturnType<typeof target.open>>
 let user = ""
 
 beforeAll(async () => {
   opened = await target.open()
-  user = (await seedMember(opened.owner, [opened.users.org!], [WRITER])).user
+  user = (
+    await seedMember(opened.owner, [opened.users.org!], [WRITER, INDEXER])
+  ).user
 }, 120_000)
 afterAll(() => target.close(), 60_000)
 
 const modelOf = async (periodicity: string): Promise<CompiledModel> => {
-  const { model } = await compile(
-    await postingRuntimeFiles(pricesLayer(periodicity))
-  )
+  const { model } = await compile(await files(periodicity))
   return model!
 }
 
@@ -110,15 +122,60 @@ async function sliceFunctions() {
   return rows
 }
 
+it("Day: a movement query posted again does not read its own old record", async () => {
+  const day = await modelOf("Day")
+  const [base, id] = [randomUUID(), randomUUID()]
+  const item = 5
+  const object = { kind: "Document", name: INDEXATION }
+  await commandsOf(day, [
+    create(base, at("09"), item, 10),
+    post(base),
+    {
+      action: "create",
+      object,
+      id,
+      values: {
+        org: opened.users.org,
+        date: "2026-03-08T12:00:00Z",
+        item,
+        percent: 100,
+      },
+    },
+    { action: "post", object, id },
+  ])
+  const price = async () => {
+    const { rows } = await opened.owner.query<{ amount: number }>(
+      "SELECT s.amount FROM public.prices_slice_last(NULL) s WHERE s.item = $1",
+      [item]
+    )
+    return rows.map((r) => r.amount)
+  }
+  expect(await price()).toEqual([20])
+  const { rows } = await opened.owner.query<{ version: number }>(
+    "SELECT version::int AS version FROM public.indexation WHERE id = $1",
+    [id]
+  )
+  await commandsOf(day, [
+    {
+      action: "update",
+      object,
+      id,
+      values: { percent: 200 },
+      expectedVersion: rows[0]!.version,
+    },
+    { action: "post", object, id },
+  ])
+  expect(await price()).toEqual([30])
+}, 120_000)
+
 it("Day to Recorder: old records stay at the start of the day until the documents are posted again; the way back is refused", async () => {
   const [day, recorder] = [await modelOf("Day"), await modelOf("Recorder")]
   const [morning, evening] = [randomUUID(), randomUUID()]
-  const item = 1
-  // За `Day` один ключ — один запис на день, тож вечірній документ дня свій
+  const [item, other] = [1, 2]
   await commandsOf(day, [
     create(morning, at("09"), item, 10),
     post(morning),
-    create(evening, "2026-03-06T15:00:00Z", item, 20),
+    create(evening, at("15"), other, 20),
     post(evening),
   ])
   const [old, ...overloads] = await sliceFunctions()
@@ -138,25 +195,25 @@ it("Day to Recorder: old records stay at the start of the day until the document
   expect(now[0]!.readers).not.toContain("public")
   expect(now[0]!.readers).toContain(PROVIDER_API_ROLES.user)
 
-  // Запис на початку дня раніший за момент документа: він бачить себе
-  expect(await before(morning, at("09"), item)).toEqual([10])
+  // Запис вечірнього документа лежить на початку дня: ранковий бачить його як
+  // попередній. Власного він не бачить ніколи
+  expect(await before(morning, at("09"), other)).toEqual([20])
+  expect(await before(morning, at("09"), item)).toEqual([])
   const { rows } = await opened.owner.query<{ version: number }>(
     "SELECT version::int AS version FROM public.quote WHERE id = $1",
-    [morning]
+    [evening]
   )
   await commandsOf(recorder, [
     {
       action: "update",
       object: document("Quote"),
-      id: morning,
-      values: { amount: 11 },
+      id: evening,
+      values: { amount: 21 },
       expectedVersion: rows[0]!.version,
     },
-    post(morning),
+    post(evening),
   ])
-  expect(await before(morning, at("09"), item)).toEqual([])
-  // Неперепроведений вечірній бачить себе й далі
-  expect(await before(evening, "2026-03-06T15:00:00Z", item)).toEqual([20])
+  expect(await before(morning, at("09"), other)).toEqual([])
 
   const back = await planOn(opened.url, day)
   expect(back.diagnostics).toEqual(

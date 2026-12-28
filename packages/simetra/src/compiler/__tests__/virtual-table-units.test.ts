@@ -554,7 +554,8 @@ $simetra$;`)
     const tuple = "ROW(t.period, t.recorder_type, t.recorder_id)"
     const bound = 'ROW($1, $2 COLLATE pg_catalog."C", $3)'
     expect(sql).toContain(
-      `WHERE t.active AND ($1 IS NULL OR CASE WHEN $2 IS NULL OR $3 IS NULL THEN t.period OPERATOR(pg_catalog.<=) $1 ` +
+      `WHERE t.active AND ($4 IS TRUE OR (t.recorder_type OPERATOR(pg_catalog.=) $2 AND t.recorder_id OPERATOR(pg_catalog.=) $3) IS NOT TRUE) ` +
+        `AND ($1 IS NULL OR CASE WHEN $2 IS NULL OR $3 IS NULL THEN t.period OPERATOR(pg_catalog.<=) $1 ` +
         `WHEN $4 THEN ${tuple} OPERATOR(pg_catalog.<=) ${bound} ` +
         `ELSE ${tuple} OPERATOR(pg_catalog.<) ${bound} END) ORDER BY`
     )
