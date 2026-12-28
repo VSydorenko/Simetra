@@ -370,7 +370,8 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 **`beforeWrite` і `onWrite`.**
 
 - Їх викликають `create`, `update`, `markDeletion`, `publish` і `unpublish`
-  (`OPERATION_EVENTS`, `packages/simetra/src/model/runtime/operation.ts`).
+  (клітинки `beforeWrite` і `event` таблиці `PHASE_STEPS`,
+  `packages/simetra/src/model/runtime/operation.ts`).
 - `beforeWrite({ ctx, draft })` повертає чернетку, і ядро отримує саме її.
   Повернуте не об'єкт — `command.internal`.
 - Чернетка документа несе дату так, як її дала команда («Дата документа»):

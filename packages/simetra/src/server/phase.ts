@@ -4,7 +4,7 @@ import {
   DOCUMENT_DAY_SETTING,
   NUMBER_PREFIX_SETTING,
   LIMIT_REASONS,
-  OPERATION_EVENTS,
+  PHASE_STEPS,
   batchSchema,
   encodeAttributes,
   isPlainObject,
@@ -20,6 +20,7 @@ import {
   type MetadataRef,
   type ObjectModule,
   type ObjectOperation,
+  type PhaseSteps,
   type Operation,
   type RuntimeCatalog,
   type RuntimeObject,
@@ -946,10 +947,14 @@ function moduleOf(
   object: RuntimeObject,
   op: RowOperation
 ): ObjectModule<object> | undefined {
-  return OPERATION_EVENTS[op.action] === "write"
+  return stepsOf(op.action)?.event === "write"
     ? tx.state.objectModules[`${object.kind}.${object.name}`]
     : undefined
 }
+
+/** Кроки операції; `undefined` — рядка об'єкта вона не пише. */
+const stepsOf = (action: ObjectOperation): PhaseSteps | undefined =>
+  PHASE_STEPS[action]
 
 const phaseOf = (
   tx: TransactionHandle,
@@ -1586,7 +1591,7 @@ async function runPostingPhase(
   const written = decoded.row[object.versionName] as number
   ov.record(written)
   if (role === "operation") recordChange(tx, object, op, decoded)
-  const event = OPERATION_EVENTS[op.action]
+  const event = stepsOf(op.action)?.event
   const module = tx.state.objectModules[`${object.kind}.${object.name}`]
   const hook =
     event === "posting" || event === "undoPosting"
