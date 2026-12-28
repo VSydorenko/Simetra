@@ -496,10 +496,32 @@ export const catalogEntryRegisterSchema = z.strictObject({
   publicRead: z.enum(["anon", "authenticated"]).optional(),
   /**
    * Контракт прав, як в об'єкта, — лише в незалежного регістра відомостей:
-   * решту регістрів пише проведення. Право на дію не означає, що операція запису
-   * регістра вже є.
+   * решту регістрів пише проведення.
    */
   rights: catalogRightsSchema.optional(),
+  /**
+   * The kernel contract hash, as an object has: SHA-256 of the canonical form
+   * of the register's operations. Present exactly when the register has the
+   * operation `write`: the client catalog does not carry `operations`, so a
+   * client tells by it whether a register can be written. The columns of the
+   * record key are a part of it: a tab that does not know a new dimension must
+   * not write, its `replace` would cover every value of it. A new field does not
+   * change it. A read is judged by `readHash` alone.
+   */
+  kernelHash: kernelHashSchema.optional(),
+})
+
+/**
+ * The operations of a runtime register: the kernel function of `write` and the
+ * physical columns of the record key (the scope carrier, the dimensions, the
+ * period; empty for a register without any). The context action follows from
+ * the mode of the operation (`REGISTER_WRITE_MODE_ACTIONS`).
+ */
+export const runtimeRegisterOperationsSchema = z.strictObject({
+  write: z.strictObject({
+    function: qualifiedNameSchema,
+    key: z.array(z.string()),
+  }),
 })
 
 const runtimeRegisterTableSchema = registerTableSchema.extend({
@@ -533,6 +555,10 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
       key: z.array(z.string()),
     })
   ),
+  /** Лише в регістра з ядром запису: разом із `kernelHash` і `constraints`. */
+  operations: runtimeRegisterOperationsSchema.optional(),
+  /** Обмеження таблиці записів: за ними T3 називає реквізит відмови бази. */
+  constraints: z.array(runtimeConstraintSchema).optional(),
 })
 
 /** The `source` of a register read that names its main table, not a virtual one. */
@@ -1075,6 +1101,25 @@ export const runtimeCatalogSchema = z
   .superRefine((catalog, ctx) => {
     registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
     reportIssues(catalog.reports ?? [], catalog.registers ?? [], ctx)
+    // Клієнт судить, чи пишуть у регістр, за `kernelHash`, а T3 — за
+    // `operations`; ключ запису ядра — ключ, який клієнт читає.
+    catalog.registers?.forEach((register, index) => {
+      const at = (path: string, message: string) =>
+        ctx.addIssue({
+          code: "custom",
+          path: ["registers", index, path],
+          message,
+        })
+      const { operations } = register
+      for (const field of ["kernelHash", "constraints"] as const)
+        if ((register[field] === undefined) !== (operations === undefined))
+          at(field, `${field} comes with operations.write and only with it`)
+      if (
+        operations !== undefined &&
+        !sameValue(operations.write.key, register.records?.key)
+      )
+        at("operations", "operations.write.key differs from records.key")
+    })
     // Довідник членства кореня — об'єкт цього каталогу з фактами членства:
     // інакше T3 не мав би, за чим перевірити `creatorMember`.
     catalog.objects.forEach((object, index) => {
@@ -1178,6 +1223,9 @@ export type RuntimeOperationTarget = z.infer<
 export type RuntimeOperations = z.infer<typeof runtimeOperationsSchema>
 export type CatalogOperationFacts = z.infer<typeof catalogOperationFactsSchema>
 export type RuntimeRegister = z.infer<typeof runtimeRegisterSchema>
+export type RuntimeRegisterOperations = z.infer<
+  typeof runtimeRegisterOperationsSchema
+>
 export type RuntimeRootCreate = z.infer<typeof runtimeRootCreateSchema>
 export type RuntimeObject = z.infer<typeof runtimeObjectSchema>
 export type CatalogRole = z.infer<typeof catalogRoleSchema>

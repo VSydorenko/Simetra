@@ -57,9 +57,11 @@ const agentObjects = (catalog: RuntimeCatalog): RuntimeObject[] =>
  */
 function namesClosed(catalog: RuntimeCatalog, input: unknown): boolean {
   try {
-    const ref = metadataRefSchema.safeParse(
-      (input as { object?: unknown } | null | undefined)?.object
-    )
+    const { object, action } = input as { object?: unknown; action?: unknown }
+    // `write` шукає ціль серед регістрів: ім'я закритого об'єкта рантайм
+    // відмовляє там так само, як невідоме, і своєю формою.
+    if (action === "write") return false
+    const ref = metadataRefSchema.safeParse(object)
     return (
       ref.success &&
       catalog.objects.some(

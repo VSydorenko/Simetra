@@ -135,6 +135,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   signal: r.signal,
   ...present("publicRead", r.publicRead),
   ...present("rights", r.rights),
+  ...present("kernelHash", r.kernelHash),
 })
 
 // Звіт без колонок SQL, віртуальної таблиці, ознаки публічного читання й
