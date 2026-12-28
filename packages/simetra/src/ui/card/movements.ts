@@ -3,11 +3,12 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ReactElement,
 } from "react"
 import { useResult } from "simetra/data/react"
 import type { CatalogEntryRegister } from "simetra/model"
-import type { FormState } from "simetra/ui/model"
+import { numberText, type FormState } from "simetra/ui/model"
 import { useCatalogEntry, useCatalogIndex, useTimeZone } from "../catalog"
 import { RefView, isNumeric } from "../fields"
 import {
@@ -86,6 +87,11 @@ function RegisterMovements(props: {
         })
   // Менше рядків таблиця займає сама.
   const lines = rows.length === 0 ? PART_ROWS_EMPTY : PART_ROWS_MAX
+  // Кількість диктор чує лише після натиску: перше читання каже сама таблиця.
+  const [asked, setAsked] = useState(false)
+  const atLimit = view.atLimit && rows.length > 0
+  const counted = atLimit || (asked && view.status === "ready")
+  const count = numberText({ type: "Integer" }, rows.length, options)
   return createElement(
     "div",
     { "data-movements": `${register.kind}.${register.name}` },
@@ -103,11 +109,30 @@ function RegisterMovements(props: {
       emptyText: message("movements.empty"),
       height: TABLE_HEAD_HEIGHT + lines * ROW_HEIGHT,
     }),
+    // Рядок під таблицею тимчасовий: його прибере #1378, що ставить рухи на
+    // таблицю регістра. Регіон стоїть завжди: диктор каже зміну наявного.
+    createElement(
+      "div",
+      {
+        role: "status",
+        className: atLimit ? "simetra-result__limit" : "simetra-hidden-text",
+      },
+      !counted || rows.length === 0
+        ? null
+        : atLimit
+          ? message("result.atLimit", { count })
+          : `${message("result.shown")}: ${count}`
+    ),
     !view.hasMore
       ? null
       : createElement(
           Button,
-          { onClick: view.loadMore },
+          {
+            onClick: () => {
+              setAsked(true)
+              view.loadMore()
+            },
+          },
           message("result.more")
         )
   )

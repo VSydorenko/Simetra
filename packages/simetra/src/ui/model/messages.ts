@@ -260,6 +260,7 @@ export const en = {
   "result.back": "Back",
   "result.next": "Next",
   "result.more": "Show more",
+  "result.shown": "Rows shown",
   "result.atLimit":
     "{count} records are shown, which is the limit. Narrow the filter.",
   "report.period": "Period",
@@ -669,6 +670,7 @@ export const uk: Record<MessageKey, string> = {
   "result.back": "Назад",
   "result.next": "Далі",
   "result.more": "Показати ще",
+  "result.shown": "Показано рядків",
   "result.atLimit": "Показано {count} записів — це межа, звузьте відбір",
   "report.period": "Період",
   "report.filter": "Відбір",
