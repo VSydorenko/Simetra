@@ -19,12 +19,14 @@ import { useCatalogIndex, useReportById } from "../catalog"
 import type { RowScope } from "../fields"
 import { linkCondition, valuesOf } from "../fields/ref-search"
 import { WindowsBelow } from "../fields/ref-windows"
-import type { ListSearch } from "../list/list-address"
 import { PART_ROWS_EMPTY } from "../list/geometry"
 import { PartList } from "../list/list-host"
 import { Skeleton } from "../primitives/skeleton"
+import type { RegisterSearch } from "../register/register-address"
+import { PartRegister } from "../register/register-host"
 import {
   SelectedScopeProvider,
+  registerScope,
   selectedScopeOf,
   useSelectedScope,
   type SelectedScope,
@@ -59,7 +61,8 @@ export function useRelatedElements(
   /** The rights to the element are not known yet. */
   waits(this: void, element: Pick<RelatedElement, "id">): boolean
 } {
-  const { byId, presentationById } = useCatalogIndex()
+  const catalog = useCatalogIndex()
+  const { byId, registerById, presentationById } = catalog
   const reportById = useReportById()
   const form = presentationById.get(entry.id)?.form
   const selected = useSelectedScope()
@@ -79,6 +82,13 @@ export function useRelatedElements(
         id,
         object: `${target.kind}.${target.name}`,
         scope: selectedScopeOf(target, scope),
+      }
+    const register = registerById.get(id)
+    if (register !== undefined)
+      return {
+        id,
+        object: `${register.kind}.${register.name}`,
+        scope: registerScope(register, catalog, scope)?.value,
       }
     const report = reportById(id)
     // Звіт охоплює всі доступні скоупи, тож права питають без вибраного.
@@ -128,7 +138,7 @@ export function useRelatedElements(
   }, [now, unknown, placed, open])
 }
 
-/** The object of a related list or the report, whose right decides. */
+/** The object or the register of a related list, or the report, whose right decides. */
 const targetOf = (element: RelatedElement): string =>
   element.type === "relatedList" ? element.object : element.report
 
@@ -152,8 +162,8 @@ function CardScope(props: {
 
 /** What of a related list outlives its tab: the card holds it. */
 interface ListMemory {
-  /** The filter, the search and the order. */
-  readonly search: ListSearch
+  /** The filter, the search and the order; of a register, the date too. */
+  readonly search: RegisterSearch
   /** The key of the record created last, until another filter or creation. */
   readonly created?: string | undefined
 }
@@ -191,6 +201,8 @@ export function useRelatedTabs(
   draw(this: void, node: RelatedNode, alone: boolean): ReactElement
   window: ReactElement | null
 } {
+  const { registerById } = useCatalogIndex()
+  const isRegister = ({ object }: RelatedListNode) => registerById.has(object)
   const [memory, setMemory] = useState<Readonly<Record<string, ListMemory>>>({})
   const [adding, setAdding] = useState<RelatedListNode>()
   const update = (
@@ -217,7 +229,7 @@ export function useRelatedTabs(
               key: `${node.id} ${saved.id}`,
               ...{ node, alone, id: saved.id, object: saved.object },
             })
-          : createElement(RelatedList, {
+          : createElement(isRegister(node) ? RelatedRegister : RelatedList, {
               key: node.id,
               ...saved,
               ...{ node, alone, memory: memory[node.id] ?? NOTHING },
@@ -244,20 +256,51 @@ export function useRelatedTabs(
   }
 }
 
+interface RelatedListProps extends RecordOfCard {
+  node: RelatedListNode
+  /** Nothing else stands on the tab, so its name is the title. */
+  alone: boolean
+  memory: ListMemory
+  onSearch(change: (latest: RegisterSearch) => RegisterSearch): void
+  onCreate(): void
+}
+
+/**
+ * The records or the movements of a register whose dimension names the record
+ * of the card. Rendered on the open tab only, as {@link RelatedList}.
+ */
+function RelatedRegister(props: RelatedListProps): ReactElement {
+  const { object, id, node, rowScope, alone, memory, onSearch } = props
+  const register = useCatalogIndex().registerById.get(node.object)!
+  const dimension = register.fields.find((one) => one.id === node.attribute)!
+  const pinned = useMemo(
+    () => ({
+      column: dimension.name,
+      condition: linkCondition(dimension, object, id),
+    }),
+    [dimension, object, id]
+  )
+  return createElement(
+    CardScope,
+    { rowScope },
+    createElement(
+      "div",
+      { "data-related": node.id, className: "simetra-card__related" },
+      createElement(PartRegister, {
+        register: `${register.kind}.${register.name}`,
+        search: memory.search,
+        onSearch,
+        part: { pinned, titled: !alone },
+      })
+    )
+  )
+}
+
 /**
  * The rows whose reference names the record of the card: the list of their
  * object. Rendered on the open tab only: a closed one reads nothing.
  */
-function RelatedList(
-  props: RecordOfCard & {
-    node: RelatedListNode
-    /** Nothing else stands on the tab, so its name is the title. */
-    alone: boolean
-    memory: ListMemory
-    onSearch(change: (latest: ListSearch) => ListSearch): void
-    onCreate(): void
-  }
-): ReactElement {
+function RelatedList(props: RelatedListProps): ReactElement {
   const { node, rowScope, alone, memory, onSearch, onCreate } = props
   const { name, link, condition } = useLink(node, props)
   return createElement(

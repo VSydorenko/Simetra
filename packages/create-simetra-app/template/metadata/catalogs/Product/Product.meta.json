@@ -56,6 +56,15 @@
           "attribute": "isFolder"
         },
         {
+          "type": "relatedList",
+          "object": {
+            "kind": "InformationRegister",
+            "name": "ProductPrices"
+          },
+          "attribute": "product",
+          "id": "13a8893a-2b50-412c-afd7-dc3c36001537"
+        },
+        {
           "type": "report",
           "report": {
             "kind": "Report",

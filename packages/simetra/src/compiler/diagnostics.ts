@@ -107,6 +107,7 @@ export const COMPILER_RULES = [
   "form.required-missing",
   "form.read-only-unfilled",
   "form.related-list-target",
+  "form.related-list-register-unread",
   "form.report-field-target",
   "form.slot-duplicate",
   "form.contribution-slot-unknown",
