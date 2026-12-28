@@ -5,7 +5,7 @@ commands of an object; the router is `SKILL.md`. The typed contract is
 `ObjectModule`, `HookContext`, `BeforeWriteContext` and `PostingContext`, exported by
 `simetra/model`.
 
-Contents: shape; `beforeWrite` only reads; the stored row and the candidate (`beforeWrite`); the context; filling a form (`filling`); a document created from
+Contents: shape; `beforeWrite` only reads; the stored row and the candidate (`beforeWrite`); what is missing (`fillCheck`); the context; filling a form (`filling`); a document created from
 another (`basedOn`); the price on the date of
 the document (`ctx.at`); posting documents; no external I/O in a hook.
 
@@ -169,6 +169,60 @@ export default defineObjectModule<Documents.GoodsIssue>({
   as keys of a `Map` directly. An id inside a text attribute stays as it is, and so
   does `ctx.act.sub`: it is the address of an agent, not an id.
 
+## What is missing: `fillCheck`
+
+A save or a posting is refused with everything the object lacks at once:
+`command.rejected` with `problems`. The platform adds the empty required attributes by
+itself (`fill.required`, and `fill.required-on-post` for `requiredOnPost` of a document to
+post); `fillCheck` adds the rules of the application.
+
+```ts
+async fillCheck({ candidate, forPosting }) {
+  if (!forPosting) return []
+  const lines = await candidate.rows("lines")
+  return lines.flatMap(({ price }, i) =>
+    price != null && Number(price) <= 0
+      ? [{ code: "price-not-positive", path: `lines.${i}.price` }]
+      : []
+  )
+},
+```
+
+- **When.** On `create`, `update` and `post`, after `beforeWrite` and before the row is stored
+  or posted, once the database checked the right. `markDeletion`, `publish`, `unpublish` and
+  `delete` do not call it, and neither does `post` of a posted or marked document.
+- **`forPosting`** is `true` for a `post` sent alone, for the last `create` or `update` before
+  a `post` in the batch, and for the last `update` of a posted document that the server posts
+  again. An earlier write of the batch gets `false`: a later one may complete it. In a batch
+  the check runs once, on that write, and not again in `post`.
+- It gets `ctx` (`object`, `user`, `act`, `read`, `at`, `diagnose`), `candidate`, `stored`
+  (absent for a new row) and `forPosting`. It only reads: no `run`, no `reject`, no
+  `ctx.balances`. Any value of `candidate` may be `null` or absent: do not throw on it.
+- Return `{ code, path?, message? }[]`, `[]` when nothing is wrong. `path` is an attribute
+  (`contract`), a section (`lines`) or a cell `lines.<i>.price`, where `i` is the position
+  from zero in `candidate.rows("lines")`; the platform turns it into the number the person
+  sees.
+- `code` is a constant of 1 to 64 characters of `a-z 0-9 . -`, never built from values, and
+  never starts with a prefix of the platform (`value.`, `fill.`, `choice.`, `constraint.`,
+  `storage.`). The same holds for `ctx.reject`. `message` follows the rules of `ctx.reject`
+  below; at the place of an empty attribute it replaces the word of the platform.
+- A wrong answer (no array, an extra key, a bad code, an unknown `path`) fails the command
+  with `command.internal`.
+- A `post` sent alone holds `FOR UPDATE` of the document while the check runs: nobody can
+  create a record that refers to it until then. Make no external call.
+
+| The rule | Put it in |
+| --- | --- |
+| a value that can be computed (a total, a price) | `beforeWrite`: it counts |
+| the object must not be saved or posted like this | `fillCheck`: it judges |
+| stock and other balances | `posting`: only there is `ctx.balances` |
+
+A `requiredOnPost` attribute that only `onWrite` fills is empty for the check of a write that
+is to be posted: the check sees the candidate before `onWrite`, and so does `fillCheck` with
+`forPosting`. Set a
+value that can be computed in `beforeWrite`; for a reference to a new object see «Where to
+move a write».
+
 ## The context
 
 - `ctx.action` is the operation (`create`, `update`, `markDeletion`,
@@ -211,7 +265,7 @@ export default defineObjectModule<Documents.GoodsIssue>({
   fails with `command.timeout`, and a lock wait past the lock timeout with
   `command.busy`. Keep hooks short.
 - `ctx.reject(code, { path?, shortage?, message? })` fails the command with
-  `command.rejected`. `message` is the reason in your words, and the form shows it
+  `command.rejected` and this one reason in `problems`. `message` is the reason in your words, and the form shows it
   at the place `path` names, or above the form without a `path`:
 
   ```ts
@@ -229,7 +283,10 @@ export default defineObjectModule<Documents.GoodsIssue>({
   - Put into `message` no data that the author of the request may not see, in no
     hook and no phase: the platform does not check it.
   - `code` is a constant, never built from values: it goes to the journal, the
-    text does not.
+    text does not. It follows the rule of `fillCheck` above; another code is a hook
+    error (`command.internal`, code `reject-code`).
+  - The number of a line in `path` goes to the person as you wrote it: unlike
+    `fillCheck`, the platform does not translate it.
   - A refusal inside a phase of `ctx.run` carries no `path`: it stands above the
     form. In a phase of a subordinate row that a deletion mark spreads to, only
     `code` reaches the caller, as `reason`.
