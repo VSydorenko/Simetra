@@ -490,7 +490,9 @@ for (const width of [1280, 390])
       await page.goBack()
       await expect(page).toHaveURL(parent)
       await expect(row).toBeVisible()
-      expect(await area.evaluate((node) => node.scrollTop)).toBe(top)
+      await expect
+        .poll(() => area.evaluate((node) => node.scrollTop))
+        .toBe(top)
 
       // Нова вкладка браузера: налаштування розшифровки є, а чисел немає.
       await page.goto(products)

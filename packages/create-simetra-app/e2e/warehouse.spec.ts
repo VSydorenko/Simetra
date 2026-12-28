@@ -183,7 +183,7 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     await open(`goods-issues/${issue}`)
     await press("Post")
     await expect(shortage).toHaveText(
-      "Not enough left: Product — Bolt (Stock, Quantity)."
+      "Not enough left: Product — Bolt (Goods in stock, Quantity)."
     )
     expect(await stock()).toEqual([])
 
@@ -874,3 +874,90 @@ for (const width of [1280, 390])
         await app.query(`DELETE FROM app.${table} WHERE ${key} = $1`, [id])
     }
   })
+
+// Ріст результату в браузері: 250 рухів — 200, «Показати ще» — решта.
+test("the movements of a long document are read further by a button, 1280 and 390 px", async ({
+  app,
+  browser,
+}, testInfo) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const product = randomUUID()
+  const receipt = randomUUID()
+  const receiptOf = {
+    object: { kind: "Document", name: "GoodsReceipt" },
+    id: receipt,
+  } as const
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Catalog", name: "Product" },
+    id: product,
+    values: { description: "Washer" },
+  })
+  // Проведення пише рух на кожен рядок: 250 рядків — 250 рухів.
+  await runtime.run(claims, [
+    {
+      action: "create",
+      ...receiptOf,
+      values: { date: "2026-12-25T09:00:00Z" },
+      tabularSections: {
+        lines: Array.from({ length: 250 }, () => ({
+          ref: randomUUID(),
+          product,
+          quantity: "1",
+        })),
+      },
+    },
+    { action: "post", ...receiptOf },
+  ])
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      // Нова вкладка сторінки — новий клієнт: вигляд знову з першого кроку.
+      await openCard(page, app, `goods-receipts/${receipt}`)
+      await page.getByRole("tab", { name: "Movements" }).click()
+      const stock = page.locator('[data-movements$=".Stock"]')
+      // Рядки віртуалізовано: їх число каже сітка, разом із шапкою.
+      const grid = stock.getByRole("grid")
+      const more = stock.getByRole("button", { name: "Show more" })
+      await expect(grid).toHaveAttribute("aria-rowcount", "201")
+      await more.click()
+      await expect(grid).toHaveAttribute("aria-rowcount", "251")
+      await expect(more).toHaveCount(0)
+      await page.screenshot({
+        path: testInfo.outputPath(`movements-${width}.png`),
+        fullPage: true,
+      })
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth
+        )
+      ).toBe(0)
+    }
+  } finally {
+    await context.close()
+    const [saved] = await app.query(
+      "SELECT version::int AS version FROM app.goods_receipt WHERE id = $1",
+      [receipt]
+    )
+    await runtime.run(claims, {
+      action: "unpost",
+      ...receiptOf,
+      expectedVersion: Number(saved!.version),
+    })
+    for (const [table, key, id] of [
+      ["goods_receipt_lines", "parent_id", receipt],
+      ["goods_receipt", "id", receipt],
+      ["product", "id", product],
+    ])
+      await app.query(`DELETE FROM app.${table} WHERE ${key} = $1`, [id])
+    expect(
+      await app.query("SELECT 1 FROM app.stock WHERE product_id = $1", [
+        product,
+      ])
+    ).toEqual([])
+  }
+})

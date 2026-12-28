@@ -426,8 +426,20 @@ export declare namespace Enumerations {
   export type ClientStatus = "Active" | "Lead" | "Archived"
 }
 
+export declare namespace InformationRegisters {
+  /** Product prices */
+  export interface ProductPrices {
+    /** Period */
+    period: string
+    /** Product */
+    product: string
+    /** Price */
+    price: string
+  }
+}
+
 export declare namespace AccumulationRegisters {
-  /** Sales */
+  /** Sales movements */
   export interface Sales {
     /** Period */
     period: string
@@ -445,7 +457,7 @@ export declare namespace AccumulationRegisters {
     quantity: string
   }
 
-  /** Stock */
+  /** Goods in stock */
   export interface Stock {
     /** Period */
     period: string

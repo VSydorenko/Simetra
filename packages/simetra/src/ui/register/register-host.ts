@@ -209,7 +209,7 @@ function RegisterScreen(
       createElement(
         "div",
         { "data-region": "panel", className: "simetra-list__panel" },
-        createElement(RegisterStatus, { view })
+        createElement(RegisterStatus, { view, hasFilter: true })
       )
     ),
     createElement(ListBar, {
