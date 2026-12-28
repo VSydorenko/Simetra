@@ -80,6 +80,7 @@ export {
   type AgentCore,
   type AgentCoreOptions,
   type AgentCorePermissions,
+  type AgentObjectAttribute,
   type AgentObjectDescription,
   type AgentObjectSummary,
   type AgentRegisterDescription,

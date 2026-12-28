@@ -185,6 +185,14 @@ const EXACT_HINTS: readonly {
     hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields; in a report a filter by a field, because one by a measure works after this limit. In a report `path` names what is too large: `rows` or `cols` of a part — remove a field there, or take a longer `step`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.",
   },
   {
+    where: { code: "command.invalid", reason: LIMIT_REASONS.reportPath },
+    hint: "The path to a field at the place named in `path` leads to no field (report-path). It is `<id of a dimension>/<attribute id>/…`: each attribute belongs to the object the name before it refers to, every name but the last refers to one kind of object, and the last can be grouped by and refers to nothing outside the catalog. Build it again: `roots` of describe with this `report` gives the first `id`, describe with the `object` that its `ref` names gives the next one.",
+  },
+  {
+    where: { code: "command.invalid", reason: LIMIT_REASONS.reportSameField },
+    hint: "The place named in `path` repeats a field that already stands there under another name (report-same-field): the path of a declared field is that field, and a branch, a part across `rows` and `cols`, or an `order` takes a field once. Remove one of the two.",
+  },
+  {
     where: {
       code: "command.invalid",
       reason: LIMIT_REASONS.reportRecorderUnavailable,

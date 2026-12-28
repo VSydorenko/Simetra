@@ -6,6 +6,7 @@ import {
   REPORT_PERIOD_STEPS,
   reportRef,
   standardElementId,
+  type MetadataRef,
   type ReportSettings,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -16,6 +17,7 @@ import {
 } from "../../compiler/__tests__/fixtures/report-path"
 import {
   createAgentCore,
+  type AgentObjectDescription,
   type AgentReportDescription,
   type AgentToolError,
   type AgentToolSuccess,
@@ -163,6 +165,8 @@ it("describes by logical names and ids, without columns and labels of the databa
       "report",
       "registers",
       "fields",
+      "roots",
+      "path",
       "measures",
       "variants",
       ...(report!.title === undefined ? [] : ["title"]),
@@ -243,6 +247,44 @@ it("a field through a reference has the form of the attribute, not of the dimens
     ...{ id: PATH_FIELD, name: "through", type: "String" },
     title: expect.anything() as unknown,
   })
+})
+
+// Агент знає лише описи: корінь, об'єкт за його `ref`, реквізит — і так далі.
+// Мутації: `id` реквізиту немає; серед коренів — ресурс чи носій скоупу.
+it("a path built from the descriptions alone passes the request", async () => {
+  const { call } = agent()
+  const { roots, path, variants } = await describeFlow()
+  const [report] = catalog.reports!
+  const register = catalog.registers!.find(
+    ({ id }) => id === report!.sources[0]!.register
+  )!
+  const dimensions = register.fields.filter(({ role }) => role === "dimension")
+  // За переліком не групують.
+  expect(roots.map(({ id }) => id)).toEqual(
+    dimensions.flatMap(({ id, array }) => (array === true ? [] : [id]))
+  )
+  expect(path).toMatch(/1 to 6 ids .*`ref`/)
+  const attributeOf = async (object: MetadataRef, name: string) => {
+    const { attributes } = (await done(
+      call("describe", { object })
+    )) as AgentObjectDescription
+    return attributes.find((one) => one.name === name)!
+  }
+  const root = roots.find(({ name }) => name === "item")!
+  const parent = await attributeOf(root.ref!, "parent")
+  const sku = await attributeOf(parent.ref!, "itemSku")
+  const field = [root, parent, sku].map(({ id }) => id).join("/")
+  const settings = {
+    ...variants[0]!.settings,
+    parts: [{ rows: [{ field }] }],
+  }
+  const resolved = prepareReport(catalog, "user", {
+    report: report!.id,
+    settings,
+  })
+  if ("error" in resolved) throw new Error(JSON.stringify(resolved.error))
+  expect(resolved.settings.parts[0]!.rows).toEqual([{ field }])
+  expect(resolved.columns.get(field)).toMatchObject({ type: "String" })
 })
 
 it("names the period with its steps and the document, and the request takes them", async () => {
@@ -359,6 +401,8 @@ describe("refusals", () => {
       "from `measures`, `order` and `filters`",
     ],
     [LIMIT_REASONS.reportFilterMixed, "into two"],
+    [LIMIT_REASONS.reportPath, "`roots` of describe"],
+    [LIMIT_REASONS.reportSameField, "Remove one of the two"],
     [LIMIT_REASONS.reportCrossings, "a branch of `cols` or a part"],
     [LIMIT_REASONS.tooManyGroups, "remove a field there"],
   ])("%s says what to change", async (reason, hint) => {
