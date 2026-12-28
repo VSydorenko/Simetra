@@ -110,7 +110,8 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
       ...props.filters.map((filter) => ({ filter, isOn: true })),
       ...props.off.map((filter) => ({ filter, isOn: false })),
     ].map(({ filter, isOn }) => {
-      const [field, ...rest] = filterFields(filter.where as Filter)
+      // «Крім» називає своє поле двічі: значення й порожнє.
+      const [field, ...rest] = new Set(filterFields(filter.where as Filter))
       return lineOf({
         filter,
         isOn,

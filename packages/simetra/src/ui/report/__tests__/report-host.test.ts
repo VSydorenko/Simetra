@@ -2148,6 +2148,26 @@ describe("the settings window", () => {
         expect(sent[1]!.settings.filters).toEqual(sent[0]!.settings.filters)
       })
 
+      it("a kept «except» opens as one line, though it names its field twice", async () => {
+        const [register] = catalog.registerById.values()
+        const columns = register!.movements!.columns.map((column) =>
+          column.name === "client"
+            ? { ...column, ref: { object: TARGET.id, constraint: "client" } }
+            : column
+        )
+        const none = { attribute: CLIENT, op: "isNull" as const }
+        const named = { attribute: CLIENT, op: "in" as const, value: [id(77)] }
+        const filters = [{ where: { or: [none, { not: named }] } }]
+        const o = open(
+          { ...ENTRY, variants: [{ ...BY_CLIENT, screen: [CLIENT], filters }] },
+          [registerOf(columns)]
+        )
+        await settle(o)
+        expect(lines()).toHaveLength(1)
+        expect(boxOf(lines()[0]!).textContent).toBe("except")
+        expect(lines()[0]!.textContent).toContain(en["record.unreadable"])
+      })
+
       it("by a measure too, but never by the period", async () => {
         await opened()
         await tab("Filter")
