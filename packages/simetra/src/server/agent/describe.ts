@@ -521,13 +521,13 @@ export function describeReport(
       }),
       ...standardFields,
     ],
-    // Вимір, за яким нема чого групувати чи якого немає в каталозі, запит відхилив
-    // би.
-    roots: registers[0]!.fields.flatMap(({ id, role }) => {
-      const column = role === "dimension" ? columns.get(id!) : undefined
-      return column === undefined
+    // Ресурс, реквізит і вимір, за яким не групують, коренем не є: каже це той
+    // самий розв'язувач, яким запит судить шлях.
+    roots: registers[0]!.fields.flatMap(({ id }) => {
+      const column = id === undefined ? undefined : columns.get(id)
+      return id === undefined || column === undefined
         ? []
-        : [{ ...{ id: id! }, ...columnOf(catalog, column) }]
+        : [{ id, ...columnOf(catalog, column) }]
     }),
     path: PATH_RULE,
     measures: r.measures.map((measure) => {
