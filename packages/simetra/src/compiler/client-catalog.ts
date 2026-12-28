@@ -128,6 +128,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   })),
   readHash: r.readHash,
   signal: r.signal,
+  ...present("publicRead", r.publicRead),
   ...present("rights", r.rights),
   ...present("kernelHash", r.kernelHash),
 })

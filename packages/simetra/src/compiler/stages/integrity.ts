@@ -135,9 +135,10 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (спека UI-1 §5.2,
  * «посилання»): вкладена підсистема — `Subsystem`, запит читання — об'єкт зі
- * сховищем, пов'язаний список — вид з фактом реєстру `presentation`, елемент `report` —
- * звіт, об'єкт
- * пункту підсистеми — той самий вид або звіт: іншого меню відкрити не може.
+ * сховищем, пов'язаний список — вид з фактом реєстру `presentation`, елемент
+ * `report` — звіт, об'єкт пункту підсистеми — вид із `presentation`, звіт або
+ * регістр: іншого меню відкрити не може. Чи є регістр у каталозі клієнта, стадія
+ * не знає: це судить `interfaceDiagnostics` за готовим каталогом.
  * Елемент `component` називає компонент лише іменем, тож ціль завжди
  * `InterfaceComponent` і сюди не входить.
  */
@@ -919,7 +920,9 @@ function referenceTargetError(
         : interfaceTarget === "presentation"
           ? def.presentation === true
           : interfaceTarget === "menu"
-            ? def.presentation === true || def.report === true
+            ? def.presentation === true ||
+              def.report === true ||
+              def.registerKeys !== undefined
             : target.kind === interfaceTarget
     return fits ? undefined : "interface.target-kind"
   }

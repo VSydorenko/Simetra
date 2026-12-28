@@ -136,7 +136,16 @@ export interface ListTableProps<Row extends VirtualListRow> extends Pick<
   titleOf(this: void, column: FieldColumn): string
   /** The order as a person knows it. */
   order: OrderBy
-  onSort(this: void, name: string): void
+  /** Without it the header only names the columns. */
+  onSort?: ((this: void, name: string) => void) | undefined
+  /**
+   * A narrow row has two lines instead of a header; `false` — the lines would
+   * not tell which value is which, so the header stays and the rows scroll
+   * sideways.
+   */
+  hasLines?: boolean
+  /** The scroll area is a Tab stop: the rows have nothing to focus. */
+  focusable?: boolean
   status: "loading" | "ready" | "refreshing" | "error" | "purged"
   /**
    * The rows and their order by value: another one is another content, and its
@@ -158,6 +167,7 @@ export function ListTable<Row extends VirtualListRow>(
   props: ListTableProps<Row>
 ): ReactElement {
   const { grid, columns, lead, titleOf, order, rows, status, size } = props
+  const { onSort } = props
 
   // Місце вбік: колонка, за якою впорядкували, лишається на екрані.
   const left = useRef(0)
@@ -188,11 +198,11 @@ export function ListTable<Row extends VirtualListRow>(
                 ...cellProps(column, column === lead),
                 "aria-sort": ariaSort(direction),
               },
-              fieldOrderable(column.attribute)
+              onSort !== undefined && fieldOrderable(column.attribute)
                 ? createElement(SortButton, {
                     title: titleOf(column),
                     direction,
-                    onSort: () => props.onSort(column.name),
+                    onSort: () => onSort(column.name),
                   })
                 : titleOf(column)
             )
@@ -271,6 +281,7 @@ export function ListTable<Row extends VirtualListRow>(
                 : undefined,
             header,
             contentWidth,
+            focusable: props.focusable,
             renderRow: props.renderRow,
           })
   return createElement(
@@ -296,6 +307,7 @@ export function ListTable<Row extends VirtualListRow>(
       // Остання ціль фокусу, коли рядків не лишилось.
       tabIndex: -1,
       className: "simetra-list__grid",
+      "data-wide": props.hasLines === false ? "" : undefined,
     },
     body
   )

@@ -12,13 +12,22 @@ import {
   CardHost,
   ListHost,
   NewCardHost,
+  RegisterHost,
   cardQuery,
   listQuery,
   preloadListColumns,
+  preloadRegisterColumns,
   type ListSearch,
+  type RegisterSearch,
 } from "simetra/ui"
 import { loadObjectForm } from "simetra/ui/model"
-import { entryOf, type EntityDescriptor, type ReportDescriptor } from "./app"
+import {
+  entryOf,
+  registerOf,
+  type EntityDescriptor,
+  type RegisterDescriptor,
+  type ReportDescriptor,
+} from "./app"
 import type { SimetraRouterContext } from "./context"
 import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
 import { RecordsOver } from "./record-window"
@@ -38,7 +47,9 @@ declare module "@tanstack/react-router" {
     simetraNew?: string
     /** Set on the route of a report: its UUID. */
     simetraReport?: string
-    /** The logical name of the object or the report of a simetra route. */
+    /** Set on the route of a register: its UUID. */
+    simetraRegister?: string
+    /** The logical name of the object, the register or the report of a simetra route. */
     simetraObject?: string
     /** `false` — `AppFrame` draws no menu and no bar on this route, as on a sign-in page. */
     simetraFrame?: boolean
@@ -308,5 +319,85 @@ export function reportRoute(report: ReportDescriptor) {
     },
     ssr: true as const,
     staticData: { simetraReport: report.id, simetraObject: report.ref },
+  }
+}
+
+/** Частина адреси, якою володіє регістр. */
+const registerSearch = ({
+  sort,
+  filter,
+  at,
+}: RegisterSearch): RegisterSearch => ({
+  ...(sort === undefined ? {} : { sort }),
+  ...(filter === undefined ? {} : { filter }),
+  ...(at === undefined ? {} : { at }),
+})
+
+/**
+ * The route options of the standard screen of a register: the filter, the sort
+ * and the date of the records in force in the page address (`filter`, `sort`,
+ * `at`), a loader that reads the columns the person chose and the day of the
+ * project, the `RegisterHost` component and the `staticData` by which the menu
+ * and the bar find the route. The rows are read by the browser. Use it as
+ * `createFileRoute("/registers/stock")(registerRoute(Stock))`.
+ */
+export function registerRoute(register: RegisterDescriptor) {
+  // Дескриптор звіряється на рівні модуля: хибний маршрут падає на імпорті.
+  const { entry, catalog, timezone } = registerOf(register)
+  return {
+    // Лише бере своє: хибне судить `RegisterHost`, бо людина має про нього дізнатись.
+    validateSearch: (search: Record<string, unknown>): RegisterSearch =>
+      registerSearch(search),
+    loader: {
+      handler: async ({
+        context,
+      }: {
+        context: SimetraRouterContext
+      }): Promise<{ today: string }> => {
+        const runtime = context.data?.current()
+        if (runtime !== undefined)
+          await preloadRegisterColumns(runtime, entry, catalog)
+        // День читається тут, а не під час рендера: сервер і перший кадр
+        // браузера по різні боки півночі дали б різний.
+        return { today: dayInZone(new Date().toISOString(), timezone) }
+      },
+      staleReloadMode: "blocking" as const,
+    },
+    component: function RegisterPage(): ReactElement {
+      const search = useSearch({ strict: false }) as RegisterSearch
+      const { today } = useLoaderData({ strict: false }) as { today: string }
+      const router = useRouter()
+      const navigate = useNavigate()
+      const here = useMatch({ strict: false }).pathname
+      const onSearch = useCallback(
+        async (
+          change: (latest: RegisterSearch) => RegisterSearch,
+          { replace }: { replace: boolean }
+        ): Promise<RegisterSearch> => {
+          const settled = () =>
+            registerSearch(router.latestLocation.search as RegisterSearch)
+          // Людина вже йде на іншу сторінку: її адреса — не цього регістра.
+          if (!isSamePath(router.latestLocation.pathname, here))
+            return settled()
+          await navigate({
+            to: ".",
+            search: (all: RegisterSearch) => ({
+              // Параметри застосунку лишаються; `undefined` з адреси зникає.
+              ...all,
+              ...{ sort: undefined, filter: undefined, at: undefined },
+              ...change(registerSearch(all)),
+            }),
+            replace,
+          } as never)
+          return settled()
+        },
+        [navigate, router, here]
+      )
+      return createElement(RegisterHost, {
+        ...{ register: register.ref, page: true, today, search, onSearch },
+      })
+    },
+    ssr: true as const,
+    staticData: { simetraRegister: register.id, simetraObject: register.ref },
   }
 }

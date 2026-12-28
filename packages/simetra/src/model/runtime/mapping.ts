@@ -200,7 +200,7 @@ export function catalogIndex(
     add(r, {
       scopeKind: r.scopeKind,
       signal: r.signal,
-      publicRead: undefined,
+      publicRead: r.publicRead,
       rights: r.rights,
       section: "registers",
       versionHash: r.readHash,

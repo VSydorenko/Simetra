@@ -25,8 +25,10 @@ import {
   entityCardRoute,
   entityListRoute,
   entityNewRoute,
+  registerRoute,
   reportRoute,
 } from "../routes"
+import { PRICES } from "../../ui/register/__tests__/registers.support"
 import { formOf, harness, memoryRouter, route } from "./support"
 
 /*
@@ -79,6 +81,21 @@ export const REPORT: CatalogEntryReport = {
   })),
 }
 export const HOURS = "Report.Hours"
+
+/** Право читати ціни, рядком знімка. */
+export const withPrices = ({ fake }: ReturnType<typeof harness>) => {
+  const [row] = fake.rightsSnapshot.rights
+  fake.rightsSnapshot = {
+    ...fake.rightsSnapshot,
+    rights: [
+      ...fake.rightsSnapshot.rights,
+      { ...row!, object: PRICES.kindLabel, action: "read" },
+    ],
+  }
+  fake.rightsVersion = "4".repeat(64)
+  fake.setRegisterRows("InformationRegister.Prices", "records", [])
+  fake.setRegisterRows("InformationRegister.Prices", "sliceLast", [])
+}
 
 /** Право формувати звіт, рядком знімка. */
 export const withUse = ({ fake }: ReturnType<typeof harness>) => {
@@ -169,12 +186,15 @@ export async function framed(
     more?: (root: AnyRoute) => unknown[]
     /** The catalog has {@link REPORT}, and `/hours` is its route. */
     report?: boolean
+    /** The catalog has the prices, and `/prices` is their route. */
+    prices?: boolean
   } = {}
 ) {
   const made = harness({
     objects: options.objects ?? OBJECTS_WITH_RIGHTS,
     interface: interfaceOf(options.menu ?? MENU),
     ...(options.report === true ? { reports: [REPORT] } : {}),
+    ...(options.prices === undefined ? {} : { registers: [PRICES] }),
   })
   options.before?.(made)
   const { app, holder } = made
@@ -209,6 +229,17 @@ export async function framed(
       }),
       ...(options.report === true
         ? [route(root, "/hours", reportRoute(app.report("Hours")))]
+        : []),
+      ...(options.prices === true
+        ? [
+            route(
+              root,
+              "/prices",
+              registerRoute(
+                app.register({ kind: "InformationRegister", name: "Prices" })
+              )
+            ),
+          ]
         : []),
       ...(options.more?.(root) ?? []),
     ],
