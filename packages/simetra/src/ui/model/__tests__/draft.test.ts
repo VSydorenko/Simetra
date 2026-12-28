@@ -270,6 +270,8 @@ const rowRefused = (version = 5): ShownRow => ({
   state: "failed",
   mutation: {
     id: "other",
+    action: "update",
+    carries: true,
     state: "failed",
     error: invalid("title"),
     retry: () => undefined,

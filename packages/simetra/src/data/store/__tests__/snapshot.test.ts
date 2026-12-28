@@ -100,6 +100,8 @@ describe("computeRowView with an own mutation", () => {
   const failed: RowMutation = Object.freeze({
     id: "m1",
     state: "failed" as const,
+    action: "update" as const,
+    carries: true,
     error: { code: "command.busy" as const },
     cancel: () => true,
   })
@@ -303,6 +305,8 @@ describe("computeRowView: the variant by the priority", () => {
     failed: Object.freeze({
       id: "m1",
       state: "failed" as const,
+      action: "update" as const,
+      carries: true,
       error,
       retry: undefined,
       cancel: () => true,

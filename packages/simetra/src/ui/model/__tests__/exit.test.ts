@@ -57,6 +57,8 @@ const ROW = {
   failed: {
     id: "other",
     state: "failed",
+    action: "update",
+    carries: true,
     error,
     retry: undefined,
     cancel: noop,
