@@ -201,6 +201,11 @@ test("the server HTML carries the movements of this person only; then one read a
   try {
     const page = await context.newPage()
     await recordFrames(page, "frame")
+    const errors: string[] = []
+    page.on("console", (message) => {
+      if (/hydrat|recoverable render error/i.test(message.text()))
+        errors.push(message.text())
+    })
     const log = watchDataFn(page, app)
     await page.goto(app.origin + path)
     await page.waitForSelector("html[data-hydrated]")
@@ -214,6 +219,7 @@ test("the server HTML carries the movements of this person only; then one read a
     expect(frames.some((frame) => frame.hydrated)).toBe(true)
     for (const frame of frames) expect(frame.keys).toEqual(own.keys)
     expect(frames[0]!.rows).toEqual(own.rows)
+    expect(errors).toEqual([])
     // Рядки регістра їдуть звіркою, поруч із `version` і `rights`.
     const read = log.calls.filter(({ text }) => text.includes("7.125"))
     expect(read).toHaveLength(1)

@@ -965,7 +965,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         const shown = isResult(s)
           ? s.held !== undefined
           : hasData(s) || s.loaded
-        s.status = shown ? "refreshing" : "loading"
+        // Звірка гідратації стану не міняє, як і в списку: екран на межі
+        // Suspense ще не взяв розмітки сервера, і «оновлюється» її розбило б.
+        if (!shown) s.status = "loading"
+        else if (
+          why.reason !== "requirement" ||
+          why.requirement !== "hydration-trust"
+        )
+          s.status = "refreshing"
         s.targetState = derivedInputChanged(s.targetState, "registry-flag")
       },
       token,

@@ -238,7 +238,10 @@ describe("a result in the snapshot of the server", () => {
     expect(h.fake.requests).toHaveLength(from)
     const { rows } = handle.getSnapshot()
     core.endHydration()
-    expect(handle.getSnapshot().isUnconfirmed).toBe(true)
+    // Стан лишається: екран, що ще не ожив, звіряє його з розміткою сервера.
+    expect(handle.getSnapshot()).toMatchObject({
+      ...{ status: "ready", isUnconfirmed: true, rows },
+    })
     await settle()
     // Звірка й рядки — одним пакетом; другий читає лише назви цілей.
     expect(reads(h)).toBe(2)
