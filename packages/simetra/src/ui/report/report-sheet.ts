@@ -57,6 +57,8 @@ export interface ReportSheetProps {
    * is on the way. The numbers stay in both.
    */
   readonly state: "ready" | "previous" | "running"
+  /** What narrows the numbers of one part alone; stands by its name. */
+  aboutPart?(this: void, part: SheetPart): ReactNode
   /** Where the sheet opens: what `onPlace` gave the last time for these numbers. */
   readonly place?: SheetPlace | undefined
   /** The person collapsed a group or scrolled; called often, so render nothing. */
@@ -106,7 +108,7 @@ function shownRows(
   // Рівень згорнутого рядка: усе глибше за нього — його нащадки.
   let level = Infinity
   for (const row of part.rows) {
-    // Підсумок блоку нащадком не є, хоч і стоїть після останньої групи.
+    // Підсумок частини нащадком не є, хоч і стоїть після останньої групи.
     if (row.level > level) continue
     level =
       row.level > 0 && closed.has(collapseKey(part.key, row.key))
@@ -552,6 +554,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
                 key: part.key,
                 part,
                 label: part.caption ?? props.label,
+                about: props.aboutPart?.(part),
                 rows: shown[at]!,
                 names: nameColumns(part),
                 area,
@@ -597,6 +600,7 @@ function placeOf(key: string): Place {
 interface PartTableProps {
   part: SheetPart
   label: string
+  about: ReactNode
   rows: readonly SheetRow[]
   names: number
   area: HTMLDivElement | null
@@ -671,12 +675,20 @@ function PartTable(props: PartTableProps): ReactElement {
       "data-empty": part.isEmpty ? "" : undefined,
       onFocus,
     },
-    part.caption === undefined
+    part.caption === undefined && !props.about
       ? null
       : createElement(
           "caption",
           null,
-          createElement("span", null, part.caption)
+          createElement(
+            "span",
+            null,
+            part.isTitled
+              ? createElement("strong", null, part.caption)
+              : part.caption,
+            part.caption !== undefined && props.about ? " · " : null,
+            props.about
+          )
         ),
     createElement(
       "thead",

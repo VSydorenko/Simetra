@@ -2137,7 +2137,7 @@ it("a refused report reaches the screen with the name of the report", async () =
     settings: {
       variant: ID,
       period: { from: null, to: null },
-      parts: [{ rows: [{ groups: [] }] }],
+      parts: [{ rows: [] }],
       measures: [ID],
     },
   })

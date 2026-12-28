@@ -19,6 +19,7 @@ type Def = {
   valueType?: z.core.$ZodType
   options?: z.core.$ZodType[]
   getter?: () => z.core.$ZodType
+  out?: z.core.$ZodType
 }
 
 /** Листи, що не несуть вкладених ключів. */
@@ -67,6 +68,10 @@ function walk(
       break
     case "lazy":
       down(def.getter!())
+      break
+    // Перевірка до розбору (`z.preprocess`): приймає ключі те, що за нею.
+    case "pipe":
+      down(def.out!)
       break
     case "record":
       out.records.add(path)

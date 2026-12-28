@@ -91,6 +91,65 @@ it("an agent that knows no names finds a report and forms its variant as describ
   expect(resolved).not.toHaveProperty("error")
 })
 
+// Умова Е1. Мутація: назва частини їде в налаштуваннях опису — виклик їх відхилив би.
+it("the settings of every described variant pass the report tool and the request", async () => {
+  const { spy, call } = agent()
+  const { variants } = await describeFlow()
+  const [report] = catalog.reports!
+  // Назва частини у фікстурі є: інакше знімати було б нічого.
+  expect(
+    report!.variants.some(({ parts }) => parts.some(({ title }) => title))
+  ).toBe(true)
+  expect(variants.length).toBeGreaterThan(1)
+  for (const { settings } of variants) {
+    expect(await done(call("report", { report: FLOW, settings }))).toEqual(
+      VALUE
+    )
+    expect(
+      prepareReport(catalog, "user", { report: report!.id, settings })
+    ).not.toHaveProperty("error")
+  }
+  expect(spy).toHaveBeenCalledTimes(variants.length)
+})
+
+it("a tree of 10,000 levels is refused by the tool with a path", async () => {
+  const { spy, call } = agent()
+  const { settings } = (await describeFlow()).variants[0]!
+  const { field } = settings.parts[0]!.rows[0]!
+  let rows: object[] = [{ field }]
+  for (let n = 1; n < 10_000; n++) rows = [{ field, rows }]
+  expect(
+    await refused(
+      call("report", {
+        report: FLOW,
+        settings: { ...settings, parts: [{ rows }] },
+      })
+    )
+  ).toMatchObject({
+    code: "catalog.invalid-input",
+    path: `settings.parts.0.rows${".0.rows".repeat(6)}.0.field`,
+  })
+  expect(spy).not.toHaveBeenCalled()
+})
+
+it("a report of too many branches is refused by the tool in words", async () => {
+  const { spy, call } = agent()
+  const { settings } = (await describeFlow()).variants[0]!
+  const { field } = settings.parts[0]!.rows[0]!
+  const leaves = Array.from({ length: 4 }, () => ({ field }))
+  const parts = [{ rows: leaves, cols: leaves }, { rows: [] }]
+  expect(
+    await refused(
+      call("report", { report: FLOW, settings: { ...settings, parts } })
+    )
+  ).toMatchObject({
+    code: "catalog.invalid-input",
+    path: "settings.parts.1",
+    message: expect.stringMatching(/Remove a field .*\[report-crossings\]/),
+  })
+  expect(spy).not.toHaveBeenCalled()
+})
+
 it("describes by logical names and ids, without columns and labels of the database", async () => {
   const described = await describeFlow()
   const [report] = catalog.reports!
@@ -205,10 +264,9 @@ it("names the period with its steps and the document, and the request takes them
       {
         rows: [
           {
-            groups: [
-              { field: period!.id, step: period!.steps![1]! },
-              { field: recorder!.id },
-            ],
+            field: period!.id,
+            step: period!.steps![1]!,
+            rows: [{ field: recorder!.id }],
           },
         ],
       },
@@ -292,13 +350,14 @@ describe("refusals", () => {
   it.each([
     [LIMIT_REASONS.reportRecorderUnavailable, "outside the catalog"],
     [LIMIT_REASONS.reportRecorderBalance, "`eq` of one document"],
-    [LIMIT_REASONS.reportBlocksBalance, "one block in `cols`"],
+    [LIMIT_REASONS.reportBlocksBalance, "one branch in `cols`"],
     [
       LIMIT_REASONS.reportBlocksBalance,
       "from `measures`, `order` and `filters`",
     ],
     [LIMIT_REASONS.reportFilterMixed, "into two"],
-    [LIMIT_REASONS.tooManyGroups, "or the block"],
+    [LIMIT_REASONS.reportCrossings, "a branch of `cols` or a part"],
+    [LIMIT_REASONS.tooManyGroups, "remove a field there"],
   ])("%s says what to change", async (reason, hint) => {
     const error = { code: "command.invalid", reason } as const
     const { call } = agent(() =>
@@ -308,6 +367,23 @@ describe("refusals", () => {
     expect(
       await refused(call("report", { report: FLOW, settings }))
     ).toMatchObject({ error: { reason }, hint: expect.stringContaining(hint) })
+  })
+
+  // Мутація: порада загального коду — «повтори», а довгий звіт не вкладеться знову.
+  it("a report past the time of a read says what to remove", async () => {
+    const { call } = agent(() =>
+      Promise.reject(new CommandFailure({ code: "command.timeout" }))
+    )
+    const { settings } = (await describeFlow()).variants[0]!
+    expect(
+      await refused(call("report", { report: FLOW, settings }))
+    ).toMatchObject({
+      code: "command.timeout",
+      outcome: "fix_input",
+      hint: expect.stringMatching(
+        /shorter period.*a part, a branch of `cols` or a field that stands beside others/
+      ),
+    })
   })
 
   it("a refusal of the runtime keeps its error and says how to narrow", async () => {

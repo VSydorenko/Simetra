@@ -15,22 +15,22 @@ const text = (value, style) => ({ type: "text", text: value, ...(style && { styl
 const STYLES = [undefined, "red", "green", "highlight"]
 const part = (key, clients, columns) => {
   const rows = []
-  const row = (id, level, groups, wide) => rows.push({
-    key: id, level, isLeaf: level === 3, startsBlock: false, groups, path: [],
+  const row = (id, node, groups, wide) => rows.push({
+    key: id, node, level: node.length, isLeaf: node.length === 3, startsBlock: false, groups, path: [],
     cells: Array.from({ length: columns }, (_, c) =>
       text((wide ? "1234567890" : "") + (rows.length * 7 + c) + ".00", STYLES[(rows.length + c) % 4])),
   })
   for (let c = 0; c < clients; c++) {
-    row("c" + c, 1, [text("Client " + c)])
+    row("c" + c, [0], [text("Client " + c)])
     for (let p = 0; p < 4; p++) {
-      row("c" + c + "p" + p, 2, [text("Client " + c), text("Product " + p)])
+      row("c" + c + "p" + p, [0, 0], [text("Client " + c), text("Product " + p)])
       // Найдовше значення стоїть посеред звіту: його рядка довго немає в DOM.
       for (let d = 0; d < 4; d++)
-        row("c" + c + "p" + p + "d" + d, 3, [text("Client " + c), text("Product " + p),
+        row("c" + c + "p" + p + "d" + d, [0, 0, 0], [text("Client " + c), text("Product " + p),
           { type: "missing", reason: d === 0 ? "unavailable" : "undefined" }], c === clients >> 1)
     }
   }
-  row("total", 0, [])
+  row("total", [], [])
   return {
     key, caption: undefined, isTable: key === "table", depth: 3, isEmpty: false, rows,
     // Однорядкова шапка нижча за смугу над старими числами.

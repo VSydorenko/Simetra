@@ -18,7 +18,9 @@ import {
   filterFields,
   fittingReportChoice,
   reportLookOf,
-  reportVariantSettings,
+  reportNodes,
+  reportStartSettings,
+  reportWritten,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type Filter,
@@ -156,7 +158,7 @@ export function asVariant(
 
 /** The look with nothing left to take from the variant. */
 const wholeLook = (
-  report: Pick<CatalogEntryReport, "fields">,
+  report: Pick<CatalogEntryReport, "measures">,
   variant: Variant,
   choice: ReportChoice
 ): Required<ReportLook> => ({
@@ -166,25 +168,29 @@ const wholeLook = (
 
 /** What is saved: a whole copy, whatever the variant it was made from says later. */
 export function ownVariantBody(
-  report: Pick<CatalogEntryReport, "fields">,
+  report: Pick<CatalogEntryReport, "measures">,
   variant: Variant,
   { settings, off = [], look }: ReportChoice,
   nameOf: (id: string) => string | undefined
 ): ReportVariantBody {
-  const { parts, measures, filters = [], order = [] } = settings
+  const { parts } = settings
+  const written = reportWritten(settings)
   const whole = wholeLook(report, variant, { settings, off, look })
   const ids = new Set([
-    ...measures,
-    ...parts.flatMap(({ rows, cols = [], measures: own = [] }) => [
-      ...own,
-      ...[...rows, ...cols].flatMap(({ groups }) =>
-        groups.map(({ field }) => field)
-      ),
+    ...written.flatMap(({ measures = [], order = [] }) => [
+      ...measures,
+      ...order.map(({ by }) => by),
     ]),
-    ...[...filters, ...off].flatMap(({ where }) =>
-      filterFields(where as Filter)
+    ...parts.flatMap(({ rows, cols }) =>
+      [...reportNodes(rows), ...reportNodes(cols)].map(
+        ({ chain }) => chain.at(-1)!.field
+      )
     ),
-    ...order.map(({ by }) => by),
+    ...[
+      ...written.flatMap(({ filters = [] }) => filters),
+      ...parts.flatMap((part) => part.off ?? []),
+      ...off,
+    ].flatMap(({ where }) => filterFields(where as Filter)),
     ...whole.screen,
     ...whole.format.map(({ when }) => when.attribute),
   ])
@@ -428,7 +434,11 @@ export function useOwnVariants(input: OwnVariantsInput): {
     void (running.current = perform(...of))
   // Назву зниклого знає лише прочитане тіло.
   const bodyOf = (of: ReportChoice) =>
-    ownVariantBody(entry, variant, of, (id) => nameOf(id) ?? body?.names?.[id])
+    ownVariantBody(
+      ...([entry, variant] as const),
+      of,
+      (id) => nameOf(id) ?? body?.names?.[id]
+    )
   const isOn = (id: string) => latest.current.choice.own?.id === id
 
   const isAbsent = own !== undefined && opened.state === "absent"
@@ -720,7 +730,7 @@ export function useOpeningVariant(
     const { variant: id } = current
     const declared = entry.variants.find((one) => one.id === id)
     if (declared !== undefined)
-      return settle({ initial: { settings: reportVariantSettings(declared) } })
+      return settle({ initial: { settings: reportStartSettings(declared) } })
     const document = await read!(id)
     settle(
       document.state === "ready"

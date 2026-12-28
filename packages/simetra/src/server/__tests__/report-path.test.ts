@@ -15,6 +15,7 @@ import type { ReadStatement } from "../read"
 import { prepareReport } from "../report"
 import { judgeReport } from "../report-access"
 import { reportResult } from "../report-result"
+import { nested } from "../../model/__tests__/report-tree"
 
 // Поле звіту через посилання (спека звітів §5.4): текст оператора, імена й
 // ключі. Unit, бо все це складає сервер; числа й RLS доводить DB-тест designer
@@ -67,7 +68,7 @@ const resolvedOf = (
     settings: {
       variant: report().variants[0]!.id,
       period: { from: null, to: null },
-      parts: [{ rows: [{ groups: groups.map((id) => ({ field: id })) }] }],
+      parts: [{ rows: nested(...groups.map((id) => ({ field: id }))) }],
       measures: [report().measures.find((m) => m.name === "opening")!.id],
       ...(where === undefined ? {} : { filters: [{ where }] }),
       ...(order === undefined ? {} : { order }),
@@ -189,14 +190,11 @@ describe("names", () => {
       of
     )
     expect(result.parts[0]!.rows.at(-1)!.key).toEqual([
-      { field: field("company"), value: { type: "value", value: "sku" } },
+      { type: "value", value: "sku" },
       {
-        field: PARENT,
-        value: {
-          type: "hiddenRef",
-          ref: { kind: "Catalog", name: "Item" },
-          id: uuid(5),
-        },
+        type: "hiddenRef",
+        ref: { kind: "Catalog", name: "Item" },
+        id: uuid(5),
       },
     ])
   })
@@ -253,7 +251,7 @@ describe("the value of a hidden row", () => {
       [total({ [id]: null }), ...(rows as Record<string, unknown>[])]
     )
     return result.parts[0]!.rows.slice(1).map(({ key: [part] }) =>
-      part!.value.type === "value" ? part!.value.value : part!.value.type
+      part!.type === "value" ? part!.value : part!.type
     )
   }
 

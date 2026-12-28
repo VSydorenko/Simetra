@@ -3,7 +3,9 @@ import type { ExprForm } from "../posting"
 import {
   REPORT_QUICK_SETTINGS,
   REPORT_SCALE_MAX,
+  refineJoinedFilters,
   reportBodyShape,
+  reportFiltersSchema,
   reportLookShape,
   reportNamingByName,
 } from "../runtime/report"
@@ -140,7 +142,10 @@ export const reportVariantSchema = z
   .strictObject({
     ...elementShape,
     ...captionShape,
-    ...reportBodyShape(naming),
+    ...reportBodyShape(naming, {
+      filters: reportFiltersSchema(naming),
+      own: { title: captionShape.title },
+    }),
     screen: look.screen.optional(),
     view: look.view.partial().optional().meta({
       description:
@@ -148,7 +153,9 @@ export const reportVariantSchema = z
     }),
     format: look.format.optional(),
   })
-  .superRefine(({ screen, filters }, ctx) => {
+  .superRefine((variant, ctx) => {
+    refineJoinedFilters(variant, ctx)
+    const { screen, filters } = variant
     // Початкове значення поля на екрані — відбір з одним листом: з двох екран
     // не знав би, котрий міняти. Запит повтору не боїться.
     const seen = new Set<string>()

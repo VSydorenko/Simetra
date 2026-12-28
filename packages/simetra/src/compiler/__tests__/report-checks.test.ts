@@ -388,6 +388,19 @@ describe("report checks", () => {
     [SUM_MAX + 1, 1, "order", [at("report.limits", "/variants/0/measures")]],
     [SUM_MAX, 1, "filters", []],
     [SUM_MAX + 1, 1, "filters", [at("report.limits", "/variants/0/measures")]],
+    // Мутація: рахують лише спільні порядок і відбори.
+    [SUM_MAX, 1, "part order", []],
+    [
+      SUM_MAX + 1,
+      1,
+      "part order",
+      [at("report.limits", "/variants/0/measures")],
+    ],
+    [SUM_MAX, 1, "part filters", []],
+    [
+      ...([SUM_MAX + 1, 1, "part filters"] as const),
+      [at("report.limits", "/variants/0/measures")],
+    ],
   ])(
     "a variant over %i different aggregates, %i of them only in %s",
     async (count, beside, place, expected) => {
@@ -412,14 +425,18 @@ describe("report checks", () => {
             ]
             r.variants[0]!.measures = ["total"]
             const others = names.slice(0, beside)
-            r.variants[0]!.order =
-              place === "order"
-                ? others.map((by) => ({ by, direction: "asc" }))
-                : []
-            if (place === "filters")
-              r.variants[0]!.filters = others.map((attribute) => ({
-                where: { attribute, op: "gt", value: "0" },
-              }))
+            const isPart = place.startsWith("part")
+            const own = place.endsWith("order")
+              ? { order: others.map((by) => ({ by, direction: "asc" })) }
+              : {
+                  filters: others.map((attribute) => ({
+                    where: { attribute, op: "gt", value: "0" },
+                  })),
+                }
+            Object.assign(
+              ...([r.variants[0]!, { order: [] }] as const),
+              isPart ? { parts: [{ rows: [], ...own }] } : own
+            )
           },
           (register) => {
             for (let i = 0; i < 5; i++) {
@@ -605,7 +622,6 @@ describe("the period and the document of a variant", () => {
     op: "eq",
     value,
   })
-  const groups = [{ field: "period", step: "month" }, recorder]
 
   it("a filter by a measure passes, a mixed one does not", async () => {
     const over = { attribute: "growth", op: "gt", value: "0" }
@@ -650,27 +666,90 @@ describe("the period and the document of a variant", () => {
   })
 
   it("passes with a balance and one document", async () => {
-    const parts = [{ rows: [{ groups }] }]
+    const parts = [
+      { rows: [{ field: "period", step: "month", rows: [recorder] }] },
+    ]
     expect(await refusals(inVariant({ parts }))).toEqual([])
     expect(
       await refusals(inVariant({ parts, filters: [{ where: is() }] }))
     ).toEqual([])
   })
 
-  it("two blocks of columns take a balance, unless the rows are periods", async () => {
+  it("two branches of columns take a balance, unless the rows are periods", async () => {
     const month = { field: "period", step: "month" }
     const part = (row: object, ...cols: object[]) => ({
-      parts: [
-        {
-          rows: [{ groups: [row] }],
-          cols: cols.map((group) => ({ groups: [group] })),
-        },
-      ],
+      parts: [{ rows: [row], cols }],
     })
     const [product, company] = [{ field: "product" }, { field: "company" }]
     expect(await refusals(inVariant(part(product, month, company)))).toEqual([])
     expect(await refusals(inVariant(part(month, product, company)))).toEqual([
       at("report.blocks-balance", "/variants/0/parts/0/cols/1"),
+    ])
+    const inside = { ...recorder, rows: [product, company] }
+    expect(await refusals(inVariant(part(month, inside)))).toEqual([
+      at("report.blocks-balance", "/variants/0/parts/0/cols/0/rows/1"),
+    ])
+  })
+
+  it("the crossings of all parts are counted together", async () => {
+    const [product, company] = [{ field: "product" }, { field: "company" }]
+    const part = {
+      rows: Array(4).fill(product) as object[],
+      cols: [company, company],
+    }
+    const parts = [part, part]
+    const own = { measures: ["opening"], order: [], filters: [] }
+    expect(await refusals(inVariant({ ...own, parts }))).toEqual([])
+    expect(
+      await refusals(inVariant({ ...own, parts: [...parts, { rows: [] }] }))
+    ).toEqual([at("report.crossings", "/variants/0/parts/2")])
+  })
+
+  // Мутація: перевіряють лише спільні відбори й порядок.
+  it("what a part has of its own is judged where it is written", async () => {
+    const part = (own: object) =>
+      inVariant({
+        measures: ["opening"],
+        ...{ filters: [], order: [] },
+        parts: [{ rows: [] }, { rows: [], ...own }],
+      })
+    const where = (tree: object) => part({ filters: [{ where: tree }] })
+    const own = "/variants/0/parts/1"
+    expect(await refusals(where(is()))).toEqual([])
+    expect(await refusals(where(is("x")))).toEqual([
+      at("interface.condition-value", `${own}/filters/0/where/value`),
+    ])
+    expect(await refusals(where({ not: is() }))).toEqual([
+      at("report.recorder-balance", `${own}/filters/0/where/not/attribute`),
+    ])
+    expect(
+      await refusals(part({ order: [{ by: "none", direction: "asc" }] }))
+    ).toEqual([at("report.name-unknown", `${own}/order/0/by`)])
+    expect(
+      await refusals(
+        part({ filters: [{ where: { ...is(), attribute: "a" } }] })
+      )
+    ).toEqual([at("report.name-unknown", `${own}/filters/0/where/attribute`)])
+  })
+
+  it("a refusal of the tree leads to the field and names the one it does not go with", async () => {
+    const [product, company] = [{ field: "product" }, { field: "company" }]
+    const parts = [
+      {
+        rows: [{ ...company, rows: [recorder, product] }],
+        cols: [{ field: "warehouse", rows: [product] }],
+      },
+    ]
+    const { diagnostics } = await compile(
+      stockReportFiles(inVariant({ parts, order: [], measures: ["opening"] }))
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([
+      expect.objectContaining({
+        ...at("report.duplicate", "/variants/0/parts/0/cols/0/rows/0/field"),
+        params: expect.objectContaining({
+          ...{ name: "product", with: "rows.0.rows.1" },
+        }) as unknown,
+      }),
     ])
   })
 
@@ -706,30 +785,34 @@ describe("the period and the document of a variant", () => {
     expect(await refusals(inVariant(patch))).toEqual(expected)
   })
 
-  it("a document outside the catalog is refused where it is named", async () => {
-    const found = kitchenSink()
-    const report = JSON.parse(found.get(REPORT_FILE)!) as {
-      variants: { parts: object[] }[]
+  // Мутація: місця документа шукають лише в деревах, спільних відборах і порядку.
+  it.each([
+    [{ rows: [recorder] }, "rows/0/field"],
+    [{ rows: [], order: [{ by: "recorder", direction: "asc" }] }, "order/0/by"],
+  ])(
+    "a document outside the catalog is refused where a part names it: %j",
+    async (part, place) => {
+      const found = kitchenSink()
+      const report = JSON.parse(found.get(REPORT_FILE)!) as {
+        variants: { parts: object[] }[]
+      }
+      report.variants[0]!.parts = [part]
+      found.set(REPORT_FILE, JSON.stringify(report))
+      const { model, diagnostics } = await compile(found)
+      expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+      const sale = model!.objects.find((o) => o.name === "Sale")!.id
+      const without = {
+        ...model!,
+        catalogCommands: model!.catalogCommands.filter(
+          (c) => c.objectId !== sale
+        ),
+      }
+      expect(without.catalogCommands).not.toHaveLength(0)
+      expect(reportDiagnostics(without, buildRuntimeCatalog(without))).toEqual([
+        expect.objectContaining(
+          at("report.recorder-unavailable", `/variants/0/parts/0/${place}`)
+        ),
+      ])
     }
-    report.variants[0]!.parts = [{ rows: [{ groups: [recorder] }] }]
-    found.set(REPORT_FILE, JSON.stringify(report))
-    const { model, diagnostics } = await compile(found)
-    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    const sale = model!.objects.find((o) => o.name === "Sale")!.id
-    const without = {
-      ...model!,
-      catalogCommands: model!.catalogCommands.filter(
-        (c) => c.objectId !== sale
-      ),
-    }
-    expect(without.catalogCommands).not.toHaveLength(0)
-    expect(reportDiagnostics(without, buildRuntimeCatalog(without))).toEqual([
-      expect.objectContaining(
-        at(
-          "report.recorder-unavailable",
-          "/variants/0/parts/0/rows/0/groups/0/field"
-        )
-      ),
-    ])
-  })
+  )
 })

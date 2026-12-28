@@ -10,6 +10,8 @@ import {
   measureClosure,
   parseExpression,
   refusedReportSettings,
+  reportPlace,
+  reportWritten,
   reportCellAttribute,
   reportStandardColumns,
   reportRecorderAvailable,
@@ -291,26 +293,21 @@ function aggregateLimitDiagnostics(
   const byId = new Map(report.measures.map((m) => [m.id!, m]))
   const byName = new Map(report.measures.map((m) => [m.name, m.id!]))
   return report.variants.flatMap((variant, v) => {
-    const at = `/variants/${v}`
-    // Порядок і відбір за показником поза `measures` теж вимагають його агрегата.
-    const acting = actingMeasures(variant, (name) => byName.has(name)).map(
-      (name) => byName.get(name)!
-    )
-    // Частину рахує власний оператор, тож межа — на частину; частини зі
+    // Частину рахують власні оператори, тож межа — на частину; частини зі
     // спільними показниками мають одну відмову.
-    const lists = new Map(
-      variant.parts.map(({ measures }, p) =>
-        measures === undefined
-          ? [`${at}/measures`, variant.measures.length]
-          : [`${at}/parts/${p}/measures`, measures.length]
-      )
-    )
-    return [...lists].flatMap(([list, length]) => {
+    const beyond = new Set<string>()
+    variant.parts.forEach((_, p) => {
+      const place = reportPlace(variant, p)
+      const list = toPointer(["variants", v, ...place.at.measures])
       const named = [
-        ...Array.from({ length }, (_, i) =>
+        ...place.measures.flatMap((_, i) =>
           targets(`${list}/${i}`, "report.variantMeasure")
-        ).flat(),
-        ...acting,
+        ),
+        // Порядок і відбір за показником поза `measures` теж вимагають його
+        // агрегата.
+        ...actingMeasures(place, (name) => byName.has(name)).map((name) =>
+          byName.get(name)!
+        ),
       ]
       const within = withinAggregateLimit(
         named,
@@ -322,14 +319,11 @@ function aggregateLimitDiagnostics(
             : [measure.source, measure.resource, measure.value]
         }
       )
-      return within
-        ? []
-        : [
-            diagnostic("report.limits", file, list, {
-              field: "aggregates",
-            }),
-          ]
+      if (!within) beyond.add(list)
     })
+    return [...beyond].map((list) =>
+      diagnostic("report.limits", file, list, { field: "aggregates" })
+    )
   })
 }
 
@@ -514,8 +508,13 @@ function fieldDiagnostics(
   ])
   report.variants.forEach((variant, v) => {
     const leaves = [
-      ...(variant.filters ?? []).flatMap(({ where }, i) =>
-        conditionLeaves(where, `/variants/${v}/filters/${i}/where`)
+      ...reportWritten(variant).flatMap(({ at, filters = [] }) =>
+        filters.flatMap(({ where }, i) =>
+          conditionLeaves(
+            where,
+            toPointer(["variants", v, ...at, "filters", i, "where"])
+          )
+        )
       ),
       ...(variant.format ?? []).map(({ when }, i) => ({
         leaf: when,

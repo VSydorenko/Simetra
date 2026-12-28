@@ -56,11 +56,16 @@ const forbidden = (object: MetadataRef): { error: CommandError } => ({
   error: { code: "command.forbidden", object },
 })
 
-/** Скоупи, названі у відборі: лист із носієм, хоч де він стоїть у дереві. */
-function namedScopes({ source, table, where }: ResolvedReport): string[] {
-  if (where === undefined) return []
+/**
+ * Скоупи, названі у відборах УСІХ частин: лист із носієм, хоч де він стоїть у
+ * дереві. Один скоуп без `use` відмовляє всьому звіту, до першого числа.
+ */
+function namedScopes({ source, table, parts }: ResolvedReport): string[] {
   const carrier = table.columns.find((c) => c.column === source.scopeColumn)
-  return [...conditionLeaves<FilterCondition>(where, "")]
+  return parts
+    .flatMap(({ where }) =>
+      where === undefined ? [] : conditionLeaves<FilterCondition>(where, "")
+    )
     .filter(({ leaf }) => leaf.attribute === carrier?.name)
     .flatMap(({ leaf: { value } }) =>
       value === undefined ? [] : Array.isArray(value) ? value : [value]

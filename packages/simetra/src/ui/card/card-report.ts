@@ -1,5 +1,5 @@
 import { createElement, useId, useMemo, type ReactElement } from "react"
-import { reportName, reportVariantSettings } from "simetra/model"
+import { reportName, reportStartSettings } from "simetra/model"
 import type { ReportNode } from "simetra/ui/model"
 import { useReportById } from "../catalog"
 import { useTexts } from "../messages"
@@ -34,7 +34,7 @@ export function CardReport(props: {
     return {
       ...(variant === undefined
         ? {}
-        : { initial: { settings: reportVariantSettings(variant) } }),
+        : { initial: { settings: reportStartSettings(variant) } }),
       fixed: [
         { where: { attribute: node.field, op: "eq" as const, value: id } },
       ],

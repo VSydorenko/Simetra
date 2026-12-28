@@ -256,7 +256,7 @@ describe("reports section of the runtime catalog", () => {
     expect(report.variants.map((v) => v.name)).toEqual(["main", "range"])
     expect(report.variants[0]).toMatchObject({
       period: { named: "thisMonth" },
-      parts: [{ rows: [{ groups: [{ field: company }, { field: item }] }] }],
+      parts: [{ rows: [{ field: company, rows: [{ field: item }] }] }],
       measures: ["opening", "closing", "growth"].map(measure),
       filters: [
         {
@@ -272,10 +272,32 @@ describe("reports section of the runtime catalog", () => {
       ],
       order: [{ by: measure("closing"), direction: "desc" }],
     })
-    expect(report.variants[1]!.period).toEqual({
-      from: "2026-01-01",
-      to: null,
+    expect(report.variants[1]).toMatchObject({
+      period: { from: "2026-01-01", to: null },
+      parts: [
+        {
+          title: { en: "By month" },
+          rows: [{ field: `${report.id}#period`, step: "month" }],
+          cols: [{ field: `${report.id}#period`, step: "year" }],
+          measures: [measure("opening")],
+          order: [{ by: measure("opening"), direction: "asc" }],
+          filters: [{ where: isNull(company) }],
+        },
+        {
+          rows: [],
+          cols: [{ field: company, rows: [{ field: item }] }],
+          filters: [
+            { where: { attribute: company } },
+            { where: { and: [isNull(item)] } },
+            { where: { or: [isNull(item)] } },
+            { where: { not: isNull(company) } },
+          ],
+        },
+      ],
     })
+    expect(client.reports![0]!.variants[1]!.parts).toEqual(
+      report.variants[1]!.parts
+    )
   })
 
   it("carries the look of a variant over ids, and fills one that is not declared", async () => {

@@ -8,9 +8,11 @@ import { catalogEntryAttribute } from "./entries"
 import sample from "./samples/report-variant.1.json"
 
 const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
-const [CLIENT, DAY, STORE, SUM, COUNT] = [id(1), id(2), id(3), id(5), id(6)]
+const [CLIENT, DAY, STORE, MANAGER] = [id(1), id(2), id(3), id(4)]
+const [SUM, COUNT] = [id(5), id(6)]
 const BODY = sample as ReportVariantBody
 
+type Part = ReportVariantBody["settings"]["parts"][number]
 type Report = Pick<CatalogEntryReport, "fields" | "measures" | "variants">
 interface Element {
   id: string
@@ -26,6 +28,7 @@ const FIELDS = [
   { id: CLIENT, name: "client" },
   { id: DAY, name: "day" },
   { id: STORE, name: "store" },
+  { id: MANAGER, name: "manager" },
 ]
 const MEASURES = [
   { id: SUM, name: "sum" },
@@ -44,17 +47,19 @@ const COLUMNS = new Map([
   [CLIENT, catalogEntryAttribute({ name: "client", type: "UUID" })],
   [DAY, catalogEntryAttribute({ name: "day", type: "Date" })],
   [STORE, catalogEntryAttribute({ name: "store", type: "String" })],
+  [MANAGER, catalogEntryAttribute({ name: "manager", type: "String" })],
 ])
+const [TREE, LIST] = BODY.settings.parts as [Part, Part]
 const read = (
   report = reportOf(),
   columns: ReadonlyMap<string, CatalogEntryAttribute> = COLUMNS,
   body = BODY
 ) => fittingReportChoice(report, columns, body)
-const lacking = (gone: string) =>
-  new Map([...COLUMNS].filter(([one]) => one !== gone))
+const lacking = (...gone: string[]) =>
+  new Map([...COLUMNS].filter(([one]) => !gone.includes(one)))
 
 describe("a saved body", () => {
-  it("of the first format is still read whole: columns and parts too", () => {
+  it("is read whole: the tree, the titles and what parts have of their own", () => {
     expect(judgeDocumentBody(sample)).toEqual({ ok: true })
     const { settings, off, look, ...rest } = read()
     expect({ settings, off, look }).toEqual({
@@ -73,6 +78,12 @@ describe("a saved body", () => {
       judgeDocumentBody({ ...sample, settings: { variant: 1 } })
     ).toMatchObject({ reason: "body-shape" })
   })
+
+  it("with the old blocks of groups is a damaged one", () => {
+    const parts = [{ rows: [{ groups: [{ field: CLIENT }] }] }]
+    const old = { ...sample, settings: { ...sample.settings, parts } }
+    expect(judgeDocumentBody(old)).toMatchObject({ reason: "body-shape" })
+  })
 })
 
 describe("what the report no longer has", () => {
@@ -82,18 +93,42 @@ describe("what the report no longer has", () => {
     )
     expect(settings.measures).toEqual([COUNT])
     expect(settings.order).toEqual([])
+    expect(settings.parts).toEqual(BODY.settings.parts)
     expect(look!.format).toEqual([])
     expect([gone, stuck, isEmpty]).toEqual([[SUM], [], false])
   })
 
-  it("a group falls away, and the columns that were only of it", () => {
+  it("the only field of the columns leaves a list, the only one of the rows — the total", () => {
     const { settings, off, look, gone, stuck } = read(undefined, lacking(STORE))
-    expect(settings.parts[0]).toEqual({ rows: BODY.settings.parts[0]!.rows })
-    expect(settings.parts[1]!.rows).toEqual([{ groups: [] }])
+    expect(settings.parts[0]).toEqual({ title: "Clients", rows: TREE.rows })
+    // Вимкнений відбір частини відпадає, як і такий самий усього звіту.
+    expect(settings.parts[1]).toEqual({ ...LIST, rows: [], off: [] })
     // Вимкнений відбір звіту не зупиняє: чисел він не міняв.
     expect([off, stuck]).toEqual([[], []])
     expect(look!.screen).toEqual([DAY])
     expect(gone).toEqual([STORE])
+  })
+
+  // Мутації: разом із вузлом зникають діти; лишається `rows: []`.
+  it("the fields inside a gone one take its place; without them a field is a leaf", () => {
+    const rowsOf = (...gone: string[]) => {
+      const { settings, isEmpty } = read(undefined, lacking(...gone))
+      expect(isEmpty).toBe(false)
+      return settings.parts[0]!.rows
+    }
+    expect(rowsOf(CLIENT)).toEqual([{ field: DAY }, { field: MANAGER }])
+    expect(rowsOf(DAY)).toEqual([{ field: CLIENT, rows: [{ field: MANAGER }] }])
+    expect(rowsOf(DAY, MANAGER)).toEqual([{ field: CLIENT }])
+    expect(rowsOf(CLIENT, DAY, MANAGER)).toEqual([])
+  })
+
+  // Мутація: зупиняють лише спільні відбори.
+  it("a filter in force of a part stops the report and stays in the part", () => {
+    const { settings, stuck, gone } = read(undefined, lacking(MANAGER))
+    expect(gone).toEqual([MANAGER])
+    expect(stuck).toEqual(LIST.filters)
+    expect(settings.parts[1]).toEqual(LIST)
+    expect(stuck[0]).toBe(settings.parts[1]!.filters![0])
   })
 
   it("a filter in force stops the report and stays where it was", () => {
@@ -162,6 +197,37 @@ describe("a replaced one", () => {
     expect([[...moved], gone]).toEqual([[[SUM, NEW]], []])
   })
 
+  // Мутації: порядок чи відбори частини читають без заміни.
+  it("stands in what a part has of its own, and a gone measure leaves its order", () => {
+    const own = {
+      rows: [],
+      order: [{ by: SUM, direction: "asc" as const }],
+      filters: [{ where: { attribute: SUM, op: "gt" as const, value: "1" } }],
+    }
+    const body = {
+      ...BODY,
+      settings: { ...BODY.settings, parts: [own] },
+    }
+    const moved = read(
+      reportOf(FIELDS, [
+        { id: NEW, name: "sum", replaces: [SUM] },
+        MEASURES[1]!,
+      ]),
+      undefined,
+      body
+    )
+    expect(moved.settings.parts).toEqual([
+      {
+        ...{ rows: [], order: [{ by: NEW, direction: "asc" }] },
+        filters: [{ where: { ...own.filters[0]!.where, attribute: NEW } }],
+      },
+    ])
+    expect([moved.stuck, moved.gone]).toEqual([[], []])
+    const lost = read(reportOf(FIELDS, [MEASURES[1]!]), undefined, body)
+    expect(lost.settings.parts[0]!.order).toEqual([])
+    expect(lost.stuck).toEqual(own.filters)
+  })
+
   it("stands once where both were", () => {
     const { settings, isEmpty } = read(
       reportOf(FIELDS, [{ ...MEASURES[1]!, replaces: [SUM] }])
@@ -171,7 +237,7 @@ describe("a replaced one", () => {
 
   it("a field takes the filter along; of another type it stops the report", () => {
     const report = reportOf([
-      ...[FIELDS[0]!, FIELDS[2]!],
+      ...[FIELDS[0]!, FIELDS[2]!, FIELDS[3]!],
       { id: DATE, name: "day", replaces: [DAY] },
     ])
     const columnsOf = (type: "Date" | "Integer") =>
@@ -181,9 +247,40 @@ describe("a replaced one", () => {
       )
     const good = read(report, columnsOf("Date"))
     expect(good.settings.filters![0]!.where).toMatchObject({ attribute: DATE })
-    expect(good.settings.parts[0]!.rows[0]!.groups[1]).toEqual({ field: DATE })
+    expect(good.settings.parts[0]!.rows[0]!.rows![0]).toEqual({ field: DATE })
     expect([good.stuck, good.gone]).toEqual([[], []])
     expect(read(report, columnsOf("Integer")).stuck).toHaveLength(1)
+  })
+
+  it("stands once on a path where it was above the old one, and the rest comes up", () => {
+    const report = reportOf([
+      { id: CLIENT, name: "client", replaces: [DAY] },
+      ...FIELDS.slice(2),
+    ])
+    const body = {
+      ...BODY,
+      settings: {
+        ...BODY.settings,
+        parts: [
+          {
+            rows: [
+              {
+                field: CLIENT,
+                rows: [{ field: DAY, rows: [{ field: STORE }] }],
+              },
+              { field: DAY },
+            ],
+          },
+        ],
+        filters: [],
+      },
+    }
+    const { settings, isEmpty } = read(report, lacking(DAY), body)
+    expect(isEmpty).toBe(false)
+    expect(settings.parts[0]!.rows).toEqual([
+      { field: CLIENT, rows: [{ field: STORE }] },
+      { field: CLIENT },
+    ])
   })
 
   it("an old id that lives on stays itself", () => {

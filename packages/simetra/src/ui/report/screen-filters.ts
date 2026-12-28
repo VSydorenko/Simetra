@@ -3,7 +3,7 @@ import {
   filterFields,
   isDateTime,
   momentToZonedTime,
-  reportStandardFieldOf,
+  reportFilterSides,
   type CatalogEntryReport,
   type Filter,
   type FilterCondition,
@@ -27,7 +27,7 @@ import {
 
 export type ReportFilter = NonNullable<ReportSettings["filters"]>[number]
 type Variant = CatalogEntryReport["variants"][number]
-type Fields = Pick<CatalogEntryReport, "fields">
+type Fields = Pick<CatalogEntryReport, "measures">
 
 /** A field that stands among the quick settings. */
 export interface ScreenField {
@@ -151,6 +151,31 @@ function without(
 }
 
 /**
+ * The settings without the `nth` of the filters equal to `filter`, counted from the
+ * shared ones through those of the parts: from the very place where it stands.
+ */
+export function withoutFilter(
+  settings: ReportSettings,
+  filter: ReportFilter,
+  nth: number
+): ReportSettings {
+  let left = nth
+  const from = <T extends { filters?: ReportFilter[] | undefined }>(
+    of: T
+  ): T => {
+    const filters = of.filters?.filter(
+      (one) => !same(one, filter) || left-- !== 0
+    )
+    if (filters?.length === of.filters?.length) return of
+    const next = { ...of, filters }
+    if (filters?.length === 0) delete next.filters
+    return next
+  }
+  const own = from(settings)
+  return { ...own, parts: own.parts.map(from) }
+}
+
+/**
  * The variant with the filters the person keeps on the screen: they alone say
  * what stands there, once the person has chosen them.
  */
@@ -175,23 +200,25 @@ const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
  * variant: the person added them, so they can be taken off as those of the screen.
  */
 function addedFields(
-  { fields: own }: Fields,
+  { measures }: Fields,
   variant: Variant,
   { settings, off = [], look }: ReportChoice
 ): string[] {
   // Що стоїть на екрані, людина вже сказала сама.
   if (look?.screen !== undefined) return []
-  const added = [...(settings.filters ?? []), ...off].flatMap((filter) => {
-    if (variant.filters?.some((own) => same(own, filter))) return []
-    const fields = [...new Set(filterFields(filter.where as Filter))]
-    // Показник на екрані не стоїть: збережений серед полів, він потім звався б
-    // зниклим.
-    const isField = (id: string) =>
-      own.some((one) => one.id === id) ||
-      reportStandardFieldOf(id) !== undefined
-    return fields.length === 1 && isField(fields[0]!) ? fields : []
+  const added = [...(settings.filters ?? []), ...off].filter(
+    (filter) => !variant.filters?.some((own) => same(own, filter))
+  )
+  // Показник на екрані не стоїть: збережений серед полів, він потім звався б
+  // зниклим.
+  const { fields } = reportFilterSides(added, (id) =>
+    measures.some((one) => one.id === id)
+  )
+  const named = fields.flatMap(({ where }) => {
+    const own = [...new Set(filterFields(where))]
+    return own.length === 1 ? own : []
   })
-  return [...new Set(added)]
+  return [...new Set(named)]
 }
 
 /** The fields whose filters stand on the screen now. */
@@ -315,7 +342,7 @@ export function withRow(
     (a, b) => place(a) - place(b)
   )
   return {
-    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
+    // Порядок ключів — як у `reportStartSettings`: налаштування рівняють текстом.
     settings: {
       ...body,
       ...(filters.length === 0 ? {} : { filters }),
@@ -391,15 +418,27 @@ export function isChanged(
   variant: Variant,
   { settings, off, look }: ReportChoice
 ): boolean {
-  const said = ({ parts, measures, filters = [], order = [] }: ReportBody) =>
-    // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
-    canonical([parts, measures, filters.map(canonical).sort(), order])
+  // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
+  const joined = (filters: readonly ReportFilter[] = []) =>
+    filters.map(canonical).sort()
+  const said = ({ parts, measures, filters, order = [] }: ReportBody) =>
+    canonical([
+      parts.map(({ title, filters: own, ...part }) => ({
+        ...{ ...part, filters: joined(own) },
+        // Назва розробника — не зміна людини: перейменовану згодом відкритий
+        // звіт не назве «Зміненим».
+        title: typeof title === "string" ? title : undefined,
+        // Вимкнене чисел не міняло, як і вимкнене всього звіту.
+        off: undefined,
+      })),
+      ...[measures, joined(filters), order],
+    ])
   return (
     said(variant) !== said(settings) ||
     ownLook(report, variant, look ?? {}, { settings, off }) !== undefined
   )
 }
 type ReportBody = Pick<
-  ReportSettings,
+  ReportSettings | Variant,
   "parts" | "measures" | "filters" | "order"
 >

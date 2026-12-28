@@ -69,7 +69,7 @@ const answer = (settings: ReportSettings) =>
     parts: [
       {
         columns: [],
-        rows: [{ block: 0, level: 0, key: [], cells: [] }],
+        rows: [{ node: [], key: [], cells: [] }],
       },
     ],
   })
@@ -319,7 +319,7 @@ describe("a report opened from a cell", () => {
     const o = await start("/hours")
     const parent = viewOf(o)!
     const byTask = {
-      parts: [{ rows: [{ groups: [{ field: TASK_FIELD }] }] }],
+      parts: [{ rows: [{ field: TASK_FIELD }] }],
     }
     await go(o, drilled(1, byTask), { form: false })
     expect(open(o)).toEqual(["All · Hours by task", "Task · Hours by task"])

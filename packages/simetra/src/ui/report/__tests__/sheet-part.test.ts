@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
-import type { ReportCell } from "simetra/model"
-import { sheetParts, type SheetContext } from "../sheet-part"
+import type { ReportCell, ReportSettings } from "simetra/model"
+import {
+  partNames,
+  partsOf,
+  sheetParts,
+  type SheetContext,
+} from "../sheet-part"
 import type { SheetCell, SheetPart } from "../types"
+import { nested } from "../../../model/__tests__/report-tree"
 import {
   CLIENT,
   PERIOD,
@@ -74,22 +80,90 @@ describe("a list", () => {
     expect(make(made, { view }).corner).toEqual([["Client"], ["Product"]])
   })
 
-  it("two blocks: each with its own total, a gap before the second", () => {
+  it("two fields side by side: a gap before the second, one total of the part", () => {
     const sheet = make(part([[CLIENT, PRODUCT], [STORE]], [], [QUANTITY]))
-    expect(sheet.corner).toEqual([["Client / Product", "Store"]])
+    expect(sheet.corner).toEqual([["Client, Store", "Product"]])
     expect(lines(sheet).slice(-4)).toEqual([
-      ["Total", "1,435.000"],
+      ["Bolt", "1,240.000"],
       ["North", "1,295.000"],
       ["South", "140.000"],
       ["Total", "1,435.000"],
     ])
     expect(
       sheet.rows.flatMap(({ startsBlock }, i) => (startsBlock ? [i] : []))
-    ).toEqual([7])
+    ).toEqual([6])
     expect(new Set(sheet.rows.map(({ key }) => key)).size).toBe(
       sheet.rows.length
     )
     expect(sheet.rows.at(-2)).toMatchObject({ level: 1, isLeaf: true })
+  })
+})
+
+/** Клієнт, а в ньому поруч товар зі складом і сам склад. */
+const SIBLINGS = {
+  field: CLIENT,
+  rows: [{ field: PRODUCT, rows: [{ field: STORE }] }, { field: STORE }],
+}
+
+describe("fields side by side inside a field", () => {
+  const sales = SALES.filter(([client]) => client === "Master")
+
+  it("under a group stand all rows of the first, then of the second; the total is one", () => {
+    const sheet = make(part([SIBLINGS], [], [QUANTITY], sales))
+    expect(
+      sheet.rows.map(({ node, level, isLeaf, groups, cells }) => [
+        ...[node.join("."), level, isLeaf, textOf(groups.at(-1))],
+        textOf(cells[0]),
+      ])
+    ).toEqual([
+      ["0", 1, false, "Master", "180.000"],
+      ["0.0", 2, false, "Anchor", "165.000"],
+      ["0.0.0", 3, true, "North", "40.000"],
+      ["0.0.0", 3, true, "South", "125.000"],
+      ["0.0", 2, false, "Bolt", "15.000"],
+      ["0.0.0", 3, true, "South", "15.000"],
+      ["0.1", 2, true, "North", "40.000"],
+      ["0.1", 2, true, "South", "140.000"],
+      ["", 0, false, "", "180.000"],
+    ])
+    expect(sheet.depth).toBe(3)
+    // Відступ відділяє лише поля найвищого рівня.
+    expect(sheet.rows.some(({ startsBlock }) => startsBlock)).toBe(false)
+    // Поле рядка каже його вузол, а не рівень.
+    expect(sheet.rows[6]!.path.map(({ field }) => field)).toEqual([
+      ...[CLIENT, STORE],
+    ])
+  })
+
+  it("the header names every field of a level", () => {
+    const made = part([SIBLINGS])
+    expect(make(made).corner).toEqual([["Client", "Product, Store", "Store"]])
+    const view = { layout: "columns", total: "bottom" } as const
+    expect(make(made, { view }).corner).toEqual([
+      ...[["Client"], ["Product, Store"], ["Store"]],
+    ])
+  })
+
+  it("two of one field are two rows with keys of their own", () => {
+    const twice = { field: CLIENT, rows: [{ field: STORE }, { field: STORE }] }
+    const { rows } = make(part([twice], [], [QUANTITY], sales))
+    expect(rows).toHaveLength(6)
+    expect(new Set(rows.map(({ key }) => key)).size).toBe(6)
+  })
+
+  it("in the columns they stand under one group before its total", () => {
+    const cols = [
+      { field: CLIENT, rows: [{ field: PRODUCT }, { field: STORE }] },
+    ]
+    const sheet = make(part([[PRODUCT]], cols, [QUANTITY], sales))
+    expect(headOf(sheet)).toEqual([
+      ["Master 5×1", "Total 1×2"],
+      [...["Anchor 1×1", "Bolt 1×1", "North 1×1", "South 1×1"], "Total 1×1"],
+    ])
+    expect(lines(sheet)[0]).toEqual([
+      ...["Anchor", "165.000", "none", "40.000", "125.000"],
+      ...["165.000", "165.000"],
+    ])
   })
 })
 
@@ -133,11 +207,8 @@ describe("a table", () => {
     const columns = made.result.columns.map((column) => ({
       ...column,
       path: column.path.map((one) =>
-        one.value.type === "ref"
-          ? {
-              ...one,
-              value: { ...one.value, type: "hiddenRef" as const },
-            }
+        one.type === "ref"
+          ? { type: "hiddenRef" as const, ref: one.ref, id: one.id }
           : one
       ),
     }))
@@ -147,15 +218,13 @@ describe("a table", () => {
     ])
   })
 
-  it("two blocks of columns stand side by side", () => {
+  it("two fields of columns stand side by side before one total", () => {
     const sheet = make(part([[CLIENT]], [[STORE], [PRODUCT]], [QUANTITY]))
     expect(headOf(sheet)[0]!.map((text) => text.split(" ")[0])).toEqual([
-      ...["North", "South", "Total"],
-      ...["Anchor", "Bolt", "Total"],
+      ...["North", "South", "Anchor", "Bolt", "Total"],
     ])
     expect(lines(sheet)[0]).toEqual([
-      ...["Master", "40.000", "140.000", "180.000"],
-      ...["165.000", "15.000", "180.000"],
+      ...["Master", "40.000", "140.000", "165.000", "15.000", "180.000"],
     ])
   })
 })
@@ -198,6 +267,65 @@ describe("the name of a part", () => {
   })
 })
 
+describe("the title of a part", () => {
+  const VARIANT = "00000000-0000-4000-8000-000000000101"
+  const settingsOf = (parts: ReportSettings["parts"]): ReportSettings => ({
+    ...{ variant: VARIANT, period: { from: null, to: null } },
+    ...{ parts, measures: [SUM] },
+  })
+  const table = { rows: [{ field: CLIENT }], cols: [{ field: STORE }] }
+  const list = { rows: [{ field: PRODUCT }] }
+  const titles = (parts: ReportSettings["parts"], locale: "en" | "uk" = "en") =>
+    partNames(
+      partsOf(settingsOf(parts)),
+      context({ options: { ...context().options, locale } })
+    )
+
+  it("stands instead of the groups and of the only measure", () => {
+    expect(titles([{ ...table, title: "Mine" }, list])).toEqual([
+      ...["Mine", "Product"],
+    ])
+    expect(titles([{ ...table, title: "Mine" }])).toEqual(["Mine"])
+    expect(
+      titles([
+        { ...list, title: "Mine" },
+        { ...table, title: "Mine" },
+      ])
+    ).toEqual(["Mine (1)", "Mine (2)"])
+    expect(titles([{ ...table, title: "" }])).toEqual(["Sum"])
+  })
+
+  it("of the developer is said in the language of the person", () => {
+    const both = { ...table, title: { en: "By store", uk: "За складом" } }
+    expect(titles([both])).toEqual(["By store"])
+    expect(titles([both], "uk")).toEqual(["За складом"])
+    expect(titles([{ ...table, title: { en: "By store" } }], "uk")).toEqual([
+      "By store",
+    ])
+    // Тексту цією мовою немає: частину називають її поля й показник.
+    expect(titles([{ ...table, title: { uk: "За складом" } }])).toEqual(["Sum"])
+  })
+
+  it("a part shows its own measures and only its own filters", () => {
+    const one = { where: { attribute: STORE, op: "isNull" as const } }
+    const settings = {
+      ...settingsOf([{ ...list, measures: [QUANTITY], filters: [one] }, list]),
+      filters: [{ where: { attribute: CLIENT, op: "isNull" as const } }],
+    }
+    const { result } = part([[PRODUCT]], [], [QUANTITY])
+    const [own, other] = sheetParts(
+      partsOf(settings),
+      [result, part([[PRODUCT]], [], [SUM]).result],
+      context()
+    )
+    expect(own).toMatchObject({
+      filters: [one],
+      columns: [{ title: "Quantity" }],
+    })
+    expect(other).toMatchObject({ filters: [], columns: [{ title: "Sum" }] })
+  })
+})
+
 describe("a cell", () => {
   it("opens a record of the catalog, and only it", () => {
     const made = part([[CLIENT]])
@@ -214,7 +342,7 @@ describe("a cell", () => {
       ref: { kind: "Catalog", name: "Gone" },
     } as const
     const rows = made.result.rows.map((row) =>
-      row.level === 0 ? row : { ...row, key: [{ field: CLIENT, value }] }
+      row.node.length === 0 ? row : { ...row, key: [value] }
     )
     const gone = { ...made, result: { ...made.result, rows } }
     // Без назви лишається ключ, поза каталогом відкрити нема чого.
@@ -243,10 +371,11 @@ it("columns of groups are data too, when every total is zero", () => {
       ["Vector", "Anchor", "North", -5],
     ]
   )
-  const rows = made.result.rows.filter(({ level }) => level === 0)
+  const rows = made.result.rows.filter(({ node }) => node.length === 0)
   const where = { attribute: QUANTITY, op: "gt" as const, value: "9" }
   const total = { ...made, result: { ...made.result, rows } }
-  expect(make(total, { filters: [{ where }] })).toMatchObject({
+  const settings = { ...made.settings, acting: [{ where }] }
+  expect(make({ ...total, settings })).toMatchObject({
     ...{ isFiltered: true, isEmpty: false, rows: [{ level: 0 }] },
   })
   expect(make(total)).toMatchObject({ isFiltered: false, isEmpty: true })
@@ -272,7 +401,7 @@ describe("the rules of the format", () => {
     const all = "highlight highlight highlight"
     expect(styles([less("20", "highlight")])[2]).toBe(all)
     const [client] = part([[CLIENT]]).result.rows[1]!.key
-    const value = client!.value.type === "ref" ? client!.value.id : ""
+    const value = client!.type === "ref" ? client!.id : ""
     const rule = { attribute: CLIENT, op: "eq", value } as const
     expect(styles([{ when: rule, style: "highlight" }])).toEqual([
       ...[all, all, all, "- - -", "- - -", "- - -", "- -"],
@@ -284,7 +413,7 @@ describe("the rules of the format", () => {
     "a colour over a field marks its own row alone, %s",
     (layout) => {
       const [client] = part([[CLIENT]]).result.rows[1]!.key
-      const value = client!.value.type === "ref" ? client!.value.id : ""
+      const value = client!.type === "ref" ? client!.id : ""
       const when = { attribute: CLIENT, op: "eq", value } as const
       const { rows } = make(part([[CLIENT, PRODUCT]]), {
         format: [{ when, style: "red" }],
@@ -323,9 +452,7 @@ describe("a value of a row the person may not see", () => {
   /** Перша група кожного боку — без доступу. */
   const closed = (made: ReturnType<typeof part>) => {
     const hide = (path: (typeof made.result.columns)[number]["path"]) =>
-      path.map((one, i) =>
-        i === 0 ? { ...one, value: { type: "noAccess" as const } } : one
-      )
+      path.map((one, i) => (i === 0 ? { type: "noAccess" as const } : one))
     return {
       ...made,
       result: {
@@ -358,10 +485,7 @@ describe("a value of a row the person may not see", () => {
     }
     const empty = made.result.rows.map((row) => ({
       ...row,
-      key: row.key.map(({ field }) => ({
-        field,
-        value: { type: "empty" as const },
-      })),
+      key: row.key.map(() => ({ type: "empty" as const })),
     }))
     const [row] = make(
       { ...made, result: { ...made.result, rows: empty } },
@@ -399,11 +523,11 @@ describe("the standard groups", () => {
       { field: RECORDER },
     ]
     const sheet = make({
-      settings: { rows: [{ groups }], measures: [SUM] },
+      settings: { rows: nested(...groups), measures: [SUM] },
       result: {
-        columns: [{ id: "c", block: 0, measure: SUM, path: [] }],
+        columns: [{ id: "c", node: [], measure: SUM, path: [] }],
         rows: keys.map((key) => ({
-          ...{ block: 0, level: key.length, key },
+          ...{ node: key.map(() => 0), key: key.map(({ value }) => value) },
           cells: [{ value: "1234.50" }],
         })),
       },

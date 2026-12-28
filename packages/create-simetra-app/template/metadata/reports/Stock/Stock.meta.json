@@ -107,11 +107,7 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "product"
-                }
-              ]
+              "field": "product"
             }
           ]
         }
@@ -140,11 +136,7 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "product"
-                }
-              ]
+              "field": "product"
             }
           ]
         }
@@ -170,10 +162,8 @@
         {
           "rows": [
             {
-              "groups": [
-                {
-                  "field": "productGroup"
-                },
+              "field": "productGroup",
+              "rows": [
                 {
                   "field": "product"
                 }

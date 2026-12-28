@@ -559,9 +559,9 @@ describe("warehouse sample", () => {
           },
         }
       )
-      return result.parts[0]!.rows.filter(({ level }) => level < 2)
+      return result.parts[0]!.rows.filter(({ key }) => key.length < 2)
         .map(({ key, cells }) => {
-          const value = key[0]?.value
+          const value = key[0]
           const group =
             value === undefined
               ? "total"

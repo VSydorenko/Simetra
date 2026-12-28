@@ -58,6 +58,7 @@ import {
   TARGET,
   runtimeRegister,
 } from "./sheet-examples"
+import { nested } from "../../../model/__tests__/report-tree"
 
 /*
  * Екран звіту над справжнім рантаймом: що надіслано, чиї числа й чому їх немає.
@@ -74,7 +75,7 @@ const variant = (
 ): CatalogEntryReport["variants"][number] => ({
   ...{ id: id(n), name, title: { en: name } },
   period: { from: "2026-12-01", to: "2026-12-31" },
-  parts: [{ rows: [{ groups: fields.map((field) => ({ field })) }] }],
+  parts: [{ rows: nested(...fields.map((field) => ({ field }))) }],
   ...{ measures: [QUANTITY], screen: [], format: [] },
   view: { palette: "blue", layout: "steps", total: "bottom" },
   ...over,
@@ -507,6 +508,10 @@ describe("no numbers", () => {
       { code: "command.invalid", reason: "report-blocks-balance" },
       ...([true, en["report.blocksBalance"]] as const),
     ],
+    [
+      { code: "command.invalid", reason: "report-crossings" },
+      ...([true, en["report.tooManyBranches"]] as const),
+    ],
     [{ code: "command.timeout" }, true, en["report.timeout"]],
     [{ code: "command.unavailable" }, true, en["outcome.tryAgain"]],
     [{ code: "command.stale-client" }, false, en["outcome.staleClient"]],
@@ -537,9 +542,9 @@ describe("no numbers", () => {
         pathKind: "structural" as const,
       }
       const [client, product] = [CLIENT, PRODUCT].map((field) => ({
-        rows: [{ groups: [{ field }] }],
+        rows: [{ field }],
       }))
-      const table = { ...client!, cols: [{ groups: [{ field: STORE }] }] }
+      const table = { ...client!, cols: [{ field: STORE }] }
       const measures = [QUANTITY, SUM]
       const refused = async (parts: (typeof BY_CLIENT)["parts"]) => {
         const o = open({
@@ -601,15 +606,21 @@ describe("the menu of a cell", () => {
   async function withMenu(
     app: { reportItems?: ReportItems; log?: (entry: unknown) => void } = {},
     result: ReportResultPart | ReportResultPart[] = byClient(),
-    entry = ENTRY
+    entry = ENTRY,
+    initial?: ReportChoice
   ) {
     const started: OpenReportStart[] = []
     const cards: string[] = []
-    const o = open(entry, undefined, {
-      ...app,
-      openReport: () => (start) => void started.push(start),
-      openCard: (object, id) => void cards.push(`${object} ${id}`),
-    })
+    const o = open(
+      entry,
+      undefined,
+      {
+        ...app,
+        openReport: () => (start) => void started.push(start),
+        openCard: (object, id) => void cards.push(`${object} ${id}`),
+      },
+      initial
+    )
     await o.form()
     await sent[0]!.answer(answer(sent[0]!.settings, result))
     return { ...o, started, cards, cell: (t: string, i = 0) => cell(o, t, i) }
@@ -649,7 +660,7 @@ describe("the menu of a cell", () => {
           settings: {
             variant: BY_CLIENT.id,
             period: BY_CLIENT.period,
-            parts: [{ rows: [{ groups: [{ field: RECORDER }] }] }],
+            parts: [{ rows: [{ field: RECORDER }] }],
             measures: [QUANTITY],
             filters: [eq(master), eq(anchor)],
           },
@@ -680,11 +691,7 @@ describe("the menu of a cell", () => {
       ...same,
       parts: [
         {
-          rows: [
-            {
-              groups: [{ field: CLIENT }, { field: PRODUCT }, { field: STORE }],
-            },
-          ],
+          rows: nested({ field: CLIENT }, { field: PRODUCT }, { field: STORE }),
         },
       ],
     })
@@ -766,23 +773,135 @@ describe("the menu of a cell", () => {
     const field = (one: string) => ({ field: one })
     expect(await grouped(master)).toEqual([
       ["Product"],
-      [
-        { ...parts[0], rows: [{ groups: [field(CLIENT), field(PRODUCT)] }] },
-        parts[1],
-      ],
+      [{ ...parts[0], rows: nested(field(CLIENT), field(PRODUCT)) }, parts[1]],
     ])
     expect(await grouped(second)).toEqual([
       ["Client", "Store"],
-      [
-        parts[0],
-        { ...parts[1], rows: [{ groups: [field(PRODUCT), field(CLIENT)] }] },
-      ],
+      [parts[0], { ...parts[1], rows: nested(field(PRODUCT), field(CLIENT)) }],
     ])
   })
 
+  // Мутації: місце рядка взято без вузла; поля інших гілок вважаються взятими.
+  it("under the second field of a group the menu is about its own branch", async () => {
+    const tree = {
+      field: CLIENT,
+      rows: [{ field: PRODUCT }, { field: STORE }],
+    }
+    const extra = {
+      title: "Mine",
+      off: [{ where: { attribute: STORE, op: "isNull" as const } }],
+      filters: [
+        { where: { attribute: PRODUCT, op: "ne" as const, value: id(9) } },
+      ],
+      order: [{ by: QUANTITY, direction: "desc" as const }],
+    }
+    const parts = [{ rows: [tree], ...extra }]
+    const { result } = part([tree], [], [QUANTITY])
+    const o = await withMenu({}, result, ENTRY, {
+      settings: { ...reportVariantSettings(BY_CLIENT), parts },
+    })
+    const last = () => o.started.at(-1)!.choice.settings
+    // Південь майстра: товар поруч, а не над ним.
+    const south = () => o.cell("140.000")
+    fireEvent.click(south(), { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    const window = document.querySelector('[data-region="report-drill"]')!
+    expect(window.textContent).toContain("Client: Master; Store: South")
+    fireEvent.click(
+      [...window.querySelectorAll("button")].find(
+        (one) => one.textContent === "Product"
+      )!
+    )
+    await later()
+    // Відбір частини стає відбором звіту, інакше число було б ширше.
+    expect(last()).toMatchObject({
+      parts: [{ rows: [{ field: PRODUCT }] }],
+      ...{ order: extra.order },
+      filters: [
+        ...extra.filters,
+        eq(master),
+        { where: { attribute: STORE, op: "eq", value: "South" } },
+      ],
+    })
+
+    fireEvent.click(south(), { detail: 1 })
+    await later()
+    await press('[data-do="group"]')
+    expect(document.querySelector('[data-do="group:0"]')!.textContent).toBe(
+      "Product"
+    )
+    await press('[data-do="group:0"]')
+    // Назва, вимкнене й порядок частини їдуть у новий звіт разом із деревом.
+    expect(last().parts).toEqual([
+      {
+        ...extra,
+        rows: [
+          {
+            field: CLIENT,
+            rows: [
+              { field: PRODUCT },
+              { field: STORE, rows: [{ field: PRODUCT }] },
+            ],
+          },
+        ],
+      },
+    ])
+
+    // Те, що вже стоїть під групою, вдруге поруч не стає.
+    fireEvent.contextMenu(o.cell("Master"))
+    await later()
+    await press('[data-do="group"]')
+    expect(
+      [...document.querySelectorAll('[data-do^="group:"]')].map(
+        (one) => one.textContent
+      )
+    ).toEqual(["Year", "Quarter", "Month", "Day", "Document"])
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await later()
+
+    // Спільного порядку частина зі своїм не чує.
+    fireEvent.click(south(), { detail: 1 })
+    await later()
+    await press('[data-do="order"]')
+    await press('[data-do="order:asc"]')
+    expect(last()).not.toHaveProperty("order")
+    expect(last().parts[0]!.order).toEqual([{ by: QUANTITY, direction: "asc" }])
+  })
+
+  it("a drill of the second table is no table of the variant; the same report keeps the titles", async () => {
+    const [bare] = BY_CLIENT.parts
+    const parts = [
+      { ...bare!, title: { en: "Income" } },
+      {
+        ...{ ...bare!, title: { en: "Expense" } },
+        filters: [{ where: { attribute: STORE, op: "isNull" as const } }],
+      },
+    ]
+    const o = await withMenu({}, [byClient(), byClient()], {
+      ...ENTRY,
+      variants: [{ ...BY_CLIENT, parts }],
+    })
+    const last = () => o.started.at(-1)!.choice.settings.parts
+    const second = () => o.cell("165.000", 1)
+    fireEvent.click(second(), { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    await press('[data-region="report-drill"] button')
+    await later()
+    expect(last()).toHaveLength(1)
+    expect(last()[0]).not.toHaveProperty("title")
+    fireEvent.click(second(), { detail: 1 })
+    await later()
+    await press('[data-do="order"]')
+    await press('[data-do="order:asc"]')
+    expect(last()).toEqual(parts)
+  })
+
   it("with months in the columns only a finer step goes under the rows", async () => {
-    const month = { groups: [{ field: PERIOD, step: "month" as const }] }
-    const parts = [{ rows: [{ groups: [{ field: CLIENT }] }], cols: [month] }]
+    const month = { field: PERIOD, step: "month" as const }
+    const parts = [{ rows: [{ field: CLIENT }], cols: [month] }]
     const { result } = part([[CLIENT]], [], [QUANTITY])
     const o = await withMenu({}, result, {
       ...ENTRY,
@@ -802,7 +921,7 @@ describe("the menu of a cell", () => {
   const measures = ENTRY.measures.map((one) =>
     one.id === QUANTITY ? { ...one, value: "closing" } : one
   ) as (typeof ENTRY)["measures"]
-  const blocks = [PRODUCT, STORE].map((field) => ({ groups: [{ field }] }))
+  const blocks = [PRODUCT, STORE].map((field) => ({ field }))
   /** Пункти гілки меню над першим числом частини. */
   const offered = async (region: HTMLElement, at: number, branch: string) => {
     fireEvent.click(
@@ -822,14 +941,10 @@ describe("the menu of a cell", () => {
 
   it("a group the report would refuse is not offered", async () => {
     const groupsWith = async (cols: typeof blocks) => {
-      const total = part(
-        [[]],
-        cols.map(({ groups }) => groups.map(({ field }) => field)),
-        [QUANTITY]
-      )
+      const total = part([[]], cols, [QUANTITY])
       const o = await withMenu({}, total.result, {
         ...{ ...ENTRY, measures },
-        variants: [{ ...BY_CLIENT, parts: [{ rows: [{ groups: [] }], cols }] }],
+        variants: [{ ...BY_CLIENT, parts: [{ rows: [], cols }] }],
       })
       const found = await offered(o.region, 0, "group")
       cleanup()
@@ -847,8 +962,7 @@ describe("the menu of a cell", () => {
     const rows = months.rows.map((row, i) => ({
       ...row,
       key: row.key.map(() => ({
-        ...{ field: PERIOD, step: "month" as const },
-        value: { type: "value" as const, value: `2026-0${i + 1}-01` },
+        ...{ type: "value" as const, value: `2026-0${i + 1}-01` },
       })),
     }))
     const list = part([[PRODUCT]], [], [QUANTITY]).result
@@ -859,10 +973,10 @@ describe("the menu of a cell", () => {
           ...BY_CLIENT,
           parts: [
             {
-              rows: [{ groups: [{ field: PERIOD, step: "month" }] }],
+              rows: [{ field: PERIOD, step: "month" }],
               ...{ cols: blocks, measures: [SUM] },
             },
-            { rows: [{ groups: [{ field: PRODUCT }] }] },
+            { rows: [{ field: PRODUCT }] },
           ],
         },
       ],
@@ -873,11 +987,19 @@ describe("the menu of a cell", () => {
     ])
   })
 
-  it("a field a filter already holds is not offered again", async () => {
+  it.each([
+    ["the report", (filters: (typeof BY_CLIENT)["filters"]) => ({ filters })],
+    [
+      "the part",
+      (filters: (typeof BY_CLIENT)["filters"]) => ({
+        parts: [{ ...BY_CLIENT.parts[0]!, filters }],
+      }),
+    ],
+  ])("a field a filter of %s holds is not offered again", async (_, over) => {
     const filters = [eq(master)] as (typeof BY_CLIENT)["filters"]
     const o = await withMenu({}, byClient(), {
       ...ENTRY,
-      variants: [{ ...BY_CLIENT, filters }],
+      variants: [{ ...BY_CLIENT, ...over(filters) }],
     })
     fireEvent.click(o.cell("Total"), { detail: 1 })
     await later()
@@ -891,18 +1013,12 @@ describe("the menu of a cell", () => {
   it("a cell without a value only opens its record; a closed record is not opened", async () => {
     const made = byClient()
     const rows = made.rows.map((row) =>
-      row.level === 2
+      row.node.length === 2
         ? {
             ...row,
-            key: row.key.map((one) =>
-              one.field === PRODUCT && one.value.type === "ref"
-                ? {
-                    ...one,
-                    value: {
-                      ...{ type: "hiddenRef" as const, id: one.value.id },
-                      ref: one.value.ref,
-                    },
-                  }
+            key: row.key.map((one, level) =>
+              level === 1 && one.type === "ref"
+                ? { type: "hiddenRef" as const, id: one.id, ref: one.ref }
                 : one
             ),
           }
@@ -932,9 +1048,9 @@ describe("the menu of a cell", () => {
     const made = byClient()
     const rows = made.rows.map((row) => ({
       ...row,
-      key: row.key.map((one) =>
-        one.field === CLIENT && (one.value as { id: string }).id === masterId
-          ? { ...one, value: { type: "noAccess" as const } }
+      key: row.key.map((one, level) =>
+        level === 0 && (one as { id: string }).id === masterId
+          ? { type: "noAccess" as const }
           : one
       ),
     }))
@@ -982,10 +1098,7 @@ describe("the menu of a cell", () => {
     const made = byProduct()
     const rows = made.rows.map((row) => ({
       ...row,
-      key: row.key.map((one) => ({
-        ...one,
-        value: { type: "noAccess" as const },
-      })),
+      key: row.key.map(() => ({ type: "noAccess" as const })),
     }))
     const o = await withMenu(
       {},
@@ -1050,8 +1163,8 @@ describe("the menu of a cell", () => {
     ...added: NonNullable<ReportSettings["filters"]>
   ) => {
     const variant = { ...BY_CLIENT, ...over }
-    const { id, period, parts, measures, filters = [] } = variant
-    const settings = { variant: id, period, parts, measures }
+    const { filters = [] } = variant
+    const settings = reportVariantSettings(variant)
     return open(
       { ...ENTRY, variants: [variant] },
       undefined,
@@ -1138,20 +1251,19 @@ describe("the menu of a cell", () => {
   })
 
   it("the days of the cell do not depend on a page of the report", async () => {
-    const day = {
-      ...{ field: PERIOD, step: "day" as const },
-      value: { type: "value" as const, value: "2026-12-05" },
-    }
+    const day = { type: "value" as const, value: "2026-12-05" }
+    const parts = [{ rows: [{ field: PERIOD, step: "day" as const }] }]
     const seen: ReportCellInfo[] = []
-    const o = open(ENTRY, undefined, {
+    const entry = { ...ENTRY, variants: [{ ...BY_CLIENT, parts }] }
+    const o = open(entry, undefined, {
       reportItems: { Sales: (one) => (seen.push(one), []) },
     })
     await o.form()
     const cells = [{ value: "5.000" }]
     await sent[0]!.answer(
       answer(sent[0]!.settings, {
-        columns: [{ id: "c", block: 0, measure: QUANTITY, path: [] }],
-        rows: [{ block: 0, level: 1, key: [day], cells }],
+        columns: [{ id: "c", node: [], measure: QUANTITY, path: [] }],
+        rows: [{ node: [0], key: [day], cells }],
       })
     )
     fireEvent.click(cell(o, "5.000"), { detail: 1 })
@@ -1274,8 +1386,7 @@ describe("the menu of a cell", () => {
 it("each instance of a screen is judged by its own settings", async () => {
   const settings = (attribute: string): ReportChoice => ({
     settings: {
-      ...{ variant: BY_CLIENT.id, period: BY_CLIENT.period },
-      ...{ parts: BY_CLIENT.parts, measures: BY_CLIENT.measures },
+      ...reportVariantSettings(BY_CLIENT),
       filters: [{ where: { attribute, op: "isNull" } }],
     },
   })
@@ -1320,12 +1431,9 @@ it("a field through a reference is said by its title everywhere, never by its id
     act(async () => void (await new Promise((done) => setTimeout(done, 20))))
   const o = open(entry, undefined, { openReport: () => () => {} })
   await o.form()
+  // Ключ — лише значення: поле йому дає вузол варіанта.
   const { result } = part([[STORE]], [], [QUANTITY])
-  const rows = result.rows.map((row) => ({
-    ...row,
-    key: row.key.map((one) => ({ ...one, field: GROUP })),
-  }))
-  await sent[0]!.answer(answer(sent[0]!.settings, { ...result, rows }))
+  await sent[0]!.answer(answer(sent[0]!.settings, result))
 
   // Рядок «Відбір» над числами.
   expect(o.region.querySelector("dl")!.textContent).toContain(
@@ -1367,8 +1475,11 @@ describe("a filter by a measure", () => {
   }
   const about = (o: ReturnType<typeof open>) =>
     o.region.querySelector('[data-about="filter"]')!.textContent
-  const start = async (filters: ReportSettings["filters"]) => {
-    const settings = { ...reportVariantSettings(BY_CLIENT), filters }
+  const start = async (
+    filters: ReportSettings["filters"],
+    { parts }: Pick<ReportSettings, "parts"> = reportVariantSettings(BY_CLIENT)
+  ) => {
+    const settings = { ...reportVariantSettings(BY_CLIENT), filters, parts }
     const o = open(ENTRY, undefined, {}, { settings })
     await o.form()
     return o
@@ -1391,10 +1502,34 @@ describe("a filter by a measure", () => {
     expect(about(o)).not.toContain(en["report.totalsAll"])
   })
 
+  it("a filter of a part stands by the title of its table, and not over the numbers", async () => {
+    const variant = reportVariantSettings(BY_CLIENT)
+    const [one] = variant.parts
+    const o = await start([FIELD], {
+      ...variant,
+      parts: [
+        { ...one!, title: "<b>Mine</b>", filters: [by(QUANTITY, "100")] },
+        { ...one!, filters: [FIELD] },
+        one!,
+      ],
+    })
+    const made = byClient()
+    await sent[0]!.answer(answer(sent[0]!.settings, [made, made, made]))
+    const [own, second, plain] = [
+      ...o.region.querySelectorAll<HTMLElement>("[data-part]"),
+    ].map((table) => table.querySelector("caption")!.textContent)
+    expect(own).toMatch(/^<b>Mine<\/b> · Quantity is greater than 100/)
+    expect(own).toContain(en["report.totalsAll"])
+    expect(second).toMatch(/ · Store .*N$/)
+    expect(plain).not.toContain("Store")
+    expect(about(o)).toMatch(/^FilterStore/)
+    expect(about(o)).not.toContain("Quantity")
+  })
+
   /** Відповідь, у якій від частини лишився підсумок. */
   const onlyTotal = (sales?: Parameters<typeof part>[3]) => {
     const { result } = part([[CLIENT, PRODUCT]], [], [QUANTITY], sales)
-    const rows = result.rows.filter(({ level }) => level === 0)
+    const rows = result.rows.filter(({ node }) => node.length === 0)
     expect(rows).toHaveLength(1)
     return { ...result, rows }
   }
@@ -1414,18 +1549,26 @@ describe("a filter by a measure", () => {
     expect(o.text()).not.toContain(OLD)
   })
 
-  it("says it of the part alone when another one has rows", async () => {
-    const o = await start([by(QUANTITY, "1000000")])
-    const { settings } = sent[0]!
-    const parts = [settings.parts[0]!, settings.parts[0]!]
-    await sent[0]!.answer(
-      answer({ ...settings, parts }, [byClient(), onlyTotal()])
-    )
-    const [full, empty] = [...o.region.querySelectorAll("tbody")]
-    expect(full!.textContent).not.toContain(NONE)
-    expect(empty!.textContent).toContain(`Total1,435.000${NONE}`)
-    expect(o.text()).not.toContain(OLD)
-  })
+  // Мутація: судять лише спільні відбори.
+  it.each(["the report", "the part"])(
+    "says it of the part alone when another one has rows, by a filter of %s",
+    async (place) => {
+      const variant = reportVariantSettings(BY_CLIENT)
+      const [one] = variant.parts
+      const filters = [by(QUANTITY, "1000000")]
+      const isShared = place === "the report"
+      const o = await start(isShared ? filters : [], {
+        parts: [one!, isShared ? one! : { ...one!, filters }],
+      })
+      await sent[0]!.answer(
+        answer(sent[0]!.settings, [byClient(), onlyTotal()])
+      )
+      const [full, empty] = [...o.region.querySelectorAll("tbody")]
+      expect(full!.textContent).not.toContain(NONE)
+      expect(empty!.textContent).toContain(`Total1,435.000${NONE}`)
+      expect(o.text()).not.toContain(OLD)
+    }
+  )
 
   it.each<[string, () => typeof FIELD, () => ReportResultPart]>([
     ["by a field alone", () => FIELD, () => onlyTotal([])],
@@ -1527,7 +1670,7 @@ describe("the settings window", () => {
     expect(isOpen()).toBe(false)
     expect(sent).toHaveLength(2)
     expect(sent[1]!.settings).toMatchObject({
-      parts: [{ rows: [{ groups: [{ field: PRODUCT }] }] }],
+      parts: [{ rows: [{ field: PRODUCT }] }],
       measures: [SUM, QUANTITY],
     })
     expect(sent[1]!.settings).not.toHaveProperty("look")
@@ -1806,8 +1949,8 @@ describe("the settings window", () => {
       expect(sent[1]!.settings.parts).toEqual([
         BY_CLIENT.parts[0],
         {
-          rows: [{ groups: [{ field: PRODUCT }] }],
-          cols: [{ groups: [{ field: STORE }] }],
+          rows: [{ field: PRODUCT }],
+          cols: [{ field: STORE }],
           measures: [QUANTITY],
         },
       ])
@@ -1879,11 +2022,12 @@ describe("the settings window", () => {
           (one) => one.textContent
         )
       ).not.toContain("Store")
-      await pick(boxes(0)[0]!, "Month")
+      for (const step of ["Month", "Quarter", "Year"])
+        await pick(boxes(0)[0]!, step)
       expect(boxes(0)).toEqual([])
       expect(
         inTable(0).getAllByText(
-          "Rows and columns take up to 4 groups together."
+          "Rows and columns take up to 6 groups together."
         )
       ).not.toHaveLength(0)
       expect(document.activeElement).toBe(tables()[0])
@@ -1920,8 +2064,8 @@ describe("the settings window", () => {
             parts: [
               ...BY_CLIENT.parts,
               {
-                rows: [{ groups: [month] }],
-                cols: [{ groups: [{ field: STORE }] }],
+                rows: [month],
+                cols: [{ field: STORE }],
               },
             ],
           },

@@ -1,9 +1,12 @@
 import {
-  GROUP_BY_MAX,
+  REPORT_DEPTH_MAX,
   reportGroupKey,
+  reportNodes,
+  reportPlace,
   reportStandardFieldOf,
   type ReportDrillGroup,
   type ReportLook,
+  type ReportNode,
   type ReportSettings,
 } from "simetra/model"
 import type { ReportChoice } from "simetra/data/react"
@@ -41,8 +44,14 @@ export const setOrder = (
 })
 
 type Part = ReportSettings["parts"][number]
-type Block = Part["rows"][number]
 export type PartSide = "rows" | "cols"
+
+/**
+ * A branch of the tree of a side, from the root to a leaf: the window shows it as
+ * a block. The fields are the very nodes of the tree, so blocks beside each other
+ * with one node on top are one branch again when the tree is written.
+ */
+export type Block = readonly ReportNode[]
 
 /** One block of one table: where a group stands. */
 export interface BlockPlace {
@@ -51,21 +60,39 @@ export interface BlockPlace {
   readonly block: number
 }
 
-export const blocksOf = (part: Part, side: PartSide): readonly Block[] =>
-  part[side] ?? []
+/** The blocks of a side; a side without a field is one empty block. */
+export function blocksOf(part: Part, side: PartSide): readonly Block[] {
+  const nodes = part[side]
+  if (nodes === undefined) return []
+  if (nodes.length === 0) return [[]]
+  return reportNodes(nodes).flatMap(({ chain, isLeaf }) =>
+    isLeaf ? [chain] : []
+  )
+}
 
-export const groupsOf = (
-  { settings }: SettingsDraft,
-  { part, side, block }: BlockPlace
-): readonly ReportDrillGroup[] =>
-  blocksOf(settings.parts[part]!, side)[block]!.groups
+/** Дерево з гілок; порожня гілка місця в ньому не має. */
+function treeOf(blocks: readonly Block[]): ReportNode[] {
+  const roots: { node: ReportNode; inside: Block[] }[] = []
+  for (const [node, ...inside] of blocks) {
+    if (node === undefined) continue
+    // Той самий вузол, а не те саме поле: двох сусідів з одним полем не зливати.
+    if (roots.at(-1)?.node === node) roots.at(-1)!.inside.push(inside)
+    else roots.push({ node, inside: [inside] })
+  }
+  return roots.map(({ node, inside }) => {
+    const own = { ...node }
+    delete own.rows
+    const rows = treeOf(inside)
+    return rows.length === 0 ? own : { ...own, rows }
+  })
+}
 
-/** The fields of the groups of every table, each once: what can be ordered by. */
+/** The fields of every table, each once: what can be ordered by. */
 export const groupedFields = ({ settings }: SettingsDraft): string[] => [
   ...new Set(
-    settings.parts.flatMap(({ rows, cols = [] }) =>
-      [...rows, ...cols].flatMap(({ groups }) =>
-        groups.map(({ field }) => field)
+    settings.parts.flatMap(({ rows, cols }) =>
+      [...reportNodes(rows), ...reportNodes(cols)].map(
+        ({ chain }) => chain.at(-1)!.field
       )
     )
   ),
@@ -93,18 +120,17 @@ export function setParts(
 function changePart(
   draft: SettingsDraft,
   at: number,
-  change: Partial<Record<PartSide, readonly Block[]>> & {
-    measures?: readonly string[] | undefined
-  }
+  change: Partial<Pick<Part, "rows" | "cols" | "measures">>
 ): SettingsDraft {
   const { parts } = draft.settings
-  const { rows, cols, measures } = { ...parts[at]!, ...change }
+  const { rows, cols, measures, ...rest } = { ...parts[at]!, ...change }
   // Прибраного немає разом із ключем, а ключі стоять, як у варіанта: налаштування
-  // рівняють текстом.
+  // рівняють текстом. Решту частини вікно не міняє, тож вона лишається.
   const part: Part = {
-    rows: [...rows],
-    ...(cols === undefined || cols.length === 0 ? {} : { cols: [...cols] }),
-    ...(measures === undefined ? {} : { measures: [...measures] }),
+    rows,
+    ...(cols === undefined ? {} : { cols }),
+    ...(measures === undefined ? {} : { measures }),
+    ...rest,
   }
   return setParts(
     draft,
@@ -112,36 +138,45 @@ function changePart(
   )
 }
 
+/** No blocks of columns — a list; an empty one — a table that waits for them. */
 export const setBlocks = (
   draft: SettingsDraft,
   { part, side }: Omit<BlockPlace, "block">,
   blocks: readonly Block[]
-): SettingsDraft => changePart(draft, part, { [side]: blocks })
+): SettingsDraft =>
+  changePart(draft, part, {
+    [side]: side === "cols" && blocks.length === 0 ? undefined : treeOf(blocks),
+  })
+
+/** `blocks` — of the side as they stand in the window, the empty ones too. */
+export const withGroups = (
+  blocks: readonly Block[],
+  at: number,
+  groups: Block
+): readonly Block[] => blocks.map((block, i) => (i === at ? groups : block))
 
 export const setGroups = (
   draft: SettingsDraft,
   place: BlockPlace,
-  groups: readonly ReportDrillGroup[]
+  groups: Block,
+  blocks = blocksOf(draft.settings.parts[place.part]!, place.side)
 ): SettingsDraft =>
-  setBlocks(
-    draft,
-    place,
-    blocksOf(draft.settings.parts[place.part]!, place.side).map((block, i) =>
-      i === place.block ? { ...block, groups: [...groups] } : block
-    )
-  )
+  setBlocks(draft, place, withGroups(blocks, place.block, groups))
 
 /** One more group inside the last one of the block. */
 export function addGroup(
   draft: SettingsDraft,
   place: BlockPlace,
-  group: ReportDrillGroup
+  group: ReportDrillGroup,
+  blocks = blocksOf(draft.settings.parts[place.part]!, place.side)
 ): SettingsDraft {
-  const next = setGroups(draft, place, [...groupsOf(draft, place), group])
+  const next = setGroups(draft, place, [...blocks[place.block]!, group], blocks)
   // Рядки періоду й документа стоять за часом: у ньому наростає залишок. Колонок
-  // показник не впорядковує, а порядок спільний для всіх таблиць.
+  // показник не впорядковує, а порядок спільний для всіх таблиць; власного
+  // порядку частини він не міняв би, а той вікно не чіпає.
   return place.side === "rows" &&
-    reportStandardFieldOf(group.field) !== undefined
+    reportStandardFieldOf(group.field) !== undefined &&
+    draft.settings.parts[place.part]!.order === undefined
     ? setOrder(next, [])
     : next
 }
@@ -153,15 +188,15 @@ export function addGroup(
 export function freeGroups(
   part: Part,
   { side, block }: Pick<BlockPlace, "side" | "block">,
-  all: readonly ReportDrillGroup[]
+  all: readonly ReportDrillGroup[],
+  blocks = blocksOf(part, side)
 ): { readonly free: readonly ReportDrillGroup[]; readonly isFull: boolean } {
-  const own = blocksOf(part, side)[block]?.groups ?? []
+  const own = blocks[block] ?? []
   // Разом групують блок рядків і блок колонок, а сусідні блоки одного боку — ні.
-  const across = blocksOf(part, side === "rows" ? "cols" : "rows").map(
-    ({ groups }) => groups
-  )
+  const across = blocksOf(part, side === "rows" ? "cols" : "rows")
   const longest = Math.max(0, ...across.map(({ length }) => length))
-  if (own.length + longest >= GROUP_BY_MAX) return { free: [], isFull: true }
+  if (own.length + longest >= REPORT_DEPTH_MAX)
+    return { free: [], isFull: true }
   const taken = new Set([own, ...across].flat().map(reportGroupKey))
   return {
     free: all.filter((one) => !taken.has(reportGroupKey(one))),
@@ -173,7 +208,7 @@ export function freeGroups(
 export const measuresOf = (
   { settings }: SettingsDraft,
   part: number
-): readonly string[] => settings.parts[part]!.measures ?? settings.measures
+): readonly string[] => reportPlace(settings, part).measures
 
 export const setMeasures = (
   draft: SettingsDraft,
@@ -188,7 +223,10 @@ export const setOwnMeasures = (
   draft: SettingsDraft,
   part: number,
   measures: readonly string[] | undefined
-): SettingsDraft => changePart(draft, part, { measures })
+): SettingsDraft =>
+  changePart(draft, part, {
+    measures: measures && [...measures],
+  })
 
 export const setView = (
   draft: SettingsDraft,
@@ -214,7 +252,7 @@ export function removeFilter(
   const kept = without(filters)
   return {
     ...draft,
-    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
+    // Порядок ключів — як у `reportStartSettings`: налаштування рівняють текстом.
     settings: {
       ...settings,
       ...(kept.length === 0 ? {} : { filters: kept }),

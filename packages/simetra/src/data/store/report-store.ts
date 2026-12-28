@@ -1,13 +1,15 @@
 import {
   CommandFailure,
   fittingReportChoice,
-  reportVariantSettings,
+  reportRequestSettings,
+  reportStartSettings,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CommandError,
   type FittingReportChoice,
   type ReportLook,
   type ReportOwnVariant,
+  type ReportRequestSettings,
   type ReportResult,
   type ReportSettings,
 } from "simetra/model"
@@ -90,6 +92,12 @@ export interface ReportSnapshot
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
   /**
+   * What `result` was formed with, the fixed filters among them: as in its
+   * `applied.settings`, and with what no request carries — `title` and `off` of
+   * the parts. A report made from these numbers starts with it.
+   */
+  readonly resultSettings: ReportSettings | undefined
+  /**
    * What the person changed in the look of `result`. A look chosen for the
    * settings of `result` is seen at once, one for other settings waits for them.
    */
@@ -130,7 +138,7 @@ export interface ReportHandle {
 /** Sends one request; rejects with a `CommandFailure`. */
 export type ReportPort = (
   report: CatalogEntryReport,
-  settings: ReportSettings,
+  settings: ReportRequestSettings,
   options: { readonly signal: AbortSignal }
 ) => Promise<ReportResult>
 
@@ -196,6 +204,8 @@ interface Formed {
   readonly value: ReportResult
   /** З чим сформовано, текстом: стан `settings-changed` — це порівняння. */
   readonly settings: string
+  /** З чим сформовано, разом із тим, що в запит не йде. */
+  readonly asked: ReportSettings
   readonly start: number
   readonly look: ReportLook | undefined
   readonly own: string | undefined
@@ -243,6 +253,10 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
   }
 }
 
+/** Те, що міняє числа: назва частини й вимкнене нового формування не просять. */
+const textOf = (settings: ReportSettings) =>
+  JSON.stringify(reportRequestSettings(settings))
+
 const withFixed = (
   settings: ReportSettings,
   fixed: ReportFilters
@@ -267,7 +281,7 @@ function createInstance(
     start.initial && fittingReportChoice(entry, columns, start.initial)
   let choice: ReportChoice =
     opened === undefined
-      ? { settings: reportVariantSettings(entry.variants[0]!) }
+      ? { settings: reportStartSettings(entry.variants[0]!) }
       : {
           ...{ settings: opened.settings, off: opened.off, look: opened.look },
           own: start.initial?.own,
@@ -283,6 +297,7 @@ function createInstance(
         start?: number
         /** Що запитано, текстом. */
         readonly settings: string
+        asked: ReportSettings
         look: ReportLook | undefined
         own: string | undefined
       }
@@ -296,7 +311,7 @@ function createInstance(
     if (last === "cleared" || last === "released") return last
     if (last !== "none") return "failed"
     if (formed === undefined) return "idle"
-    return formed.settings === JSON.stringify(choice.settings)
+    return formed.settings === textOf(choice.settings)
       ? "ready"
       : "settings-changed"
   }
@@ -346,9 +361,9 @@ function createInstance(
     const current: NonNullable<typeof run> = {
       ...{ abort: new AbortController(), look: choice.look },
       own: choice.own?.id,
-      settings: JSON.stringify(choice.settings),
+      settings: textOf(choice.settings),
+      asked: withFixed(choice.settings, fixed),
     }
-    const asked = choice.settings
     run = current
     changed()
     const settle = (outcome: Formed | CommandError) => {
@@ -376,11 +391,11 @@ function createInstance(
       await core.preloadRights()
       if (run !== current) return
       const start = (current.start = core.readEpoch())
-      const value = await port(entry, withFixed(asked, fixed), {
+      const value = await port(entry, reportRequestSettings(current.asked), {
         signal: current.abort.signal,
       })
-      const { look, own, settings } = current
-      settle({ value, settings, start, look, own })
+      const { look, own, settings, asked } = current
+      settle({ value, settings, asked, start, look, own })
     } catch (error) {
       settle(
         error instanceof CommandFailure
@@ -399,7 +414,7 @@ function createInstance(
       return (snapshot = {
         status: status(),
         ...{ ...choice, isNew, stuck, isEmpty, gone: opened?.gone ?? NOTHING },
-        result: formed?.value,
+        ...{ result: formed?.value, resultSettings: formed?.asked },
         ...{ resultLook: formed?.look, resultOwn: formed?.own },
         error: status() === "failed" ? (last as CommandError) : undefined,
       })
@@ -417,21 +432,25 @@ function createInstance(
     },
     choose(next) {
       // Відмова була про попередні налаштування: з новими це просто старі числа.
-      if (typeof last === "object" && next.settings !== choice.settings)
-        last = "none"
+      const text = textOf(next.settings)
+      const isSame = text === textOf(choice.settings)
+      if (typeof last === "object" && !isSame) last = "none"
       // Вигляд чисел не міняє, тож формування не чекає; але числам інших
       // налаштувань він чужий.
-      const text = JSON.stringify(next.settings)
-      const seen = { look: next.look, own: next.own?.id }
+      const seen = {
+        ...{ look: next.look, own: next.own?.id },
+        asked: withFixed(next.settings, fixed),
+      }
       if (formed?.settings === text) formed = { ...formed, ...seen }
       if (run?.settings === text) {
         run.look = seen.look
         run.own = seen.own
+        run.asked = seen.asked
       }
       // Змінився лише варіант, на якому вибране стоїть (збережено як новий чи
       // видалено): числа, хоч би й давніші, стоять на ньому ж.
       const [was, now] = [choice.own?.id, next.own?.id]
-      if (was !== now && text === JSON.stringify(choice.settings)) {
+      if (was !== now && isSame) {
         if (formed !== undefined && formed.own === was)
           formed = { ...formed, own: now }
         if (run !== undefined && run.own === was) run.own = now

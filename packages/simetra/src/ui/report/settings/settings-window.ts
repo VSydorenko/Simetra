@@ -11,6 +11,7 @@ import {
   LIMIT_REASONS,
   reportName,
   reportLookOf,
+  reportRequestSettings,
   reportSettingsRefusals,
   reportSettingsSchema,
 } from "simetra/model"
@@ -58,6 +59,7 @@ function formText(
 ): readonly [MessageKey, isInPlace?: boolean] {
   if (rule === "report.part-empty" && path[2] === "cols")
     return ["report.colsEmpty", true]
+  if (rule === "report.crossings") return ["report.tooManyBranches"]
   if (rule === "report.variant-empty") return ["report.noMeasures"]
   if (rule === "report.limits" && path.at(-1) === "measures")
     return ["report.measuresLimit"]
@@ -89,15 +91,14 @@ function useRefusals(
     const asked = {
       ...settings,
       // Порожні колонки ще заповнюють, а решту судимо й тим часом.
-      parts: settings.parts.map(({ cols, ...part }) => {
-        const filled = cols?.filter(({ groups }) => groups.length > 0) ?? []
-        return { ...part, ...(filled.length === 0 ? {} : { cols: filled }) }
-      }),
+      parts: settings.parts.map(({ cols = [], ...part }) => ({
+        ...{ ...part, ...(cols.length === 0 ? {} : { cols }) },
+      })),
       ...(fixed.length === 0
         ? {}
         : { filters: [...(settings.filters ?? []), ...fixed] }),
     }
-    const judged = reportSettingsRefusals(entry, asked, {
+    const judged = reportSettingsRefusals(entry, reportRequestSettings(asked), {
       columns,
       recorderAvailable: actionColumns(of).size === columns.size,
       // Мова не впливає на те, чи прийме умову обчислювач.

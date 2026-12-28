@@ -10,6 +10,7 @@ import {
   type ReferenceRole,
   type Report,
   type ReportMeasure,
+  type ReportNode,
   type ReportVariant,
   type RuntimeAttribute,
   type RuntimeCatalog,
@@ -145,19 +146,41 @@ function periodOf(
     : { from: period.from, to: period.to }
 }
 
-type Block = ReportVariant["parts"][number]["rows"][number]
+const nodesOf = (
+  nodes: readonly ReportNode[],
+  path: (string | number)[],
+  target: Lookup
+): ReportNode[] =>
+  nodes.map(({ step, rows }, i) => ({
+    field: target([...path, i, "field"], "report.group"),
+    ...present("step", step),
+    ...present("rows", rows && nodesOf(rows, [...path, i, "rows"], target)),
+  }))
 
-const blocksOf = (
-  blocks: readonly Block[],
+const filtersOf = (
+  filters: ReportVariant["filters"],
   path: (string | number)[],
   target: Lookup
 ) =>
-  blocks.map(({ groups }, b) => ({
-    groups: groups.map(({ step }, g) => ({
-      field: target([...path, b, "groups", g, "field"], "report.group"),
-      ...present("step", step),
-    })),
-  }))
+  present(
+    "filters",
+    filters?.map(({ where }, i) => ({
+      where: conditionOf(where, [...path, "filters", i, "where"], target),
+    }))
+  )
+
+const orderOf = (
+  order: ReportVariant["order"],
+  path: (string | number)[],
+  target: Lookup
+) =>
+  present(
+    "order",
+    order?.map(({ direction }, i) => ({
+      by: target([...path, "order", i, "by"], "report.order"),
+      direction,
+    }))
+  )
 
 function variantOf(
   variant: ReportVariant,
@@ -174,10 +197,11 @@ function variantOf(
     parts: variant.parts.map((part, p) => {
       const inPart = [...at, "parts", p]
       return {
-        rows: blocksOf(part.rows, [...inPart, "rows"], target),
+        ...present("title", part.title),
+        rows: nodesOf(part.rows, [...inPart, "rows"], target),
         ...present(
           "cols",
-          part.cols && blocksOf(part.cols, [...inPart, "cols"], target)
+          part.cols && nodesOf(part.cols, [...inPart, "cols"], target)
         ),
         ...present(
           "measures",
@@ -185,28 +209,15 @@ function variantOf(
             target([...inPart, "measures", i], "report.variantMeasure")
           )
         ),
+        ...orderOf(part.order, inPart, target),
+        ...filtersOf(part.filters, inPart, target),
       }
     }),
     measures: variant.measures.map((_, i) =>
       target([...at, "measures", i], "report.variantMeasure")
     ),
-    ...present(
-      "filters",
-      variant.filters?.map((filter, i) => ({
-        where: conditionOf(
-          filter.where,
-          [...at, "filters", i, "where"],
-          target
-        ),
-      }))
-    ),
-    ...present(
-      "order",
-      variant.order?.map((item, i) => ({
-        by: target([...at, "order", i, "by"], "report.order"),
-        direction: item.direction,
-      }))
-    ),
+    ...filtersOf(variant.filters, at, target),
+    ...orderOf(variant.order, at, target),
     screen: (variant.screen ?? []).map((_, i) =>
       target([...at, "screen", i], "report.screen")
     ),

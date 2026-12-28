@@ -16,11 +16,14 @@ import {
   refusedReportSettings,
   reportCellSettings,
   reportDrillSettings,
+  reportGroupKey,
   reportGroupSettings,
   reportHeldFields,
   reportKeyCondition,
   reportMeasureFacts,
   reportName,
+  reportNodes,
+  reportPlace,
   reportStandardFieldOf,
   standardElementId,
   type Filter,
@@ -86,9 +89,24 @@ function groupsLeft(
   })
 }
 
+/** Порядок стає там, де він діє: власний порядок частини спільного не чує. */
+function ordered(
+  settings: ReportSettings,
+  part: number,
+  one: NonNullable<ReportSettings["order"]>[number]
+): ReportSettings {
+  if (settings.parts[part]!.order === undefined)
+    return { ...settings, order: [one] }
+  const parts = settings.parts.map((own, i) =>
+    i === part ? { ...own, order: [one] } : own
+  )
+  return { ...settings, parts }
+}
+
 /** The menu of a cell of the sheet, and the window it opens. */
 export function useCellMenu(
-  applied: ReportApplied | undefined,
+  formed: ReportApplied | undefined,
+  settings: ReportSettings | undefined,
   context: Pick<
     SheetContext,
     "report" | "catalog" | "options" | "title" | "recordName"
@@ -106,6 +124,12 @@ export function useCellMenu(
   readonly window: ReactElement | null
 } {
   const { report } = context
+  // Новий звіт — із повного дерева чисел: назв частин і вимкнених у них відборів
+  // сервер не бачив, і в його зліпку їх немає.
+  const applied = useMemo(
+    () => formed && settings && { ...formed, settings },
+    [formed, settings]
+  )
   const name = reportName(report)
   const { message } = useTexts()
   const { locale } = useTextOptions()
@@ -119,7 +143,7 @@ export function useCellMenu(
   // Разом із результатом: числа й назви прибраного не вертаються з новим.
   const [asked, setAsked] = useState<{
     press: SheetPress
-    applied: ReportApplied | undefined
+    applied: typeof applied
   }>()
   const drilled = asked?.applied === applied ? asked?.press : undefined
 
@@ -176,16 +200,12 @@ export function useCellMenu(
     ...{ applied: applied!, timezone, columns: parts!.columns, key },
     shown,
   })
-  const heldBy = (settings: ReportSettings) =>
-    reportHeldFields(settings.filters)
   /** Ключ частини — її місце в налаштуваннях. */
   const partAt = ({ part }: SheetPress) => Number(part.key)
+  const heldBy = (press: SheetPress) =>
+    reportHeldFields(reportPlace(applied!.settings, partAt(press)).filters)
   const drillsOf = (press: SheetPress) =>
-    groupsLeft(
-      [...parts!.columns.keys()],
-      press.path,
-      heldBy(applied!.settings)
-    ).filter(
+    groupsLeft([...parts!.columns.keys()], press.path, heldBy(press)).filter(
       (group) =>
         "settings" in
         reportDrillSettings({
@@ -245,8 +265,26 @@ export function useCellMenu(
           : titleOf(path.at(-1)!)
         : part.columns[column]!.title
     const own = partAt(press)
-    const { rows, cols = [] } = applied!.settings.parts[own]!
-    const groups = [...rows, ...cols].flatMap((one) => one.groups)
+    const { rows, cols } = applied!.settings.parts[own]!
+    // Натиснута назва вищої групи — інший вузол, ніж її рядок.
+    const node =
+      column === undefined
+        ? press.row.node.slice(0, path.length)
+        : press.row.node
+    const places = reportNodes(rows)
+    const chain = places.find((one) => same(one.node, node))?.chain ?? []
+    /** Поля просто під вузлом: ще одне таке саме нічого не додало б. */
+    const inside = places
+      .filter(
+        (one) =>
+          one.node.length === node.length + 1 &&
+          same(one.node.slice(0, -1), node)
+      )
+      .map((one) => reportGroupKey(one.chain.at(-1)!))
+    const used = [
+      ...chain,
+      ...reportNodes(cols).map((one) => one.chain.at(-1)!),
+    ]
     return [
       ...branch(
         "filter",
@@ -270,9 +308,7 @@ export function useCellMenu(
               opening(
                 `order:${direction}`,
                 `${byTitle} ${message(direction === "asc" ? "report.ascending" : "report.descending")}`,
-                {
-                  settings: { ...base.settings, order: [{ by, direction }] },
-                }
+                { settings: ordered(base.settings, own, { by, direction }) }
               )
             )
       ),
@@ -280,17 +316,15 @@ export function useCellMenu(
         "group",
         message("report.groupBy"),
         Layers,
-        groupsLeft(
-          [...parts.columns.keys()],
-          groups,
-          heldBy(applied!.settings)
-        ).flatMap((group, i) =>
-          opening(
-            `group:${i}`,
-            titleOf(group),
-            reportGroupSettings(base.settings, group, own)
+        groupsLeft([...parts.columns.keys()], used, heldBy(press))
+          .filter((group) => !inside.includes(reportGroupKey(group)))
+          .flatMap((group, i) =>
+            opening(
+              `group:${i}`,
+              titleOf(group),
+              reportGroupSettings(base.settings, group, { part: own, node })
+            )
           )
-        )
       ),
     ]
   }

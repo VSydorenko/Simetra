@@ -11,7 +11,7 @@ import {
   type ServerReadQuery,
   type ReadResult,
   type ReportResult,
-  type ReportSettings,
+  type ReportRequestSettings,
   type RuntimeReport,
   type SessionClaims,
 } from "simetra/model"
@@ -120,7 +120,7 @@ export interface AgentRuntime {
   read(session: SessionClaims, query: ServerReadQuery): Promise<ReadResult>
   report(
     session: SessionClaims,
-    request: { report: string; settings: ReportSettings }
+    request: { report: string; settings: ReportRequestSettings }
   ): Promise<ReportResult>
 }
 
@@ -159,7 +159,7 @@ export interface AgentCore {
   report(
     session: SessionClaims,
     report: MetadataRef,
-    settings: ReportSettings
+    settings: ReportRequestSettings
   ): Promise<unknown>
   /** Runs a batch of one or more objects; every verb goes through this one point. */
   execute(session: SessionClaims, batch: Batch): Promise<unknown>

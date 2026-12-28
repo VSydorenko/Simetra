@@ -11,6 +11,7 @@ import { uuid } from "../../compiler/__tests__/helpers"
 import type { ReadStatement } from "../read"
 import { prepareReport } from "../report"
 import { reportResult } from "../report-result"
+import { nested } from "../../model/__tests__/report-tree"
 
 /**
  * Порядок рядків звіту й назви посилань проти літеральних списків (спека
@@ -109,8 +110,8 @@ async function formed(
     period: { from: null, to: null },
     parts: [
       {
-        rows: [{ groups: named.slice(0, groups.length - cols) }],
-        ...(cols === 0 ? {} : { cols: [{ groups: named.slice(-cols) }] }),
+        rows: nested(...named.slice(0, groups.length - cols)),
+        ...(cols === 0 ? {} : { cols: nested(...named.slice(-cols)) }),
       },
     ],
     measures: [measure(shown)],
@@ -176,7 +177,7 @@ async function formed(
 const keys = ({ parts }: ReportResult) =>
   parts[0]!.rows.map(({ key }) =>
     key
-      .map(({ value }) =>
+      .map((value) =>
         value.type === "value"
           ? String(value.value)
           : value.type === "ref"
@@ -262,7 +263,7 @@ it("a document called by its number has its date; a hidden one and one called ot
     const rows = [row(I1), row(I2), row(I3), [{}] as Row]
     const { result, sent } = await formed(["owner"], rows, [], names)
     expect(sent).toHaveLength(2)
-    return result.parts[0]!.rows.slice(1).map(({ key }) => key[0]!.value)
+    return result.parts[0]!.rows.slice(1).map(({ key }) => key[0]!)
   }
   const ref = { kind: "Document", name: "Sale" }
   const bare = [
@@ -385,7 +386,7 @@ it("one decimal key with another number of zeros is one parent, written one way"
   expect(
     result.parts[0]!.columns.map(({ path }) =>
       path
-        .map(({ value }) => (value.type === "value" ? value.value : "?"))
+        .map((value) => (value.type === "value" ? value.value : "?"))
         .join("/")
     )
   ).toEqual(paths)
@@ -435,10 +436,10 @@ it("a measure orders the rows by their total and never the columns; a field orde
     const { columns } = result.parts[0]!
     return [
       columns.map(({ path: [part] }) =>
-        part?.value.type === "value" ? part.value.value : ""
+        part?.type === "value" ? part.value : ""
       ),
       ...result.parts[0]!.rows.map(({ key, cells }) => [
-        key[0]?.value.type === "value" ? key[0].value.value : "",
+        key[0]?.type === "value" ? key[0].value : "",
         ...cells.map((cell) =>
           "value" in cell ? cell.value : `?${cell.missing}`
         ),

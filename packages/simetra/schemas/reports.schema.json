@@ -507,80 +507,15 @@
                 "rows": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "properties": {
-                      "groups": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "field": {
-                              "type": "string",
-                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-                              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-                            },
-                            "step": {
-                              "description": "Only of a group by `period`, required there.",
-                              "type": "string",
-                              "enum": [
-                                "day",
-                                "month",
-                                "quarter",
-                                "year"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "field"
-                          ],
-                          "additionalProperties": false
-                        }
-                      }
-                    },
-                    "required": [
-                      "groups"
-                    ],
-                    "additionalProperties": false
-                  }
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "description": "Tree of the fields of rows; an empty list gives the total only."
                 },
                 "cols": {
-                  "description": "Blocks of columns; without them the part is a list.",
+                  "description": "Tree of the fields of columns; without it the part is a list.",
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "properties": {
-                      "groups": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "field": {
-                              "type": "string",
-                              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-                              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-                            },
-                            "step": {
-                              "description": "Only of a group by `period`, required there.",
-                              "type": "string",
-                              "enum": [
-                                "day",
-                                "month",
-                                "quarter",
-                                "year"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "field"
-                          ],
-                          "additionalProperties": false
-                        }
-                      }
-                    },
-                    "required": [
-                      "groups"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/$defs/__schema0"
                   }
                 },
                 "measures": {
@@ -591,6 +526,63 @@
                     "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                     "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
                   }
+                },
+                "order": {
+                  "description": "Order of this part instead of the shared one.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                      },
+                      "direction": {
+                        "type": "string",
+                        "enum": [
+                          "asc",
+                          "desc"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "by",
+                      "direction"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "filters": {
+                  "description": "Filters of this part, added to the shared ones.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "where": {
+                        "$ref": "#/$defs/__schema1"
+                      }
+                    },
+                    "required": [
+                      "where"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "title": {
+                  "description": "Human-readable title.",
+                  "type": "object",
+                  "properties": {
+                    "uk": {
+                      "description": "Ukrainian text.",
+                      "type": "string"
+                    },
+                    "en": {
+                      "description": "English text.",
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -613,7 +605,7 @@
               "type": "object",
               "properties": {
                 "where": {
-                  "$ref": "#/$defs/__schema0"
+                  "$ref": "#/$defs/__schema1"
                 }
               },
               "required": [
@@ -763,6 +755,37 @@
   "additionalProperties": false,
   "$defs": {
     "__schema0": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+          "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+        },
+        "step": {
+          "description": "Only of a group by `period`, required there.",
+          "type": "string",
+          "enum": [
+            "day",
+            "month",
+            "quarter",
+            "year"
+          ]
+        },
+        "rows": {
+          "description": "Fields inside this one, next to each other; in the columns too.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "additionalProperties": false
+    },
+    "__schema1": {
       "anyOf": [
         {
           "type": "object",
@@ -771,7 +794,7 @@
               "minItems": 1,
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema0"
+                "$ref": "#/$defs/__schema1"
               }
             }
           },
@@ -787,7 +810,7 @@
               "minItems": 1,
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema0"
+                "$ref": "#/$defs/__schema1"
               }
             }
           },
@@ -800,7 +823,7 @@
           "type": "object",
           "properties": {
             "not": {
-              "$ref": "#/$defs/__schema0"
+              "$ref": "#/$defs/__schema1"
             }
           },
           "required": [

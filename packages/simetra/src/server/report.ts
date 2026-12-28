@@ -13,19 +13,21 @@ import {
   reportFilterSides,
   reportMeasureFacts,
   reportNeedsBalance,
+  reportNodes,
+  reportPlace,
   reportRecorderInCatalog,
   reportRef,
   reportStandardColumns,
   reportStandardFieldOf,
-  reportStandardPlaces,
   reportVariantSettings,
   reportSettingsRefusals,
-  reportSettingsSchema,
+  reportRequestSettingsSchema,
   standardElementId,
   type CommandError,
   type Filter,
+  type ReportNode,
   type ReportPeriodStep,
-  type ReportSettings,
+  type ReportRequestSettings,
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeRegister,
@@ -33,14 +35,14 @@ import {
   type TurnoverPeriodicity,
 } from "simetra/model"
 import { z } from "zod"
-import { decidingIssue, tableOf } from "./read"
+import { decidingIssue, issueReason, tableOf } from "./read"
 import type { LevelsThrough } from "./read-balance"
 
 /**
  * Звірка запиту звіту з каталогом, до бази (спека звітів §5.3): варіант за
  * `id` і повні налаштування стають однією розв'язаною формою, з якої
  * рахуються суд прав і числа. Форму й межі налаштувань судить
- * `reportSettingsSchema` T0; тут — те, чого схема не бачить: чи `id`
+ * `reportRequestSettingsSchema` T0; тут — те, чого схема не бачить: чи `id`
  * оголошені, чи поле має джерело, лист відбору за типом поля й межа різних
  * агрегатів.
  */
@@ -59,12 +61,32 @@ export interface ReportGroup {
   step?: ReportPeriodStep
 }
 
-/** A part of a request resolved against the catalog. */
+/** The groups from the root of a tree to one of its leaves. */
+export interface ReportChain {
+  /** The place of the leaf; `[]` in a tree without fields. */
+  node: readonly number[]
+  groups: ReportGroup[]
+}
+
+/** The tree of rows or of columns of a part. */
+export interface ReportSide {
+  /** Every node, a parent before its children. */
+  nodes: { node: readonly number[]; group: ReportGroup }[]
+  /** At least one: a tree without fields has the total alone. */
+  chains: ReportChain[]
+}
+
+/** Whether a node is `above` or stands inside it. */
+export const isWithin = (
+  node: readonly number[],
+  above: readonly number[]
+): boolean => above.every((index, level) => node[level] === index)
+
+/** A part of a request resolved against the catalog, with all that acts in it. */
 export interface ReportPart {
-  /** Groups of every block. */
-  rows: ReportGroup[][]
-  /** The same of the columns; without blocks the part is a list. */
-  cols: ReportGroup[][]
+  rows: ReportSide
+  /** Without nodes the part is a list. */
+  cols: ReportSide
   /** Measures the part shows, in order: its own or the shared ones. */
   shown: string[]
   /**
@@ -74,6 +96,28 @@ export interface ReportPart {
   measures: RuntimeReport["measures"]
   /** Whether `measures` need a balance: `opening` or `closing`. */
   balance: boolean
+  order: NonNullable<ReportRequestSettings["order"]>
+  /** The filters by fields: these alone say which movements are counted. */
+  filters: { where: Filter }[]
+  /** Measures that order the part or filter it: counted, shown or not. */
+  acting: string[]
+  /** The filters by measures joined by `and`: which counted rows are shown. */
+  having?: {
+    /** The measures it names. */
+    measures: string[]
+    /** Whether it holds over their cells; `null` is a cell without a number. */
+    holds: (cells: Readonly<Record<string, string | null>>) => boolean
+  }
+  /** The one document the filters hold the part to. */
+  document?: {
+    /** Kind label: the value of the type column of the pair. */
+    label: string
+    id: string
+    /** `where` without the conditions on the document. */
+    rest?: Filter
+  }
+  /** `filters` joined by `and`, over attribute names of the source. */
+  where?: Filter
 }
 
 /** A request resolved against the catalog. */
@@ -83,51 +127,30 @@ export interface ResolvedReport {
   register: RuntimeRegister
   table: RuntimeRegister["virtualTables"][number]
   /** The full settings, by `id`, whatever form the request had. */
-  settings: ReportSettings
+  settings: ReportRequestSettings
   /** In the order of the settings. */
   parts: ReportPart[]
   /** Columns of the fields by `id`, `period` and an available `recorder` too. */
   columns: ReadonlyMap<string, RuntimeAttribute>
   /** Attributes of the targets of dimensions that the fields take. */
   through: readonly LevelsThrough[]
-  /** The filters by fields: these alone say which movements are counted. */
-  filters: { where: Filter }[]
-  /**
-   * Measures that order the report or filter it: every part counts them, shown
-   * or not.
-   */
-  acting: string[]
-  /** The filters by measures joined by `and`: which counted rows are shown. */
-  having?: {
-    /** The measures it names. */
-    measures: string[]
-    /** Whether it holds over their cells; `null` is a cell without a number. */
-    holds: (cells: Readonly<Record<string, string | null>>) => boolean
-  }
-  /** The one document the filters hold the report to. */
-  document?: {
-    /** Kind label: the value of the type column of the pair. */
-    label: string
-    id: string
-    /** `where` without the conditions on the document. */
-    rest?: Filter
-  }
-  /** The filters joined by `and`, over attribute names of the source. */
-  where?: Filter
 }
 
 /**
- * One block of rows across one block of columns: what one statement of numbers
+ * One chain of rows across one chain of columns: what one statement of numbers
  * reads.
  */
 export interface ReportCrossing
-  extends
-    Omit<ResolvedReport, "parts">,
-    Pick<ReportPart, "shown" | "measures" | "balance"> {
+  extends Omit<ResolvedReport, "parts">, Omit<ReportPart, "rows" | "cols"> {
   /** Groups of the rows, then of the columns. */
   groups: ReportGroup[]
   /** How many of `groups` are of the rows. */
   rowGroups: number
+  /**
+   * The end of the period is open, and other chains of the part show the same
+   * periods with a balance: all of them must end at the same movement.
+   */
+  sharesPeriods: boolean
   /**
    * How the numbers are cut in time; absent when neither a group names
    * `period` or `recorder` nor a filter names `recorder`.
@@ -141,33 +164,46 @@ export interface ReportCrossing
   }
 }
 
-/** The crossing of two blocks of a part; a list has no block of columns. */
+/** The crossing of two chains of a part. */
 export function reportCrossing(
   resolved: Omit<ResolvedReport, "parts">,
-  part: ReportPart,
-  rows: ReportGroup[],
-  cols: ReportGroup[] = []
+  { rows, cols, ...part }: ReportPart,
+  row: ReportChain,
+  col: ReportChain
 ): ReportCrossing {
-  const { register, settings, filters } = resolved
-  const { shown, measures, balance } = part
-  const groups = [...rows, ...cols]
-  // За відкритого кінця місяці колонок ідуть до останнього руху, тож сусідні
-  // блоки рядків мусять читати той самий перелік рухів: з місячних підсумків
-  // рух, погашений за повним ключем, зникає.
+  const { register, settings } = resolved
+  const groups = [...row.groups, ...col.groups]
+  // За відкритого кінця місяці йдуть до останнього руху, тож ланцюги, що мають
+  // спільний місяць, мусять читати той самий перелік рухів: з місячних підсумків
+  // рух, погашений за повним ключем, зникає. У таблиці спільні її колонки, а в
+  // рядках — місяць, усередині якого кілька сусідів.
   const isOpen = !("named" in settings.period) && settings.period.to === null
-  const read =
-    balance && isOpen && cols.length > 0
-      ? [...part.rows.flat(), ...cols]
-      : groups
+  const period = row.node.slice(
+    0,
+    row.groups.findIndex(({ step }) => step !== undefined) + 1
+  )
+  const beside =
+    col.groups.length > 0
+      ? [...rows.nodes, ...cols.nodes]
+      : period.length > 0 &&
+          rows.chains.some((one) => one !== row && isWithin(one.node, period))
+        ? rows.nodes.filter(({ node }) => isWithin(node, period))
+        : []
+  const sharesPeriods = part.balance && isOpen && beside.length > 0
+  const read = sharesPeriods
+    ? [...groups, ...beside.map(({ group }) => group)]
+    : groups
+  const isRecorder = (field: string) =>
+    reportStandardFieldOf(field) === "recorder"
   const byRecorder =
-    read.some(({ field }) => reportStandardFieldOf(field) === "recorder") ||
-    reportStandardPlaces({ parts: [], filters }, reportStandardFieldOf).length >
-      0
+    read.some(({ field }) => isRecorder(field)) ||
+    part.filters.some(({ where }) => filterFields(where).some(isRecorder))
   const step = finestPeriodStep(groups)
   const periodicity = byRecorder ? "recorder" : finestPeriodStep(read)
   return {
     ...resolved,
-    ...{ shown, measures, balance, groups, rowGroups: rows.length },
+    ...part,
+    ...{ groups, rowGroups: row.groups.length, sharesPeriods },
     ...(periodicity === undefined
       ? {}
       : {
@@ -219,7 +255,7 @@ const requestSchema = z.strictObject({
   settings: z.unknown().optional(),
 })
 
-/** Відмова схеми: шлях від кореня запиту, без значень. */
+/** Відмова схеми: шлях від кореня запиту й причина межі, без значень. */
 function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   let result: ReturnType<typeof schema.safeParse>
   try {
@@ -230,7 +266,10 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   }
   if (result.success) return result.data
   const path = [...at, ...(decidingIssue(result.error)?.path ?? [])]
-  return invalid(path.length === 0 ? undefined : path.map(String).join("."))
+  return invalid(
+    path.length === 0 ? undefined : path.map(String).join("."),
+    issueReason(result.error)
+  )
 }
 
 function variantSettings(report: RuntimeReport, id: string): unknown {
@@ -262,7 +301,7 @@ function whereOf(
 function havingOf(
   trees: readonly Filter[],
   sortLanguage: string
-): Pick<ResolvedReport, "having"> {
+): Pick<ReportPart, "having"> {
   if (trees.length === 0) return {}
   const where = trees.length === 1 ? trees[0]! : { and: [...trees] }
   const measures = [...new Set(filterFields(where))]
@@ -313,7 +352,7 @@ function resolve(
   report: RuntimeReport,
   input: unknown
 ): ResolvedReport {
-  const settings = parsed(reportSettingsSchema, input, ["settings"])
+  const settings = parsed(reportRequestSettingsSchema, input, ["settings"])
   // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
   const source = report.sources[0]!
   const register = catalog.registers!.find((r) => r.id === source.register)!
@@ -330,52 +369,86 @@ function resolve(
   if (refused !== undefined)
     invalid(["settings", ...refused.path].join("."), refused.reason)
 
-  const placed = (
-    list: {
-      groups: ReportSettings["parts"][number]["rows"][number]["groups"]
-    }[]
-  ) =>
-    list.map(({ groups }) =>
-      groups.map(({ field, step }) => ({
-        field,
-        attribute: columns.get(field)!.name,
-        ...(step === undefined ? {} : { step }),
-      }))
-    )
-  const facts = reportMeasureFacts(report)
-  const acting = actingMeasures(settings, facts.isMeasure)
-  // Раз для всіх читачів: далі відбір за показником судить лише готові рядки.
-  const { fields: filters, measures: having } = reportFilterSides(
-    settings.filters,
-    facts.isMeasure
-  )
-  const parts = settings.parts.map((part): ReportPart => {
-    const shown = part.measures ?? settings.measures
-    const named = [...shown, ...acting]
-    const needed = measureClosure(named, facts.componentsOf)
+  const groupOf = ({ field, step }: ReportNode): ReportGroup => ({
+    field,
+    attribute: columns.get(field)!.name,
+    ...(step === undefined ? {} : { step }),
+  })
+  const sideOf = (tree: readonly ReportNode[] | undefined): ReportSide => {
+    const places = reportNodes(tree)
     return {
-      rows: placed(part.rows),
-      cols: placed(part.cols ?? []),
-      shown,
+      nodes: places.map(({ node, chain }) => ({
+        node,
+        group: groupOf(chain.at(-1)!),
+      })),
+      chains:
+        places.length === 0
+          ? [{ node: [], groups: [] }]
+          : places
+              .filter(({ isLeaf }) => isLeaf)
+              .map(({ node, chain }) => ({ node, groups: chain.map(groupOf) })),
+    }
+  }
+  const { recorder } = reportStandardColumns(register)
+  const nameOf = (field: string) => columns.get(field)!.name
+  /** Відбори за полями: умова над реквізитами й документ, який вони тримають. */
+  const conditionsOf = (
+    filters: ReportPart["filters"]
+  ): Pick<ReportPart, "where" | "document"> => {
+    const where = whereOf(
+      filters.map((filter) => filter.where),
+      nameOf
+    )
+    const { document, rest } = reportDocumentFilter(
+      filters,
+      reportStandardFieldOf
+    )
+    const restWhere = whereOf(rest, nameOf)
+    return {
+      ...(document === undefined
+        ? {}
+        : {
+            document: {
+              label: recorder.pair!.targets.find(
+                ({ object }) =>
+                  `${object.kind}.${object.name}` === document.type
+              )!.label,
+              id: document.id,
+              ...(restWhere === undefined ? {} : { rest: restWhere }),
+            },
+          }),
+      ...(where === undefined ? {} : { where }),
+    }
+  }
+  const facts = reportMeasureFacts(report)
+  const parts = settings.parts.map((part, p): ReportPart => {
+    const place = reportPlace(settings, p)
+    const acting = actingMeasures(place, facts.isMeasure)
+    const named = [...place.measures, ...acting]
+    const needed = measureClosure(named, facts.componentsOf)
+    // Раз для всіх читачів: далі відбір за показником судить лише готові рядки.
+    const { fields: filters, measures: having } = reportFilterSides(
+      place.filters,
+      facts.isMeasure
+    )
+    return {
+      rows: sideOf(part.rows),
+      cols: sideOf(part.cols),
+      shown: place.measures,
       measures: report.measures.filter((m) => needed.has(m.id)),
       balance: reportNeedsBalance(named, facts),
+      ...{ order: place.order, filters, acting },
+      ...havingOf(
+        having.map(({ where }) => where),
+        catalog.sortLanguage
+      ),
+      ...conditionsOf(filters),
     }
   })
 
   const recorderId = standardElementId(report.id, { logicalName: "recorder" })
-  const { recorder } = reportStandardColumns(register)
   if (!available) columns.delete(recorderId)
 
-  const nameOf = (field: string) => columns.get(field)!.name
-  const where = whereOf(
-    filters.map(({ where }) => where),
-    nameOf
-  )
-  const { document, rest } = reportDocumentFilter(
-    filters,
-    reportStandardFieldOf
-  )
-  const restWhere = whereOf(rest, nameOf)
   return {
     report,
     source,
@@ -385,23 +458,6 @@ function resolve(
     parts,
     columns,
     through: throughOf(catalog, report, columns),
-    ...{ filters, acting },
-    ...havingOf(
-      having.map(({ where }) => where),
-      catalog.sortLanguage
-    ),
-    ...(document === undefined
-      ? {}
-      : {
-          document: {
-            label: recorder.pair!.targets.find(
-              ({ object }) => `${object.kind}.${object.name}` === document.type
-            )!.label,
-            id: document.id,
-            ...(restWhere === undefined ? {} : { rest: restWhere }),
-          },
-        }),
-    ...(where === undefined ? {} : { where }),
   }
 }
 

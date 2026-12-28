@@ -1,5 +1,10 @@
 import { parseExpression, walkExpr } from "../posting"
-import { REPORT_STANDARD_FIELDS } from "../runtime/report"
+import {
+  REPORT_STANDARD_FIELDS,
+  reportNodePath,
+  reportNodes,
+  reportWritten,
+} from "../runtime/report"
 import {
   REPORT_FORMULA_FORMS,
   reportSchema,
@@ -141,37 +146,35 @@ function elementReferences(obj: unknown): FoundElementReference[] {
   report.variants.forEach((variant, index) => {
     const at = `/variants/${index}`
     variant.parts.forEach((part, p) => {
-      const inPart = `${at}/parts/${p}`
       for (const side of ["rows", "cols"] as const) {
-        part[side]?.forEach((block, b) => {
-          block.groups.forEach((group, g) => {
-            add(
-              `${inPart}/${side}/${b}/groups/${g}/field`,
-              group.field,
-              "report.group",
-              USED_FIELDS
-            )
-          })
-        })
+        for (const { node, chain } of reportNodes(part[side])) {
+          const path = reportNodePath(node).join("/")
+          add(
+            `${at}/parts/${p}/${side}/${path}/field`,
+            chain.at(-1)!.field,
+            "report.group",
+            USED_FIELDS
+          )
+        }
       }
-      part.measures?.forEach((name, i) => {
-        add(`${inPart}/measures/${i}`, name, "report.variantMeasure", MEASURES)
+    })
+    for (const written of reportWritten(variant)) {
+      const own = [at, ...written.at].join("/")
+      written.measures?.forEach((name, i) => {
+        add(`${own}/measures/${i}`, name, "report.variantMeasure", MEASURES)
       })
-    })
-    variant.measures.forEach((name, i) => {
-      add(`${at}/measures/${i}`, name, "report.variantMeasure", MEASURES)
-    })
-    variant.filters?.forEach(({ where }, i) => {
-      for (const { leaf, pointer } of conditionLeaves(
-        where,
-        `${at}/filters/${i}/where`
-      )) {
-        add(`${pointer}/attribute`, leaf.attribute, "report.filter", MEMBERS)
-      }
-    })
-    variant.order?.forEach(({ by }, i) => {
-      add(`${at}/order/${i}/by`, by, "report.order", MEMBERS)
-    })
+      written.filters?.forEach(({ where }, i) => {
+        for (const { leaf, pointer } of conditionLeaves(
+          where,
+          `${own}/filters/${i}/where`
+        )) {
+          add(`${pointer}/attribute`, leaf.attribute, "report.filter", MEMBERS)
+        }
+      })
+      written.order?.forEach(({ by }, i) => {
+        add(`${own}/order/${i}/by`, by, "report.order", MEMBERS)
+      })
+    }
     variant.screen?.forEach((name, i) => {
       add(`${at}/screen/${i}`, name, "report.screen", USED_FIELDS)
     })

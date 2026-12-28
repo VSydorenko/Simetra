@@ -20,11 +20,13 @@ import {
   screenRows,
   shownRows,
   withRow,
+  withoutFilter,
   type ReportFilter,
   type ScreenField,
 } from "../screen-filters"
 
 const REPORT = {
+  measures: [],
   fields: [
     { id: "00000000-0000-4000-8000-000000000001", name: "f", from: [] },
     { id: "00000000-0000-4000-8000-000000000002", name: "g", from: [] },
@@ -255,8 +257,47 @@ describe("the rows of the screen", () => {
     })
   })
 
+  it("a filter is taken from the very place where it stands", () => {
+    const [one, two] = [leaf("eq", A), leaf("in", [B])]
+    const part = { rows: [], filters: [two, one] }
+    const of = {
+      ...settings,
+      filters: [one, two],
+      parts: [part, { rows: [], filters: [one] }],
+    }
+    const places = (nth: number) => {
+      const { filters, parts } = withoutFilter(of, one, nth)
+      return [filters, ...parts.map((next) => next.filters)]
+    }
+    expect(places(0)).toEqual([[two], [two, one], [one]])
+    expect(places(1)).toEqual([[one, two], [two], [one]])
+    // Порожнього переліку не лишається: налаштування рівняють текстом.
+    expect(places(2)).toEqual([[one, two], [two, one], undefined])
+    expect(withoutFilter(of, one, 2).parts[1]).toStrictEqual({ rows: [] })
+  })
+
+  it("«Changed» by what a part has of its own, but not by the title of the developer", () => {
+    const [bare] = settings.parts
+    const [one, two] = [leaf("eq", A), leaf("in", [B])]
+    const own = { ...bare!, filters: [one, two] }
+    const declared = {
+      ...variant,
+      parts: [{ ...own, title: { en: "Declared" } }],
+    } as typeof variant
+    const changed = (over: Partial<ReportSettings["parts"][number]>) =>
+      isChanged(REPORT, declared, {
+        settings: { ...settings, parts: [{ ...own, ...over }] },
+      })
+    expect(changed({})).toBe(false)
+    expect(changed({ title: { en: "Named before" } })).toBe(false)
+    expect(changed({ filters: [two, one], off: [one] })).toBe(false)
+    expect(changed({ filters: [one] })).toBe(true)
+    expect(changed({ order: [{ by: F, direction: "asc" }] })).toBe(true)
+    expect(changed({ title: "Mine" })).toBe(true)
+  })
+
   it.each<[string, Partial<ReportSettings>, boolean]>([
-    ["the groups", { parts: [{ rows: [{ groups: [{ field: F }] }] }] }, true],
+    ["the groups", { parts: [{ rows: [{ field: F }] }] }, true],
     ["the measures", { measures: [A] }, true],
     ["the order", { order: [{ by: F, direction: "asc" }] }, true],
     ["the filters", { filters: [] }, true],

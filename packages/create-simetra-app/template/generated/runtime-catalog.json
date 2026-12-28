@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "e4483e89b400230619569fa899cf4a301c150278054b4aefc997c39c5872db7e",
+  "snapshotHash": "30aa5fc7b2a6b0ab2a911ebd7adabde94ce3ddaadc7b4e16d99076824c0ccc17",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2007,11 +2007,7 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
-                    }
-                  ]
+                  "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
                 }
               ]
             }
@@ -2046,11 +2042,7 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
-                    }
-                  ]
+                  "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
                 }
               ]
             }
@@ -2082,10 +2074,8 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b"
-                    },
+                  "field": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b",
+                  "rows": [
                     {
                       "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
                     }
@@ -2111,7 +2101,7 @@
           "format": []
         }
       ],
-      "readHash": "0251a84935316ec5b6aca6ed3012506843b26521b342671ac8086e98e3be7f45"
+      "readHash": "eea0f5295c412cafeec903bf88cd90ad084cef0752c6284b937d4090ceff48d5"
     },
     {
       "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
@@ -2197,10 +2187,8 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
-                    },
+                  "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+                  "rows": [
                     {
                       "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
                     }
@@ -2237,11 +2225,7 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
-                    }
-                  ]
+                  "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
                 }
               ]
             }
@@ -2274,11 +2258,7 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
-                    }
-                  ]
+                  "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
                 }
               ]
             }
@@ -2311,21 +2291,13 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
-                    }
-                  ]
+                  "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
                 }
               ],
               "cols": [
                 {
-                  "groups": [
-                    {
-                      "field": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35#period",
-                      "step": "month"
-                    }
-                  ]
+                  "field": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35#period",
+                  "step": "month"
                 }
               ]
             }
@@ -2345,7 +2317,7 @@
           "format": []
         }
       ],
-      "readHash": "d6359872fea3ea2763e4f824eb91e456735a1455f558764e45026786dbd7fa1a"
+      "readHash": "9894fe3ca93a1dcc70a96bf788383d825a3a6b279baf1e864ec6ab82226cb043"
     }
   ],
   "objects": [
