@@ -5,9 +5,11 @@ import {
   type CatalogIndex,
 } from "simetra/model"
 import { DataError, ident, knownField, what } from "./errors"
+import type { FillOptions, FillOutcome, FillRequest } from "./fill"
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
 import type { CoreSession } from "./store/core"
+import type { FillCall } from "./store/fill-call"
 import type {
   CreateOptions,
   MarkDeletionOptions,
@@ -19,6 +21,7 @@ import type {
   ObjectName,
   PerformPayload,
   PerformTarget,
+  SectionLines,
   RegisterWriteOperation,
   Values,
 } from "./store/types"
@@ -316,6 +319,35 @@ export interface DataWriter {
    * name outside the catalog.
    */
   defaults(object: ObjectName): Values
+  /**
+   * Asks the `filling` hook of the object for the values that depend on the
+   * server: a price of a product. Writes nothing, checks no version, enters no
+   * journal and puts nothing in the store: the answer belongs to the caller.
+   * Resolves with one of three outcomes. `filled` — the changes; without
+   * `values` and `tabularSections` the application changed nothing; an
+   * attribute or a section this catalog does not know is dropped, as in a read, a
+   * value it cannot read is `command.unavailable`. `stale` —
+   * the rights, the row, the scope of the new record or the source changed on
+   * the way: the content is dropped, ask again. `refused` — the server's
+   * `error`, or `command.timeout` when no answer came in time; nothing is
+   * repeated by itself, `command.busy` included.
+   *
+   * Pass every working value a write of the record takes: `create` for
+   * `{ new: true }`, `update` for `{ id }`; `null` is an erased value. A header
+   * attribute of `content` the operation does not write is
+   * `data.field-not-writable`, and one of a line is `data.unknown-attribute`,
+   * both as in {@link perform}; an attribute only `cause.changed` names is not
+   * refused for it. An `autotime` date may be a day without a time, both ways.
+   * `cause.changed` is in the order of the last change. Aborting
+   * `options.signal` rejects with its reason. Rejects, before the transport, for
+   * a caller error, as a `DataError`: `data.unknown-object`,
+   * `data.unknown-attribute`, `data.unknown-section`,
+   * `data.field-not-writable`, `data.fill-request-invalid` for a target that
+   * names no record or `values` that are not an object, `data.line-key-invalid`,
+   * `data.perform-payload-invalid` and `data.perform-root-tabular-sections` as
+   * in {@link perform}, `data.value-not-copyable` as in {@link update}.
+   */
+  fill(request: FillRequest, options?: FillOptions): Promise<FillOutcome>
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -460,7 +492,8 @@ const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
  */
 export function createWriter(
   core: CoreSession,
-  index: Pick<CatalogIndex, "byRef" | "byId" | "registerByRef">
+  index: Pick<CatalogIndex, "byRef" | "byId" | "registerByRef">,
+  fill: FillCall
 ): DataWriter {
   const perform = core.perform as (
     object: ObjectName,
@@ -470,7 +503,10 @@ export function createWriter(
   ) => Mutation | readonly Mutation[]
 
   const refusing =
-    (action: "update" | "create" | "perform", object: ObjectName): Refuse =>
+    (
+      action: "update" | "create" | "perform" | "fill",
+      object: ObjectName
+    ): Refuse =>
     (input, field, section) => {
       const entry = index.byRef.get(object)
       const membership = entry?.creatorMembership
@@ -579,6 +615,28 @@ export function createWriter(
         ) as readonly RegisterWriteOperation[]
       ),
     defaults: (object) => core.defaults(object),
+    // Копія до першого очікування: запит чекає знімка прав, а форма живе далі.
+    fill: async (request, options) => {
+      const refuse = refusing("fill", request.object)
+      const { values, tabularSections } = request.content
+      return fill(
+        {
+          ...request,
+          content: {
+            values: valuesOf(values, "values", refuse),
+            ...(tabularSections === undefined
+              ? {}
+              : {
+                  tabularSections: linesOf(
+                    tabularSections,
+                    refuse
+                  ) as SectionLines,
+                }),
+          },
+        },
+        options
+      )
+    },
   } satisfies DataWriter)
 }
 

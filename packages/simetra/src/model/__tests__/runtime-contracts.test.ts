@@ -6,8 +6,8 @@ import {
   castTypeSchema,
   ERROR_PATH_KINDS,
   defineObjectModule,
-  OPERATION_EVENTS,
   operationSchema,
+  PHASE_STEPS,
   readQuerySchema,
   runtimeAttributeSchema,
   TABULAR_LINES_MAX,
@@ -15,6 +15,7 @@ import {
   serviceClaimsRefusal,
   sessionClaimsSchema,
   type CommandError,
+  type FillResult,
   type ObjectModule,
 } from "../runtime"
 
@@ -684,8 +685,8 @@ describe("runtimeCatalogSchema", () => {
 
 describe("object module", () => {
   it("delete raises no module event", () => {
-    expect(OPERATION_EVENTS.delete).toBeUndefined()
-    expect(OPERATION_EVENTS.markDeletion).toBe("write")
+    expect(PHASE_STEPS.delete).not.toHaveProperty("event")
+    expect(PHASE_STEPS.markDeletion.event).toBe("write")
   })
 
   it("defineObjectModule returns the module itself", () => {
@@ -704,6 +705,40 @@ describe("object module", () => {
     }
     expectTypeOf(typed).toExtend<ObjectModule<object>>()
     expect(modules["Catalog.Client"]).toBe(typed)
+  })
+
+  // Форма згенерованої сутності: рядок ТЧ — interface.
+  interface Line {
+    ref: string
+    qty: number
+    note: string | null
+  }
+  type Order = { code: string; tabularSections: { lines: Line[] } }
+
+  it("filling takes the sections and cells of the entity", () => {
+    const typed = defineObjectModule<Order>({
+      filling: ({ draft }) => {
+        const lines: Line[] = [{ ref: id, qty: 1, note: null }]
+        expectTypeOf(draft.tabularSections?.lines?.[0]?.qty).toEqualTypeOf<
+          number | null | undefined
+        >()
+        return { values: { code: null }, tabularSections: { lines } }
+      },
+    })
+    expectTypeOf(typed).toExtend<ObjectModule<object>>()
+    // Новий рядок без ключа й частини клітинок; `null` стирає.
+    expectTypeOf({
+      tabularSections: { lines: [{ qty: null }] },
+    }).toExtend<FillResult<Order>>()
+    const wrong: FillResult<Order>[] = [
+      // @ts-expect-error a section the entity does not have
+      { tabularSections: { linez: [] } },
+      // @ts-expect-error a cell the row does not have
+      { tabularSections: { lines: [{ amount: 1 }] } },
+      // @ts-expect-error an attribute the entity does not have
+      { values: { title: "x" } },
+    ]
+    expect(wrong).toHaveLength(3)
   })
 })
 

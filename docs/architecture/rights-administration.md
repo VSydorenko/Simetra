@@ -295,7 +295,7 @@ SQL застосунку, що відкриває ролі команд чи `PU
 
 ### Фаза й ядро
 
-- Порядок (`runRootPhase`): `beforeWrite` кореня → `beforeWrite` членства над
+- Порядок (`runObjectPhase`): `beforeWrite` кореня → `beforeWrite` членства над
   `{ values: creatorMember }`, де `ctx.id` — id рядка членства → повторна
   перевірка обох чернеток → контекст і ядро → `onWrite` кореня → `onWrite`
   членства.

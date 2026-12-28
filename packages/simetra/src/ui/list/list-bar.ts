@@ -1,5 +1,6 @@
 import {
   createElement,
+  Fragment,
   useState,
   type ReactElement,
   type ReactNode,
@@ -165,4 +166,14 @@ export function ListBar(props: ListBarProps): ReactElement {
     dropped: address.dropped,
     onForget: () => void go((latest) => latest, { replace: true }),
   })
+}
+
+/** The title with «Create» and the filter: one row when no title is on the screen. */
+export function ListBars(props: {
+  untitled: boolean
+  children?: ReactNode
+}): ReactElement {
+  return props.untitled
+    ? createElement("div", { className: "simetra-list__bars" }, props.children)
+    : createElement(Fragment, null, props.children)
 }

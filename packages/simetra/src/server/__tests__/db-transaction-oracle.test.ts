@@ -33,6 +33,7 @@ import {
   SHELL_ENTRY,
   isWrite,
   refusalOf,
+  runsHooks,
   verdict,
   type Clock,
   type CommitAnswer,
@@ -103,6 +104,7 @@ const LAZY_DIMS: readonly LazyDim[] = [
 const MODES: readonly Mode[] = [
   "write",
   "write-attach",
+  "trial",
   "read",
   "snapshot",
   "start",
@@ -142,14 +144,20 @@ const STATES: readonly OpState[] = [
   "then",
 ]
 
+/** Оператор, яким оболонка закінчує транзакцію, коли тіло повернулось. */
+const endOf = (mode: Mode) => (mode === "trial" ? "ROLLBACK" : "COMMIT")
+/** Стан транзакції виклику, що віддав значення. */
+const settledAs = (mode: Mode): TransactionOutcome =>
+  mode === "trial" ? "rolled_back" : "committed"
+
 const exitsOf = (mode: Mode): readonly Exit[] =>
-  isWrite(mode)
+  runsHooks(mode)
     ? ["returned", "threw-failure", "threw-other", "threw-undefined", "abort"]
     : ["returned", "threw-failure", "threw-other", "threw-undefined"]
 // Читання не мають ручки `abort`/`close` і хуків: тіло бачить лише `send` і
 // `asRole`.
 const lateMethodsOf = (mode: Mode): readonly LateMethod[] =>
-  isWrite(mode)
+  runsHooks(mode)
     ? ["send", "asRole", "abort", "close", "ctx"]
     : ["send", "asRole"]
 // `start` бюджету не має зовсім.
@@ -163,7 +171,7 @@ const clocksOf = (mode: Mode): readonly Clock[] =>
  * відмовляє раніше за бюджет.
  */
 const clockApplies = (mode: Mode, clock: Clock, state: OpState) =>
-  isWrite(mode) ||
+  runsHooks(mode) ||
   clock !== "exhausted" ||
   state === "done" ||
   state === "queued" ||
@@ -312,7 +320,7 @@ interface Observed {
   priorLate: number | undefined
 }
 
-/** Ручка тіла, яку бачить адаптер: `abort`, `close` — лише `write`. */
+/** Ручка тіла, яку бачить адаптер: `abort`, `close` — лише режими з хуками. */
 interface Handle {
   send(statement: {
     text: string
@@ -321,7 +329,7 @@ interface Handle {
   asRole(role: "command" | "files"): Promise<void>
   abort?(error: CommandError): never
   close?(error: CommandError): void
-  /** `ctx` хука, що вже повернувся (лише `write`). */
+  /** `ctx` хука, що вже повернувся (лише режими з хуками). */
   context?(): Promise<Pick<HookContext, "reject">>
 }
 
@@ -349,28 +357,27 @@ async function enterShell(
   body: (handle: Handle) => Promise<string>
 ): Promise<Result> {
   try {
-    if (isWrite(mode)) {
-      const outcome = await inTransaction(
-        state,
-        "write",
-        { claims: NO_CLAIMS, role: "command" },
-        (tx) =>
-          body({
-            send: tx.send,
-            asRole: tx.asRole,
-            abort: (error) => tx.abort(error),
-            close: (error) => {
-              tx.close(error)
-            },
-            context: async () => {
-              let kept: HookContext | undefined
-              await callHook(tx, HOOK_PHASE, (ctx) => {
-                kept = ctx
-              })
-              return kept!
-            },
-          })
-      )
+    if (runsHooks(mode)) {
+      const withHooks = (tx: TransactionHandle) =>
+        body({
+          send: tx.send,
+          asRole: tx.asRole,
+          abort: (error) => tx.abort(error),
+          close: (error) => {
+            tx.close(error)
+          },
+          context: async () => {
+            let kept: HookContext | undefined
+            await callHook(tx, HOOK_PHASE, (ctx) => {
+              kept = ctx
+            })
+            return kept!
+          },
+        })
+      const outcome =
+        mode === "trial"
+          ? await inTransaction(state, "trial", WRITE_CONFIG, withHooks)
+          : await inTransaction(state, "write", WRITE_CONFIG, withHooks)
       return "terminal" in outcome
         ? {
             code: outcome.terminal.failure.error.code,
@@ -386,7 +393,7 @@ async function enterShell(
           )
         : await inTransaction(
             state,
-            mode,
+            mode as "read" | "snapshot",
             { claims: NO_CLAIMS, role: "simetra_command" },
             body
           ).then(valueOrThrow)
@@ -408,7 +415,7 @@ const WRITE_CONFIG = { claims: NO_CLAIMS, role: "command" } as const
 // Частково витрачений бюджет: `write` — залишок 20 с нижче за стелю
 // оператора 30 с; читання — залишок 10 с нижче за стелю 15 с більш ніж на
 // допуск 250 мс. Наступний оператор (у `write` — і `COMMIT`) іде після нижчої межі.
-const partialMs = (mode: Mode) => (isWrite(mode) ? 40_000 : 5_000)
+const partialMs = (mode: Mode) => (runsHooks(mode) ? 40_000 : 5_000)
 const noop = () => undefined
 /** Вичерпати всі мікрозадачі: оболонка доходить до наступного чекання порту. */
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -652,6 +659,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     readTimeout: 15_000,
     readBudgetMs: 15_000,
     budgetMs: BUDGET_MS,
+    trialBudgetMs: BUDGET_MS,
     lockTimeoutMs: 5_000,
     maxAttempts: e.prior === undefined ? 1 : 2,
     signalMergeThreshold: 1_000,
@@ -674,7 +682,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
       queue,
     })
 
-  const readExpired = !isWrite(e.mode) && e.clock === "exhausted"
+  const readExpired = !runsHooks(e.mode) && e.clock === "exhausted"
   let exhausted = false
   const exhaust = () => {
     if (!exhausted) vi.advanceTimersByTime(BUDGET_MS)
@@ -1210,7 +1218,9 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
   }
   // Одна послідовна черга й злив до долі з'єднання (кроки 2, 6).
   for (const [index, count] of Object.entries(o.unanswered)) {
-    if (count > 0) {
+    // Обірваний дедлайном `trial` знищує з'єднання, не чекаючи відповіді.
+    const abandoned = x.row === "В11" && o.calls[+index] === "destroy"
+    if (count > 0 && !abandoned) {
       flag(
         "verdict",
         `${o.calls[+index]} while ${count} statement(s) unanswered`
@@ -1273,14 +1283,14 @@ const eagerCombos = (): Eager[] => {
             if (!stateApplies(mode, exit, state, clock)) continue
             for (const seed of seedsOf(state)) {
               out.push({ mode, site: "body", exit, state, late, clock, seed })
-              // Пізня дія з коду поза кадром команди (лише `write`). Одне
+              // Пізня дія з коду поза кадром команди (лише режими з хуками). Одне
               // зерно: методи ручки не читають кадру команди, тож пізні
               // `send`/`asRole`/`abort`/`close` поза кадром поводяться як у
               // кадрі; кадр важить лише для `ctx` (`misuse`), а його покриває
               // зерно 1.
               if (
                 late !== undefined &&
-                isWrite(mode) &&
+                runsHooks(mode) &&
                 clock === "in-budget" &&
                 seed === 1
               ) {
@@ -1443,6 +1453,7 @@ const plainState = (database = fakeDatabase({ query: () => ({}) }).database) =>
     readTimeout: 15_000,
     readBudgetMs: 15_000,
     budgetMs: BUDGET_MS,
+    trialBudgetMs: BUDGET_MS,
     lockTimeoutMs: 5_000,
     maxAttempts: 1,
     signalMergeThreshold: 1_000,
@@ -1541,6 +1552,8 @@ describe("the end of a transaction: every combination of the product", () => {
       "В7",
       "В8",
       "В9",
+      "В10",
+      "В11",
     ] as const) {
       reached(row, (r) => r.x.row === row)
     }
@@ -1615,7 +1628,7 @@ describe("the end of a transaction: every combination of the product", () => {
     // стоїть (тіло зловило `BudgetExpired` чи її бачив лише злив); тіло, що
     // кинуло її далі, — `command.timeout`.
     const readExpired = (r: Run, state: OpState, exit: Exit) =>
-      !isWrite(r.e.mode) &&
+      !runsHooks(r.e.mode) &&
       r.e.clock === "exhausted" &&
       r.e.state === state &&
       r.e.exit === exit &&
@@ -1632,7 +1645,7 @@ describe("the end of a transaction: every combination of the product", () => {
       reached(
         `read budget expired, not asked after the exit (${state}): the value stands`,
         (r) =>
-          !isWrite(r.e.mode) &&
+          !runsHooks(r.e.mode) &&
           r.e.clock === "exhausted" &&
           r.e.state === state &&
           r.e.exit === "returned" &&
@@ -1754,7 +1767,7 @@ describe("the end of a transaction: every combination of the product", () => {
       r.o.result !== undefined && r.o.deliveries.length === 1
     for (const mode of MODES) {
       for (const late of lateMethodsOf(mode)) {
-        for (const outside of isWrite(mode) ? [false, true] : [false]) {
+        for (const outside of runsHooks(mode) ? [false, true] : [false]) {
           reached(
             `${mode} late ${late}${outside ? " outside the frame" : ""}: the sink acts on the handle`,
             (r) =>
@@ -1922,7 +1935,7 @@ describe("the end of a transaction: every combination of the product", () => {
             })
             expect(result, `${cell} run ${run}`).toEqual({
               value: "value",
-              transaction: "committed",
+              transaction: settledAs(mode),
             })
           }
           for (const [handle, context] of kept) {
@@ -2125,12 +2138,12 @@ describe("a late action and the end of a transaction for any body exception", ()
   it("a queue writes at most one runtime.late-action before its packet is delivered", async () => {
     const red: string[] = []
     for (const mode of MODES) {
-      const exits = isWrite(mode)
+      const exits = runsHooks(mode)
         ? (["returned", "abort", "close", "threw"] as const)
         : (["returned", "threw"] as const)
       for (const exit of exits) {
         // `close` теж записує відмову: кінець — `ROLLBACK`, як і `abort`.
-        const end = exit === "returned" ? "COMMIT" : "ROLLBACK"
+        const end = exit === "returned" ? endOf(mode) : "ROLLBACK"
         const db = fakeDatabase({
           query: (text) => (text === end ? undefined : {}),
         })
@@ -2170,7 +2183,7 @@ describe("a late action and the end of a transaction for any body exception", ()
     for (const mode of MODES) {
       const calls = [1, 2].map(() => {
         const db = fakeDatabase({
-          query: (text) => (text === "COMMIT" ? undefined : {}),
+          query: (text) => (text === endOf(mode) ? undefined : {}),
         })
         const journal = collecting()
         let kept: Handle | undefined
@@ -2193,7 +2206,7 @@ describe("a late action and the end of a transaction for any body exception", ()
       for (const [i, c] of calls.entries()) {
         expect(await c.result, `${mode} call ${i + 1}`).toEqual({
           value: "value",
-          transaction: "committed",
+          transaction: settledAs(mode),
         })
         const got = lateIn(c.journal.batches).length
         if (got !== 1)
@@ -2281,9 +2294,9 @@ describe("a late action and the end of a transaction for any body exception", ()
       const x = trail.indexOf(STATEMENTS.x.text)
       if (
         JSON.stringify(result) !==
-          JSON.stringify({ value: "value", transaction: "committed" }) ||
+          JSON.stringify({ value: "value", transaction: settledAs(mode) }) ||
         x === -1 ||
-        x > trail.indexOf("COMMIT") ||
+        x > trail.indexOf(endOf(mode)) ||
         lateIn(batches).length > 0
       ) {
         red.push(`${mode}: ${JSON.stringify(result)} [${trail.join(", ")}]`)

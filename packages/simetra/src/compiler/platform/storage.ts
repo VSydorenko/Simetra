@@ -27,11 +27,7 @@ import { compareStrings } from "../diagnostics"
 import { dollarTag } from "../movement-functions"
 import { hasRightsFunctions, uuidLiteral } from "../rights/functions"
 import { definerTrigger } from "../rights/definer"
-import {
-  renderCondition,
-  rowFreeGrants,
-  type RightsCondition,
-} from "../rights/predicates"
+import { renderGrantOver, rowFreeGrants } from "../rights/predicates"
 import { executeGrants } from "../sql/execute-grants"
 import type { SqlParser } from "../sql/parse"
 import type { PlpgsqlParser } from "../sql/plpgsql"
@@ -152,13 +148,6 @@ function dispatch(
   ]
 }
 
-/** Умова права без рядка над `p_scope` (Р3): колонка скоупу — параметр функції. */
-function grantOverParameter(condition: RightsCondition): string {
-  return condition.kind === "column"
-    ? renderCondition({ ...condition, column: "p_scope" })
-    : renderCondition(condition)
-}
-
 /**
  * Умова `storage_headroom` для об'єкта (Р3): право `create` без рядка — ті
  * самі будівники, що й політики вставки (`rowFreeGrants`, `tenantBoundary`), без
@@ -182,7 +171,7 @@ function headroomCondition(object: StorageObject, rightsOn: boolean): string {
     ...(object.scope === undefined
       ? []
       : [tenantBoundary({ ...object.scope, carrier: "p_scope" })]),
-    `(${grants.map(grantOverParameter).join(" OR ")})`,
+    `(${grants.map((g) => renderGrantOver(g, "p_scope")).join(" OR ")})`,
     // Файл `maxBytes` має вміститися: понад межу рядок відмовив би на
     // `INSERT`, але тоді байти вже в бакеті
     `NOT EXISTS (SELECT 1 FROM ${QUOTA} q WHERE q.scope_kind = ${kind} AND q.scope = ${scope} AND COALESCE((SELECT u.bytes FROM ${USAGE} u WHERE u.scope_kind = q.scope_kind AND u.scope = q.scope), 0) + ${object.maxBytes} > q.max_bytes)`,

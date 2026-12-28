@@ -3,13 +3,15 @@ import { z } from "zod"
 import {
   BATCH_MAX,
   OBJECT_OPERATIONS,
-  OPERATION_EVENTS,
+  PHASE_STEPS,
   REGISTER_WRITE_MODE_ACTIONS,
   REGISTER_WRITE_MODES,
   batchSchema,
   expectedRefusalOf,
   isStandardCommandOperation,
   operationSchema,
+  type ObjectOperation,
+  type PhaseSteps,
 } from "../operation"
 import { TABULAR_LINES_MAX } from "../read"
 
@@ -53,21 +55,35 @@ describe("operationSchema", () => {
       "revokePrincipalKey",
       "write",
     ])
-    expect(OPERATION_EVENTS.publish).toBe("write")
-    expect(OPERATION_EVENTS.unpublish).toBe("write")
-    // Видача не змінює рядка: подія запису довідника членства не піднімається.
-    expect(OPERATION_EVENTS.issueInvitation).toBeUndefined()
-    expect(OPERATION_EVENTS.post).toBe("posting")
-    expect(OPERATION_EVENTS.unpost).toBe("undoPosting")
-    // Провізія значень клієнта не пише: хуків об'єкта не піднімає.
-    expect(OPERATION_EVENTS.provisionPrincipal).toBeUndefined()
-    // Ключі живуть поза рядком «Користувачів»: хуків немає.
-    expect(OPERATION_EVENTS.issuePrincipalKey).toBeUndefined()
-    expect(OPERATION_EVENTS.revokePrincipalKey).toBeUndefined()
-    // Регістр модуля об'єкта не має.
-    expect(OPERATION_EVENTS.write).toBeUndefined()
     // Стандартної кнопки регістр не має.
     expect(isStandardCommandOperation("write")).toBe(false)
+  })
+
+  it("PHASE_STEPS names every operation and the event it raises", () => {
+    const steps: Record<ObjectOperation, PhaseSteps | undefined> = PHASE_STEPS
+    const events = Object.entries(steps).map(([action, cells]) => [
+      action,
+      cells === undefined ? "no phase" : (cells.event ?? "no event"),
+    ])
+    expect(Object.fromEntries(events)).toEqual({
+      create: "write",
+      update: "write",
+      markDeletion: "write",
+      delete: "no event",
+      publish: "write",
+      unpublish: "write",
+      // Видача не змінює рядка: подія довідника членства не піднімається.
+      issueInvitation: "no phase",
+      post: "posting",
+      unpost: "undoPosting",
+      // Провізія значень клієнта не пише: хуків об'єкта не піднімає.
+      provisionPrincipal: "no phase",
+      // Ключі живуть поза рядком «Користувачів»: хуків немає.
+      issuePrincipalKey: "no phase",
+      revokePrincipalKey: "no phase",
+      // Регістр модуля об'єкта не має.
+      write: "no phase",
+    })
   })
 
   // Спека ключів §5.3: принципал за `id`, `key` — лише у відкликанні.

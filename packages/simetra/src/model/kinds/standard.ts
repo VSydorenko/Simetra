@@ -18,6 +18,7 @@ import type { MetadataKind } from "../schemas/metadata-kind"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { parsePublicRead, type PublicRead } from "../schemas/public-read"
 import type { SaveMode } from "../schemas/save-mode"
+import type { ObjectEvent } from "../schemas/object-events"
 import type {
   AccessMapping,
   CustomAction,
@@ -161,6 +162,8 @@ export type ReferenceRole =
   | "choice.attribute"
   /** Свій реквізит у `choice` реквізиту — значення пари. */
   | "choice.from"
+  /** Реквізит чи ТЧ у `events[].whenChanged`. */
+  | "events.whenChanged"
   | "constant.ref"
   | "constant.allowedType"
   | "constant.enumDefault"
@@ -1300,6 +1303,43 @@ export function tabularParentColumn(): StandardColumnDef {
 }
 
 // --- Пошук посилань -------------------------------------------------------
+
+/**
+ * Імена `whenChanged`: реквізит шапки чи пара `<ТЧ>.<реквізит>`. Обидві
+ * частини пари мають один pointer, тож кожна несе свій проміжок, і
+ * перейменування переписує лише свою. Невідоме ім'я звітує правило подій
+ * (`events.when-changed`), а не `reference.unresolved`.
+ */
+export function objectEventReferences(obj: {
+  events?: readonly ObjectEvent[] | undefined
+}): FoundElementReference[] {
+  return (obj.events ?? []).flatMap((entry, index) =>
+    (entry.whenChanged ?? []).flatMap((path, at): FoundElementReference[] => {
+      const place = {
+        pointer: `/events/${index}/whenChanged/${at}`,
+        model: true as const,
+        role: "events.whenChanged" as const,
+      }
+      const dot = path.indexOf(".")
+      if (dot === -1) return [{ ...place, name: path }]
+      const section = path.slice(0, dot)
+      return [
+        {
+          ...place,
+          name: section,
+          of: "tabularSection" as const,
+          span: { start: 0, end: dot },
+        },
+        {
+          ...place,
+          name: path.slice(dot + 1),
+          section,
+          span: { start: dot + 1, end: path.length },
+        },
+      ]
+    })
+  )
+}
 
 /**
  * Колонки шапки, які пишуть кастомні дії (`effects.header`): посилання на

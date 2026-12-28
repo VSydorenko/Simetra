@@ -633,6 +633,41 @@ describe("messages catalog", () => {
         uk: { message: ['"note"'], hint: ["немає: приберіть елемент"] },
       },
       {
+        code: "form.related-list-target",
+        params: {
+          kind: "Catalog",
+          object: "Product",
+          sourceKind: "InformationRegister",
+          source: "Prices",
+          attribute: "price",
+          attributes: "product",
+          register: "yes",
+        },
+        en: {
+          message: [
+            '"price" of InformationRegister "Prices"',
+            "not a dimension",
+          ],
+          hint: ["by one of its dimensions", "Name one of: product"],
+        },
+        uk: {
+          message: ['"price" InformationRegister "Prices"', "не вимір"],
+          hint: ["за одним його виміром", "Назвіть один з: product"],
+        },
+      },
+      {
+        code: "form.related-list-register-unread",
+        params: { kind: "InformationRegister", name: "Rates" },
+        en: {
+          message: ['InformationRegister "Rates"', "recorderTypes"],
+          hint: ["recorderTypes", "remove the element"],
+        },
+        uk: {
+          message: ['InformationRegister "Rates"', "recorderTypes"],
+          hint: ["recorderTypes", "приберіть елемент"],
+        },
+      },
+      {
         code: "form.slot-duplicate",
         params: { key: "side", first: "/a" },
         en: {

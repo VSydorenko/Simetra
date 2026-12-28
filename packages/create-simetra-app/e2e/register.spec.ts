@@ -141,3 +141,58 @@ test("from the menu to the prices in force and to the document of a movement", a
     await context.close()
   }
 })
+
+test("the card of a product shows its own prices and which one is in force", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const tag = randomUUID().slice(0, 8)
+  const [product, other] = [randomUUID(), randomUUID()]
+  for (const [id, name] of [
+    [product, `Carded ${tag}`],
+    [other, `Other ${tag}`],
+  ] as const)
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Catalog", name: "Product" },
+      ...{ id, values: { description: name } },
+    })
+  await app.query(
+    `INSERT INTO app.product_prices (product_id, period, price)
+     VALUES ($1, '2026-01-10', 10), ($1, '2026-02-10', 20),
+       ($1, '2099-01-01', 30), ($2, '2026-02-10', 777)`,
+    [product, other]
+  )
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await open(page, `${app.origin}/products/${product}`)
+      await page.getByRole("tab", { name: "Product prices" }).click()
+      const prices = page.locator("[data-region=register]")
+      await expect(prices.locator("[data-row-key]")).toHaveCount(3)
+      await expect(prices).not.toContainText("777")
+      // Не найновіша: та почне діяти згодом
+      const inForce = prices
+        .locator("[data-row-key]")
+        .filter({ hasText: "In force" })
+      await expect(inForce).toHaveCount(1)
+      await expect(inForce).toContainText("20.00")
+      // Дві колонки вміщаються: вбік гортати нічого
+      const beyond = await prices
+        .getByRole("grid")
+        .evaluate((grid) =>
+          Math.max(
+            ...[grid, ...grid.querySelectorAll("[data-scroll]")].map(
+              (area) => area.scrollWidth - area.clientWidth
+            )
+          )
+        )
+      expect(beyond).toBeLessThanOrEqual(0)
+    }
+  } finally {
+    await context.close()
+  }
+})
