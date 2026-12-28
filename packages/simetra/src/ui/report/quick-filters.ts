@@ -13,7 +13,9 @@ import { conditionKinds, type ListCondition } from "../list/list-address"
 import { useTexts } from "../messages"
 import { Popover } from "../primitives/popover"
 import { filterAttribute } from "./record-names"
+import { fieldTitle } from "./report-fields"
 import {
+  addedFields,
   conditionOf,
   enteredFilter,
   screenRows,
@@ -33,6 +35,7 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
   const catalog = useCatalogIndex()
   const timezone = useTimeZone()
   const editableKinds = useEditableKinds()
+  const { message } = useTexts()
   const fieldOf = (
     id: string,
     kindsOf: (column: ScreenField["column"]) => ScreenField["kinds"]
@@ -57,14 +60,14 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
   )
   // Закріплене місцем поле другого рядка не має: два «Клієнти» читались би як
   // вибір.
-  const fields = variant.screen
+  const fields = [...variant.screen, ...addedFields(variant, choice)]
     .filter((id) => !held.some(({ column }) => column.name === id))
     .flatMap((id) => fieldOf(id, editableKinds))
   const rows = screenRows(fields, variant, choice, timezone)
   const change = ({ column }: ScreenRow, next: Parameters<typeof withRow>[5]) =>
     report.choose(withRow(rows, variant, choice, timezone, column.name, next))
   const titleBy = (id: string) =>
-    titleOf(entry.fields.find((one) => one.id === id)!)
+    fieldTitle(entry, { field: id }, { title: titleOf, message })
   if (rows.length === 0 && held.length === 0) return createElement(Fragment)
   return createElement(
     "div",

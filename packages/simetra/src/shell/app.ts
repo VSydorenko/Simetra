@@ -134,7 +134,7 @@ function checkReportItems(catalog: ClientCatalog, items: ReportItems): void {
     throw new TypeError(
       `simetraApp: reportItems names ${unknown.join(", ")}, which the client catalog has not. ` +
         "reportItems is keyed by the name of a Report object of the metadata, without `Report.`. " +
-        `Name one of: ${[...known].join(", ")}; or regenerate the client catalog. ` +
+        `${known.size === 0 ? "The catalog has no report: remove reportItems" : `Name one of: ${[...known].join(", ")}`}, or regenerate the client catalog. ` +
         "(shell.report-items-unknown)"
     )
 }

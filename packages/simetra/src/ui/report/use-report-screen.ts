@@ -92,11 +92,14 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const right = useCan("use", options.report)
   const canForm = right === "allowed" || right === "server-decides"
   // За першим кадром екземпляра: далі місце каже вже збережений перший варіант.
-  const outdated = useRef<boolean>(undefined)
-  if (instance !== null)
-    outdated.current ??=
-      initial !== undefined && !reportSettingsFit(entry, initial.settings)
-  const isOutdated = outdated.current === true
+  const judged = useRef<{ of: string; isOutdated: boolean }>(undefined)
+  if (instance !== null && judged.current?.of !== instance)
+    judged.current = {
+      of: instance,
+      isOutdated:
+        initial !== undefined && !reportSettingsFit(entry, initial.settings),
+    }
+  const isOutdated = judged.current?.isOutdated === true
   const mayForm = auto && !isOutdated && instance !== null && canForm
   useEffect(() => {
     if (mayForm && isNew && status === "idle") formNow()

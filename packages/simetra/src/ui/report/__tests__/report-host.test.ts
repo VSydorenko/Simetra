@@ -14,7 +14,7 @@ import {
   createRuntimeHolder,
   type RuntimeHolder,
 } from "simetra/data"
-import { DataRuntimeProvider } from "simetra/data/react"
+import { DataRuntimeProvider, type ReportChoice } from "simetra/data/react"
 import type {
   CatalogEntryReport,
   DataResponse,
@@ -43,15 +43,17 @@ import {
   type NavigationAdapter,
   type OpenReportStart,
 } from "../../navigation"
-import { ReportHost } from "../report-host"
+import { ReportHost, type ReportHostProps } from "../report-host"
 import type { ReportCellInfo, ReportItems } from "../report-items"
 import {
   CLIENT,
+  PERIOD,
   PRODUCT,
   QUANTITY,
   RECORDER,
   REPORT,
   STORE,
+  SUM,
   catalog,
   keyPart,
   part,
@@ -158,7 +160,8 @@ function open(
     openCard?: NavigationAdapter["openCard"]
     reportItems?: ReportItems
     log?: (entry: unknown) => void
-  } = {}
+  } = {},
+  initial?: ReportChoice
 ) {
   const whole = {
     ...clientCatalog(),
@@ -194,7 +197,7 @@ function open(
     ...(app.openReport && { openReport: app.openReport }),
     ...(app.openCard && { openCard: app.openCard }),
   }
-  const view = render(
+  const ui = (over: Partial<ReportHostProps> = {}) =>
     createElement(
       MessagesProvider,
       { locale: "en" },
@@ -207,18 +210,26 @@ function open(
           createElement(
             NavigationProvider,
             { adapter },
-            createElement(ReportHost, { report: "Report.Sales" })
+            createElement(ReportHost, {
+              report: "Report.Sales",
+              initial,
+              ...over,
+            })
           )
         )
       )
     )
-  )
+  const view = render(ui())
   const region = view.container.querySelector<HTMLElement>(
     '[data-region="report"]'
   )!
   return {
     region,
     text: () => region.textContent,
+    show: async (over: Partial<ReportHostProps>) => {
+      view.rerender(ui(over))
+      await flush()
+    },
     rows: () => region.querySelectorAll("[data-row-key]").length,
     form: async () => {
       fireEvent.click(region.querySelector('[data-action="form"]')!)
@@ -703,6 +714,110 @@ describe("the menu of a cell", () => {
     expect(window()).toBeNull()
   })
 
+  it("the menu keeps to the number it was opened on, also when the next result has fewer columns", async () => {
+    const two = { ...BY_CLIENT, measures: [QUANTITY, SUM] }
+    const o = await withMenu(
+      {},
+      part([[CLIENT, PRODUCT]], [], [QUANTITY, SUM]).result,
+      { ...ENTRY, variants: [two, BY_PRODUCT] }
+    )
+    fireEvent.click(o.cell("14,350.00"), { detail: 1 })
+    await later()
+    const label = () =>
+      document.querySelector('[role="menu"]')?.getAttribute("aria-label")
+    expect(label()).toBe("Sum: 14,350.00")
+    fireEvent.click(o.variant("By product"))
+    await flush()
+    await sent[1]!.answer(answer(sent[1]!.settings, byProduct()))
+    expect(o.rows()).toBe(3)
+    expect(label()).toBe("Sum: 14,350.00")
+  })
+
+  it("a document among the screen fields does not break the screen", () => {
+    const o = open({
+      ...ENTRY,
+      variants: [{ ...BY_CLIENT, screen: [RECORDER, STORE] }],
+    })
+    expect(o.region.querySelector(`[data-field-id="${STORE}"]`)).not.toBeNull()
+  })
+
+  it("a filter an action added has a row, and the person takes it off", async () => {
+    const o = open(
+      { ...ENTRY, variants: [{ ...BY_CLIENT, screen: [] }] },
+      undefined,
+      {},
+      {
+        settings: {
+          ...{ variant: BY_CLIENT.id, period: BY_CLIENT.period },
+          ...{ parts: BY_CLIENT.parts, measures: BY_CLIENT.measures },
+          filters: [{ where: { attribute: STORE, op: "eq", value: "North" } }],
+        },
+      }
+    )
+    const row = o.region.querySelector(`[data-field-id="${STORE}"]`)!
+    expect(row.textContent).toContain("North")
+    fireEvent.click(row.querySelector('input[type="checkbox"]')!)
+    await o.form()
+    expect(sent[0]!.settings).not.toHaveProperty("filters")
+  })
+
+  it("the days of the cell do not depend on a page of the report", async () => {
+    const day = {
+      ...{ field: PERIOD, step: "day" as const },
+      value: { type: "value" as const, value: "2026-12-05" },
+    }
+    const seen: ReportCellInfo[] = []
+    const o = open(ENTRY, undefined, {
+      reportItems: { Sales: (one) => (seen.push(one), []) },
+    })
+    await o.form()
+    const cells = [{ value: "5.000" }]
+    await sent[0]!.answer(
+      answer(sent[0]!.settings, {
+        columns: [{ id: "c", block: 0, measure: QUANTITY, path: [] }],
+        rows: [{ block: 0, level: 1, key: [day], cells }],
+      })
+    )
+    fireEvent.click(cell(o, "5.000"), { detail: 1 })
+    expect(seen[0]!.period).toEqual({ from: "2026-12-05", to: "2026-12-05" })
+    expect(seen[0]!.keys).toEqual({})
+  })
+
+  it("two items with one id are two; one that throws is in the journal", async () => {
+    const logged: unknown[] = []
+    const ran: string[] = []
+    const error = new TypeError("no such report")
+    const o = await withMenu({
+      log: (entry) => void logged.push(entry),
+      reportItems: {
+        Sales: () => [
+          { id: "one", label: "First", onSelect: () => void ran.push("first") },
+          {
+            ...{ id: "one", label: "Second" },
+            onSelect: () => {
+              ran.push("second")
+              throw error
+            },
+          },
+        ],
+      },
+    })
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    await later()
+    await press('[data-do="app:1:one"]')
+    expect(ran).toEqual(["second"])
+    expect(logged).toContainEqual({
+      ...{ kind: "form-handler-failed", object: "Report.Sales" },
+      ...{ phase: "report-items", error },
+    })
+    // Третій натиск поспіль першої дії не повторює.
+    ran.length = 0
+    fireEvent.mouseDown(o.cell("165.000"), { detail: 1 })
+    for (const detail of [1, 2, 3])
+      fireEvent.click(o.cell("165.000"), { detail })
+    expect(ran).toEqual(["first"])
+  })
+
   it("two presses at once run the first action, and the menu does not stay", async () => {
     const o = await withMenu()
     // Новий натиск починає `mousedown`: без нього вікно вище вважало б `click`
@@ -755,7 +870,7 @@ describe("the menu of a cell", () => {
       },
       ...{ period: BY_CLIENT.period, locale: "en" },
     })
-    await press('[data-do="app:own"]')
+    await press('[data-do="app:0:own"]')
     expect(picked).toEqual(["own"])
   })
 
@@ -778,4 +893,23 @@ describe("the menu of a cell", () => {
       ...{ phase: "report-items", error },
     })
   })
+})
+
+it("each instance of a screen is judged by its own settings", async () => {
+  const settings = (attribute: string): ReportChoice => ({
+    settings: {
+      ...{ variant: BY_CLIENT.id, period: BY_CLIENT.period },
+      ...{ parts: BY_CLIENT.parts, measures: BY_CLIENT.measures },
+      filters: [{ where: { attribute, op: "isNull" } }],
+    },
+  })
+  const good = settings(STORE)
+  const gone = settings(id(999))
+  const o = open(ENTRY, undefined, {}, good)
+  await o.show({ instance: "gone", initial: gone, auto: true })
+  expect(o.text()).toContain(en["report.outdated"])
+  expect(sent).toEqual([])
+  await o.show({ instance: "good", initial: good, auto: true })
+  expect(o.text()).not.toContain(en["report.outdated"])
+  expect(sent.map((one) => one.settings)).toEqual([good.settings])
 })

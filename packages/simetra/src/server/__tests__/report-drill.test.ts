@@ -90,32 +90,35 @@ const ID = uuid(5)
 /** Київ: 1 квітня вже настало, а в UTC ще 31 березня. */
 const FORMED = "2026-03-31T22:30:00.000000Z"
 
+const placeOf = (
+  key: ReportKeyPart[],
+  change: Partial<ReportSettings> = {}
+): Omit<ReportDrill, "group"> => ({
+  applied: {
+    report: report().id,
+    readHash: report().readHash,
+    settings: {
+      variant: report().variants[0]!.id,
+      period: { from: "2026-01-15", to: "2026-05-10" },
+      parts: [{ rows: [{ groups: [] }] }],
+      measures: [measure("opening")],
+      ...change,
+    },
+    // Моменти, а не дати: у відбір вони не йдуть.
+    period: { from: "2020-01-01T00:00:00Z", to: null },
+    scopes: [],
+    formedAt: FORMED,
+  },
+  timezone: "Europe/Kyiv",
+  columns,
+  key,
+})
 const drill = (
   key: ReportKeyPart[],
   change: Partial<ReportSettings> = {},
   group: ReportDrill["group"] = { field: field("item") }
 ) => {
-  const result = reportDrillSettings({
-    applied: {
-      report: report().id,
-      readHash: report().readHash,
-      settings: {
-        variant: report().variants[0]!.id,
-        period: { from: "2026-01-15", to: "2026-05-10" },
-        parts: [{ rows: [{ groups: [] }] }],
-        measures: [measure("opening")],
-        ...change,
-      },
-      // Моменти, а не дати: у відбір вони не йдуть.
-      period: { from: "2020-01-01T00:00:00Z", to: null },
-      scopes: [],
-      formedAt: FORMED,
-    },
-    timezone: "Europe/Kyiv",
-    columns,
-    key,
-    group,
-  })
+  const result = reportDrillSettings({ ...placeOf(key, change), group })
   return "refused" in result ? result.refused : result.settings
 }
 const prepared = (settings: ReturnType<typeof drill>) =>
@@ -339,6 +342,27 @@ describe("reportDrillSettings: the rest of the settings", () => {
     expect(drill([seven], { filters: either })).toMatchObject({
       filters: [...either, { where }],
     })
+  })
+
+  it("the condition of the cell stands instead of the filter the person sees", () => {
+    const seven = at("count", text("7"))
+    const eq = { attribute: field("count"), op: "eq" as const, value: 7 }
+    const wide = { attribute: field("count"), op: "in" as const, value: [7, 8] }
+    const other = { attribute: field("active"), op: "eq" as const, value: true }
+    const filters = [{ where: wide }, { where: other }]
+    const narrowed = (screen?: string[]) => {
+      const result = reportDrillSettings({
+        ...placeOf([seven], { filters }),
+        ...{ group: { field: field("item") }, screen },
+      })
+      return "settings" in result && result.settings.filters
+    }
+    expect(narrowed([field("count")])).toEqual([
+      { where: other },
+      { where: eq },
+    ])
+    // Відбору варіанта, якого екран не показує, людина не бачила: він лишається.
+    expect(narrowed()).toEqual([...filters, { where: eq }])
   })
 
   it("drops the order for a drill by the period or the document", () => {

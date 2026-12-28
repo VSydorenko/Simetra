@@ -46,7 +46,9 @@ export type ReportFilterValue =
   | boolean
   | null
   | { readonly type: string; readonly id: string }
-  | readonly (string | number)[]
+  | readonly (
+      string | number | { readonly type: string; readonly id: string }
+    )[]
 
 /** What a report is opened with, by the names of the metadata. */
 export interface OpenReportOptions {
@@ -55,8 +57,9 @@ export interface OpenReportOptions {
   /** Instead of the period of the variant. */
   readonly period?: PeriodSelection | undefined
   /**
-   * The values by the name of the field, each instead of the filters the variant
-   * has by it. A document is `{ type: "Document.<Name>", id }`.
+   * The values by the name of the field, each instead of the conditions the
+   * variant has by it; those under an "or" or a "not" with other fields stay. A
+   * document is `{ type: "Document.<Name>", id }`.
    */
   readonly filters?:
     Readonly<Partial<Record<string, ReportFilterValue>>> | undefined
@@ -69,7 +72,7 @@ export type OpenReport = (report: string, options?: OpenReportOptions) => void
 /**
  * The items of one report: called when the menu of a cell opens, at once and
  * without waiting for anything. An item that has no sense for the cell is not
- * returned.
+ * returned. They stand first, so a double press on a number runs the first one.
  */
 export type ReportItemsOf = (
   cell: ReportCellInfo,

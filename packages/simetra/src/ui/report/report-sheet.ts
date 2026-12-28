@@ -76,6 +76,13 @@ interface Place {
   readonly column: number
 }
 
+/** Що сказало відкриття меню. */
+interface CellMenu {
+  readonly place: Place
+  readonly items: readonly SheetMenuItem[]
+  readonly label: string
+}
+
 const collapseKey = (part: string, row: string) => `${part} ${row}`
 
 /** Рядки поза згорнутими групами. */
@@ -212,12 +219,12 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   const cellText = useCellText()
   const { menuOf } = props
   /**
-   * Клітинка меню; `open: false` — меню ще зникає, і дії його про неї. Пункти
-   * складає відкриття: вони про числа, які людина натиснула.
+   * Клітинка меню; `open: false` — меню ще зникає, і дії його про неї. Пункти й
+   * підпис складає відкриття: вони про число, яке людина натиснула, хоч би який
+   * результат прийшов під відкрите меню.
    */
   const [menu, setMenu] = useState<{
-    place: Place
-    items: readonly SheetMenuItem[]
+    about: CellMenu
     open: boolean
   }>()
   const pressOf = (place: Place): SheetPress | undefined => {
@@ -227,9 +234,11 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     const names = nameColumns(part)
     if (place.column >= names) {
       const column = place.column - names
-      const { path } = part.columns[column]!
+      const over = part.columns[column]
+      // Колонки в новому результаті може вже не бути.
+      if (over === undefined) return undefined
       return {
-        ...{ part, row, column, path: [...row.path, ...path] },
+        ...{ part, row, column, path: [...row.path, ...over.path] },
         cell: row.cells[column],
       }
     }
@@ -267,21 +276,19 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
           },
         ]
   }
-  const menuPlace = menu?.place
-  const labelOf = (place: Place): string => {
-    const press = pressOf(place)
-    if (press === undefined) return ""
-    const { part, column, cell } = press
+  const menuPlace = menu?.about.place
+  const labelOf = ({ part, column, cell }: SheetPress): string => {
     const text = cell === undefined ? message("result.total") : cellText(cell)
     return column === undefined
       ? text
       : `${part.columns[column]!.title}: ${text}`
   }
   const openMenu = (place: Place): boolean => {
+    const press = pressOf(place)
     const items = itemsOf(place)
-    if (items.length === 0) return false
+    if (press === undefined || items.length === 0) return false
     setActive(place)
-    setMenu({ place, items, open: true })
+    setMenu({ about: { place, items, label: labelOf(press) }, open: true })
     return true
   }
   // Лише дивиться: меню питає місце на кожен крок прокрутки під ним.
@@ -310,6 +317,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     )
       return
     if (event.detail > 1) {
+      if (event.detail > 2) return
       // Перший натиск меню вже відкрив, другий вибирає в ньому перше.
       const [first] = itemsOf(place)
       setMenu((now) => now && { ...now, open: false })
@@ -504,11 +512,11 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
             })
           )
     ),
-    createElement(MenuAt<Place>, {
-      of: menuPlace,
+    createElement(MenuAt<CellMenu>, {
+      of: menu?.about,
       open: menu?.open === true,
-      label: menuPlace === undefined ? "" : labelOf(menuPlace),
-      itemsOf: () => menu?.items ?? [],
+      label: menu?.about.label ?? "",
+      itemsOf: ({ items }) => items,
       anchor: menuCell,
       finalFocus: afterMenu,
       onOpenChange: (open) => setMenu((now) => now && { ...now, open }),

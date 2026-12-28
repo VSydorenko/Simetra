@@ -1,5 +1,6 @@
 import { isDate } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
+import { filterFields } from "./catalog-report"
 import { encodeFilterValue } from "./filter-evaluator"
 import {
   periodDates,
@@ -56,6 +57,12 @@ export interface ReportCellPlace {
   columns: ReadonlyMap<string, CatalogEntryAttribute>
   /** `key` of the row and `path` of the column of the cell, together. */
   key: readonly ReportKeyPart[]
+  /**
+   * The fields whose filter the person sees and changes (`screen` of the
+   * variant): the condition of the cell stands instead of it, for two conditions
+   * by one field would show one and hold the other.
+   */
+  screen?: readonly string[]
 }
 
 /** What to break the numbers down by; `step` only of `period`. */
@@ -139,8 +146,10 @@ export function reportCellSettings({
   timezone,
   columns,
   key,
+  screen = [],
 }: ReportCellPlace): ReportDrillResult {
   const { settings } = applied
+  let filters = settings.filters ?? []
   const own: { where: Filter }[] = []
   // Назву періоду розкриває момент результату, а не «зараз»: завтра «сьогодні»
   // було б уже іншим днем, а число на екрані — вчорашнє.
@@ -152,7 +161,13 @@ export function reportCellSettings({
     if (reportStandardFieldOf(field) !== "period") {
       const where = conditionOf(part, column)
       if (where === undefined) return refuse("report.drill-value", field)
-      if (!holds(settings.filters, where)) own.push({ where })
+      if (holds(filters, where)) continue
+      // Рядок звіту вже пройшов попередню умову, тож число те саме.
+      if (screen.includes(field))
+        filters = filters.filter(
+          (one) => !filterFields(one.where as Filter).every((f) => f === field)
+        )
+      own.push({ where })
       continue
     }
     if (
@@ -168,7 +183,7 @@ export function reportCellSettings({
       return refuse("report.drill-period", field)
     }
   }
-  const joined = [...(settings.filters ?? []), ...own]
+  const joined = [...filters, ...own]
   if (
     joined.length > 1 &&
     !filterWithinLimits({ and: joined.map(({ where }) => where as Filter) })

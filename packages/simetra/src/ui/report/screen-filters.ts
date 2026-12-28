@@ -1,5 +1,6 @@
 import type { ReportChoice } from "simetra/data/react"
 import {
+  filterFields,
   isDateTime,
   momentToZonedTime,
   type CatalogEntryReport,
@@ -145,6 +146,22 @@ const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
   variant.filters?.find(
     (one) => conditionOf(field, one, timezone) !== undefined
   )
+
+/**
+ * The fields of the filters that came with an action on a cell, not with the
+ * variant: the person added them, so they can be taken off as those of the screen.
+ */
+export function addedFields(
+  variant: Variant,
+  { settings, off = [] }: ReportChoice
+): string[] {
+  const added = [...(settings.filters ?? []), ...off].flatMap((filter) => {
+    if (variant.filters?.some((own) => same(own, filter))) return []
+    const fields = [...new Set(filterFields(filter.where as Filter))]
+    return fields.length === 1 ? fields : []
+  })
+  return [...new Set(added)].filter((id) => !variant.screen.includes(id))
+}
 
 /**
  * The rows of the screen fields. A filter of the variant that no row starts

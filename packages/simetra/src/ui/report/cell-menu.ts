@@ -10,7 +10,6 @@ import { useDataRuntime, useFormCodeLog } from "simetra/data/react"
 import {
   REPORT_PERIOD_STEPS,
   finestPeriodStep,
-  momentToZonedTime,
   reportCellSettings,
   reportDrillSettings,
   reportGroupSettings,
@@ -99,15 +98,15 @@ export function useCellMenu(
   }>()
   const drilled = asked?.applied === applied ? asked?.press : undefined
 
+  const columns = useMemo(() => actionColumns(context), [context])
   const parts = useMemo(() => {
     const open = openReport(name)
     if (applied === undefined || open === undefined || subject === undefined)
       return undefined
-    const columns = actionColumns(context)
     const start = (settings: ReportSettings) =>
       open({ subject, choice: { settings }, form: true, derived: true })
     return { columns, start }
-  }, [applied, context, name, openReport, subject])
+  }, [applied, columns, name, openReport, subject])
 
   const { nameOf } = groupWords(context)
   const titleOf = (group: ReportDrillGroup) =>
@@ -115,6 +114,8 @@ export function useCellMenu(
   const textOf = (part: ReportKeyPart) => `${titleOf(part)}: ${nameOf(part)}`
   const place = (key: readonly ReportKeyPart[]) => ({
     ...{ applied: applied!, timezone, columns: parts!.columns, key },
+    screen: report.variants.find(({ id }) => id === applied!.settings.variant)
+      ?.screen,
   })
   const heldBy = (settings: ReportSettings) =>
     reportHeldFields(settings.filters)
@@ -210,16 +211,20 @@ export function useCellMenu(
   /** Пункти застосунку: його помилка не забирає меню платформи. */
   const ownOf = (press: SheetPress): SheetMenuItem[] => {
     if (itemsOfApp === undefined || applied === undefined) return []
+    const failed = (error: unknown) =>
+      log({ object: name, phase: "report-items", error })
     const { path, column, part, row } = press
-    const day = (moment: string | null) =>
-      moment === null
-        ? null
-        : momentToZonedTime(moment, timezone).local.slice(0, 10)
-    const narrowed = parts && reportCellSettings(place(path))
-    const period =
-      narrowed !== undefined && "settings" in narrowed
-        ? (narrowed.settings.period as ReportCellInfo["period"])
-        : { from: day(applied.period.from), to: day(applied.period.to) }
+    // Лише групи періоду: дні числа не залежать ні від маршруту звіту, ні від
+    // того, чи решта ланцюга стає відбором.
+    const narrowed = reportCellSettings({
+      ...{ applied, timezone, columns },
+      key: path.filter(
+        ({ field }) => reportStandardFieldOf(field) === "period"
+      ),
+    })
+    const period = (
+      "settings" in narrowed ? narrowed.settings : applied.settings
+    ).period as ReportCellInfo["period"]
     const measure =
       column === undefined
         ? undefined
@@ -240,11 +245,19 @@ export function useCellMenu(
         },
         { openReport: openByName }
       )
-      return items.map(({ id, label, onSelect }) => ({
-        ...{ id: `app:${id}`, label, onSelect },
+      return items.map(({ id, label, onSelect }, i) => ({
+        // З місцем: двоє з одним `id` — різні пункти.
+        ...{ id: `app:${i}:${id}`, label },
+        onSelect: () => {
+          try {
+            onSelect()
+          } catch (error) {
+            failed(error)
+          }
+        },
       }))
     } catch (error) {
-      log({ object: name, phase: "report-items", error })
+      failed(error)
       return []
     }
   }

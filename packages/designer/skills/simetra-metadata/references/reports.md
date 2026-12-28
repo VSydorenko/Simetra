@@ -20,23 +20,51 @@ SQL, view or totals in application code for it.
   "scope": "org",
   "title": { "en": "Stock flow" },
   "sources": [
-    { "name": "stock", "object": { "kind": "AccumulationRegister", "name": "Stock" } }
+    {
+      "name": "stock",
+      "object": { "kind": "AccumulationRegister", "name": "Stock" }
+    }
   ],
   "fields": [
     { "name": "warehouse", "from": { "stock": "warehouse" } },
     { "name": "product", "from": { "stock": "product" } }
   ],
   "measures": [
-    { "name": "opening", "title": { "en": "Opening" }, "source": "stock", "resource": "quantity", "value": "opening", "onlyBy": ["product"] },
-    { "name": "closing", "title": { "en": "Closing" }, "source": "stock", "resource": "quantity", "value": "closing", "onlyBy": ["product"] },
-    { "name": "growth", "title": { "en": "Growth, %" }, "formula": "(closing - opening) / opening * 100", "scale": 1 }
+    {
+      "name": "opening",
+      "title": { "en": "Opening" },
+      "source": "stock",
+      "resource": "quantity",
+      "value": "opening",
+      "onlyBy": ["product"]
+    },
+    {
+      "name": "closing",
+      "title": { "en": "Closing" },
+      "source": "stock",
+      "resource": "quantity",
+      "value": "closing",
+      "onlyBy": ["product"]
+    },
+    {
+      "name": "growth",
+      "title": { "en": "Growth, %" },
+      "formula": "(closing - opening) / opening * 100",
+      "scale": 1
+    }
   ],
   "variants": [
     {
       "name": "main",
       "title": { "en": "By warehouse" },
       "period": { "named": "thisMonth" },
-      "parts": [{ "rows": [{ "groups": [{ "field": "warehouse" }, { "field": "product" }] }] }],
+      "parts": [
+        {
+          "rows": [
+            { "groups": [{ "field": "warehouse" }, { "field": "product" }] }
+          ]
+        }
+      ],
       "measures": ["opening", "closing", "growth"],
       "order": [{ "by": "closing", "direction": "desc" }]
     }
@@ -97,10 +125,11 @@ SQL, view or totals in application code for it.
   `"groups": []` gives the grand total only. Its own `measures` replace those of
   the variant.
 - **Not formed yet**, refused as `report.unsupported`: a second part, a second
-  block of rows, columns (`cols`), and the standard fields `period` and
-  `recorder`. Every report has these two without declaring them, so no field or
-  measure may take their names (`report.name-reserved`). A group by `period`
-  has a `step`: `day`, `month`, `quarter` or `year` (`report.period-step`).
+  block of rows and columns (`cols`).
+- Every report has two standard fields without declaring them: `period` and
+  `recorder`, the document. No field or measure may take their names
+  (`report.name-reserved`). A group by `period` has a `step`: `day`, `month`,
+  `quarter` or `year` (`report.period-step`).
 - `filters`: `[{ "where": <condition> }]`, the condition tree of a read where
   `attribute` is a field of the report; several are joined by "and". A field
   that is not grouped still filters. An unknown operator is
@@ -123,7 +152,12 @@ not get it.
 {
   "screen": ["warehouse"],
   "view": { "palette": "green", "layout": "columns", "total": "top" },
-  "format": [{ "when": { "attribute": "growth", "op": "lt", "value": "0" }, "style": "red" }]
+  "format": [
+    {
+      "when": { "attribute": "growth", "op": "lt", "value": "0" },
+      "style": "red"
+    }
+  ]
 }
 ```
 
@@ -144,7 +178,12 @@ not get it.
 Put the report on the form of the object it is about, in `presentation.form`:
 
 ```json
-{ "type": "report", "report": { "kind": "Report", "name": "StockFlow" }, "field": "warehouse", "variant": "main" }
+{
+  "type": "report",
+  "report": { "kind": "Report", "name": "StockFlow" },
+  "field": "warehouse",
+  "variant": "main"
+}
 ```
 
 - It is a tab of a saved record, for a person who may `use` the report. The numbers
@@ -183,8 +222,10 @@ return (
 ## The menu of a number, and opening a report from code
 
 A press on a number opens its menu: break down by a field, filter, order, group, open
-the record, copy. Every action opens the same report again as a page of its own, formed at
-once. Nothing is declared for it. Add items of your own by the name of the report:
+the record, copy. Break down, filter, order and group open the same report again as a page
+of its own, formed at once, so they need a page of the report made with `reportRoute`: a
+report that stands only in a card has none of them. Nothing else is declared. Add items of
+your own by the name of the report:
 
 ```ts
 export const app = simetraApp(clientCatalog, {
@@ -197,7 +238,11 @@ export const app = simetraApp(clientCatalog, {
           id: "sales",
           label: "Sales of the product",
           onSelect: () =>
-            openReport("Report.Sales", { filters: { product: product.key }, period, form: true }),
+            openReport("Report.Sales", {
+              filters: { product: product.key },
+              period,
+              form: true,
+            }),
         },
       ]
     },
@@ -207,13 +252,16 @@ export const app = simetraApp(clientCatalog, {
 
 - The items show on the page of the report, in a card and on a screen of your own. A name
   outside the catalog throws when the application starts (`shell.report-items-unknown`).
-- The function runs when the menu opens, at once: return no item where it has no sense. If it
-  throws, the menu of the platform stays, and the runtime log gets `form-handler-failed`.
+- The function runs when the menu opens, at once: return no item where it has no sense. The
+  items stand first, so a double press on a number runs the first one. If the function or an
+  `onSelect` throws, the menu of the platform stays, and the runtime log gets
+  `form-handler-failed`.
 - `keys` has the groups of the pressed cell by the name of the field; the document is
   `recorder`. `hiddenRef` is a record the person may not read: do not open its card.
 - `useOpenReport()` of `simetra/ui` gives the same `openReport` to any component: `variant`,
   `period`, `filters` (a value, a list, or `null` for empty; a document is
-  `{ type: "Document.Sale", id }`) and `form`. An unknown name throws a `TypeError`.
+  `{ type: "Document.Sale", id }`) and `form`. A value stands instead of the conditions the
+  variant has by the field. An unknown name or a value of a wrong type throws a `TypeError`.
 - The settings do not go into the address, so such a page cannot be sent as a link.
 
 ## Scope and rights
@@ -224,7 +272,13 @@ export const app = simetraApp(clientCatalog, {
 - The right is the action `use`, extent `any`:
 
 ```json
-{ "grant": { "objects": [{ "kind": "Report", "name": "StockFlow" }], "actions": ["use"], "extent": "any" } }
+{
+  "grant": {
+    "objects": [{ "kind": "Report", "name": "StockFlow" }],
+    "actions": ["use"],
+    "extent": "any"
+  }
+}
 ```
 
 - Add the grant to the role file by hand: `add` does not take `grants`.
@@ -249,7 +303,9 @@ started from (required):
   "period": { "from": "2026-01-01", "to": null },
   "parts": [{ "rows": [{ "groups": [{ "field": "<field id>" }] }] }],
   "measures": ["<measure id>"],
-  "filters": [{ "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }],
+  "filters": [
+    { "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }
+  ],
   "order": [{ "by": "<measure id>", "direction": "desc" }]
 }
 ```
@@ -286,15 +342,15 @@ started from (required):
 
 ## Refusals
 
-| Refusal | Meaning and fix |
-| --- | --- |
-| `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
-| `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
-| `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
-| `command.invalid`, `report-unsupported` | the report does not form what `path` names yet: remove it |
-| `command.invalid`, `too-many-groups` | over 10 000 rows with the totals: shorten the period, filter, remove a group |
-| `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
-| `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
-| `command.timeout` | the time of a read ran out: the same fix |
+| Refusal                                       | Meaning and fix                                                              |
+| --------------------------------------------- | ---------------------------------------------------------------------------- |
+| `command.forbidden`, `object` is the report   | no `use`, or a filter names a tenant without it: grant `use`                 |
+| `command.forbidden`, `object` is the register | no `read` of the register: grant `read`                                      |
+| `command.invalid` with `path`                 | a field, measure, variant or operator outside the declaration                |
+| `command.invalid`, `report-unsupported`       | the report does not form what `path` names yet: remove it                    |
+| `command.invalid`, `too-many-groups`          | over 10 000 rows with the totals: shorten the period, filter, remove a group |
+| `command.invalid`, `response-too-large`       | the answer does not fit the response limit: the same fix                     |
+| `catalog.result-too-large`                    | the same limit of an agent tool, much lower: the same fix                    |
+| `command.timeout`                             | the time of a read ran out: the same fix                                     |
 
 A result is whole or refused, never cut.
