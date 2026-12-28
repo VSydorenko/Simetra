@@ -244,7 +244,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
 /** Відбори словами: усього звіту — над числами, частини — біля її назви. */
 function Filters(props: {
   filters: SheetPart["filters"]
-  context: Pick<SheetContext, "report" | "catalog" | "title">
+  context: Pick<SheetContext, "report" | "catalog" | "options">
 }): ReactElement {
   const { filters, context } = props
   const { message } = useTexts()
@@ -254,8 +254,7 @@ function Filters(props: {
     null,
     createElement(FilterText, {
       filter: trees.length === 1 ? trees[0]! : { and: trees },
-      fieldOf: (id) =>
-        filterMember(context, id, { title: context.title, message }),
+      fieldOf: (id) => filterMember(context, id, context.options),
     }),
     // Рядків менше, а підсумок сталий: без цього він читався б як їх сума.
     isByMeasure(context.report, filters)
@@ -267,7 +266,7 @@ function Filters(props: {
 /** З чим сформовано числа: період, момент, відбори, охоплені скоупи. */
 function useAbout(
   applied: ReportApplied | undefined,
-  context: Pick<SheetContext, "report" | "catalog" | "title">
+  context: Pick<SheetContext, "report" | "catalog" | "options">
 ): ReportSheetProps["about"] {
   const { message, title } = useTexts()
   const timezone = useTimeZone()

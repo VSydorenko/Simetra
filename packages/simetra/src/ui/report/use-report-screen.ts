@@ -26,7 +26,7 @@ import {
   type ReportLook,
 } from "simetra/model"
 import { useCatalogIndex, useCatalogReport } from "../catalog"
-import { useTexts } from "../messages"
+import { useTextOptions, useTexts } from "../messages"
 import { fieldTitle, reportColumns } from "./report-fields"
 import {
   useOpeningVariant,
@@ -165,6 +165,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const { fixedNote } = options
   const { entry } = useCatalogReport(options.report)
   const { message, title } = useTexts()
+  const texts = useTextOptions()
   const catalog = useCatalogIndex()
   const columns = useMemo(
     () => reportColumns({ report: entry, catalog }),
@@ -249,7 +250,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     const measure = entry.measures.find((one) => one.id === id)
     if (measure !== undefined) return titleOf(measure)
     return columns.has(id)
-      ? fieldTitle(entry, { field: id }, { title: titleOf, message })
+      ? fieldTitle({ report: entry, catalog }, { field: id }, texts)
       : undefined
   }
   const { own, variant, probe } = useOwnVariants({

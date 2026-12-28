@@ -194,7 +194,7 @@ export function useCellMenu(
 
   const { nameOf } = groupWords(context)
   const titleOf = (group: ReportDrillGroup) =>
-    fieldTitle(report, group, { title: context.title, message })
+    fieldTitle(context, group, context.options)
   const textOf = (part: ReportKeyPart) => `${titleOf(part)}: ${nameOf(part)}`
   const place = (key: readonly ReportKeyPart[]) => ({
     ...{ applied: applied!, timezone, columns: parts!.columns, key },

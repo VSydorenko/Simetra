@@ -1,12 +1,11 @@
 import {
-  reportName,
   reportNodes,
   type CatalogEntryReport,
   type Filter,
   type ReportSettings,
 } from "simetra/model"
 import { useCatalogIndex } from "../catalog"
-import { useTexts } from "../messages"
+import { useTextOptions } from "../messages"
 import { filterAttribute } from "./record-names"
 import { fieldTitle } from "./report-fields"
 
@@ -27,13 +26,8 @@ export function useDerivedReport(): (
   settings: ReportSettings
 ) => DerivedReport {
   const catalog = useCatalogIndex()
-  const { title, message } = useTexts()
+  const options = useTextOptions()
   return (report, { parts, filters = [] }) => {
-    const words = {
-      message,
-      title: (one: CatalogEntryReport["fields"][number]) =>
-        title(`catalog.${reportName(report)}.${one.name}`, one.title, one.name),
-    }
     const recordOf = (where: Filter): DerivedReport["record"] => {
       if (!("attribute" in where) || where.op !== "eq") return undefined
       const { attribute: field, value } = where
@@ -52,7 +46,9 @@ export function useDerivedReport(): (
         ...new Set(
           parts
             .flatMap(({ rows }) => reportNodes(rows))
-            .map(({ chain }) => fieldTitle(report, chain.at(-1)!, words))
+            .map(({ chain }) =>
+              fieldTitle({ report, catalog }, chain.at(-1)!, options)
+            )
         ),
       ].join(", "),
       record: filters

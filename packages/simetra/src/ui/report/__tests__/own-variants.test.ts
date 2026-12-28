@@ -48,6 +48,7 @@ import {
   PRODUCT,
   QUANTITY,
   REPORT,
+  BUYER,
   BUYER_TITLE,
   RUNTIME_OBJECTS,
   TARGET,
@@ -1217,6 +1218,30 @@ describe("what the report no longer has", () => {
     )
     await lost.press("Take the filter away")
     expect(lastRequest(lost).filters).toEqual([FILTER(THROUGH)])
+  })
+
+  // Мутації: ключ назви без шляху; крок, якого вже немає, лишено в деревах.
+  it("a path is saved with its title, and by it the report names a step that is gone", async () => {
+    const PATH = `${BUYER}/${BUYER_TITLE}`
+    const parts = [{ rows: [{ field: PATH }, { field: STORE }] }]
+    const body = bodyOf({ parts, filters: [] })
+    const o = await mount([[1, "Mine", body]])
+    await o.choose("Mine")
+    expect(lastRequest(o).parts).toEqual(parts)
+    await changePeriod(o)
+    await o.act("save")
+    const saved = o.stored(1).body as ReportVariantBody
+    expect(saved.names).toMatchObject({ [PATH]: "buyer.title" })
+    cleanup()
+
+    const GONE = `${BUYER}/${id(99)}`
+    const text = JSON.stringify(saved).replaceAll(PATH, GONE)
+    const lost = await mount([
+      [1, "Mine", JSON.parse(text) as ReportVariantBody],
+    ])
+    await lost.choose("Mine")
+    expect(lastRequest(lost).parts).toEqual([{ rows: [{ field: STORE }] }])
+    expect(note(lost, "gone")).toContain("«buyer.title»")
   })
 
   // Мутація: показник доданого відбору стає полем екрана.

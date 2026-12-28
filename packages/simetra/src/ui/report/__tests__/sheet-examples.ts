@@ -61,7 +61,17 @@ const COLUMNS = [
 ]
 /** Регістр приклада з цими колонками. */
 export const registerOf = (columns: CatalogEntryAttribute[]) =>
-  withPeriods({ ...base, movements: { ...base.movements!, columns } })
+  withPeriods({
+    ...base,
+    movements: { ...base.movements!, columns },
+    fields: [
+      ...base.fields,
+      // Шлях починає лише вимір: приклад має для цього один.
+      ...columns.flatMap((column) =>
+        column.id === BUYER ? [{ ...column, role: "dimension" as const }] : []
+      ),
+    ],
+  })
 const register = registerOf(COLUMNS)
 
 const field = (of: string, name: string, title: string) => ({
@@ -119,6 +129,7 @@ export const runtimeRegister = (
     .map((one) => ({ ...one, column: one.name }))
   return withPeriods({
     ...named,
+    fields: [...named.fields, ...sheet.fields.filter(({ id }) => id === BUYER)],
     movements: { ...base, columns: [...base.columns, ...own] },
   })
 }
