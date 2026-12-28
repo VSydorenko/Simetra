@@ -1242,7 +1242,12 @@ export const runtimeCatalogSchema = z
   })
   .superRefine((catalog, ctx) => {
     registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
-    reportIssues(catalog.reports ?? [], catalog.registers ?? [], ctx)
+    reportIssues(
+      catalog.reports ?? [],
+      catalog.registers ?? [],
+      catalog.objects,
+      ctx
+    )
     // Клієнт судить, чи пишуть у регістр, за `kernelHash`, а T3 — за
     // `operations`; ключ запису ядра — ключ, який клієнт читає.
     catalog.registers?.forEach((register, index) => {

@@ -22,6 +22,8 @@ const is = (value: unknown = document()) => ({
 const item = { attribute: "item", op: "eq", value: "1" }
 const filters = (...trees: unknown[]) => trees.map((where) => ({ where }))
 
+const over = (attribute: string) => ({ attribute, op: "gt", value: "0" })
+
 const measures: Record<string, { value?: string; of?: string[] }> = {
   opening: { value: "opening" },
   closing: { value: "closing" },
@@ -38,6 +40,7 @@ const refused = (
     reportStandardFieldNamed,
     available,
     {
+      isMeasure: (name) => Object.hasOwn(measures, name),
       componentsOf: (name) => measures[name]?.of ?? [],
       valueOf: (name) => measures[name]?.value,
     }
@@ -67,6 +70,16 @@ describe("refusedReportSettings: a balance and a filter by recorder", () => {
       "a measure that only orders",
       { order: [{ by: "closing", direction: "asc" }] },
       true,
+    ],
+    [
+      "a measure that only filters",
+      { filters: [...byDate, { where: { not: over("closing") } }] },
+      true,
+    ],
+    [
+      "a filter by a measure without a balance",
+      { filters: [...byDate, { where: over("receipt") }] },
+      false,
     ],
     [
       "a field in the order",
@@ -180,6 +193,21 @@ describe("refusedReportSettings: a balance by periods of rows across blocks of c
       paths.map((path) => `${path} report-blocks-balance`)
     )
   })
+})
+
+it("a filter names either fields or measures: the whole tree is judged, each filter alone", () => {
+  const mixed = "report-filter-mixed"
+  expect(refused({ filters: filters(item, over("receipt")) })).toEqual([])
+  expect(
+    refused({
+      filters: filters(
+        { and: [item, over("receipt")] },
+        over("receipt"),
+        { or: [over("receipt"), { not: item }] },
+        { and: [is(), { or: [over("closing")] }] }
+      ),
+    })
+  ).toEqual([0, 2, 3].map((i) => `filters.${i}.where ${mixed}`))
 })
 
 describe("refusedReportSettings: recorder that is not available", () => {

@@ -1,6 +1,7 @@
 import {
   compileFilter,
   reportCellAttribute,
+  reportFilterSides,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
@@ -46,6 +47,14 @@ export interface PartSettings extends Settings {
 export const partsOf = ({ parts, measures }: ReportSettings): PartSettings[] =>
   parts.map((part) => ({ ...part, measures: part.measures ?? measures }))
 
+/** Whether a filter by a measure chose the rows: the totals are of all of them. */
+export const isByMeasure = (
+  { measures }: Pick<CatalogEntryReport, "measures">,
+  filters: ReportSettings["filters"]
+): boolean =>
+  reportFilterSides(filters, (id) => measures.some((one) => one.id === id))
+    .measures.length > 0
+
 type Path = readonly ReportKeyPart[]
 type Variant = CatalogEntryReport["variants"][number]
 
@@ -64,6 +73,8 @@ export interface SheetContext {
   readonly catalog: CatalogIndex
   readonly format: Variant["format"]
   readonly view: Pick<SheetView, "layout" | "total">
+  /** The filters the numbers were formed with. */
+  readonly filters?: ReportSettings["filters"]
   readonly collator: FilterCollator
   readonly options: Omit<ValueTextOptions, "unknown">
   /** The name of a record, by the rule of its card and of the lists. */
@@ -196,6 +207,8 @@ export function groupWords(
     switch (value.type) {
       case "empty":
         return { type: "empty" }
+      case "noAccess":
+        return { type: "noAccess" }
       case "hiddenRef":
         return { type: "hiddenRef", id: value.id }
       case "ref": {
@@ -242,7 +255,9 @@ export function groupWords(
         ? "value.hiddenRef"
         : cell.type === "empty"
           ? "value.empty"
-          : "value.unknown",
+          : cell.type === "noAccess"
+            ? "value.noAccess"
+            : "value.unknown",
       options
     )
   }
@@ -453,6 +468,8 @@ function sheetPart(
           })
         : row.key.flatMap(({ field, value }, i) =>
             field === attribute &&
+            // Умова про невидимий рядок не каже нічого, як і відбір.
+            value.type !== "noAccess" &&
             test({ [attribute]: conditionValue(value, attributes.get(field)) })
               ? [i]
               : []
@@ -508,6 +525,17 @@ function sheetPart(
     })
   })
 
+  // Дані є, коли підсумок має число, крім нуля, або є колонки груп: їх дають дані до
+  // відбору. Самі нулі сервер віддає й тоді, коли рухів немає.
+  const isFiltered =
+    isEmpty &&
+    isByMeasure(report, context.filters) &&
+    (result.columns.some(({ path }) => path.length > 0) ||
+      result.rows.some(({ cells }) =>
+        cells.some((cell) => "value" in cell && /[1-9]/.test(cell.value))
+      ))
+  if (isFiltered) isEmpty = false
+
   const depth = Math.max(...settings.rows.map(({ groups }) => groups.length))
   return {
     ...{ key, isTable },
@@ -516,7 +544,7 @@ function sheetPart(
     columns,
     rows: isEmpty ? [] : rows,
     depth,
-    isEmpty,
+    ...{ isEmpty, isFiltered },
   }
 }
 
@@ -525,7 +553,7 @@ type Styled = Pick<SheetRow, "groups" | "cells">
 
 /** Значення групи таким, яким його читає суддя умов. */
 function conditionValue(
-  value: ReportKeyPart["value"],
+  value: Exclude<ReportKeyPart["value"], { type: "noAccess" }>,
   attribute: CatalogEntryAttribute | undefined
 ): unknown {
   if (value.type === "value") return value.value

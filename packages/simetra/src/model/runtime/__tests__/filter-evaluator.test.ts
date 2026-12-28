@@ -399,3 +399,33 @@ describe("the order of an enumeration", () => {
     }
   )
 })
+
+// Клітинка звіту без числа: `isNull` звичайного поля її пропустив би.
+it("no condition holds over a NULL that is the lack of a number, a negated one neither", () => {
+  const plain = info.get("count")!
+  const lacking = new Map([
+    ["count", { ...plain, noNull: true as const }],
+    ["small", info.get("small")!],
+  ])
+  const isNull = { attribute: "count", op: "isNull" } as const
+  const more = { attribute: "count", op: "gt", value: 1 } as const
+  const other = { attribute: "small", op: "eq", value: 1 } as const
+  const holds = (filter: Filter, count: unknown, fields = lacking) =>
+    compileFilter(filter, fields, collator)({ count, small: 1 })
+  for (const filter of [isNull, more, { not: isNull }, { not: more }])
+    expect(holds(filter, null), JSON.stringify(filter)).toBe(false)
+  expect(
+    compileFilter(
+      isNull,
+      new Map([["count", plain]]),
+      collator
+    )({ count: null })
+  ).toBe(true)
+  // Умова за іншим полем рядок пропускає: невідомий лист не дорівнює «ні».
+  expect(holds({ or: [isNull, other] }, null)).toBe(true)
+  expect(holds({ and: [{ not: more }, other] }, null)).toBe(false)
+  expect([isNull, { not: isNull }].map((one) => holds(one, 0))).toEqual([
+    false,
+    true,
+  ])
+})

@@ -233,6 +233,25 @@ describe("a cell", () => {
   })
 })
 
+it("columns of groups are data too, when every total is zero", () => {
+  const made = part(
+    [[CLIENT]],
+    [[STORE]],
+    [QUANTITY],
+    [
+      ["Master", "Anchor", "North", 5],
+      ["Vector", "Anchor", "North", -5],
+    ]
+  )
+  const rows = made.result.rows.filter(({ level }) => level === 0)
+  const where = { attribute: QUANTITY, op: "gt" as const, value: "9" }
+  const total = { ...made, result: { ...made.result, rows } }
+  expect(make(total, { filters: [{ where }] })).toMatchObject({
+    ...{ isFiltered: true, isEmpty: false, rows: [{ level: 0 }] },
+  })
+  expect(make(total)).toMatchObject({ isFiltered: false, isEmpty: true })
+})
+
 describe("the rules of the format", () => {
   const styles = (format: SheetRule[], made = part([[CLIENT, PRODUCT]])) =>
     make(made, { format }).rows.map(({ groups, cells }) =>
@@ -297,6 +316,58 @@ describe("the rules of the format", () => {
         result: { ...made.result, rows },
       })
     ).toEqual(["- - -", "- - -", "- -"])
+  })
+})
+
+describe("a value of a row the person may not see", () => {
+  /** Перша група кожного боку — без доступу. */
+  const closed = (made: ReturnType<typeof part>) => {
+    const hide = (path: (typeof made.result.columns)[number]["path"]) =>
+      path.map((one, i) =>
+        i === 0 ? { ...one, value: { type: "noAccess" as const } } : one
+      )
+    return {
+      ...made,
+      result: {
+        columns: made.result.columns.map((c) => ({ ...c, path: hide(c.path) })),
+        rows: made.result.rows.map((r) => ({ ...r, key: hide(r.key) })),
+      },
+    }
+  }
+  const one = SALES.slice(0, 1)
+
+  it("is said in words, in rows and in columns, and opens no card", () => {
+    const sheet = make(closed(part([[CLIENT]], [[PRODUCT]], [SUM], one)))
+    expect(sheet.rows[0]!.groups).toEqual([{ type: "noAccess" }])
+    expect(headOf(sheet)[0]![0]).toBe("no access 1×1")
+  })
+
+  // Мутація: правило судить `null`, і «порожньо» фарбує чужу групу.
+  it("meets no rule of the format, not even «is empty»", () => {
+    const rule = (op: "isNull" | "ne"): SheetRule => ({
+      when: {
+        ...{ attribute: STORE, op },
+        ...(op === "ne" ? { value: "North" } : {}),
+      },
+      style: "red",
+    })
+    const made = part([[STORE]], [], [SUM], one)
+    for (const op of ["isNull", "ne"] as const) {
+      const [row] = make(closed(made), { format: [rule(op)] }).rows
+      expect(row!.groups[0]).not.toHaveProperty("style")
+    }
+    const empty = made.result.rows.map((row) => ({
+      ...row,
+      key: row.key.map(({ field }) => ({
+        field,
+        value: { type: "empty" as const },
+      })),
+    }))
+    const [row] = make(
+      { ...made, result: { ...made.result, rows: empty } },
+      { format: [rule("isNull")] }
+    ).rows
+    expect(row!.groups[0]).toHaveProperty("style", "red")
   })
 })
 

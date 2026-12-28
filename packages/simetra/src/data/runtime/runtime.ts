@@ -796,7 +796,8 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       columnsOf: (report) =>
         reportFieldColumns(
           report,
-          index.registerById.get(report.sources[0]!.register)!
+          index.registerById.get(report.sources[0]!.register)!,
+          [...index.byId.values()]
         ),
       timeoutMs: limits.reportTimeoutMs,
     }),

@@ -10,6 +10,7 @@ import {
 } from "simetra/model"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import { kitchenSink } from "./fixtures/kitchen-sink"
+import { reportPathFiles } from "./fixtures/report-path"
 import { REPORT_FILE, stockReportFiles } from "./fixtures/stock-report"
 import { catalog, metaFiles, project, uuid } from "./helpers"
 
@@ -329,6 +330,7 @@ const FIXTURES: [string, () => Map<string, string>][] = [
   ["reference domain", readReferenceDomain],
   ["kitchen sink", kitchenSink],
   ["stock report", stockReportFiles],
+  ["report path", reportPathFiles],
 ]
 
 describe("reference index completeness", () => {

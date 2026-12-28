@@ -50,14 +50,15 @@ export const reportSourceSchema = z.strictObject({
   }),
 })
 
-// Масив — шлях до реквізиту цілі: форму прийнято, щоб відмова мала свій код.
+// Масив — вимір і реквізит його цілі. Довжину судить правило, а не форма, щоб
+// відмова мала свій код.
 const fromSchema = z
   .union([elementNameSchema, z.array(elementNameSchema).min(1)])
   .superRefine((from, ctx) => {
-    if (Array.isArray(from)) {
+    if (Array.isArray(from) && from.length !== 2) {
       ctx.addIssue({
         code: "custom",
-        message: "a field names a dimension itself, not a path through it",
+        message: "a path is a dimension and an attribute of its target",
         params: { rule: "report.path-length" },
       })
     }
@@ -69,7 +70,7 @@ export const reportFieldSchema = z.strictObject({
   ...replacesShape,
   from: z.record(elementNameSchema, fromSchema).meta({
     description:
-      "For each source (by name): the dimension or the scope carrier the field takes.",
+      "For each source (by name): the dimension or the scope carrier the field takes, or a path of two names, [<dimension>, <attribute of its target>].",
   }),
 })
 

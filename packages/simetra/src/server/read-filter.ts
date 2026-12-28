@@ -35,6 +35,11 @@ export interface FilterColumn {
   type: FilterFieldType
   /** The catalog attribute; absent for the key, version, parent and line number. */
   attribute?: RuntimeAttribute
+  /**
+   * The flag that the row the value was joined from is not visible: a
+   * condition by such a column says nothing about that row.
+   */
+  hidden?: string
 }
 
 // Колонка — з аліасом таблиці читання `t`: умовне читання приєднує
@@ -288,7 +293,13 @@ function node(
     const glue = ` ${key.toUpperCase()} `
     return ["(", ...parts.flatMap((p, i) => (i === 0 ? p : [glue, ...p])), ")"]
   }
-  return condition(filter, columns, path)
+  const parts = condition(filter, columns, path)
+  const hidden = columns.get(filter.attribute)?.hidden
+  // Невидимий рядок дає `NULL` кожному листу, а не всій умові: ні `isNull`, ні
+  // `not` його не пропустить, а `or` за іншим полем — пропустить.
+  return hidden === undefined
+    ? parts
+    : [`(CASE WHEN NOT ${qualified(hidden)} THEN `, ...parts, " ELSE NULL END)"]
 }
 
 /**

@@ -543,6 +543,7 @@ describe("readHash of a report", () => {
         shapeOf: ({ name }) => (name === "period" ? period : name),
         publicReadOf: () => undefined,
         inCatalog: () => true,
+        objects: server.objects,
       }).reports![0]!.readHash
     expect(hash("date")).toBe(hash("date"))
     expect(hash("date")).not.toBe(hash("moment"))

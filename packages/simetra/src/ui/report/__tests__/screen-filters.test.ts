@@ -24,6 +24,12 @@ import {
   type ScreenField,
 } from "../screen-filters"
 
+const REPORT = {
+  fields: [
+    { id: "00000000-0000-4000-8000-000000000001", name: "f", from: [] },
+    { id: "00000000-0000-4000-8000-000000000002", name: "g", from: [] },
+  ],
+}
 const KYIV = "Europe/Kyiv"
 const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
 const F = id(1)
@@ -200,7 +206,7 @@ describe("the rows of the screen", () => {
       UNKNOWN,
       leaf("in", [B]),
     ])
-    expect(isChanged(variant, next)).toBe(true)
+    expect(isChanged(REPORT, variant, next)).toBe(true)
     expect(shown(next)[0]).toEqual([true, { in: [B] }])
   })
 
@@ -212,7 +218,7 @@ describe("the rows of the screen", () => {
     const on = set(off, leaf("eq", A), true)
     expect(JSON.stringify(on.settings)).toBe(JSON.stringify(settings))
     expect(on.off).toEqual([])
-    expect(isChanged(variant, on)).toBe(false)
+    expect(isChanged(REPORT, variant, on)).toBe(false)
   })
 
   it("all switched off leaves only what no row shows", () => {
@@ -261,9 +267,9 @@ describe("the rows of the screen", () => {
       false,
     ],
   ])("«Changed» by %s", (_, over, changed) => {
-    expect(isChanged(variant, { settings: { ...settings, ...over } })).toBe(
-      changed
-    )
+    expect(
+      isChanged(REPORT, variant, { settings: { ...settings, ...over } })
+    ).toBe(changed)
   })
 
   it("a look equal to that of the variant is not kept, another one is «Changed»", () => {
@@ -272,12 +278,16 @@ describe("the rows of the screen", () => {
     // Ключі в іншому порядку — той самий вигляд.
     const same = { total: "bottom", layout: "steps", palette: "blue" } as const
     expect(
-      ownLook(of, { view: same, format: [] }, { settings })
+      ownLook(REPORT, of, { view: same, format: [] }, { settings })
     ).toBeUndefined()
     const green = { view: { ...view, palette: "green" as const } }
-    expect(ownLook(of, { ...green, format: [] }, { settings })).toEqual(green)
-    expect(isChanged(of, { settings, look: { view: same } })).toBe(false)
-    expect(isChanged(of, { settings, look: green })).toBe(true)
+    expect(ownLook(REPORT, of, { ...green, format: [] }, { settings })).toEqual(
+      green
+    )
+    expect(isChanged(REPORT, of, { settings, look: { view: same } })).toBe(
+      false
+    )
+    expect(isChanged(REPORT, of, { settings, look: green })).toBe(true)
   })
 
   it("the screen of the person alone says what stands there; a change of a row keeps the look", () => {
@@ -289,11 +299,13 @@ describe("the rows of the screen", () => {
     }
     const fieldOf = (id: string) =>
       FIELDS.filter(({ column }) => column.name === id)
-    const names = (of: Parameters<typeof shownRows>[2]) =>
-      shownRows(fieldOf, variant, of, KYIV).map(({ column }) => column.name)
+    const names = (of: Parameters<typeof shownRows>[3]) =>
+      shownRows(REPORT, fieldOf, variant, of, KYIV).map(
+        ({ column }) => column.name
+      )
     expect(names({ settings: choice.settings })).toEqual([F, G])
     expect(names(choice)).toEqual([G])
-    const read = shownRows(fieldOf, variant, choice, KYIV)
+    const read = shownRows(REPORT, fieldOf, variant, choice, KYIV)
     const off = withRow(read, variant, choice, KYIV, G, {
       ...{ filter: leaf("in", [A], G), isOn: false },
     })
@@ -302,8 +314,8 @@ describe("the rows of the screen", () => {
 
   const fieldOf = (id: string) =>
     FIELDS.filter(({ column }) => column.name === id)
-  const seen = (of: typeof variant, choice: Parameters<typeof shownRows>[2]) =>
-    shownRows(fieldOf, of, choice, KYIV).map(({ column, chosen }) => [
+  const seen = (of: typeof variant, choice: Parameters<typeof shownRows>[3]) =>
+    shownRows(REPORT, fieldOf, of, choice, KYIV).map(({ column, chosen }) => [
       column.name,
       chosen?.condition,
     ])

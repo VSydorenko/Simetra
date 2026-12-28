@@ -205,7 +205,7 @@
                 }
               ]
             },
-            "description": "For each source (by name): the dimension or the scope carrier the field takes."
+            "description": "For each source (by name): the dimension or the scope carrier the field takes, or a path of two names, [<dimension>, <attribute of its target>]."
           }
         },
         "required": [
