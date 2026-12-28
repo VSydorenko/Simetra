@@ -51,15 +51,32 @@ SQL, view or totals in application code for it.
   is `identity.name-duplicate`.
 - `title` and `description` go on the report, its fields, measures and
   variants, not on a source. A field without a title takes the title of its
-  dimension; a measure and a variant show their `name`, so give them a title.
+  dimension or of the attribute it takes; a measure and a variant show their `name`, so give them a title.
 - `rename` rewrites formulas and references of the report.
 
 ## Fields and measures
 
 - A field takes a dimension of the register, or its scope: name the scope kind
-  (`"from": { "stock": "org" }`). An attribute of the target
-  (`["product", "category"]`) is not available: `report.path-length`. Two fields
-  with the same `from` are `report.duplicate`.
+  (`"from": { "stock": "org" }`). Two fields with the same `from` are
+  `report.duplicate`.
+- A field may take an attribute of the object a dimension refers to: write two
+  names, the dimension and the attribute, its own or a standard one:
+
+```json
+{ "name": "productGroup", "title": { "en": "Product group" }, "from": { "stock": ["product", "parent"] } }
+```
+
+  - It groups, filters and orders like any field, by the value the object has
+    now: move a product to another group and the past months move with it.
+  - The dimension must refer to one kind of object. A path that is not two
+    names, or starts with the scope, a dimension with `allowedTypes` or one that
+    is no reference, is `report.path-length`. A name the register or the target
+    does not have, and a target outside the runtime catalog, is
+    `report.field-unknown`; a type that cannot be grouped by (`Json`, an array, a
+    lazy attribute, the key, the version) is `report.field-type`.
+  - A row the reader may not see keeps its numbers, in one group `noAccess` for
+    all such rows. No condition by this field is true for it, not even under
+    `not`. So give the readers of the report `read` of the object.
 - An aggregate names `source`, `resource` and `value`. A register of balances
   has `opening`, `receipt`, `expense` and `closing`; a register of turnovers
   has `turnover` (`report.measure-value`).
@@ -348,6 +365,7 @@ export const app = simetraApp(clientCatalog, {
   `form-handler-failed`.
 - `keys` has the groups of the pressed cell by the name of the field; the document is
   `recorder`. `hiddenRef` is a record the person may not read: do not open its card.
+  `noAccess` has no key: the field takes a value of a record the person may not read.
 - `useOpenReport()` of `simetra/ui` gives the same `openReport` to any component: `variant`,
   `period`, `filters` (a value, a list, or `null` for empty; a document is
   `{ type: "Document.Sale", id }`) and `form`. A value stands instead of the conditions the
@@ -424,11 +442,12 @@ started from (required):
   `{ "type": "value", "value": "10" }` (a boolean is `true` or `false`; an enumeration gives the name of its
   value, the same for every reader); `{ "type": "empty" }`;
   `{ "type": "ref", "ref": { "kind", "name" }, "id", "presentation", "date" }`;
-  `{ "type": "hiddenRef", "ref", "id" }`. `presentation` is `null` when the target
+  `{ "type": "hiddenRef", "ref", "id" }`; `{ "type": "noAccess" }`. `presentation` is `null` when the target
   has no name; `date` is there only for a document called by its number, `ref` is `null` when the scope root is a table outside the
   metadata. `hiddenRef` is a row the reader may not see. Its name
   is not given; its numbers and the totals are right, and every hidden row stays
-  a row of its own.
+  a row of its own. `noAccess` is a field through a reference over such rows: the value
+  is not told, and all of them are one row, apart from `empty`.
 - `missing` instead of a value: `none` — a row and a column with no movements
   and, for a balance, a balance of zero; `undefined` — division by zero;
   `notApplicable` — a level outside `onlyBy`: group by its fields, or filter
