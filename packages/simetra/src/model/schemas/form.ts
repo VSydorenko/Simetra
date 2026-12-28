@@ -22,6 +22,7 @@ export const FORM_ELEMENT_TYPES = [
   "table",
   "column",
   "relatedList",
+  "report",
   "slot",
   "component",
   "text",
@@ -34,6 +35,7 @@ const CONTENT_TYPES = [
   "field",
   "table",
   "relatedList",
+  "report",
   "slot",
   "component",
   "text",
@@ -52,6 +54,7 @@ export const FORM_NESTING = {
   field: [],
   column: [],
   relatedList: [],
+  report: [],
   slot: [],
   component: [],
   text: [],
@@ -100,6 +103,14 @@ export type FormElement =
       id?: string
       object: MetadataRef
       attribute: string
+    })
+  | (ElementProps & {
+      type: "report"
+      id?: string
+      title?: LocalizedString
+      report: MetadataRef
+      field: string
+      variant?: string
     })
   | (ElementProps & { type: "slot"; id?: string; key: string })
   | (ElementProps & {
@@ -179,6 +190,23 @@ const elementSchemas = {
     attribute: elementNameSchema,
     ...commonProps,
   }),
+  report: z.strictObject({
+    type: z.literal("report"),
+    ...optionalId,
+    title: localizedStringSchema.optional().meta({
+      description: "Title of the tab; by default the title of the report.",
+    }),
+    report: metadataRefSchema,
+    field: elementNameSchema.meta({
+      description:
+        "Field of the report that references the object of this form: the report shows only the numbers of the record of the card.",
+    }),
+    variant: elementNameSchema.optional().meta({
+      description:
+        "Variant the report opens with; by default its first variant.",
+    }),
+    ...commonProps,
+  }),
   slot: z.strictObject({
     type: z.literal("slot"),
     ...optionalId,
@@ -221,6 +249,7 @@ const schemaMatchesType: SchemaMatchesType = {
   table: true,
   column: true,
   relatedList: true,
+  report: true,
   slot: true,
   component: true,
   text: true,
@@ -234,6 +263,7 @@ void schemaMatchesType
 export const formLeafElementSchema = z.discriminatedUnion("type", [
   elementSchemas.field,
   elementSchemas.relatedList,
+  elementSchemas.report,
   elementSchemas.component,
   elementSchemas.text,
 ])

@@ -45,23 +45,32 @@ export const shownRows = (
 ): readonly Row[] =>
   view.status === "purged" || view.isStale ? NO_ROWS : view.rows
 
-/** The state of the read, and how many rows are shown when no more can be. */
+/**
+ * The state of the read, and how many rows are shown when no more can be.
+ * `hasFilter` — a person can narrow the rows here.
+ */
 export function RegisterStatus({
   view,
+  hasFilter,
 }: {
   view: UseResultResult
+  hasFilter: boolean
 }): ReactElement {
   const { message } = useTexts()
   const options = useTextOptions()
   const count = shownRows(view).length
   return createElement(HostStatus, {
-    view,
+    // Ріст, що не вдався, «Повторити» просить знову, а не перечитує показане.
+    view:
+      view.error !== undefined && view.hasMore
+        ? { ...view, refresh: view.loadMore }
+        : view,
     note:
       view.atLimit && count > 0
         ? createElement(
             "span",
             { "data-hint": "at-limit" },
-            message("result.atLimit", {
+            message(hasFilter ? "result.atLimit" : "result.atLimitAll", {
               count: numberText({ type: "Integer" }, count, options),
             })
           )
@@ -116,10 +125,11 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
       last.from === from && last.to === to ? last : { from, to }
     )
     const now = latest.current
-    // Після збою просить людина: інакше кожен рух прокрутки повторював би його.
+    // Після збою просить людина: `loadMore` минає паузу збою, тож кожен рух
+    // прокрутки слав би новий запит.
     if (
       now.hasMore &&
-      now.status !== "error" &&
+      now.error === undefined &&
       range.last >= now.rows.length - 1
     )
       now.loadMore()

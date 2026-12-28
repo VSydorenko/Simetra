@@ -31,6 +31,7 @@ import {
   type OpenPage,
   type RecordRef,
 } from "./record-lists"
+import { useVisit } from "./visit"
 
 /** A record of the open or the recent ones, or an open report, for a list of your own. */
 export interface RecordItem {
@@ -217,9 +218,7 @@ function useShownRecord(): ShownRecord | undefined {
 
 /**
  * Пише відкриття: запис — у нещодавні, повну сторінку — ще й у «Відкриті».
- * Лише коли назву прочитано: набрана навмання адреса сліду не лишає. І лише раз
- * на відкриття: інакше закрите в іншій вкладці верталося б, а зміна скоупу під
- * відкритою карткою клала б запис в перелік іншої організації.
+ * Лише коли назву прочитано: набрана навмання адреса сліду не лишає.
  */
 function useVisits(
   frame: Frame,
@@ -234,19 +233,17 @@ function useVisits(
       known ? shown.key : undefined
     )
   )
-  const last = useRef<string>(undefined)
-  useEffect(() => {
+  useVisit(
     // Звіт пише себе сам, а картку після нього відкрито знову.
-    if (shown === undefined || subject === undefined || !known) {
-      last.current = undefined
-      return
+    known && subject !== undefined
+      ? `${subject} ${String(shown.page)} ${idOf(shown)}`
+      : undefined,
+    title !== undefined,
+    () => {
+      setRecent((records) => visited(records, shown!))
+      if (shown!.page) setOpenPages((pages) => opened(pages, shown!))
     }
-    const visit = `${subject} ${String(shown.page)} ${idOf(shown)}`
-    if (title === undefined || last.current === visit) return
-    last.current = visit
-    setRecent((records) => visited(records, shown))
-    if (shown.page) setOpenPages((pages) => opened(pages, shown))
-  }, [subject, shown, known, title, setOpenPages, setRecent])
+  )
 }
 
 /**

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "1b72e810c0ca6adea70fb8ed66f532a40e37c7563f59fe7dd2cf12abddd15780",
+  "snapshotHash": "0a0ce0a8089bda53111d03c21e4e35c93cc9797f04551a4745954f674c19f773",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -1488,6 +1488,43 @@
                   "groups": [
                     {
                       "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
+        },
+        {
+          "id": "9df1d9b9-cce4-4f44-b17d-774fd1d6205e",
+          "name": "byBuyer",
+          "title": {
+            "uk": "За клієнтами",
+            "en": "By client"
+          },
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
                     }
                   ]
                 }

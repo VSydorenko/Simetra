@@ -36,7 +36,7 @@ export type FormNode =
       readonly id: string
       readonly text: LocalizedString
     }
-  | RelatedListNode
+  | RelatedNode
 
 /** The rows of another object whose reference names the record of the card. */
 export interface RelatedListNode extends Readonly<CatalogRelatedList> {
@@ -44,9 +44,24 @@ export interface RelatedListNode extends Readonly<CatalogRelatedList> {
   readonly id: string
 }
 
+/** A report with only the numbers of the record of the card. */
+export interface ReportNode {
+  readonly type: "report"
+  readonly id: string
+  /** Absent — the title of the report stands for it. */
+  readonly title?: LocalizedString
+  readonly report: string
+  /** The field of the report that names the record. */
+  readonly field: string
+  readonly variant?: string
+}
+
+/** What of a card is about other objects: only a saved record has it. */
+export type RelatedNode = RelatedListNode | ReportNode
+
 /**
  * A tab of the card. `section` — the tab has the title of this section, `list` —
- * that of the object of this list; `among` — another tab lists the same object,
+ * that of the object of this list, `report` — that of this report; `among` — another tab lists the same object,
  * so the title names the reference too.
  */
 export interface FormTab {
@@ -55,6 +70,7 @@ export interface FormTab {
     | { readonly title: LocalizedString }
     | { readonly section: string }
     | { readonly list: RelatedListNode; readonly among: boolean }
+    | { readonly report: string }
   readonly nodes: readonly FormNode[]
 }
 
@@ -68,10 +84,16 @@ export interface FormLayout {
 export type FormSource = Pick<CatalogEntry, "attributes" | "tabularSections">
 
 type Table = Extract<CatalogFormElement, { type: "table" }>
-type RelatedList = Extract<CatalogFormElement, { type: "relatedList" }>
+/** An element of the form about other objects. */
+export type RelatedElement = Extract<
+  CatalogFormElement,
+  { type: "relatedList" | "report" }
+>
 
-const isList = (element: CatalogFormElement): element is RelatedList =>
-  element.type === "relatedList"
+export const isRelated = (
+  element: CatalogFormElement
+): element is RelatedElement =>
+  element.type === "relatedList" || element.type === "report"
 
 /**
  * Whether the card has a view for the element. Nothing depends on the record:
@@ -107,22 +129,22 @@ const fieldIds = (elements: readonly CatalogFormElement[]): string[] =>
   })
 
 /** A section of the form (interface model spec §5.3 «Розміщення форми»). */
-// Пов'язаний список — вкладка за будь-якого розміщення, тож про решту розділів
+// Пов'язаний список чи звіт — вкладка за будь-якого розміщення, тож про решту розділів
 // він нічого не каже: типова форма кладе його сама.
 const isSection = (element: CatalogFormElement): boolean =>
   element.type !== "field" &&
-  !isList(element) &&
+  !isRelated(element) &&
   !(
     element.type === "group" &&
     element.children
-      .filter((child) => isDrawn(child) && !isList(child))
+      .filter((child) => isDrawn(child) && !isRelated(child))
       .every(({ type }) => type === "field")
   )
 
 /**
  * The form of an object as the card draws it: what stands on the card and what
- * on its tabs. `shows` — the fields of the header this card has, `lists` — the
- * related lists it has; a group or a tab left empty is not there. A related list
+ * on its tabs. `shows` — the fields of the header this card has, `has` — the
+ * related lists and reports it has; a group or a tab left empty is not there. Each
  * is a tab of its own unless the form puts it on a declared one. Without a form (a catalog without the interface
  * section) — the fields and the tabular sections in catalog order. The form of a
  * `folder` is the standard fields among them, in one run: the attributes, the
@@ -132,7 +154,7 @@ export function formLayout(
   { attributes, tabularSections }: FormSource,
   form: Pick<CatalogForm, "arrangement" | "threshold" | "elements"> | undefined,
   shows: (field: string) => boolean,
-  lists: (list: CatalogRelatedList) => boolean,
+  has: (element: RelatedElement) => boolean,
   folder = false
 ): FormLayout {
   if (folder) {
@@ -163,10 +185,21 @@ export function formLayout(
       },
     ]
   }
-  const listOf = ({ id, object, attribute }: RelatedList): RelatedListNode[] =>
-    lists({ object, attribute })
-      ? [{ type: "relatedList", id, object, attribute }]
-      : []
+  const relatedOf = (element: RelatedElement): RelatedNode[] => {
+    if (!has(element)) return []
+    if (element.type === "relatedList") {
+      const { type, id, object, attribute } = element
+      return [{ type, id, object, attribute }]
+    }
+    const { type, id, title, report, field, variant } = element
+    return [
+      {
+        ...{ type, id, report, field },
+        ...(title === undefined ? {} : { title }),
+        ...(variant === undefined ? {} : { variant }),
+      },
+    ]
+  }
   const group = (
     id: string,
     children: readonly CatalogFormElement[],
@@ -200,7 +233,7 @@ export function formLayout(
       run = undefined
     }
     const drawn = elements.filter(
-      (element) => isDrawn(element) && (onTab || !isList(element))
+      (element) => isDrawn(element) && (onTab || !isRelated(element))
     )
     drawn.forEach((element, index) => {
       if (element.type !== "field") {
@@ -235,7 +268,8 @@ export function formLayout(
       case "text":
         return [{ type: "text", id: element.id, text: element.text }]
       case "relatedList":
-        return listOf(element)
+      case "report":
+        return relatedOf(element)
       default:
         return []
     }
@@ -265,13 +299,22 @@ export function formLayout(
       : arrangement !== "stream"
   const main: CatalogFormElement[] = []
   const tabs: FormTab[] = []
-  const listTabs = (element: CatalogFormElement): void => {
-    if (isList(element))
-      for (const list of listOf(element))
-        tabs.push({ id: list.id, name: { list, among: false }, nodes: [list] })
-    else if (element.type === "group") element.children.forEach(listTabs)
+  const relatedTabs = (element: CatalogFormElement): void => {
+    if (isRelated(element))
+      for (const node of relatedOf(element))
+        tabs.push({
+          id: node.id,
+          name:
+            node.type === "relatedList"
+              ? { list: node, among: false }
+              : node.title === undefined
+                ? { report: node.report }
+                : { title: node.title },
+          nodes: [node],
+        })
+    else if (element.type === "group") element.children.forEach(relatedTabs)
     else if (element.type === "tabs")
-      for (const { children } of element.children) children.forEach(listTabs)
+      for (const { children } of element.children) children.forEach(relatedTabs)
   }
   for (const element of elements) {
     // Вкладки назвав сам застосунок: розміщення вирішує лише про решту.
@@ -298,12 +341,12 @@ export function formLayout(
         const nodes = nodesOf(element.children, false)
         if (nodes.length > 0)
           tabs.push({ id: element.id, name: { title: element.title }, nodes })
-        listTabs(element)
+        relatedTabs(element)
         continue
       }
     }
     main.push(element)
-    listTabs(element)
+    relatedTabs(element)
   }
   const objects = tabs.flatMap(({ name }) =>
     "list" in name ? [name.list.object] : []

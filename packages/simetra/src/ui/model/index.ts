@@ -23,10 +23,14 @@ export {
 } from "./exit"
 export {
   formLayout,
+  isRelated,
   type FormLayout,
   type FormNode,
   type FormTab,
+  type RelatedElement,
   type RelatedListNode,
+  type RelatedNode,
+  type ReportNode,
 } from "./form-layout"
 export {
   resolveText,

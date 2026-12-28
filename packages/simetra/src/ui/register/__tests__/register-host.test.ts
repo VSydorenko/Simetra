@@ -220,6 +220,46 @@ it("ріст лишає ту саму область прокрутки; меж�
   expect(area()).toBe(first)
   expect(count()).toBe("2001")
   expect(screen.text()).toContain(
-    "2,000 records are shown, which is the limit."
+    "Records shown: 2,000. This is the limit, narrow the filter."
   )
+})
+
+it("збій росту: край більше не просить, а «Повторити» просить той самий крок", async () => {
+  const screen = await opened(STOCK_NAME, (fake) =>
+    fake.setRegisterRows(
+      STOCK_NAME,
+      "movements",
+      Array.from({ length: 300 }, (_, i) => movement(i + 1, key(1)))
+    )
+  )
+  const limits = () =>
+    registerReads(screen.fake, STOCK_NAME).map((read) => read.register!.limit)
+  const scrollTo = async (row: number) => {
+    await act(() => {
+      const node = screen.container.querySelector<HTMLElement>("[data-scroll]")!
+      node.scrollTop = row * ROW_HEIGHT - LIST_HEIGHT
+      fireEvent.scroll(node)
+    })
+    await flush()
+  }
+  screen.fake.hold = ({ register }) => register !== undefined
+  await scrollTo(200)
+  expect(limits()).toEqual([201, 401])
+  await act(() => screen.fake.take().fail("command.timeout"))
+  await flush()
+  // Показане лишається, край видно знову й знову.
+  for (const row of [190, 200, 180, 200]) await scrollTo(row)
+  expect(limits()).toEqual([201, 401])
+  expect(screen.rows().length).toBeGreaterThan(0)
+
+  screen.fake.hold = undefined
+  const retry = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent === en["action.retry"]
+  )!
+  fireEvent.click(retry)
+  await flush()
+  expect(limits()).toEqual([201, 401, 401])
+  expect(
+    screen.container.querySelector("[role=grid]")!.getAttribute("aria-rowcount")
+  ).toBe("301")
 })

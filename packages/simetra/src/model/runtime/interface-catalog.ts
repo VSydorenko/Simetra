@@ -79,6 +79,21 @@ const relatedListSchema = z.strictObject({
   ...elementShape,
 })
 
+const reportElementSchema = z.strictObject({
+  type: z.literal("report"),
+  id: z.guid(),
+  title: localizedStringSchema.optional(),
+  /** The id of the report and of its field that names the record of the card. */
+  report: z.guid(),
+  field: z.guid(),
+  /** The variant it opens with; absent — the first one. */
+  variant: z.guid().optional(),
+  ...elementShape,
+})
+
+/** A report on the card of a record. */
+export type CatalogReportElement = z.infer<typeof reportElementSchema>
+
 const slotSchema = z.strictObject({
   type: z.literal("slot"),
   id: z.guid(),
@@ -106,6 +121,7 @@ const textSchema = z.strictObject({
 const leafElementSchema = z.discriminatedUnion("type", [
   fieldSchema,
   relatedListSchema,
+  reportElementSchema,
   componentElementSchema,
   textSchema,
 ])

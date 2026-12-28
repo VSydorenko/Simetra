@@ -132,6 +132,8 @@ function interfaceTargetOf(role: string | number | undefined): string {
       return "an object of kind Subsystem"
     case "presentation.relatedObject":
       return "a catalog or a document (a related list shows only a kind with presentation)"
+    case "presentation.report":
+      return "an object of kind Report"
     case "subsystem.object":
       return "a catalog, a document, a report or a register (a subsystem shows only what a person can open)"
     default:
@@ -146,6 +148,8 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
       return "об'єкт виду Subsystem"
     case "presentation.relatedObject":
       return "довідник або документ (пов'язаний список показує лише вид із поданням)"
+    case "presentation.report":
+      return "об'єкт виду Report"
     case "subsystem.object":
       return "довідник, документ, звіт або регістр (підсистема показує лише те, що людина може відкрити)"
     default:
@@ -3360,6 +3364,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `A related list goes through one header attribute that references the object of the form: a single Ref (not an array) or a standard reference field (owner, parent, author). ${p.attributes ? `Name one of: ${p.attributes}; or remove the element.` : `${p.sourceKind} "${p.source}" has none: remove the element.`}`,
       uk: (p) =>
         `Пов'язаний список іде за одним реквізитом шапки, що посилається на об'єкт форми: одиночним Ref (не масивом) або стандартним полем-посиланням (власник, батько, автор). ${p.attributes ? `Назвіть один з: ${p.attributes}; або приберіть елемент.` : `У ${p.sourceKind} "${p.source}" таких немає: приберіть елемент.`}`,
+    },
+  },
+  "form.report-field-target": {
+    en: (p) =>
+      `The report on the form names field "${p.field}" of Report "${p.report}", which does not reference ${p.kind} "${p.object}" and nothing else`,
+    uk: (p) =>
+      `Звіт на формі називає поле "${p.field}" звіту "${p.report}", а воно посилається не на ${p.kind} "${p.object}" або не лише на нього`,
+    hint: {
+      en: (p) =>
+        `A report on a form shows the numbers of one record, so its field takes a single Ref to the object of the form in every source. ${p.fields ? `Name one of: ${p.fields}; or remove the element.` : `Report "${p.report}" has none: declare such a field in the report or remove the element.`}`,
+      uk: (p) =>
+        `Звіт на формі показує числа одного запису, тож його поле в кожному джерелі — одиночний Ref на об'єкт форми. ${p.fields ? `Назвіть одне з: ${p.fields}; або приберіть елемент.` : `У звіту "${p.report}" таких немає: оголосіть таке поле у звіті або приберіть елемент.`}`,
     },
   },
   "form.slot-duplicate": {
