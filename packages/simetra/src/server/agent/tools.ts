@@ -1,6 +1,7 @@
 import {
   batchSchema,
   CommandFailure,
+  expectedRefusalOf,
   MARK_TARGETS_MAX,
   metadataRefSchema,
   readQuerySchema,
@@ -8,6 +9,7 @@ import {
   thrownFate,
   type Batch,
   type MetadataRef,
+  type Operation,
   type ReadQuery,
   type ReportSettings,
   type RunOperationResult,
@@ -68,6 +70,10 @@ const REMOVE_ACTIONS = actionsOf("remove")
 const oneOf = (actions: readonly string[]) =>
   actions.map((action) => `'${action}'`).join(" | ")
 
+/** Операція словами відмови: режим `write` вирішує інструмент, тож названий. */
+const spelled = (op: Operation): string =>
+  op.action === "write" ? `"write" with mode "${op.mode}"` : `"${op.action}"`
+
 // Уточнення — на вхідній схемі, тож `path` помилки веде до дії, яка не
 // пасує: пакет вужчий за ядро, де пакети кількох об'єктів лишаються для
 // designer. Інструмент обирає весь пакет, і текст відмови каже слати його
@@ -91,14 +97,22 @@ function narrowedBatch(verb: AgentVerb) {
           ctx.addIssue({
             code: "custom",
             path: ["operations", i, "action"],
-            message: `The write tool does not run "${op.action}". One such action makes the batch a remove batch: send the whole batch to the remove tool, do not split it`,
+            message: `The write tool does not run ${spelled(op)}. One such action makes the batch a remove batch: send the whole batch to the remove tool, do not split it`,
+          })
+        const refusal =
+          op.action === "write" ? expectedRefusalOf(op) : undefined
+        if (refusal !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: ["operations", i, "expected"],
+            message: refusal.message,
           })
       })
       if (verb === "remove" && batchVerb(value.operations) === "write")
         ctx.addIssue({
           code: "custom",
           path: ["operations", 0, "action"],
-          message: `The batch marks or deletes nothing. The remove tool needs at least one ${REMOVE_ACTIONS.join(" or ")}: send the whole batch to the write tool`,
+          message: `The batch marks or deletes nothing. The remove tool needs at least one ${REMOVE_ACTIONS.join(" or ")}, or a write of a register with mode "replace": send the whole batch to the write tool`,
         })
     })
 }

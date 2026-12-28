@@ -207,6 +207,36 @@ const updateGauge = {
 }
 const readGauge = { query: { object: GAUGE, id: ID } }
 
+// Та сама умова, що в інструментів агента: без `expected` запис мовчки стер би
+// чужу правку.
+it.each(["merge", "replace"])(
+  "data-command: a register write with mode %s without expected never opens the data",
+  async (mode) => {
+    const data = stubData()
+    const outcome = await invoke(
+      dataCommandTool,
+      {
+        operations: [
+          updateGauge,
+          {
+            action: "write",
+            object: { kind: "InformationRegister", name: "Rates" },
+            mode,
+            filter: {},
+            records: [],
+          },
+        ],
+      },
+      options(data.resource)
+    )
+    expect(outcome).toMatchObject({ ok: false })
+    expect(JSON.stringify(outcome)).toContain(
+      "operations.1.expected: expected-required: "
+    )
+    expect(data.counts.open).toBe(0)
+  }
+)
+
 const clients: Client[] = []
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close()))

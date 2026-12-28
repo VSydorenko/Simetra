@@ -5,6 +5,7 @@ import {
   CommandFailure,
   DOCUMENT_BODY_SCHEMAS,
   type MetadataRef,
+  type Operation,
   type RuntimeCatalog,
   type RuntimeObject,
 } from "simetra/model"
@@ -231,6 +232,21 @@ describe("the agent does not see an object closed to act", () => {
     await expect(agent().execute(session, [issue])).rejects.toThrow(
       AgentWriteRefused
     )
+  })
+
+  // `write` шукає ціль серед регістрів: рантайм відмовляє на закритий об'єкт так
+  // само, як на невідомий, а власна відмова тут іншої форми видала б його.
+  it("leaves a write of a register to the runtime", async () => {
+    calls.length = 0
+    const write: Operation = {
+      action: "write",
+      object: REF,
+      mode: "keepExisting",
+      filter: {},
+      records: [{}],
+    }
+    await agent().execute(session, [write])
+    expect(calls).toHaveLength(1)
   })
 
   it("refuses a batch with it in any place before the runtime", async () => {

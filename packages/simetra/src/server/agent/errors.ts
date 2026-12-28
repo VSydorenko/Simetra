@@ -225,6 +225,27 @@ const EXACT_HINTS: readonly {
       "A register keeps one record per key. " +
       "Change in the document the values that give these fields (often its date or the attribute behind a dimension) and resend, or unpost the document that wrote the other record.",
   },
+  // `operation: "write"` має лише запис регістра: поради над об'єктами — за
+  // кодом. Без `operationIndex` записував не агент, а код застосунку.
+  {
+    where: { code: "command.conflict", operation: "write" },
+    hint:
+      "Nothing was saved: the records of the register named in `object` are not the ones `expected` states. " +
+      "Read them again by the same `filter` and send the write with the new `expected` ([] when there are none); keep the changes another user made unless your task replaces them. " +
+      "`error.operationIndex` is the position of the write in your batch. When it is absent, the code of the application wrote the register: repeat your call as it is, and if it is refused again, tell the user.",
+  },
+  {
+    where: {
+      code: "command.forbidden",
+      reason: COMMAND_CORE_ERRORS.forbidden.skipped,
+      operation: "write",
+    },
+    hint:
+      "Nothing was saved: the user may write to the register named in `object`, but the database left out one of the records (skipped). " +
+      "Another user has just replaced it, or a rule of the application drops it. " +
+      "Read the records again and send the write once more with the new `expected`; if it is refused again, ask the user. " +
+      "When `error.operationIndex` is absent, the code of the application wrote the register: repeat your call as it is.",
+  },
   {
     where: { code: "command.rejected", operation: "post" },
     hint: "Nothing was saved, because the document could not be posted: a rule of the application refused, its reason is in the error. Fix the input it names and resend. To save a posted document without posting it, send [unpost, update] in one call.",

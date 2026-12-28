@@ -45,7 +45,13 @@ import {
   setup,
 } from "./harness"
 import { ID, catalog, rootCatalog } from "./fixtures"
-import { RATES, STOCK, recordsCatalog } from "./register-fixtures"
+import {
+  PRICES,
+  RATES,
+  STOCK,
+  recordsCatalog,
+  writeCatalog,
+} from "./register-fixtures"
 
 const claims = session as SessionClaims
 
@@ -348,6 +354,70 @@ describe("input narrowing (І-F3-5)", () => {
     ).toEqual(["remove", "write", "write"])
     expect(batchVerb([write("merge"), write("keepExisting")])).toBe("write")
     expect(batchVerb([write("merge"), write("replace")])).toBe("remove")
+  })
+
+  const record = (
+    mode: "replace" | "merge" | "keepExisting",
+    rest: object = {}
+  ) => ({
+    action: "write" as const,
+    object: PRICES,
+    mode,
+    filter: { org: ID },
+    records: [],
+    ...(mode === "keepExisting" ? {} : { expected: [] }),
+    ...rest,
+  })
+
+  // Без `expected` перемагає останній: агент мовчки стер би чужу правку.
+  it.each([
+    ["write", "merge", 1],
+    ["remove", "replace", 0],
+  ] as const)(
+    "%s: %s без expected — відмова з порадою, run не кличеться",
+    async (tool, mode, at) => {
+      const f = fake({ catalog: writeCatalog })
+      const operations = [record("keepExisting"), record("keepExisting")]
+      operations[at] = record(mode, { expected: undefined })
+      const r = failed(await f.tools.call(claims, tool, { operations }))
+      expect(r).toMatchObject({
+        code: "catalog.invalid-input",
+        path: `operations.${at}.expected`,
+        fate: "not_applied",
+      })
+      expect(r.message).toMatch(/^expected-required: .*Read the records first/)
+      expect(f.runs).toEqual([])
+    }
+  )
+
+  it("write пускає merge з expected і keepExisting без нього", async () => {
+    const f = fake({ catalog: writeCatalog })
+    const operations = [record("merge"), record("keepExisting")]
+    ok(await f.tools.call(claims, "write", { operations }))
+    expect(f.runs).toEqual([operations])
+  })
+
+  // Зміна ключа двома викликами лишила б між ними набір без запису.
+  it("зміна ключа (replace і merge) іде цілим пакетом лише в remove", async () => {
+    const f = fake({ catalog: writeCatalog })
+    const operations = [record("replace"), record("merge")]
+    const r = failed(await f.tools.call(claims, "write", { operations }))
+    expect(r.path).toBe("operations.0.action")
+    expect(r.message).toContain('"write" with mode "replace"')
+    expect(r.message).toContain("whole batch to the remove tool")
+    expect(f.runs).toEqual([])
+    ok(await f.tools.call(claims, "remove", { operations }))
+    expect(f.runs).toEqual([operations])
+  })
+
+  it("remove без видалення називає й replace", async () => {
+    const r = failed(
+      await fake({ catalog: writeCatalog }).tools.call(claims, "remove", {
+        operations: [record("merge")],
+      })
+    )
+    expect(r.path).toBe("operations.0.action")
+    expect(r.message).toContain('mode "replace"')
   })
 
   // Текст веде до наступного кроку: без нього агент розбив би пакет на два
@@ -811,6 +881,35 @@ describe("result size (Р-F3-11)", () => {
     ])
   })
 
+  it("результат записів регістра без рядків урізається з кінця", async () => {
+    const f = fake({
+      catalog: writeCatalog,
+      maxResultChars: 400,
+      run: (batch) => ({
+        operations: batch.map(() => ({
+          row: null,
+          previousVersion: null,
+          writtenVersion: null,
+        })),
+        changes: [],
+        epoch: "e",
+      }),
+    })
+    const operations = Array(20).fill({
+      action: "write",
+      object: PRICES,
+      mode: "keepExisting",
+      filter: { org: ID },
+      records: [{ channel: "web" }],
+    })
+    const r = ok(await f.tools.call(claims, "write", { operations }))
+    expect(r).toMatchObject({ state: "done", truncated: true })
+    const { operations: kept } = r.data as CommandResult
+    expect(kept.length).toBeGreaterThan(0)
+    expect(kept.length).toBeLessThan(20)
+    expect(kept[0]!.row).toBeNull()
+  })
+
   it("одиничний рядок запису, що не вміщується, — усе одно done з truncated, не помилка", async () => {
     const f = fake({
       maxResultChars: 120,
@@ -1154,7 +1253,17 @@ describe("write fate", () => {
       { code: "command.invalid", reason: "posting-in-progress" },
       [/its own posting event/, /beforeWrite/, /movement query/],
     ],
-  ])("проведення: точна підказка %j", async (error, parts) => {
+    // Запис регістра версії рядка не має: «надішли з поточною версією» завело б
+    // агента в коло.
+    [
+      { code: "command.conflict", reason: "fields", operation: "write" },
+      [/Read them again/, /new `expected`/, /`error\.operationIndex`/],
+    ],
+    [
+      { code: "command.forbidden", reason: "skipped", operation: "write" },
+      [/Read the records again/, /new `expected`/, /refused again, ask/],
+    ],
+  ])("точна підказка %j", async (error, parts) => {
     const r = await writeFailing({ ...error, fate: "not_applied" })
     for (const part of parts) expect(r.hint).toMatch(part)
     expect(r.outcome).toBe(AGENT_OUTCOMES[error.code])
@@ -1172,6 +1281,18 @@ describe("write fate", () => {
     [
       { code: "command.invalid", reason: "posted", operation: "post" },
       { code: "command.invalid" },
+    ],
+    [
+      { code: "command.conflict", reason: "version" },
+      { code: "command.conflict" },
+    ],
+    [
+      { code: "command.forbidden", reason: "no-right", operation: "write" },
+      { code: "command.forbidden" },
+    ],
+    [
+      { code: "command.forbidden", reason: "skipped" },
+      { code: "command.forbidden" },
     ],
   ])("підказка %j — загальна підказка коду", async (error, plain) => {
     const [exact, common] = [

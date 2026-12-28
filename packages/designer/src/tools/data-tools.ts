@@ -10,6 +10,7 @@ import {
   MARK_TARGETS_MAX,
   OBJECT_OPERATIONS,
   batchSchema,
+  expectedRefusalOf,
   isActRefused,
   readQuerySchema,
   type ActRefusedAction,
@@ -437,7 +438,22 @@ const COMMAND_ACTIONS = OBJECT_OPERATIONS.filter(
 export const dataCommandTool = defineTool({
   name: "data-command",
   description: `Change application data of the development database as the user given by --as, with that user's rights: a batch of operations in one transaction, in the order given; the actions are ${COMMAND_ACTIONS.join(", ")}. The input schema says when expectedVersion may be omitted. markDeletion applies to every subordinate row too (children in the hierarchy, rows it owns): \`changes\` lists them, and one refused row refuses the call; one call marks at most ${MARK_TARGETS_MAX} subordinate rows, all operations together; on reason subordinates-too-many mark in parts, one call per part, from the bottom up. Unmarking is not a full undo: it does not restore publication and also clears marks set separately on subordinate rows. A create without id gets a fresh one; without its scope it takes the user's only scope of that kind. A tabular section array in update replaces the section: every existing row must be in the array or in deleteIds. Rights catalogs and create of a scope root whose creator gets a role need --allow-rights-write; objects with a module are refused (run the command through the application), for such a root also when its membership catalog has one, for markDeletion also when a subordinate catalog has one. BigInt values may be passed as decimal strings. Each result row has the shape of a read card: the tabular sections the operation wrote come under tabularSections. A runtime error comes as data.error with a code.`,
-  input: z.strictObject({ operations: batchSchema }),
+  input: z
+    .strictObject({ operations: batchSchema })
+    // Правило агента: `merge` і `replace` кажуть, що бачив автор. Сама
+    // `batchSchema` його не має: код застосунку пише й без `expected`.
+    .superRefine(({ operations }, ctx) => {
+      operations.forEach((op, i) => {
+        const refusal =
+          op.action === "write" ? expectedRefusalOf(op) : undefined
+        if (refusal !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: ["operations", i, "expected"],
+            message: refusal.message,
+          })
+      })
+    }),
   files: "read",
   database: "none",
   data: "write",
