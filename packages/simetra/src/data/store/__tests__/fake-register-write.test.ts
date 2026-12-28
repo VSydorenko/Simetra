@@ -19,10 +19,16 @@ import {
 
 type Write = Omit<Extract<Operation, { action: "write" }>, "action" | "object">
 
-const setup = (...rows: readonly Record<string, unknown>[]) => {
+const setup = (...rows: readonly Record<string, unknown>[]) =>
+  setupWith(rates, ...rows)
+
+const setupWith = (
+  register: typeof rates,
+  ...rows: readonly Record<string, unknown>[]
+) => {
   const fake = createFakeSource({
     objects: OBJECTS,
-    registers: [rates],
+    registers: [register],
     epoch: "e".repeat(64),
   })
   setRates(fake, ...rows)
@@ -231,12 +237,101 @@ describe("fake server: `expected` of a register write", () => {
       }),
       "expected.0",
     ],
+    // Період — колонка ключа, яка не буває порожньою.
+    [
+      "a record without its period",
+      over({ mode: "merge", records: [{ rate: "43" }], expected: [] }),
+      "records.0.period",
+    ],
+    [
+      "a record without its period in keepExisting",
+      over({ mode: "keepExisting", records: [change, { rate: "43" }] }),
+      "records.1.period",
+    ],
+    [
+      "a record with an empty period",
+      over({
+        ...{ mode: "merge", expected: [] },
+        records: [{ period: null, rate: "43" }],
+      }),
+      "records.0.period",
+    ],
+    [
+      "an expected record without its period",
+      over({
+        ...{ mode: "merge", records: [change] },
+        expected: [{ rate: "41" }],
+      }),
+      "expected.0.period",
+    ],
+    [
+      "an empty period in the filter",
+      over({
+        ...{ mode: "replace", expected: [] },
+        filter: { ...FILTER, period: null },
+      }),
+      "filter.period",
+    ],
+    // Інакше пропущений ключ стер би весь регістр організації.
+    [
+      "replace over the scope alone",
+      over({ mode: "replace", filter: { org: S }, expected: [] }),
+      "filter",
+    ],
   ])("refuses %s", async (_, write, path) => {
     const { run, stored } = setup(A, B)
     await expect(run([write])).rejects.toMatchObject({
-      error: { code: "command.invalid", path, fate: "not_applied" },
+      error: {
+        ...{ code: "command.invalid", path, fate: "not_applied" },
+        ...{ operationIndex: 0 },
+        pathKind: path.includes(".") ? "record" : "structural",
+      },
     })
     expect(stored()).toEqual([A, B])
+  })
+})
+
+describe("fake server: what the filter of `replace` names", () => {
+  it.each<[string, Write["filter"], unknown[]]>([
+    ["the period alone is enough", { org: S, period: DAY }, [B]],
+    ["a dimension alone is enough", { org: S, currency: "USD" }, []],
+    ["an empty dimension is named too", { org: S, currency: null }, [A, B]],
+  ])("%s", async (_, filter, left) => {
+    const { run, stored } = setup(A, B)
+    const expected = [A, B]
+      .filter((row) => !left.includes(row))
+      .map((row) =>
+        Object.fromEntries(
+          Object.entries(row).filter(([name]) => !Object.hasOwn(filter, name))
+        )
+      )
+    await run([{ mode: "replace", filter, records: [], expected }])
+    expect(stored()).toEqual(left)
+  })
+
+  it("merge takes the scope alone: it deletes nothing", async () => {
+    const { run, stored } = setup(B)
+    const records = [{ currency: "USD", period: DAY, rate: "41", note: "bank" }]
+    await run([{ mode: "merge", filter: { org: S }, records, expected: [] }])
+    expect(stored()).toEqual([B, A])
+  })
+
+  // Ні виміру, ні періоду немає: набір — єдиний запис організації.
+  it("a register with the scope alone in its key takes the scope alone", async () => {
+    const single = {
+      ...rates,
+      fields: rates.fields.filter((f) => f.role !== "dimension"),
+      periodicity: undefined,
+      records: { columns: rates.records!.columns, key: ["org_col"] },
+    }
+    const { run, stored } = setupWith(single, A)
+    await run([
+      {
+        ...{ mode: "replace", filter: { org: S }, records: [] },
+        expected: [{ currency: "USD", period: DAY, rate: "41", note: "bank" }],
+      },
+    ])
+    expect(stored()).toEqual([])
   })
 })
 

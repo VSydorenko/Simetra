@@ -210,8 +210,8 @@ export interface FakeSource {
    * unposts it, in the same operation, and with `mark: false` is refused
    * `posted`; its movements are not modelled. A `write` changes the `records`
    * of its register by the modes and the rules of `expected` of the server;
-   * the period is not truncated to the periodicity, and rights and the
-   * obligatory scope of `filter` are not modelled. A package mixes no `write`
+   * the period is not truncated to the periodicity; rights, the obligatory
+   * scope of `filter` and an empty required dimension are not modelled. A package mixes no `write`
    * with an operation on an object.
    */
   readonly server: Omit<ServerPort, "run"> & {
@@ -1001,6 +1001,17 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       key.map((column) => keyColumnAttribute(columns, column)!.name)
     )
     const fields = columns.map((c) => c.name).filter((n) => !keyNames.has(n))
+    const dimensions = new Set(
+      entry.fields.flatMap((f) => (f.role === "dimension" ? [f.name] : []))
+    )
+    // Поза вимірами в ключі стоять лише носій скоупу і період — момент.
+    const period = columns.find(
+      (c) =>
+        c.type === "DateTime" && keyNames.has(c.name) && !dimensions.has(c.name)
+    )?.name
+    const narrowing = [...keyNames].filter(
+      (name) => dimensions.has(name) || name === period
+    )
     const keyOf = (row: Values) =>
       canonical([...keyNames].map((name) => row[name] ?? null))
     const same = (a: unknown, b: unknown) =>
@@ -1012,7 +1023,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         for (const name of Object.keys(row))
           if (Object.hasOwn(op.filter, name))
             throw refuse(`${input}.${at}.${name}`)
-        const full = { ...op.filter, ...row }
+        const full: Values = { ...op.filter, ...row }
+        if (period !== undefined && (full[period] ?? null) === null)
+          throw refuse(`${input}.${at}.${period}`)
         if (out.has(keyOf(full))) throw refuse(`${input}.${at}`)
         out.set(keyOf(full), { at, row: full })
       })
@@ -1020,6 +1033,19 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     }
     if (op.mode !== "replace" && op.records.length === 0)
       throw refuse("records")
+    if (
+      period !== undefined &&
+      Object.hasOwn(op.filter, period) &&
+      (op.filter[period] ?? null) === null
+    )
+      throw refuse(`filter.${period}`)
+    // Заміна за самим скоупом через пропущений ключ стерла б увесь регістр.
+    if (
+      op.mode === "replace" &&
+      narrowing.length > 0 &&
+      !narrowing.some((name) => Object.hasOwn(op.filter, name))
+    )
+      throw refuse("filter")
     const records = keyed("records", op.records)
     const covered = (row: Values) =>
       Object.entries(op.filter).every(([name, value]) => same(row[name], value))
