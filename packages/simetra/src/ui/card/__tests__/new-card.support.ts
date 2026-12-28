@@ -9,6 +9,7 @@ import type {
   ClientCatalog,
   CommandError,
   RightsSnapshot,
+  WireFillRequest,
 } from "simetra/model"
 import { en, type MessageKey, type ObjectForms } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
@@ -98,6 +99,8 @@ export async function opened(
     form?: CatalogForm["elements"]
     /** Код форм об'єктів. */
     forms?: ObjectForms
+    /** Відповідь сервера на `fill`, з першого ж запиту форми. */
+    fill?: (request: WireFillRequest) => Promise<unknown>
   } = {}
 ) {
   const { rights } = options
@@ -142,6 +145,7 @@ export async function opened(
         } as unknown as ClientCatalog)
   const made = createTestRuntime({ fake, catalog })
   runtimes.push(made.runtime)
+  if (options.fill !== undefined) made.wire.fill = options.fill
   const server = documentServer(made, TASK, options.lineDefaults)
   const { run } = fake.server
   // Людина прийшла зі списку: епоху версій сесія вже знає.
