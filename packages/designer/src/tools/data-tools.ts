@@ -338,6 +338,8 @@ async function onRuntime<D>(
         const runtime = await createCommandRuntime({
           database: s.database,
           catalog: buildRuntimeCatalog(model),
+          // Модулі — код застосунку, designer його не вантажить.
+          objectModules: "none",
           diagnostics: createRuntimeDiagnostics({
             fullDatabaseErrors: ctx.fullDatabaseErrors === true,
           }),

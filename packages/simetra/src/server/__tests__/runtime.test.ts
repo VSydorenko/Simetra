@@ -13,7 +13,12 @@ import {
   shapesOf,
 } from "./diagnostics-support"
 import { contextFieldsOf } from "../runtime"
-import { create as createOp, session as userSession, setup } from "./harness"
+import {
+  answer,
+  create as createOp,
+  session as userSession,
+  setup,
+} from "./harness"
 import {
   CommandFailure,
   READ_BATCH_MAX,
@@ -28,6 +33,7 @@ import {
   createCommandRuntime,
   readRoleOf,
   sessionKind,
+  type CommandRuntimeOptions,
   type RuntimeMethod,
 } from "../runtime"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
@@ -607,6 +613,77 @@ describe("createCommandRuntime", () => {
       })
     ).rejects.toThrow(/objectModules/)
     expect(db.calls).toEqual([])
+  })
+
+  // Подія `filling` звіряється в обидва боки ще до бази; `"none"` — явна згода
+  // хоста без коду застосунку.
+  describe("the declared event filling and the modules", () => {
+    const client = catalog.objects.find((o) => o.name === "Client")!
+    const declared = runtimeCatalogSchema.parse({
+      ...catalog,
+      objects: [
+        { ...client, filling: {} },
+        ...catalog.objects.filter((o) => o !== client),
+      ],
+    })
+    const filling = () => ({})
+    const start = (
+      runtimeCatalog: typeof catalog,
+      objectModules: CommandRuntimeOptions["objectModules"]
+    ) => {
+      const db = fakeDatabase({
+        query: (text) => answer(text, runtimeCatalog),
+      })
+      return {
+        db,
+        runtime: createCommandRuntime({
+          database: db.database,
+          catalog: runtimeCatalog,
+          ...(objectModules === undefined ? {} : { objectModules }),
+        }),
+      }
+    }
+
+    it.each<
+      [string, typeof catalog, CommandRuntimeOptions["objectModules"], RegExp]
+    >([
+      [
+        "declared, no modules given",
+        declared,
+        undefined,
+        /object-modules\.filling-missing/,
+      ],
+      [
+        "declared, the module of another object only",
+        declared,
+        { "Catalog.Ticket": { onWrite: () => {} } },
+        /object-modules\.filling-missing/,
+      ],
+      [
+        "declared, the module without it",
+        declared,
+        { "Catalog.Client": { beforeWrite: ({ draft }) => draft } },
+        /object-modules\.filling-missing/,
+      ],
+      [
+        "not declared, the module has it",
+        catalog,
+        { "Catalog.Client": { filling } },
+        /object-modules\.filling-undeclared/,
+      ],
+    ])("refuses before the database: %s", async (_, c, modules, code) => {
+      const { db, runtime } = start(c, modules)
+      await expect(runtime).rejects.toThrow(code)
+      expect(db.calls).toEqual([])
+    })
+
+    it.each<[string, typeof catalog, CommandRuntimeOptions["objectModules"]]>([
+      ["declared and present", declared, { "Catalog.Client": { filling } }],
+      ["declared, without modules on purpose", declared, "none"],
+      ["not declared, without modules on purpose", catalog, "none"],
+    ])("starts: %s", async (_, c, modules) => {
+      expect((await start(c, modules).runtime).catalog).toEqual(c)
+    })
   })
 
   it("rejects an invalid catalog before the database", async () => {
