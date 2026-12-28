@@ -14,7 +14,7 @@ afterEach(cleanup)
 const [kind, name] = TASK.split(".") as ["Catalog", string]
 const refusal = (
   paths: readonly (string | undefined)[],
-  over: Partial<CommandError> = {}
+  over: Pick<CommandError, "problems" | "problemsTruncated"> = {}
 ): CommandError => ({
   code: "command.rejected",
   fate: "not_applied",
