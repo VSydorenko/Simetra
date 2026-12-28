@@ -533,14 +533,15 @@ export function LinesTable(props: {
     const [firstLine] = byLine.keys()
     if (firstLine !== undefined) setOpened(new Set([...opened, firstLine]))
   }
-  // Поле згорнутого рядка фокуса не візьме: спершу відкрити.
-  const [asked, setAsked] = useState<LinesGoal>()
+  // Поле згорнутого рядка фокуса не візьме: спершу відкрити. Ціль, яка вже була,
+  // коли таблиця стала наново, виконала попередня.
+  const [asked, setAsked] = useState(goal)
   if (goal !== asked) {
     setAsked(goal)
     if (goal?.section === section.name && goal.rowId !== undefined)
       setOpened(new Set([...opened, goal.rowId]))
   }
-  const reached = useRef<LinesGoal>(undefined)
+  const reached = useRef(goal)
   const pressed = useRef<string>(undefined)
   const toggle = useCallback((rowId: string) => {
     pressed.current = rowId

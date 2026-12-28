@@ -6,11 +6,16 @@ import { writerOf } from "simetra/data"
 import type { CatalogFormElement } from "simetra/model"
 import { en } from "simetra/ui/model"
 import {
+  S,
   TASK,
   key,
   postedTask,
   task,
 } from "../../../data/store/__tests__/core-support"
+import {
+  readRow,
+  snapshotOf,
+} from "../../../data/store/__tests__/rights-support"
 import {
   SECTION_ID,
   catalogEntryAttribute,
@@ -475,6 +480,28 @@ describe("фокус і «До наступної»", () => {
     expect(o.sentence()).toBe("Not saved. Reasons: 2")
     expect(o.openTab()).toBe("Main")
     expect(o.focused()).toBe("title")
+  })
+
+  it("таблиця, що стала наново, фокуса давньої цілі не повторює", async () => {
+    const o = await refused(
+      ["lines.0.qty", "title"],
+      {},
+      {
+        rights: snapshotOf(
+          ["read", "create", "update"].map((action) => readRow(S, { action }))
+        ),
+      }
+    )
+    await o.pressNext()
+    expect(o.focused()).toBe("0.qty")
+    const cell = o.at(0, "qty")
+    await act(() => o.events.rightsNarrowed({ hold: true }))
+    expect(o.rows()).toEqual([])
+    act(() => (document.activeElement as HTMLElement).blur())
+    await act(() => o.events.release())
+    await flush()
+    expect(o.at(0, "qty")).not.toBe(cell)
+    expect(o.focused()).toBeUndefined()
   })
 
   it("відмова запису поза карткою фокуса й вкладки не рухає", async () => {
