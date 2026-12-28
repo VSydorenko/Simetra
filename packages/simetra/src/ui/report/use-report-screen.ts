@@ -169,7 +169,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     [entry, catalog]
   )
   const opening = useOpeningVariant(
-    { entry, columns },
+    { entry, columns, fixed },
     instance,
     initial === undefined
   )
@@ -245,12 +245,13 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const { own, variant, probe } = useOwnVariants({
     ...{ instance, entry, columns, choice, declared, nameOf: nameNow },
     isDateReady: () => ready.current,
-    take(next, form) {
+    take(next, how) {
       // Дата, набрана для попереднього варіанта, у полі не лишається; той самий
       // варіант її не забирає.
-      if (form) setChoices((times) => times + 1)
+      if (how === "opened") setChoices((times) => times + 1)
       report.choose(next)
-      if (form) formNow()
+      if (how === "opened") formNow()
+      if (how === "again") form()
     },
     release: () => {
       const left = ownLook(declared, reportLookOf(declared, look), choice)

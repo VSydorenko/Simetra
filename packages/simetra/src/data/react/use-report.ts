@@ -86,6 +86,23 @@ export function useReport(
 }
 
 /**
+ * Whether an instance of a report is open already: a screen shown again takes what
+ * the person chose in it, and a start is only for a new one.
+ */
+export function useIsReportOpen(): (
+  report: string,
+  instance: string,
+  fixed?: ReportStart["fixed"]
+) => boolean {
+  const runtime = useDataRuntime()
+  return useCallback(
+    (...of) =>
+      runtime !== undefined && runtimeHandleOf(runtime).reports.has(...of),
+    [runtime]
+  )
+}
+
+/**
  * Closes an instance of a report by the `id` of the report: its request is
  * cancelled, its numbers are gone. A page that keeps instances apart calls it when
  * the user closes one.

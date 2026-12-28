@@ -362,6 +362,12 @@ async function mount(
       view.rerender(ui({ instance: `again ${choices.length}`, initial: kept }))
       await flush()
     },
+    /** Інший екземпляр і назад; місце, як картка, нічого не дає. */
+    away: async () => {
+      view.rerender(ui({ instance: "elsewhere" }))
+      await flush()
+    },
+    back: () => view.rerender(ui(props)),
     /** Новий екземпляр без збереженого: що він показує. */
     reopen: async () => {
       view.rerender(ui({ instance: `fresh ${choices.length}` }))
@@ -432,13 +438,14 @@ describe("saving", () => {
     const o = await mount([MINE])
     await o.choose("Mine")
     await changePeriod(o)
-    const theirs = bodyOf({ measures: [SUM] })
+    const period = { from: "2026-10-01", to: "2026-10-31" }
+    const theirs = bodyOf({ measures: [SUM], period })
     o.fake.edit(OBJECT, key(1), { updatedAt: at(500), body: theirs })
     await o.reload()
     await o.act("save")
     expect(o.stored(1).body).toEqual(theirs)
     await o.press("Open the newer one")
-    expect(o.choice().settings.measures).toEqual([SUM])
+    expect(o.choice().settings).toMatchObject({ measures: [SUM], period })
     expect(o.variants().at(-1)).toBe("Mine*")
   })
 
@@ -842,6 +849,42 @@ describe("the screen says", () => {
   })
 })
 
+describe("the variant the report stands on", () => {
+  it("pressed again it comes back whole, and the period stays the choice of the person", async () => {
+    const o = await mount([[1, "Mine", bodyOf()]])
+    await o.choose("Mine")
+    await changePeriod(o)
+    const { period } = o.choice().settings
+    await o.act("settings")
+    await o.tick("Measures", /sum/i)
+    await o.press("Form", o.window())
+    expect(o.variants()[0]).toBe("Changed*")
+    await o.choose("Mine")
+    expect(o.variants().at(-1)).toBe("Mine*")
+    expect(o.choice().settings).toEqual({ ...bodyOf().settings, period })
+    expect(lastRequest(o).period).toEqual(period)
+    // Від іншого варіанта період свій.
+    await o.press("By product", o.region())
+    await o.choose("Mine")
+    expect(o.choice().settings).toEqual(bodyOf().settings)
+  })
+
+  it("that can no longer be read says why there is nothing to save over", async () => {
+    const o = await mount([[1, "Mine", bodyOf()]])
+    await o.choose("Mine")
+    o.fake.edit(OBJECT, key(1), {
+      updatedAt: at(500),
+      body: { ...bodyOf(), format: 2 },
+    })
+    await o.reload()
+    await o.again()
+    expect(await o.items()).not.toContain("save")
+    expect(
+      o.region().querySelector('[data-note="failed"]')?.textContent
+    ).toContain("«Mine»: ")
+  })
+})
+
 describe("what the report no longer has", () => {
   const without = (gone: string): CatalogEntryReport => ({
     ...ENTRY,
@@ -949,6 +992,22 @@ describe("the default variant", () => {
       initial: { settings: reportVariantSettings(ENTRY.variants[0]!) },
     })
     expect(given.variants()[0]).toBe("By client*")
+  })
+
+  it("is not asked for again by an instance that is open: its numbers are there at once", async () => {
+    const o = await mount([MINE, byDefault(key(1))])
+    await o.choose("By client")
+    await o.answer()
+    await o.away()
+    o.fake.mode = "manual"
+    const before = o.fake.pending.length
+    o.back()
+    expect(o.text()).toContain("Anchor")
+    expect(o.region().getAttribute("data-status")).toBe("ready")
+    expect(o.variants()[0]).toBe("By client*")
+    await o.flush()
+    expect(o.fake.pending.slice(before).filter(isCard)).toEqual([])
+    expect(o.region().querySelector("[data-note]")).toBeNull()
   })
 
   it("is awaited by a report that forms itself", async () => {

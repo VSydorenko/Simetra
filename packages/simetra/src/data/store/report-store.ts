@@ -161,6 +161,8 @@ export interface ReportStore {
     instance: string,
     start?: ReportStart
   ): ReportHandle
+  /** Whether that instance is open already, with what the person chose in it. */
+  has(report: string, instance: string, fixed?: ReportFilters): boolean
   /** The user closed the instance without `fixed`: its request is cancelled and its numbers are gone. */
   close(report: string, instance: string): void
 }
@@ -230,6 +232,8 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
       }
       return found.handle
     },
+    has: (report, instance, fixed) =>
+      instances.has(keyOf(report, instance, fixed)),
     close(report, instance) {
       const key = keyOf(report, instance)
       const found = instances.get(key)

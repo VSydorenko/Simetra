@@ -10,7 +10,9 @@ import {
 import {
   useCanEach,
   useDataRuntime,
+  useIsReportOpen,
   type ReportChoice,
+  type ReportStart,
 } from "simetra/data/react"
 import {
   filterFields,
@@ -101,10 +103,17 @@ export interface OwnVariants {
     | {
         readonly id: string
         readonly name: string
+        readonly isNewer: boolean
         readonly failed?: Unread
       }
     | undefined
-  open(this: void, id: string, name: string): void
+  /** Why the body of `current` could not be read: there is nothing to save over. */
+  readonly unread: Unread | undefined
+  /**
+   * Opens a saved variant. The one the report stands on comes back whole but the
+   * period, which is the choice of the person; `isNewer` — the period too.
+   */
+  open(this: void, id: string, name: string, isNewer?: boolean): void
   /** Nothing is being opened any more: the person pressed something else. */
   cancelOpening(this: void): void
   /** Another variant was chosen: what was said of the one before is over. */
@@ -207,8 +216,11 @@ export interface OwnVariantsInput {
   readonly nameOf: (id: string) => string | undefined
   /** `false` — a date of the period is not finished: nothing is saved. */
   isDateReady(): boolean
-  /** Stands the report on the choice; `form` — and forms it. */
-  take(choice: ReportChoice, form: boolean): void
+  /**
+   * Stands the report on the choice. `opened` — another variant, and it is formed;
+   * `again` — the same one, so an unfinished date holds the forming back.
+   */
+  take(choice: ReportChoice, how: "kept" | "opened" | "again"): void
   /** The choice without `own`, its look by the declared variant. */
   release(): ReportChoice
 }
@@ -321,22 +333,27 @@ export function useOwnVariants(input: OwnVariantsInput): {
     setLoss(undefined)
     setChosen(true)
   }
-  const open = async (id: string, name: string) => {
+  const open = async (id: string, name: string, isNewer = false) => {
     if (read === undefined) return
     cancelOpening()
     const mine = turn.current.opening
-    setOpening({ id, name })
+    setOpening({ id, name, isNewer })
     // Прочитане поперед власного запису, що в дорозі, лягло б потім поверх нього.
     await running.current
     if (mine !== turn.current.opening) return
     const found = await read(id)
     if (mine !== turn.current.opening) return
     if (found.state !== "ready") {
-      if (found.state !== "reading") setOpening({ id, name, failed: found })
+      if (found.state !== "reading")
+        setOpening({ id, name, isNewer, failed: found })
       return
     }
     leave()
-    latest.current.take(chosenOf({ id, ...found }, latest.current), true)
+    const { choice: now, take } = latest.current
+    const chosen = chosenOf({ id, ...found }, latest.current)
+    if (isNewer || now.own?.id !== id) return take(chosen, "opened")
+    const { period } = now.settings
+    take({ ...chosen, settings: { ...chosen.settings, period } }, "again")
   }
 
   /** Звіт стоїть на збереженому: вибране лишається, яке є на цю мить. */
@@ -352,7 +369,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
         look: wholeLook(from, of),
         own: { id, name, base },
       },
-      false
+      "kept"
     )
   }
 
@@ -418,7 +435,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
     if (!isAbsent) return
     // Видалено деінде: числа й налаштування — людини, вони лишаються.
     if (removing.current !== own.id) setLoss("deleted")
-    latest.current.take(latest.current.release(), false)
+    latest.current.take(latest.current.release(), "kept")
   }, [isAbsent, own?.id])
 
   const current = byDefault?.current
@@ -454,7 +471,12 @@ export function useOwnVariants(input: OwnVariantsInput): {
           : [own, ...items],
       ...{ opening, cancelOpening, leave, question, isBusy, error, loss },
       isDefault,
-      open: (id, name) => void open(id, name),
+      unread:
+        own === undefined ||
+        ["ready", "reading", "absent"].includes(opened.state)
+          ? undefined
+          : (opened as Unread),
+      open: (...of) => void open(...of),
       ask: (about) => {
         if (about !== "create") return ask({ about })
         if (!latest.current.isDateReady()) return
@@ -468,7 +490,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
       openNewer() {
         if (question?.about !== "conflict") return
         setQuestion(undefined)
-        void open(question.of.id, question.of.name)
+        void open(question.of.id, question.of.name, true)
       },
       saveAsNew() {
         if (question?.about !== "conflict") return
@@ -540,7 +562,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
             if (!result.ok) return result
             if (isDefault === true) void setDefault(false)
             const { take, release } = latest.current
-            if (isOn(id)) take(release(), false)
+            if (isOn(id)) take(release(), "kept")
             return { ok: true, base: undefined }
           },
           () => {}
@@ -635,9 +657,16 @@ const OPENING_LIMIT = 1000
 /**
  * What a new open report starts with: the default variant of the person, or the
  * first declared one with the reason. `isNeeded` — the place gives nothing itself.
+ * One that is open already is ready at once.
  */
 export function useOpeningVariant(
-  { entry, columns }: Pick<OwnVariantsInput, "entry" | "columns">,
+  {
+    entry,
+    columns,
+    fixed,
+  }: Pick<OwnVariantsInput, "entry" | "columns"> & {
+    readonly fixed: NonNullable<ReportStart["fixed"]>
+  },
   instance: string | null,
   isNeeded: boolean
 ): {
@@ -649,14 +678,24 @@ export function useOpeningVariant(
   const fields = useDocumentFields()
   const read = useDocumentReader(KIND)
   const runtime = useDataRuntime()
-  const place = [runtime, instance] as const
+  const isOpen = useIsReportOpen()
+  // Тотожність екземпляра — як у сховищі.
+  const place = [runtime, instance, entry.id, JSON.stringify(fixed)] as const
   const [found, setFound] = useStateOf<
     { initial?: ReportChoice; loss?: OwnVariantLoss } | undefined
   >(place, undefined)
   // Потреба — раз на екземпляр: сторінка записує вибране, і воно стає «даним».
+  // Відкритий раніше вже має вибране й числа, тож не питає нічого.
   const asked = useRef<{ of: typeof place; is: boolean }>(undefined)
-  if (asked.current?.of[0] !== runtime || asked.current?.of[1] !== instance)
-    asked.current = { of: place, is: isNeeded && fields !== undefined }
+  if (!place.every((one, i) => one === asked.current?.of[i]))
+    asked.current = {
+      of: place,
+      is:
+        isNeeded &&
+        fields !== undefined &&
+        instance !== null &&
+        !isOpen(entry.id, instance, fixed),
+    }
   const waits = instance !== null && asked.current!.is && found === undefined
   // Перша відповідь остаточна: пізня показаного не міняє.
   const settle = (rest: { initial?: ReportChoice; loss?: OwnVariantLoss }) =>
@@ -668,7 +707,7 @@ export function useOpeningVariant(
       OPENING_LIMIT
     )
     return () => clearTimeout(timer)
-  }, [waits, runtime, instance])
+  }, [waits, ...place])
   const hear = async ({ current }: DefaultVariantChoice) => {
     if (current.state === "reading") return
     if (current.state === "failed") return settle({ loss: "default-unread" })

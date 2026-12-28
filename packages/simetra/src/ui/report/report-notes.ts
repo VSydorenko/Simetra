@@ -49,6 +49,25 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
         text
       )
     )
+  const unread = (
+    name: string,
+    why: NonNullable<typeof own.unread>,
+    retry: (() => void) | undefined
+  ) =>
+    band(
+      "failed",
+      [
+        `«${name}»: `,
+        why.state === "unreadable"
+          ? createElement(UnreadableText, { key: "why", reason: why.reason })
+          : why.state === "absent"
+            ? message("report.ownGone")
+            : createElement(RefusalText, { key: "why", error: why.error }),
+      ],
+      why.state === "failed" && retry !== undefined
+        ? createElement(Button, { onClick: retry }, message("action.retry"))
+        : undefined
+    )
   const quoted = (ids: readonly string[]) => {
     const known = [...new Set(ids)].flatMap((id) => nameOf(id) ?? [])
     return known.length === 0
@@ -146,28 +165,17 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
             { key: "opening", className: "simetra-report__opening" },
             `${message("report.opening")} «${opening.name}»…`
           )
-        : band(
-            "failed",
-            [
-              `«${opening.name}»: `,
-              opening.failed.state === "unreadable"
-                ? createElement(UnreadableText, {
-                    ...{ key: "why", reason: opening.failed.reason },
-                  })
-                : opening.failed.state === "absent"
-                  ? message("report.ownGone")
-                  : createElement(RefusalText, {
-                      ...{ key: "why", error: opening.failed.error },
-                    }),
-            ],
-            opening.failed.state === "failed"
-              ? createElement(
-                  Button,
-                  { onClick: () => own.open(opening.id, opening.name) },
-                  message("action.retry")
-                )
-              : undefined
+        : unread(opening.name, opening.failed, () =>
+            own.open(opening.id, opening.name, opening.isNewer)
           ),
+    // Без тіла «Зберегти» немає: людина має знати чому.
+    own.unread === undefined || opening !== undefined
+      ? null
+      : unread(
+          choice.own!.name,
+          own.unread,
+          own.unread.state === "failed" ? own.unread.retry : undefined
+        ),
     // Відмова дії без вікна: у вікні її каже саме вікно.
     error === undefined || own.question !== undefined
       ? null
