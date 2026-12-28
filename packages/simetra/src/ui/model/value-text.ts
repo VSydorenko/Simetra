@@ -2,9 +2,12 @@ import {
   momentToZonedTime,
   ZonedTimeError,
   type CatalogEntryAttribute,
+  type RegisterStep,
   type ZonedTime,
 } from "simetra/model"
 import { localizedText, resolveText, type TextOptions } from "./text"
+
+export type { RegisterStep } from "simetra/model"
 
 /*
  * Один запис значення мовою інтерфейсу для списку, картки, рядків документа й
@@ -173,9 +176,6 @@ export function periodText(
     ? `${format.months[number - 1]} ${year}`
     : format.quarter(Math.ceil(number / 3), year)
 }
-
-/** What the `period` of an information register is truncated to. */
-export type RegisterStep = PeriodStep | "second"
 
 /**
  * The text of the `period` of a register record, a moment, by the step it is

@@ -5,8 +5,9 @@ import {
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
   type CatalogIndex,
+  type RegisterStep,
 } from "simetra/model"
-import { en, uk, type MessageKey, type RegisterStep } from "simetra/ui/model"
+import { en, uk, type MessageKey } from "simetra/ui/model"
 import type { FieldColumn } from "../fields"
 import { narrowLines, type NarrowLines, type OwnCell } from "../list/table-row"
 
