@@ -180,7 +180,7 @@ async function storedLines(ctx: HookContext) {
   return new Map(sections?.lines.map((line) => [keyOf(line), line]))
 }
 
-export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
+export default defineObjectModule<Documents.GoodsIssue>({
   async beforeWrite({ ctx, draft }) {
     const sent = draft.tabularSections?.lines
     if (sent === undefined) {

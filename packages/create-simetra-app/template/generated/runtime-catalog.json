@@ -5296,6 +5296,7 @@
           }
         ]
       },
+      "hasModule": true,
       "numbering": {
         "attribute": "number"
       },
@@ -5923,6 +5924,7 @@
         "mode": "contains"
       },
       "saveMode": "explicit",
+      "hasModule": true,
       "numbering": {
         "attribute": "number"
       },
@@ -6431,6 +6433,7 @@
       },
       "saveMode": "explicit",
       "filling": {},
+      "hasModule": true,
       "basedOn": [
         "f53156a9-403c-45a9-96c8-2abc32eea583"
       ],

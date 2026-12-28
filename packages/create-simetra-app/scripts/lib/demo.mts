@@ -20,7 +20,7 @@ import {
 } from "simetra/server"
 import { assertLocalHost } from "../../../designer/src/testing/development"
 import { createDevUser } from "../../template/scripts/dev-user.mjs"
-import { objectModules } from "../../template/src/server/object-modules.ts"
+import { objectModules } from "../../template/generated/object-modules.server.ts"
 import runtimeCatalog from "../../template/generated/runtime-catalog.json" with { type: "json" }
 import {
   appDsns,

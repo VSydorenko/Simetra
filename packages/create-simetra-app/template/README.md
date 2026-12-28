@@ -28,16 +28,15 @@ The template ships the demo catalogs `Client`, `Contract` and `Country`, the war
 sample (see "Try the warehouse sample"), their roles, their routes and a seed
 script. The host code does not name them: everything it knows about them is in
 `src/demo-config.ts` (the residency of objects, the page after sign-in, the
-menu and the icons) and `src/server/object-modules.ts` (the map of object modules).
+menu and the icons).
 
 ```bash
 node scripts/strip-demo.mjs
 ```
 
 Run it once: a second run refuses, so it never overwrites your files. The script removes the demo metadata, the routes, `scripts/seed.mjs` and the
-`seed` script, writes an empty `src/demo-config.ts` and
-`src/server/object-modules.ts`, then regenerates the
-catalogs and the route tree. The `PersonalVariants` catalog and its role
+`seed` script, writes an empty `src/demo-config.ts`, then regenerates the
+catalogs, the map of object modules and the route tree. The `PersonalVariants` catalog and its role
 `PersonalVariantOwner` are not demo objects and stay. Add your own metadata and routes afterwards, and
 fill `src/demo-config.ts` when you need residency, or when `tsc` names an icon
 missing from `FRAME`. The menu shows your `Subsystem` objects: each one that no
