@@ -434,13 +434,15 @@ export interface ExpectedRow {
  * решта — за текстом ключа. Залишок рядка — сума всього, що стоїть не пізніше
  * за нього серед рухів тих самих нечасових значень. Рядок є, коли в ньому не
  * нуль хоч одна міра будь-якого ресурсу або під ним є рядок; у рядку, глибшому
- * за сітку, судяться лише рухи.
+ * за сітку, судяться лише рухи. `held` — звіт за одним документом: сітки там
+ * немає, а період над виміром складає не весь залишок.
  */
 export function expectedRows(
   movements: readonly Movement[],
   groups: readonly Group[],
   { from, to }: Dates,
-  balance: boolean
+  balance: boolean,
+  held = false
 ): ExpectedRow[] {
   const active = movements.filter((m) => m.active)
   const before = active.filter((m) => from !== null && dayOf(m.at) < from)
@@ -451,9 +453,13 @@ export function expectedRows(
   )
   const timed = ({ field }: Group) => field === "period" || field === "recorder"
   const rows = new Map<string, ExpectedRow & { place: string; live: boolean }>()
-  // Періоди без рухів, де залишок не нуль, — для груп до документа.
+  // Періоди без рухів, де залишок не нуль, — для груп до останньої нечасової,
+  // що стоїть до документа.
   const at = groups.findIndex(({ field }) => field === "recorder")
-  const grid = at === -1 ? groups : groups.slice(0, at)
+  const outer = at === -1 ? groups : groups.slice(0, at)
+  const grid = held
+    ? []
+    : groups.slice(0, outer.map((g) => !timed(g)).lastIndexOf(true) + 1)
 
   for (let length = 0; length <= groups.length; length++) {
     const level = groups.slice(0, length)
@@ -496,7 +502,9 @@ export function expectedRows(
       const closing = opening + total(own, net)
       const unitsIn = total(receipts, (m) => m.units)
       // Під документом є ще вимір: рядки під ним — не весь його залишок.
-      const partial = byDocument && under.some((g) => !timed(g))
+      const partial =
+        (byDocument || (held && periods.length > 0)) &&
+        under.some((g) => !timed(g))
       const cells: Record<MeasureName, string> = {
         opening: money(opening),
         receipt: money(total(receipts, (m) => m.cents)),
@@ -557,7 +565,8 @@ export function expectedRows(
     const step = (["day", "month", "quarter", "year"] as const).find((s) =>
       steps.includes(s)
     )
-    if (step === undefined || byDocument || periods.length === 0) continue
+    if (step === undefined || length > grid.length || periods.length === 0)
+      continue
     const days = inside.map((m) => dayOf(m.at)).sort()
     const [first, last] = [from ?? days[0], to ?? days.at(-1)]
     if (first === undefined || last === undefined) continue

@@ -169,7 +169,9 @@ type Column = { name: string; as: string } & (
 
 /**
  * Скільки груп від початку мають рядок у періоді без рухів, де залишок не нуль;
- * нуль — таких рядків немає. Під документом їх не буває.
+ * нуль — таких рядків немає. Рахуються групи до останньої нечасової, що стоїть
+ * до документа: рядок глибше повторював би залишок рядка перед ним, тож там
+ * період є лише там, де був рух (спека звітів §5.4).
  */
 function gridLength(
   groupBy: readonly GroupBy[],
@@ -178,7 +180,9 @@ function gridLength(
   const documentAt = groupBy.findIndex(
     ({ attribute }) => attribute === recorder?.attribute
   )
-  const length = documentAt === -1 ? groupBy.length : documentAt
+  const before = documentAt === -1 ? groupBy : groupBy.slice(0, documentAt)
+  const length =
+    before.map(({ step }) => step === undefined).lastIndexOf(true) + 1
   return finestPeriodStep(groupBy.slice(0, length)) === undefined ? 0 : length
 }
 

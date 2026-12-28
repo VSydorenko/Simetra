@@ -318,6 +318,11 @@ const REPORTS: [string, string[], Dates][] = [
   ["quarter", ["quarter"], MIDDLE],
   ["day", ["day"], { from: "2025-02-03", to: "2025-02-20" }],
 ]
+/** Найдрібніша група — період, а вище за нечасову є ще один. */
+const NESTED: typeof REPORTS = [
+  ["good, day", ["good", "day"], MIDDLE],
+  ["month, good, day", ["month", "good", "day"], MIDDLE],
+]
 const READERS = ["full", "narrow"] as const
 const seen = (reader: (typeof READERS)[number]) =>
   reader === "full" ? full : narrow
@@ -347,7 +352,7 @@ describe("every level of a report cut in time", () => {
     expect(rows).toEqual([{ apart: true }])
   })
 
-  it.each(REPORTS)(
+  it.each([...REPORTS, ...NESTED])(
     "%s: the numbers and the order of the movements, for a full and a narrow reader",
     async (_, groups, period) => {
       for (const reader of READERS) {
@@ -775,17 +780,21 @@ describe("periods without movements", () => {
       `2025-04-01/${goods.hole}`,
       "2.00",
     ])
-    // Самому місяцю нічим стояти, коли його залишок нуль і рухів немає.
+    // Під місяцем груп немає: рядок є лише там, де був рух, а залишок — той
+    // самий, що був би із сіткою.
     const alone = await table(session, {
       period: YEAR,
       groups: ["month"],
       measures,
     })
-    expect(alone.map(([key]) => key)).toEqual([
-      "",
-      ...months(2, 3, 4, 5, 6, 7, 8),
+    expect(alone).toEqual([
+      ["", "7.00"],
+      ["2025-02-01", "5.00"],
+      ["2025-03-01", "2.00"],
+      ["2025-05-01", "0.00"],
+      ["2025-06-01", "7.00"],
     ])
-    // Під місяцем ще й документ із товарами: рядки місяців ті самі, і їхній
+    // Під місяцем документ із товарами: рядки місяців ті самі, і їхній
     // залишок наростає за місяцями, а не за документами.
     const documents = await table(session, {
       period: YEAR,
@@ -802,15 +811,12 @@ describe("periods without movements", () => {
       ],
       ["year", "2027-06-30", ["2025-01-01", "2026-01-01", "2027-01-01"]],
     ] as const) {
-      expect(
-        (
-          await table(session, {
-            period: { from: "2025-01-01", to },
-            groups: [step],
-            measures,
-          })
-        ).slice(1)
-      ).toEqual(
+      const found = await table(session, {
+        period: { from: "2025-01-01", to },
+        groups: [step, "good"],
+        measures,
+      })
+      expect(found.filter(([key]) => key!.length === 10)).toEqual(
         starts.map((start) => [
           start,
           start === "2025-01-01" && step === "quarter" ? "2.00" : "7.00",
@@ -829,10 +835,100 @@ describe("periods without movements", () => {
     // Відкритий кінець — останній період із рухами.
     const open = await table(session, {
       period: { from: "2025-01-01", to: null },
-      groups: ["month"],
+      groups: ["month", "good"],
       measures,
     })
-    expect(open.map(([key]) => key)).toEqual(["", ...months(2, 3, 4, 5, 6)])
+    expect(
+      open.map(([key]) => key).filter((key) => !key!.includes("/"))
+    ).toEqual(["", ...months(1, 2, 3, 4, 5, 6)])
+  })
+
+  it("a period with no group below it but time has a row only where something moved", async () => {
+    const { session, movement } = await tenant()
+    const [moved, still, zero] = [
+      await newGood(),
+      await newGood(),
+      await newGood(),
+    ]
+    const at = (day: string) => `${day}T10:00:00.000Z`
+    const document = randomUUID()
+    await seedMovements(env.owner, [
+      movement({ at: at("2024-12-10"), good: moved, cents: 1000 }),
+      movement({ at: at("2024-12-10"), good: still, cents: 500 }),
+      movement({ at: at("2024-12-10"), good: zero, cents: 100 }),
+      movement({
+        at: at("2024-12-11"),
+        good: zero,
+        cents: 100,
+        type: "Expense",
+      }),
+      movement({ at: at("2025-01-03"), document, good: moved, cents: 200 }),
+      // Рух лише ресурсу, якого звіт не показує.
+      movement({ at: at("2025-01-07"), good: moved, cents: 0, units: 2 }),
+      movement({
+        at: at("2025-03-05"),
+        good: moved,
+        cents: 700,
+        type: "Expense",
+      }),
+    ])
+    const rows = (...groups: string[]) =>
+      table(session, {
+        period: { from: "2025-01-01", to: "2025-03-31" },
+        groups,
+        measures: ["opening", "closing"],
+      })
+    const goodDays = await rows("good", "day")
+    const total = ["", "15.00", "10.00"]
+    // Товар із залишком без рухів має рядок, хоч днів під ним немає.
+    expect(new Set(goodDays.map(([key]) => key))).toEqual(
+      new Set([
+        "",
+        still,
+        moved,
+        ...["2025-01-03", "2025-01-07", "2025-03-05"].map(
+          (day) => `${moved}/${day}`
+        ),
+      ])
+    )
+    expect(goodDays).toEqual(
+      expect.arrayContaining([
+        total,
+        [still, "5.00", "5.00"],
+        [moved, "10.00", "5.00"],
+        [`${moved}/2025-01-03`, "10.00", "12.00"],
+        [`${moved}/2025-01-07`, "12.00", "12.00"],
+        [`${moved}/2025-03-05`, "12.00", "5.00"],
+      ])
+    )
+    expect(await rows("year", "month")).toEqual([
+      total,
+      ["2025-01-01", "15.00", "10.00"],
+      ["2025-01-01/2025-01-01", "15.00", "17.00"],
+      ["2025-01-01/2025-03-01", "17.00", "10.00"],
+    ])
+    const levels = async (length: number, ...groups: string[]) =>
+      (await rows(...groups)).flatMap(([key]) =>
+        key !== "" && key!.split("/").length === length ? [key] : []
+      )
+    expect(await levels(1, "month", "recorder")).toEqual(months(1, 3))
+    // Під документом сітки немає, тож і місяців без рухів над ним.
+    expect(await levels(1, "month", "recorder", "good")).toEqual(months(1, 3))
+    // Товар стоїть у кожному місяці, де має залишок, а день — лише з рухом.
+    expect(await levels(1, "month", "good", "day")).toEqual(months(1, 2, 3))
+    expect(new Set(await levels(2, "month", "good", "day"))).toEqual(
+      new Set(
+        months(1, 2, 3).flatMap((month) => [
+          `${month}/${moved}`,
+          `${month}/${still}`,
+        ])
+      )
+    )
+    expect(await levels(3, "month", "good", "day")).toEqual([
+      `2025-01-01/${moved}/2025-01-03`,
+      `2025-01-01/${moved}/2025-01-07`,
+      `2025-03-01/${moved}/2025-03-05`,
+    ])
   })
 
   it("a row stands while any resource has a balance, shown or not", async () => {
@@ -848,10 +944,12 @@ describe("periods without movements", () => {
     ])
     const at = {
       period: { from: "2025-01-01", to: "2025-04-30" },
-      groups: ["month"],
+      groups: ["month", "good"],
     }
     const keys = async (measures: readonly MeasureName[]) =>
-      (await table(session, { ...at, measures })).map(([key]) => key)
+      (await table(session, { ...at, measures }))
+        .map(([key]) => key)
+        .filter((key) => !key!.includes("/"))
     // Перелік рядків не залежить від того, які показники показано.
     for (const measures of [["closing"], ["closing", "unitsClosing"]] as const)
       expect(await keys(measures)).toEqual(["", ...months(1, 2, 3, 4)])
