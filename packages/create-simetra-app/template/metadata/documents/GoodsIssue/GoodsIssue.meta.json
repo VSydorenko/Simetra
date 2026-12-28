@@ -73,7 +73,7 @@
   "events": [
     {
       "event": "filling",
-      "whenChanged": ["lines.product", "date"]
+      "whenChanged": ["lines.product"]
     }
   ],
   "attributes": [

@@ -6,8 +6,8 @@ import config from "../simetra.config.ts"
 import { ROOT, runSimetra } from "./run-process.mjs"
 
 // Комітяться лише каталоги рантайму й клієнта, два файли типів (імена коду
-// інтерфейсу й сутності: ними типізують модулі об'єктів) і реєстрація коду форм,
-// яку застосунок передає `simetraApp`. Решту артефактів
+// інтерфейсу й сутності: ними типізують модулі об'єктів), реєстрація коду форм,
+// яку застосунок передає `simetraApp`, і мапа серверних модулів для рантайму. Решту артефактів
 // `compile --out` (знімок, SQL) застосунок не читає.
 export const CATALOG_FILES = [
   "runtime-catalog.json",
@@ -15,11 +15,12 @@ export const CATALOG_FILES = [
   "interface-names.d.ts",
   "entities.d.ts",
   "object-forms.ts",
+  "object-modules.server.ts",
 ]
 
 /**
  * Компілює проєкт метаданих і кладе в `outDir` каталоги рантайму й клієнта,
- * файли типів і реєстрацію коду форм (`CATALOG_FILES`).
+ * файли типів, реєстрацію коду форм і мапу модулів (`CATALOG_FILES`).
  */
 export async function generateCatalogs(outDir, root = ROOT) {
   const scratch = mkdtempSync(join(tmpdir(), "simetra-template-"))

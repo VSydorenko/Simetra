@@ -686,6 +686,61 @@ describe("createCommandRuntime", () => {
     })
   })
 
+  // Файл модуля є, а в мапі його немає: правило об'єкта мовчки не діяло б.
+  describe("the module files of the objects and the modules", () => {
+    const withModule = runtimeCatalogSchema.parse({
+      ...catalog,
+      objects: catalog.objects.map((o) =>
+        o.name === "Client" ? { ...o, hasModule: true } : o
+      ),
+    })
+    const start = (
+      runtimeCatalog: typeof catalog,
+      objectModules: CommandRuntimeOptions["objectModules"]
+    ) => {
+      const db = fakeDatabase({ query: (text) => answer(text, runtimeCatalog) })
+      return {
+        db,
+        runtime: createCommandRuntime({
+          database: db.database,
+          catalog: runtimeCatalog,
+          ...(objectModules === undefined ? {} : { objectModules }),
+        }),
+      }
+    }
+
+    it.each<[string, CommandRuntimeOptions["objectModules"], RegExp]>([
+      [
+        "no modules given",
+        undefined,
+        /"Catalog\.Client".*object-modules\.server\.ts.*\[object-modules\.module-missing\]/,
+      ],
+      [
+        "the module of another object only",
+        { "Catalog.Ticket": {} },
+        /"Catalog\.Client".*\[object-modules\.module-missing\]/,
+      ],
+      [
+        "a module file without a default export",
+        { "Catalog.Client": undefined } as never,
+        /"Catalog\.Client".*export default.*\[object-modules\.no-default\]/,
+      ],
+    ])("refuses before the database: %s", async (_, modules, message) => {
+      const { db, runtime } = start(withModule, modules)
+      await expect(runtime).rejects.toThrow(message)
+      expect(db.calls).toEqual([])
+    })
+
+    it.each<[string, typeof catalog, CommandRuntimeOptions["objectModules"]]>([
+      ["the module is given", withModule, { "Catalog.Client": {} }],
+      ["without modules on purpose", withModule, "none"],
+      // Зайвий у мапі модуль виконується, тож правила не губить
+      ["a module without a file", catalog, { "Catalog.Client": {} }],
+    ])("starts: %s", async (_, c, modules) => {
+      expect((await start(c, modules).runtime).catalog).toEqual(c)
+    })
+  })
+
   it("rejects an invalid catalog before the database", async () => {
     const db = fakeDatabase({ query: () => ({}) })
     await expect(

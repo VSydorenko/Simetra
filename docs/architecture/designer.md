@@ -226,7 +226,8 @@ MCP  simetra mcp│  src/mcp ─┼─► src/tools: каталог + invoke ─
 `simetra compile --all` знаходить кожну теку метаданих (за
 `*metadata/project.meta.json`) у піддереві поточної теки; `--staged` компілює
 вміст індексу Git. У цьому репо це `pnpm metadata:check` (pre-commit — з
-`--staged`, CI — без); у проєкті споживача — той самий режим.
+`--staged`, CI — з `--base`, спільним предком із базовою гілкою); у проєкті
+споживача — той самий режим.
 
 ## 4. Два проєкти
 

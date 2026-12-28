@@ -120,7 +120,10 @@ export interface ToolContext {
    * розробника `roles`) інструмент бере звідси, а не з входу, який пише агент.
    */
   env?: Readonly<Record<string, string | undefined>>
-  /** Вміст теки в `HEAD`: лише CLI його дає, MCP змін поза `fix` не перевіряє. */
+  /**
+   * Вміст теки в `HEAD` або в спільному предку з `--base`: лише CLI його дає,
+   * MCP змін поза `fix` не перевіряє.
+   */
   baseline?: ReadonlyMap<string, string>
 }
 
@@ -296,7 +299,7 @@ export interface InvokeOptions {
   /** Хто викликає: від цього залежить, як підказка радить дати підключення. */
   channel: "cli" | "mcp"
   database?: DatabaseResource
-  /** Базовий стан для полів, призначених раз (див. `ToolContext.baseline`). */
+  /** Базовий стан, з яким порівнює `compile` (див. `ToolContext.baseline`). */
   baseline?: ReadonlyMap<string, string>
   /**
    * Ім'я змінної середовища з рядком підключення, зафіксоване при запуску:

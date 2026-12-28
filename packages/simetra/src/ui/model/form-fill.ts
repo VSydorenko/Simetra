@@ -95,9 +95,16 @@ export interface FillRunner {
   typed(): void
   /**
    * A value was written, by the person or by the form code; `before` — what
-   * stood there, `undefined` when it is not known or the line is new.
+   * stood there, `undefined` when it is not known or the line is new. `by` — the edit of
+   * the person it comes from: the place itself when they entered it, another one
+   * when the form code wrote it, none for the values of an added line.
    */
-  mark(change: FillChange, revision: number, before: unknown): void
+  mark(
+    change: FillChange,
+    revision: number,
+    before: unknown,
+    by: FillChange | undefined
+  ): void
   /** Remembers the list; the result puts it back when the form code failed. */
   checkpoint(): () => void
   /** The line is gone with everything written in it. */
@@ -150,6 +157,17 @@ export const sameInput = (
   (dayWithoutTime(attribute, a) === undefined
     ? sameFieldValue(attribute, a, b)
     : a === b)
+
+const valueAt = (
+  host: FormHost,
+  { section, rowId, attribute }: FillChange
+): unknown =>
+  entryOf(
+    section === undefined
+      ? host.header()
+      : (host.lines(section).find(({ key }) => key === rowId)?.values ?? {}),
+    attribute
+  ) ?? null
 
 const refusedLines = (draft: Draft, section: string) =>
   entryOf(draft.sections, section)?.errors ?? {}
@@ -212,7 +230,8 @@ export function filledLines(
   section: CatalogEntrySection,
   rows: readonly Line[],
   lines: readonly DraftLine[],
-  errors: SectionErrors = {}
+  errors: SectionErrors = {},
+  keeps: (rowId: string, attribute: string) => boolean = () => false
 ): { lines: readonly DraftLine[]; errors: SectionErrors } | undefined {
   const byKey = new Map(lines.map((line) => [line.key.toLowerCase(), line]))
   const written = new Set(sectionLineFields(section).map(({ name }) => name))
@@ -230,7 +249,8 @@ export function filledLines(
           attribute,
           before && (entryOf(before.values, name) ?? null),
           value
-        )
+        ) ||
+        (before !== undefined && keeps(before.key, name))
         ? []
         : [[name, value] as const]
     })
@@ -260,11 +280,13 @@ export function filledLines(
 /**
  * Puts the answer into the draft as one part of the running transition;
  * `false` — a section it changes takes no lines now, and nothing is written.
+ * Asks `keeps` only about a place where the answer differs from the draft.
  */
 function apply(
   entry: CatalogEntry,
   host: FormHost,
-  { values = {}, tabularSections = {} }: Filled
+  { values = {}, tabularSections = {} }: Filled,
+  keeps: (place: FillChange) => boolean
 ): boolean {
   // Рядки першими: шапка без них показала б суму за ціни, яких у них немає.
   const sections = entry.tabularSections.flatMap((section) => {
@@ -275,7 +297,8 @@ function apply(
         section,
         rows,
         host.lines(section.name),
-        refusedLines(host.draft(), section.name)
+        refusedLines(host.draft(), section.name),
+        (rowId, attribute) => keeps({ section: section.name, rowId, attribute })
       )
     return after === undefined ? [] : [{ name: section.name, ...after }]
   })
@@ -286,7 +309,8 @@ function apply(
     if (
       value === undefined ||
       entryOf(host.draft().fields, name)?.error !== undefined ||
-      sameInput(attribute, entryOf(host.header(), name), value)
+      sameInput(attribute, entryOf(host.header(), name), value) ||
+      keeps({ attribute: name })
     )
       continue
     const encoded = encodeWrittenValue(attribute, value, name, "attribute")
@@ -330,13 +354,25 @@ export function fillRunner(
       JSON.stringify([section, attribute])
     )
   )
+  const asks = ({ section, attribute }: FillChange) =>
+    watched.has(JSON.stringify([section, attribute]))
 
   let owner: Owner | undefined
   let opening = opens
-  /** У порядку останньої зміни. */
+  /**
+   * У порядку останньої зміни. Враховане відповіддю (`answered`) у запит не йде,
+   * а лишається до збереження: інакше друга відповідь перезаписала б введене,
+   * яке пережило першу.
+   */
   let changed = new Map<
     string,
-    { readonly change: FillChange; readonly revision: number }
+    {
+      readonly change: FillChange
+      readonly revision: number
+      /** Правка людини, з якої пішов запис. */
+      readonly by: string | undefined
+      readonly answered: boolean
+    }
   >()
   /**
    * Значення змінених місць у мить останньої застосованої відповіді, а до неї —
@@ -412,6 +448,7 @@ export function fillRunner(
     if (opening) return { type: "new" }
     const draft = host.draft()
     const known = [...changed.values()]
+      .filter(({ answered }) => !answered)
       .map(({ change }) => change)
       .filter(({ section, rowId, attribute }) =>
         section === undefined
@@ -421,11 +458,7 @@ export function fillRunner(
               attribute
             ) === undefined
       )
-    return known.some(({ section, attribute }) =>
-      watched.has(JSON.stringify([section, attribute]))
-    )
-      ? { type: "change", changed: known }
-      : undefined
+    return known.some(asks) ? { type: "change", changed: known } : undefined
   }
 
   function pump() {
@@ -444,7 +477,7 @@ export function fillRunner(
     if (cause === undefined) return
     const abort = new AbortController()
     const mine = { draft: host.draft(), abort }
-    const sent = cause.type === "change" ? cause.changed.map(idOf) : []
+    const sent = cause.type === "change" ? cause.changed : []
     attempt = mine
     failure = undefined
     const { key } = host
@@ -481,7 +514,68 @@ export function fillRunner(
     wanted = false
   }
 
-  function settled(asked: Draft, sent: readonly string[], answer: FillOutcome) {
+  /**
+   * Чи може зміна бути причиною для місця: клітинці — зміна у своєму рядку чи в
+   * шапці, полю шапки — будь-яка; саме місце собі не причина.
+   */
+  const isCause = (change: FillChange, place: FillChange) =>
+    asks(change) &&
+    idOf(change) !== idOf(place) &&
+    (place.section === undefined ||
+      change.section === undefined ||
+      change.rowId === place.rowId)
+
+  /**
+   * Людина ввела це пізніше за причину. Наслідок самої цієї правки, який записав
+   * код форми, причиною проти неї не є.
+   */
+  function isLater(place: FillChange): boolean {
+    const own = idOf(place)
+    const order = [...changed.values()]
+    const at = order.findIndex(({ change }) => idOf(change) === own)
+    return (
+      order[at]?.by === own &&
+      !order
+        .slice(at + 1)
+        .some(({ change, by }) => by !== own && isCause(change, place))
+    )
+  }
+
+  /**
+   * Залишене людині — завершена правка: залежні від неї значення у відповіді
+   * пораховано за іншим. Сервер питаємо про неї ще раз, лише коли відповідь
+   * мала іншу причину. Зупинка: причина, через яку місце питає знову, сама
+   * лишеною не буває, а лишені однією відповіддю одне одному не причини. Тож
+   * відповідь закриває причину кожного повтору.
+   */
+  function keepLater(
+    host: FormHost,
+    kept: ReadonlySet<string>,
+    sent: readonly FillChange[]
+  ) {
+    const places = [...changed].filter(([id]) => kept.has(id))
+    for (const [id, one] of places) {
+      const { change } = one
+      if (!asks(change) || !sent.some((cause) => isCause(cause, change)))
+        continue
+      // Відповідь застосовано, тож точка відліку місця — те, що в ньому стоїть.
+      const previous = valueAt(host, change)
+      seen.set(id, previous)
+      changed.set(id, {
+        ...one,
+        change: { ...change, previous },
+        answered: false,
+      })
+      wanted = true
+    }
+    host.filled(places.map(([, { change }]) => change))
+  }
+
+  function settled(
+    asked: Draft,
+    sent: readonly FillChange[],
+    answer: FillOutcome
+  ) {
     attempt = undefined
     const host = owner!.host()
     // Чернетка незмінна: інший об'єкт — інші ревізія, покоління чи база.
@@ -490,20 +584,33 @@ export function fillRunner(
       return
     }
     if (answer.status === "refused") return refuse(answer.error, asked)
+    const kept = new Set<string>()
+    const keeps = (place: FillChange) => {
+      const later = isLater(place)
+      if (later) kept.add(idOf(place))
+      return later
+    }
     if (opening) {
       opening = false
       host.begin?.(answer)
       // Рядок пішов уперед чужою версією: саме це не мине, тож і питати знову
       // нічого, доки людина не вирішить розбіжність.
-    } else if (!apply(entry, host, answer))
+    } else if (!apply(entry, host, answer, keeps))
       return refuse({ code: "command.conflict" }, asked)
     // Місце з відмовою кодека в запиті не було: воно ще чекає свого.
-    for (const id of sent) changed.delete(id)
-    seen = new Map([...seen].filter(([id]) => changed.has(id)))
-    host.filled()
-    const kept = waits
+    for (const change of sent) {
+      const id = idOf(change)
+      changed.set(id, { ...changed.get(id)!, answered: true })
+    }
+    seen = new Map(
+      [...seen].filter(([id]) => changed.get(id)?.answered === false)
+    )
+    keepLater(host, kept, sent)
+    // Залишене просить ще одного запиту: «Зберегти» чекає і його.
+    if (wanted && causeOf(host) !== undefined) return
+    const action = waits
     waits = undefined
-    if (kept !== undefined) host.perform(kept)
+    if (action !== undefined) host.perform(action)
   }
 
   return {
@@ -518,7 +625,7 @@ export function fillRunner(
       retrying = false
       forgo()
     },
-    mark(change, revision, before) {
+    mark(change, revision, before, by) {
       const id = idOf(change)
       if (!seen.has(id)) seen.set(id, before)
       const from = seen.get(id)
@@ -526,6 +633,8 @@ export function fillRunner(
       changed.set(id, {
         change: from === undefined ? change : { ...change, previous: from },
         revision,
+        by: by && idOf(by),
+        answered: false,
       })
     },
     checkpoint() {
