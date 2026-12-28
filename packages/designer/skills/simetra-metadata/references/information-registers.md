@@ -3,8 +3,9 @@
 An information register keeps one record per key: the scope, the dimensions and,
 in a periodic register, the period.
 
-Contents: periodicity; writing records from code; `expected`; refusals of a
-write; who may write; posting refused; a plan that refuses the periodicity.
+Contents: periodicity; writing records from code; writing records from a screen
+(`writeRecords`); `expected`; refusals of a write; who may write; posting
+refused; a plan that refuses the periodicity.
 
 ```json
 {
@@ -127,6 +128,130 @@ await runtime.run(session, [
 - The price on a date is `sliceLast`: read
   `source: { virtualTable: "sliceLast", at }` and name the products in `where`
   with `in`. It gives the last record up to `at`, and no row when there is none.
+
+## Write records from a screen: `writeRecords`
+
+A screen writes with `writeRecords` of `useWriter()` (`writerOf(runtime)`
+outside React), not with `runtime.run`: the call is a mutation with a status, and
+the views of the register are read again after it. The operations are those of
+`write`, by logical names, all over one register, and `merge` and `replace`
+always take `expected`.
+
+`expected` is what the person saw **when the edit began**: the `values` of the
+shown row, kept with the typed text. The row shown at the moment of the save may
+already carry a change of someone else. Pass `values` whole: the writer removes
+what the server does not compare. Take the key of an existing record in `filter`
+from the read row too: the database stores the `period` cut, and another moment
+in `filter` throws `data.perform-payload-invalid`.
+
+```tsx
+import { useState } from "react"
+import type { Mutation } from "simetra/data"
+import { useMutation, useResult, useWriter } from "simetra/data/react"
+
+const register = { kind: "InformationRegister", name: "Prices" } as const
+
+// `period` comes from the row of the list the person opened.
+function PriceEditor(key: {
+  company: string
+  product: string
+  period: string
+}) {
+  // A view of one record: the whole key in `where`.
+  const view = useResult({
+    query: {
+      register,
+      source: "records",
+      where: {
+        and: [
+          { attribute: "company", op: "eq", value: key.company },
+          { attribute: "product", op: "eq", value: key.product },
+          { attribute: "period", op: "eq", value: key.period },
+        ],
+      },
+    },
+  })
+  const writer = useWriter()
+  const [edit, setEdit] = useState<{
+    price: string
+    expected: readonly Record<string, unknown>[]
+  }>()
+  const [saving, setSaving] = useState<Mutation>()
+  const status = useMutation(saving)
+
+  // Judge the view only when both hold.
+  const confirmed = view.status === "ready" && !view.isUnconfirmed
+  const row = view.rows[0]
+
+  const begin = () =>
+    row &&
+    setEdit({ price: String(row.values.price), expected: [row.values] })
+
+  const save = () =>
+    edit &&
+    setSaving(
+      writer.writeRecords("InformationRegister.Prices", [
+        {
+          mode: "merge",
+          filter: key,
+          records: [{ price: edit.price }],
+          expected: edit.expected,
+        },
+      ])
+    )
+
+  // After `conflict` or `unknown`: the person has compared the typed value with
+  // the confirmed one and keeps editing. No row means the record was removed.
+  const resume = () => {
+    if (!edit || !confirmed) return
+    if (status?.state === "conflict") status.cancel()
+    else if (status?.state === "unknown") status.dismiss()
+    else return
+    setEdit({ ...edit, expected: row ? [row.values] : [] })
+  }
+  // …render the input, the buttons and, when `confirmed`, the current value.
+}
+```
+
+`useResult` takes `{ kind, name }`, `writeRecords` takes `"Kind.Name"`. A new
+record has `expected: []`.
+
+The views keep the previous values until the answer, and two writes of one
+record do not wait for each other, so disable Save while `status?.state` is
+`"pending"`. The status after the answer:
+
+| `state` | Meaning | What the screen does |
+| --- | --- | --- |
+| `settled` | written | close the editor |
+| `conflict` | the record differs from `expected`, nothing is written | wait for `confirmed`, show that value next to the typed one, `cancel()`; save again with the new `expected` only when the person decides |
+| `unknown` | the answer is lost, the write may stand | wait for `confirmed`, compare, `dismiss()` |
+| `failed` | refused, nothing is written; the views are not read again | show `status.error`, `cancel()` |
+| `dropped` | the runtime closed before the answer | nothing to repeat on this runtime |
+
+There is no `retry` and no `overwrite`: a repeat is a new call. A repeat with the
+old `expected` does no harm: if the first write reached the database, it ends in
+`conflict`. `error.operationIndex` names the refused operation.
+
+Change of a key and removal are the same two operations as in code, above:
+
+```ts
+writer.writeRecords("InformationRegister.Prices", [
+  {
+    mode: "replace",
+    filter: { company, product, period: seen.period },
+    records: [],
+    expected: [seen], // `values` of the row when the edit began
+  },
+  {
+    mode: "merge",
+    filter: { company, product, period: newPeriod },
+    records: [{ price }],
+    expected: [],
+  },
+])
+```
+
+Removal is the first operation alone.
 
 ## `expected`: do not erase a change of someone else
 
