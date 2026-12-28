@@ -249,7 +249,7 @@ describe("fill: the order of the steps", () => {
     })
     expect(db.calls).toEqual([])
     expect(hook).not.toHaveBeenCalled()
-    expect(recordsOf(log)[0]!.cause?.message).toContain("fill.admit-missing")
+    expect(recordsOf(log)[0]!.cause?.message).toContain("runtime.admit-missing")
   })
 
   it("a host without modules refuses with the reason", async () => {

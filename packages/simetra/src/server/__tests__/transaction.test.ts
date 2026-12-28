@@ -52,6 +52,7 @@ import {
   ORGANIZATION,
   ROOT,
   OPEN,
+  admitCreate,
   BEGIN,
   CURRENT_USER,
   ROLE,
@@ -1758,7 +1759,12 @@ describe("command time budget", () => {
       fate: "not_applied",
       code: "command.timeout",
     })
-    expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
+    expect(db.calls).toEqual([
+      ...OPEN,
+      admitCreate("client"),
+      ROLLBACK,
+      { release: false },
+    ])
   })
 
   it("checks the budget before ctx.read in a hook", async () => {
@@ -1777,7 +1783,12 @@ describe("command time budget", () => {
       fate: "not_applied",
       code: "command.timeout",
     })
-    expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
+    expect(db.calls).toEqual([
+      ...OPEN,
+      admitCreate("client"),
+      ROLLBACK,
+      { release: false },
+    ])
   })
 })
 

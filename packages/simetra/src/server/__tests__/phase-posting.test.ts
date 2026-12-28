@@ -289,14 +289,20 @@ describe("lock and reopen phases of a document update", () => {
     ])
   })
 
-  it("checks the version in the lock for an object with beforeWrite and expectedValues", async () => {
+  it("the lock judges the fields of an object with beforeWrite too: a stale version is no conflict", async () => {
     const w = world({ version: 10, posted: false })
-    const { result } = await run(w, upd({ expectedValues: { code: "A" } }, 3), {
-      "Document.Doc": { beforeWrite: ({ draft }) => draft },
-    })
-    expect(await failureOf(result)).toMatchObject({
-      code: "command.conflict",
-    })
+    const { db, result } = await run(
+      w,
+      upd({ expectedValues: { code: "A" } }, 3),
+      {
+        "Document.Doc": { beforeWrite: ({ draft }) => draft },
+      }
+    )
+    const { operations } = await result
+    expect(kernelParams(db, "lock")).toEqual([LOCK_BY_FIELDS])
+    expect(operations).toMatchObject([
+      { previousVersion: 10, writtenVersion: 11 },
+    ])
   })
 })
 
@@ -818,6 +824,45 @@ describe("markDeletion of a document unposts it itself (#1409)", () => {
     expect(changes).toHaveLength(1)
   })
 
+  // Зняття позначки проведення не чіпає, але хук стоїть за замком і тут.
+  it.each([
+    ["with beforeWrite takes the lock and does not unpost", true],
+    ["without a hook goes straight to the core", false],
+  ])("a removal of the mark %s", async (_, hooked) => {
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(
+      w,
+      unmark,
+      hooked
+        ? {
+            "Document.Doc": {
+              beforeWrite: ({ draft }) => {
+                w.log.push("beforeWrite")
+                return draft
+              },
+            },
+          }
+        : {}
+    )
+    const { operations } = await result
+    expect(w.log).toEqual([
+      ...(hooked ? ["lock", "beforeWrite"] : []),
+      "mark_deletion",
+    ])
+    expect(operations).toMatchObject([
+      { previousVersion: 10, writtenVersion: 11 },
+    ])
+  })
+
+  it("a removal of the mark of a posted row with beforeWrite is judged by the core, not unposted", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, unmark, {
+      "Document.Doc": { beforeWrite: ({ draft }) => draft },
+    })
+    expect(await failureOf(result)).toMatchObject({ code: "command.invalid" })
+    expect(w.log).toEqual(["lock", "mark_deletion"])
+  })
+
   // Скасування — сигнальна фаза (docs/architecture/realtime.md «Злиття»), хоч
   // запису в наборі змін і не дає: на порозі 1 режим злиття вмикає вже воно,
   // тож пару повідомляє `invalidate` після ядра позначки.
@@ -1001,7 +1046,7 @@ describe("the version carrier", () => {
       action: "create",
       object: DOC,
       id: ID,
-      values: { code: "A" },
+      values: { code: "A", company: COMPANY },
     } as Operation
     const { db, result } = await run(w, [create, act("post")])
     await result
@@ -1124,9 +1169,9 @@ describe("the version carrier", () => {
 })
 
 describe("static refusals of the batch rule", () => {
-  const refusal = (input: unknown, hooks = {}) => {
+  const refusal = (input: unknown) => {
     try {
-      prepareInput(docCatalog, input, { ...PREPARE, objectModules: hooks })
+      prepareInput(docCatalog, input, PREPARE)
     } catch (e) {
       if (e instanceof CommandFailure) return e.error
       throw e
@@ -1159,15 +1204,30 @@ describe("static refusals of the batch rule", () => {
     ["[update by fields, update by fields]", [fields, fields]],
     [
       "[create, post]",
-      [{ action: "create", object: DOC, id: ID }, act("post")],
+      [
+        {
+          action: "create",
+          object: DOC,
+          id: ID,
+          values: { company: COMPANY },
+        },
+        act("post"),
+      ],
     ],
   ])("accepts %s", (_, input) => {
     expect(refusal(input)).toBeUndefined()
   })
 
-  it("treats expectedValues with beforeWrite as the version kind", () => {
-    const hooks = { "Document.Doc": { beforeWrite: () => ({}) } }
-    expect(refusal([fields, act("post")], hooks)).toBeUndefined()
+  it("[update by fields, post] is refused also with beforeWrite, before the database", async () => {
+    const w = world({ version: 3, posted: false })
+    const { db, result } = await run(w, [fields, act("post")] as Operation[], {
+      "Document.Doc": { beforeWrite: ({ draft }) => draft },
+    })
+    expect(await failureOf(result)).toMatchObject({
+      code: "command.invalid",
+      path: "expectedVersion",
+    })
+    expect(db.calls).toEqual([])
   })
 
   it("refuses post and unpost on an object without them before the database", () => {

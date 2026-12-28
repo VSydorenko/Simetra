@@ -82,7 +82,11 @@ export interface HookContext {
    * Works in `filling` and `beforeWrite`.
    */
   at(value?: string | null): string
-  /** The row of the phase. */
+  /**
+   * Runs an operation in the same transaction and returns the row of its phase.
+   * The calls of one hook run one after another, also when the hook starts them
+   * together. `beforeWrite` has no `run`.
+   */
   run(
     operation: Exclude<
       HookOperation,
@@ -125,6 +129,7 @@ export interface HookContext {
    * deletion mark spreads to, only `code` reaches the caller, as `reason`.
    */
   reject(code: string, options?: RejectOptions): never
+  /** Runs `fn` after the commit, at most once; `beforeWrite` has none. */
   afterCommit(fn: () => unknown): void
   /**
    * Adds an application event to the technical journal of the call: it stays in
@@ -143,6 +148,16 @@ export interface HookContext {
     attributes?: Record<string, string | number | boolean>
   }): void
 }
+
+/**
+ * The context of `beforeWrite`: `HookContext` without the methods that write.
+ * The hook runs before the row is stored, so it reads, changes its draft and
+ * may refuse. Write another object in `onWrite`; when the row must refer to a
+ * new object, send a batch whose first operation creates it. At run time `run`
+ * and `afterCommit` fail the command with `command.internal` for as long as a
+ * `beforeWrite` runs, also through the `ctx` an outer hook kept.
+ */
+export type BeforeWriteContext = Omit<HookContext, "run" | "afterCommit">
 
 /**
  * What a rejection of the application points at (`docs/architecture/posting.md`
@@ -274,8 +289,13 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     source?: FillSource
     draft: FillDraft<E>
   }): FillResult<E> | Promise<FillResult<E>>
+  /**
+   * Changes the draft or refuses, before the row is stored. It runs only after
+   * the database admitted the person: an existing row is already locked and
+   * read as the last writer left it. The core judges the result once more.
+   */
   beforeWrite?(args: {
-    ctx: HookContext
+    ctx: BeforeWriteContext
     draft: Draft<E>
   }): Draft<E> | Promise<Draft<E>>
   onWrite?(args: { ctx: HookContext; row: WrittenRow<E> }): void | Promise<void>

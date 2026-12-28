@@ -2,14 +2,14 @@ import { inspect } from "node:util"
 import { describe, expect, it } from "vitest"
 import {
   CommandFailure,
-  type HookContext,
+  type BeforeWriteContext,
   type ObjectModule,
   type RejectOptions,
 } from "simetra/model"
 import { createDataHandler } from "../data-handler"
 import { mapDatabaseError } from "../errors"
 import { fullSink } from "./diagnostics-support"
-import { catalog } from "./fixtures"
+import { COMPANY, OTHER, catalog } from "./fixtures"
 import { handlerRecorder } from "./handler-recorder"
 import { create, session, setup } from "./harness"
 
@@ -44,9 +44,9 @@ const world = async (modules: Record<string, ObjectModule<object>>) => {
   }
 }
 
-const refusing = (reject: (ctx: HookContext) => unknown) => ({
+const refusing = (reject: (ctx: BeforeWriteContext) => unknown) => ({
   "Catalog.Client": {
-    beforeWrite: ({ ctx }: { ctx: HookContext }) => reject(ctx) as never,
+    beforeWrite: ({ ctx }: { ctx: BeforeWriteContext }) => reject(ctx) as never,
   },
 })
 
@@ -74,7 +74,12 @@ describe("message of ctx.reject", () => {
         subject: session.sub,
         request: {
           type: "run",
-          operation: { action: "create", object: clientId, id: ID, values: {} },
+          operation: {
+            action: "create",
+            object: clientId,
+            id: ID,
+            values: { company_id: COMPANY },
+          },
           kernels: { [clientId]: clientHash },
         },
       },
@@ -150,20 +155,19 @@ describe("message of ctx.reject", () => {
 
 describe("a refusal of a phase started by ctx.run", () => {
   it("names its own object and no path, though the object is of the same kind", async () => {
-    let outer = true
     const { runtime } = await world({
       "Catalog.Client": {
-        async beforeWrite({ ctx, draft }) {
-          if (!outer)
-            return ctx.reject("client-closed", { path: "code", message })
-          outer = false
+        beforeWrite: ({ ctx, draft }) =>
+          ctx.id === ID
+            ? draft
+            : ctx.reject("client-closed", { path: "code", message }),
+        async onWrite({ ctx }) {
           await ctx.run({
             action: "create",
             object: CLIENT,
-            id: ID,
-            values: {},
+            id: OTHER,
+            values: { company: COMPANY },
           })
-          return draft
         },
       },
     })

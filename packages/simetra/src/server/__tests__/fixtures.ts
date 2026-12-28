@@ -206,6 +206,7 @@ export function commandObject(
     table: { schema: "public", name: table },
     // Після `rest`: розгорнутий запис несе факти своїх старих операцій.
     lock: lockOf(table, operations),
+    admit: rest.admit ?? { schema: "public", name: `${table}_admit` },
     operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
   })
@@ -407,9 +408,8 @@ export const linkCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   objects: [...catalog.objects, region, link],
 })
 
-/** Третій аргумент `prepareInput`: межі сталі, модулів об'єктів немає. */
+/** Третій аргумент `prepareInput`: сталі межі. */
 export const PREPARE = {
   maxBatch: BATCH_MAX,
   maxTabularLines: TABULAR_LINES_MAX,
-  objectModules: {},
 }
