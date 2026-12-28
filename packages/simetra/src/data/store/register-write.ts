@@ -100,6 +100,16 @@ export function createRegisterWrites(deps: {
     fate: fateAtClose(attempt.trace),
   })
 
+  /**
+   * Відмова більше не чекає людини: стан лишає від неї код і долю, бо текст і
+   * шляхи описують набране (`client-write.md` «Відмова стирається разом із
+   * вмістом»). Розв'язаний `settled` тримає свій результат цілим.
+   */
+  function strip(attempt: Attempt, { error }: Refusal) {
+    attempt.result = Object.freeze({ ok: false, error: bareRefusal(error) })
+    attempt.refusal = undefined
+  }
+
   function statusOf(attempt: Attempt): MutationStatus {
     if (attempt.refusal !== undefined) {
       if (closedBy === undefined) return attempt.refusal
@@ -109,12 +119,7 @@ export function createRegisterWrites(deps: {
         state: "dropped",
         error: closeErrorOf(attempt, closedBy),
       })
-      // Текст і шляхи відмови — іншої сесії: після «Прибрати» їх уже не видно.
-      attempt.result = Object.freeze({
-        ok: false,
-        error: bareRefusal(attempt.refusal.error),
-      })
-      attempt.refusal = undefined
+      strip(attempt, attempt.refusal)
     }
     return outsideStatus(attempt.outside, attempt.result, notify)
   }
@@ -122,7 +127,7 @@ export function createRegisterWrites(deps: {
   /** Дія людини над відмовою; дія зі старого знімка нічого не міняє. */
   const act = (attempt: Attempt) => (): boolean => {
     if (closedBy !== undefined || attempt.refusal === undefined) return false
-    attempt.refusal = undefined
+    strip(attempt, attempt.refusal)
     recordAction(attempt.outside)
     notify()
     return true

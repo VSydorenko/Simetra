@@ -335,6 +335,12 @@ describe("`isUnconfirmed` of a view", () => {
   })
 })
 
+/** Що лишається від конфлікту після дії людини чи закриття. */
+const BARE_CONFLICT = {
+  ...{ code: "command.conflict", fate: "not_applied" },
+  object: { kind: "InformationRegister", name: "Rates" },
+}
+
 /** Осідання й дія, яка прибирає відмову. */
 async function refused(m: Mutation) {
   const result = await m.settled
@@ -372,7 +378,13 @@ describe("a refused register write", () => {
     expect(status.cancel()).toBe(true)
     expect(status.cancel()).toBe(false)
     expect(heard).toEqual(["settled"])
-    expect(mutationStatus(m)).toEqual({ id: m.id, state: "settled", result })
+    expect(mutationStatus(m)).toEqual({
+      ...{ id: m.id, state: "settled" },
+      result: { ok: false, error: BARE_CONFLICT },
+    })
+    // Відданий через `settled` результат — справа його тримача.
+    expect(result.error).toMatchObject({ operationIndex: 0 })
+    expect(await m.settled).toBe(result)
   })
 
   it("the refusal of the second operation names it, and the first is not written", async () => {
@@ -450,6 +462,36 @@ describe("a refused register write", () => {
     await settle()
     expect(h.reads()).toBe(before)
     expect(shown(h.view)).toEqual(["ready", "41"])
+    // Шлях і реквізити відмови описують набране: після дії їх немає.
+    if (status.state !== "failed") throw new Error("not failed")
+    status.cancel()
+    const { code, fate, object } = error
+    expect(mutationStatus(m)).toEqual({
+      ...{ id: m.id, state: "settled" },
+      result: { ok: false, error: { code, fate, object } },
+    })
+  })
+
+  it("a dismissed `unknown` keeps no text of the refusal", async () => {
+    const h = await opened(
+      refusing({
+        code: "command.internal",
+        fate: "unknown",
+        message: { en: "41.5 USD" },
+      })
+    )
+    const m = h.core.writeRecords(RATES, [mergeRate("43", rateRow("41"))])
+    const { result, status } = await refused(m)
+    expect(result.error).toMatchObject({ message: { en: "41.5 USD" } })
+    if (status.state !== "unknown") throw new Error("not unknown")
+    status.dismiss()
+    expect(mutationStatus(m)).toEqual({
+      ...{ id: m.id, state: "settled" },
+      result: {
+        ok: false,
+        error: { code: "command.internal", fate: "unknown" },
+      },
+    })
   })
 
   it("a value the type of the attribute does not take never reaches the server", async () => {
@@ -577,10 +619,7 @@ describe("a register write without the transport", () => {
       ...{ id: m.id, state: "settled" },
       result: {
         ok: false,
-        error: {
-          ...{ code: "command.conflict", fate: "not_applied" },
-          object: { kind: "InformationRegister", name: "Rates" },
-        },
+        error: BARE_CONFLICT,
       },
     })
   })
