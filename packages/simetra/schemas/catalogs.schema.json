@@ -112,10 +112,7 @@
           "description": "Logical name of the referenced object."
         }
       },
-      "required": [
-        "kind",
-        "name"
-      ],
+      "required": ["kind", "name"],
       "additionalProperties": false
     },
     "numbering": {
@@ -126,10 +123,7 @@
           "properties": {
             "numberType": {
               "type": "string",
-              "enum": [
-                "String",
-                "Number"
-              ],
+              "enum": ["String", "Number"],
               "description": "Value type of the number."
             },
             "numberLength": {
@@ -140,13 +134,7 @@
             },
             "numberPeriodicity": {
               "type": "string",
-              "enum": [
-                "None",
-                "Year",
-                "Quarter",
-                "Month",
-                "Day"
-              ],
+              "enum": ["None", "Year", "Quarter", "Month", "Day"],
               "description": "Period after which numbering restarts."
             },
             "unique": {
@@ -178,11 +166,7 @@
       "default": "None",
       "description": "Hierarchy mode: none, folders and items, or items nested under items.",
       "type": "string",
-      "enum": [
-        "None",
-        "FoldersAndItems",
-        "ItemsOnly"
-      ]
+      "enum": ["None", "FoldersAndItems", "ItemsOnly"]
     },
     "owners": {
       "default": [],
@@ -218,10 +202,7 @@
             "description": "Logical name of the referenced object."
           }
         },
-        "required": [
-          "kind",
-          "name"
-        ],
+        "required": ["kind", "name"],
         "additionalProperties": false,
         "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
       }
@@ -230,10 +211,7 @@
       "default": "Description",
       "description": "Which standard attribute represents an item in lists and references.",
       "type": "string",
-      "enum": [
-        "Code",
-        "Description"
-      ]
+      "enum": ["Code", "Description"]
     },
     "predefinedItems": {
       "default": [],
@@ -274,9 +252,7 @@
             "additionalProperties": false
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "additionalProperties": false
       }
     },
@@ -295,9 +271,7 @@
           "description": "Logical name of the scalar Ref attribute to the users catalog; nullable for an invited member without an account."
         }
       },
-      "required": [
-        "user"
-      ],
+      "required": ["user"],
       "additionalProperties": false
     },
     "publicRead": {
@@ -305,30 +279,21 @@
       "anyOf": [
         {
           "type": "string",
-          "enum": [
-            "authenticated",
-            "anon"
-          ]
+          "enum": ["authenticated", "anon"]
         },
         {
           "type": "object",
           "properties": {
             "role": {
               "type": "string",
-              "enum": [
-                "authenticated",
-                "anon"
-              ]
+              "enum": ["authenticated", "anon"]
             },
             "published": {
               "type": "boolean",
               "const": true
             }
           },
-          "required": [
-            "role",
-            "published"
-          ],
+          "required": ["role", "published"],
           "additionalProperties": false
         }
       ]
@@ -391,9 +356,7 @@
             "additionalProperties": false
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "additionalProperties": false
       }
     },
@@ -416,10 +379,7 @@
                 "description": "Name of a project access dimension."
               }
             },
-            "required": [
-              "attribute",
-              "dimension"
-            ],
+            "required": ["attribute", "dimension"],
             "additionalProperties": false
           },
           {
@@ -450,10 +410,7 @@
                 "description": "Name of a project access dimension."
               }
             },
-            "required": [
-              "ref",
-              "dimension"
-            ],
+            "required": ["ref", "dimension"],
             "additionalProperties": false
           }
         ]
@@ -519,10 +476,7 @@
           "description": "Accepted content types: a non-empty list of unique lowercase type/subtype strings without parameters."
         }
       },
-      "required": [
-        "maxBytes",
-        "mediaTypes"
-      ],
+      "required": ["maxBytes", "mediaTypes"],
       "additionalProperties": false,
       "description": "File storage of a catalog: each row is one file, its bytes live outside the database."
     },
@@ -692,10 +646,7 @@
                 "description": "Logical name of the referenced object."
               }
             },
-            "required": [
-              "kind",
-              "name"
-            ],
+            "required": ["kind", "name"],
             "additionalProperties": false
           },
           "allowedTypes": {
@@ -732,10 +683,7 @@
                   "description": "Logical name of the referenced object."
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "additionalProperties": false,
               "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
             }
@@ -789,17 +737,11 @@
                 "properties": {
                   "fill": {
                     "type": "string",
-                    "enum": [
-                      "now",
-                      "today",
-                      "newUuid"
-                    ],
+                    "enum": ["now", "today", "newUuid"],
                     "description": "Fill expression computed by the database: now (DateTime), today (Date), newUuid (UUID)."
                   }
                 },
-                "required": [
-                  "fill"
-                ],
+                "required": ["fill"],
                 "additionalProperties": false
               },
               {
@@ -813,18 +755,13 @@
                       },
                       {
                         "type": "string",
-                        "enum": [
-                          "object",
-                          "array"
-                        ]
+                        "enum": ["object", "array"]
                       }
                     ],
                     "description": "Empty value: true for an array of any type, object or array for a scalar Json."
                   }
                 },
-                "required": [
-                  "empty"
-                ],
+                "required": ["empty"],
                 "additionalProperties": false
               }
             ]
@@ -841,17 +778,11 @@
           },
           "minValue": {
             "description": "Lower bound of the value (CHECK): a number or a decimal-fraction string within the type's range; numeric types only.",
-            "type": [
-              "number",
-              "string"
-            ]
+            "type": ["number", "string"]
           },
           "maxValue": {
             "description": "Upper bound of the value (CHECK): a number or a decimal-fraction string within the type's range; must not be below minValue; numeric types only.",
-            "type": [
-              "number",
-              "string"
-            ]
+            "type": ["number", "string"]
           },
           "pattern": {
             "description": "Regular expression the value must match (CHECK); valid for both JavaScript (u flag) and Postgres, so no named groups, \\p{...}, \\k<...>, \\b, \\B, \\x, \\u{...} or (?flags) groups; scalar String or Text only.",
@@ -872,10 +803,7 @@
           "load": {
             "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes and RichText of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
             "type": "string",
-            "enum": [
-              "eager",
-              "lazy"
-            ]
+            "enum": ["eager", "lazy"]
           },
           "maxBytes": {
             "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
@@ -902,22 +830,16 @@
             "type": "boolean"
           },
           "filledByCode": {
-            "description": "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
+            "description": "Whether a command, a hook or the form code fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
             "type": "boolean"
           },
           "uniqueWithin": {
             "description": "Narrows uniqueness to the owner or the parent of the object (needs unique; own attributes of an object whose kind has that standard attribute).",
             "type": "string",
-            "enum": [
-              "owner",
-              "parent"
-            ]
+            "enum": ["owner", "parent"]
           }
         },
-        "required": [
-          "name",
-          "type"
-        ],
+        "required": ["name", "type"],
         "additionalProperties": false
       }
     },
@@ -1125,10 +1047,7 @@
                       "description": "Logical name of the referenced object."
                     }
                   },
-                  "required": [
-                    "kind",
-                    "name"
-                  ],
+                  "required": ["kind", "name"],
                   "additionalProperties": false
                 },
                 "allowedTypes": {
@@ -1165,10 +1084,7 @@
                         "description": "Logical name of the referenced object."
                       }
                     },
-                    "required": [
-                      "kind",
-                      "name"
-                    ],
+                    "required": ["kind", "name"],
                     "additionalProperties": false,
                     "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                   }
@@ -1222,17 +1138,11 @@
                       "properties": {
                         "fill": {
                           "type": "string",
-                          "enum": [
-                            "now",
-                            "today",
-                            "newUuid"
-                          ],
+                          "enum": ["now", "today", "newUuid"],
                           "description": "Fill expression computed by the database: now (DateTime), today (Date), newUuid (UUID)."
                         }
                       },
-                      "required": [
-                        "fill"
-                      ],
+                      "required": ["fill"],
                       "additionalProperties": false
                     },
                     {
@@ -1246,18 +1156,13 @@
                             },
                             {
                               "type": "string",
-                              "enum": [
-                                "object",
-                                "array"
-                              ]
+                              "enum": ["object", "array"]
                             }
                           ],
                           "description": "Empty value: true for an array of any type, object or array for a scalar Json."
                         }
                       },
-                      "required": [
-                        "empty"
-                      ],
+                      "required": ["empty"],
                       "additionalProperties": false
                     }
                   ]
@@ -1274,17 +1179,11 @@
                 },
                 "minValue": {
                   "description": "Lower bound of the value (CHECK): a number or a decimal-fraction string within the type's range; numeric types only.",
-                  "type": [
-                    "number",
-                    "string"
-                  ]
+                  "type": ["number", "string"]
                 },
                 "maxValue": {
                   "description": "Upper bound of the value (CHECK): a number or a decimal-fraction string within the type's range; must not be below minValue; numeric types only.",
-                  "type": [
-                    "number",
-                    "string"
-                  ]
+                  "type": ["number", "string"]
                 },
                 "pattern": {
                   "description": "Regular expression the value must match (CHECK); valid for both JavaScript (u flag) and Postgres, so no named groups, \\p{...}, \\k<...>, \\b, \\B, \\x, \\u{...} or (?flags) groups; scalar String or Text only.",
@@ -1305,10 +1204,7 @@
                 "load": {
                   "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes and RichText of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
                   "type": "string",
-                  "enum": [
-                    "eager",
-                    "lazy"
-                  ]
+                  "enum": ["eager", "lazy"]
                 },
                 "maxBytes": {
                   "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
@@ -1331,7 +1227,7 @@
                   }
                 },
                 "filledByCode": {
-                  "description": "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
+                  "description": "Whether a command, a hook or the form code fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
                   "type": "boolean"
                 },
                 "total": {
@@ -1340,10 +1236,7 @@
                   "const": true
                 }
               },
-              "required": [
-                "name",
-                "type"
-              ],
+              "required": ["name", "type"],
               "additionalProperties": false
             }
           },
@@ -1377,10 +1270,7 @@
                             "description": "Descending order of this key part."
                           }
                         },
-                        "required": [
-                          "name",
-                          "order"
-                        ],
+                        "required": ["name", "order"],
                         "additionalProperties": false
                       }
                     ]
@@ -1388,17 +1278,13 @@
                   "description": "Attributes and standard attributes of the same table in key order; a name, or { name, order: desc } for a descending part."
                 }
               },
-              "required": [
-                "attributes"
-              ],
+              "required": ["attributes"],
               "additionalProperties": false,
               "description": "Non-unique btree index over attributes of the same table; the scope carrier is added first automatically."
             }
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "additionalProperties": false,
         "description": "Tabular section: a list of rows owned by an object."
       }
@@ -1433,10 +1319,7 @@
                       "description": "Descending order of this key part."
                     }
                   },
-                  "required": [
-                    "name",
-                    "order"
-                  ],
+                  "required": ["name", "order"],
                   "additionalProperties": false
                 }
               ]
@@ -1444,9 +1327,7 @@
             "description": "Attributes and standard attributes of the same table in key order; a name, or { name, order: desc } for a descending part."
           }
         },
-        "required": [
-          "attributes"
-        ],
+        "required": ["attributes"],
         "additionalProperties": false,
         "description": "Non-unique btree index over attributes of the same table; the scope carrier is added first automatically."
       }
@@ -1465,10 +1346,7 @@
         "mode": {
           "description": "Search mode: startsWith (prefix, indexed) or contains (substring, scope scan); contains by default.",
           "type": "string",
-          "enum": [
-            "startsWith",
-            "contains"
-          ]
+          "enum": ["startsWith", "contains"]
         }
       },
       "additionalProperties": false,
@@ -1476,10 +1354,7 @@
     },
     "saveMode": {
       "type": "string",
-      "enum": [
-        "autosave",
-        "explicit"
-      ],
+      "enum": ["autosave", "explicit"],
       "description": "Save mode of the object card: autosave (writes on change) or explicit (a Save action); the kind's default when omitted."
     },
     "presentation": {
@@ -1512,12 +1387,7 @@
             "arrangement": {
               "default": "auto",
               "type": "string",
-              "enum": [
-                "auto",
-                "stream",
-                "tabs",
-                "column"
-              ]
+              "enum": ["auto", "stream", "tabs", "column"]
             },
             "threshold": {
               "default": 4,
@@ -1557,13 +1427,12 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "type": [
-                            "string",
-                            "number",
-                            "boolean",
-                            "null"
-                          ]
+                          "type": ["string", "number", "boolean", "null"]
                         }
+                      },
+                      "readOnly": {
+                        "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                        "type": "boolean"
                       },
                       "visibleWhen": {
                         "$ref": "#/$defs/__schema1"
@@ -1576,10 +1445,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "attribute"
-                    ],
+                    "required": ["type", "attribute"],
                     "additionalProperties": false
                   },
                   {
@@ -1620,6 +1486,10 @@
                                   "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                                   "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
                                 },
+                                "readOnly": {
+                                  "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                                  "type": "boolean"
+                                },
                                 "visibleWhen": {
                                   "$ref": "#/$defs/__schema1"
                                 },
@@ -1631,21 +1501,14 @@
                                   "type": "boolean"
                                 }
                               },
-                              "required": [
-                                "type",
-                                "attribute"
-                              ],
+                              "required": ["type", "attribute"],
                               "additionalProperties": false
                             }
                           ]
                         }
                       }
                     },
-                    "required": [
-                      "type",
-                      "section",
-                      "children"
-                    ],
+                    "required": ["type", "section", "children"],
                     "additionalProperties": false
                   },
                   {
@@ -1691,10 +1554,7 @@
                             "description": "Logical name of the referenced object."
                           }
                         },
-                        "required": [
-                          "kind",
-                          "name"
-                        ],
+                        "required": ["kind", "name"],
                         "additionalProperties": false,
                         "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                       },
@@ -1714,11 +1574,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "object",
-                      "attribute"
-                    ],
+                    "required": ["type", "object", "attribute"],
                     "additionalProperties": false
                   },
                   {
@@ -1779,10 +1635,7 @@
                             "description": "Logical name of the referenced object."
                           }
                         },
-                        "required": [
-                          "kind",
-                          "name"
-                        ],
+                        "required": ["kind", "name"],
                         "additionalProperties": false,
                         "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                       },
@@ -1807,11 +1660,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "report",
-                      "field"
-                    ],
+                    "required": ["type", "report", "field"],
                     "additionalProperties": false
                   },
                   {
@@ -1844,10 +1693,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "key"
-                    ],
+                    "required": ["type", "key"],
                     "additionalProperties": false
                   },
                   {
@@ -1874,12 +1720,7 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "type": [
-                            "string",
-                            "number",
-                            "boolean",
-                            "null"
-                          ]
+                          "type": ["string", "number", "boolean", "null"]
                         }
                       },
                       "visibleWhen": {
@@ -1893,10 +1734,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "component"
-                    ],
+                    "required": ["type", "component"],
                     "additionalProperties": false
                   },
                   {
@@ -1938,19 +1776,14 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "text"
-                    ],
+                    "required": ["type", "text"],
                     "additionalProperties": false
                   }
                 ]
               }
             }
           },
-          "required": [
-            "elements"
-          ],
+          "required": ["elements"],
           "additionalProperties": false
         },
         "list": {
@@ -1978,16 +1811,10 @@
                   },
                   "direction": {
                     "type": "string",
-                    "enum": [
-                      "asc",
-                      "desc"
-                    ]
+                    "enum": ["asc", "desc"]
                   }
                 },
-                "required": [
-                  "attribute",
-                  "direction"
-                ],
+                "required": ["attribute", "direction"],
                 "additionalProperties": false
               }
             },
@@ -2064,16 +1891,10 @@
                         },
                         "direction": {
                           "type": "string",
-                          "enum": [
-                            "asc",
-                            "desc"
-                          ]
+                          "enum": ["asc", "desc"]
                         }
                       },
-                      "required": [
-                        "attribute",
-                        "direction"
-                      ],
+                      "required": ["attribute", "direction"],
                       "additionalProperties": false
                     }
                   },
@@ -2093,9 +1914,7 @@
                     "pattern": "^[a-z][A-Za-z0-9]*$"
                   }
                 },
-                "required": [
-                  "title"
-                ],
+                "required": ["title"],
                 "additionalProperties": false
               }
             }
@@ -2178,20 +1997,13 @@
                     "description": "Text per locale; at least one of uk or en is required."
                   }
                 },
-                "required": [
-                  "reason"
-                ],
+                "required": ["reason"],
                 "additionalProperties": false
               },
               "placement": {
                 "description": "Where the command is shown: bar, menu, row or bulk (required unless the command is removed).",
                 "type": "string",
-                "enum": [
-                  "bar",
-                  "menu",
-                  "row",
-                  "bulk"
-                ]
+                "enum": ["bar", "menu", "row", "bulk"]
               },
               "title": {
                 "type": "object",
@@ -2242,11 +2054,7 @@
         "openMode": {
           "description": "How a record opens: panel, window or page.",
           "type": "string",
-          "enum": [
-            "panel",
-            "window",
-            "page"
-          ]
+          "enum": ["panel", "window", "page"]
         },
         "contributions": {
           "type": "array",
@@ -2279,13 +2087,12 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "type": [
-                            "string",
-                            "number",
-                            "boolean",
-                            "null"
-                          ]
+                          "type": ["string", "number", "boolean", "null"]
                         }
+                      },
+                      "readOnly": {
+                        "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                        "type": "boolean"
                       },
                       "visibleWhen": {
                         "$ref": "#/$defs/__schema1"
@@ -2298,10 +2105,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "attribute"
-                    ],
+                    "required": ["type", "attribute"],
                     "additionalProperties": false
                   },
                   {
@@ -2347,10 +2151,7 @@
                             "description": "Logical name of the referenced object."
                           }
                         },
-                        "required": [
-                          "kind",
-                          "name"
-                        ],
+                        "required": ["kind", "name"],
                         "additionalProperties": false,
                         "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                       },
@@ -2370,11 +2171,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "object",
-                      "attribute"
-                    ],
+                    "required": ["type", "object", "attribute"],
                     "additionalProperties": false
                   },
                   {
@@ -2435,10 +2232,7 @@
                             "description": "Logical name of the referenced object."
                           }
                         },
-                        "required": [
-                          "kind",
-                          "name"
-                        ],
+                        "required": ["kind", "name"],
                         "additionalProperties": false,
                         "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                       },
@@ -2463,11 +2257,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "report",
-                      "field"
-                    ],
+                    "required": ["type", "report", "field"],
                     "additionalProperties": false
                   },
                   {
@@ -2494,12 +2284,7 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "type": [
-                            "string",
-                            "number",
-                            "boolean",
-                            "null"
-                          ]
+                          "type": ["string", "number", "boolean", "null"]
                         }
                       },
                       "visibleWhen": {
@@ -2513,10 +2298,7 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "component"
-                    ],
+                    "required": ["type", "component"],
                     "additionalProperties": false
                   },
                   {
@@ -2558,19 +2340,13 @@
                         "type": "boolean"
                       }
                     },
-                    "required": [
-                      "type",
-                      "text"
-                    ],
+                    "required": ["type", "text"],
                     "additionalProperties": false
                   }
                 ]
               }
             },
-            "required": [
-              "slot",
-              "element"
-            ],
+            "required": ["slot", "element"],
             "additionalProperties": false
           }
         },
@@ -2584,10 +2360,7 @@
       "description": "Presentation of the object: form, list, commands."
     }
   },
-  "required": [
-    "name",
-    "kind"
-  ],
+  "required": ["name", "kind"],
   "additionalProperties": false,
   "$defs": {
     "__schema0": {
@@ -2659,13 +2432,12 @@
                       "type": "string"
                     },
                     "additionalProperties": {
-                      "type": [
-                        "string",
-                        "number",
-                        "boolean",
-                        "null"
-                      ]
+                      "type": ["string", "number", "boolean", "null"]
                     }
+                  },
+                  "readOnly": {
+                    "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                    "type": "boolean"
                   },
                   "visibleWhen": {
                     "$ref": "#/$defs/__schema1"
@@ -2678,10 +2450,7 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "type",
-                  "attribute"
-                ],
+                "required": ["type", "attribute"],
                 "additionalProperties": false
               },
               {
@@ -2722,6 +2491,10 @@
                               "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                               "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
                             },
+                            "readOnly": {
+                              "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                              "type": "boolean"
+                            },
                             "visibleWhen": {
                               "$ref": "#/$defs/__schema1"
                             },
@@ -2733,21 +2506,14 @@
                               "type": "boolean"
                             }
                           },
-                          "required": [
-                            "type",
-                            "attribute"
-                          ],
+                          "required": ["type", "attribute"],
                           "additionalProperties": false
                         }
                       ]
                     }
                   }
                 },
-                "required": [
-                  "type",
-                  "section",
-                  "children"
-                ],
+                "required": ["type", "section", "children"],
                 "additionalProperties": false
               },
               {
@@ -2793,10 +2559,7 @@
                         "description": "Logical name of the referenced object."
                       }
                     },
-                    "required": [
-                      "kind",
-                      "name"
-                    ],
+                    "required": ["kind", "name"],
                     "additionalProperties": false,
                     "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                   },
@@ -2816,11 +2579,7 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "type",
-                  "object",
-                  "attribute"
-                ],
+                "required": ["type", "object", "attribute"],
                 "additionalProperties": false
               },
               {
@@ -2881,10 +2640,7 @@
                         "description": "Logical name of the referenced object."
                       }
                     },
-                    "required": [
-                      "kind",
-                      "name"
-                    ],
+                    "required": ["kind", "name"],
                     "additionalProperties": false,
                     "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                   },
@@ -2909,11 +2665,7 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "type",
-                  "report",
-                  "field"
-                ],
+                "required": ["type", "report", "field"],
                 "additionalProperties": false
               },
               {
@@ -2946,10 +2698,7 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "type",
-                  "key"
-                ],
+                "required": ["type", "key"],
                 "additionalProperties": false
               },
               {
@@ -2976,12 +2725,7 @@
                       "type": "string"
                     },
                     "additionalProperties": {
-                      "type": [
-                        "string",
-                        "number",
-                        "boolean",
-                        "null"
-                      ]
+                      "type": ["string", "number", "boolean", "null"]
                     }
                   },
                   "visibleWhen": {
@@ -2995,10 +2739,7 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "type",
-                  "component"
-                ],
+                "required": ["type", "component"],
                 "additionalProperties": false
               },
               {
@@ -3040,20 +2781,14 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "type",
-                  "text"
-                ],
+                "required": ["type", "text"],
                 "additionalProperties": false
               }
             ]
           }
         }
       },
-      "required": [
-        "type",
-        "children"
-      ],
+      "required": ["type", "children"],
       "additionalProperties": false
     },
     "__schema1": {
@@ -3069,9 +2804,7 @@
               }
             }
           },
-          "required": [
-            "and"
-          ],
+          "required": ["and"],
           "additionalProperties": false
         },
         {
@@ -3085,9 +2818,7 @@
               }
             }
           },
-          "required": [
-            "or"
-          ],
+          "required": ["or"],
           "additionalProperties": false
         },
         {
@@ -3097,9 +2828,7 @@
               "$ref": "#/$defs/__schema1"
             }
           },
-          "required": [
-            "not"
-          ],
+          "required": ["not"],
           "additionalProperties": false
         },
         {
@@ -3128,31 +2857,18 @@
             "value": {
               "anyOf": [
                 {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean",
-                    "null"
-                  ]
+                  "type": ["string", "number", "boolean", "null"]
                 },
                 {
                   "type": "array",
                   "items": {
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "null"
-                    ]
+                    "type": ["string", "number", "boolean", "null"]
                   }
                 }
               ]
             }
           },
-          "required": [
-            "attribute",
-            "op"
-          ],
+          "required": ["attribute", "op"],
           "additionalProperties": false
         }
       ]
@@ -3250,13 +2966,12 @@
                                 "type": "string"
                               },
                               "additionalProperties": {
-                                "type": [
-                                  "string",
-                                  "number",
-                                  "boolean",
-                                  "null"
-                                ]
+                                "type": ["string", "number", "boolean", "null"]
                               }
+                            },
+                            "readOnly": {
+                              "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                              "type": "boolean"
                             },
                             "visibleWhen": {
                               "$ref": "#/$defs/__schema1"
@@ -3269,10 +2984,7 @@
                               "type": "boolean"
                             }
                           },
-                          "required": [
-                            "type",
-                            "attribute"
-                          ],
+                          "required": ["type", "attribute"],
                           "additionalProperties": false
                         },
                         {
@@ -3313,6 +3025,10 @@
                                         "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                                         "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
                                       },
+                                      "readOnly": {
+                                        "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                                        "type": "boolean"
+                                      },
                                       "visibleWhen": {
                                         "$ref": "#/$defs/__schema1"
                                       },
@@ -3324,21 +3040,14 @@
                                         "type": "boolean"
                                       }
                                     },
-                                    "required": [
-                                      "type",
-                                      "attribute"
-                                    ],
+                                    "required": ["type", "attribute"],
                                     "additionalProperties": false
                                   }
                                 ]
                               }
                             }
                           },
-                          "required": [
-                            "type",
-                            "section",
-                            "children"
-                          ],
+                          "required": ["type", "section", "children"],
                           "additionalProperties": false
                         },
                         {
@@ -3384,10 +3093,7 @@
                                   "description": "Logical name of the referenced object."
                                 }
                               },
-                              "required": [
-                                "kind",
-                                "name"
-                              ],
+                              "required": ["kind", "name"],
                               "additionalProperties": false,
                               "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                             },
@@ -3407,11 +3113,7 @@
                               "type": "boolean"
                             }
                           },
-                          "required": [
-                            "type",
-                            "object",
-                            "attribute"
-                          ],
+                          "required": ["type", "object", "attribute"],
                           "additionalProperties": false
                         },
                         {
@@ -3472,10 +3174,7 @@
                                   "description": "Logical name of the referenced object."
                                 }
                               },
-                              "required": [
-                                "kind",
-                                "name"
-                              ],
+                              "required": ["kind", "name"],
                               "additionalProperties": false,
                               "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
                             },
@@ -3500,11 +3199,7 @@
                               "type": "boolean"
                             }
                           },
-                          "required": [
-                            "type",
-                            "report",
-                            "field"
-                          ],
+                          "required": ["type", "report", "field"],
                           "additionalProperties": false
                         },
                         {
@@ -3537,10 +3232,7 @@
                               "type": "boolean"
                             }
                           },
-                          "required": [
-                            "type",
-                            "key"
-                          ],
+                          "required": ["type", "key"],
                           "additionalProperties": false
                         },
                         {
@@ -3567,12 +3259,7 @@
                                 "type": "string"
                               },
                               "additionalProperties": {
-                                "type": [
-                                  "string",
-                                  "number",
-                                  "boolean",
-                                  "null"
-                                ]
+                                "type": ["string", "number", "boolean", "null"]
                               }
                             },
                             "visibleWhen": {
@@ -3586,10 +3273,7 @@
                               "type": "boolean"
                             }
                           },
-                          "required": [
-                            "type",
-                            "component"
-                          ],
+                          "required": ["type", "component"],
                           "additionalProperties": false
                         },
                         {
@@ -3631,31 +3315,21 @@
                               "type": "boolean"
                             }
                           },
-                          "required": [
-                            "type",
-                            "text"
-                          ],
+                          "required": ["type", "text"],
                           "additionalProperties": false
                         }
                       ]
                     }
                   }
                 },
-                "required": [
-                  "type",
-                  "title",
-                  "children"
-                ],
+                "required": ["type", "title", "children"],
                 "additionalProperties": false
               }
             ]
           }
         }
       },
-      "required": [
-        "type",
-        "children"
-      ],
+      "required": ["type", "children"],
       "additionalProperties": false
     }
   },

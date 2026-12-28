@@ -367,6 +367,55 @@ it("без форми — поля й таблиці в порядку ката�
   })
 })
 
+it("поля й колонки лише для читання названо поруч із рештою, і в групі теж", () => {
+  const readOnly = true
+  const lines = { type: "table", section: uuid(10), ...own } as const
+  const closed = (type: "field" | "column", n: number) => ({
+    ...{ type, attribute: uuid(n), readOnly, ...own },
+  })
+  const elements = [
+    closed("field", 1),
+    b,
+    closed("field", 3),
+    {
+      ...lines,
+      children: [
+        closed("column", 12),
+        { type: "column", attribute: uuid(11), ...own },
+      ],
+    },
+    notes,
+  ] as CatalogFormElement[]
+  // `c` ця картка не має: серед закритих його теж немає.
+  const { main } = formLayout(
+    entry,
+    { arrangement: "stream", threshold: 4, elements },
+    (name) => name !== "c",
+    ALL
+  )
+  expect(main).toEqual([
+    { type: "fields", id: "0", names: ["a", "b"], readOnly: ["a"] },
+    { type: "table", section: "goods", columns: ["y", "x"], readOnly: ["y"] },
+    { type: "table", section: "notes" },
+  ])
+
+  const id = `${entry.id}#parent`
+  const parent = catalogEntryAttribute({ name: "parent", column: "parent", id })
+  const folder = formLayout(
+    { ...entry, attributes: [parent] },
+    {
+      ...{ arrangement: "stream", threshold: 4 },
+      elements: [{ type: "field", attribute: id, readOnly: true, ...own }],
+    },
+    ALL,
+    ALL,
+    true
+  )
+  expect(folder.main).toEqual([
+    { type: "fields", id: "0", names: ["parent"], readOnly: ["parent"] },
+  ])
+})
+
 it("a folder has the standard fields alone, in the order of the form and in one run", () => {
   const standard = (name: string) =>
     catalogEntryAttribute({

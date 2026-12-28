@@ -87,6 +87,8 @@ export interface FormPlace {
   readonly type: "field" | "section"
   readonly name: string
   readonly tab: string
+  /** The form shows the field without an editor. */
+  readonly readOnly?: boolean
 }
 
 /** Every field and section the card shows, in the order a person reads them. */
@@ -95,7 +97,10 @@ export function placesOf({ main, tabs }: FormLayout): readonly FormPlace[] {
     nodes.flatMap((node): FormPlace[] => {
       switch (node.type) {
         case "fields":
-          return node.names.map((name) => ({ type: "field", name, tab }))
+          return node.names.map((name) => ({
+            ...{ type: "field", name, tab },
+            readOnly: node.readOnly?.includes(name) === true,
+          }))
         case "table":
           return [{ type: "section", name: node.section, tab }]
         case "group":
@@ -128,8 +133,7 @@ interface Drawing {
    */
   table(
     this: void,
-    section: string,
-    columns: readonly string[] | undefined,
+    node: Extract<FormNode, { type: "table" }>,
     alone: boolean
   ): ReactElement | null
   /**
@@ -182,7 +186,7 @@ function Nodes(props: {
           node.names.map(drawing.field)
         )
       case "table":
-        return drawing.table(node.section, node.columns, alone)
+        return drawing.table(node, alone)
       case "text":
         return createElement(
           "p",
