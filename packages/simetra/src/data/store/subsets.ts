@@ -55,7 +55,9 @@ import {
 import {
   RESULT_LOADING,
   closedResult,
-  nextOffset,
+  FIRST_STEP,
+  keepEqualRows,
+  nextStep,
   readResult,
   resultFormOf,
   resultSnapshot,
@@ -63,6 +65,7 @@ import {
   type ResultForm,
   type ResultSnapshot,
   type ResultSpec,
+  type ResultStep,
 } from "./result-view"
 import type { RightsLoss, RightsLosses } from "./rights-loss"
 import { ReadLimiterClosed, type StoreSource } from "./source"
@@ -211,10 +214,8 @@ export interface HeldView extends TargetOwner {
 /** A held result of a register: its rows live in the view, not in the store. */
 export interface ResultView extends HeldView, IncludeOwner {
   readonly result: ResultForm
-  /** The page to read; the shown one is `held.offset`. */
-  offset: number
-  /** The offsets of the pages before it: a page the budget cut is shorter. */
-  back: number[]
+  /** How many rows to read; the shown ones came with `held.step`. */
+  step: ResultStep
   held: HeldResult | undefined
   snapshot: ResultSnapshot | undefined
 }
@@ -304,10 +305,10 @@ export interface AdoptedView {
 export interface ResultHandle {
   getSnapshot(): ResultSnapshot
   subscribe(listener: () => void): () => void
+  /** Reads as many rows again as the view was last asked for. */
   refresh(): void
-  /** Reads the next page; the shown one stays until it comes. */
-  nextPage(): void
-  previousPage(): void
+  /** Reads the next step of rows; the shown ones stay until it comes. */
+  grow(): void
 }
 
 /** The view registry of a core. */
@@ -889,7 +890,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     })
   }
 
-  function load(s: HeldTarget, why: ReadWhy) {
+  /**
+   * `grows` — людина просить ще рядків, а не свіжих: лише для результату. Ріст із
+   * черги читає все: відповідь перед ним мала інший крок, тож її відкинуто.
+   */
+  function load(s: HeldTarget, why: ReadWhy, grows = false) {
     if (!s.alive || (!isResult(s) && s.purged)) return
     const target = {
       kind: "view",
@@ -930,6 +935,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     // токен недійсний, хоч би де воно стояло — у польоті, у паузі повтору чи
     // з відповіддю, що чекає свого `commit`.
     const sent: { start?: number; request?: number | undefined } = {}
+    let growth = grows
     const lost = () =>
       isResult(s) &&
       sent.start !== undefined &&
@@ -1004,11 +1010,19 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             s.targetState = slotChanged(s.targetState, { kind: "answered" })
         }
       }
+      // Триманих цілей не читає лише ріст підтвердженого вигляду: інакше він
+      // зняв би чужу вимогу чи помилку, а застаріла назва лишилась би. Повтор
+      // після відкинутої відповіді читає все.
+      const spares =
+        growth &&
+        s.error === undefined &&
+        requirementOf(s.targetState, "composition-unconfirmed") === undefined
+      growth = false
       const reading: Promise<GatedRead> = isResult(s)
         ? readResult(
             ctx,
             s.result,
-            { start: readEpoch, offset: s.offset },
+            { start: readEpoch, step: s.step, spares },
             token,
             {
               answered(request) {
@@ -1018,13 +1032,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
                 // Регістр застарів, поки летіли цілі: його рядків уже не
                 // показують, а втрата права такий вигляд минає.
                 if (ctx.isStale(s.result.register)) return false
-                // Поки летіло, людина перейшла на іншу сторінку: цю вже не
-                // просять, а бажану прочитає хвіст чи ця вимога.
-                if (held.offset !== s.offset) {
+                // Поки летіло, бажаний крок змінився — людина просить більше чи
+                // рядки сховано: цю відповідь уже не просять, а бажану прочитає
+                // хвіст чи ця вимога.
+                if (held.step !== s.step) {
                   requireConfirmation(s, session.epochs.next())
                   return false
                 }
-                s.held = held
+                s.held = keepEqualRows(held, s.held)
                 return true
               },
               owner: s,
@@ -2132,8 +2147,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       () => ({
         ...newHeld(),
         result: form,
-        offset: 0,
-        back: [],
+        step: FIRST_STEP,
         included: new Map(),
         answerRejected: false,
         held: undefined,
@@ -2165,8 +2179,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   // Рядки, яких людина більше не бачить, зникають разом із доказом читання.
   function hideResult(scope: Scope, s: ResultView) {
     clearHeld(scope, s)
-    s.offset = 0
-    s.back = []
     s.loaded = false
     s.status = "loading"
     s.error = undefined
@@ -2178,9 +2190,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     hideResult(scope, s)
   }
 
-  /** Рядки йдуть з вигляду разом з цілями, які він тримав. */
+  /**
+   * Рядки йдуть з вигляду разом з цілями, які він тримав, і з кроком: стільки
+   * рядків людина просила, доки їх бачила. Відповідь росту, що летить, тоді вже
+   * не того кроку.
+   */
   function clearHeld(scope: Scope, s: ResultView) {
     s.held = undefined
+    s.step = FIRST_STEP
     // Невидимому вигляду знімка ніхто не перебудує, а старий тримав би рядки.
     s.snapshot = undefined
     for (const [name, keys] of s.included)
@@ -2188,45 +2205,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     s.included = new Map()
   }
 
-  // Перехід, що летить чи збійнув: бажана сторінка — не показана. Незавершений
-  // перехід завжди один.
-  const turning = (s: ResultView): "next" | "previous" | undefined =>
-    s.held === undefined || s.offset === s.held.offset
-      ? undefined
-      : s.offset > s.held.offset
-        ? "next"
-        : "previous"
-
-  /** Бажаною знову стає показана сторінка. */
-  function cancelTurn(s: ResultView) {
-    const turn = turning(s)
-    if (turn === undefined) return
-    if (turn === "next") s.back.pop()
-    else s.back.push(s.offset)
-    s.offset = s.held!.offset
-  }
-
-  // Дія людини: інша сторінка — те саме завантаження з іншим місцем. Показана
-  // лишається, доки не прийде нова. Та сама дія повторює збійний перехід,
-  // протилежна — скасовує незавершений.
-  function turnPage(s: ResultView, to: "next" | "previous") {
+  // Дія людини: наступний крок тим самим завантаженням. Показане лишається,
+  // доки не прийде відповідь; бажаний крок, що не прийшов, просять ще раз.
+  function growResult(s: ResultView) {
     const { held } = s
-    if (!s.alive || held === undefined) return
-    const turn = turning(s)
-    if (turn === to && s.targetState.flight !== undefined) return
-    if (turn !== undefined && turn !== to) cancelTurn(s)
-    else if (turn === undefined) {
-      if (to === "next") {
-        if (!resultSnapshotOf(s).hasNext) return
-        s.back.push(held.offset)
-        s.offset = nextOffset(held)
-      } else {
-        const before = s.back.pop()
-        if (before === undefined) return
-        s.offset = before
-      }
-    }
-    load(s, USER_LOAD)
+    if (!s.alive || held === undefined || !held.hasMore) return
+    if (s.step === held.step) s.step = nextStep(held.step)
+    else if (s.targetState.flight !== undefined) return
+    load(s, USER_LOAD, true)
   }
 
   const resultHandles = new Map<string, ResultHandle>()
@@ -2247,18 +2233,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       },
       refresh() {
         const s = heldResult(form)
-        if (s === undefined || !s.alive) return
-        // Людина оновлює те, що бачить, а не сторінку, яка не прийшла.
-        if (s.targetState.flight === undefined) cancelTurn(s)
-        load(s, USER_LOAD)
+        if (s !== undefined && s.alive) load(s, USER_LOAD)
       },
-      nextPage() {
+      grow() {
         const s = heldResult(form)
-        if (s !== undefined) turnPage(s, "next")
-      },
-      previousPage() {
-        const s = heldResult(form)
-        if (s !== undefined) turnPage(s, "previous")
+        if (s !== undefined) growResult(s)
       },
     }
   }

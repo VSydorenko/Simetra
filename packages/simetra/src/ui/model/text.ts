@@ -40,7 +40,21 @@ function translated(
   return text === key ? undefined : text
 }
 
-/** A platform message: `translate`, else the platform catalog, else `en`. */
+// `translate` застосунку дістає `params` і підставляє сам; у тексті платформи це
+// робить вона. Місце без параметра лишається: порожнє сховало б пропуск.
+const filled = (
+  text: string,
+  params: Readonly<Record<string, string>> = {}
+): string =>
+  text.replace(
+    /\{(\w+)\}/g,
+    (place, name: string) => own(params, name) ?? place
+  )
+
+/**
+ * A platform message: `translate`, else the platform catalog, else `en`. A
+ * `{name}` in a catalog text takes `params.name`.
+ */
 export function resolveText(
   key: MessageKey,
   options: TextOptions,
@@ -48,7 +62,7 @@ export function resolveText(
 ): string {
   return (
     translated(options.translate, key, params) ??
-    (own(CATALOGS, options.locale) ?? en)[key]
+    filled((own(CATALOGS, options.locale) ?? en)[key], params)
   )
 }
 

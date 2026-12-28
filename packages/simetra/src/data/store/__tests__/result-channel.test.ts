@@ -8,7 +8,16 @@ import { coreInternals } from "../core"
 import type { RightsLoss } from "../rights-loss"
 import { resultViews } from "../subsets"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import { S, key, registerReads, seed, settle } from "./core-support"
+import {
+  S,
+  TASK,
+  key,
+  keysOf,
+  readsOf,
+  registerReads,
+  seed,
+  settle,
+} from "./core-support"
 import {
   STOCK,
   harness,
@@ -178,6 +187,51 @@ describe("a signal of the register", () => {
     h.transport.join(CHANNEL, true)
     await advance(10_000)
     expect(h.reads()).toBe(before + 2)
+  })
+
+  it("during a growth is one more read of the asked step, with every target", async () => {
+    const h = await opened()
+    const rowsOf = (hours: string) =>
+      Array.from({ length: 300 }, (_, i) => ({
+        ...movement(i + 1, hours),
+        task: key(i + 1),
+      }))
+    h.fake.setRegisterRows(STOCK, "movements", rowsOf("1"))
+    const handle = h.core.result(movements({ include: ["task"] }))
+    const { seen } = watchResult(handle)
+    await settle()
+    // Другий вигляд того самого регістра лише додав би читань.
+    h.unsubscribe()
+    const targets = () => readsOf(h.fake, TASK).length
+    const limits = () =>
+      registerReads(h.fake, STOCK).map(({ register }) => register!.limit)
+    const before = limits().length
+    h.fake.hold = (read) => read.register !== undefined
+    handle.grow()
+    await settle()
+    const growth = h.fake.take()
+    const clock = h.fake.clock
+    h.fake.setRegisterRows(STOCK, "movements", rowsOf("2"))
+    h.transport.emit(CHANNEL, invalidate())
+    seen.length = 0
+    growth.answer(clock)
+    await settle()
+    expect(handle.getSnapshot().rows).toHaveLength(300)
+    expect(new Set(hours(handle.getSnapshot()))).toEqual(new Set(["1"]))
+    const from = targets()
+    h.fake.hold = undefined
+    await advance(3_000)
+    h.fake.deliverAll()
+    await settle()
+    expect(limits().slice(before)).toEqual([401, 401])
+    expect(new Set(hours(handle.getSnapshot()))).toEqual(new Set(["2"]))
+    // Показане не меншає, хоч сигнал прийшов посеред росту.
+    expect(seen.every(({ rows }) => rows.length >= 200)).toBe(true)
+    expect(handle.getSnapshot().rows).toHaveLength(300)
+    const asked = readsOf(h.fake, TASK)
+      .slice(from)
+      .flatMap(({ query }) => keysOf(query))
+    expect(asked).toHaveLength(300)
   })
 
   it("a stale register is not read", async () => {

@@ -281,8 +281,19 @@ it("pages by the actions of the host and says why there is no further page", () 
   expect(paging.onNext).toHaveBeenCalledOnce()
   const limit = c.querySelector(".simetra-result__limit")!
   expect(limit.textContent).toBe("")
-  show({ ...register, paging: { ...paging, hasNext: false, atLimit: true } })
-  expect(limit.textContent).toBe(en["result.atLimit"])
+  // Число — записом мови, а не голими цифрами.
+  const rows = Array.from({ length: 1200 }, (_, i) => ({
+    ...register.rows[0]!,
+    key: `r-${i}`,
+  }))
+  show({
+    ...register,
+    rows,
+    paging: { ...paging, hasNext: false, atLimit: true },
+  })
+  expect(limit.textContent).toBe(
+    "1,200 records are shown, which is the limit. Narrow the filter."
+  )
 })
 
 describe("focus", () => {
