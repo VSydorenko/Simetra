@@ -1,5 +1,8 @@
 # Information registers: the period and the record key
 
+Contents: periodicity; which period for a register written by documents; read the
+value before a document; a taken record key; a change of the periodicity.
+
 An information register keeps one record per key: the scope, the dimensions and,
 in a periodic register, the period.
 
@@ -36,8 +39,41 @@ date matters. Do not cut the moment yourself, and do not add an attribute with
 the exact time to work around `Day`.
 
 A register written by posting (`"writeMode": "RecorderSubordinate"`, documents in
-`recorderTypes`) takes the same values. Its period is the date of the document,
-or `period` of the movement.
+`recorderTypes`) takes the same values and one more, `Recorder`. Its period is the
+date of the document, or `period` of the movement.
+
+## Which period for a register written by documents
+
+- `Recorder`: each document keeps its own record at its exact moment. Choose it
+  when a document both writes the register and reads the value before itself (a
+  price list, a rate indexation), or when several documents of one moment are normal.
+- `Day`, `Month`, `Quarter`, `Year`: one record per key and period; a second document
+  of the same period with the same key is refused.
+- `Second`: like `Day`, but the value may change during the day.
+
+With `Day` or `Second` a document that is posted again can read its own old record.
+If it needs the state before itself, use `Recorder`.
+
+An independent register has no document: `Recorder` there is
+`register.recorder-periodicity`, use `Second`.
+
+## Read the value before a document
+
+`sliceLast` takes the document as the bound only in a `Recorder` register; in
+others `recorder` is refused with `register.source-parameter`.
+
+- In the movement query: `<register>_slice_last(d.date, '<kind label>', d.id)`.
+  It runs without the rights of the user.
+- In the `posting` event: `ctx.read` with `source: { virtualTable: "sliceLast",
+  at: <date of the document>, recorder: { object, id } }`. It runs with the rights
+  of the user: a hidden record looks absent. `inclusive: true` adds the record of
+  the document itself.
+- In `filling` and `beforeWrite` of a new document `at` alone is enough. Do not
+  read the state before the document there when it is already posted: after a
+  change of its date it still sees its old record.
+
+The read takes no lock: two documents posted at the same time can read the same
+previous value.
 
 ## Posting is refused with `register.record-key-taken`
 
@@ -45,11 +81,13 @@ Another movement already wrote a record with the same key: the refusal names the
 register in `object` and the fields of the key in `attributes`, never the values.
 Change these values, remove the repetition in the lines of the document, or unpost the document that wrote the other
 record. If two documents of one day are normal for the application, the
-periodicity is too coarse: use `Second`.
+periodicity is too coarse: use `Recorder`.
 
 ## A plan refuses to change the periodicity
 
-A finer periodicity (`Month` to `Day` to `Second`) always passes. The rest depends
+A finer periodicity (`Month` to `Day` to `Second` to `Recorder`) always passes. After
+a change to `Recorder` post the documents of the register again: old records stay at
+the start of the old period, so a document can read its own or a later one. The rest depends
 on the records, and the refusal carries their count and the query that shows them:
 
 - `plan.register-period-untruncated`: a coarser periodicity, or another time zone

@@ -276,7 +276,8 @@ Count such lines:
 
 Read the records of an independent information register, here those with an
 empty `project`. An empty dimension is a key value of its own, so `isNull` names
-it like any other value. A register subordinate to a recorder has no `source`:
+it like any other value. A register written by documents gives the same rows as
+`"source": "movements"`, each with its document in `recorder`:
 
 ```json simetra:data-read
 {

@@ -9,12 +9,16 @@
   "title": {
     "uk": "Ставки договорів"
   },
-  "periodicity": "Second",
+  "periodicity": "Recorder",
   "writeMode": "RecorderSubordinate",
   "recorderTypes": [
     {
       "kind": "Document",
       "name": "RateChange"
+    },
+    {
+      "kind": "Document",
+      "name": "RateIndexation"
     }
   ],
   "dimensions": [
