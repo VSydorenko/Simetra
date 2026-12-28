@@ -217,15 +217,21 @@ describe("<t>_lock after an update of the database from the previous version", (
 
 /**
  * Три сесії: `holder` тримає рядок, дві інші стають у чергу навхрест, і лише
- * потім рядок відпускають. Взаємоблокування видно як `40P01`.
+ * потім рядок відпускають. За замком іде ядро дії, як у команді: воно бере той
+ * самий замок ієрархії, тож пропущений у `_lock` теж дав би `40P01`.
  */
 describe("<t>_lock: the hierarchy lock comes before the row", () => {
   interface Step {
     table: "party" | "deal"
     action: string
     id: string
-    /** Колонки входу; лише в `update`. */
-    keys?: string[]
+    /**
+     * Зміна: значення полів до неї. Поля, а не версія: сусідня команда рядок
+     * уже змінила, і відмова за версією сховала б, чим скінчилась зустріч.
+     */
+    fields?: Record<string, unknown>
+    /** Виклик ядра одразу за замком, як його зробить T3. */
+    kernel?: string
   }
   const versionOf = async ({ table, id }: Step) =>
     (
@@ -240,13 +246,24 @@ describe("<t>_lock: the hierarchy lock comes before the row", () => {
     object: step.table,
     root: step.id,
   })
-  const lockStep = async (client: pg.Client, step: Step) =>
-    client.query(
-      `SELECT public.${step.table}_lock($1::text, $2::uuid, $3::bigint, NULL, $4::text[])`,
-      [step.action, step.id, await versionOf(step), step.keys ?? null]
+  const runStep = async (client: pg.Client, step: Step) => {
+    const { table, action, id, fields, kernel } = step
+    const version = fields === undefined ? await versionOf(step) : null
+    await client.query(
+      `SELECT public.${table}_lock($1::text, $2::uuid, $3::bigint, $4::jsonb, $5::text[])`,
+      [
+        action,
+        id,
+        version,
+        fields === undefined ? null : JSON.stringify(fields),
+        fields === undefined ? null : ["id", ...Object.keys(fields)],
+      ]
     )
+    if (kernel !== undefined)
+      await client.query(`SELECT public.${kernel}`, [id, version])
+  }
 
-  /** Замки `steps` однією транзакцією сесії; відмова — результат. */
+  /** Кроки однієї транзакції сесії; відмова — результат. */
   async function command(client: pg.Client, steps: readonly Step[]) {
     await openCommand(client, env.actor.user, context(steps[0]!))
     const { rows } = await client.query<{ pid: number }>(
@@ -258,7 +275,7 @@ describe("<t>_lock: the hierarchy lock comes before the row", () => {
           await client.query("SELECT set_config('simetra.command', $1, true)", [
             JSON.stringify(context(step)),
           ])
-          await lockStep(client, step)
+          await runStep(client, step)
         }
         await client.query("COMMIT")
       })()
@@ -303,18 +320,23 @@ describe("<t>_lock: the hierarchy lock comes before the row", () => {
 
   it("a mark of a group next to a move in the tree below it", async () => {
     const { group, deal } = await seed()
-    const mark: Step = { table: "party", action: "markDeletion", id: group }
+    const mark: Step = {
+      table: "party",
+      action: "markDeletion",
+      id: group,
+      kernel: "party_mark_deletion($1::uuid, $2::bigint, true)",
+    }
     const move: Step = {
       table: "deal",
       action: "update",
       id: deal,
-      keys: ["id", "parent_id"],
+      fields: { parent_id: null },
     }
     const edit: Step = {
       table: "party",
       action: "update",
       id: group,
-      keys: ["id", "description"],
+      fields: { description: "" },
     }
     expect(await meet(mark, [mark], [move, edit])).toEqual([
       undefined,
@@ -326,12 +348,17 @@ describe("<t>_lock: the hierarchy lock comes before the row", () => {
     "%s of a row whose parent a handler may assign, next to its update",
     async (action) => {
       const { deal } = await seed()
-      const transition: Step = { table: "deal", action, id: deal }
+      const transition: Step = {
+        table: "deal",
+        action,
+        id: deal,
+        kernel: `deal_${action}($1::uuid, $2::bigint)`,
+      }
       const edit: Step = {
         table: "deal",
         action: "update",
         id: deal,
-        keys: ["id", "description"],
+        fields: { description: "" },
       }
       expect(await meet(transition, [transition], [edit])).toEqual([
         undefined,
