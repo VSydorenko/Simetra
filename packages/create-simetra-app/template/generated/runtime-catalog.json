@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "32607ce43eefa242b32c48db8e797993fac115bb11428a86878720ba0822aaf4",
+  "snapshotHash": "ddab0cd56fbebf2eeb68be1ea89a6766520379f7eca0fd726751f77d7a3901bf",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -799,6 +799,13 @@
           "kind": "check",
           "columns": [
             "period"
+          ]
+        },
+        {
+          "name": "product_prices_price_bounds",
+          "kind": "check",
+          "columns": [
+            "price"
           ]
         },
         {

@@ -141,7 +141,10 @@ function codeOutcome(error: {
           : // Права бракує не на цей запис, а на підлеглий.
             error.code === "command.forbidden" && error.reason === "subordinate"
             ? "outcome.subordinateForbidden"
-            : undefined)
+            : // Право є, а запису регістра під рукою вже не було.
+              error.code === "command.forbidden" && error.reason === "skipped"
+              ? "outcome.recordSkipped"
+              : undefined)
   if (named !== undefined) return named
   const { code } = error
   // Поза таблицею за типом — лише код викликача; незнайомий рядок із мережі

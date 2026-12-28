@@ -5,10 +5,14 @@ import {
   lastInstantOf,
   momentToZonedTime,
   periodDates,
+  periodStart,
   qualifiedDayStartFrom,
+  type RegisterStep,
   zonedDayEnd,
   zonedDayStart,
 } from "simetra/model"
+import { recordMoment } from "../../src/compiler/record-period"
+import { registerPeriodicitySchema } from "../../src/model/schemas/information-register"
 import { withRollback } from "./connection"
 
 /**
@@ -59,6 +63,43 @@ const NEAR_MIDNIGHT = [
   ["Australia/Lord_Howe", "2026-10-03T13:40:00Z"],
   ["Australia/Lord_Howe", "2026-10-04T13:10:00Z"],
 ] as const
+
+/**
+ * Миті, довкола яких період запису міг би розійтися з базою: переходи часу в
+ * обидва боки (минулі роки, крім Києва: майбутні залежать від tzdata), початок
+ * року й кварталу, краї років 1 і 9999.
+ */
+const PERIOD_CENTERS = [
+  ["Europe/Kyiv", "2026-03-29T01:00:00Z"],
+  ["Europe/Kyiv", "2026-10-25T01:00:00Z"],
+  // Північ двічі — і в день, що починає місяць; півночі немає.
+  ["America/Havana", "2020-11-01T05:00:00Z"],
+  ["America/Havana", "2025-03-09T05:00:00Z"],
+  // Опівночі назад на 23:00; півночі немає.
+  ["America/Santiago", "2024-04-07T03:00:00Z"],
+  ["America/Santiago", "2024-09-08T04:00:00Z"],
+  ...["Europe/Kyiv", "America/Havana", "America/Santiago", "UTC"].flatMap(
+    (zone) =>
+      [
+        "2025-01-01T00:00:00Z",
+        "2025-04-01T00:00:00Z",
+        "2025-07-01T00:00:00Z",
+        "2025-10-01T00:00:00Z",
+        "0001-01-02T00:00:00Z",
+        "0001-07-01T00:00:00Z",
+        "9999-07-01T00:00:00Z",
+        "9999-12-31T00:00:00Z",
+      ].map((center) => [zone, center] as const)
+  ),
+] as const
+
+/** Кожні пів години на дві доби в обидва боки, з часткою секунди. */
+const momentsAround = (center: string) =>
+  Array.from({ length: 193 }, (_, index) =>
+    new Date(Date.parse(center) + (index - 96) * 1_800_000 + 7_250)
+      .toISOString()
+      .replace("Z", "999Z")
+  ).filter((moment) => /^(?!0000)\d{4}-/.test(moment))
 
 describe("day expressions in the project time zone", () => {
   it("start of a day and date of an instant follow the zone across both DST transitions", async () => {
@@ -150,6 +191,53 @@ describe("day expressions in the project time zone", () => {
         expect(rows[0]!.end, `${zone} ${date}`).toBe(end)
         expect(zonedDayEnd(date, zone), `${zone} ${date}`).toBe(end)
       }
+    })
+  })
+
+  // Ключ запису клієнт рахує сам: інша мить — «запису немає» після запису.
+  it("the start of a record period in T0 is the one the database stores", async () => {
+    const periodicities = registerPeriodicitySchema.options.filter(
+      (one) => one !== "NonPeriodic"
+    )
+    expect(periodicities).toHaveLength(5)
+    await withRollback(async (client) => {
+      await client.query("SET LOCAL TimeZone = 'America/New_York'")
+      const wrong: string[] = []
+      const outside = new Set<string>()
+      for (const [zone, center] of PERIOD_CENTERS) {
+        for (const periodicity of periodicities) {
+          const moments = momentsAround(center)
+          const start = recordMoment(
+            { data: { periodicity } },
+            "moment::timestamptz",
+            zone
+          )
+          // Поза роками 1–9999 значення бази — не момент для клієнта.
+          const { rows } = await client.query<{
+            moment: string
+            start: string | null
+          }>(
+            `SELECT moment, CASE WHEN utc >= '0001-01-01' AND utc < '10000-01-01'
+                THEN to_char(utc, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END AS start
+              FROM unnest($1::text[]) text_moment(moment),
+                LATERAL (SELECT ${start} AT TIME ZONE 'UTC' AS utc) stored`,
+            [moments]
+          )
+          expect(rows).toHaveLength(moments.length)
+          for (const row of rows) {
+            const step = periodicity.toLowerCase() as RegisterStep
+            const own = periodStart(row.moment, step, zone)
+            const stored = row.start?.replace(".000000Z", "Z")
+            if (stored === undefined) outside.add(zone)
+            if (own !== stored)
+              wrong.push(`${zone} ${step} ${row.moment}: ${own} ≠ ${stored}`)
+          }
+        }
+      }
+      expect(wrong).toEqual([])
+      // На схід від UTC рік 1 починається ще до першого моменту.
+      expect(outside).toContain("Europe/Kyiv")
+      expect(outside).not.toContain("UTC")
     })
   })
 

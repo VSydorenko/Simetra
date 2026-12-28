@@ -1,5 +1,6 @@
 import {
   createElement,
+  Fragment,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -53,9 +54,12 @@ export const shownRows = (
 export function RegisterStatus({
   view,
   hasFilter,
+  note,
 }: {
   view: UseResultResult
   hasFilter: boolean
+  /** What the host says of its own beside it. */
+  note?: ReactNode
 }): ReactElement {
   const { message } = useTexts()
   const options = useTextOptions()
@@ -66,7 +70,10 @@ export function RegisterStatus({
       view.error !== undefined && view.hasMore
         ? { ...view, refresh: view.loadMore }
         : view,
-    note:
+    note: createElement(
+      Fragment,
+      null,
+      note,
       view.atLimit && count > 0
         ? createElement(
             "span",
@@ -75,7 +82,8 @@ export function RegisterStatus({
               count: numberText({ type: "Integer" }, count, options),
             })
           )
-        : null,
+        : null
+    ),
   })
 }
 
@@ -88,6 +96,11 @@ export interface RegisterTableProps extends Pick<
   /** `undefined` — the choice of the person is still being read. */
   columns: readonly FieldColumn[] | undefined
   empty: ReactNode
+  /** What a press of a record does; `undefined` — it opens nothing. */
+  onOpenRecord?:
+    ((this: void, row: Row) => (() => void) | undefined) | undefined
+  /** The record is the one open beside the table: it is shown as selected. */
+  isOpened?: ((this: void, row: Row) => boolean) | undefined
   /** The records to mark as in force; without it the rows have no place for it. */
   isInForce?: ((this: void, row: Row) => boolean) | undefined
 }
@@ -95,7 +108,7 @@ export interface RegisterTableProps extends Pick<
 /**
  * The rows of a register, for its screen and for the tab of a document alike. A
  * row opens the document that wrote it when the table shows that document; a
- * record opens nothing.
+ * record opens what the host gives.
  */
 export function RegisterTable(props: RegisterTableProps): ReactElement {
   const { register, view, columns, isInForce } = props
@@ -240,13 +253,17 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
     // треба й тоді.
     focusable: !rows
       .slice(seen.from, seen.to)
-      .some((row) => opened(row) !== undefined),
+      .some(
+        (row) =>
+          opened(row) !== undefined || props.onOpenRecord?.(row) !== undefined
+      ),
     rows,
     atEnd: !(view.hasMore && rows.length > 0),
     setVisibleRange: onRange,
     renderRow: (row, index) => {
       const cell = cellOf(row)
       const document = opened(row)
+      const openRecord = props.onOpenRecord?.(row)
       return tableRow({
         row,
         index,
@@ -272,12 +289,14 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
                 )
               : null
           ),
+        selected: props.isOpened?.(row) || undefined,
         onOpen:
-          document &&
-          ((_, page) =>
-            page
-              ? openCard(document.object, document.id, { page })
-              : openCard(document.object, document.id)),
+          openRecord ??
+          (document &&
+            ((_, page) =>
+              page
+                ? openCard(document.object, document.id, { page })
+                : openCard(document.object, document.id))),
       })
     },
   })
