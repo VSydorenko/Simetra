@@ -116,9 +116,9 @@ describe("report variant examples of the simetra-metadata skill", () => {
   it("compile in a report over a register of balances", async () => {
     const examples = [
       ...read("simetra-metadata", "references/reports.md").matchAll(
-        /```json simetra:report-variant\n([\s\S]*?)```/g
+        /```json\n([\s\S]*?)```/g
       ),
-    ]
+    ].filter(([, body]) => body!.includes('"name": "monthsAcross"'))
     expect(examples.length).toBeGreaterThan(0)
     expectClean(
       await compile(

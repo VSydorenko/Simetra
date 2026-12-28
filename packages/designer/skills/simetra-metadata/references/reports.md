@@ -141,7 +141,8 @@ movements) without declaring them, so no field or measure may take their names
   or they came to zero; its balance is the one of the row before it. With a
   filter by one document no period without movements has a row.
 - In `cols` a period without movements has a column while a balance is not
-  zero, whatever stands before it. A part that shows no balance, and a report
+  zero, also with no field after it; a period after `recorder` in `cols` has
+  one only with movements. A part that shows no balance, and a report
   filtered to one document, have no such columns.
 - A row shows a balance only when the rows below it add up to it; groups of
   `cols` count as groups below too. A row of a
@@ -178,9 +179,9 @@ The filter on `product` is there because `onlyBy` still applies: `opening` and
 `closing` of the file above have `"onlyBy": ["product"]`.
 
 Goods down, months across. `opening` and `closing` stand on the rows of a good;
-the grand total over all goods has none (`onlyBy`):
+they are `notApplicable` on the grand total over all goods (`onlyBy`):
 
-```json simetra:report-variant
+```json
 {
   "name": "monthsAcross",
   "period": { "named": "thisYear" },
