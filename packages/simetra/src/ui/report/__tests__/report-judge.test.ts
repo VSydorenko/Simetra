@@ -50,8 +50,6 @@ it("every refusal is told, each at its own place, in the order of the request", 
       ],
     })
   ).toEqual([
-    "parts.1",
-    "parts.0.rows.1",
     "period.from",
     "parts.0.rows.0.groups.0.field",
     "measures.1",

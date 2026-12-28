@@ -13,6 +13,7 @@ import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Select } from "../primitives/select"
 import { PeriodPicker } from "../result/period-picker"
+import { OwnVariantDialogs } from "./own-variant-dialogs"
 import { QuickFilters } from "./quick-filters"
 import { SettingsWindow } from "./settings/settings-window"
 import type { ReportScreen } from "./use-report-screen"
@@ -35,7 +36,7 @@ export interface ReportFrameProps {
 
 /** The place of a report: its parts take their look from it. */
 export function ReportFrame(props: ReportFrameProps): ReactElement {
-  const { entry, name, report, settings } = props.screen
+  const { entry, name, report, settings, own, probe } = props.screen
   const labelledby = props["aria-labelledby"]
   return createElement(
     "section",
@@ -49,7 +50,9 @@ export function ReportFrame(props: ReportFrameProps): ReactElement {
         ? { "aria-label": name }
         : { "aria-labelledby": labelledby }),
     },
+    probe,
     props.children,
+    createElement(OwnVariantDialogs, { own }),
     settings.isOpen
       ? createElement(SettingsWindow, {
           ...{ screen: props.screen, start: settings.start },
@@ -70,7 +73,7 @@ export function ReportBar(props: {
   heading?: ReactNode
   children?: ReactNode
 }): ReactElement {
-  const { variants, current, chooseVariant, form } = props.screen
+  const { variants, current, chooseVariant, form, stoppedBy } = props.screen
   const { message } = useTexts()
   const variantLabel = useId()
   return createElement(
@@ -94,7 +97,10 @@ export function ReportBar(props: {
     ),
     createElement(
       Button,
-      { variant: "primary", "data-action": "form", onClick: form },
+      {
+        ...{ variant: "primary", "data-action": "form", onClick: form },
+        ...{ disabled: stoppedBy !== undefined, "aria-describedby": stoppedBy },
+      },
       message("report.form")
     ),
     props.children
@@ -158,7 +164,14 @@ function VariantList(props: { screen: ReportScreen }): ReactElement {
       { id: labelId, className: "simetra-report__label" },
       message("report.variant")
     ),
-    variants.map(({ value, label }) =>
+    variants.flatMap(({ value, label, group }, i) => [
+      group === undefined || group === variants[i - 1]?.group
+        ? null
+        : createElement(
+            "h3",
+            { key: `group ${group}`, className: "simetra-report__label" },
+            group
+          ),
       createElement(
         "button",
         {
@@ -173,7 +186,7 @@ function VariantList(props: { screen: ReportScreen }): ReactElement {
         value === current
           ? createElement(Check, { size: "1em", "aria-hidden": true })
           : null
-      )
-    )
+      ),
+    ])
   )
 }

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "093d5dac1c43903fae12f16b06d289ca701eb69525d079516090267ce29d4c68",
+  "snapshotHash": "a727162d0b1de95aae1bd4a5217b2739b6c52a9bffc01b74a323ecb55112692b",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2215,6 +2215,53 @@
                   "groups": [
                     {
                       "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
+        },
+        {
+          "id": "67aa5443-8ed5-4167-b21e-ba7f7dad8611",
+          "name": "byMonth",
+          "title": {
+            "uk": "За місяцями",
+            "en": "By month"
+          },
+          "period": {
+            "named": "thisYear"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
+                }
+              ],
+              "cols": [
+                {
+                  "groups": [
+                    {
+                      "field": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35#period",
+                      "step": "month"
                     }
                   ]
                 }

@@ -1,6 +1,7 @@
 import { createElement, useMemo, type ReactElement } from "react"
 import type { UseReportResult } from "simetra/data/react"
 import {
+  LIMIT_REASONS,
   momentToZonedTime,
   reportName,
   reportRef,
@@ -8,7 +9,6 @@ import {
   type Filter,
   type MetadataRef,
   type ReportApplied,
-  type ReportSettings,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useCatalogReport, useTimeZone } from "../catalog"
@@ -28,24 +28,21 @@ import {
 } from "./record-names"
 import { fieldTitle } from "./report-fields"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
-import {
-  partNames,
-  sheetParts,
-  type PartSettings,
-  type SheetContext,
-} from "./sheet-part"
+import { partNames, partsOf, sheetParts, type SheetContext } from "./sheet-part"
 import type { SheetPlace } from "./types"
+import { ReportNotes } from "./report-notes"
 import type { ReportScreen } from "./use-report-screen"
 
 const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
   "command.timeout": "report.timeout",
   "command.forbidden": "report.forbidden",
 }
-const TOO_MUCH = new Set<unknown>(["too-many-groups", "response-too-large"])
-
-/** Частини з показниками, які вони показують, також коли ті спільні. */
-const partsOf = ({ parts, measures }: ReportSettings): PartSettings[] =>
-  parts.map((part) => ({ ...part, measures: part.measures ?? measures }))
+/** Причини `command.invalid`, що мають свої слова. */
+const REASONS: ReadonlyMap<unknown, MessageKey> = new Map([
+  [LIMIT_REASONS.tooManyGroups, "report.tooMuch"],
+  [LIMIT_REASONS.responseTooLarge, "report.tooMuch"],
+  [LIMIT_REASONS.reportBlocksBalance, "report.blocksBalance"],
+])
 
 /** Що завелике, каже шлях відмови: `settings.parts.<i>`, `.rows` чи `.cols`. */
 const TOO_BIG = {
@@ -71,9 +68,8 @@ function tooBig({
 }
 
 const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
-  code === "command.invalid" && TOO_MUCH.has(reason)
-    ? "report.tooMuch"
-    : REFUSALS[code]
+  (code === "command.invalid" ? REASONS.get(reason) : undefined) ??
+  REFUSALS[code]
 
 /** Чому звіт не сформовано й що зробити. */
 function Refusal(props: {
@@ -161,7 +157,7 @@ const WORDS: Partial<
  * were formed with, the fixed filters too, stands over them.
  */
 export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
-  const { report, entry, name, form: onForm, resultLook } = props.screen
+  const { report, entry, name, resultLook, stoppedBy } = props.screen
   const { status, result } = report
   const { message, title } = useTexts()
   const options = useTextOptions()
@@ -196,9 +192,9 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
 
   const hasSheet = parts !== undefined
   const [heading, hint] = hasSheet
-    ? []
-    : status === "idle" && props.screen.isOutdated
-      ? (["report.idle", "report.outdated"] as const)
+    ? [] // Поки рішення за людиною, порада «Сформувати» нічого не дала б.
+    : stoppedBy !== undefined
+      ? (["report.idle"] as const)
       : (WORDS[status] ?? [])
   const { menuOf, window } = useCellMenu(
     ...([applied, context, report.resultLook, props.screen.fixed] as const),
@@ -210,6 +206,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   return createElement(
     "div",
     { className: "simetra-report__out" },
+    createElement(ReportNotes, { screen: props.screen }),
     createElement(Refusal, { screen: props.screen, context }),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(
@@ -223,7 +220,8 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     hasSheet
       ? createElement(ReportSheet, {
           label: name,
-          ...{ about, parts, view, onForm, menuOf },
+          ...{ about, parts, view, menuOf },
+          onForm: stoppedBy === undefined ? props.screen.form : undefined,
           place: report.kept() as SheetPlace | undefined,
           onPlace: report.keep,
           state: SHEET_STATE[status],

@@ -1,10 +1,13 @@
 import {
   CommandFailure,
-  reportSettingsFit,
+  fittingReportChoice,
   reportVariantSettings,
+  type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CommandError,
+  type FittingReportChoice,
   type ReportLook,
+  type ReportOwnVariant,
   type ReportResult,
   type ReportSettings,
 } from "simetra/model"
@@ -49,13 +52,25 @@ export interface ReportChoice {
    * never sent. None of them stands in `settings` too.
    */
   readonly off?: ReportFilters | undefined
-  /** The parts of the look the person changed; never sent. */
+  /**
+   * The parts of the look the person changed, the whole look with `own`; never
+   * sent.
+   */
   readonly look?: ReportLook | undefined
+  /**
+   * The saved variant of the person the choice stands on, until another one is
+   * chosen. `base` came with the body the person saw: the saving takes it, and a
+   * change made elsewhere since is a conflict.
+   */
+  readonly own?: ReportOwnVariant | undefined
 }
 
 /** What a new open report starts with. */
 export interface ReportStart {
-  /** The first variant without it, or when the report has not what it names. */
+  /**
+   * The first variant without it. What the report no longer has falls away and
+   * is named in `gone`.
+   */
   readonly initial?: ReportChoice | undefined
   /**
    * The filters of the place the report stands in, such as the record of a card.
@@ -65,7 +80,13 @@ export interface ReportStart {
   readonly fixed?: ReportFilters | undefined
 }
 
-export interface ReportSnapshot extends ReportChoice {
+export interface ReportSnapshot
+  extends
+    ReportChoice,
+    // Чому `form` нічого не робить: рішення за людиною.
+    Pick<FittingReportChoice, "stuck" | "isEmpty"> {
+  /** The ids of what the report no longer had when it was opened. */
+  readonly gone: readonly string[]
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
   /**
@@ -73,6 +94,8 @@ export interface ReportSnapshot extends ReportChoice {
    * settings of `result` is seen at once, one for other settings waits for them.
    */
   readonly resultLook: ReportLook | undefined
+  /** The `id` of the saved variant `result` was formed on. */
+  readonly resultOwn: string | undefined
   /**
    * No forming has ended yet, with numbers or with a refusal: only such a report
    * may form itself. A cancelled one does not count.
@@ -90,7 +113,10 @@ export interface ReportHandle {
   choose(choice: ReportChoice): void
   /** Changes the look of the numbers there are, whatever is chosen now. */
   restyle(look: ReportLook | undefined): void
-  /** Forms the report with the current settings; cancels the previous request. */
+  /**
+   * Forms the report with the current settings; cancels the previous request.
+   * Nothing happens while `stuck` or `isEmpty` waits for the person.
+   */
   form(): void
   /**
    * What the screen keeps beside the numbers, such as its collapsed groups. It
@@ -116,6 +142,10 @@ export interface ReportStoreDeps {
   readonly port: ReportPort
   /** The logical names of the registers the report reads. */
   registersOf(report: CatalogEntryReport): readonly string[]
+  /** The columns behind the fields of the report, of `reportFieldColumns`. */
+  columnsOf(
+    report: CatalogEntryReport
+  ): ReadonlyMap<string, CatalogEntryAttribute>
   readonly timeoutMs: number
 }
 
@@ -131,9 +161,13 @@ export interface ReportStore {
     instance: string,
     start?: ReportStart
   ): ReportHandle
+  /** Whether that instance is open already, with what the person chose in it. */
+  has(report: string, instance: string, fixed?: ReportFilters): boolean
   /** The user closed the instance without `fixed`: its request is cancelled and its numbers are gone. */
   close(report: string, instance: string): void
 }
+
+const NOTHING: readonly string[] = []
 
 /** Скільки екземплярів тримають числа: у кожному може бути десять тисяч рядків. */
 const RESULTS_KEPT = 5
@@ -164,6 +198,7 @@ interface Formed {
   readonly settings: string
   readonly start: number
   readonly look: ReportLook | undefined
+  readonly own: string | undefined
 }
 
 export function createReportStore(deps: ReportStoreDeps): ReportStore {
@@ -197,6 +232,8 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
       }
       return found.handle
     },
+    has: (report, instance, fixed) =>
+      instances.has(keyOf(report, instance, fixed)),
     close(report, instance) {
       const key = keyOf(report, instance)
       const found = instances.get(key)
@@ -204,20 +241,6 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
       found?.close()
     },
   }
-}
-
-/** Збережене на пристрої переживає оголошення, з яким його вибрали. */
-function fitting(
-  entry: CatalogEntryReport,
-  initial: ReportChoice | undefined
-): ReportChoice {
-  if (initial === undefined || !reportSettingsFit(entry, initial.settings))
-    return { settings: reportVariantSettings(entry.variants[0]!) }
-  const { settings, look } = initial
-  const off = initial.off?.filter((filter) =>
-    reportSettingsFit(entry, { ...settings, filters: [filter] })
-  )
-  return { settings, off, look }
 }
 
 const withFixed = (
@@ -231,14 +254,25 @@ const withFixed = (
 function createInstance(
   entry: CatalogEntryReport,
   start: ReportStart,
-  { core, port, registersOf, timeoutMs }: ReportStoreDeps,
+  { core, port, registersOf, columnsOf, timeoutMs }: ReportStoreDeps,
   onUse: () => void
 ): Instance {
   const { rightsLosses } = core
   const registers = registersOf(entry)
   const listeners = new Set<{ readonly hear: () => void }>()
   const { fixed = [] } = start
-  let choice = fitting(entry, start.initial)
+  const columns = columnsOf(entry)
+  // Збережене на пристрої переживає оголошення, з яким його вибрали.
+  const opened =
+    start.initial && fittingReportChoice(entry, columns, start.initial)
+  let choice: ReportChoice =
+    opened === undefined
+      ? { settings: reportVariantSettings(entry.variants[0]!) }
+      : {
+          ...{ settings: opened.settings, off: opened.off, look: opened.look },
+          own: start.initial?.own,
+        }
+  const judged = () => fittingReportChoice(entry, columns, choice)
   let formed: Formed | undefined
   let kept: unknown
   let closed = false
@@ -250,6 +284,7 @@ function createInstance(
         /** Що запитано, текстом. */
         readonly settings: string
         look: ReportLook | undefined
+        own: string | undefined
       }
     | undefined
   let last: "none" | "cleared" | "released" | CommandError = "none"
@@ -305,9 +340,12 @@ function createInstance(
   const form = async () => {
     // Закритий екземпляр ще може стояти на екрані, доки з нього йдуть.
     if (closed) return
+    const { stuck, isEmpty } = judged()
+    if (stuck.length > 0 || isEmpty) return
     stop()
     const current: NonNullable<typeof run> = {
       ...{ abort: new AbortController(), look: choice.look },
+      own: choice.own?.id,
       settings: JSON.stringify(choice.settings),
     }
     const asked = choice.settings
@@ -341,8 +379,8 @@ function createInstance(
       const value = await port(entry, withFixed(asked, fixed), {
         signal: current.abort.signal,
       })
-      const { look } = current
-      settle({ value, settings: current.settings, start, look })
+      const { look, own, settings } = current
+      settle({ value, settings, start, look, own })
     } catch (error) {
       settle(
         error instanceof CommandFailure
@@ -355,14 +393,17 @@ function createInstance(
   }
 
   const handle: ReportHandle = {
-    getSnapshot: () =>
-      (snapshot ??= {
+    getSnapshot() {
+      if (snapshot !== undefined) return snapshot
+      const { stuck, isEmpty } = judged()
+      return (snapshot = {
         status: status(),
-        ...{ ...choice, isNew },
+        ...{ ...choice, isNew, stuck, isEmpty, gone: opened?.gone ?? NOTHING },
         result: formed?.value,
-        resultLook: formed?.look,
+        ...{ resultLook: formed?.look, resultOwn: formed?.own },
         error: status() === "failed" ? (last as CommandError) : undefined,
-      }),
+      })
+    },
     subscribe(listener) {
       const held = { hear: listener }
       listeners.add(held)
@@ -381,8 +422,20 @@ function createInstance(
       // Вигляд чисел не міняє, тож формування не чекає; але числам інших
       // налаштувань він чужий.
       const text = JSON.stringify(next.settings)
-      if (formed?.settings === text) formed = { ...formed, look: next.look }
-      if (run?.settings === text) run.look = next.look
+      const seen = { look: next.look, own: next.own?.id }
+      if (formed?.settings === text) formed = { ...formed, ...seen }
+      if (run?.settings === text) {
+        run.look = seen.look
+        run.own = seen.own
+      }
+      // Змінився лише варіант, на якому вибране стоїть (збережено як новий чи
+      // видалено): числа, хоч би й давніші, стоять на ньому ж.
+      const [was, now] = [choice.own?.id, next.own?.id]
+      if (was !== now && text === JSON.stringify(choice.settings)) {
+        if (formed !== undefined && formed.own === was)
+          formed = { ...formed, own: now }
+        if (run !== undefined && run.own === was) run.own = now
+      }
       choice = next
       changed()
     },

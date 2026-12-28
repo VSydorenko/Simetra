@@ -152,6 +152,47 @@
         "client",
         "product"
       ]
+    },
+    {
+      "id": "67aa5443-8ed5-4167-b21e-ba7f7dad8611",
+      "name": "byMonth",
+      "title": {
+        "uk": "За місяцями",
+        "en": "By month"
+      },
+      "period": {
+        "named": "thisYear"
+      },
+      "parts": [
+        {
+          "rows": [
+            {
+              "groups": [
+                {
+                  "field": "product"
+                }
+              ]
+            }
+          ],
+          "cols": [
+            {
+              "groups": [
+                {
+                  "field": "period",
+                  "step": "month"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "quantity"
+      ],
+      "screen": [
+        "client",
+        "product"
+      ]
     }
   ]
 }

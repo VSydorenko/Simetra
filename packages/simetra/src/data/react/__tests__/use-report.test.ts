@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, it } from "vitest"
 import {
   RECORDER_ID,
   catalogEntry,
+  withPeriods,
 } from "../../../model/runtime/__tests__/entries"
 import { SUBJECT, clientCatalog, failed, ok } from "../../__tests__/support"
 import { createRuntimeHolder, type RuntimeHolder } from "../../runtime/holder"
@@ -29,7 +30,13 @@ const REPORT: CatalogEntryReport = {
   ...{ id: id(1), name: "Flow", kindLabel: "flow" },
   ...{ readHash: "a".repeat(64), quickSettings: "panel" },
   sources: [{ id: id(2), name: "stock", register: named.id }],
-  ...{ fields: [], measures: [] },
+  fields: [],
+  measures: [
+    {
+      ...{ id: id(5), name: "one" },
+      formula: { type: "number", value: "1" },
+    },
+  ],
   variants: [
     {
       ...{ id: id(4), name: "main", period: { named: "thisMonth" } },
@@ -70,7 +77,7 @@ beforeEach(() => {
     createDataRuntime({
       catalog: {
         ...clientCatalog(),
-        ...{ objects, registers: [named], reports: [REPORT] },
+        ...{ objects, registers: [withPeriods(named)], reports: [REPORT] },
       },
       transport: ({ request }, options?: RequestOptions) =>
         new Promise((resolve) => {

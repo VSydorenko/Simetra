@@ -280,7 +280,7 @@ export function screenRows(
 export function withRow(
   rows: readonly ScreenRow[],
   variant: Variant,
-  { settings, off = [], look }: ReportChoice,
+  { settings, off = [], ...rest }: ReportChoice,
   timezone: string,
   field: string,
   { filter, isOn }: { readonly filter: ReportFilter; readonly isOn: boolean }
@@ -312,7 +312,8 @@ export function withRow(
       ...off.filter((one) => conditionOf(row, one, timezone) === undefined),
       ...(isOn ? [] : [filter]),
     ],
-    ...(look === undefined ? {} : { look }),
+    // Вигляд і свій варіант людини відбір не зачіпає.
+    ...rest,
   }
 }
 
@@ -332,7 +333,7 @@ export function enteredFilter(
 }
 
 /** Текст без порядку ключів: збережене на пристрої могло його змінити. */
-const canonical = (value: unknown): string =>
+export const canonical = (value: unknown): string =>
   JSON.stringify(value, (_, part: unknown) =>
     typeof part === "object" && part !== null && !Array.isArray(part)
       ? Object.fromEntries(

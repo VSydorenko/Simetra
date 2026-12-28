@@ -17,10 +17,23 @@ import {
 } from "./read"
 
 /**
- * Rows of one report result, the totals of every level among them; past it the
- * report is refused with `too-many-groups`, never cut.
+ * Pairs of a row and a column that the data gives to one report, all its parts
+ * together and the totals of every level among them; in a list every row is a
+ * pair. Past it the report is refused with `too-many-groups`, never cut.
  */
 export const REPORT_ROWS_MAX = 10_000
+
+/**
+ * Columns of one part: chains of its blocks of columns, totals among them, by
+ * the measures it shows. Past it the refusal is the same.
+ */
+export const REPORT_COLUMNS_MAX = 100
+
+/**
+ * Cells of one report, rows by columns of all its parts: a table with few pairs
+ * may still have many empty cells. Past it the refusal is the same.
+ */
+export const REPORT_CELLS_MAX = 100_000
 
 /** Decimal places a derived measure may declare in `scale`. */
 export const REPORT_SCALE_MAX = 30
@@ -518,9 +531,6 @@ export function reportLookShape(naming: ReportNaming) {
   }
 }
 
-/** What the engine does not form yet; the feature a refusal names. */
-export type ReportUnsupported = "parts" | "cols" | "blocks"
-
 interface ReportBody {
   parts: {
     rows: { groups: Group[] }[]
@@ -571,25 +581,6 @@ export function reportStandardPlaces(
   body.format?.forEach(({ when }, i) =>
     field(when.attribute, ["format", i, "when", "attribute"])
   )
-  return found
-}
-
-/**
- * Members of valid settings that the engine does not form yet, each with its
- * path. The compiler and the request refuse by this one list: a feature the
- * engine learns loses its line here.
- */
-export function unsupportedReportSettings(
-  body: ReportBody
-): { path: Path; feature: ReportUnsupported }[] {
-  const found: { path: Path; feature: ReportUnsupported }[] = []
-  const add = (feature: ReportUnsupported, path: Path) =>
-    found.push({ feature, path })
-  if (body.parts.length > 1) add("parts", ["parts", 1])
-  body.parts.forEach(({ rows, cols }, p) => {
-    if (cols !== undefined) add("cols", ["parts", p, "cols"])
-    if (rows.length > 1) add("blocks", ["parts", p, "rows", 1])
-  })
   return found
 }
 
@@ -690,14 +681,16 @@ export function reportDocumentFilter(
     : { document, rest, loose }
 }
 
-/** Why the settings of a valid form cannot name `recorder` so. */
-export type ReportRecorderRefusal =
+/** Why a report cannot answer settings of a valid form. */
+export type ReportRefusalReason =
   | typeof LIMIT_REASONS.reportRecorderUnavailable
   | typeof LIMIT_REASONS.reportRecorderBalance
+  | typeof LIMIT_REASONS.reportBlocksBalance
 
 /**
- * Members of valid settings that ask of `recorder` what the report cannot
- * answer, each with its path. The compiler and the request refuse by this one
+ * Members of valid settings that ask what the report cannot answer: `recorder`
+ * where it is not available, a balance held to no one document, and a balance by
+ * periods of rows across several blocks of columns; each with its path. The compiler and the request refuse by this one
  * list.
  */
 export function refusedReportSettings(
@@ -705,27 +698,47 @@ export function refusedReportSettings(
   standardOf: ReportNaming["standardOf"],
   recorderAvailable: boolean,
   measures: ReportMeasureFacts
-): { path: Path; refusal: ReportRecorderRefusal }[] {
+): { path: Path; refusal: ReportRefusalReason }[] {
   if (!recorderAvailable) {
-    return reportStandardPlaces(body, standardOf)
-      .filter(({ standard }) => standard === "recorder")
-      .map(({ path }) => ({
+    const named = reportStandardPlaces(body, standardOf).filter(
+      ({ standard }) => standard === "recorder"
+    )
+    if (named.length > 0)
+      return named.map(({ path }) => ({
         path,
         refusal: LIMIT_REASONS.reportRecorderUnavailable,
       }))
   }
   const ordered = (body.order ?? []).map(({ by }) => by)
-  const balance = body.parts.some((part) =>
+  const balanced = body.parts.map((part) =>
     reportNeedsBalance(
       [...(part.measures ?? body.measures), ...ordered],
       measures
     )
   )
-  if (!balance) return []
-  return reportDocumentFilter(body.filters, standardOf).loose.map((path) => ({
-    path,
-    refusal: LIMIT_REASONS.reportRecorderBalance,
-  }))
+  if (!balanced.includes(true)) return []
+  return [
+    ...reportDocumentFilter(body.filters, standardOf).loose.map((path) => ({
+      path,
+      refusal: LIMIT_REASONS.reportRecorderBalance,
+    })),
+    // Рядок періоду показує рух у СВОЄМУ блоці колонок. Рухи, що звелися до
+    // нуля лише в одному з них, лишили б там порожнечу замість залишку.
+    ...body.parts.flatMap(({ rows, cols = [] }, p) =>
+      balanced[p] === true &&
+      cols.length > 1 &&
+      rows.some(({ groups }) =>
+        groups.some(({ field }) => standardOf(field) === "period")
+      )
+        ? [
+            {
+              path: ["parts", p, "cols", 1],
+              refusal: LIMIT_REASONS.reportBlocksBalance,
+            },
+          ]
+        : []
+    ),
+  ]
 }
 
 /** The finest step of the groups by `period`; `undefined` — none of them. */

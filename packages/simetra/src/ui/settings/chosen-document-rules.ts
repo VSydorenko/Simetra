@@ -7,6 +7,7 @@ import {
 } from "simetra/model"
 import { TAKEN, type SettingsDocumentActions } from "./actions"
 import {
+  NOT_READ,
   STALE_CLIENT,
   documentItems,
   type DocumentFields,
@@ -46,12 +47,6 @@ export type ChosenState<K extends DocumentKind = DocumentKind> =
 /** How `set` and `clear` ended; `error` is for `RefusalText`. */
 export type ChosenAnswer =
   { readonly ok: true } | { readonly ok: false; readonly error: SettingsError }
-
-/** Читання не дало відповіді, тож дія нічого не писала. */
-export const NOT_READ = {
-  code: "command.unavailable",
-  fate: "not_applied",
-} as const
 
 /**
  * The documents of the choice of the target, the one in force first: the

@@ -1,5 +1,4 @@
 import {
-  REPORT_ROWS_MAX,
   measureClosure,
   periodDates,
   reportCellAttribute,
@@ -33,29 +32,45 @@ import {
   type ReportAccess,
   type ReportMoments,
 } from "./report-access"
-import { componentsOf, turnoversOf, type ResolvedReport } from "./report"
+import { componentsOf, turnoversOf, type ReportCrossing } from "./report"
 
 /**
- * Числа звіту (спека звітів §5.4 «Один оператор», §5.5): один оператор плану
- * груп рахує всі рівні, похідні показники й масштаби. T3 чисел не рахує, не
+ * Числа звіту (спека звітів §5.4 «Один оператор», §5.5): на перетин блоку рядків
+ * і блоку колонок — один оператор плану груп, він рахує всі рівні, похідні показники й масштаби. T3 чисел не рахує, не
  * порівнює й не форматує: він лише знає, на якому рівні показник має зміст.
  */
 
 /**
- * One row of the numbers, not ordered yet: a reference of its key has no
+ * A pair of a row and a column, not ordered yet: a reference of its keys has no
  * presentation, `raw` holds the decoded key values by the key of the group
- * (`reportGroupKey`), and `measures` the cell of every measure the report shows
- * or is ordered by.
+ * (`reportGroupKey`). An empty key is the total.
  */
-export interface NumbersRow {
-  key: ReportKeyPart[]
+export interface NumbersPair {
+  row: ReportKeyPart[]
+  col: ReportKeyPart[]
   raw: ReadonlyMap<string, unknown>
   /**
-   * Where the document of the row stands in time, computed by the same window
+   * Where the document of the pair stands in time, computed by the same window
    * as the balance: the order of the rows is never judged a second time.
    */
   place?: number
-  measures: ReadonlyMap<string, ReportCell>
+  /** What the database counted, by the `id` of a measure. */
+  values: Readonly<Record<string, string | null>>
+}
+
+/** The numbers of one block of rows across one block of columns. */
+export interface CrossingNumbers {
+  pairs: NumbersPair[]
+  /**
+   * The cell of a measure at a level: the first `row` groups of the rows and
+   * the first `col` groups of the columns. Without `values` the data has no
+   * such pair.
+   */
+  cellOf(
+    level: { row: number; col: number },
+    id: string,
+    values: NumbersPair["values"] | undefined
+  ): ReportCell
 }
 
 type Measure = RuntimeReport["measures"][number]
@@ -63,18 +78,18 @@ type Aggregate = Extract<Measure, { column: string }>
 type Derived = Exclude<Measure, Aggregate>
 type Resource = RuntimeReport["sources"][number]["resources"][number]
 type Balance = Extract<Resource, { balance: string }>
-type SourceColumn = ResolvedReport["table"]["columns"][number]
+type SourceColumn = ReportCrossing["table"]["columns"][number]
 
-const measureOf = ({ measures }: ResolvedReport, id: string): Measure =>
+const measureOf = ({ measures }: ReportCrossing, id: string): Measure =>
   measures.find((measure) => measure.id === id)!
 
 /** Реквізит таблиці оборотів за колонкою. */
-const nameOf = (resolved: ResolvedReport, column: string): string =>
+const nameOf = (resolved: ReportCrossing, column: string): string =>
   turnoversOf(resolved).table.columns.find((c) => c.column === column)!.name
 
 /** Колонки ресурсу агрегата. */
 const columnsOf = (
-  { source }: ResolvedReport,
+  { source }: ReportCrossing,
   { resource }: Aggregate
 ): Resource => source.resources.find((r) => r.resource === resource)!
 
@@ -83,7 +98,7 @@ const isBalance = ({ value }: Aggregate): boolean =>
   value === "opening" || value === "closing"
 
 /** Реквізит, підсумок якого — оборот агрегата. */
-function attributeOf(resolved: ResolvedReport, measure: Aggregate): string {
+function attributeOf(resolved: ReportCrossing, measure: Aggregate): string {
   const columns = columnsOf(resolved, measure)
   return nameOf(
     resolved,
@@ -94,15 +109,15 @@ function attributeOf(resolved: ResolvedReport, measure: Aggregate): string {
 }
 
 /** Колонки, з яких складається залишок: їх має лише регістр залишків. */
-const balanceOf = (resolved: ResolvedReport, measure: Aggregate): Balance =>
+const balanceOf = (resolved: ReportCrossing, measure: Aggregate): Balance =>
   columnsOf(resolved, measure) as Balance
 
-const resourceOf = ({ register }: ResolvedReport, { resource }: Aggregate) =>
+const resourceOf = ({ register }: ReportCrossing, { resource }: Aggregate) =>
   register.fields.find((field) => field.id === resource)!
 
 /** Масштаб ресурсу; `undefined` — не оголошено. */
 function resourceScale(
-  resolved: ResolvedReport,
+  resolved: ReportCrossing,
   measure: Aggregate
 ): number | undefined {
   const { type, precision, scale } = resourceOf(resolved, measure)
@@ -117,7 +132,7 @@ function resourceScale(
  * (спека §5.2). Складника без масштабу тут немає: таку формулу без `scale`
  * відхиляє компілятор (`report.formula-scale`).
  */
-function derivedScale(resolved: ResolvedReport, measure: Derived): number {
+function derivedScale(resolved: ReportCrossing, measure: Derived): number {
   const scaleIn = (node: CatalogReportFormula): number => {
     switch (node.type) {
       case "number":
@@ -167,7 +182,7 @@ const under = (left: string | undefined, right: string | undefined) => {
  * `NULL`, хоч де він стоїть: кожен дільник лишається множником дробу.
  */
 function fractionOf(
-  resolved: ResolvedReport,
+  resolved: ReportCrossing,
   id: string,
   sumOf: Parameters<GroupValues>[0],
   bind: Parameters<GroupValues>[1]
@@ -218,7 +233,7 @@ function fractionOf(
 
 /** Вираз клітинки: одне округлення, зовні. */
 function cellSql(
-  resolved: ResolvedReport,
+  resolved: ReportCrossing,
   id: string,
   ...[sumOf, bind]: Parameters<GroupValues>
 ): string {
@@ -240,7 +255,7 @@ function cellSql(
 }
 
 /** Показники рядка: показані й ті, що лише впорядковують. */
-function measuresOf({ settings, shown, measures }: ResolvedReport): string[] {
+function measuresOf({ settings, shown, measures }: ReportCrossing): string[] {
   const ordering = (settings.order ?? [])
     .map(({ by }) => by)
     .filter((by) => measures.some((measure) => measure.id === by))
@@ -248,22 +263,31 @@ function measuresOf({ settings, shown, measures }: ResolvedReport): string[] {
 }
 
 const valuesOf =
-  (resolved: ResolvedReport): GroupValues =>
+  (resolved: ReportCrossing): GroupValues =>
   (sumOf, bind) =>
     measuresOf(resolved).map((id) => ({
       attribute: reportCellAttribute(id),
       sql: cellSql(resolved, id, sumOf, bind),
     }))
 
-/** Рівні блока рядків: початки переліку груп, від усіх до жодної. */
-const levelsOf = (attributes: readonly string[]) =>
+/** Початки переліку груп, від усіх до жодної. */
+const startsOf = (attributes: readonly string[]) =>
   Array.from({ length: attributes.length + 1 }, (_, i) =>
     attributes.slice(0, attributes.length - i)
   )
 
+/** Рівні перетину: кожен початок рядків із кожним початком колонок. */
+function levelsOf({ groups, rowGroups }: ReportCrossing): string[][] {
+  const names = groups.map(groupName)
+  const cols = startsOf(names.slice(rowGroups))
+  return startsOf(names.slice(0, rowGroups)).flatMap((row) =>
+    cols.map((col) => [...row, ...col])
+  )
+}
+
 /** Агрегати, з яких складаються `ids`, зокрема через формули. */
 const aggregatesOf = (
-  resolved: ResolvedReport,
+  resolved: ReportCrossing,
   ids: readonly string[]
 ): Aggregate[] =>
   [
@@ -274,7 +298,7 @@ const aggregatesOf = (
   })
 
 /** Реквізити, які сумує оператор, кожен раз. */
-const sumsOf = (resolved: ResolvedReport): string[] => [
+const sumsOf = (resolved: ReportCrossing): string[] => [
   ...new Set(
     aggregatesOf(resolved, measuresOf(resolved)).flatMap((measure) => {
       if (!isBalance(measure)) return [attributeOf(resolved, measure)]
@@ -288,7 +312,7 @@ const sumsOf = (resolved: ResolvedReport): string[] => [
 function recorderOf({
   time,
   register,
-}: ResolvedReport): Pick<RegisterLevelsQuery, "recorder"> {
+}: ReportCrossing): Pick<RegisterLevelsQuery, "recorder"> {
   if (time?.periodicity !== "recorder") return {}
   // За `id`: ім'я колонки міняє стиль імен проєкту.
   const column = (logicalName: string) => {
@@ -306,7 +330,7 @@ function recorderOf({
 /** Згортання рядків джерела: усі ресурси регістра, а не лише показані. */
 function foldOf(
   catalog: RuntimeCatalog,
-  resolved: ResolvedReport,
+  resolved: ReportCrossing,
   access: ReportAccess,
   closing: ReturnType<typeof reportSource>["closing"]
 ): LevelsFold {
@@ -343,7 +367,7 @@ function foldOf(
 }
 
 /** Чи складається показник із залишку. */
-const hasBalance = (resolved: ResolvedReport, id: string): boolean =>
+const hasBalance = (resolved: ReportCrossing, id: string): boolean =>
   aggregatesOf(resolved, [id]).some(isBalance)
 
 /**
@@ -352,7 +376,7 @@ const hasBalance = (resolved: ResolvedReport, id: string): boolean =>
  * його групи, інакше розшифровка клітинки була б без числа.
  */
 function onlyByOf(
-  resolved: ResolvedReport,
+  resolved: ReportCrossing,
   id: string,
   held: ReadonlySet<string>
 ): string[] {
@@ -363,7 +387,7 @@ function onlyByOf(
 
 /** Чи дає колонка в ключі посилання ({@link keyValueOf}). */
 export const isReferenceColumn = (
-  { source }: ResolvedReport,
+  { source }: Pick<ReportCrossing, "source">,
   column: SourceColumn
 ): boolean =>
   column.pair !== undefined ||
@@ -373,7 +397,7 @@ export const isReferenceColumn = (
 /** Цілі посилань ключа: метадані, а для зовнішнього кореня скоупу — `null`. */
 function keyValueOf(
   catalog: RuntimeCatalog,
-  { source, register }: ResolvedReport,
+  { source, register }: ReportCrossing,
   column: SourceColumn,
   value: unknown
 ): ReportKeyValue {
@@ -413,77 +437,114 @@ function keyValueOf(
   }
 }
 
-/** Що рядок показує замість числа, хоч би що порахувала база. */
-interface Missing {
-  onlyBy: readonly string[]
-  /** Показник складається із залишку. */
-  balance: boolean
+function pairOf(
+  catalog: RuntimeCatalog,
+  resolved: ReportCrossing,
+  { level, key, sum, place }: LevelGroup
+): NumbersPair {
+  const { groups, rowGroups } = resolved
+  // Рівень — початок переліку груп кожного боку.
+  const side = (of: ReportCrossing["groups"]) =>
+    of
+      .filter((group) => level.includes(groupName(group)))
+      .map((group): ReportKeyPart => ({
+        field: group.field,
+        ...(group.step === undefined ? {} : { step: group.step }),
+        value: keyValueOf(
+          catalog,
+          resolved,
+          resolved.columns.get(group.field)!,
+          key[groupName(group)]
+        ),
+      }))
+  return {
+    row: side(groups.slice(0, rowGroups)),
+    col: side(groups.slice(rowGroups)),
+    raw: new Map(
+      groups
+        .filter((group) => level.includes(groupName(group)))
+        .map((group) => [reportGroupKey(group), key[groupName(group)]])
+    ),
+    ...(place === undefined ? {} : { place }),
+    values: sum!,
+  }
 }
 
-function rowOf(
-  catalog: RuntimeCatalog,
-  resolved: ResolvedReport,
-  measures: ReadonlyMap<string, Missing>,
+/** Клітинка рівня: число бази або причина, з якої його немає. */
+function cellsOf(
+  resolved: ReportCrossing,
   // Документа, за яким звужено залишок, у відрізку немає.
-  absent: boolean,
-  { level, key, sum, place }: LevelGroup
-): NumbersRow {
-  // Рівень — початок переліку груп.
-  const groups = resolved.groups.slice(0, level.length)
-  const under = resolved.groups.slice(level.length)
-  const standard = ({ field }: { field: string }) =>
-    reportStandardFieldOf(field)
-  // Залишок стоїть лише там, де рядки під ним складаються в нього. Під
-  // документом є лише виміри, яких він торкнувся; за відбору документа так само
-  // і під періодом: решта його залишку — рядки без руху, а сітки там немає.
-  const held = resolved.document !== undefined
-  const cut = groups.some((group) => {
-    const field = standard(group)
-    return field === "recorder" || (held && field === "period")
-  })
-  const partial = cut && under.some((group) => standard(group) === undefined)
-  return {
-    raw: new Map(groups.map((g) => [reportGroupKey(g), key[groupName(g)]])),
-    key: groups.map((group): ReportKeyPart => ({
-      field: group.field,
-      ...(group.step === undefined ? {} : { step: group.step }),
-      value: keyValueOf(
-        catalog,
-        resolved,
-        resolved.columns.get(group.field)!,
-        key[groupName(group)]
-      ),
-    })),
-    ...(place === undefined ? {} : { place }),
-    measures: new Map(
-      [...measures].map(([id, { onlyBy, balance }]): [string, ReportCell] => {
-        // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2).
-        if (
-          !onlyBy.every((f) => groups.some((g) => g.field === f)) ||
-          (balance && (absent || partial))
-        )
-          return [id, { missing: "notApplicable" }]
-        const value = sum![id]!
-        // Агрегати не порожні, тож `NULL` дає лише нуль у дільнику.
-        return [id, value === null ? { missing: "undefined" } : { value }]
-      })
-    ),
+  absent: boolean
+): CrossingNumbers["cellOf"] {
+  const held = reportHeldFields(resolved.settings.filters)
+  const { groups, rowGroups } = resolved
+  const none: ReportCell = { missing: "none" }
+  const notApplicable: ReportCell = { missing: "notApplicable" }
+  /** Що стоїть замість числа: завжди (`always`) і там, де пари немає. */
+  const missingOf = (
+    { row, col }: { row: number; col: number },
+    id: string
+  ): { always: boolean; absent: ReportCell } => {
+    const isIn = (_: unknown, i: number) =>
+      i < rowGroups ? i < row : i - rowGroups < col
+    const key = groups.filter(isIn)
+    const under = groups.filter((group, i) => !isIn(group, i))
+    const standard = ({ field }: { field: string }) =>
+      reportStandardFieldOf(field)
+    // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2).
+    if (
+      !onlyByOf(resolved, id, held).every((f) =>
+        key.some(({ field }) => field === f)
+      )
+    )
+      return { always: true, absent: notApplicable }
+    if (!hasBalance(resolved, id)) return { always: false, absent: none }
+    // Залишок стоїть лише там, де рядки й колонки під ним складаються в нього.
+    // Під документом є лише виміри, яких він торкнувся; за відбору документа
+    // так само і під періодом: решта його залишку — без руху, а сітки там
+    // немає. Тож і відсутня пара там залишку нуль не означає.
+    const cut = key.some((group) => {
+      const field = standard(group)
+      return (
+        field === "recorder" ||
+        (resolved.document !== undefined && field === "period")
+      )
+    })
+    const partial = cut && under.some((group) => standard(group) === undefined)
+    return {
+      always: absent || partial,
+      absent: cut ? notApplicable : none,
+    }
+  }
+  // Правило одне на рівень, а клітинок рівня — тисячі.
+  const known = new Map<string, ReturnType<typeof missingOf>>()
+  return (level, id, values) => {
+    const at = `${level.row}/${level.col}/${id}`
+    let missing = known.get(at)
+    if (missing === undefined) known.set(at, (missing = missingOf(level, id)))
+    if (missing.always) return notApplicable
+    if (values === undefined) return missing.absent
+    const value = values[id]!
+    // Агрегати не порожні, тож `NULL` дає лише нуль у дільнику.
+    return value === null ? { missing: "undefined" } : { value }
   }
 }
 
 /**
- * Runs the one statement of the report numbers in the caller's transaction,
- * after the judgment and the moments of the period. More rows than
- * `REPORT_ROWS_MAX` are a `command.invalid` `too-many-groups` naming the
- * report. The rows come without order.
+ * Runs the one statement of a crossing in the caller's transaction, after the
+ * judgment and the moments of the period. More pairs than `max` are a
+ * `command.invalid` `too-many-groups` naming the rows of the part. The pairs
+ * come without order.
  */
 export async function reportNumbers(
   catalog: RuntimeCatalog,
-  resolved: ResolvedReport,
+  resolved: ReportCrossing,
   access: ReportAccess,
   moments: ReportMoments,
-  run: ReadStatementRunner
-): Promise<NumbersRow[] | { error: CommandError }> {
+  run: ReadStatementRunner,
+  /** The place of the part in the settings and the pairs left to it. */
+  { part, max }: { part: number; max: number }
+): Promise<CrossingNumbers | { error: CommandError }> {
   const { closing, ...source } = reportSource(resolved, access, moments)
   const prepared = prepareRegisterLevels(catalog, {
     ...source,
@@ -491,9 +552,10 @@ export async function reportNumbers(
       attribute,
       ...(step === undefined ? {} : { step }),
     })),
+    rowGroups: resolved.rowGroups,
     sum: sumsOf(resolved),
-    levels: levelsOf(resolved.groups.map(groupName)),
-    max: REPORT_ROWS_MAX,
+    levels: levelsOf(resolved),
+    max,
     values: valuesOf(resolved),
     ...recorderOf(resolved),
     fold: foldOf(catalog, resolved, access, closing),
@@ -509,27 +571,18 @@ export async function reportNumbers(
     return {
       error: {
         ...groups.error,
-        path: "settings.parts.0.rows",
+        path: `settings.parts.${part}.rows`,
         pathKind: "structural",
         object: reportRef(resolved.report),
       } as CommandError,
     }
   }
-  const held = reportHeldFields(resolved.settings.filters)
-  const measures = new Map(
-    measuresOf(resolved).map((id) => [
-      id,
-      {
-        onlyBy: onlyByOf(resolved, id, held),
-        balance: hasBalance(resolved, id),
-      },
-    ])
-  )
   const absent =
     resolved.balance &&
     resolved.document !== undefined &&
     groups.some(({ level, count }) => level.length === 0 && count === 0)
-  return groups.map((group) =>
-    rowOf(catalog, resolved, measures, absent, group)
-  )
+  return {
+    pairs: groups.map((group) => pairOf(catalog, resolved, group)),
+    cellOf: cellsOf(resolved, absent),
+  }
 }

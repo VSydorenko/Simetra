@@ -16,7 +16,7 @@ export interface ReportHostProps extends ReportScreenOptions {
 }
 
 /**
- * The screen of a report: the variants of the developer, the period, the filters
+ * The screen of a report: the variants of the developer and of the person, the period, the filters
  * the developer brought to the screen and the sheet with the numbers. Only a
  * press of «Form» and a choice of a variant form the report; a changed period or
  * filter leaves the numbers under a band that says so.
@@ -27,7 +27,7 @@ export function ReportHost(props: ReportHostProps): ReactElement {
   const { page, onChoice, onOpenAgain, ...options } = props
   const screen = useReportScreen(options)
   const { name, choice } = screen
-  const isKnown = options.instance !== null
+  const isKnown = screen.isReady
   useEffect(() => {
     if (isKnown) onChoice?.(choice)
   }, [isKnown, onChoice, choice])

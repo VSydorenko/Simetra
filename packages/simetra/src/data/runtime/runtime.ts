@@ -7,6 +7,7 @@ import {
   dataResponseSchema,
   errorFromWire,
   jsonBytes,
+  reportFieldColumns,
   reportName,
   runResponseSchema,
   type CommandError,
@@ -792,6 +793,11 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       // Кожне джерело називає регістр каталогу: це перевірила схема каталогу.
       registersOf: ({ sources }) =>
         sources.map(({ register }) => index.targetById.get(register)!.name),
+      columnsOf: (report) =>
+        reportFieldColumns(
+          report,
+          index.registerById.get(report.sources[0]!.register)!
+        ),
       timeoutMs: limits.reportTimeoutMs,
     }),
     can: canOf,

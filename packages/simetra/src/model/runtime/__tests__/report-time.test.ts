@@ -111,6 +111,77 @@ describe("refusedReportSettings: a balance and a filter by recorder", () => {
   })
 })
 
+describe("refusedReportSettings: a balance by periods of rows across blocks of columns", () => {
+  const block = (...of: string[]) => ({
+    groups: of.map((field) =>
+      field === "period" ? { field, step: "month" } : { field }
+    ),
+  })
+  const part = (rows: string[], ...cols: string[]) => ({
+    rows: [block(), block(...rows)],
+    cols: cols.map((field) => block(field)),
+  })
+  const balance = { measures: ["growth"] }
+
+  it.each<[string, object, boolean, string[]]>([
+    [
+      "a period in rows",
+      { ...balance, parts: [part([]), part(["item", "period"], "a", "b")] },
+      true,
+      ["parts.1.cols.1"],
+    ],
+    [
+      "without a document in the catalog",
+      { ...balance, parts: [part(["period"], "a", "b")] },
+      false,
+      ["parts.0.cols.1"],
+    ],
+    [
+      "a balance that only orders",
+      {
+        parts: [part(["period"], "a", "b")],
+        order: [{ by: "closing", direction: "asc" }],
+      },
+      true,
+      ["parts.0.cols.1"],
+    ],
+    ["turnovers", { parts: [part(["period"], "a", "b")] }, true, []],
+    [
+      "turnovers beside a balance of another part",
+      {
+        parts: [
+          part(["period"], "a", "b"),
+          { rows: [block()], measures: ["closing"] },
+        ],
+      },
+      true,
+      [],
+    ],
+    [
+      "one block of columns",
+      { ...balance, parts: [part(["period"], "a")] },
+      true,
+      [],
+    ],
+    [
+      "a period in columns",
+      { ...balance, parts: [part(["item"], "period", "b")] },
+      true,
+      [],
+    ],
+    [
+      "a document in rows",
+      { ...balance, parts: [part(["recorder"], "a", "b")] },
+      true,
+      [],
+    ],
+  ])("%s", (_, change, available, paths) => {
+    expect(refused(change, available)).toEqual(
+      paths.map((path) => `${path} report-blocks-balance`)
+    )
+  })
+})
+
 describe("refusedReportSettings: recorder that is not available", () => {
   const named = {
     parts: [

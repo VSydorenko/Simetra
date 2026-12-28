@@ -69,8 +69,6 @@ export const LIMIT_REASONS = {
   tabularTooLarge: "tabular-too-large",
   /** A read with `groupBy` over `READ_GROUPS_MAX` groups. */
   tooManyGroups: "too-many-groups",
-  /** Report settings of a valid form that the engine does not form yet. */
-  reportUnsupported: "report-unsupported",
   /**
    * Report settings name `recorder`, and a document kind that writes the
    * register is not in the runtime catalog. Remove `recorder`.
@@ -82,6 +80,14 @@ export const LIMIT_REASONS = {
    * moment of one document: filter by one, or remove the balance.
    */
   reportRecorderBalance: "report-recorder-balance",
+  /**
+   * An opening or closing balance in a part with several blocks of columns and
+   * a group of rows by `period`. A period stands in the rows where something
+   * moved in its own block, so a balance of the other block would be missing.
+   * Keep one block of columns, or remove the balances and the measures computed
+   * from them from `measures` and `order`.
+   */
+  reportBlocksBalance: "report-blocks-balance",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

@@ -325,8 +325,6 @@ export const en = {
   "report.groupBy": "Group",
   "report.ascending": "ascending",
   "report.descending": "descending",
-  "report.outdated":
-    "The report has changed since these settings were made, so it shows its first variant. Check the period, then press “Form”.",
   "report.day": "Day",
   "report.month": "Month",
   "report.quarter": "Quarter",
@@ -346,6 +344,44 @@ export const en = {
   "report.releasedHint":
     "Newer reports took their place in memory. Form the report again: its settings are kept.",
   "report.openAgain": "Open once more",
+  "report.ownVariants": "My variants",
+  "report.saveAs": "Save as a variant",
+  "report.saveAsMore": "Save as a variant…",
+  "report.renameOwn": "Rename the variant",
+  "report.renameOwnMore": "Rename…",
+  "report.removeOwn": "Delete the variant?",
+  "report.removeOwnMore": "Delete the variant…",
+  "report.removeOwnText": "The numbers and the settings stay on the screen.",
+  "report.setDefault": "Open by default",
+  "report.clearDefault": "Do not open by default",
+  "report.ownName": "Name",
+  "report.ownConflict": "The variant was changed elsewhere",
+  "report.ownConflictText":
+    "Your change is not saved. Open the newer variant, or save yours as a new one.",
+  "report.openNewer": "Open the newer one",
+  "report.saveAsNew": "Save as a new one",
+  "report.ownDeleted":
+    "The variant was deleted elsewhere. Its settings stay on the screen.",
+  "report.ownGone": "this variant was deleted elsewhere.",
+  "report.defaultGone":
+    "The variant chosen to open by default is gone; the first variant is shown.",
+  "report.defaultUnread":
+    "The variant chosen to open by default could not be read; the first variant is shown.",
+  "report.opening": "Opening",
+  "report.gone": "The report no longer has:",
+  "report.goneField": "a field it had before",
+  "report.moved": "Replaced in the report:",
+  "report.stuck": "does not work any more:",
+  "report.stuckNamed": "The filter",
+  "report.stuckNameless": "One of the filters",
+  "report.stuckMisfit": "its condition does not fit the field now",
+  "report.stuckField": "the report no longer has its field",
+  "report.stuckWhy":
+    "The report is not formed: without the filter the numbers would cover more records.",
+  "report.dropFilter": "Take the filter away",
+  "report.openSettings": "Open the settings",
+  "report.nothingLeft":
+    "The report no longer has the measures of this variant. Choose others in the settings.",
   "report.settings": "Settings…",
   "report.settingsTitle": "Settings",
   "report.structure": "Structure",
@@ -353,8 +389,27 @@ export const en = {
   "report.order": "Order",
   "report.look": "Look",
   "report.structureNote":
-    "The groups of the rows, each inside the one above it.",
-  "report.noGroups": "No groups: the report is one total.",
+    "Each group stands inside the one above it. A new block stands beside the others, not inside.",
+  "report.noGroups": "No groups: one total.",
+  "report.list": "List",
+  "report.table": "Table",
+  "report.newTable": "New table",
+  "report.rowsSide": "Rows",
+  "report.colsSide": "Columns",
+  "report.block": "Block",
+  "report.addRowsBlock": "+ Block of rows",
+  "report.addColsBlock": "+ Block of columns",
+  "report.addColumnGroup": "+ Group in the columns…",
+  "report.addList": "+ List",
+  "report.addTable": "+ Table",
+  "report.colsEmpty": "Add a group to the columns.",
+  "report.groupsLimit": "Rows and columns take up to 4 groups together.",
+  "report.tablesLimit": "A report takes up to 4 tables.",
+  "report.ownMeasures": "Measures of its own",
+  "report.measuresOwn": "Have measures of their own, on the tab “Structure”:",
+  "report.measuresAllOwn":
+    "Every table has measures of its own, on the tab “Structure”: this list changes nothing.",
+  "report.measuresLimit": "Choose up to 16 measures.",
   "report.addGroup": "+ Group…",
   "report.noMeasures": "Choose at least one measure.",
   "report.orderNote":
@@ -394,8 +449,6 @@ export const en = {
   "report.styleGreen": "in green",
   "report.styleHighlight": "highlight the row",
   "report.refused": "The report does not take this setting.",
-  "report.refusedUnsupported":
-    "The report cannot be formed with such a structure yet.",
   "report.refusedRecorder":
     "The report cannot name documents: one of their kinds is not available.",
   "report.refusedBalance":
@@ -411,10 +464,13 @@ export const en = {
   "report.tooManyRows":
     "There are too many rows. Remove a group of the rows or narrow the period or the filters.",
   "report.tooBigTable":
-    "The table is too big. Remove a group of its rows or columns.",
+    "The table has too many cells. Remove some of its measures or a group of its rows or columns.",
+  "report.blocksBalance":
+    "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order.",
   "report.timeout":
-    "The report takes too long to form. Narrow the period or the filters.",
+    "The report takes too long to form. Narrow the period or the filters, or remove a table or a block of columns.",
   "report.forbidden": "You have no right to form this report. No access to",
+  "report.previousHere": "These are the previous numbers.",
   "report.previousKept": "The previous numbers are below.",
   "report.formedAt": "Formed",
   "report.scope": "Access",
@@ -863,8 +919,6 @@ export const uk: Record<MessageKey, string> = {
   "report.groupBy": "Згрупувати",
   "report.ascending": "за зростанням",
   "report.descending": "за спаданням",
-  "report.outdated":
-    "Відтоді, як ці налаштування зроблено, звіт змінився, тож тут його перший варіант. Перевірте період, тоді натисніть «Сформувати».",
   "report.day": "День",
   "report.month": "Місяць",
   "report.quarter": "Квартал",
@@ -883,14 +937,72 @@ export const uk: Record<MessageKey, string> = {
   "report.releasedHint":
     "Їхнє місце в пам'яті зайняли новіші звіти. Сформуйте звіт знову: його налаштування збережено.",
   "report.openAgain": "Відкрити ще раз",
+  "report.ownVariants": "Мої варіанти",
+  "report.saveAs": "Зберегти як варіант",
+  "report.saveAsMore": "Зберегти як варіант…",
+  "report.renameOwn": "Перейменувати варіант",
+  "report.renameOwnMore": "Перейменувати…",
+  "report.removeOwn": "Видалити варіант?",
+  "report.removeOwnMore": "Видалити варіант…",
+  "report.removeOwnText": "Числа й налаштування лишаться на екрані.",
+  "report.setDefault": "Відкривати типово",
+  "report.clearDefault": "Не відкривати типово",
+  "report.ownName": "Назва",
+  "report.ownConflict": "Варіант змінено деінде",
+  "report.ownConflictText":
+    "Вашу зміну не збережено. Відкрийте новіший варіант або збережіть свій як новий.",
+  "report.openNewer": "Відкрити новіший",
+  "report.saveAsNew": "Зберегти як новий",
+  "report.ownDeleted":
+    "Варіант видалено деінде. Його налаштування лишаються на екрані.",
+  "report.ownGone": "цей варіант видалено деінде.",
+  "report.defaultGone":
+    "Варіанта, який мав відкриватися типово, вже немає. Показано перший.",
+  "report.defaultUnread":
+    "Не вдалося прочитати варіант, який мав відкриватися типово. Показано перший.",
+  "report.opening": "Відкривається",
+  "report.gone": "У звіті вже немає:",
+  "report.goneField": "поля, яке було раніше",
+  "report.moved": "У звіті замінено:",
+  "report.stuck": "більше не діє:",
+  "report.stuckNamed": "Відбір",
+  "report.stuckNameless": "Один із відборів",
+  "report.stuckMisfit": "його умова полю вже не підходить",
+  "report.stuckField": "його поля у звіті вже немає",
+  "report.stuckWhy":
+    "Звіт не формується: без відбору числа охопили б більше записів.",
+  "report.dropFilter": "Прибрати відбір",
+  "report.openSettings": "Відкрити налаштування",
+  "report.nothingLeft":
+    "У звіті вже немає показників цього варіанта. Виберіть інші в налаштуваннях.",
   "report.settings": "Налаштування…",
   "report.settingsTitle": "Налаштування",
   "report.structure": "Структура",
   "report.measures": "Показники",
   "report.order": "Порядок",
   "report.look": "Вигляд",
-  "report.structureNote": "Групи рядків: кожна стоїть усередині вищої.",
-  "report.noGroups": "Груп немає: звіт — один підсумок.",
+  "report.structureNote":
+    "Кожна група стоїть усередині вищої. Новий блок стоїть поруч з іншими, а не всередині.",
+  "report.noGroups": "Груп немає: один підсумок.",
+  "report.list": "Список",
+  "report.table": "Таблиця",
+  "report.newTable": "Нова таблиця",
+  "report.rowsSide": "Рядки",
+  "report.colsSide": "Колонки",
+  "report.block": "Блок",
+  "report.addRowsBlock": "+ Блок рядків",
+  "report.addColsBlock": "+ Блок колонок",
+  "report.addColumnGroup": "+ Група в колонки…",
+  "report.addList": "+ Список",
+  "report.addTable": "+ Таблиця",
+  "report.colsEmpty": "Додайте групу в колонки.",
+  "report.groupsLimit": "Разом у рядках і колонках — до 4 груп.",
+  "report.tablesLimit": "У звіті — до 4 таблиць.",
+  "report.ownMeasures": "Власні показники",
+  "report.measuresOwn": "Власні показники, на вкладці «Структура», мають:",
+  "report.measuresAllOwn":
+    "Кожна таблиця має власні показники, на вкладці «Структура»: цей перелік нічого не міняє.",
+  "report.measuresLimit": "Виберіть не більше 16 показників.",
   "report.addGroup": "+ Група…",
   "report.noMeasures": "Виберіть хоч один показник.",
   "report.orderNote":
@@ -930,7 +1042,6 @@ export const uk: Record<MessageKey, string> = {
   "report.styleGreen": "зеленим",
   "report.styleHighlight": "виділити рядок",
   "report.refused": "Звіт не приймає цього налаштування.",
-  "report.refusedUnsupported": "З такою структурою звіт іще не формується.",
   "report.refusedRecorder":
     "Звіт не може назвати документи: одного з їхніх видів немає.",
   "report.refusedBalance":
@@ -945,9 +1056,13 @@ export const uk: Record<MessageKey, string> = {
   "report.tooManyRows":
     "Забагато рядків. Приберіть групу з рядків або звузьте період чи відбір.",
   "report.tooBigTable":
-    "Завелика таблиця. Приберіть групу з її рядків чи колонок.",
-  "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
+    "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
+  "report.blocksBalance":
+    "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку.",
+  "report.timeout":
+    "Звіт формується надто довго. Звузьте період чи відбори або приберіть таблицю чи блок колонок.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
+  "report.previousHere": "Тут попередні числа.",
   "report.previousKept": "Нижче попередні числа.",
   "report.formedAt": "Сформовано",
   "report.scope": "Доступ",

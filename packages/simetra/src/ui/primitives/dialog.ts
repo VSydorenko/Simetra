@@ -233,8 +233,10 @@ export interface QuestionProps {
   stay: string
   /** The button that acts. */
   leave: string
-  /** `Esc` answers so too; a press outside answers nothing. */
+  /** `Esc` answers so too without `onEscape`; a press outside answers nothing. */
   onStay(this: void): void
+  /** When both answers do something: closes the question without either. */
+  onEscape?: ((this: void) => void) | undefined
   onLeave(this: void): void
   "data-region": string
 }
@@ -247,7 +249,7 @@ export function Question(props: QuestionProps): ReactElement {
   const { title, subject, text, stay, leave, onStay, onLeave } = props
   return createElement(
     BaseAlertDialog.Root,
-    useOwnedDialog(onStay),
+    useOwnedDialog(props.onEscape ?? onStay),
     createElement(
       BaseAlertDialog.Portal,
       null,

@@ -1,7 +1,7 @@
 import { standardElementId } from "../schemas/element-id"
 import type { CatalogEntryAttribute } from "./catalog"
 import { formulaMeasures, type CatalogEntryReport } from "./catalog-report"
-import { CommandFailure, LIMIT_REASONS } from "./errors"
+import { CommandFailure } from "./errors"
 import {
   compileFilter,
   filterCollator,
@@ -13,7 +13,6 @@ import {
   refusedReportSettings,
   reportStandardFieldOf,
   reportStandardPlaces,
-  unsupportedReportSettings,
   withinAggregateLimit,
   type ReportMeasureFacts,
   type ReportSettings,
@@ -22,7 +21,7 @@ import { isDate } from "../schemas/value-type"
 
 /*
  * Чого схема налаштувань не бачить: чи `id` оголошені, чи поле має джерело, лист
- * відбору за типом поля, межа різних агрегатів і що рушій іще не рахує. Один
+ * відбору за типом поля й межа різних агрегатів. Один
  * порядок суду: сервер відмовляє першою відмовою, а вікно налаштувань показує
  * всі, кожну біля свого рядка.
  */
@@ -82,8 +81,6 @@ export function reportSettingsRefusals(
   ))
     if (ref !== standardElementId(report.id, { logicalName: standard }))
       add(path)
-  for (const { path } of unsupportedReportSettings(settings))
-    add(path, LIMIT_REASONS.reportUnsupported)
   // Рік 0000 — дата для ISO, а для Postgres помилка: без звірки він відмовив
   // би внутрішньою помилкою вже в транзакції.
   if (!("named" in period))
