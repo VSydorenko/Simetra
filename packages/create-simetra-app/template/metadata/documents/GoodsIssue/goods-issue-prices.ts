@@ -124,7 +124,8 @@ export async function changedPrices(
   const moved = changed.find(
     ({ section, attribute }) => section === undefined && attribute === "date"
   )
-  // Клітинки, яку людина ще набирає, форма не шле: такого рядка не чіпати
+  // Клітинки, яку людина ще набирає, форма не шле й відповіді в неї не бере.
+  // Ціни нового рядка тоді немає зовсім, а збереженого — підставлено з бази
   const dated =
     moved?.previous === undefined
       ? []

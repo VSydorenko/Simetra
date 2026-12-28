@@ -184,7 +184,8 @@ not change it.
   in `cause.changed`. A line with the same price gets the new one; another price is
   typed by a person, keep it. No `previous`: change nothing. Compare numbers, not
   texts: the form gives `10.5`, the register `10.50`.
-- Leave out a line without the key `price`: the person is typing there.
+- Return a line without the key `price` with its `ref` and still without `price`:
+  the person is typing there. Return every line: one you leave out is removed.
 - In `beforeWrite` a line without `price` gets it only when the line is new or
   names another product; otherwise a change of the quantity would change the price.
 - Give the changed amounts in the same answer: form code does not run after it.
