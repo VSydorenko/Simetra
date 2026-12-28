@@ -39,6 +39,15 @@ it.each<[string, FieldColumn, ListCondition, string]>([
     { in: ["Open"] },
     "Відкрито",
   ],
+  [
+    "усе, крім",
+    column({
+      type: "Ref",
+      enumValues: [{ name: "Open", label: "open", title: { uk: "Відкрито" } }],
+    }),
+    { except: ["Open"] },
+    "крім Відкрито",
+  ],
 ])(
   "мітка умови — той самий запис, що в списку: %s",
   (_, of, condition, text) => {
@@ -87,4 +96,30 @@ it("умова меж реквізиту не судить", () => {
   fireEvent.blur(from)
   fireEvent.submit(container.querySelector("form")!)
   expect(onApply).toHaveBeenCalledWith("f", { from: "-5" })
+})
+
+it("вибране лишається, коли «одне з» міняють на «крім»", async () => {
+  const onApply = vi.fn()
+  const status = column({
+    type: "Ref",
+    enumValues: [
+      { name: "Open", label: "open", title: { uk: "Відкрито" } },
+      { name: "Closed", label: "closed", title: { uk: "Закрито" } },
+    ],
+  })
+  const { container } = inUkrainian(
+    createElement(ConditionForm, {
+      columns: [status],
+      titleOf: () => "Стан",
+      filter: new Map([["f", { in: ["Open"] }]]),
+      rowScope: null,
+      onApply,
+    })
+  )
+  fireEvent.click(screen.getByRole("combobox", { name: "Умова" }))
+  const option = await screen.findByRole("option", { name: "крім" })
+  fireEvent.pointerDown(option, { pointerType: "mouse" })
+  fireEvent.click(option)
+  fireEvent.submit(container.querySelector("form")!)
+  expect(onApply).toHaveBeenCalledWith("f", { except: ["Open"] })
 })

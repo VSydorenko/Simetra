@@ -43,6 +43,7 @@ const KIND_LABELS = {
   starts: "filter.starts",
   eq: "filter.eq",
   in: "filter.in",
+  except: "filter.except",
   range: "filter.range",
   empty: "filter.empty",
 } as const satisfies Record<ConditionKind, MessageKey>
@@ -77,7 +78,14 @@ function draftOf(condition: ListCondition | undefined): Draft {
               ? eq
               : "",
     value: eq,
-    items: condition !== undefined && "in" in condition ? condition.in : [],
+    items:
+      condition === undefined
+        ? []
+        : "in" in condition
+          ? condition.in
+          : "except" in condition
+            ? condition.except
+            : [],
     from,
     to,
     period: { from: day(from), to: day(to) },
@@ -88,6 +96,9 @@ const isDay = ({ attribute }: FieldColumn) =>
   ["date", "dateTime"].includes(fieldKind(attribute))
 const isText = ({ attribute }: FieldColumn) =>
   ["text", "longText"].includes(fieldKind(attribute))
+
+/** The value of the kind is a list of picked ones. */
+const hasItems = (kind: ConditionKind) => kind === "in" || kind === "except"
 
 /** What the draft says; `undefined` — nothing is entered yet. */
 function conditionOf(
@@ -106,6 +117,8 @@ function conditionOf(
       return text === "" ? undefined : { starts: text }
     case "in":
       return items.length === 0 ? undefined : { in: items }
+    case "except":
+      return items.length === 0 ? undefined : { except: items }
     case "eq":
       if (isText(column)) return text === "" ? undefined : { eq: text }
       return value === null || value === "" ? undefined : { eq: value }
@@ -140,7 +153,7 @@ export function useEditableKinds(): (column: FieldColumn) => ConditionKind[] {
   return ({ attribute }) =>
     conditionKinds(attribute).filter(
       (kind) =>
-        kind !== "in" ||
+        !hasItems(kind) ||
         !isObjectRef(attribute) ||
         // Ціль без представлення набором не вибрати.
         pickableTarget(attribute, catalog) !== undefined
@@ -340,7 +353,7 @@ function ConditionValue(props: {
         }),
     })
   if (kind === "empty") return null
-  if (kind === "in") {
+  if (hasItems(kind)) {
     return createElement(
       "div",
       {
