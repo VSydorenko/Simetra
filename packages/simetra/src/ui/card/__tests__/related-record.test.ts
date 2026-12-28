@@ -47,9 +47,17 @@ const presentation = {
   ],
 } as unknown as NonNullable<ClientCatalog["interface"]>
 
-beforeAll(stubLayout)
+/** Що прокручено на екран: jsdom прокрутки не має. */
+const scrolledTo: Element[] = []
+beforeAll(() => {
+  stubLayout()
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolledTo.push(this)
+  }
+})
 beforeEach(() => {
   newPress()
+  scrolledTo.length = 0
   localStorage.clear()
   vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(`${TODAY}T10:00:00Z`) })
 })
@@ -111,6 +119,7 @@ it("новий запис — цього товару, і фокус стає н
     })
   )
   expect(document.activeElement?.textContent).toContain("43.00")
+  await vi.waitFor(() => expect(scrolledTo).toContain(document.activeElement))
 })
 
 it("наявний запис іншому товару не віддати; після видалення фокус на «Додати»", async () => {
