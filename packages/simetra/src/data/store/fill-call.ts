@@ -3,6 +3,7 @@ import {
   WireDecodeError,
   dayWithoutTime,
   decodeRow,
+  isPlainObject,
   operationToWire,
   wireFillResultSchema,
   type CatalogEntry,
@@ -16,7 +17,7 @@ import {
 } from "simetra/model"
 import { DataError, ident, namesOf, what } from "../errors"
 import type { FillOptions, FillOutcome, FillRequest } from "../fill"
-import { checkCall } from "./command-package"
+import { checkLines, isRowKey } from "./command-package"
 import type { CoreSession } from "./core"
 import type { SectionLines, Values } from "./types"
 
@@ -62,14 +63,23 @@ function wireRequest(
   const entry = entryOf(object)
   const { values, tabularSections } = content
   const isNew = "new" in target
-  // Рядки судить та сама перевірка, що й запис: форма шле їх тим самим складом.
-  checkCall(
-    entry,
-    isNew ? "create" : "update",
-    isNew ? { new: true } : { key: target.id, expectedVersion: 1 },
-    content
-  )
   const on = what`fill of ${ident(`${entry.kind}.${entry.name}`)}`
+  const isTarget = isNew
+    ? target.new && (target.scope === undefined || isRowKey(target.scope))
+    : isRowKey(target.id)
+  if (!isTarget)
+    throw new DataError(
+      "data.fill-request-invalid",
+      what`${on} got a target that names no record`
+    )
+  if (!isPlainObject(values))
+    throw new DataError(
+      "data.fill-request-invalid",
+      what`${on} got values that are not an object`
+    )
+  // Рядки судить та сама перевірка, що й запис: форма шле їх тим самим складом.
+  if (tabularSections !== undefined)
+    checkLines(entry, what`fill`, tabularSections, isNew)
   const unknown = (names: readonly { readonly name: string }[]) =>
     new DataError(
       "data.unknown-attribute",
@@ -194,7 +204,8 @@ function filledOf(
   return {
     status: "filled",
     ...(Object.keys(filled).length === 0 ? {} : { values: filled as Values }),
-    ...(sections === undefined
+    // ТЧ, якої каталог клієнта не знає, кодек відкидає, як і в читанні.
+    ...(!isPlainObject(sections) || Object.keys(sections).length === 0
       ? {}
       : { tabularSections: sections as SectionLines }),
   }
@@ -240,6 +251,8 @@ export function createFillCall({
         send(wire, { signal: abort.signal }),
         aborted,
       ])
+      // Скасування могло прийти разом із відповіддю: її вже ніхто не чекає.
+      signal?.throwIfAborted()
       const name = `${entry.kind}.${entry.name}`
       if (
         // Хук читає й інші об'єкти, а яких саме, клієнт не знає.

@@ -14,9 +14,9 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import type { FillOptions, FillRequest } from "../../fill"
 import { createFillCall } from "../fill-call"
-import { S, TASK, key, org, settle, task } from "./core-support"
+import { S, TASK, key, org, seed, settle, task } from "./core-support"
 import { harness, loseRows, rightsOf, stockRow } from "./result-support"
-import { T, grant, readRow } from "./rights-support"
+import { T, grant, readRow, snapshotOf } from "./rights-support"
 
 /*
  * Виклик `fill`: що йде на дріт, у чому відповідь різниться від відмови, і коли
@@ -182,6 +182,7 @@ describe("the request", () => {
       },
       "data.line-key-invalid",
     ],
+    ["a target", { target: { id: "not a key" } }, "data.fill-request-invalid"],
     [
       "a line without a key",
       { content: { values: {}, tabularSections: { lines: [{ qty: 1 }] } } },
@@ -246,6 +247,16 @@ describe("the answer", () => {
       status: "refused",
       error: { code: "command.unavailable" },
     })
+  })
+
+  it("drops what this catalog does not know, as a read does", async () => {
+    const h = await opened()
+    const { seen, sent } = await h.ask()
+    await sent!.answer({
+      values: { brand_new: 5 },
+      tabularSections: { [key(777)]: [{ id: LINE }] },
+    })
+    expect(seen.outcome).toEqual({ status: "filled" })
   })
 
   it("a refusal goes out as it is and is not repeated, a busy one too", async () => {
@@ -338,6 +349,101 @@ describe("the content nobody may see any more", () => {
     )
   })
 
+  // Рядок на екрані: сховище позначає його самого, а не лише його ключ.
+  describe.each<[string, FillRequest]>([
+    ["the shown row", row()],
+    ["the shown source", fresh(S)],
+  ])("%s", (_whose, asked) => {
+    const request: FillRequest =
+      "new" in asked.target
+        ? {
+            ...asked,
+            source: { object: { kind: "Catalog", name: "Task" }, id: key(1) },
+          }
+        : asked
+    const shown = async () => {
+      const h = await opened()
+      // Скоуп `T` заборонено ще до запиту: втрати прав у дорозі немає.
+      grant(h.fake, snapshotOf([readRow(S), stockRow()]))
+      h.core.requestRights()
+      seed(h.fake, 1, 2)
+      const view = h.core.view({ kind: "card", object: TASK, key: key(1) })
+      view.subscribe(() => {})
+      await settle()
+      expect(view.getSnapshot().rows[0]?.state).toBe("synced")
+      return { ...h, view }
+    }
+
+    it.each<
+      [
+        string,
+        (h: Awaited<ReturnType<typeof shown>>) => void | Promise<void>,
+        string,
+      ]
+    >([
+      [
+        "is gone from the server",
+        async (h) => {
+          h.fake.remove(TASK, key(1))
+          h.view.refresh()
+          await settle()
+          expect(h.view.getSnapshot().rows[0]?.state).toBe("removed")
+        },
+        "stale",
+      ],
+      [
+        "is hidden",
+        (h) =>
+          void h.core.commit((w) => w.hide(TASK, [key(1)]), h.core.token()),
+        "stale",
+      ],
+      ["lost its scope", (h) => purgeScope(h, TASK, S), "stale"],
+      [
+        "moved into a scope the person may not read",
+        async (h) => {
+          h.fake.edit(TASK, key(1), { org: T })
+          h.view.refresh()
+          await settle()
+          expect(h.view.getSnapshot().rows[0]?.state).toBe("hidden")
+        },
+        "stale",
+      ],
+      [
+        "is read again",
+        async (h) => {
+          h.view.refresh()
+          await settle()
+        },
+        "filled",
+      ],
+    ])("%s on the way", async (_case, event, status) => {
+      const h = await shown()
+      const { seen, sent } = await h.ask(request)
+      await event(h)
+      await sent!.answer(ANSWER)
+      expect(seen.outcome).toMatchObject({ status })
+      if (status === "stale") expect(seen.outcome).toEqual({ status })
+    })
+
+    it("gone before the request does not count", async () => {
+      const h = await shown()
+      h.fake.remove(TASK, key(1))
+      h.view.refresh()
+      await settle()
+      const { seen, sent } = await h.ask(request)
+      await sent!.answer(ANSWER)
+      expect(seen.outcome).toMatchObject({ status: "filled" })
+    })
+  })
+
+  it("a row the store does not hold: any purged scope may be its own", async () => {
+    const h = await opened()
+    const { seen, sent } = await h.ask()
+    purgeScope(h, TASK, T)
+    await sent!.answer(ANSWER)
+    expect(seen.outcome).toEqual({ status: "stale" })
+  })
+
   it("what happened before the request does not count", async () => {
     const h = await opened()
     purgeScope(h, TASK, S)
@@ -405,6 +511,29 @@ describe("the end of the wait", () => {
     await settle()
     expect(seen).toEqual({ thrown: reason })
     expect(sent!.signal.aborted).toBe(true)
+  })
+
+  it("an abort together with the answer still rejects", async () => {
+    const h = await opened()
+    const abort = new AbortController()
+    const { seen, sent } = await h.ask(row(), { signal: abort.signal })
+    const answered = sent!.answer({})
+    abort.abort(new Error("left"))
+    await answered
+    expect(seen).toEqual({ thrown: new Error("left") })
+  })
+
+  it("an answer leaves neither a timer nor a listener behind", async () => {
+    const h = await opened()
+    const timers = vi.getTimerCount()
+    const abort = new AbortController()
+    const removed = vi.spyOn(abort.signal, "removeEventListener")
+    const { sent } = await h.ask(row(), { signal: abort.signal })
+    expect(vi.getTimerCount()).toBe(timers + 1)
+    await sent!.answer({})
+    expect(vi.getTimerCount()).toBe(timers)
+    expect(removed).toHaveBeenCalledTimes(1)
+    expect(sent!.signal.aborted).toBe(false)
   })
 
   it("aborted beforehand it sends nothing", async () => {

@@ -630,6 +630,12 @@ export const wireReportRequestSchema = z.strictObject({
 export type WireReportRequest = z.infer<typeof wireReportRequestSchema>
 
 /**
+ * How many changed places one `fill` may name: four cells of every line of the
+ * longest tabular section.
+ */
+export const FILL_CHANGED_MAX = 4 * TABULAR_LINES_MAX
+
+/**
  * A request to the `filling` hook of an object: the working values of a form
  * go, the changes come back, nothing is written. `values`, `tabularSections` and
  * the names in `changed` are in the wire form of a `run` operation: a section by
@@ -655,18 +661,22 @@ export const wireFillRequestSchema = z.strictObject({
     z.strictObject({
       type: z.literal("change"),
       /** In the order of the last change; `rowId` comes with `section`. */
-      changed: z
-        .array(
-          z.union([
-            z.strictObject({ attribute: z.string() }),
-            z.strictObject({
-              section: elementIdSchema,
-              rowId: z.guid(),
-              attribute: z.string(),
-            }),
-          ])
-        )
-        .min(1),
+      changed: lengthLimited(
+        z
+          .array(
+            z.union([
+              z.strictObject({ attribute: z.string() }),
+              z.strictObject({
+                section: elementIdSchema,
+                rowId: z.guid(),
+                attribute: z.string(),
+              }),
+            ])
+          )
+          .min(1),
+        FILL_CHANGED_MAX,
+        LIMIT_REASONS.payloadTooLarge
+      ),
     }),
   ]),
   /** The row the new one is filled from. */

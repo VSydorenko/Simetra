@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest"
 import type { z } from "zod"
 import { standardElementId } from "../../schemas/element-id"
 import {
+  FILL_CHANGED_MAX,
   dataRequestSchema,
   dataResponseSchema,
   versionValueSchema,
@@ -1338,6 +1339,14 @@ describe("the fill envelope", () => {
     // Запит нічого не звіряє з базою: версія в ньому обіцяла б зайве.
     ["a version", false, fill({ expectedVersion: 1 })],
   ])("%s: %s", (_case, taken, request) => {
+    expect(dataRequestSchema.safeParse(request).success).toBe(taken)
+  })
+
+  it.each([
+    [FILL_CHANGED_MAX, true],
+    [FILL_CHANGED_MAX + 1, false],
+  ])("%i changed places: %s", (count, taken) => {
+    const request = change(...Array.from({ length: count }, () => cell))
     expect(dataRequestSchema.safeParse(request).success).toBe(taken)
   })
 

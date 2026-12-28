@@ -19,6 +19,7 @@ import {
   type DataCallerCode,
   type DataErrorCode,
 } from "../errors"
+import type { FillRequest } from "../fill"
 import { useRows } from "../react/use-rows"
 import { createRuntimeHolder } from "../runtime/holder"
 import { createDataRuntime } from "../runtime/runtime"
@@ -312,7 +313,12 @@ async function staleLazy(k: string) {
 /** Заповнення рядка `rowKey` з набраним `payload`; решту хибить випадок. */
 const fillWith = (
   p: Probe,
-  more: { readonly object?: string; readonly changed?: FillChange }
+  more: {
+    readonly object?: string
+    readonly changed?: FillChange
+    readonly target?: FillRequest["target"]
+    readonly values?: unknown
+  }
 ) => {
   const { core, fake } = setup({ strict: true })
   const fill = createFillCall({
@@ -323,12 +329,16 @@ const fillWith = (
   })
   return fill({
     object: more.object ?? TASK,
-    target: { id: p.key("rowKey") },
+    target: more.target ?? { id: p.key("rowKey") },
     cause: {
       type: "change",
       changed: [more.changed ?? { attribute: "title" }],
     },
-    content: { values: { title: p.text("payload") } },
+    content: {
+      values: (more.values ?? {
+        title: p.text("payload"),
+      }) as FillRequest["content"]["values"],
+    },
   })
 }
 
@@ -1353,6 +1363,20 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
     },
   ],
   // Випадки: ключа немає, не UUID малими літерами, повтор у ТЧ.
+  "data.fill-request-invalid": [
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "payload"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { target: { new: true, scope: p.text("name") } }),
+    },
+    {
+      site: "store/fill-call.ts",
+      channels: ["name", "rowKey"],
+      delivery: "thrown",
+      run: (p) => fillWith(p, { values: [p.text("name")] }),
+    },
+  ],
   "data.line-key-invalid": [
     {
       site: "store/fill-call.ts",
