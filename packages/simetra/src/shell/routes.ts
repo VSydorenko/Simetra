@@ -113,7 +113,10 @@ function usePageSearch<Search extends object>(
   pick: (search: Search) => Search,
   isOver: (state: object, router: AnyRouter) => boolean
 ) {
-  const search = useSearch({ strict: false }) as Search
+  // Окремо: під `as` вивід бере `Search`, і з типами роутера застосунку виклик
+  // не збирається.
+  const found: object = useSearch({ strict: false })
+  const search = found as Search
   const navigate = useNavigate()
   const router = useRouter()
   const here = useMatch({ strict: false }).pathname
