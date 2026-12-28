@@ -159,7 +159,7 @@ export function asVariant(
 
 /** The look with nothing left to take from the variant. */
 const wholeLook = (
-  report: Pick<CatalogEntryReport, "fields">,
+  report: Pick<CatalogEntryReport, "measures">,
   variant: Variant,
   choice: ReportChoice
 ): Required<ReportLook> => ({
@@ -169,7 +169,7 @@ const wholeLook = (
 
 /** What is saved: a whole copy, whatever the variant it was made from says later. */
 export function ownVariantBody(
-  report: Pick<CatalogEntryReport, "fields">,
+  report: Pick<CatalogEntryReport, "measures">,
   variant: Variant,
   { settings, off = [], look }: ReportChoice,
   nameOf: (id: string) => string | undefined
