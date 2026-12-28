@@ -353,8 +353,12 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
    * Returns everything the object lacks, at once; an empty list lets the write
    * go on. Runs on `create`, `update` and `post`, after `beforeWrite` and before
    * the row is stored or posted, once the database admitted the person. The
-   * platform adds the empty required attributes to the same refusal
-   * (`command.rejected` with `problems`), so do not repeat them here.
+   * platform puts the empty required attributes into the same refusal
+   * (`command.rejected` with `problems`).
+   *
+   * `code` is a constant without values: it goes to the journal. `path` names
+   * an attribute (`contract`), a cell (`lines.2.price`, where the number is the
+   * position from zero in `candidate.rows("lines")`) or a section (`lines`).
    *
    * It runs also when the platform already found an empty required attribute:
    * any value of `candidate` may be `null` or absent, and the check must not
