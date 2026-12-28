@@ -46,7 +46,7 @@ async function choose(page: Page, product: string) {
 
 /**
  * Два товари з цінами; першого десять на складі. Назви власні в кожного тесту:
- * проведене не видаляють, а база живе один прогін.
+ * документи й товари лишаються, бо база живе один прогін.
  */
 async function goods(app: App) {
   const { runtime, claims } = app.runtimeAdmin
@@ -80,7 +80,30 @@ async function goods(app: App) {
       "SELECT parent_id AS parent, price::text, amount::text FROM app.goods_issue_lines WHERE product_id = ANY($1)",
       [[bolt, nut]]
     )
-  return { bolt: named("bolt"), nut: named("nut"), linesOf }
+  return {
+    ...{ bolt: named("bolt"), nut: named("nut"), linesOf },
+    /** Рухи складу бачать інші сценарії тієї самої бази: проведене скасовано. */
+    async undo() {
+      const issues = (await linesOf()).map(({ parent }) => parent)
+      for (const [name, table, ids] of [
+        ["GoodsIssue", "goods_issue", issues],
+        ["GoodsReceipt", "goods_receipt", [receipt]],
+      ] as const)
+        for (const { id, version } of await app.query<{
+          id: string
+          version: string
+        }>(
+          `SELECT id, version FROM app.${table} WHERE posted AND id = ANY($1)`,
+          [ids]
+        ))
+          await runtime.run(claims, {
+            action: "unpost",
+            object: { kind: "Document", name },
+            id,
+            expectedVersion: Number(version),
+          })
+    },
+  }
 }
 
 /** Сторінка B, на якій відповідь `fill` можна притримати. */
@@ -158,6 +181,7 @@ for (const width of [1280, 390]) {
       ])
     } finally {
       await context.close()
+      await o.undo()
     }
   })
 
@@ -209,6 +233,7 @@ for (const width of [1280, 390]) {
       ])
     } finally {
       await context.close()
+      await o.undo()
     }
   })
 }
