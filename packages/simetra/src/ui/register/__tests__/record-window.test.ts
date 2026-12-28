@@ -139,6 +139,13 @@ describe("новий запис", () => {
     expect(o.stored().at(-1)).toMatchObject({ period: at("2026-11-01") })
   })
 
+  it("введений день — день поясу проєкту, хоч де він іде попереду", async () => {
+    const o = await added(undefined, { timezone: "Pacific/Kiritimati" })
+    o.type("period", "2026-11-17")
+    await save(o)
+    expect(o.stored().at(-1)).toMatchObject({ period: "2026-11-16T10:00:00Z" })
+  })
+
   it("за днем підказки немає", async () => {
     const o = await added()
     expect(o.slot("period").textContent).not.toContain("Will be saved")
@@ -274,6 +281,11 @@ describe("наявний запис", () => {
     o.type("price", "42")
     await o.give({ record: { key: { goods: key(2), period: other.period } } })
     expect(o.input("price")!.value).toBe("9.00")
+    await settleFocus()
+    // Диктор каже про новий вміст, лише коли вікно взяло фокус знову.
+    expect(document.activeElement).toBe(
+      document.querySelector('[data-view="panel"]')
+    )
   })
 
   it("закріплений вимір — значення, а не поле", async () => {
