@@ -68,6 +68,21 @@ describe("list address", () => {
       [{ attribute: "status", op: "in", value: ["Open", "Closed"] }],
     ],
     [
+      // Рядок без значення лишається: сам `not` його забрав би.
+      "except",
+      { filter: { status: { except: ["Open", "Closed"] } } },
+      [
+        {
+          or: [
+            { attribute: "status", op: "isNull" },
+            {
+              not: { attribute: "status", op: "in", value: ["Open", "Closed"] },
+            },
+          ],
+        },
+      ],
+    ],
+    [
       "empty",
       { filter: { payload: { empty: true } } },
       [{ attribute: "payload", op: "isNull" }],
@@ -116,6 +131,11 @@ describe("list address", () => {
     ["a wrong value", { filter: { total: { eq: "abc" } } }, ["total"]],
     ["a wrong day", { filter: { at: { from: "2026-02-30" } } }, ["at"]],
     ["an unknown choice", { filter: { status: { in: ["No"] } } }, ["status"]],
+    [
+      "except an unknown choice",
+      { filter: { status: { except: ["No"] } } },
+      ["status"],
+    ],
     [
       "a kind of another type",
       { filter: { active: { contains: "a" } } },
