@@ -1,4 +1,5 @@
 import { createContext, createElement, useContext, type ReactNode } from "react"
+import type { ReportChoice } from "simetra/data/react"
 import { UnsavedScreensProvider } from "./unsaved"
 
 /**
@@ -56,6 +57,20 @@ export interface NewCardOptions {
   readonly parent?: string | undefined
 }
 
+/** What a report is opened with from another place; never a part of an address. */
+export interface OpenReportStart {
+  /** The user the settings belong to: for another one they are dropped. */
+  readonly subject: string
+  readonly choice: ReportChoice
+  /** Forms the report at once. */
+  readonly form?: boolean | undefined
+  /**
+   * Opened from a cell of another report: such pages leave «Open» first, and the
+   * menu of the application does not lead to them.
+   */
+  readonly derived?: boolean | undefined
+}
+
 /**
  * Шов між T5 і маршрутизатором: T5 не знає TanStack Router, адаптер дає T6.
  * `object` — логічне ім'я об'єкта, `key` — ключ рядка.
@@ -76,6 +91,12 @@ export interface NavigationAdapter {
    * `undefined` — the application has no such route, so no host offers it.
    */
   list(object: string): (() => void) | undefined
+  /**
+   * What opens `report` (`"Report.<name>"`) as a page of its own beside those
+   * already open; `undefined` — the application has no such route, so no host
+   * offers it.
+   */
+  openReport(report: string): ((start: OpenReportStart) => void) | undefined
   /**
    * Asks `guard` before every move away while the calling component is
    * mounted; of several guards, the one mounted last is asked first, and a move
@@ -104,9 +125,12 @@ export interface NavigationAdapter {
 // а не мовчазний «нічого не відкривається».
 const NavigationContext = createContext<NavigationAdapter | null>(null)
 
-// Обидва методи з'явилися пізніше за решту: тип цього не пустить, а адаптер,
+// Ці методи з'явилися пізніше за решту: тип цього не пустить, а адаптер,
 // зібраний раніше, впав би без пояснення.
 const REQUIRED = {
+  openReport:
+    "The menu of a cell of a report opens the report again with other settings, and only the adapter knows its route. " +
+    "Use routerNavigation of simetra/shell, or add openReport(report) to your NavigationAdapter: return a function that opens the page of the report, or undefined without such a page. ",
   leave:
     "Sign-out asks every screen with unsaved edits first, and only the adapter knows them. " +
     "Use routerNavigation of simetra/shell, or add leave(proceed) to your NavigationAdapter: ask each guard of useExitGuard and call proceed when none objects. ",

@@ -41,7 +41,7 @@ function withoutCore(reason: CloseReason | undefined): ResultHandle {
     ...(reason === undefined
       ? { status: "loading" }
       : { status: "purged", reason }),
-    ...{ rows: [], hasMore: false, atLimit: false },
+    ...{ rows: [], hasMore: false, atLimit: false, isUnconfirmed: false },
   }
   return {
     getSnapshot: () => snapshot,

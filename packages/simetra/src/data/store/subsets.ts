@@ -2167,7 +2167,12 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     if (!snapshotFresh(s) || s.snapshot === undefined) {
       s.snapshot = resultSnapshot(
         s,
-        ctx.isStale(s.result.register),
+        {
+          stale: ctx.isStale(s.result.register),
+          unconfirmed:
+            requirementOf(s.targetState, "composition-unconfirmed") !==
+            undefined,
+        },
         (name, key) => viewOf(ctx.objectOf(name), key),
         s.snapshot
       )

@@ -1,4 +1,4 @@
-import { Minus, Plus } from "lucide-react"
+import { Copy, Minus, Plus } from "lucide-react"
 import {
   createElement,
   Fragment,
@@ -6,22 +6,29 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
+  type FocusEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
 } from "react"
-import { useTexts } from "../messages"
+import { withoutGroups } from "simetra/ui/model"
+import { useTextOptions, useTexts } from "../messages"
 import { useSheetScroll } from "../list/sheet-place"
 import { useSheetWindow } from "../list/sheet-window"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
+import { MenuAt } from "../primitives/menu"
 import { useReturnFocus } from "../return-focus"
 import { useCellText } from "../result/result-cell"
 import type { ResultTarget } from "../result/types"
 import type {
   SheetCell,
+  SheetMenuItem,
   SheetPart,
   SheetPlace,
+  SheetPress,
   SheetRow,
   SheetView,
 } from "./types"
@@ -54,6 +61,12 @@ export interface ReportSheetProps {
   onPlace?(place: SheetPlace): void
   /** Forms the report from the band over the previous numbers. */
   onForm(): void
+  /**
+   * The actions with a cell, asked when its menu opens; «Copy» stands under them.
+   * A press on a number opens the menu, a second one at once runs the first
+   * action. Without it a press on a number does nothing.
+   */
+  menuOf?(press: SheetPress): readonly SheetMenuItem[]
 }
 
 /** Місце клітинки: ключі, а не номери, тож нові рядки його не зсувають. */
@@ -61,6 +74,13 @@ interface Place {
   readonly part: string
   readonly row: string
   readonly column: number
+}
+
+/** Що сказало відкриття меню. */
+interface CellMenu {
+  readonly place: Place
+  readonly items: readonly SheetMenuItem[]
+  readonly label: string
 }
 
 const collapseKey = (part: string, row: string) => `${part} ${row}`
@@ -195,6 +215,136 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   }
   const tabStop = first < 0 ? undefined : current()
 
+  const options = useTextOptions()
+  const cellText = useCellText()
+  const { menuOf } = props
+  /**
+   * Клітинка меню; `open: false` — меню ще зникає, і дії його про неї. Пункти й
+   * підпис складає відкриття: вони про число, яке людина натиснула.
+   */
+  const [menu, setMenu] = useState<{
+    about: CellMenu
+    open: boolean
+  }>()
+  const pressOf = (place: Place): SheetPress | undefined => {
+    const part = parts.find(({ key }) => key === place.part)
+    const row = part?.rows.find(({ key }) => key === place.row)
+    if (part === undefined || row === undefined) return undefined
+    const names = nameColumns(part)
+    if (place.column >= names) {
+      const column = place.column - names
+      const over = part.columns[column]!
+      return {
+        ...{ part, row, column, path: [...row.path, ...over.path] },
+        cell: row.cells[column],
+      }
+    }
+    const at = names === 1 ? row.level - 1 : place.column
+    // Колонка групи, до якої рядок не дійшов, порожня.
+    if (row.level > 0 && at >= row.level) return undefined
+    return {
+      ...{ part, row, column: undefined },
+      ...{ path: row.path.slice(0, at + 1), cell: row.groups[at] },
+    }
+  }
+  /** Число — без роздільників тисяч: інакше таблиця його числом не прочитає. */
+  const copyOf = ({ cell, column }: SheetPress): string => {
+    if (cell === undefined) return message("result.total")
+    const text = cellText(cell)
+    return column !== undefined && cell.type === "text"
+      ? withoutGroups(text, options)
+      : text
+  }
+  const itemsOf = (place: Place): readonly SheetMenuItem[] => {
+    const press = pressOf(place)
+    if (menuOf === undefined || press === undefined) return []
+    const items = menuOf(press)
+    // Поза HTTPS буфера немає; `Ctrl+C` там діє й далі.
+    const clipboard = navigator.clipboard as Clipboard | undefined
+    return clipboard === undefined
+      ? items
+      : [
+          ...items,
+          {
+            ...{ id: "copy", label: message("action.copy"), icon: Copy },
+            starts: items.length > 0,
+            onSelect: () =>
+              void clipboard.writeText(copyOf(press)).catch(() => {}),
+          },
+        ]
+  }
+  const menuPlace = menu?.about.place
+  // Новий результат забирає меню старого: числа, про яке воно, на екрані немає.
+  useLayoutEffect(
+    () => setMenu((now) => (now?.open ? { ...now, open: false } : now)),
+    [parts]
+  )
+  const labelOf = ({ part, row, column, cell }: SheetPress): string => {
+    const text = cell === undefined ? message("result.total") : cellText(cell)
+    if (column === undefined) return text
+    // Нижній аркуш телефона накриває натиснутий рядок: чиє число, каже підпис.
+    const group = row.groups[row.level - 1]
+    const name = group === undefined ? message("result.total") : cellText(group)
+    return `${name} · ${part.columns[column]!.title}: ${text}`
+  }
+  const openMenu = (place: Place): boolean => {
+    const press = pressOf(place)
+    const items = itemsOf(place)
+    if (press === undefined || items.length === 0) return false
+    setActive(place)
+    setMenu({ about: { place, items, label: labelOf(press) }, open: true })
+    return true
+  }
+  // Лише дивиться: меню питає місце на кожен крок прокрутки під ним.
+  const menuCell = () => (menuPlace && cellAt(menuPlace)) ?? area
+  /** Клітинка, до якої вертається фокус, коли меню віддасть його області. */
+  const returning = useRef<Place | undefined>(undefined)
+  const afterMenu = () => {
+    const cell = menuPlace && cellAt(menuPlace)
+    // Клітинку, що поїхала за вікно, домальовує прокрутка, а вона чекає фокусу в
+    // аркуші: доки він у меню, людина «деінде».
+    if (cell === undefined) returning.current = menuPlace
+    return cell ?? area
+  }
+  const pressedAt = (event: { target: EventTarget }) => {
+    const key = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-place]"
+    )?.dataset.place
+    return key === undefined ? undefined : placeOf(key)
+  }
+  const onClick = (event: MouseEvent) => {
+    const place = pressedAt(event)
+    // Кнопка в клітинці — назва, що відкриває картку, чи згортання.
+    if (
+      place === undefined ||
+      (event.target as HTMLElement).closest("button") !== null
+    )
+      return
+    if (event.detail > 1) {
+      if (event.detail > 2) return
+      // Перший натиск меню вже відкрив, другий вибирає в ньому перше.
+      const [first] = itemsOf(place)
+      setMenu((now) => now && { ...now, open: false })
+      if (first !== undefined && "onSelect" in first) first.onSelect()
+      return
+    }
+    // Людина виділила текст мишею, а не натиснула.
+    if (window.getSelection()?.isCollapsed === false) return
+    openMenu(place)
+  }
+  const onContextMenu = (event: MouseEvent) => {
+    const place = pressedAt(event)
+    if (place !== undefined && openMenu(place)) event.preventDefault()
+  }
+  const onCopy = (event: ClipboardEvent) => {
+    if (window.getSelection()?.isCollapsed === false) return
+    const place = pressedAt(event)
+    const press = place && pressOf(place)
+    if (press === undefined) return
+    event.clipboardData.setData("text/plain", copyOf(press))
+    event.preventDefault()
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement
     const inCell = target.closest("[data-place]") !== null
@@ -240,10 +390,12 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       ArrowRight: right,
       Home: () => go(at, index, 0),
       End: () => go(at, index, last),
-      Enter: () =>
-        cellAt({ part: part.key, row: row.key, column })
-          ?.querySelector("button")
-          ?.click(),
+      Enter: () => {
+        const place = { part: part.key, row: row.key, column }
+        const card = cellAt(place)?.querySelector("button")
+        if (card) card.click()
+        else openMenu(place)
+      },
     }
     if (act[event.key] === undefined) return
     event.preventDefault()
@@ -253,7 +405,16 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   }
 
   // Рядок із фокусом поїхав за вікно або зник: клавіші діють далі з області.
-  const onFocus = useReturnFocus(() => () => [area])
+  const keepFocus = useReturnFocus(() => () => [area])
+  const onFocus = (event: FocusEvent) => {
+    keepFocus(event)
+    const place = returning.current
+    if (place === undefined || event.target !== area) return
+    returning.current = undefined
+    const at = parts.findIndex(({ key }) => key === place.part)
+    const index = shown[at]?.findIndex(({ key }) => key === place.row) ?? -1
+    if (index >= 0) go(at, index, place.column)
+  }
 
   const isBlank = parts.every(({ isEmpty }) => isEmpty)
   return createElement(
@@ -285,8 +446,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
         "aria-busy": state === "running" || undefined,
         "data-scroll": "sheet",
         tabIndex: 0,
-        onKeyDown,
-        onFocus,
+        ...{ onKeyDown, onFocus, onClick, onContextMenu, onCopy },
       },
       state !== "previous"
         ? null
@@ -355,11 +515,25 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
               onLevels: (levels) => openLevels(part, levels),
             })
           )
-    )
+    ),
+    createElement(MenuAt<CellMenu>, {
+      of: menu?.about,
+      open: menu?.open === true,
+      label: menu?.about.label ?? "",
+      itemsOf: ({ items }) => items,
+      anchor: menuCell,
+      finalFocus: afterMenu,
+      onOpenChange: (open) => setMenu((now) => now && { ...now, open }),
+    })
   )
 }
 
 const placeKey = ({ part, row, column }: Place) => `${part} ${column} ${row}`
+/** Назад із `placeKey`: у ключі частини пробілів немає, у ключі рядка бувають. */
+function placeOf(key: string): Place {
+  const [part = "", column = "", ...row] = key.split(" ")
+  return { part, row: row.join(" "), column: Number(column) }
+}
 
 interface PartTableProps {
   part: SheetPart
