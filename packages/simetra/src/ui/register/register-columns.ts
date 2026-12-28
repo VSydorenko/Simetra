@@ -55,6 +55,15 @@ const MOVEMENT_TYPES = {
   Expense: "movements.expense",
 } as const satisfies Record<string, MessageKey>
 
+/** The platform text of a column: of the application, else in every language. */
+const titled = (
+  key: MessageKey,
+  word: ((key: MessageKey) => string) | undefined
+) =>
+  word === undefined
+    ? { en: en[key], uk: uk[key] }
+    : { en: word(key), uk: word(key) }
+
 /**
  * Вид руху база тримає текстом із закритого переліку. Як перелік він має
  * слова мовою людини і в клітинці, і у відборі.
@@ -66,12 +75,7 @@ const asChoice = (
   ...column,
   type: "Ref",
   enumValues: Object.entries(MOVEMENT_TYPES).map(([name, key]) => ({
-    name,
-    label: name,
-    title:
-      word === undefined
-        ? { en: en[key], uk: uk[key] }
-        : { en: word(key), uk: word(key) },
+    ...{ name, label: name, title: titled(key, word) },
   })),
 })
 
@@ -89,10 +93,12 @@ export function registerColumns(
     (c) => c.service !== true
   )
   const type = standardColumn(register, "movementType")
+  const recorder = standardColumn(register, "recorder")
   return [
     standardColumn(register, "period"),
     type && asChoice(type, word),
-    standardColumn(register, "recorder"),
+    // «Реєстратор» — слово розробника, а людина шукає документ.
+    recorder && { ...recorder, title: titled("register.document", word) },
     ...ROLES.flatMap((one) =>
       (own ?? []).filter(({ id }) => id !== undefined && role.get(id) === one)
     ),

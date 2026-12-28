@@ -147,7 +147,8 @@ function RegisterScreen(
         onSearch(
           (latest) => ({
             ...next(latest),
-            ...(latest.at === undefined ? {} : { at: latest.at }),
+            // Хибна дата відпадає разом із рештою, інакше її не прибрати.
+            ...(read(latest).date === undefined ? {} : { at: latest.at }),
           }),
           how
         )),
@@ -180,9 +181,12 @@ function RegisterScreen(
   const view = useResult({ query, include })
   // Проведення документа вигляду регістра не зачіпає, а сигналів застосунок
   // може не мати: утриманий вигляд віддав би рядки попереднього відвідання.
+  const contentKey = JSON.stringify([object, query], (_, value: unknown) =>
+    typeof value === "bigint" ? String(value) : value
+  )
   useEffect(() => {
     if (view.status !== "loading") view.refresh()
-  }, [])
+  }, [contentKey])
 
   const scope = registerScope(entry, catalog, selectedScope)
   const grid = useRef<HTMLDivElement | null>(null)
@@ -209,7 +213,7 @@ function RegisterScreen(
       createElement(
         "div",
         { "data-region": "panel", className: "simetra-list__panel" },
-        createElement(RegisterStatus, { view })
+        createElement(RegisterStatus, { view, hasFilter: true })
       )
     ),
     createElement(ListBar, {
@@ -246,9 +250,7 @@ function RegisterScreen(
       order,
       onSort: change.onSort,
       size: "page",
-      contentKey: JSON.stringify([object, query], (_, value: unknown) =>
-        typeof value === "bigint" ? String(value) : value
-      ),
+      contentKey,
       empty: createElement(NothingFound, {
         title: message(
           date === undefined ? "register.empty" : "register.emptyOnDate"

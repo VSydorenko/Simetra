@@ -7,8 +7,8 @@
   "kindLabel": "stock",
   "scope": "none",
   "title": {
-    "uk": "Залишки товарів",
-    "en": "Stock"
+    "uk": "Товари на складі",
+    "en": "Goods in stock"
   },
   "registerType": "Balance",
   "recorderTypes": [

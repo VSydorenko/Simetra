@@ -931,9 +931,19 @@
   /* Стоїть там, де список має пошук */
   .simetra-slice {
     display: flex;
-    flex-wrap: wrap;
+    flex: 0 1 calc(var(--spacing) * 80);
     align-items: center;
     gap: calc(var(--spacing) * 2);
+  }
+
+  /* Обидва поля — одним рядком і на телефоні: порожнє місце лишилось би під ними */
+  .simetra-slice > :not(.simetra-hidden-text) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .simetra-slice :is(.simetra-select, .simetra-input) {
+    height: var(--spacing-control-md);
   }
 
   .simetra-filter {
@@ -1434,7 +1444,8 @@
    * ставлять вкладені елементи, бо запит контейнера не змінює його самого.
    */
   @container simetra-list (max-width: 619px) {
-    .simetra-search {
+    .simetra-search,
+    .simetra-slice {
       flex-basis: 100%;
     }
 
@@ -1501,7 +1512,7 @@
     }
 
     /* Без шапки числа двох ресурсів не розрізнити: така таблиця її лишає */
-    :where(.simetra-list__grid:not([data-wide])) .simetra-list__head {
+    .simetra-list__head:where(.simetra-list__grid:not([data-wide]) *) {
       display: none;
     }
 
@@ -1554,7 +1565,7 @@
       text-decoration: line-through;
     }
 
-    :where(.simetra-list__grid:not([data-wide])) .simetra-list__row {
+    .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *) {
       scroll-margin-top: 0;
     }
 
@@ -1565,8 +1576,9 @@
       min-width: 0 !important;
     }
 
-    :where(.simetra-list__grid:not([data-wide]))
-      .simetra-list__row:not(.simetra-list__row--closed) {
+    .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *):not(
+        .simetra-list__row--closed
+      ) {
       display: grid;
       /* Дві колонки другої лінії, решта місця, стан */
       grid-template-columns:
@@ -1576,8 +1588,7 @@
       align-content: center;
     }
 
-    :where(.simetra-list__grid:not([data-wide]))
-      .simetra-list__row
+    .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *)
       > .simetra-list__cell {
       grid-row: 1;
       grid-column: 1 / 4;
@@ -1585,8 +1596,7 @@
       text-align: start;
     }
 
-    :where(.simetra-list__grid:not([data-wide]))
-      .simetra-list__row
+    .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *)
       > .simetra-list__cell[data-line="2"] {
       grid-row: 2;
       grid-column: auto;
@@ -1594,24 +1604,21 @@
       font-size: var(--text-sm);
     }
 
-    :where(.simetra-list__grid:not([data-wide]))
-      .simetra-list__row
+    .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *)
       > .simetra-list__cell[data-line="value"] {
       grid-row: 1;
       grid-column: 4;
       padding-inline-start: calc(var(--spacing) * 2.5);
     }
 
-    :where(.simetra-list__grid:not([data-wide]))
-      .simetra-list__row
+    .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *)
       > .simetra-list__cell[data-after]::before {
       white-space: pre;
       content: " · ";
       content: " · " / "";
     }
 
-    :where(.simetra-list__grid:not([data-wide]))
-      .simetra-list__row
+    .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *)
       > .simetra-list__cell:not([data-line]) {
       display: none;
     }
@@ -2850,6 +2857,13 @@
   .simetra-card__movements {
     display: grid;
     gap: calc(var(--spacing) * 5);
+  }
+
+  /* Відступ уже дала секція картки: таблиця стає від краю до краю, як
+     пов'язаний список */
+  .simetra-card__movements > .simetra-list {
+    width: calc(100% + 2 * var(--spacing-page-x));
+    margin-inline: calc(-1 * var(--spacing-page-x));
   }
 
   .simetra-card__section-note {

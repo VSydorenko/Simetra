@@ -1,0 +1,46 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/information-registers.schema.json",
+  "id": "53818aa3-7a2d-4d27-8eed-22d733ce3b75",
+  "kind": "InformationRegister",
+  "name": "ProductPrices",
+  "physicalName": "product_prices",
+  "kindLabel": "product_prices",
+  "scope": "none",
+  "title": {
+    "uk": "Ціни товарів",
+    "en": "Product prices"
+  },
+  "periodicity": "Day",
+  "dimensions": [
+    {
+      "id": "d8e569d8-bb48-4782-a66d-2ad97d963033",
+      "name": "product",
+      "physicalName": "product_id",
+      "title": {
+        "uk": "Товар",
+        "en": "Product"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Product"
+      },
+      "required": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "487dfa9d-48dc-42ea-9d29-c68b7fef5d9e",
+      "name": "price",
+      "physicalName": "price",
+      "title": {
+        "uk": "Ціна",
+        "en": "Price"
+      },
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 2,
+      "required": true
+    }
+  ]
+}

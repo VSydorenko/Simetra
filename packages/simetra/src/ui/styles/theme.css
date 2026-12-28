@@ -234,6 +234,7 @@
      * вміщаються цілком; текст, довший за колонку, обрізається.
      */
     --spacing-column-text: 200px;
+    --spacing-column-record: 260px;
     --spacing-column-choice: 140px;
     --spacing-column-number: 120px;
     --spacing-column-date: 110px;

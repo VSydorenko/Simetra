@@ -20,7 +20,7 @@ import { tableRow, type OwnCell } from "../list/table-row"
 import { useTextOptions, useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
-import { useRecordTitles } from "../record-title"
+import { useRecordTitles, type RecordTitle } from "../record-title"
 import {
   recorderOf,
   registerLines,
@@ -45,23 +45,32 @@ export const shownRows = (
 ): readonly Row[] =>
   view.status === "purged" || view.isStale ? NO_ROWS : view.rows
 
-/** The state of the read, and how many rows are shown when no more can be. */
+/**
+ * The state of the read, and how many rows are shown when no more can be.
+ * `hasFilter` — a person can narrow the rows here.
+ */
 export function RegisterStatus({
   view,
+  hasFilter,
 }: {
   view: UseResultResult
+  hasFilter: boolean
 }): ReactElement {
   const { message } = useTexts()
   const options = useTextOptions()
   const count = shownRows(view).length
   return createElement(HostStatus, {
-    view,
+    // Ріст, що не вдався, «Повторити» просить знову, а не перечитує показане.
+    view:
+      view.error !== undefined && view.hasMore
+        ? { ...view, refresh: view.loadMore }
+        : view,
     note:
       view.atLimit && count > 0
         ? createElement(
             "span",
             { "data-hint": "at-limit" },
-            message("result.atLimit", {
+            message(hasFilter ? "result.atLimit" : "result.atLimitAll", {
               count: numberText({ type: "Integer" }, count, options),
             })
           )
@@ -116,10 +125,11 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
       last.from === from && last.to === to ? last : { from, to }
     )
     const now = latest.current
-    // Після збою просить людина: інакше кожен рух прокрутки повторював би його.
+    // Після збою просить людина: `loadMore` минає паузу збою, тож кожен рух
+    // прокрутки слав би новий запит.
     if (
       now.hasMore &&
-      now.status !== "error" &&
+      now.error === undefined &&
       range.last >= now.rows.length - 1
     )
       now.loadMore()
@@ -139,7 +149,17 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
       }
     return [...keys].map(([object, ids]) => ({ object, keys: ids }))
   }, [recorder, rows, seen])
-  const titleOfRecord = useRecordTitles(recorders)
+  const readTitle = useRecordTitles(recorders)
+  const asked = useMemo(
+    () => new Map(recorders.map(({ object, keys }) => [object, new Set(keys)])),
+    [recorders]
+  )
+  // Рядок поза прочитаною порцією (запас віртуалізатора, перший кадр після
+  // прокрутки) ще ніхто не питав: «недоступний» було б неправдою.
+  const titleOfRecord = (object: string, id: string): RecordTitle =>
+    asked.get(object)?.has(id) === true
+      ? readTitle(object, id)
+      : { state: "reading" }
 
   const words = (key: MessageKey): OwnCell => ({
     isBlank: false,
@@ -173,12 +193,14 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
         const title = titleOfRecord(document.object, document.id)
         if (title.state === "denied" || title.state === "unavailable")
           return words("value.hiddenRef")
+        const text =
+          title.state === "named"
+            ? `${singular(entry)} ${title.text}`
+            : singular(entry)
         return {
           isBlank: false,
-          content:
-            title.state === "named"
-              ? `${singular(entry)} ${title.text}`
-              : singular(entry),
+          // Обрізане дає підказка.
+          content: createElement("span", { title: text }, text),
         }
       }
       if (name === period && step !== undefined && typeof value === "string")
@@ -211,7 +233,11 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
     contentKey: props.contentKey,
     empty: props.empty,
     size: props.size,
-    focusable: recorder === undefined,
+    // Без права на документи рядки нічого не відкривають, а гортати клавішами
+    // треба й тоді.
+    focusable: !rows
+      .slice(seen.from, seen.to)
+      .some((row) => opened(row) !== undefined),
     rows,
     atEnd: !(view.hasMore && rows.length > 0),
     setVisibleRange: onRange,

@@ -93,7 +93,7 @@ function RegisterMovements(props: {
       createElement(
         "div",
         { "data-region": "panel", className: "simetra-list__panel" },
-        createElement(RegisterStatus, { view })
+        createElement(RegisterStatus, { view, hasFilter: false })
       )
     ),
     createElement(RegisterTable, {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
+import {
+  buildClientCatalog,
+  buildRuntimeCatalog,
+  compile,
+} from "simetra/compiler"
 import { catalogIndex } from "simetra/model"
+import { kitchenSink } from "../../../compiler/__tests__/fixtures/kitchen-sink"
 import { momentPeriodText, periodText } from "simetra/ui/model"
 import { resolveRegister } from "../register-address"
 import { registerColumns, registerLines, rowShape } from "../register-columns"
@@ -105,6 +111,38 @@ it.each([
   const rows = [{ key: "1", values: {}, refs: {} }]
   expect(shownRows({ status, isStale, rows })).toEqual([])
   expect(shownRows({ status: "ready", isStale: false, rows })).toBe(rows)
+})
+
+// Каталог дає компілятор: носій скоупу регістра посилання не має, і вигадана
+// колонка цього не показала б.
+describe("вибраний скоуп", () => {
+  it("звужує кожен скоуплений регістр, як і список", async () => {
+    const { model } = await compile(kitchenSink())
+    const client = buildClientCatalog(buildRuntimeCatalog(model!), model!)
+    const catalog = catalogIndex(
+      client.objects,
+      client.registers,
+      client.interface
+    )
+    const kinds = new Map(
+      client.objects.map((one) => [one.scopeKindId, one.scopeKindName])
+    )
+    const scoped = client.registers!.filter((one) => one.scopeKind)
+    expect(scoped).not.toHaveLength(0)
+    for (const register of scoped) {
+      const kind = kinds.get(register.scopeKind)!
+      const conditionOf = (selectedScope: Record<string, string>) =>
+        resolveRegister(register, catalog, registerColumns(register), {
+          ...{ search: {}, timezone: "UTC", today: "2026-12-28" },
+          selectedScope,
+        }).query.where
+      expect(conditionOf({ [kind]: "chosen" }), register.name).toEqual({
+        ...{ attribute: expect.any(String) as string },
+        ...{ op: "eq", value: "chosen" },
+      })
+      expect(conditionOf({}), register.name).toBeUndefined()
+    }
+  })
 })
 
 describe("період за кроком", () => {

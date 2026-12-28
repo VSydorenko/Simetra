@@ -19,7 +19,10 @@ const WIDTHS = {
 
 /** The least width of a column, a CSS length. */
 export const columnWidth = ({ attribute }: FieldColumn): string =>
-  WIDTHS[fieldKind(attribute)]
+  // Пара «тип і ключ» каже вид запису й номер: вужча обрізала б саме номер.
+  attribute.pair === undefined
+    ? WIDTHS[fieldKind(attribute)]
+    : "var(--spacing-column-record)"
 
 /** The least width of a row with these columns and, with `hasEnd`, its last cell. */
 export const rowWidth = (
