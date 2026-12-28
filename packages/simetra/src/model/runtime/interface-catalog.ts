@@ -53,12 +53,16 @@ const fieldSchema = z.strictObject({
   attribute: elementIdSchema,
   /** Відкритий запис: параметри редактора скопійовано з оголошення. */
   editor: jsonScalarRecordSchema.optional(),
+  /** The card shows the value without an input; form code still writes it. */
+  readOnly: z.boolean().optional(),
   ...elementShape,
 })
 
 const columnSchema = z.strictObject({
   type: z.literal("column"),
   attribute: elementIdSchema,
+  /** As in a `field`. */
+  readOnly: z.boolean().optional(),
   ...elementShape,
 })
 

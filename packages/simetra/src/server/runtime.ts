@@ -1335,10 +1335,14 @@ export function contextFieldsOf(context: unknown): CallRequest {
 }
 
 /** Id об'єкта каталогу за посиланням помилки. */
+// Регістр — теж ціль операції й читання: без нього подія про його відмову не
+// каже, де вона сталась.
 const objectIdOf =
   (catalog: RuntimeCatalog) =>
   (ref: MetadataRef): string | undefined =>
-    catalog.objects.find((o) => o.kind === ref.kind && o.name === ref.name)?.id
+    [...catalog.objects, ...(catalog.registers ?? [])].find(
+      (o) => o.kind === ref.kind && o.name === ref.name
+    )?.id
 
 /**
  * Кожен метод — у власній області виклику: буфер і `callId` на виклик, пакет

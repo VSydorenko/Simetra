@@ -153,7 +153,7 @@ const presentation = {
             id: INTERFACE.tab,
             title: text("tab"),
             children: [
-              { type: "field", attribute: "rating" },
+              { type: "field", attribute: "rating", readOnly: true },
               {
                 type: "text",
                 id: INTERFACE.text,
@@ -167,7 +167,14 @@ const presentation = {
       {
         type: "table",
         section: "contacts",
-        children: [{ type: "column", attribute: "phone", movable: false }],
+        children: [
+          {
+            type: "column",
+            attribute: "phone",
+            readOnly: true,
+            movable: false,
+          },
+        ],
       },
       {
         type: "relatedList",

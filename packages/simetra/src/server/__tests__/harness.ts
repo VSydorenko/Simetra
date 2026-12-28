@@ -250,7 +250,7 @@ function rawObjectOf(
  * `keyName`, а не структурне `id`. Винятки — немає об'єкта, до якого
  * прив'язати: `path: "object"` невідомого об'єкта і відмови схеми до розбору
  * операції, коли сирий `object` входу (у пакеті — операції за індексом
- * шляху) не знаходиться в каталозі.
+ * шляху чи `operationIndex`) не знаходиться в каталозі.
  */
 export function expectErrorObject(
   catalog: RuntimeCatalog,
@@ -264,9 +264,11 @@ export function expectErrorObject(
     const [head = ""] = (error.path ?? "").split(".")
     const raws = !Array.isArray(input)
       ? [input]
-      : /^\d+$/.test(head)
-        ? [(input as unknown[])[Number(head)]]
-        : (input as unknown[])
+      : error.operationIndex !== undefined
+        ? [(input as unknown[])[error.operationIndex]]
+        : /^\d+$/.test(head)
+          ? [(input as unknown[])[Number(head)]]
+          : (input as unknown[])
     expect(
       raws.every((raw) => rawObjectOf(catalog, raw) === undefined),
       `error without object: ${JSON.stringify(error)}`

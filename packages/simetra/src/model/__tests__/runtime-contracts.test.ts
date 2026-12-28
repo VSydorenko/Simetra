@@ -749,6 +749,7 @@ describe("CommandError path kind", () => {
       "attribute",
       "expectedValues",
       "creatorMember",
+      "record",
     ])
   })
 

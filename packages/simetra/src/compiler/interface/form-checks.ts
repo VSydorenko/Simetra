@@ -15,6 +15,7 @@ import {
 } from "simetra/model"
 import type { CompiledModel, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
+import { objectEntity } from "../entity-fields"
 import { objectTarget } from "../reference-targets"
 import { personAttributes, personRowAttributes } from "./person-attributes"
 import type { IncomingReference } from "./related-lists"
@@ -24,35 +25,71 @@ import type { IncomingReference } from "./related-lists"
 
 /**
  * Реквізити, які мусить дати людина, без поля в оголошеній формі чи без
- * колонки в таблиці своєї ТЧ.
+ * колонки в таблиці своєї ТЧ, і ті, чиє поле чи колонка лише для читання.
  */
-function missingRequired(
+function requiredDiagnostics(
   model: CompiledModel,
   object: SourceObject,
   entry: RuntimeObject,
   elements: readonly { element: FormElement; pointer: string }[]
 ): Diagnostic[] {
+  const target = (at: string, role: ReferenceRole) =>
+    objectTarget(object, at, role, model.references)
+  const declared = objectEntity(model, object)!.elements
+  const paramsOf = (id: string, attribute: RuntimeAttribute) => ({
+    kind: object.kind,
+    object: object.name,
+    attribute: attribute.name,
+    // Лише обов'язковий при проведенні: решті відмовить уже створення.
+    requiredOn:
+      attribute.requiredOnPost && !attribute.required ? "posting" : "create",
+    // Дату документа сервер ставить і сам: у тексту своя причина.
+    ...(attribute.autotime ? { autotime: "yes" } : {}),
+    // Стандартний реквізит `filledByCode` не має.
+    ...(parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }),
+  })
   const missing = (
     required: ReadonlyMap<string, RuntimeAttribute>,
     shown: ReadonlySet<string>,
     pointer: string,
-    params: (id: string) => Record<string, string>
+    params: Record<string, string> = {}
   ) =>
     [...required]
       .filter(([id]) => !shown.has(id))
       .map(([id, attribute]) =>
         diagnostic("form.required-missing", object.file, pointer, {
-          kind: object.kind,
-          object: object.name,
-          attribute: attribute.name,
-          // `required` і дата документа — уже при створенні; інакше відмовить лише проведення.
-          requiredOn:
-            attribute.required || attribute.autotime ? "create" : "posting",
-          // Дату документа сервер ставить і сам: у тексту своя причина.
-          ...(attribute.autotime ? { autotime: "yes" } : {}),
-          ...params(id),
+          ...paramsOf(id, attribute),
+          ...params,
         })
       )
+  /** Елемент лише для читання, чийого реквізиту ніхто не заповнить. */
+  const unfilled = (
+    required: ReadonlyMap<string, RuntimeAttribute>,
+    id: string | undefined,
+    pointer: string,
+    params: Record<string, string> = {}
+  ): Diagnostic[] => {
+    const attribute = id === undefined ? undefined : required.get(id)
+    if (id === undefined || attribute === undefined) return []
+    const source = declared.get(id)
+    // Сталий ключ запису в метаданих — не порада, хоч літерал він і приймає.
+    const literal =
+      source !== undefined &&
+      source.type !== "Ref" &&
+      takesScalarLiteral(source)
+    return [
+      diagnostic(
+        "form.read-only-unfilled",
+        object.file,
+        `${pointer}/readOnly`,
+        {
+          ...paramsOf(id, attribute),
+          ...(literal ? {} : { literal: "none" }),
+          ...params,
+        }
+      ),
+    ]
+  }
 
   const fields = new Set(
     model.references
@@ -61,36 +98,46 @@ function missingRequired(
       )
       .map((r) => r.to.id)
   )
-  const header = missing(
-    personAttributes(model, object, entry),
-    fields,
-    "/presentation/form",
-    // Стандартний реквізит `filledByCode` не має: порада — лише поле.
-    (id): Record<string, string> =>
-      parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }
-  )
+  const ofPerson = personAttributes(model, object, entry)
+  const header = [
+    ...missing(ofPerson, fields, "/presentation/form"),
+    ...elements.flatMap(({ element, pointer }) =>
+      element.type === "field" && element.readOnly === true
+        ? unfilled(
+            ofPerson,
+            target(`${pointer}/attribute`, "presentation.field"),
+            pointer
+          )
+        : []
+    ),
+  ]
 
   const rows = elements.flatMap(({ element, pointer }) => {
     // `table` без колонок показує всі.
     if (element.type !== "table" || element.children.length === 0) return []
-    const target = (at: string, role: ReferenceRole) =>
-      objectTarget(object, at, role, model.references)
     const sectionId = target(`${pointer}/section`, "presentation.table")
     const section = entry.tabularSections.find((s) => s.id === sectionId)
     if (section === undefined) return []
-    const columns = new Set(
-      element.children.flatMap(
-        (_, i) =>
-          target(`${pointer}/children/${i}/attribute`, "presentation.column") ??
-          []
-      )
-    )
-    return missing(
-      personRowAttributes(model, object, section),
-      columns,
-      pointer,
-      () => ({ section: section.name })
-    )
+    const columns = element.children.map((column, i) => {
+      const at = `${pointer}/children/${i}`
+      const id = target(`${at}/attribute`, "presentation.column")
+      return { column, at, id }
+    })
+    const required = personRowAttributes(model, object, section)
+    const names = { section: section.name }
+    return [
+      ...missing(
+        required,
+        new Set(columns.flatMap(({ id }) => id ?? [])),
+        pointer,
+        names
+      ),
+      ...columns.flatMap(({ column, at, id }) =>
+        column.type === "column" && column.readOnly === true
+          ? unfilled(required, id, at, names)
+          : []
+      ),
+    ]
   })
   return [...header, ...rows]
 }
@@ -351,7 +398,7 @@ export function formDiagnostics(
   // Типову форму будує компілятор і сам ставить усі поля; без запису каталогу
   // об'єкт не йде до клієнта.
   if (presentation.form !== undefined && entry !== undefined) {
-    found.push(...missingRequired(model, object, entry, elements))
+    found.push(...requiredDiagnostics(model, object, entry, elements))
   }
   return found
 }

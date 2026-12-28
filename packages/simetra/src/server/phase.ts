@@ -27,12 +27,22 @@ import {
   type RuntimeSection,
   CommandFailure,
   INTEGER_TEXT,
+  REGISTER_WRITE_MODE_ACTIONS,
+  ZERO_UUID,
   PRINCIPAL_KEY_KINDS,
   POSTING_IN_PROGRESS,
   REOPEN_WITHOUT_POST,
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
-import { refOf, withObject, type ErrorPhase } from "./errors"
+import {
+  isRegister,
+  refOf,
+  withObject,
+  type ErrorPhase,
+  type ReadTarget,
+  type RecordSetPhase,
+  type RowPhase,
+} from "./errors"
 import {
   balanceCall,
   decodeBalanceRows,
@@ -59,9 +69,15 @@ import { MARK_TARGET_UNKNOWN, SAVE_SHAPE_MISMATCH } from "./call-scope"
 import type { TransactionHandle } from "./db-transaction"
 import type { Statement } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
-import { encodeItem } from "./values"
+import { encodeItem, type RowOperation } from "./values"
 import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"
 import { newPrincipalKey, principalKeyHash } from "./principal-key"
+import {
+  prepareWrite,
+  writableRegisterOf,
+  type PreparedWrite,
+  type WriteOperation,
+} from "./register-write"
 import {
   Chain,
   OpVersion,
@@ -94,8 +110,11 @@ export type PreparedOperation = PreparedFacts &
     | { action: Exclude<ObjectOperation, "update">; reposting?: never }
   )
 
+/** Будь-яка операція після {@link prepareInput}. */
+export type PreparedInput = PreparedOperation | PreparedWrite
+
 /** Операція до фактів пакета, яких ще не видно з неї самої. */
-type PreparedFacts = Operation & {
+type PreparedFacts = RowOperation & {
   id: string
   memberId?: string
   /**
@@ -137,7 +156,7 @@ function invalid(path?: string, pathKind?: ErrorPathKind): CommandError {
 
 function targetOf(
   catalog: RuntimeCatalog,
-  op: Operation
+  op: RowOperation
 ): Target | { error: CommandError } {
   const object = catalog.objects.find(
     (o) => o.kind === op.object.kind && o.name === op.object.name
@@ -157,7 +176,7 @@ function targetOf(
 function rootCreateOf(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): RootCreate | undefined {
   const root =
     op.action === "create" ? object.operations?.create?.root : undefined
@@ -204,7 +223,7 @@ function encodeMember(membership: RuntimeObject, values: unknown) {
 function rootInput(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): { id: string; memberId?: string } | { error: CommandError } {
   const creation = rootCreateOf(catalog, object, op)
   if (op.action !== "create") return { id: op.id }
@@ -245,7 +264,7 @@ function rootInput(
  */
 function encodeExpected(
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): { columns: Record<string, unknown> | null } | { error: CommandError } {
   if (op.action !== "update" || op.expectedValues === undefined) {
     return { columns: null }
@@ -264,7 +283,7 @@ function encodeExpected(
 
 // Без ключів зі значенням `undefined`: чернетку, яку хук повернув як є,
 // перевірка не відкине.
-const draftOf = (op: Operation): Draft<object> =>
+const draftOf = (op: RowOperation): Draft<object> =>
   op.action === "create" || op.action === "update"
     ? {
         ...(op.values === undefined ? {} : { values: op.values }),
@@ -274,20 +293,31 @@ const draftOf = (op: Operation): Draft<object> =>
       }
     : {}
 
+/** Чи сирий вхід — операція `write`; геттер, що кидає, — ні. */
+function isRawWrite(op: unknown): boolean {
+  try {
+    return (op as { action?: unknown } | null | undefined)?.action === "write"
+  } catch {
+    return false
+  }
+}
+
 /**
- * Об'єкт операції, що відмовила, — лише відомий каталогу: сирий вхід не
- * проходив схеми, тож назовні не йде нічого, чого не знає модель. Читання —
- * у `try`: геттер чи `Proxy` у вході може кинути.
+ * Об'єкт операції, що відмовила, а для `write` — регістр: лише відомий
+ * каталогу. Сирий вхід не проходив схеми, тож назовні не йде нічого, чого не
+ * знає модель. Читання — у `try`: геттер чи `Proxy` у вході може кинути.
  */
 function rejectedObject(
   catalog: RuntimeCatalog,
-  op: unknown
-): RuntimeObject | undefined {
+  op: unknown,
+  write: boolean
+): ReadTarget | undefined {
   try {
     const ref = metadataRefSchema.safeParse(
       (op as { object?: unknown } | null | undefined)?.object
     )
     if (!ref.success) return undefined
+    if (write) return writableRegisterOf(catalog, ref.data)
     return catalog.objects.find(
       (o) => o.kind === ref.data.kind && o.name === ref.data.name
     )
@@ -300,12 +330,14 @@ function rejectedObject(
  * `command.invalid` відмови схеми з причиною межі. Шлях — від операції
  * (`operationRefusalPath`), без `tabularSections`; операцію пакета називає
  * `object`, а без нього — індекс на початку шляху. ТЧ понад межу — лише її
- * логічне ім'я, пакет понад межу — без шляху: це корінь.
+ * логічне ім'я, пакет понад межу — без шляху: це корінь. Операцію `write`
+ * верхнього рівня називає `operationIndex`, тож індексу в шляху вона не має.
  */
 function schemaRefusal(
   catalog: RuntimeCatalog,
   input: unknown,
-  error: z.ZodError
+  error: z.ZodError,
+  level: RunLevel
 ): CommandError {
   const reason = issueReason(error)
   const path = decidingIssue(error)?.path ?? []
@@ -320,28 +352,36 @@ function schemaRefusal(
       op = undefined
     }
   }
-  const object = rejectedObject(catalog, op)
+  const write = isRawWrite(op)
+  const object = rejectedObject(catalog, op, write)
+  const place = write
+    ? indexOf(level, typeof index === "number" ? index : 0)
+    : {}
   if (reason === LIMIT_REASONS.tabularTooLarge) {
     return {
       code: "command.invalid",
       reason,
       path: String(path.at(-1)),
-      pathKind: "attribute",
+      // `records` і `expected` — голови операції, а не ТЧ об'єкта.
+      pathKind: write ? "structural" : "attribute",
       ...(object === undefined ? {} : { object: refOf(object) }),
+      ...place,
     }
   }
   // Сегмент `id` операції — її ключ (читання даних «Дві форми»): за відомого
   // об'єкта шлях називає `keyName`, як і решта помилок цього об'єкта.
-  const indexed = batch && typeof index === "number" && path.length > 1
+  // Зайвий ключ — відмова самої операції: шлях `write` тоді порожній.
+  const indexed =
+    batch && typeof index === "number" && (path.length > 1 || write)
   const segments = operationRefusalPath(
     indexed ? path.slice(1) : path,
     decidingIssue(error)
   )
-  if (object !== undefined && segments[0] === "id") {
+  if (object !== undefined && !isRegister(object) && segments[0] === "id") {
     segments[0] = object.keyName
   }
   // Без `object` операцію пакета називає лише її індекс.
-  if (indexed && object === undefined) segments.unshift(String(index))
+  if (indexed && object === undefined && !write) segments.unshift(String(index))
   // Шлях Zod-відмови — голови конверта операції, навіть коли реквізит
   // об'єкта називається так само (`action`, `values`, …): структурний.
   const refusal: CommandError = {
@@ -349,6 +389,7 @@ function schemaRefusal(
       ? invalid()
       : invalid(segments.join("."), "structural")),
     ...(reason === undefined ? {} : { reason }),
+    ...place,
   }
   return object === undefined ? refusal : withObject(refusal, object)
 }
@@ -368,7 +409,7 @@ export interface InputLimits {
  */
 function tabularOverLimit(
   object: RuntimeObject,
-  op: Operation,
+  op: RowOperation,
   max: number
 ): CommandError | undefined {
   if (op.action !== "create" && op.action !== "update") return undefined
@@ -386,6 +427,40 @@ function tabularOverLimit(
   return undefined
 }
 
+/** Звідки вхід: `run` чи фаза `ctx.run`. */
+type RunLevel = "command" | "nested"
+
+/**
+ * Позиція операції `write` у відмові: зміна ключа — дві операції над одним
+ * регістром, `object` їх не розрізняє. Операція `ctx.run` позиції у вході
+ * команди не має.
+ */
+const indexOf = (
+  level: RunLevel,
+  index: number
+): Pick<CommandError, "operationIndex"> =>
+  level === "command" ? { operationIndex: index } : {}
+
+/** `write` пакета: ціль — лише регістр з ядром запису. */
+function preparedWriteOf(
+  catalog: RuntimeCatalog,
+  op: WriteOperation,
+  maxRecords: number,
+  place: Pick<CommandError, "operationIndex">
+): PreparedWrite {
+  const register = writableRegisterOf(catalog, op.object)
+  const prepared =
+    register === undefined
+      ? { error: invalid("object", "structural") }
+      : prepareWrite(register, op, maxRecords)
+  if (!("error" in prepared)) return prepared
+  const { error } = prepared
+  throw new CommandFailure({
+    ...(register === undefined ? error : withObject(error, register)),
+    ...place,
+  })
+}
+
 /**
  * Перевірка до транзакції (спека П4 §6.5): схема операції, об'єкт і операція
  * каталогу, значення за каталогом — без звернення до бази.
@@ -397,8 +472,9 @@ export function prepareInput(
   // `beforeWrite` об'єктом виду `fields` (пропуск звірки версії).
   limits: InputLimits & {
     objectModules: Readonly<Record<string, ObjectModule<object>>>
-  }
-): PreparedOperation[] {
+  },
+  level: RunLevel = "command"
+): PreparedInput[] {
   let parsed: ReturnType<typeof batchSchema.safeParse>
   try {
     parsed = Array.isArray(input)
@@ -409,7 +485,7 @@ export function prepareInput(
     throw new CommandFailure(invalid())
   }
   if (!parsed.success) {
-    throw new CommandFailure(schemaRefusal(catalog, input, parsed.error))
+    throw new CommandFailure(schemaRefusal(catalog, input, parsed.error, level))
   }
   // Пакет — лише вхід `run`: фаза `ctx.run` приходить однією операцією, тож
   // зменшений `maxBatch` хуків не обмежує (їх тримає `BATCH_MAX`,
@@ -423,8 +499,18 @@ export function prepareInput(
   const batch = Array.isArray(input)
   // Статична згортка версій: рання відмова до бази, ті самі факти, що й у фаз.
   const verified = new Map<string, boolean>()
-  const keys: string[] = []
-  const prepared = parsed.data.map((op, i) => {
+  // За позицією операції; `write` ключа рядка не має.
+  const keys: (string | undefined)[] = []
+  const prepared = parsed.data.map((op, i): PreparedFacts | PreparedWrite => {
+    if (op.action === "write") {
+      keys.push(undefined)
+      return preparedWriteOf(
+        catalog,
+        op,
+        limits.maxTabularLines,
+        indexOf(level, i)
+      )
+    }
     const found = targetOf(catalog, op)
     if ("error" in found) {
       // Невідомий об'єкт `object` не дає: операцію пакета називає індекс.
@@ -458,12 +544,13 @@ export function prepareInput(
           ? "fields"
           : "version",
     }
-    keys.push(keyOf(prepared))
+    const key = keyOf(prepared)
+    keys.push(key)
     if (inChain(prepared.action)) {
-      const step = chainStep(verified.get(keys[i]!), factsOf(prepared))
+      const step = chainStep(verified.get(key), factsOf(prepared))
       // Кожна відмова згортки — про версію: її бракує або її не перевірено
       if ("refusal" in step) fail(invalid("expectedVersion", "structural"))
-      verified.set(keys[i]!, step.verified)
+      verified.set(key, step.verified)
     }
     if (prepared.action === "create" || prepared.action === "update") {
       const encoded = encodeItem(found.object, prepared, draftOf(prepared))
@@ -475,9 +562,11 @@ export function prepareInput(
     }
     return prepared
   })
-  return prepared.map((op, i): PreparedOperation => {
+  return prepared.map((op, i): PreparedInput => {
     if (op.action !== "update") return op
-    const later = prepared.filter((_, j) => j > i && keys[j] === keys[i])
+    const later = prepared.flatMap((next, j) =>
+      j > i && next.action !== "write" && keys[j] === keys[i] ? [next] : []
+    )
     return { ...op, reposting: repostingOf(later) }
   })
 }
@@ -487,7 +576,7 @@ export function prepareInput(
  * змінює проведення; зняття позначки його не чіпає, тож іде нарівні з
  * відсутньою операцією.
  */
-function repostingOf(later: readonly Operation[]): Reposting {
+function repostingOf(later: readonly RowOperation[]): Reposting {
   const next = later.find(
     (op) =>
       op.action === "post" ||
@@ -545,7 +634,7 @@ const rowIdOf = (section: RuntimeSection, row: Record<string, unknown>) =>
  */
 function deleteOverlapOf(
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): string | undefined {
   if (op.action !== "update" || op.deleteIds === undefined) return undefined
   for (const [name, ids] of Object.entries(op.deleteIds)) {
@@ -560,7 +649,7 @@ function deleteOverlapOf(
   return undefined
 }
 
-const fn = (target: RuntimeOperationTarget) =>
+const fn = (target: Pick<RuntimeOperationTarget, "function">) =>
   `${ident(target.function.schema)}.${ident(target.function.name)}`
 
 /** Виклик ядра й день документа, який іде з ним налаштуванням. */
@@ -649,26 +738,28 @@ interface PhaseSettings {
 // пакета й дістався б документу наступної фази.
 const CONTEXT_TEXT = `SELECT pg_catalog.set_config(${literal(COMMAND_SETTING)}, $1, true), pg_catalog.set_config(${literal(NUMBER_PREFIX_SETTING)}, $2, true), pg_catalog.set_config(${literal(DOCUMENT_DAY_SETTING)}, $3, true)`
 
+const contextStatement = (
+  context: CommandContext,
+  { numberPrefix = "", documentDay = "" }: PhaseSettings = {}
+): Statement => ({
+  text: CONTEXT_TEXT,
+  params: [JSON.stringify(context), numberPrefix, documentDay],
+})
+
 /**
  * Оператор контексту команди фази (Рт5): той самий перед перевіркою ТЧ і
  * ядром. Налаштування — з чернетки фази після хука; де чернетки ще немає, вони
  * порожні.
  */
-function contextOf(
+const contextOf = (
   { object, target }: Target,
   op: PreparedOperation,
-  { numberPrefix = "", documentDay = "" }: PhaseSettings = {}
-): Statement {
-  const context: CommandContext = {
-    action: target.context,
-    object: object.kindLabel,
-    root: op.id,
-  }
-  return {
-    text: CONTEXT_TEXT,
-    params: [JSON.stringify(context), numberPrefix, documentDay],
-  }
-}
+  settings?: PhaseSettings
+): Statement =>
+  contextStatement(
+    { action: target.context, object: object.kindLabel, root: op.id },
+    settings
+  )
 
 const tableOf = ({ schema, name }: { schema: string; name: string }) =>
   `${ident(schema)}.${ident(name)}`
@@ -820,14 +911,20 @@ async function runNested(
   tx: TransactionHandle,
   operation: unknown
 ): Promise<Record<string, unknown> | null> {
-  let op: PreparedOperation
+  let op: PreparedInput
   try {
     // Пакет — не операція; копія — щоб хук не змінив входу після перевірки.
     if (Array.isArray(operation)) throw new CommandFailure(invalid())
-    ;[op] = prepareInput(tx.state.catalog, structuredClone(operation), tx.state)
+    ;[op] = prepareInput(
+      tx.state.catalog,
+      structuredClone(operation),
+      tx.state,
+      "nested"
+    )
   } catch (error) {
     tx.abort(error instanceof CommandFailure ? error.error : invalid())
   }
+  if (op.action === "write") return (await runRecordSetPhase(tx, op)).row
   // Ключі — лише верхній рівень `run` (спека ключів §5.3): ключ не йде в код
   // хука, а виняток хука платформа журналює.
   if (op.action === "issuePrincipalKey" || op.action === "revokePrincipalKey") {
@@ -847,7 +944,7 @@ async function runNested(
 function moduleOf(
   tx: TransactionHandle,
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): ObjectModule<object> | undefined {
   return OPERATION_EVENTS[op.action] === "write"
     ? tx.state.objectModules[`${object.kind}.${object.name}`]
@@ -1193,6 +1290,52 @@ export async function runPhase(
       ? null
       : written,
   }
+}
+
+/**
+ * One `write` of a register: the command context and the kernel call as one
+ * queue unit. A register has no hooks, no row and no version, so the phase
+ * records no change; `operationIndex` — the position in the input of the
+ * command, none for `ctx.run`.
+ */
+// Поза `signalPhase`: сигнал регістра ядро шле саме, один на операцію, і злиття
+// сигналів об'єктів його не стосується.
+export async function runRecordSetPhase(
+  tx: TransactionHandle,
+  op: PreparedWrite,
+  operationIndex?: number
+): Promise<PhaseResult> {
+  // Номер фази — на вході, як у `runPhase`.
+  tx.phases++
+  const register = writableRegisterOf(tx.state.catalog, op.object)
+  if (register === undefined)
+    throw new Error("internal: a write without its register")
+  const phase: RecordSetPhase = {
+    kind: "write",
+    object: register,
+    operation: "write",
+    input: op.input,
+    ...(operationIndex === undefined ? {} : { operationIndex }),
+  }
+  const { filter, records, expected } = op.args
+  const { rows } = await tx.enqueue(
+    [
+      contextStatement({
+        action: REGISTER_WRITE_MODE_ACTIONS[op.mode],
+        object: register.kindLabel,
+        // Рядка-кореня регістр не має: ядро чекає на нульовий UUID.
+        root: ZERO_UUID,
+      }),
+      {
+        text: `SELECT ${fn(register.operations.write)}($1::jsonb, $2::jsonb, $3::jsonb, $4::text) AS r`,
+        params: [filter, records, expected, op.mode],
+      },
+    ],
+    phase
+  )
+  // Функція `void`: рівно один рядок відповіді, інше — аномалія.
+  if (rows.length !== 1) coreAnomaly(tx, register)
+  return { row: null, previousVersion: null, writtenVersion: null }
 }
 
 /** Чи зміни того самого рядка; обидва `id` — з рядка бази, регістр один. */
@@ -1774,7 +1917,7 @@ export const actForbidden = (
 })
 
 /** Фаза відмови запису: оператори сигналу фази мапляться як її запис. */
-const writePhase = (object: RuntimeObject, op: Operation): ErrorPhase => ({
+const writePhase = (object: RuntimeObject, op: RowOperation): RowPhase => ({
   kind: "write",
   object,
   operation: op.action,
@@ -1828,7 +1971,7 @@ async function callCore(
 /** Відповідь бази не тієї форми — аномалія: назовні код, у журнал — подробиці. */
 function coreAnomaly(
   tx: TransactionHandle,
-  object: RuntimeObject,
+  object: ReadTarget,
   cause?: unknown
 ): never {
   tx.anomaly(
@@ -1876,7 +2019,7 @@ function decodeCoreRow(
 function recordChange(
   tx: TransactionHandle,
   object: RuntimeObject,
-  op: Operation,
+  op: RowOperation,
   { row, scope }: { row: Record<string, unknown>; scope: unknown },
   // Операція зміни, коли вона не дія фази: провізія змінює рядок як `update`.
   operation: ObjectOperation = op.action

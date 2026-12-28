@@ -3,7 +3,6 @@ import { buildRuntimeCatalog } from "simetra/compiler"
 import {
   encodeItemValue,
   encodePair,
-  type Operation,
   type RuntimeAttribute,
   type RuntimeObject,
 } from "simetra/model"
@@ -15,14 +14,14 @@ import {
 } from "../../compiler/__tests__/fixtures/rights"
 import { ID, OTHER, SUBJECT, attributeOf, sample } from "./fixtures"
 import { decodeCoreRow } from "../decode"
-import { encodeItem, encodeParam } from "../values"
+import { encodeItem, encodeParam, type RowOperation } from "../values"
 
-const create = (): Operation => ({
+const create = (): RowOperation => ({
   action: "create",
   object: { kind: "Catalog", name: "Sample" },
   id: ID,
 })
-const update = (): Operation => ({
+const update = (): RowOperation => ({
   action: "update",
   object: { kind: "Catalog", name: "Sample" },
   id: ID,

@@ -1,4 +1,5 @@
 import {
+  columnsOf,
   objectColumns,
   registerSource,
   type CatalogEntryAttribute,
@@ -70,7 +71,8 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
  * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): an
  * unknown object UUID; for `run` — a missing or different `kernelHash` of any
  * operation's object, a column outside the insert or update list of the action
- * (`expectedValues` of an update included), an unknown section id; for a query
+ * (`expectedValues` of an update included), an unknown section id; for `write` —
+ * the same of the register, with a column its records do not have; for a query
  * part of `read` — a filter, sort, group, sum or `include` column outside the
  * regular and lazy read lists (pair type columns excluded: a read never names them),
  * an unknown section id; for a register read part — an unknown register
@@ -100,16 +102,43 @@ function checkRun(
     (request.operation === undefined ? [] : [request.operation])
   const { kernels } = request
   for (const op of operations) {
-    const contract = contractOf(index, op.object)
-    if (contract === undefined) return stale(op.object)
     const hash =
       kernels !== undefined && Object.hasOwn(kernels, op.object)
         ? kernels[op.object]
         : undefined
+    if (op.action === "write") {
+      if (!recordSetFits(index, op, hash)) return stale(op.object)
+      continue
+    }
+    const contract = contractOf(index, op.object)
+    if (contract === undefined) return stale(op.object)
     if (hash !== contract.entry.kernelHash) return stale(op.object)
     if (!operationFits(index, contract, op)) return stale(op.object)
   }
   return undefined
+}
+
+/**
+ * Звірка `write` за записом регістра: `kernelHash` і колонки `filter`,
+ * `records` та `expected`. Регістр без `kernelHash` операції не має, тож
+ * неназваний хеш йому не рівня. Чи колонка належить ключу, судить T3.
+ */
+function recordSetFits(
+  index: CatalogIndex,
+  op: Extract<WireOperation, { action: "write" }>,
+  hash: string | undefined
+): boolean {
+  const register = index.registerById.get(op.object)
+  if (
+    register?.kernelHash === undefined ||
+    register.records === undefined ||
+    hash !== register.kernelHash
+  )
+    return false
+  const columns = new Set(register.records.columns.flatMap(columnsOf))
+  return [op.filter, ...op.records, ...(op.expected ?? [])].every((record) =>
+    within(record, columns)
+  )
 }
 
 function operationFits(

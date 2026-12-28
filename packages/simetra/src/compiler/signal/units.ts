@@ -1,6 +1,7 @@
 import {
   PLATFORM_ROLES,
   PLATFORM_SCHEMA,
+  REGISTER_WRITE_MODE_ACTIONS,
   SIGNAL_MERGE_MODE,
   SIGNAL_MODE_SETTING,
   SIGNAL_OUTBOX,
@@ -62,8 +63,10 @@ const USER_TOPIC = `^simetra-user:(${TOPIC_UUID_PATTERN})$`
 /** Операції сигналу зміни рядка (схема відправки реалтайм «Формат сигналу»). */
 const CHANGE_OPS = ["create", "update", "markDeletion", "delete"] as const
 
-/** Дії контексту ядра запису регістра: `keepExisting` — `append`, решта — `write`. */
-const REGISTER_WRITE_ACTIONS = ["write", "append"] as const
+/** Дії контексту ядра запису регістра: за режимами операції `write`. */
+const REGISTER_WRITE_ACTIONS = [
+  ...new Set(Object.values(REGISTER_WRITE_MODE_ACTIONS)),
+]
 
 export interface SignalInput {
   contracts: Pick<

@@ -348,6 +348,8 @@ export function LinesTable(props: {
   shown: FormSection
   /** The columns the form names; without them — every one. */
   columns?: readonly string[] | undefined
+  /** The columns the form shows without an editor. */
+  readOnly?: readonly string[] | undefined
   /** The tab says the title of the section: the heading is for a reader only. */
   alone?: boolean
   /** What the user has to decide about the section, under its heading. */
@@ -396,11 +398,13 @@ export function LinesTable(props: {
       columns
         .filter(
           ({ name, attribute }) =>
-            written.has(name) && isEditableType(attribute, catalog)
+            written.has(name) &&
+            props.readOnly?.includes(name) !== true &&
+            isEditableType(attribute, catalog)
         )
         .map(({ name }) => name)
     )
-  }, [section, columns, catalog])
+  }, [section, columns, props.readOnly, catalog])
   // Картка складає скоуп щокадру: інший об'єкт перемалював би всі рядки.
   const { rowScope: given } = props
   const rowScope = useMemo(

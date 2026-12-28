@@ -34,7 +34,8 @@ import {
   coreJson,
   prepareInput,
   runPhase,
-  type PreparedOperation,
+  runRecordSetPhase,
+  type PreparedInput,
 } from "./phase"
 import type { CommandDatabase } from "./port"
 import {
@@ -157,7 +158,7 @@ async function commandTransaction(
   state: RuntimeState,
   claims: ClaimsText,
   act: { sub: string } | undefined,
-  snapshot: readonly PreparedOperation[],
+  snapshot: readonly PreparedInput[],
   fullTabularArrays: boolean,
   attach?: AttachStep,
   versionEpoch?: string
@@ -196,13 +197,11 @@ async function commandTransaction(
       // Носій версій пакета — на спробу: повтор починає з порожнього.
       const chain = new Chain()
       const operations: RunOperationResult[] = []
-      for (const op of ops) {
-        const { row, previousVersion, writtenVersion } = await runPhase(
-          tx,
-          op,
-          fullTabularArrays,
-          chain
-        )
+      for (const [index, op] of ops.entries()) {
+        const { row, previousVersion, writtenVersion } =
+          op.action === "write"
+            ? await runRecordSetPhase(tx, op, index)
+            : await runPhase(tx, op, fullTabularArrays, chain)
         operations.push({ row, previousVersion, writtenVersion })
       }
       if (attach !== undefined) {
@@ -243,9 +242,12 @@ async function commandTransaction(
       // не дія: версії, які T3 читає сам (ланцюг пакета, цілі позначки),
       // належать прочитаній епосі. Звірка — тут, після всіх фаз,
       // бо відмова мусить відкотити вже виконані фази; `currentVersion` немає,
-      // бо номер бази викликачеві не порівнянний.
+      // бо номер бази викликачеві не порівнянний. Запис регістра версії не має,
+      // тож підставою відмови не буває.
       if (versionEpoch !== undefined && versionEpoch !== read) {
-        const versioned = snapshot.find((op) => factsOf(op).ownVersion)
+        const versioned = snapshot.find(
+          (op) => op.action !== "write" && factsOf(op).ownVersion
+        )
         if (versioned !== undefined) {
           tx.abort({
             code: "command.conflict",

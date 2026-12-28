@@ -387,12 +387,18 @@ function registersOf(
         if (element.id !== undefined) roles.set(element.id, role)
       }
     }
+    const write = model.registerWrites.find(
+      (w) => w.objectId === contract.registerId
+    )
+    const namesOf = (columns: readonly { name: string }[] = []) =>
+      columns.map((c) => c.name)
     const described = attributes(
       fields,
       table,
       {
-        insert: new Set(),
-        update: new Set(),
+        // Ключ запису лише вставляють: інший ключ — інший запис.
+        insert: new Set([...namesOf(write?.key), ...namesOf(write?.fields)]),
+        update: new Set(namesOf(write?.fields)),
         references: [
           // Цілі пар — з метаданих регістра, як у ядра об'єкта.
           ...resolver.attributes(
@@ -584,7 +590,23 @@ function registersOf(
         ? rightsOf(object.id, described, { table }, facts)
         : {}),
     }
-    registers.push({ ...entry, readHash: registerReadHashOf(entry) })
+    const operations = write && {
+      write: {
+        function: { schema: write.function.schema, name: write.function.name },
+        key: namesOf(write.key),
+      },
+    }
+    registers.push({
+      ...entry,
+      readHash: registerReadHashOf(entry),
+      ...(operations === undefined
+        ? {}
+        : {
+            operations,
+            kernelHash: kernelHashOf(operations),
+            constraints: constraints(table, facts),
+          }),
+    })
   }
   return registers.length === 0
     ? {}
@@ -705,9 +727,12 @@ function adoptedFactsOf(
 /**
  * The kernel contract hash of a catalog entry (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): SHA-256 of
  * the canonical form of its operations — command functions and contexts.
- * An entry without operations hashes the empty form.
+ * An entry without operations hashes the empty form. The operations of a
+ * register carry the columns of the record key.
  */
-export function kernelHashOf(operations: RuntimeObject["operations"]): string {
+export function kernelHashOf(
+  operations: RuntimeObject["operations"] | RuntimeRegister["operations"]
+): string {
   // Лише форма ядра: перейменування, подання, права й новий реквізит хешу не
   // змінюють, тож стара збірка після сумісної зміни пише далі.
   return sha256HexSync(canonicalize(operations ?? {}))

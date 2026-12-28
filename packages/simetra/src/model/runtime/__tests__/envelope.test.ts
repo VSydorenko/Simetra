@@ -35,7 +35,7 @@ import { OBJECT_OPERATIONS, type ObjectOperation } from "../operation"
 import { rightsValueSchema } from "../rights-snapshot"
 import { READ_BATCH_MAX, TABULAR_LINES_MAX, type KnownVersions } from "../read"
 import type { Change, RunOperationResult } from "../result"
-import { OBJECT_ID, SECTION_ID } from "./entries"
+import { OBJECT_ID, RECORDS_ID, SECTION_ID } from "./entries"
 
 const ID = "11111111-1111-4111-8111-111111111111"
 const REF = { kind: "Catalog", name: "Task" }
@@ -57,6 +57,7 @@ const HAS_PREVIOUS: Record<ObjectOperation, boolean> = {
   provisionPrincipal: false,
   issuePrincipalKey: false,
   revokePrincipalKey: false,
+  write: false,
 }
 // Р-813а-14 буквально: чи лишає дія рядок з версією.
 const HAS_WRITTEN: Record<ObjectOperation, boolean> = {
@@ -72,6 +73,7 @@ const HAS_WRITTEN: Record<ObjectOperation, boolean> = {
   provisionPrincipal: false,
   issuePrincipalKey: false,
   revokePrincipalKey: false,
+  write: false,
 }
 const versionOf = (has: Record<ObjectOperation, boolean>, action: string) =>
   has[action as ObjectOperation] === false ? null : 1
@@ -112,7 +114,10 @@ describe("wire schemas", () => {
     >()
     // Читання долі запису не знає, а хуків, що дають `message`, не має.
     expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
-      Exclude<keyof CommandError, "section" | "id" | "fate" | "message">
+      Exclude<
+        keyof CommandError,
+        "section" | "id" | "fate" | "message" | "operationIndex"
+      >
     >()
     expectTypeOf<keyof WireChange>().toEqualTypeOf<keyof Change>()
   })
@@ -396,6 +401,16 @@ describe("wire schemas", () => {
       { code: "command.unavailable", fate: "maybe" },
     ],
     [
+      "a write error with the position of its operation",
+      true,
+      { code: "command.conflict", fate: "not_applied", operationIndex: 0 },
+    ],
+    [
+      "a negative position",
+      false,
+      { code: "command.conflict", fate: "not_applied", operationIndex: -1 },
+    ],
+    [
       "a foreign key next to fate",
       false,
       { code: "command.unavailable", fate: "unknown", verified: true },
@@ -409,13 +424,81 @@ describe("wire schemas", () => {
     expect(wireWriteErrorSchema.safeParse(value).success).toBe(ok)
   })
 
-  it("refuses fate in the error of a read", () => {
-    expect(
-      wireCommandErrorSchema.safeParse({
-        code: "command.unavailable",
-        fate: "unknown",
-      }).success
-    ).toBe(false)
+  it.each([{ fate: "unknown" }, { operationIndex: 0 }])(
+    "refuses %j in the error of a read",
+    (field) => {
+      expect(
+        wireCommandErrorSchema.safeParse({
+          code: "command.unavailable",
+          ...field,
+        }).success
+      ).toBe(false)
+    }
+  )
+
+  // Правило `expected` судить дріт: без нього екран стер би чужу правку мовчки.
+  describe("write", () => {
+    const write = {
+      action: "write",
+      object: RECORDS_ID,
+      mode: "merge",
+      filter: { org_id: ID },
+      records: [{ rate_value: "1" }],
+      expected: [],
+    }
+    const issues = (value: object) =>
+      (wireOperationSchema.safeParse(value).error?.issues ?? []).map(
+        ({ path, ...issue }) => ({
+          path,
+          reason: (issue as { params?: { reason?: string } }).params?.reason,
+        })
+      )
+    const { expected, ...unread } = write
+
+    it.each<[string, object, { path: string[]; reason?: string }[]]>([
+      ["merge that read nothing", write, []],
+      ["replace", { ...write, mode: "replace", records: [] }, []],
+      ["keepExisting", { ...unread, mode: "keepExisting" }, []],
+      [
+        "merge without expected",
+        unread,
+        [{ path: ["expected"], reason: "expected-required" }],
+      ],
+      [
+        "replace without expected",
+        { ...unread, mode: "replace" },
+        [{ path: ["expected"], reason: "expected-required" }],
+      ],
+      [
+        "keepExisting with expected",
+        { ...write, mode: "keepExisting" },
+        [{ path: ["expected"], reason: "expected-not-allowed" }],
+      ],
+    ])("%s", (_, value, found) => {
+      expect(expected).toEqual([])
+      expect(issues(value)).toEqual(found)
+    })
+
+    it("names the register by UUID", () => {
+      expect(
+        issues({
+          ...write,
+          object: { kind: "InformationRegister", name: "Rates" },
+        }).map((i) => i.path)
+      ).toEqual([["object"]])
+    })
+
+    it("the envelope refuses a batch with an unread replace", () => {
+      const request = (operation: object) => ({
+        subject: "s",
+        request: { type: "run", batch: [write, operation] },
+      })
+      expect(dataRequestSchema.safeParse(request(write)).success).toBe(true)
+      expect(
+        dataRequestSchema.safeParse(request({ ...unread, mode: "replace" }))
+          .success
+      ).toBe(false)
+    })
   })
 
   it.each([
@@ -749,7 +832,9 @@ describe("wire schemas", () => {
         },
       }
       const rowOf = (action: string) =>
-        action === "revokePrincipalKey" || action === "provisionPrincipal"
+        action === "revokePrincipalKey" ||
+        action === "provisionPrincipal" ||
+        action === "write"
           ? null
           : (issued[action] ?? { id: ID, version_col: "1" })
       /** `undefined` у `versions` — елемент без поля. */
