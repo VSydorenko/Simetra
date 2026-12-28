@@ -228,6 +228,28 @@ describe("the rejoin wave", () => {
     }
   )
 
+  it("a slow rights listener does not make the released wave overtake the views of the answer", async () => {
+    const h = await open(full)
+    const clock = performance.now.bind(performance)
+    let spent = 0
+    vi.spyOn(performance, "now").mockImplementation(() => clock() + spent)
+    h.core.onRightsChange(() => (spent += 5))
+    h.fake.mode = "manual"
+    h.core.requestRights()
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    h.transport.join(channel, false)
+    await advance(REJOIN_JITTER_MS)
+    expect(requestsSince(h)).toEqual([2])
+    h.fake.mode = "auto"
+    const before = spent
+    h.fake.take(0).answer()
+    await settle()
+    expect(spent).toBeGreaterThan(before)
+    await advance(1)
+    expect(requestsSince(h)).toEqual([2, 3])
+  })
+
   // Такт іншого строку хвилі не бере, а сама вона таймера не крутить.
   it("a held wave neither fires at the tick of the interval nor spins the timer", async () => {
     const h = await open(full)

@@ -1196,7 +1196,6 @@ export function createCore(options: {
         })
         // Успіх, збій і закриття сходяться тут; хвоста чи повтору `preloadRights` не чекає.
         for (const settled of rightsWaiters.splice(0)) settled()
-        releaseWave()
         // Відповідь без заміни знімка нічого не комітить: строк, що повернувся
         // після польоту, планувальнику треба показати самому.
         if (!defects.has("scheduler-no-reschedule")) scheduler.request()
@@ -1205,6 +1204,9 @@ export function createCore(options: {
         // відповіді права. Після хвоста — щоб змонтований хук не побачив
         // проміжного `server-decides` між польотом і його хвостом.
         notifyRights()
+        // Останнім: повільний слухач з'їв би відлік строку, і хвиля пішла б
+        // раніше, ніж осіли вигляди цієї відповіді.
+        releaseWave()
       }
       if (injected) answered = { items: answered.items.slice(1) }
     }
