@@ -10,6 +10,8 @@ export const en = {
   "state.pending": "Saving…",
   "state.unknown": "Checking the result…",
   "state.failed": "Not saved",
+  "state.failedPost": "Could not be posted",
+  "state.failedSaveAndPost": "Not saved and not posted",
   "state.conflict": "Changed by someone else",
   "state.stale": "May be out of date",
   "state.storeAhead":
@@ -58,6 +60,12 @@ export const en = {
   "card.noNumber": "Without a number",
   "card.dated": "dated",
   "card.tabs": "Parts of the record",
+  "card.reasons": "Reasons: {count}",
+  "card.reasonsCut": "Over {max} reasons, {count} shown",
+  "card.reasonsElsewhere": "Other reasons",
+  "card.nextReason": "Go to the next",
+  "card.nextReasonName": "Go to the next reason",
+  "card.tabReasons": "reasons: {count}",
   "card.tabRefused": "needs a correction",
   "card.tabUnread": "the lines are not shown",
   "card.tabUndecided": "needs your decision",
@@ -576,6 +584,8 @@ export const en = {
     "You have no right to do this with one of the subordinate records.",
   "outcome.recordSkipped": "The record has just changed. Open it again.",
   "outcome.fillIn": "Fill in this field.",
+  "refusal.more": "More reasons: {count}.",
+  "refusal.moreThan": "More reasons: over {count}.",
   "outcome.choiceMismatch":
     "This record does not match the other fields. Choose another one.",
   "outcome.constraint":
@@ -620,6 +630,8 @@ export const uk: Record<MessageKey, string> = {
   "state.pending": "Зберігається…",
   "state.unknown": "Перевіряємо результат…",
   "state.failed": "Не збережено",
+  "state.failedPost": "Не вдалося провести",
+  "state.failedSaveAndPost": "Не збережено й не проведено",
   "state.conflict": "Змінено іншим",
   "state.stale": "Може бути застарілим",
   "state.storeAhead":
@@ -668,6 +680,12 @@ export const uk: Record<MessageKey, string> = {
   "card.noNumber": "Без номера",
   "card.dated": "від",
   "card.tabs": "Частини запису",
+  "card.reasons": "Причин: {count}",
+  "card.reasonsCut": "Причин понад {max}, показано {count}",
+  "card.reasonsElsewhere": "Інші причини",
+  "card.nextReason": "До наступної",
+  "card.nextReasonName": "До наступної причини",
+  "card.tabReasons": "причин: {count}",
   "card.tabRefused": "потребує виправлення",
   "card.tabUnread": "рядків не показано",
   "card.tabUndecided": "чекає вашого рішення",
@@ -1173,6 +1191,8 @@ export const uk: Record<MessageKey, string> = {
     "Немає права зробити це з одним із підлеглих записів.",
   "outcome.recordSkipped": "Запис щойно змінився. Відкрийте його знову.",
   "outcome.fillIn": "Заповніть це поле.",
+  "refusal.more": "Ще причин: {count}.",
+  "refusal.moreThan": "Ще причин: понад {count}.",
   "outcome.choiceMismatch":
     "Цей запис не відповідає іншим полям. Виберіть інший.",
   "outcome.constraint":

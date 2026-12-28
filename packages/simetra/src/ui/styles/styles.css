@@ -143,6 +143,7 @@
   .simetra-field__error {
     color: var(--color-tone-red);
     font-size: var(--text-xs);
+    overflow-wrap: anywhere;
   }
 
   /* Однорядкове поле, багаторядкове й вибір — один вигляд контрола */
@@ -2952,6 +2953,13 @@
 
   .simetra-card__table--entry .simetra-field__error {
     white-space: normal;
+    /* Рамка фокусу клітинки не лягає на слова */
+    padding-block-start: var(--spacing);
+  }
+
+  /* Причина всієї ТЧ стоїть між її заголовком і таблицею */
+  .simetra-card__section > .simetra-field__error {
+    margin-block-end: calc(var(--spacing) * 2);
   }
 
   .simetra-card__line-toggle {
@@ -2964,6 +2972,49 @@
   .simetra-card__line-toggle:focus-visible {
     outline: var(--outline-focus);
     outline-offset: -2px;
+  }
+
+  /* Причини без місця на екрані: перелік гортається у своїй межі */
+  .simetra-notice__text > :is([data-refusal-reason], .simetra-card__reasons) {
+    margin-block-start: var(--spacing);
+    overflow-wrap: anywhere;
+  }
+
+  .simetra-card__reasons {
+    max-height: var(--spacing-reasons);
+    overflow-y: auto;
+  }
+
+  /* Довший перелік згасає внизу: на дотику смуги прокрутки не видно */
+  .simetra-card__reasons[data-long] {
+    padding-block-end: 1lh;
+    /* Важить лише непрозорість кольору */
+    mask-image: linear-gradient(
+      var(--color-text) calc(100% - 1.5lh),
+      transparent
+    );
+  }
+
+  .simetra-card__reasons:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: -2px;
+  }
+
+  .simetra-card__reasons > ul {
+    display: grid;
+    gap: var(--spacing);
+    margin: 0;
+    padding: 0 0 0 calc(var(--spacing) * 4.5);
+    list-style: disc;
+  }
+
+  /* Кнопка й гліф стоять біля першого рядка, а не посеред довгого тексту */
+  .simetra-notice:has([data-reasons]) {
+    align-items: start;
+
+    > .simetra-notice__glyph {
+      margin-block-start: calc((1lh - 1em) / 2);
+    }
   }
 
   .simetra-card__line-refused {
@@ -3046,6 +3097,11 @@
    * назвами: таблиця сховала б кнопки за краєм.
    */
   @container simetra-card (max-width: 619.98px) {
+    /* Причини займають усю ширину: кнопка стає під ними */
+    .simetra-notice:has([data-reasons]) > .simetra-notice__text {
+      flex-basis: calc(100% - 1em - var(--spacing) * 2.5);
+    }
+
     /* Обрізана назва документа губила б дату */
     .simetra-card__name {
       overflow-wrap: anywhere;
@@ -3205,6 +3261,10 @@
       display: none;
     }
 
+    .simetra-card__table--entry
+      > tbody
+      > tr:not([data-open])
+      .simetra-field__error,
     .simetra-card__table--entry
       > tbody
       > tr:not([data-open])
@@ -3449,7 +3509,8 @@
     }
 
     .simetra-card__table--entry .simetra-field__error {
-      padding: 0 calc(var(--spacing) * 2.5 + 1px) calc(var(--spacing) * 1.5);
+      padding: var(--spacing) calc(var(--spacing) * 2.5 + 1px)
+        calc(var(--spacing) * 1.5);
     }
 
     .simetra-card__fields {
@@ -3935,6 +3996,12 @@
     background: var(--color-tone-red);
     vertical-align: middle;
     content: "";
+  }
+
+  .simetra-tabs__note {
+    margin-inline-start: calc(var(--spacing) * 1.5);
+    color: var(--color-tone-red);
+    font-size: var(--text-xs);
   }
 
   .simetra-tabs__strip ~ .simetra-tabs__panel {

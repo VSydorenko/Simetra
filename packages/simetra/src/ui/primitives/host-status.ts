@@ -50,6 +50,12 @@ export function HostStatus(props: {
   refusalDetail?: ReactNode
   /** The detail says it all: it stands instead of the text of the refusal. */
   refusalDetailAlone?: boolean
+  /** What stands under the refusal in its band but is not announced with it. */
+  refusalBelow?: ReactNode
+  /** The host's own actions about the refusal. */
+  refusalActions?: ReactNode
+  /** `false` — no button that copies the code of the refusal. */
+  refusalCode?: boolean
   /** The host's own text of the state, said with it. */
   note?: ReactNode
   /**
@@ -148,37 +154,42 @@ export function HostStatus(props: {
           : purged
             ? "danger"
             : undefined,
-      code: shownRefusal?.code,
+      code: props.refusalCode === false ? undefined : shownRefusal?.code,
       children: createElement(
-        "div",
-        {
-          "aria-live": "assertive",
-          "data-status": "security",
-          "data-reason": purged ? view.reason : undefined,
-        },
-        purged ? message("state.purged") : null,
-        shownRefusal === undefined
-          ? null
-          : createElement(
-              "span",
-              { "data-save-error": shownRefusal.code },
-              props.refusalLead === undefined
-                ? null
-                : `${message(props.refusalLead)} `,
-              props.refusalField === undefined
-                ? null
-                : `${props.refusalField}: `,
-              props.refusalDetailAlone
-                ? null
-                : createElement(RefusalText, {
-                    error: shownRefusal,
-                    object: props.refusalObject,
-                  }),
-              props.refusalDetail && !props.refusalDetailAlone ? " " : null,
-              props.refusalDetail
-            )
+        Fragment,
+        null,
+        createElement(
+          "div",
+          {
+            "aria-live": "assertive",
+            "data-status": "security",
+            "data-reason": purged ? view.reason : undefined,
+          },
+          purged ? message("state.purged") : null,
+          shownRefusal === undefined
+            ? null
+            : createElement(
+                "span",
+                { "data-save-error": shownRefusal.code },
+                props.refusalLead === undefined
+                  ? null
+                  : `${message(props.refusalLead)} `,
+                props.refusalField === undefined
+                  ? null
+                  : `${props.refusalField}: `,
+                props.refusalDetailAlone
+                  ? null
+                  : createElement(RefusalText, {
+                      error: shownRefusal,
+                      object: props.refusalObject,
+                    }),
+                props.refusalDetail && !props.refusalDetailAlone ? " " : null,
+                props.refusalDetail
+              )
+        ),
+        purged ? null : props.refusalBelow
       ),
-      actions: purged ? reload() : null,
+      actions: purged ? reload() : (props.refusalActions ?? null),
     })
   )
 }

@@ -1,10 +1,5 @@
-import {
-  draftView,
-  freshDraft,
-  reduceDraft,
-  type DraftEvent,
-  type DraftFacts,
-} from "../draft"
+import { freshDraft, reduceDraft, type DraftEvent } from "../draft"
+import { draftView, type DraftFacts } from "../draft-view"
 
 /** A draft that takes its transitions one by one: the pure module, no rules here. */
 export function draftSteps() {

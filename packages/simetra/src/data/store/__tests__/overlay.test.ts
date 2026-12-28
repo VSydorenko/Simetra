@@ -844,7 +844,9 @@ describe("the key queue (client-write.md «Черга ключа запису й
       mutation: { id: first.id, state: "failed" },
     })
     expect(Object.keys(mutationOf(view)!).sort()).toEqual([
+      "action",
       "cancel",
+      "carries",
       "error",
       "id",
       "retry",

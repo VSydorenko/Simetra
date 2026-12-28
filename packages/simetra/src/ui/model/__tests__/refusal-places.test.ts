@@ -161,6 +161,26 @@ describe("причини відмови поодинці", () => {
     )
   })
 
+  it("«обов'язкове» платформи зникає лише там, де своїми словами каже застосунок", () => {
+    const message = { uk: "Вкажіть договір" }
+    const given = [
+      { code: "fill.required", path: "notes" },
+      { code: "fill.required-on-post", path: "notes" },
+      { code: "contract", path: "notes", message },
+      // Інша причина платформи чи застосунку без слів — не «обов'язкове».
+      { code: "choice.mismatch", path: "notes" },
+      { code: "silent", path: "title" },
+      { code: "fill.required", path: "title" },
+      { code: "fill.required" },
+      { code: "whole", message },
+    ]
+    const told = (list: typeof given) =>
+      refusalReasons({ ...many, problems: list }).map((one) => one.problems)
+    expect(told(given)).toEqual(given.slice(2).map((problem) => [problem]))
+    // Лишилась одна — але вже без тієї, якої не показано.
+    expect(told(given.slice(1, 3))).toEqual([[given[2]]])
+  })
+
   it.each<[string, { code: string; fate?: "unknown" }]>([
     ["одна причина", { ...many, problems: [problems[0]] } as never],
     ["без переліку", { code: "command.busy" }],
