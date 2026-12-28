@@ -318,6 +318,8 @@ export const en = {
   "report.recorder": "Document",
   "report.drill": "Break down…",
   "report.drillTitle": "Break down by a field",
+  "report.drillNoAccess":
+    "This group holds records you have no access to, so there is nothing to break it down by.",
   "report.drillFilters": "The new report is filtered by:",
   "report.drillNoFilters": "The cell adds no filters.",
   "report.openRecord": "Open",
@@ -857,6 +859,8 @@ export const uk: Record<MessageKey, string> = {
   "report.recorder": "Документ",
   "report.drill": "Розшифрувати…",
   "report.drillTitle": "Розшифрувати за полем",
+  "report.drillNoAccess":
+    "У цій групі записи, до яких немає доступу, тож розшифровки немає.",
   "report.drillFilters": "Відборами стануть:",
   "report.drillNoFilters": "Відборів клітинка не додає.",
   "report.openRecord": "Відкрити",

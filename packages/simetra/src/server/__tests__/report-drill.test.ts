@@ -296,6 +296,18 @@ describe("reportDrillSettings: the filters", () => {
   })
 })
 
+// Мутація: гілку прибрано — відмова була б загальною `report.drill-value`.
+it("a value of a row the reader may not see is refused by its own code, wherever it stands in the chain", () => {
+  const closed = at("owner", { type: "noAccess" })
+  const seen = at("count", text("7"))
+  for (const key of [[closed], [closed, seen], [seen, closed]])
+    expect(drill(key)).toMatchObject({
+      code: "report.drill-no-access",
+      field: closed.field,
+      message: expect.stringContaining("[report.drill-no-access]") as unknown,
+    })
+})
+
 describe("reportDrillSettings: the rest of the settings", () => {
   const order = () => [{ by: measure("opening"), direction: "desc" as const }]
 

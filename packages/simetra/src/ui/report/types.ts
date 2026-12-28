@@ -105,6 +105,9 @@ export interface SheetAction {
   readonly icon?: LucideIcon | undefined
   /** A line stands over it: another group of actions starts. */
   readonly starts?: boolean | undefined
+  /** The action cannot run; `note` under the label says why. */
+  readonly disabled?: boolean
+  readonly note?: string
   /** Runs when the menu is closed and the focus is back on the cell. */
   readonly onSelect: (this: void) => void
 }

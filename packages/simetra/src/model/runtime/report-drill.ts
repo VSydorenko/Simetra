@@ -28,6 +28,8 @@ const REFUSALS = {
     "A field of the cell or of the new group is not a field of this report. Fields are those of the report, `period`, and `recorder` where it is available. Take the columns of the catalog that has the `readHash` of the result.",
   "report.drill-value":
     "A value of the cell cannot become a filter. A key value has the type of the column of its field, and a period is never empty. Pass the `key` of a row and the `path` of a column of the result as they came.",
+  "report.drill-no-access":
+    "A group of the cell takes its value from a row the reader may not see. Such rows are one group without an id, and no filter names them. Drill down from a cell without this group, or give the reader the right to read the object behind the field.",
   "report.drill-period":
     "The periods of the cell have no common day inside the period of the report. The key of a cell lies within it. Pass the key and the applied settings of one result.",
   "report.drill-limits":
@@ -100,7 +102,7 @@ export function reportKeyCondition(
   column: CatalogEntryAttribute
 ): FilterCondition | undefined {
   if (value.type === "empty") return { attribute: field, op: "isNull" }
-  // Рядка, з якого взято б значення, читач не бачить: `isNull` дав би іншу групу.
+  // Рядка зі значенням читач не бачить: `isNull` дав би іншу групу.
   if (value.type === "noAccess") return undefined
   const operands = (): unknown[] => {
     if (value.type !== "value") {
@@ -163,6 +165,8 @@ export function reportCellSettings({
     const { field, step, value } = part
     const column = columns.get(field)
     if (column === undefined) return refuse("report.drill-field", field)
+    if (value.type === "noAccess")
+      return refuse("report.drill-no-access", field)
     if (reportStandardFieldOf(field) !== "period") {
       const where = reportKeyCondition(part, column)
       if (where === undefined) return refuse("report.drill-value", field)

@@ -625,6 +625,7 @@ describe("the menu of a cell", () => {
   }
   const anchor = keyPart(PRODUCT, "Anchor")
   const master = keyPart(CLIENT, "Master")
+  const masterId = (master.value as { id: string }).id
   const eq = (part: typeof anchor) => ({
     where: {
       ...{ attribute: part.field, op: "eq" },
@@ -931,6 +932,80 @@ describe("the menu of a cell", () => {
     expect(document.querySelector('[data-do="drill"]')).not.toBeNull()
   })
 
+  // Мутації: пункт прибрано; `noAccess` у верхній групі не враховано.
+  it("says why numbers behind «no access» cannot be broken down, also under such a group", async () => {
+    const made = byClient()
+    const rows = made.rows.map((row) => ({
+      ...row,
+      key: row.key.map((one) =>
+        one.field === CLIENT && (one.value as { id: string }).id === masterId
+          ? { ...one, value: { type: "noAccess" as const } }
+          : one
+      ),
+    }))
+    const seen: ReportCellInfo["keys"][] = []
+    const o = await withMenu(
+      { reportItems: { Sales: ({ keys }) => (seen.push(keys), []) } },
+      { ...made, rows }
+    )
+    for (const [open, record] of [
+      // Назва групи, число групи й число товару під нею.
+      [() => fireEvent.contextMenu(o.cell("no access")), false],
+      [() => fireEvent.click(o.cell("180.000"), { detail: 1 }), false],
+      [() => fireEvent.click(o.cell("165.000"), { detail: 1 }), true],
+    ] as const) {
+      open()
+      await later()
+      const item = document.querySelector<HTMLElement>('[data-do="drill"]')!
+      expect(item.textContent).toBe(
+        en["report.drill"] + en["report.drillNoAccess"]
+      )
+      expect(item.getAttribute("aria-disabled")).toBe("true")
+      // Диктор читає лише те, на чому стоїть фокус.
+      const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+      fireEvent.keyDown(menu, { key: "End" })
+      fireEvent.keyDown(document.activeElement!, { key: "Home" })
+      await later()
+      expect(document.activeElement).toBe(item)
+      fireEvent.click(item)
+      await later()
+      expect(document.querySelector('[data-region="report-drill"]')).toBeNull()
+      expect(document.querySelector('[data-do="open"]') !== null).toBe(record)
+      expect(document.querySelector('[data-do="filter:0"]')).toBeNull()
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+    }
+    expect(seen[0]).toEqual({ client: { type: "noAccess" } })
+    // Подвійний натиск робить першу дію, а вона не можна.
+    fireEvent.click(o.cell("180.000"), { detail: 2 })
+    await later()
+    expect(document.querySelector('[data-region="report-drill"]')).toBeNull()
+    expect(o.started).toEqual([])
+  })
+
+  it("the name of a group behind «no access» has nothing to format by", async () => {
+    const made = byProduct()
+    const rows = made.rows.map((row) => ({
+      ...row,
+      key: row.key.map((one) => ({
+        ...one,
+        value: { type: "noAccess" as const },
+      })),
+    }))
+    const o = await withMenu(
+      {},
+      { ...made, rows: rows.slice(0, 2) },
+      {
+        ...ENTRY,
+        variants: [{ ...BY_PRODUCT, filters: [] }],
+      }
+    )
+    fireEvent.contextMenu(o.cell("no access"))
+    await later()
+    expect(document.querySelector('[data-do="drill"]')).not.toBeNull()
+    expect(document.querySelector('[data-do="style"]')).toBeNull()
+  })
+
   it("the window goes with its numbers and does not come back with new ones", async () => {
     const o = await withMenu()
     fireEvent.click(o.cell("165.000"), { detail: 1 })
@@ -1218,6 +1293,76 @@ it("each instance of a screen is judged by its own settings", async () => {
   await o.show({ instance: "good", initial: good, auto: true })
   expect(o.text()).not.toContain(en["report.outdated"])
   expect(sent.map((one) => one.settings)).toEqual([good.settings])
+})
+
+// Поле через посилання на екрані зветься `id` поля, а людина бачить його назву.
+it("a field through a reference is said by its title everywhere, never by its id", async () => {
+  const GROUP = id(14)
+  const entry: CatalogEntryReport = {
+    ...ENTRY,
+    fields: [
+      ...ENTRY.fields,
+      {
+        ...{ id: GROUP, name: "group", title: { en: "Group of the buyer" } },
+        from: [
+          {
+            ...{ source: id(2), attribute: "client" },
+            through: { object: TARGET.id, attribute: "title" },
+          },
+        ],
+      },
+    ],
+    variants: [
+      variant(103, "By group", [GROUP], {
+        screen: [GROUP],
+        filters: [
+          { where: { attribute: GROUP, op: "startsWith", value: "No" } },
+        ],
+      }),
+    ],
+  }
+  const later = () =>
+    act(async () => void (await new Promise((done) => setTimeout(done, 20))))
+  const o = open(entry, undefined, { openReport: () => () => {} })
+  await o.form()
+  const { result } = part([[STORE]], [], [QUANTITY])
+  const rows = result.rows.map((row) => ({
+    ...row,
+    key: row.key.map((one) => ({ ...one, field: GROUP })),
+  }))
+  await sent[0]!.answer(answer(sent[0]!.settings, { ...result, rows }))
+
+  // Рядок «Відбір» над числами.
+  expect(o.region.querySelector("dl")!.textContent).toContain(
+    "Group of the buyer"
+  )
+  const quick = o.region.querySelector(`[data-field-id="${GROUP}"]`)!
+  expect(quick.textContent).toContain("Group of the buyer")
+  fireEvent.click(cell(o, "1,295.000"), { detail: 1 })
+  await later()
+  fireEvent.click(document.querySelector('[data-do="filter"]')!)
+  await later()
+  expect(document.querySelector('[data-do="filter:0"]')!.textContent).toBe(
+    "Group of the buyer: North"
+  )
+  expect(document.body.textContent).not.toContain(GROUP)
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  await later()
+
+  fireEvent.click(within(o.region).getByLabelText("More actions of the report"))
+  await later()
+  fireEvent.click(document.querySelector('[data-do="settings"]')!)
+  await later()
+  const window = document.querySelector<HTMLElement>(
+    '[data-region="report-settings"]'
+  )!
+  for (const tab of ["report.filter", "report.structure"] as const) {
+    fireEvent.click(within(window).getByRole("tab", { name: en[tab] }))
+    await later()
+    expect(window.textContent, tab).toContain("Group of the buyer")
+    expect(document.body.textContent, tab).not.toContain(GROUP)
+  }
 })
 
 describe("the settings window", () => {

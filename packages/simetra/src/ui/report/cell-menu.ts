@@ -391,7 +391,22 @@ export function useCellMenu(
     // Запис, про який клітинка: найглибший, що його можна відкрити.
     const record = groupWords(context).targetOf(press.path)
     const drills = parts === undefined || isMissing ? [] : drillsOf(press)
+    // Кожен пункт розшифровки відмовив би, а чому — людина не знала б.
+    const isClosed =
+      parts !== undefined &&
+      !isMissing &&
+      press.path.some(({ value }) => value.type === "noAccess")
     const main: SheetMenuItem[] = [
+      ...(isClosed
+        ? [
+            {
+              ...{ id: "drill", label: message("report.drill") },
+              ...{ icon: ChartColumn, disabled: true },
+              note: message("report.drillNoAccess"),
+              onSelect: () => {},
+            },
+          ]
+        : []),
       ...(drills.length === 0
         ? []
         : [
