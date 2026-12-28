@@ -19,22 +19,27 @@ const has = (line: Line, factor: "quantity" | "price") =>
   Object.hasOwn(line, factor)
 
 /**
- * Збережені рядки за id. Ключ, якого в рядку операції немає, ядро лишає
+ * Збережені дата й рядки за id. Ключ, якого в рядку операції немає, ядро лишає
  * збереженим, тож множник для суми — теж збережений; `null` — очищений.
  */
-async function storedLines(
+async function storedIssue(
   ctx: HookContext,
   sent: readonly Line[]
-): Promise<ReadonlyMap<string, Line>> {
-  const complete = sent.every((line) => has(line, "quantity") && has(line, "price"))
-  if (ctx.isNew || complete) return new Map()
+): Promise<{ date?: string; lines: ReadonlyMap<string, Line> }> {
+  const complete = sent.every(
+    (line) => has(line, "quantity") && has(line, "price")
+  )
+  if (ctx.isNew || complete) return { lines: new Map() }
   const { rows } = await ctx.read({
     object: ctx.object,
     id: ctx.id,
     tabularSections: ["lines"],
   })
   const sections = rows[0]?.tabularSections as { lines: Line[] } | undefined
-  return new Map(sections?.lines.map((line) => [keyOf(line), line]))
+  return {
+    date: rows[0]?.date as string,
+    lines: new Map(sections?.lines.map((line) => [keyOf(line), line])),
+  }
 }
 
 /**
@@ -73,14 +78,15 @@ async function refuseIncomplete(
 }
 
 export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
-  // Ціна з товару й суми за нею разом: код форми після відповіді не кличуть
+  // Ціна на дату й суми за нею разом: код форми після відповіді не кличуть
   async filling({ ctx, cause, draft }) {
     const lines: readonly Line[] = draft.tabularSections?.lines ?? []
     if (lines.length === 0) return {}
+    const date = draft.values?.date
     const priced =
       cause.type === "new"
-        ? await openingPrices(ctx, lines)
-        : await changedPrices(ctx, lines, cause.changed)
+        ? await openingPrices(ctx, date, lines)
+        : await changedPrices(ctx, date, lines, cause.changed)
     // Рядок, якого у відповіді немає, форма прибрала б
     const filled = priced.map(({ ref, quantity, price }) => ({
       ref,
@@ -93,7 +99,7 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
     } as FillResult<Documents.GoodsIssue>
   },
   // Суми рахує сервер: надіслані клієнтом, агентом чи імпортом не важать.
-  // Ціну, якої запис не назвав, дає товар
+  // Ціну, якої запис не назвав, дає регістр на дату документа
   async beforeWrite({ ctx, draft }) {
     const sent = draft.tabularSections?.lines
     if (sent === undefined) {
@@ -103,10 +109,12 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
       return { ...draft, values }
     }
     // Без ціни сума рядка порожня, і проведення називає саме ціну
-    const stored = await storedLines(ctx, sent)
-    const priced = await writtenPrices(ctx, sent, stored)
+    const stored = await storedIssue(ctx, sent)
+    // Дату, якої операція не назвала чи прибрала, документ лишає збереженою
+    const date = draft.values?.date ?? stored.date
+    const priced = await writtenPrices(ctx, date, sent, stored.lines)
     const lines = priced.map((line) => {
-      const { quantity, price } = { ...stored.get(keyOf(line)), ...line }
+      const { quantity, price } = { ...stored.lines.get(keyOf(line)), ...line }
       return { ...line, amount: lineAmount(quantity, price) }
     })
     return {

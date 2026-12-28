@@ -1,4 +1,4 @@
-// Ціна з товару на production-збірці шаблону: хук `filling` на сервері, відповідь у
+// Ціна з регістра на дату накладної, на production-збірці шаблону: хук `filling` на сервері, відповідь у
 // відкритій формі. Протокол і відмови доводять тести `ui`; тут — справжні фокус,
 // виділення, повільна мережа й база.
 import { randomUUID } from "node:crypto"
@@ -26,8 +26,8 @@ const isFill = (request: Request): boolean => {
   return data.request.type === "fill"
 }
 
-const cell = (page: Page, name: string) =>
-  page.getByRole("textbox", { name: `${name} 1`, exact: true })
+const cell = (page: Page, name: string, line = 1) =>
+  page.getByRole("textbox", { name: `${name} ${line}`, exact: true })
 const amount = (page: Page) =>
   page.locator('tr[data-line-key] [data-field="amount"]').first()
 const total = (page: Page) =>
@@ -37,8 +37,8 @@ const button = (page: Page, name: string) =>
 const status = (page: Page) => page.locator('[data-status="status"]')
 const FILLING = "Filling in the values…"
 
-async function choose(page: Page, product: string) {
-  await page.getByRole("combobox", { name: "Product 1" }).fill(product)
+async function choose(page: Page, product: string, line = 1) {
+  await page.getByRole("combobox", { name: `Product ${line}` }).fill(product)
   await page
     .getByRole("option", { name: new RegExp(`^${product}(?: |$)`) })
     .click()
@@ -49,16 +49,22 @@ async function goods(app: App) {
   const { runtime, claims } = app.runtimeAdmin
   const [bolt, nut, receipt] = [randomUUID(), randomUUID(), randomUUID()]
   const RECEIPT = { kind: "Document", name: "GoodsReceipt" } as const
-  for (const [id, description, price] of [
-    [bolt, "Priced bolt", "12.5"],
-    [nut, "Priced nut", "40"],
-  ] as const)
+  for (const [id, description, was, price] of [
+    [bolt, "Priced bolt", "10", "12.5"],
+    [nut, "Priced nut", "35", "40"],
+  ] as const) {
     await runtime.run(claims, {
       action: "create",
       object: { kind: "Catalog", name: "Product" },
       id,
-      values: { description, price },
+      values: { description },
     })
+    await app.query(
+      `INSERT INTO app.product_prices (product_id, period, price)
+       VALUES ($1, '2026-01-10', $2), ($1, '2026-02-10', $3)`,
+      [id, was, price]
+    )
+  }
   await runtime.run(claims, {
     action: "create",
     object: RECEIPT,
@@ -98,6 +104,10 @@ async function goods(app: App) {
           ids,
         ])
       }
+      await app.query(
+        "DELETE FROM app.product_prices WHERE product_id = ANY($1)",
+        [[bolt, nut]]
+      )
       await app.query("DELETE FROM app.product WHERE id = ANY($1)", [
         [bolt, nut],
       ])
@@ -230,6 +240,54 @@ for (const width of [1280, 390]) {
       expect(await o.linesOf()).toMatchObject([
         { price: "40.00", amount: "80.00" },
       ])
+    } finally {
+      await context.close()
+      await o.remove()
+    }
+  })
+
+  test(`another date: the prices follow it, a typed one stays, ${width} px wide`, async ({
+    app,
+    browser,
+  }) => {
+    const o = await goods(app)
+    const { context, page, hold, release } = await opened(app, browser, width)
+    const date = page.locator('main input[data-field="date"]')
+    try {
+      await page.goto(`${app.origin}/goods-issues/new`)
+      await page.waitForSelector("html[data-hydrated]")
+      for (const [i, product] of ["Priced bolt", "Priced nut"].entries()) {
+        await page.locator('[data-do="addLine"]').click()
+        await choose(page, product, i + 1)
+        await cell(page, "Quantity", i + 1).fill("2")
+      }
+      await expect(cell(page, "Price")).toHaveValue("12.50")
+      await expect(cell(page, "Price", 2)).toHaveValue("40.00")
+      await cell(page, "Price", 2).fill("33")
+      await date.fill("2026-01-20")
+      await page.keyboard.press("Tab")
+      await expect(cell(page, "Price")).toHaveValue("10.00")
+      await expect(cell(page, "Price", 2)).toHaveValue("33.00")
+      await expect(total(page)).toHaveText("86.00")
+
+      // Друга зміна дати про введене досі знає; натиск чекає відповіді
+      hold()
+      await date.fill("2026-03-01")
+      await button(page, "Save").click()
+      await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true")
+      expect(await o.linesOf()).toEqual([])
+      await release()
+      await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}$/)
+      expect((await o.linesOf()).map(({ price }) => price).sort()).toEqual([
+        "12.50",
+        "33.00",
+      ])
+
+      // Збережений документ: ціна з регістра йде за датою, введена — ні
+      await date.fill("2026-01-20")
+      await page.keyboard.press("Tab")
+      await expect(cell(page, "Price")).toHaveValue("10.00")
+      await expect(cell(page, "Price", 2)).toHaveValue("33.00")
     } finally {
       await context.close()
       await o.remove()
