@@ -116,9 +116,12 @@ const search = async (
   change: Parameters<NonNullable<RegisterHostProps["onSearch"]>>[0],
   replace = false
 ) => {
+  // Без очікування: зупинений перехід чекав би вічно, а не червонів.
   let settled: unknown
-  await act(async () => {
-    settled = await host().onSearch!(change, { replace })
+  act(() => {
+    void Promise.resolve(host().onSearch!(change, { replace })).then(
+      (now) => (settled = now)
+    )
   })
   await drain()
   return settled
