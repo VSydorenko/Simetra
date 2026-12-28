@@ -337,6 +337,35 @@ export const en = {
   "report.total": "Grand total",
   "report.totalBottom": "at the bottom",
   "report.totalTop": "at the top",
+  "report.mainTab": "Main",
+  "report.rules": "Formatting",
+  "report.mainNote":
+    "The period and the filters that stand on the screen of the report. Choose which ones on the tab “Filter”.",
+  "report.filtersNote":
+    "A filter narrows the numbers. One marked “on the screen” stands beside the report.",
+  "report.measuresNote":
+    "Mark the measures to show; the arrows set the order of their columns.",
+  "report.rulesNote":
+    "A rule colours the numbers its condition holds for. The last such rule wins.",
+  "report.onScreen": "on the screen",
+  "report.addFilter": "+ Filter by a field…",
+  "report.measure": "Measure",
+  "report.bound": "Bound",
+  "report.style": "Look",
+  "report.addRule": "Add a rule",
+  "report.styleBy": "Format",
+  "report.styleRed": "in red",
+  "report.styleGreen": "in green",
+  "report.styleHighlight": "highlight the row",
+  "report.refused": "The report does not take this setting.",
+  "report.refusedUnsupported":
+    "The report cannot be formed with such a structure yet.",
+  "report.refusedRecorder":
+    "The report cannot name documents: one of their kinds is not available.",
+  "report.refusedBalance":
+    "A balance is counted for one document only: leave one condition “equals” on the document.",
+  "report.unapplied":
+    "The settings are changed, and the report has not got them.",
   "report.more": "More actions of the report",
   "report.one": "Report",
   "report.tooMuch":
@@ -803,6 +832,33 @@ export const uk: Record<MessageKey, string> = {
   "report.total": "Загальний підсумок",
   "report.totalBottom": "знизу",
   "report.totalTop": "згори",
+  "report.mainTab": "Основні",
+  "report.rules": "Оформлення",
+  "report.mainNote":
+    "Період і відбори, що стоять на екрані звіту. Які саме — вибирають на вкладці «Відбір».",
+  "report.filtersNote":
+    "Відбір звужує числа. Позначений «на екрані» стоїть поруч зі звітом.",
+  "report.measuresNote":
+    "Позначте показники, які показувати; стрілки задають порядок колонок.",
+  "report.rulesNote":
+    "Правило фарбує числа, для яких виконано умову. З кількох діє останнє.",
+  "report.onScreen": "на екрані",
+  "report.addFilter": "+ Відбір за полем…",
+  "report.measure": "Показник",
+  "report.bound": "Межа",
+  "report.style": "Вигляд",
+  "report.addRule": "Додати правило",
+  "report.styleBy": "Оформити",
+  "report.styleRed": "червоним",
+  "report.styleGreen": "зеленим",
+  "report.styleHighlight": "виділити рядок",
+  "report.refused": "Звіт не приймає цього налаштування.",
+  "report.refusedUnsupported": "З такою структурою звіт іще не формується.",
+  "report.refusedRecorder":
+    "Звіт не може назвати документи: одного з їхніх видів немає.",
+  "report.refusedBalance":
+    "Залишок рахується лише за одним документом: лишіть одну умову «дорівнює» на документ.",
+  "report.unapplied": "Налаштування змінено, а звіт їх ще не дістав.",
   "report.more": "Інші дії зі звітом",
   "report.one": "Звіт",
   "report.tooMuch":

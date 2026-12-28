@@ -186,6 +186,14 @@ function addedFields(
   return [...new Set(added)]
 }
 
+/** The fields whose filters stand on the screen now. */
+export const screenOf = (variant: Variant, choice: ReportChoice): string[] => [
+  ...new Set([
+    ...withScreen(variant, choice).screen,
+    ...addedFields(variant, choice),
+  ]),
+]
+
 /**
  * The rows the person sees: the fields of the screen, then those of the filters
  * an action on a cell added. A filter no condition of the form can say has no
@@ -199,9 +207,7 @@ export function shownRows(
 ): ScreenRow[] {
   const variant = withScreen(declared, choice)
   const added = addedFields(variant, choice)
-  const fields = [...new Set([...variant.screen, ...added])].flatMap((id) =>
-    fieldOf(id)
-  )
+  const fields = screenOf(declared, choice).flatMap((id) => fieldOf(id))
   return screenRows(fields, variant, choice, timezone).filter(
     ({ chosen, column }) => chosen !== undefined || !added.includes(column.name)
   )

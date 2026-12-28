@@ -99,6 +99,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "ReportItem",
     "ReportItems",
     "ReportItemsOf",
+    "ReportMore",
     "ReportNumbers",
     "ReportQuick",
     "ReportScreen",

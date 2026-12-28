@@ -19,7 +19,11 @@ import { useCatalogIndex, useCatalogReport } from "../catalog"
 import { useTexts } from "../messages"
 import { reportColumns } from "./report-fields"
 import { isChanged, ownLook } from "./screen-filters"
-import type { SettingsDraft } from "./settings/settings-draft"
+import {
+  withRule,
+  type LookRule,
+  type SettingsDraft,
+} from "./settings/settings-draft"
 
 type Variant = CatalogEntryReport["variants"][number]
 
@@ -71,6 +75,11 @@ export interface ReportScreen {
   chooseVariant(value: string | null): void
   /** Forms the report; an unfinished date of the period holds it back. */
   form(): void
+  /**
+   * One more rule of the look, seen at once: the same one again is taken away.
+   * The numbers are not formed anew.
+   */
+  toggleRule(rule: LookRule): void
   /** Takes what the settings window has made and forms the report. */
   apply(draft: SettingsDraft): void
   /** Tells whether the period on the screen can be used. */
@@ -177,6 +186,19 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       setChoices((times) => times + 1)
       report.choose({ settings: own })
       formNow()
+    },
+    toggleRule(rule) {
+      const whole = reportLookOf(variant, choice.look)
+      const own = ownLook(variant, {
+        ...choice.look,
+        format: withRule(whole.format, rule),
+      })
+      // Ті самі налаштування: змінився лише вигляд, і чисел він не чекає.
+      report.choose({
+        settings,
+        off,
+        ...(own === undefined ? {} : { look: own }),
+      })
     },
     apply({ settings: next, off: aside, look: whole }) {
       const own = ownLook(variant, whole)

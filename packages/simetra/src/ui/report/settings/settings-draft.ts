@@ -36,11 +36,10 @@ export const groupsOf = ({
   settings.parts[0]!.rows[0]!.groups
 
 /** Без порожнього переліку: варіант його теж не має, і текст був би іншим. */
-function withOrder(
-  { order: _, ...settings }: ReportSettings,
-  order: Order
-): ReportSettings {
-  return order.length === 0 ? settings : { ...settings, order }
+function withOrder(settings: ReportSettings, order: Order): ReportSettings {
+  const next = { ...settings, order }
+  if (order.length === 0) delete (next as Partial<typeof next>).order
+  return next
 }
 
 export const orderOf = ({ settings }: SettingsDraft): Order =>
@@ -108,3 +107,62 @@ export const setView = (
   ...draft,
   look: { ...draft.look, view: { ...draft.look.view, ...view } },
 })
+
+type Filters = SettingsDraft["off"]
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** The settings without one filter, in force or switched off. */
+export function removeFilter(
+  draft: SettingsDraft,
+  filter: Filters[number]
+): SettingsDraft {
+  const { filters = [], order, ...settings } = draft.settings
+  const without = (list: Filters) => {
+    const at = list.findIndex((one) => same(one, filter))
+    return at < 0 ? list : list.filter((_, i) => i !== at)
+  }
+  const kept = without(filters)
+  return {
+    ...draft,
+    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
+    settings: {
+      ...settings,
+      ...(kept.length === 0 ? {} : { filters: kept }),
+      ...(order === undefined ? {} : { order }),
+    },
+    off: kept === filters ? without(draft.off) : draft.off,
+  }
+}
+
+export const setScreen = (
+  draft: SettingsDraft,
+  field: string,
+  isOn: boolean
+): SettingsDraft => {
+  const others = draft.look.screen.filter((one) => one !== field)
+  return {
+    ...draft,
+    look: { ...draft.look, screen: isOn ? [...others, field] : others },
+  }
+}
+
+export type LookRule = Required<ReportLook>["format"][number]
+
+export const setRules = (
+  draft: SettingsDraft,
+  format: readonly LookRule[]
+): SettingsDraft => ({ ...draft, look: { ...draft.look, format: [...format] } })
+
+/**
+ * The rules after one more: the same one again is taken away, another style of the
+ * same condition takes the place of the first.
+ */
+export function withRule(
+  format: readonly LookRule[],
+  rule: LookRule
+): LookRule[] {
+  const at = format.findIndex((one) => same(one.when, rule.when))
+  if (at < 0) return [...format, rule]
+  if (format[at]!.style === rule.style) return format.filter((_, i) => i !== at)
+  return format.map((one, i) => (i === at ? rule : one))
+}

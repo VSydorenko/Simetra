@@ -12,8 +12,8 @@ import {
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../../catalog"
 import { useTexts } from "../../messages"
-import { Select, type SelectProps } from "../../primitives/select"
-import { actionColumns, fieldTitle } from "../report-fields"
+import { Select } from "../../primitives/select"
+import { actionColumns } from "../report-fields"
 import type { ReportScreen } from "../use-report-screen"
 import {
   addGroup,
@@ -28,18 +28,19 @@ import {
   type SettingsDraft,
 } from "./settings-draft"
 import { SettingRows } from "./setting-rows"
+import { Add, NamedSelect, Note, Refusals, useGroupTitles } from "./tab-parts"
+
+export interface SettingsRefusal {
+  readonly path: readonly PropertyKey[]
+  readonly text: string
+}
 
 export interface SettingsTabProps {
   readonly screen: ReportScreen
   readonly draft: SettingsDraft
+  /** Why the report would not take the copy, in the words of a person. */
+  readonly refusals: readonly SettingsRefusal[]
   onChange(this: void, draft: SettingsDraft): void
-}
-
-/** Назви полів і груп звіту мовою інтерфейсу. */
-function useGroupTitles({ entry, titleOf }: ReportScreen) {
-  const { message } = useTexts()
-  return (group: ReportDrillGroup) =>
-    fieldTitle(entry, group, { title: titleOf, message })
 }
 
 /** Усі групи, які звіт може дати: поля, кроки періоду, документ. */
@@ -50,43 +51,6 @@ function useAllGroups(entry: CatalogEntryReport): ReportDrillGroup[] {
       reportStandardFieldOf(field) === "period"
         ? [...REPORT_PERIOD_STEPS].reverse().map((step) => ({ field, step }))
         : [{ field }]
-  )
-}
-
-const note = (text: string) =>
-  createElement("p", { className: "simetra-settings__note" }, text)
-
-/** Вибір, чию назву видно лише диктору: на екрані її каже місце. */
-function NamedSelect(
-  props: Omit<SelectProps, "aria-labelledby"> & { label: string }
-): ReactElement {
-  const { label, ...select } = props
-  const id = useId()
-  return createElement(
-    Fragment,
-    null,
-    createElement("span", { id, className: "simetra-hidden-text" }, label),
-    createElement(Select, { ...select, "aria-labelledby": id })
-  )
-}
-
-/** Вибір, що додає рядок: сам він нічого не тримає. */
-function Add(props: {
-  label: string
-  options: readonly { value: string; label: string }[]
-  onAdd(value: string): void
-}): ReactElement | null {
-  const { label, options, onAdd } = props
-  if (options.length === 0) return null
-  return createElement(
-    "div",
-    { className: "simetra-settings__add" },
-    createElement(NamedSelect, {
-      ...{ label, options, value: null, emptyLabel: label },
-      onChange: (value) => {
-        if (value !== null) onAdd(value)
-      },
-    })
   )
 }
 
@@ -104,7 +68,8 @@ export function StructureTab(props: SettingsTabProps): ReactElement {
   return createElement(
     Fragment,
     null,
-    note(message("report.structureNote")),
+    createElement(Note, null, message("report.structureNote")),
+    createElement(Refusals, { ...props, of: "parts" }),
     createElement(SettingRows, {
       label: message("report.structure"),
       empty: message("report.noGroups"),
@@ -148,7 +113,7 @@ export function MeasuresTab(props: SettingsTabProps): ReactElement {
     at >= shown.length || at + by < 0 || at + by >= shown.length
       ? undefined
       : () => onChange(setMeasures(draft, moved(shown, at, by)))
-  return createElement(SettingRows, {
+  const rows = createElement(SettingRows, {
     label: message("report.measures"),
     rows: all.map((measure, at) => {
       const title = titleOf(entry.measures.find((one) => one.id === measure)!)
@@ -176,6 +141,13 @@ export function MeasuresTab(props: SettingsTabProps): ReactElement {
       }
     }),
   })
+  return createElement(
+    Fragment,
+    null,
+    createElement(Note, null, message("report.measuresNote")),
+    createElement(Refusals, { ...props, of: "measures" }),
+    rows
+  )
 }
 
 /** What the rows are ordered by, the first member first. */
@@ -203,7 +175,8 @@ export function OrderTab(props: SettingsTabProps): ReactElement {
   return createElement(
     Fragment,
     null,
-    note(message("report.orderNote")),
+    createElement(Note, null, message("report.orderNote")),
+    createElement(Refusals, { ...props, of: "order" }),
     createElement(SettingRows, {
       label: message("report.order"),
       rows: order.map(({ by, direction }, at) => ({

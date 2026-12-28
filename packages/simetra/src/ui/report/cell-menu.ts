@@ -3,12 +3,14 @@ import {
   ChartColumn,
   Filter as FilterIcon,
   Layers,
+  Palette,
   SquareArrowOutUpRight,
 } from "lucide-react"
 import { createElement, useMemo, useState, type ReactElement } from "react"
 import { useDataRuntime, useFormCodeLog } from "simetra/data/react"
 import {
   REPORT_PERIOD_STEPS,
+  REPORT_STYLES,
   filterFields,
   finestPeriodStep,
   reportCellSettings,
@@ -36,6 +38,8 @@ import { actionColumns, fieldTitle } from "./report-fields"
 import type { ReportCellInfo, ReportCellKey } from "./report-items"
 import type { ReportSheetProps } from "./report-sheet"
 import { shownRows } from "./screen-filters"
+import { STYLE_WORDS, type RuleStart } from "./settings/rules-tab"
+import type { LookRule } from "./settings/settings-draft"
 import { groupWords, type SheetContext } from "./sheet-part"
 import type { SheetAction, SheetMenuItem, SheetPress } from "./types"
 
@@ -77,6 +81,31 @@ function groupsLeft(
   })
 }
 
+/** Умова «це поле має це значення»; група періоду її не має: кроку умова не знає. */
+function whenOf({
+  field,
+  step,
+  value,
+}: ReportKeyPart): LookRule["when"] | undefined {
+  if (step !== undefined) return undefined
+  switch (value.type) {
+    case "empty":
+      return { attribute: field, op: "isNull" }
+    case "value":
+      return { attribute: field, op: "eq", value: value.value }
+    case "ref":
+    case "hiddenRef": {
+      const { ref, id } = value
+      const isPair = reportStandardFieldOf(field) === "recorder"
+      return {
+        ...{ attribute: field, op: "eq" },
+        value:
+          isPair && ref !== null ? { type: `${ref.kind}.${ref.name}`, id } : id,
+      }
+    }
+  }
+}
+
 /** The menu of a cell of the sheet, and the window it opens. */
 export function useCellMenu(
   applied: ReportApplied | undefined,
@@ -84,7 +113,13 @@ export function useCellMenu(
     SheetContext,
     "report" | "catalog" | "options" | "title" | "recordName"
   >,
-  look?: ReportLook
+  look?: ReportLook,
+  format?: {
+    /** Adds the rule, or takes the same one away. */
+    toggle(this: void, rule: LookRule): void
+    /** Opens the settings with a rule about a number. */
+    ask(this: void, rule: RuleStart): void
+  }
 ): {
   readonly menuOf: ReportSheetProps["menuOf"]
   readonly window: ReactElement | null
@@ -244,6 +279,40 @@ export function useCellMenu(
     ]
   }
 
+  /** «Оформити»: число — правилом із межею, назва групи — правилом «дорівнює». */
+  const stylesOf = (press: SheetPress): SheetMenuItem[] => {
+    const { path, column, part, row } = press
+    if (format === undefined || press.cell?.type === "missing") return []
+    const last = path.at(-1)
+    const value = column === undefined ? undefined : row.valueAt(column)
+    const when =
+      column !== undefined || last === undefined ? undefined : whenOf(last)
+    return branch(
+      "style",
+      message("report.styleBy"),
+      Palette,
+      REPORT_STYLES.flatMap((style) => {
+        const onSelect =
+          value !== undefined
+            ? () =>
+                format.ask({
+                  ...{ measure: part.columns[column!]!.measure, value, style },
+                })
+            : when !== undefined
+              ? () => format.toggle({ when, style })
+              : undefined
+        return onSelect === undefined
+          ? []
+          : [
+              {
+                ...{ id: `style:${style}`, label: message(STYLE_WORDS[style]) },
+                onSelect,
+              },
+            ]
+      })
+    )
+  }
+
   /** Пункти застосунку: його помилка не забирає меню платформи. */
   const ownOf = (press: SheetPress): SheetMenuItem[] => {
     if (itemsOfApp === undefined || applied === undefined) return []
@@ -325,9 +394,11 @@ export function useCellMenu(
             },
           ]),
     ]
-    const groups = [own, main, actionsOf(press)].filter(
-      (items) => items.length > 0
-    )
+    const groups = [
+      own,
+      main,
+      [...actionsOf(press), ...stylesOf(press)],
+    ].filter((items) => items.length > 0)
     return groups.flatMap((items, g) =>
       items.map((item, i) =>
         g > 0 && i === 0 ? { ...item, starts: true } : item
