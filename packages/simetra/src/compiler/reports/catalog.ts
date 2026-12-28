@@ -35,7 +35,10 @@ import { sha256HexSync } from "../sha256"
 // Поля читаються по одному, без spread: ратчет метамоделі рахує спред
 // прочитаним усіма полями.
 
-/** Віртуальна таблиця регістра, з якої звіт бере значення за період. */
+/**
+ * Віртуальна таблиця джерела в записі звіту: її вид каже, регістр залишків чи
+ * оборотний. Яку функцію читати, вирішує `turnoversOf` на сервері.
+ */
 export function reportTableOf(contract: RegisterContract) {
   return (
     contract.virtualTables.find((t) => t.kind === "balanceAndTurnovers") ??
