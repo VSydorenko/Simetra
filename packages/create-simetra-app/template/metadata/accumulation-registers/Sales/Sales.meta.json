@@ -7,8 +7,8 @@
   "kindLabel": "sales",
   "scope": "none",
   "title": {
-    "uk": "Продажі",
-    "en": "Sales"
+    "uk": "Рухи продажів",
+    "en": "Sales movements"
   },
   "registerType": "Turnover",
   "recorderTypes": [

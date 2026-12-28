@@ -34,13 +34,34 @@ describe('an application with defaultLocale "uk"', () => {
     const { locale } = app
     const menu = frame.sections.map(({ subsystem, items }) => [
       resolveTitle("section", subsystem.title, subsystem.name, { locale }),
-      ...items.flatMap((item) =>
-        item.type === "object" ? [app.title(item.entry)] : []
-      ),
+      ...items.flatMap((item) => {
+        if (item.type === "object") return [app.title(item.entry)]
+        // `app.title` знає лише об'єкти, назву регістра несе його запис
+        return item.type === "register"
+          ? [
+              resolveTitle("register", item.entry.title, item.entry.name, {
+                locale,
+              }),
+            ]
+          : []
+      }),
     ])
     expect(menu).toEqual([
-      ["Продажі", "Клієнти", "Договори", "Країни"],
-      ["Склад", "Товари", "Прибуткові накладні", "Видаткові накладні"],
+      [
+        "Продажі",
+        "Клієнти",
+        "Договори",
+        "Країни",
+        "Ціни товарів",
+        "Рухи продажів",
+      ],
+      [
+        "Склад",
+        "Товари",
+        "Прибуткові накладні",
+        "Видаткові накладні",
+        "Рухи товарів",
+      ],
     ])
   })
 
