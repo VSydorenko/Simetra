@@ -8,6 +8,11 @@ import {
   type DataRuntime,
 } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
+import type {
+  CatalogForm,
+  CatalogFormElement,
+  ClientCatalog,
+} from "simetra/model"
 import { en, uk, type ObjectForm, type ObjectForms } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
@@ -50,9 +55,13 @@ import {
 const K = key(1)
 const LINES = [key(501), key(502)] as const
 
+const elementId = (n: number) =>
+  `00000000-0000-4000-8000-${String(700 + n).padStart(12, "0")}`
+let elements = 0
 const plain = (name: string, type: "Integer" | "Boolean" | "String") =>
   catalogEntryAttribute({
     ...{ name, column: name, type, required: false, maxLength: undefined },
+    id: elementId(++elements),
   })
 const DOCUMENT = catalogEntry({
   attributes: [
@@ -73,6 +82,28 @@ const DOCUMENT = catalogEntry({
   ],
 })
 
+const own = { movable: true }
+/** Форма з усіма полями й колонками, де обидві суми — лише для читання. */
+const CLOSED: CatalogFormElement[] = [
+  ...DOCUMENT.attributes.flatMap(({ id, name }) =>
+    id === undefined
+      ? []
+      : [
+          {
+            ...{ type: "field" as const, attribute: id, ...own },
+            readOnly: name === "total",
+          },
+        ]
+  ),
+  ...DOCUMENT.tabularSections.map(({ id, attributes }) => ({
+    ...{ type: "table" as const, section: id, ...own },
+    children: attributes.map((one) => ({
+      ...{ type: "column" as const, attribute: one.id!, ...own },
+      readOnly: one.name === "amount",
+    })),
+  })),
+]
+
 type Args = Parameters<ObjectForm["change"]>[0]
 /** Сума зміненого рядка й підсумок з усіх рядків. */
 function count({ change, draft }: Args) {
@@ -88,6 +119,23 @@ function count({ change, draft }: Args) {
 const loads = (change: (args: Args) => void) => () =>
   Promise.resolve({ default: { change } as ObjectForm })
 
+/** Картка бере з розділу лише форму. */
+const withForm = (catalog: ClientCatalog, elements: CatalogForm["elements"]) =>
+  ({
+    ...catalog,
+    interface: {
+      objects: [
+        {
+          id: DOCUMENT.id,
+          form: {
+            ...{ arrangement: "stream", threshold: 4, customizable: true },
+            elements,
+          },
+        },
+      ],
+    },
+  }) as unknown as ClientCatalog
+
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
@@ -97,7 +145,8 @@ const flush = () => act(async () => void (await settle()))
 
 async function open(
   load: ObjectForms[string] | undefined,
-  locale: "en" | "uk" = "en"
+  locale: "en" | "uk" = "en",
+  form?: CatalogForm["elements"]
 ) {
   const objects = [DOCUMENT, ...OBJECTS.slice(1)]
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
@@ -123,7 +172,10 @@ async function open(
       { locale },
       createElement(
         CatalogProvider,
-        { catalog, forms: load === undefined ? {} : { [TASK]: load } },
+        {
+          catalog: form === undefined ? catalog : withForm(catalog, form),
+          forms: load === undefined ? {} : { [TASK]: load },
+        },
         createElement(
           NavigationProvider,
           {
@@ -387,11 +439,84 @@ describe("код форми кинув", () => {
   })
 })
 
+/** Показане місце суми: шапка чи клітинка рядка; контрола в ньому немає. */
+const views = () => {
+  const text = (place: Element) => {
+    expect(place.querySelector("input")).toBeNull()
+    return place.querySelector("[data-field]")!.textContent
+  }
+  return {
+    amounts: [...document.querySelectorAll("tr[data-line-key]")].map((row) =>
+      text(row.querySelector('td:has(> * [data-field="amount"])')!)
+    ),
+    total: text(document.querySelector('[data-field-slot="total"]')!),
+  }
+}
+const saveButton = () => screen.getByRole("button", { name: en["action.save"] })
+
+describe("суми лише для читання", () => {
+  it("код пише й далі, контрола немає, збереження несе суми", async () => {
+    const o = await open(loads(count), "en", CLOSED)
+    expect(views()).toEqual({ amounts: ["10", "20"], total: "30" })
+    type(cell(1, "qty"), "3")
+    goTo(field("note"))
+    expect(views()).toEqual({ amounts: ["10", "30"], total: "40" })
+    await press(en["action.save"])
+    expect(o.server()).toEqual({ total: 40, amounts: [10, 30], qty: [1, 3] })
+    expect(views()).toEqual({ amounts: ["10", "30"], total: "40" })
+  })
+
+  it("відкинуте в іншій клітинці не губить ні сум, ні решти введеного", async () => {
+    const o = await open(
+      loads((args) => {
+        const typed = args.draft.lines("lines").map((line) => line.get("qty"))
+        if (!typed.includes(undefined)) count(args)
+      }),
+      "en",
+      CLOSED
+    )
+    type(field("note"), "kept")
+    type(cell(0, "qty"), "5")
+    goTo(field("note"))
+    type(cell(1, "qty"), "-")
+    goTo(field("note"))
+    expect(cell(1, "qty").getAttribute("aria-invalid")).toBe("true")
+    expect(cell(1, "qty").value).toBe("-")
+    expect(field("note").value).toBe("kept")
+    expect(cell(0, "qty").value).toBe("5")
+    expect(views()).toEqual({ amounts: ["50", "20"], total: "70" })
+    type(cell(1, "qty"), "3")
+    await press(en["action.save"])
+    expect(o.server()).toEqual({ total: 80, amounts: [50, 30], qty: [5, 3] })
+  })
+
+  // Людина суми не виправить, тож без причини «Зберегти» мовчки стояло б.
+  it("записане кодом поле не бере: причину видно, виправлена ціна пускає запис", async () => {
+    const o = await open(loads(count), "en", CLOSED)
+    const refusals = () => [...document.querySelectorAll("[data-field-error]")]
+    type(cell(0, "price"), "2147483647")
+    type(cell(0, "qty"), "2")
+    goTo(field("note"))
+    expect(refusals()).toHaveLength(2)
+    expect(
+      document.querySelector('[data-field-slot="total"] [data-field-error]')
+        ?.textContent
+    ).toBeTruthy()
+    expect(saveButton().getAttribute("aria-disabled")).toBe("true")
+    type(cell(0, "price"), "10")
+    goTo(field("note"))
+    expect(refusals()).toHaveLength(0)
+    await press(en["action.save"])
+    expect(o.server()).toEqual({ total: 40, amounts: [20, 20], qty: [2, 2] })
+  })
+})
+
 describe("картка нового запису", () => {
   const { attributes, tabularSections } = DOCUMENT
-  const create = (load: ObjectForms[string]) =>
+  const create = (load: ObjectForms[string], form?: CatalogForm["elements"]) =>
     openedNew({
       entry: { attributes, tabularSections },
+      form,
       forms: { [TASK]: load },
     })
   /** Рядок 2 × 10; фокус лишається в кількості. */
@@ -403,6 +528,22 @@ describe("картка нового запису", () => {
     type(cell(-1, "price"), "10")
     type(cell(-1, "qty"), "2")
   }
+
+  it("суми лише для читання: рахує код, запис їх несе", async () => {
+    const o = await create(loads(count), CLOSED)
+    typeNew(o, "title", "new")
+    act(() => void fireEvent.click(screen.getByRole("tab", { name: "lines" })))
+    await addLine()
+    goTo(cell(0, "price"))
+    expect(views()).toEqual({ amounts: ["20"], total: "20" })
+    await save(o)
+    const { id } = o.runs()[0]!
+    expect(o.fake.row(TASK, id)!.values.total).toBe(20)
+    expect(
+      o.fake.linesOf(TASK, id, "lines").map(({ amount }) => amount)
+    ).toEqual([20])
+    expect(views()).toEqual({ amounts: ["20"], total: "20" })
+  })
 
   it("вихід рахує рядок і документ, сусідній той самий; «Зберегти» з фокусом у полі несе суму", async () => {
     const o = await create(loads(count))
