@@ -34,6 +34,7 @@ export {
 } from "./form-layout"
 export {
   resolveText,
+  localizedText,
   resolveTitle,
   type TextOptions,
   type Translate,

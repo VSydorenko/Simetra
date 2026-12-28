@@ -20,6 +20,8 @@ import {
   filterFields,
   reportBodyShape,
   reportLookShape,
+  reportRequestSettings,
+  type ReportRequestSettings,
   type ReportSettings,
   type ReportStandardField,
 } from "./report"
@@ -143,7 +145,11 @@ const filtersSchema = z.array(
   z.strictObject({ where: conditionTreeSchema(conditionSchema) })
 )
 
-const body = reportBodyShape(REPORT_NAMING_BY_ID)
+const body = reportBodyShape(REPORT_NAMING_BY_ID, {
+  filters: filtersSchema,
+  // Назва — усіма мовами: вона не їде в запит, мову обирає екран.
+  own: { title: localizedStringSchema.optional() },
+})
 const look = reportLookShape(REPORT_NAMING_BY_ID)
 
 // Вигляд каталог несе повний: типових значень екран не вигадує.
@@ -155,7 +161,7 @@ const variantShape = {
   period: body.period,
   parts: body.parts,
   measures: body.measures,
-  filters: filtersSchema.optional(),
+  filters: body.filters,
   order: body.order,
 }
 
@@ -410,8 +416,11 @@ export const reportRecorderInCatalog = <A extends CatalogEntryAttribute>(
 export const reportName = (report: { name: string }): string =>
   `${reportRef(report).kind}.${report.name}`
 
-/** The full settings of a declared variant: without its name, titles and look. */
-export function reportVariantSettings({
+/**
+ * The settings a person starts from: those of a declared variant without its name
+ * and look; each part keeps the title the developer gave it.
+ */
+export function reportStartSettings({
   id,
   period,
   parts,
@@ -428,6 +437,11 @@ export function reportVariantSettings({
     ...(order === undefined ? {} : { order }),
   }
 }
+
+/** The same settings as a request takes them: without the titles of the parts. */
+export const reportVariantSettings = (
+  variant: CatalogEntryReport["variants"][number]
+): ReportRequestSettings => reportRequestSettings(reportStartSettings(variant))
 
 /**
  * What a filter or a rule of look may name, by `id`: the column of a field or the

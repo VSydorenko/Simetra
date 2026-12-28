@@ -64,7 +64,7 @@ const ITEM = uuid(2)
 const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
   variant: reportOf().variants[0]!.id,
   period: { from: "2026-03-01", to: null },
-  parts: [{ rows: [{ groups: [{ field: field("item") }] }] }],
+  parts: [{ rows: [{ field: field("item") }] }],
   measures: [measure("opening"), measure("closing"), measure("growth")],
   ...change,
 })
@@ -192,7 +192,7 @@ describe("reportNumbers", () => {
     const { sent } = await numbers(
       [],
       {
-        parts: [{ rows: [{ groups: [] }] }],
+        parts: [{ rows: [] }],
         measures: [measure("opening")],
       },
       turnovers()
@@ -202,7 +202,7 @@ describe("reportNumbers", () => {
     expect(text).not.toContain("stock_balance")
     expect(text).not.toContain("level")
     expect(
-      (await numbers([], { parts: [{ rows: [{ groups: [] }] }] })).sent[0]!.text
+      (await numbers([], { parts: [{ rows: [] }] })).sent[0]!.text
     ).not.toContain("level")
   })
 
@@ -215,7 +215,7 @@ describe("reportNumbers", () => {
     const where = { attribute: field("item"), ...leaf }
     const { result } = await numbers(
       [row(undefined, {}, { opening: "1", closing: "2", growth: "3" })],
-      { parts: [{ rows: [{ groups: [] }] }], filters: [{ where }] as never }
+      { parts: [{ rows: [] }], filters: [{ where }] as never }
     )
     const none = { missing: "notApplicable" }
     expect((result as ReportResult).parts[0]!.rows[0]!.cells).toEqual([
@@ -244,13 +244,11 @@ describe("reportNumbers", () => {
         formedAt: NOW,
       },
     })
-    const key = (value: object) => [{ field: field("item"), value }]
     const ref = { kind: "Catalog", name: "Item" }
     const full = [{ value: "1.50" }, { value: "0" }, { missing: "undefined" }]
     expect(part!.rows).toEqual([
       {
-        block: 0,
-        level: 0,
+        node: [],
         key: [],
         // `closing` має `onlyBy` поля item; `growth` успадковує.
         cells: [
@@ -260,12 +258,11 @@ describe("reportNumbers", () => {
         ],
       },
       {
-        block: 0,
-        level: 1,
-        key: key({ type: "ref", ref, id: ITEM, presentation: null }),
+        node: [0],
+        key: [{ type: "ref", ref, id: ITEM, presentation: null }],
         cells: full,
       },
-      { block: 0, level: 1, key: key({ type: "empty" }), cells: full },
+      { node: [0], key: [{ type: "empty" }], cells: full },
     ])
     await expect(
       numbers([row("0", { item_id: ITEM }, { ...values, growth: "NaN" })])
@@ -274,7 +271,7 @@ describe("reportNumbers", () => {
 
   describe("the bounds", () => {
     const opening = { opening: "1" }
-    const items = () => [{ groups: [{ field: field("item") }] }]
+    const items = () => [{ field: field("item") }]
     /** Рядки списку за товаром, з підсумком. */
     const list = (count: number) =>
       Array.from({ length: count }, (_, n) =>
@@ -303,7 +300,7 @@ describe("reportNumbers", () => {
     ]
     const across = () => ({
       rows: items(),
-      cols: [{ groups: [{ field: field("company") }] }],
+      cols: [{ field: field("company") }],
     })
     const refused = (path: string) => ({
       error: {
@@ -415,18 +412,14 @@ describe("reportNumbers", () => {
         {
           parts: [
             {
-              rows: [
-                {
-                  groups: [{ field: fields.find((f) => f.name === name)!.id }],
-                },
-              ],
+              rows: [{ field: fields.find((f) => f.name === name)!.id }],
             },
           ],
           measures: [measure("opening")],
         },
         of
       )
-      return (result as ReportResult).parts[0]!.rows[1]!.key[0]!.value
+      return (result as ReportResult).parts[0]!.rows[1]!.key[0]!
     }
     expect(await keyOf("placeRating", { place_rating: 7 })).toEqual({
       type: "value",
@@ -607,6 +600,49 @@ describe("runtime.report", () => {
       })
       expect(texts(db.calls).some(isMoments)).toBe(true)
       expect(texts(db.calls).filter(isNumbers)).toEqual([])
+    })
+  })
+
+  // Мутація: кожен оператор дістає весь бюджет — звіт на N перетинів тримав би
+  // з'єднання N бюджетів.
+  describe("the time budget of a report of several crossings", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["performance", "setTimeout"] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("is one for the whole transaction: each statement has what is left, and none goes after the end", async () => {
+      const { runtime, db } = await open(
+        answering({ rows: [total()] }, (text) => {
+          if (isNumbers(text)) vi.advanceTimersByTime(8_000)
+        })
+      )
+      const { rows } = settings().parts[0]!
+      const parts = [{ rows }, { rows }, { rows }]
+      expect(
+        await failureOf(
+          runtime.report(session, {
+            ...request(),
+            settings: settings({ parts }),
+          })
+        )
+      ).toEqual({ code: "command.timeout" })
+      const sent = db.calls.flatMap((c) => {
+        const { text, params } = c as { text?: string; params?: string[] }
+        if (text === undefined) return []
+        if (isNumbers(text)) return ["numbers"]
+        return text.startsWith(
+          "SELECT pg_catalog.set_config('statement_timeout'"
+        )
+          ? [params![0]]
+          : []
+      })
+      // 15 с: перший оператор — під стелею налаштування, другому лишилось 7 с,
+      // третій не йде.
+      expect(sent).toEqual(["numbers", "7000", "numbers"])
+      expect(db.calls.at(-1)).toMatchObject({ release: expect.anything() })
     })
   })
 

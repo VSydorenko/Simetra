@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   runtimeCatalogSchema,
+  type ReportNode,
   type ReportSettings,
   type RuntimeCatalog,
   type RuntimeReport,
@@ -9,6 +10,7 @@ import {
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
 import { prepareReport, reportCrossing } from "../report"
+import { nested } from "../../model/__tests__/report-tree"
 
 // Звірка запиту звіту (спека звітів §5.3, кейс 13 — частина до бази).
 // Фікстура — звіт повної фікстури (каталог регістрів буває лише з функціями
@@ -41,7 +43,7 @@ function wideCatalog(): RuntimeCatalog {
   const catalog = structuredClone(compiled)
   const report = reportOf(catalog)
   const item = report.fields.find((f) => f.name === "item")!
-  for (let n = 0; n < 6; n++) {
+  for (let n = 0; n < 7; n++) {
     report.fields.push({ ...item, id: extraField(n), name: `extra${n}` })
   }
   const opening = report.measures.find((m) => m.name === "opening") as Extract<
@@ -84,7 +86,7 @@ function wideCatalog(): RuntimeCatalog {
 const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
   variant: variantId(),
   period: { named: "today" },
-  parts: [{ rows: [{ groups: [{ field: field("company") }] }] }],
+  parts: [{ rows: [{ field: field("company") }] }],
   measures: [measure("opening")],
   ...change,
 })
@@ -100,11 +102,11 @@ const resolved = (result: ReturnType<typeof prepareReport>) => {
   return result
 }
 
-/** Те, що читає оператор чисел: перетин першого блоку рядків і колонок. */
+/** Те, що читає оператор чисел: перетин перших ланцюгів рядків і колонок. */
 const crossed = (result: ReturnType<typeof prepareReport>) => {
   const whole = resolved(result)
   const part = whole.parts[0]!
-  return reportCrossing(whole, part, part.rows[0]!, part.cols[0])
+  return reportCrossing(whole, part, part.rows.chains[0]!, part.cols.chains[0]!)
 }
 
 const refusal = (path: string, reason?: string) => ({
@@ -117,9 +119,7 @@ const refusal = (path: string, reason?: string) => ({
   },
 })
 
-const groups = (...ids: string[]) => [
-  { groups: ids.map((id) => ({ field: id })) },
-]
+const groups = (...ids: string[]) => nested(...ids.map((id) => ({ field: id })))
 const eq = (attribute: string, value: unknown = REF) => ({
   attribute,
   op: "eq" as const,
@@ -185,14 +185,15 @@ describe("prepareReport: the resolved form", () => {
   it("a filter by a measure is not a condition of the numbers, and its measure is counted", () => {
     const over = eq(measure("growth"), "1.5")
     const where = eq(field("company"))
-    const result = resolved(
+    const whole = resolved(
       run(settings({ filters: [{ where: over }, { where }] }))
     )
+    const result = whole.parts[0]!
     expect(result.where).toStrictEqual(eq("org"))
     expect(result.filters).toEqual([{ where }])
-    expect(result.settings.filters).toEqual([{ where: over }, { where }])
-    expect(result.parts[0]!.shown).toEqual([measure("opening")])
-    expect(result.parts[0]!.measures.map((m) => m.name)).toEqual([
+    expect(whole.settings.filters).toEqual([{ where: over }, { where }])
+    expect(result.shown).toEqual([measure("opening")])
+    expect(result.measures.map((m) => m.name)).toEqual([
       "opening",
       "closing",
       "growth",
@@ -207,7 +208,7 @@ describe("prepareReport: the resolved form", () => {
       false,
       false,
     ])
-    expect(resolved(run(settings()))).not.toHaveProperty("having")
+    expect(resolved(run(settings())).parts[0]).not.toHaveProperty("having")
   })
 
   it("refuses a filter that names a field and a measure", () => {
@@ -219,8 +220,8 @@ describe("prepareReport: the resolved form", () => {
 
   it("one filter stays itself, no filters leave no condition", () => {
     const one = settings({ filters: [{ where: eq(field("company")) }] })
-    expect(resolved(run(one)).where).toStrictEqual(eq("org"))
-    expect(resolved(run(settings()))).not.toHaveProperty("where")
+    expect(resolved(run(one)).parts[0]!.where).toStrictEqual(eq("org"))
+    expect(resolved(run(settings())).parts[0]).not.toHaveProperty("where")
   })
 })
 
@@ -308,13 +309,13 @@ describe("prepareReport: refusals before the database", () => {
     ["variant", () => ({ variant: UNKNOWN }), "settings.variant"],
     [
       "group",
-      () => ({ parts: [{ rows: groups(UNKNOWN) }] }),
-      "settings.parts.0.rows.0.groups.0.field",
+      () => ({ parts: [{ rows: groups(field("item"), UNKNOWN) }] }),
+      "settings.parts.0.rows.0.rows.0.field",
     ],
     [
       "measure id as a group",
       () => ({ parts: [{ rows: groups(measure("opening")) }] }),
-      "settings.parts.0.rows.0.groups.0.field",
+      "settings.parts.0.rows.0.field",
     ],
     ["measure", () => ({ measures: [UNKNOWN] }), "settings.measures.0"],
     [
@@ -375,10 +376,7 @@ describe("prepareReport: refusals before the database", () => {
       UNKNOWN
     const item = field("item")
     for (const [change, path] of [
-      [
-        { parts: [{ rows: groups(item) }] },
-        "settings.parts.0.rows.0.groups.0.field",
-      ],
+      [{ parts: [{ rows: groups(item) }] }, "settings.parts.0.rows.0.field"],
       [
         { filters: [{ where: eq(item) }] },
         "settings.filters.0.where.attribute",
@@ -427,7 +425,7 @@ describe("prepareReport: refusals before the database", () => {
     [
       "a repeated group",
       () => ({ parts: [{ rows: groups(field("item"), field("item")) }] }),
-      "settings.parts.0.rows.0.groups.1.field",
+      "settings.parts.0.rows.0.rows.0.field",
     ],
     [
       "a repeated order member",
@@ -441,9 +439,9 @@ describe("prepareReport: refusals before the database", () => {
     ],
     ["no measures", () => ({ measures: [] }), "settings.measures"],
     [
-      "no block of rows",
-      () => ({ parts: [{ rows: [] }] }),
-      "settings.parts.0.rows",
+      "columns without a field",
+      () => ({ parts: [{ rows: [], cols: [] }] }),
+      "settings.parts.0.cols",
     ],
   ])("refuses %s", (_, change, path) => {
     expect(run(settings(change()))).toEqual(refusal(path))
@@ -460,20 +458,18 @@ describe("prepareReport: a standard field of another report", () => {
     [
       "a group",
       () => ({ parts: [{ rows: groups(recorder()) }] }),
-      "parts.0.rows.0.groups.0.field",
+      "parts.0.rows.0.field",
     ],
     [
       "a group by the period",
       () => ({
         parts: [
           {
-            rows: [
-              { groups: [{ field: standard("period", UNKNOWN), step: "day" }] },
-            ],
+            rows: [{ field: standard("period", UNKNOWN), step: "day" }],
           },
         ],
       }),
-      "parts.0.rows.0.groups.0.field",
+      "parts.0.rows.0.field",
     ],
     [
       "a filter",
@@ -500,8 +496,8 @@ describe("prepareReport: the period and the document", () => {
     step: of,
   })
   const recorder = () => ({ field: standard("recorder") })
-  const list = (...of: object[]) =>
-    ({ parts: [{ rows: [{ groups: of }] }] }) as Partial<ReportSettings>
+  const list = (...of: ReportNode[]) =>
+    ({ parts: [{ rows: nested(...of) }] }) as Partial<ReportSettings>
   const sale = (id = REF) => ({ type: "Document.Sale", id })
   /** `receipt` фікстура не має: оборот тут — `opening` з іншим значенням. */
   const turnovers = () => {
@@ -566,7 +562,7 @@ describe("prepareReport: the period and the document", () => {
           ],
         })
       )
-    )
+    ).parts[0]!
     expect(held.document).toEqual({
       label: "sale",
       id: REF,
@@ -575,7 +571,7 @@ describe("prepareReport: the period and the document", () => {
     expect(held.where).toEqual({ and: [eq("recorder", sale()), eq("item")] })
     const alone = resolved(
       run(settings({ filters: [{ where: eq(standard("recorder"), sale()) }] }))
-    )
+    ).parts[0]!
     expect(alone.document).toEqual({ label: "sale", id: REF })
   })
 
@@ -619,10 +615,10 @@ describe("prepareReport: the period and the document", () => {
     )
   })
 
-  it("refuses a balance by periods of rows across two blocks of columns", () => {
+  it("refuses a balance by periods of rows across two branches of columns", () => {
     const parts = [
       {
-        rows: [{ groups: [step("month")] }],
+        rows: [step("month")],
         cols: [...groups(field("item")), ...groups(field("company"))],
       },
     ]
@@ -636,15 +632,174 @@ describe("prepareReport: the period and the document", () => {
     const catalog = structuredClone(compiled)
     catalog.objects = catalog.objects.filter((o) => o.name !== "Sale")
     expect(run(settings(list(recorder())), catalog)).toEqual(
-      refusal(
-        "settings.parts.0.rows.0.groups.0.field",
-        "report-recorder-unavailable"
-      )
+      refusal("settings.parts.0.rows.0.field", "report-recorder-unavailable")
     )
     const rest = resolved(run(settings(list(step("month"))), catalog))
     expect(rest.columns.has(standard("period"))).toBe(true)
     expect(rest.columns.has(standard("recorder"))).toBe(false)
   })
+})
+
+describe("prepareReport: what a part has of its own", () => {
+  const parts = (...of: Partial<ReportSettings["parts"][number]>[]) => ({
+    parts: of.map((one) => ({ rows: groups(field("company")), ...one })),
+  })
+
+  // Мутації: умови однієї частини бере друга; свій порядок додається.
+  it("filters are added to the shared ones, an order and measures of filters stay in the part", () => {
+    const [item, company] = [eq(field("item")), eq(field("company"))]
+    const over = eq(measure("closing"), "1")
+    const order = [{ by: measure("opening"), direction: "asc" as const }]
+    const [first, second] = resolved(
+      run(
+        settings({
+          ...parts({}, { filters: [{ where: item }, { where: over }], order }),
+          filters: [{ where: company }],
+          order: [{ by: measure("closing"), direction: "desc" }],
+        })
+      )
+    ).parts
+    expect(first).toMatchObject({
+      ...{ where: eq("org"), order: [{ by: measure("closing") }] },
+      acting: [measure("closing")],
+    })
+    expect(first).not.toHaveProperty("having")
+    expect(second).toMatchObject({
+      ...{ where: { and: [eq("org"), eq("item")] }, order },
+      having: { measures: [measure("closing")] },
+    })
+  })
+
+  it("each part is held to its own document", () => {
+    const by = (id: string) => ({
+      filters: [
+        {
+          where: eq(standard("recorder"), { type: "Document.Sale", id }),
+        },
+      ],
+    })
+    const [one, two, all] = resolved(
+      run(settings(parts(by(REF), by(UNKNOWN), {})))
+    ).parts
+    expect(one!.document!.id).toBe(REF)
+    expect(two!.document!.id).toBe(UNKNOWN)
+    expect(all).not.toHaveProperty("document")
+  })
+
+  it.each<[string, () => Partial<ReportSettings["parts"][number]>, string]>([
+    [
+      "an unknown member of the order",
+      () => ({ order: [{ by: UNKNOWN, direction: "asc" }] }),
+      "order.0.by",
+    ],
+    [
+      "an unknown field of a filter",
+      () => ({ filters: [{ where: { not: eq(UNKNOWN) } }] }),
+      "filters.0.where.not.attribute",
+    ],
+    [
+      "a value of another type",
+      () => ({ filters: [{ where: eq(field("company"), 1) }] }),
+      "filters.0.where.value",
+    ],
+    ["a title", () => ({ title: "Sales" }), ""],
+  ])("refuses %s where it is written", (_, own, path) => {
+    expect(run(settings(parts({}, own())))).toEqual(
+      refusal(["settings.parts.1", path].filter(Boolean).join("."))
+    )
+  })
+})
+
+// Мутація: причину схеми загублено — людина дістала б голий шлях.
+it("16 crossings are taken, one more is refused with its reason, at the part that passes the limit", () => {
+  const leaves = (n: number, name: string) =>
+    Array.from({ length: n }, () => ({ field: field(name) }))
+  const parts = [
+    { rows: leaves(4, "item"), cols: leaves(3, "company") },
+    { rows: [] },
+    { rows: leaves(3, "item") },
+  ]
+  expect(run(settings({ parts }))).not.toHaveProperty("error")
+  expect(run(settings({ parts: [...parts, { rows: [] }] }))).toEqual(
+    refusal("settings.parts.3", "report-crossings")
+  )
+})
+
+it("a tree of 10,000 levels is refused in words, before the walk over it", () => {
+  let rows: object[] = [{ field: field("item") }]
+  for (let n = 1; n < 10_000; n++) rows = [{ field: field("item"), rows }]
+  expect(run({ ...settings(), parts: [{ rows }] })).toEqual(
+    refusal(`settings.parts.0.rows${".0.rows".repeat(6)}.0.field`)
+  )
+})
+
+// За відкритого кінця місяць колонок спільний сусідам, тож рухи — з одного
+// джерела: з місячних підсумків останній місяць міг би зникнути.
+it("chains of one part read a balance with an open end from one source", () => {
+  const month = { field: standard("period"), step: "month" as const }
+  const recorder = { field: standard("recorder") }
+  const periodicities = (to: string | null) => {
+    const whole = resolved(
+      run(
+        settings({
+          period: { from: null, to },
+          parts: [
+            {
+              rows: groups(field("company")),
+              cols: [{ ...month, rows: [recorder, { field: field("item") }] }],
+            },
+          ],
+        })
+      )
+    )
+    const part = whole.parts[0]!
+    return part.cols.chains.map(
+      (col) =>
+        reportCrossing(whole, part, part.rows.chains[0]!, col).time!.periodicity
+    )
+  }
+  expect(periodicities(null)).toEqual(["recorder", "recorder"])
+  expect(periodicities("2026-01-31")).toEqual(["recorder", "month"])
+})
+
+// Мутація: сусіди поза місяцем теж тягнуть своє джерело — звіт без спільного
+// місяця мусить читати те саме, що й сам-один.
+it("rows share the periods only with siblings inside one period", () => {
+  const month = { field: standard("period"), step: "month" as const }
+  const item = { field: field("item") }
+  const recorder = { field: standard("recorder") }
+  const read = (rows: ReportNode[], to: string | null = null) => {
+    const whole = resolved(
+      run(settings({ period: { from: null, to }, parts: [{ rows }] }))
+    )
+    const part = whole.parts[0]!
+    return part.rows.chains.map((row) => {
+      const { time, sharesPeriods } = reportCrossing(
+        whole,
+        part,
+        row,
+        part.cols.chains[0]!
+      )
+      return [time?.periodicity, sharesPeriods]
+    })
+  }
+  const inside = [{ ...month, rows: [item, recorder] }]
+  expect(read(inside)).toEqual([
+    ["recorder", true],
+    ["recorder", true],
+  ])
+  expect(read(inside, "2026-01-31")).toEqual([
+    ["month", false],
+    ["recorder", false],
+  ])
+  expect(read([{ ...month, rows: [item] }, recorder])).toEqual([
+    ["month", false],
+    ["recorder", false],
+  ])
+  expect(read([{ ...item, rows: [month, recorder] }])).toEqual([
+    ["month", false],
+    ["recorder", false],
+  ])
 })
 
 describe("prepareReport: own measures of the part", () => {
@@ -674,6 +829,11 @@ describe("prepareReport: limits", () => {
     filters: [{ where: { and: range(n - 1, () => eq(field("company"))) } }],
   })
 
+  const filtered = () => ({
+    rows: [],
+    filters: [{ where: eq(field("company")) }],
+  })
+
   it.each<
     [
       string,
@@ -683,10 +843,44 @@ describe("prepareReport: limits", () => {
     ]
   >([
     [
-      "4 groups",
-      () => ({ parts: [{ rows: groups(...range(4, extraField)) }] }),
-      () => ({ parts: [{ rows: groups(...range(5, extraField)) }] }),
-      "settings.parts.0.rows.0.groups",
+      "6 fields one inside another",
+      () => ({ parts: [{ rows: groups(...range(6, extraField)) }] }),
+      () => ({ parts: [{ rows: groups(...range(7, extraField)) }] }),
+      `settings.parts.0.rows${".0.rows".repeat(6)}.0.field`,
+    ],
+    [
+      "4 leaves",
+      () => ({
+        parts: [{ rows: range(4, () => ({ field: field("item") })) }],
+      }),
+      () => ({
+        parts: [{ rows: range(5, () => ({ field: field("item") })) }],
+      }),
+      "settings.parts.0.rows",
+    ],
+    [
+      "64 nodes of the shared filters with those of a part",
+      () => ({ ...nodes(62), parts: [filtered()] }),
+      () => ({ ...nodes(63), parts: [filtered()] }),
+      "settings.parts.0.filters",
+    ],
+    [
+      "16 aggregates with the order and the filters of a part",
+      () => ({
+        measures: sums(14),
+        parts: [
+          { rows: [], order: orderBy([extraSum(14)]) },
+          { rows: [], filters: [{ where: eq(extraSum(15), "1") }] },
+        ],
+      }),
+      () => ({
+        measures: sums(16),
+        parts: [
+          { rows: [], measures: sums(1) },
+          { rows: [], order: orderBy([extraSum(16)]) },
+        ],
+      }),
+      "settings.measures",
     ],
     [
       "16 measures",

@@ -1,9 +1,10 @@
 import {
   BATCH_MAX,
   FILTER_OPERATORS,
-  GROUP_BY_MAX,
   ORDER_BY_MAX,
-  REPORT_BLOCKS_MAX,
+  REPORT_CROSSINGS_MAX,
+  REPORT_DEPTH_MAX,
+  REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
   REPORT_PERIOD_STEPS,
   REPORT_SCALE_MAX,
@@ -1282,18 +1283,18 @@ const LIMITED_MEMBERS: Readonly<
 > = {
   en: {
     parts: "parts",
-    rows: "blocks of rows",
-    cols: "blocks of columns",
-    groups: "groups",
+    rows: "branches of rows",
+    cols: "branches of columns",
+    field: "fields one inside another",
     measures: "measures",
     order: "order members",
     aggregates: "different aggregates",
   },
   uk: {
     parts: "частин",
-    rows: "блоків рядків",
-    cols: "блоків колонок",
-    groups: "груп",
+    rows: "гілок рядків",
+    cols: "гілок колонок",
+    field: "полів одне в одному",
     measures: "показників",
     order: "членів order",
     aggregates: "різних агрегатів",
@@ -1693,8 +1694,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: () =>
       "Дерево умови перевищує 8 рівнів або 64 вузли (разом із and/or/not)",
     hint: {
-      en: "Flatten nested and/or/not or drop redundant conditions; the filters of a report variant are counted together, as one tree.",
-      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови; відбори варіанта звіту рахуються разом, одним деревом.",
+      en: "Flatten nested and/or/not or drop redundant conditions; the filters of a report variant are counted together, as one tree, and those of a part together with the shared ones.",
+      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови; відбори варіанта звіту рахуються разом, одним деревом, а відбори частини — разом зі спільними.",
     },
   },
   "report.name-unknown": {
@@ -1955,8 +1956,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `"${p.field ?? "parts"}" of a variant is empty`,
     uk: (p) => `"${p.field ?? "parts"}" варіанта порожній`,
     hint: {
-      en: 'A variant has at least one part, a part at least one block of rows: write parts as [{ "rows": [{ "groups": [{ "field": "..." }] }] }]. An empty groups list in rows gives the total only; a block of cols has at least one group, and a part without columns has no cols.',
-      uk: 'Варіант має щонайменше одну частину, а частина — щонайменше один блок рядків: пишіть parts як [{ "rows": [{ "groups": [{ "field": "..." }] }] }]. Порожній groups у rows дає лише підсумок; блок cols має щонайменше одну групу, а частина без колонок не має cols.',
+      en: 'A variant has at least one part: write parts as [{ "rows": [{ "field": "...", "rows": [{ "field": "..." }] }] }]. An empty rows of a part gives the total only; a field without fields inside has no rows, and a part without columns has no cols: remove the empty list.',
+      uk: 'Варіант має щонайменше одну частину: пишіть parts як [{ "rows": [{ "field": "...", "rows": [{ "field": "..." }] }] }]. Порожній rows частини дає лише підсумок; поле, в якому полів немає, не має rows, а частина без колонок — cols: приберіть порожній перелік.',
     },
   },
   "report.period-step": {
@@ -1994,12 +1995,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "report.blocks-balance": {
     en: () =>
-      "A balance by periods of rows does not stand across several blocks of columns",
+      "A balance by periods of rows does not stand across several branches of columns",
     uk: () =>
-      "Залишок за періодами в рядках не стоїть у кількох блоках колонок",
+      "Залишок за періодами в рядках не стоїть у кількох гілках колонок",
     hint: {
-      en: 'A row of a period is there where something moved, and each block of columns has its own movements: keep one block in "cols" of this part, or remove the measures with "opening" and "closing" and the formulas, order and filters over them, or move the group by "period" to "cols".',
-      uk: 'Рядок періоду є там, де був рух, а рухи в кожного блоку колонок свої: лишіть у "cols" цієї частини один блок, або приберіть показники з "opening" і "closing" та формули, порядок і відбори над ними, або перенесіть групу за "period" до "cols".',
+      en: 'A row of a period is there where something moved, and each branch of columns has its own movements: keep one branch in "cols" of this part, or remove the measures with "opening" and "closing" and the formulas, order and filters over them, or move the field "period" to "cols".',
+      uk: 'Рядок періоду є там, де був рух, а рухи в кожної гілки колонок свої: лишіть у "cols" цієї частини одну гілку, або приберіть показники з "opening" і "closing" та формули, порядок і відбори над ними, або перенесіть поле "period" до "cols".',
     },
   },
   "report.filter-mixed": {
@@ -2049,35 +2050,45 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "report.limits": {
     en: (p) =>
-      `A variant has too many ${LIMITED_MEMBERS.en[String(p.field)] ?? "members"}${p.blocks === undefined ? "" : ` in ${p.blocks}`}`,
+      `A variant has too many ${LIMITED_MEMBERS.en[String(p.field)] ?? "members"}${p.with === undefined ? "" : `, together with ${p.with}`}`,
     uk: (p) =>
-      `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}${p.blocks === undefined ? "" : ` у ${p.blocks}`}`,
+      `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}${p.with === undefined ? "" : `, разом із ${p.with}`}`,
     hint: {
-      en: `A variant takes at most ${REPORT_PARTS_MAX} parts; a part ${REPORT_BLOCKS_MAX} blocks of rows and ${REPORT_BLOCKS_MAX} of columns, ${GROUP_BY_MAX} groups in a block of rows together with a block of columns, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
-      uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — блоків рядків і блоків колонок: по ${REPORT_BLOCKS_MAX}, груп у блоці рядків разом із блоком колонок: ${GROUP_BY_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+      en: `A variant takes at most ${REPORT_PARTS_MAX} parts; a part ${REPORT_LEAVES_MAX} branches of rows and ${REPORT_LEAVES_MAX} of columns, each up to a field without others inside, ${REPORT_DEPTH_MAX} fields one inside another in rows and columns together, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
+      uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — гілок рядків і гілок колонок, кожна до поля без інших у ньому: по ${REPORT_LEAVES_MAX}, полів одне в одному в рядках і колонках разом: ${REPORT_DEPTH_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+    },
+  },
+  "report.crossings": {
+    en: () =>
+      `A variant has more than ${REPORT_CROSSINGS_MAX} pairs of a branch of rows and a branch of columns`,
+    uk: () =>
+      `Варіант має понад ${REPORT_CROSSINGS_MAX} пар із гілки рядків і гілки колонок`,
+    hint: {
+      en: "Each pair reads the register once more, so all parts are counted together: in a part, branches of rows by branches of columns, where no rows and no cols count as one. Remove a field that stands beside others, a branch of cols, or a part, or move the part to a variant of its own.",
+      uk: "Кожна пара читає регістр ще раз, тож частини рахуються разом: у частині — гілки рядків на гілки колонок, а порожній rows чи відсутній cols — це одна гілка. Приберіть поле, що стоїть поруч з іншими, гілку cols або частину чи перенесіть частину в окремий варіант.",
     },
   },
   "report.duplicate": {
     en: (p) =>
       p.first === undefined
-        ? `"${p.name ?? "?"}" is repeated in ${p.blocks ?? "the variant"}`
+        ? `"${p.name ?? "?"}" is repeated in ${p.with ?? "the variant"}`
         : `Field "${p.name}" takes the same from as field "${p.first}"`,
     uk: (p) =>
       p.first === undefined
-        ? `"${p.name ?? "?"}" повторюється у ${p.blocks ?? "варіанті"}`
+        ? `"${p.name ?? "?"}" повторюється у ${p.with ?? "варіанті"}`
         : `Поле "${p.name}" бере той самий from, що й поле "${p.first}"`,
     hint: {
       en: (p) =>
         p.parent === "screen"
           ? "A field of screen starts from one filter: join the two conditions with and in one filter, or remove the field from screen."
           : p.first === undefined
-            ? "Measures, fields of screen, order members and the groups of a block of rows together with a block of columns are each listed once: remove the repeated entry."
+            ? "Measures, fields of screen and order members are each listed once. A field with its step stands once on a path from the root and not in rows and columns of one part at once; two branches may repeat it. Remove the repeated entry."
             : `Each field of a report has its own from: keep one field, "${p.first}", remove "${p.name}" and name "${p.first}" wherever it was used.`,
       uk: (p) =>
         p.parent === "screen"
           ? "Поле зі screen починає з одного відбору: зведіть дві умови через and в один відбір або приберіть поле зі screen."
           : p.first === undefined
-            ? "Показники, поля screen, члени order і групи блоку рядків разом із блоком колонок називають по одному разу: приберіть повторний запис."
+            ? "Показники, поля screen і члени order називають по одному разу. Поле з його кроком стоїть раз на шляху від кореня й не в рядках і колонках однієї частини водночас; у двох гілках воно може повторитись. Приберіть повторний запис."
             : `Кожне поле звіту має власний from: лишіть одне поле, "${p.first}", приберіть "${p.name}" і називайте "${p.first}" всюди, де було воно.`,
     },
   },

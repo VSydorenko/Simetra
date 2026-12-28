@@ -34,7 +34,7 @@ import {
   sheetParts,
   type SheetContext,
 } from "./sheet-part"
-import type { SheetPlace } from "./types"
+import type { SheetPart, SheetPlace } from "./types"
 import { ReportNotes } from "./report-notes"
 import type { ReportScreen } from "./use-report-screen"
 
@@ -47,6 +47,7 @@ const REASONS: ReadonlyMap<unknown, MessageKey> = new Map([
   [LIMIT_REASONS.tooManyGroups, "report.tooMuch"],
   [LIMIT_REASONS.responseTooLarge, "report.tooMuch"],
   [LIMIT_REASONS.reportBlocksBalance, "report.blocksBalance"],
+  [LIMIT_REASONS.reportCrossings, "report.tooManyBranches"],
 ])
 
 /** Що завелике, каже шлях відмови: `settings.parts.<i>`, `.rows` чи `.cols`. */
@@ -95,10 +96,9 @@ function Refusal(props: {
   }
   const big = error && tooBig(error)
   const key = big?.key ?? (error && refusalKey(error))
-  const { parts } = report.settings
   // Котра з кількох таблиць завелика: єдину називає сам звіт.
   const part =
-    big === undefined || parts.length < 2
+    big === undefined || report.settings.parts.length < 2
       ? undefined
       : partNames(partsOf(report.settings), props.context)[big.part]
   return createElement(
@@ -163,7 +163,7 @@ const WORDS: Partial<
  */
 export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const { report, entry, name, resultLook, stoppedBy } = props.screen
-  const { status, result } = report
+  const { status, result, resultSettings } = report
   const { message, title } = useTexts()
   const options = useTextOptions()
   const timezone = useTimeZone()
@@ -185,13 +185,13 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   // результат. Прибраний результат міняє залежність, і чисел тут не лишається.
   const parts = useMemo(
     () =>
-      result === undefined
+      result === undefined || resultSettings === undefined
         ? undefined
-        : sheetParts(partsOf(result.applied.settings), result.parts, {
+        : sheetParts(partsOf(resultSettings), result.parts, {
             ...context,
-            ...{ format, view, filters: result.applied.settings.filters },
+            ...{ format, view },
           }),
-    [result, format, view, context]
+    [result, resultSettings, format, view, context]
   )
   const about = useAbout(applied, context)
 
@@ -202,7 +202,8 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
       ? (["report.idle"] as const)
       : (WORDS[status] ?? [])
   const { menuOf, window } = useCellMenu(
-    ...([applied, context, report.resultLook, props.screen.fixed] as const),
+    ...([applied, resultSettings, context] as const),
+    ...([report.resultLook, props.screen.fixed] as const),
     {
       toggle: props.screen.toggleRule,
       ask: (rule) => props.screen.settings.open({ rule }),
@@ -226,6 +227,10 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
       ? createElement(ReportSheet, {
           label: name,
           ...{ about, parts, view, menuOf },
+          aboutPart: ({ filters }) =>
+            filters.length === 0
+              ? null
+              : createElement(Filters, { filters, context }),
           onForm: stoppedBy === undefined ? props.screen.form : undefined,
           place: report.kept() as SheetPlace | undefined,
           onPlace: report.keep,
@@ -233,6 +238,29 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
         })
       : null,
     hasSheet ? window : null
+  )
+}
+
+/** Відбори словами: усього звіту — над числами, частини — біля її назви. */
+function Filters(props: {
+  filters: SheetPart["filters"]
+  context: Pick<SheetContext, "report" | "catalog" | "title">
+}): ReactElement {
+  const { filters, context } = props
+  const { message } = useTexts()
+  const trees = filters.map(({ where }) => where as Filter)
+  return createElement(
+    Fragment,
+    null,
+    createElement(FilterText, {
+      filter: trees.length === 1 ? trees[0]! : { and: trees },
+      fieldOf: (id) =>
+        filterMember(context, id, { title: context.title, message }),
+    }),
+    // Рядків менше, а підсумок сталий: без цього він читався б як їх сума.
+    isByMeasure(context.report, filters)
+      ? `. ${message("report.totalsAll")}`
+      : null
   )
 }
 
@@ -251,11 +279,8 @@ function useAbout(
     moment === null
       ? null
       : momentToZonedTime(moment, timezone).local.slice(0, 10)
-  const trees = (applied.settings.filters ?? []).map(
-    ({ where }) => where as Filter
-  )
-  const fieldOf = (id: string) =>
-    filterMember(context, id, { title: context.title, message })
+  // Спільні: відбори самої частини стоять біля її назви.
+  const { filters = [] } = applied.settings
   const root = scopeRoot(catalog, report.scopeKind)
   const scopes = [...new Set(applied.scopes.flatMap(({ ids }) => ids))]
   return [
@@ -272,25 +297,13 @@ function useAbout(
       label: message("report.formedAt"),
       value: createElement(FormedAt, { moment: applied.formedAt }),
     },
-    ...(trees.length === 0
+    ...(filters.length === 0
       ? []
       : [
           {
             id: "filter",
             label: message("report.filter"),
-            value: createElement(
-              Fragment,
-              null,
-              createElement(FilterText, {
-                filter: trees.length === 1 ? trees[0]! : { and: trees },
-                fieldOf,
-              }),
-              // Рядків менше, а підсумок сталий: без цього він читався б як їх
-              // сума.
-              isByMeasure(report, applied.settings.filters)
-                ? `. ${message("report.totalsAll")}`
-                : null
-            ),
+            value: createElement(Filters, { filters, context }),
           },
         ]),
     // Звужене правами число читалось би як повне, тож рядок стоїть і без назв.

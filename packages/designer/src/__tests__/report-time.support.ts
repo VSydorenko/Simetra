@@ -90,7 +90,7 @@ const report = {
       id: uuid(52_040),
       name: "main",
       period: { from: null, to: null },
-      parts: [{ rows: [{ groups: [{ field: "region" }] }] }],
+      parts: [{ rows: [{ field: "region" }] }],
       measures: ["closing"],
     },
   ],
@@ -118,7 +118,7 @@ const issuedReport = {
       id: uuid(52_064),
       name: "main",
       period: { from: null, to: null },
-      parts: [{ rows: [{ groups: [{ field: "good" }] }] }],
+      parts: [{ rows: [{ field: "good" }] }],
       measures: ["turnover"],
     },
   ],
@@ -698,11 +698,15 @@ export interface ExpectedSheet {
   cols: string[][]
   /** Ключі одного боку деревом, у порядку показу. */
   inOrder(side: "rows" | "cols", keys: readonly string[][]): string[][]
-  /** `isKnown` — рядок і колонку показано, і одна з них — підсумок. */
+  /**
+   * `isKnown` — рядок і колонку показано, і одна з них — підсумок. `beside` —
+   * групи під клітинкою в сусідніх гілках.
+   */
   cell(
     row: string[],
     col: string[],
-    isKnown?: boolean
+    isKnown?: boolean,
+    beside?: readonly Group[]
   ): Record<MeasureName, string>
 }
 
@@ -870,11 +874,12 @@ export function expectedSheet(
         side === "rows" ? rowGroups : colGroups,
         new Map(keys.map((key) => [text(key), key]))
       ),
-    cell(row, col, isKnown = false) {
+    cell(row, col, isKnown = false, beside = []) {
       const fixed = [...fixedOf(rowGroups, row), ...fixedOf(colGroups, col)]
       const under = [
         ...rowGroups.slice(row.length),
         ...colGroups.slice(col.length),
+        ...beside,
       ]
       const isCut = fixed.some(
         ({ group: { field } }) =>
@@ -923,14 +928,43 @@ export function expectedSheet(
   }
 }
 
+/** Група звіту з групами в ній: дерево рядків чи колонок частини. */
+export interface GroupNode extends Group {
+  rows?: GroupNode[]
+}
+
+/** Місця дерева обходом; `[]` — підсумок, він перший. */
+function placesOf(tree: readonly GroupNode[]) {
+  const out: { node: number[]; groups: Group[]; isLeaf: boolean }[] = []
+  const visit = (
+    rows: readonly GroupNode[],
+    node: number[],
+    groups: Group[]
+  ) => {
+    out.push({ node, groups, isLeaf: rows.length === 0 })
+    rows.forEach((one, i) =>
+      visit(one.rows ?? [], [...node, i], [...groups, one])
+    )
+  }
+  visit(tree, [], [])
+  return out
+}
+const isUnder = (node: readonly number[], above: readonly number[]) =>
+  above.every((index, level) => node[level] === index)
+
+/** Місце рядка чи колонки з ключем: ним тест зве їх і в результаті звіту. */
+export const placeText = (node: readonly number[], key: readonly string[]) =>
+  JSON.stringify([node, key])
+
 /**
- * Частина з кількох блоків: рядки й колонки блоку — усі, які дав хоч один його
- * перетин, у порядку показу. Клітинка стоїть за ключем рядка й колонки.
+ * Частина з деревом полів. Рядки й колонки місця — усі, які дав хоч один ланцюг
+ * від кореня до листка, що йде через нього; клітинка — з будь-якого ланцюга, де
+ * пара є. Залишок під документом судять усі групи під місцем, а не ланцюг.
  */
-export function expectedBlocks(
+export function expectedTree(
   movements: readonly Movement[],
-  rowBlocks: readonly (readonly Group[])[],
-  colBlocks: readonly (readonly Group[])[],
+  rowTree: readonly GroupNode[],
+  colTree: readonly GroupNode[],
   dates: Dates,
   balance: boolean
 ): {
@@ -938,49 +972,93 @@ export function expectedBlocks(
   rows: string[]
   cells: Record<string, Record<string, Record<MeasureName, string>>>
 } {
-  const sheets = rowBlocks.map((rows) =>
-    colBlocks.map((cols) =>
-      expectedSheet(movements, rows, cols, dates, balance)
+  const places = { rows: placesOf(rowTree), cols: placesOf(colTree) }
+  const chains = places.rows
+    .filter(({ isLeaf }) => isLeaf)
+    .flatMap((row) =>
+      places.cols
+        .filter(({ isLeaf }) => isLeaf)
+        .map((col) => ({
+          ...{ rows: row.node, cols: col.node },
+          sheet: expectedSheet(
+            movements,
+            row.groups,
+            col.groups,
+            dates,
+            balance
+          ),
+        }))
     )
-  )
-  const union = (
-    block: number,
-    side: "rows" | "cols",
-    of: readonly ExpectedSheet[]
-  ) => {
-    const keys = new Map(
-      of.flatMap((sheet) =>
-        sheet[side].map((key) => [JSON.stringify(key), key] as const)
-      )
-    )
-    return of[0]!
-      .inOrder(side, [...keys.values()])
-      .map((key) => ({ block, key, text: JSON.stringify([block, key]) }))
+  const linesOf = (side: "rows" | "cols") => {
+    const out: { node: number[]; key: string[]; text: string }[] = []
+    const visit = (node: number[], key: string[]) => {
+      out.push({ node, key, text: placeText(node, key) })
+      for (const child of places[side]) {
+        if (child.node.length !== node.length + 1 || !isUnder(child.node, node))
+          continue
+        const through = chains.filter((one) => isUnder(one[side], child.node))
+        const keys = new Map(
+          through.flatMap(({ sheet }) =>
+            sheet[side]
+              .filter(
+                (one) =>
+                  one.length === key.length + 1 &&
+                  key.every((part, i) => part === one[i])
+              )
+              .map((one) => [JSON.stringify(one), one] as const)
+          )
+        )
+        through[0]!.sheet
+          .inOrder(side, [
+            ...key.map((_, i) => key.slice(0, i)),
+            ...(key.length === 0 ? [] : [key]),
+            ...keys.values(),
+          ])
+          .filter((one) => one.length === key.length + 1)
+          .forEach((one) => visit(child.node, one))
+      }
+    }
+    visit([], [])
+    return out
   }
-  const cols = colBlocks.flatMap((_, c) =>
-    union(
-      c,
-      "cols",
-      sheets.map((across) => across[c]!)
-    )
-  )
-  const rows = rowBlocks.flatMap((_, r) => union(r, "rows", sheets[r]!))
+  const under = (side: "rows" | "cols", node: readonly number[]) =>
+    places[side]
+      .filter((one) => one.node.length > node.length && isUnder(one.node, node))
+      .map(({ groups }) => groups.at(-1)!)
+  const [rows, cols] = [linesOf("rows"), linesOf("cols")]
+  const cell = (row: (typeof rows)[number], col: (typeof cols)[number]) => {
+    const inside = [...under("rows", row.node), ...under("cols", col.node)]
+    const found = chains
+      .filter(
+        (one) => isUnder(one.rows, row.node) && isUnder(one.cols, col.node)
+      )
+      .map(({ sheet }) =>
+        sheet.cell(
+          row.key,
+          col.key,
+          row.key.length === 0 || col.key.length === 0,
+          inside
+        )
+      )
+    return Object.fromEntries(
+      MEASURES.map((name) => {
+        const numbers = new Set(
+          found
+            .map((one) => one[name])
+            .filter((one) => !["?none", "?notApplicable"].includes(one))
+        )
+        if (numbers.size > 1) throw new Error("the chains of a cell differ")
+        return [name, [...numbers][0] ?? found[0]![name]]
+      })
+    ) as Record<MeasureName, string>
+  }
   return {
     cols: cols.map(({ text }) => text),
     rows: rows.map(({ text }) => text),
     cells: Object.fromEntries(
       rows.map((row) => [
         row.text,
-        Object.fromEntries(
-          cols.map((col) => [
-            col.text,
-            sheets[row.block]![col.block]!.cell(
-              row.key,
-              col.key,
-              row.key.length === 0 || col.key.length === 0
-            ),
-          ])
-        ),
+        Object.fromEntries(cols.map((col) => [col.text, cell(row, col)])),
       ])
     ),
   }

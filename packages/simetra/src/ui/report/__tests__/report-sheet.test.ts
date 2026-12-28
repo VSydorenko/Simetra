@@ -208,7 +208,7 @@ describe("the numbers", () => {
       { type: "missing", reason: "unavailable" },
     ]
     const row = {
-      ...{ level: 1, isLeaf: true, startsBlock: false, cells },
+      ...{ node: [0], level: 1, isLeaf: true, startsBlock: false, cells },
       ...{ path: [], valueAt: () => undefined },
     }
     const o = mount({
@@ -290,6 +290,50 @@ describe("the levels", () => {
         (row) => row.querySelectorAll("th button").length
       )
     ).toEqual([1, 1, 1, 1, 1, 1, 0])
+  })
+})
+
+describe("fields side by side inside a field", () => {
+  const tree = {
+    field: CLIENT,
+    rows: [{ field: PRODUCT, rows: [{ field: STORE }] }, { field: STORE }],
+  }
+  const parts = [made("0", part([tree], [], [QUANTITY]))]
+  const names = (o: ReturnType<typeof mount>) => o.lines().map(first)
+  const vector = ["Vector", "Anchor", "North", "Bolt", "North", "North"]
+  const master = ["Master", "Anchor", "North", "South", "Bolt", "South"]
+
+  it("a group hides the rows of both, a group of the first — only its own", () => {
+    const o = mount({ parts })
+    expect(names(o)).toEqual([
+      ...[...master, "North", "South", ...vector, "Total"],
+    ])
+    o.click('[aria-label="Collapse: Anchor"]')
+    expect(names(o)).toEqual([
+      ...["Master", "Anchor", "Bolt", "South", "North", "South"],
+      ...[...vector, "Total"],
+    ])
+    o.click('[aria-label="Collapse: Master"]')
+    expect(names(o)).toEqual(["Master", ...vector, "Total"])
+  })
+
+  it("«2» closes the first alone: the second has nothing inside", () => {
+    const o = mount({ parts })
+    o.click(".simetra-sheet__levels button", 1)
+    expect(names(o)).toEqual([
+      ...["Master", "Anchor", "Bolt", "North", "South"],
+      ...["Vector", "Anchor", "Bolt", "North", "Total"],
+    ])
+  })
+
+  it("← goes from a row of the second to the group over both", () => {
+    const o = mount({ parts })
+    const south = [...o.c.querySelectorAll<HTMLElement>("[data-place]")].filter(
+      (one) => one.textContent === "South"
+    )[2]!
+    act(() => south.focus())
+    o.press("ArrowLeft")
+    expect(o.focused()).toBe("Master")
   })
 })
 
@@ -461,6 +505,22 @@ describe("the states", () => {
     expect(table.querySelector("tbody")!.textContent).toContain(
       en["report.empty"]
     )
+  })
+
+  it("a title given to a part stands out, a name made of its groups does not", () => {
+    const titled = part([[CLIENT]], [], [SUM])
+    const plain = part([[PRODUCT]], [], [SUM])
+    const o = mount({
+      parts: sheetParts(
+        [{ ...titled.settings, title: "Income" }, plain.settings],
+        [titled.result, plain.result],
+        context({ view: STEPS })
+      ),
+    })
+    const strong = (key: string) =>
+      o.table(key).querySelector("caption strong")?.textContent
+    expect(strong("0")).toBe("Income")
+    expect(strong("1")).toBeUndefined()
   })
 
   it("says that nothing was found only when every part is empty", () => {

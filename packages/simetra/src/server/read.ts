@@ -64,6 +64,7 @@ import {
   hiddenColumn,
   levelRows,
   documentOrder,
+  documentPlaceText,
   periodStart,
   type LevelRows,
   type LevelsClosing,
@@ -835,7 +836,13 @@ function groupsPlan(
   }
   const limit = ` LIMIT ${bind(String(max + 1))}`
   const document = planned.find(({ time }) => time === "recorder")
-  const place = document === undefined ? "" : ", row_number() OVER w AS place"
+  const place =
+    document === undefined
+      ? ""
+      : `, ${documentPlaceText(
+          `pg_catalog.min(t.${ident(recorder!.moment)})`,
+          document.attribute
+        )} AS place`
   const balance = fold?.balance
   let running = ""
   let window = ""
@@ -1637,7 +1644,7 @@ function decodeGroups(
   | {
       level: GroupLevel
       group: ReadGroup
-      place?: number
+      place?: string
       hidden?: readonly string[]
     }[]
   | { error: CommandError } {
@@ -1673,9 +1680,7 @@ function decodeGroups(
     return {
       level,
       group,
-      ...(row.place === undefined
-        ? {}
-        : { place: decodeSafeInteger(row.place) }),
+      ...(row.place === undefined ? {} : { place: textOf(row.place, "place") }),
       ...(row.hidden === undefined
         ? {}
         : { hidden: hiddenKeys(row.hidden, level.keys) }),
@@ -1709,8 +1714,11 @@ export interface LevelGroup {
    * rows of that document only.
    */
   count: number
-  /** Where the document stands in time among the rows of its level. */
-  place?: number
+  /**
+   * Where the document stands in time, as text that sorts byte by byte: rows of
+   * different statements compare by it too.
+   */
+  place?: string
   /**
    * Names of its groups through a reference whose row the reader may not see:
    * `null` there is no value.

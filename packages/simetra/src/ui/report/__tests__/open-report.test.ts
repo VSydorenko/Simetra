@@ -24,7 +24,7 @@ const variant = (
   filters?: CatalogEntryReport["variants"][number]["filters"]
 ): CatalogEntryReport["variants"][number] => ({
   ...{ id: id(n), name, period: { named: "thisMonth" }, filters },
-  parts: [{ rows: [{ groups: [{ field: PRODUCT }] }] }],
+  parts: [{ rows: [{ field: PRODUCT }] }],
   ...{ measures: [QUANTITY], screen: [], format: [] },
   view: { palette: "blue", layout: "steps", total: "bottom" },
 })

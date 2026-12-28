@@ -36,7 +36,7 @@ import {
 } from "./result"
 import { problemSchema, PROBLEMS_MAX } from "./problem"
 import { rightsValueSchema, rightsVersionSchema } from "./rights-snapshot"
-import { reportSettingsSchema } from "./report"
+import { reportRequestSettingsSchema } from "./report"
 import { INTEGER_TEXT, isPlainObject } from "./values"
 
 /**
@@ -645,7 +645,7 @@ export const wireReportRequestSchema = z.strictObject({
   type: z.literal("report"),
   report: wireObjectSchema,
   readHash: kernelHashSchema,
-  settings: reportSettingsSchema,
+  settings: reportRequestSettingsSchema,
 })
 
 export type WireReportRequest = z.infer<typeof wireReportRequestSchema>

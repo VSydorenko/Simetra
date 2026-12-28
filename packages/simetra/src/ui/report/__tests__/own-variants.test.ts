@@ -55,6 +55,7 @@ import {
   part,
   runtimeRegister,
 } from "./sheet-examples"
+import { nested } from "../../../model/__tests__/report-tree"
 
 /*
  * Збережений варіант людини у відкритому звіті, над справжнім портом документів і
@@ -67,7 +68,7 @@ type Declared = CatalogEntryReport["variants"][number]
 const declared = (n: number, name: string, groups: string[]): Declared => ({
   ...{ id: id(n), name, title: { en: name } },
   period: { from: "2026-12-01", to: "2026-12-31" },
-  parts: [{ rows: [{ groups: groups.map((field) => ({ field })) }] }],
+  parts: [{ rows: nested(...groups.map((field) => ({ field }))) }],
   ...{ measures: [QUANTITY], screen: [], format: [], view: VIEW },
 })
 const ENTRY: CatalogEntryReport = {
@@ -300,7 +301,7 @@ async function mount(
       fireEvent.submit(form)
       await flush()
     },
-    answer: async () => {
+    answer: async (parts = 1) => {
       const last = sent.at(-1)!
       last.answer(
         ok({
@@ -310,7 +311,10 @@ async function mount(
             period: { from: null, to: null },
             formedAt: "2026-12-27T10:00:00Z",
           },
-          parts: [part([[PRODUCT]], [], [QUANTITY]).result],
+          parts: Array.from(
+            { length: parts },
+            () => part([[PRODUCT]], [], [QUANTITY]).result
+          ),
         })
       )
       await flush()
@@ -426,11 +430,11 @@ describe("saving", () => {
   it("columns, several tables and their own measures come back and are saved again", async () => {
     const parts = [
       {
-        rows: [{ groups: [{ field: PRODUCT }] }],
-        cols: [{ groups: [{ field: CLIENT }] }, { groups: [{ field: STORE }] }],
+        rows: [{ field: PRODUCT }],
+        cols: [{ field: CLIENT }, { field: STORE }],
         measures: [SUM],
       },
-      { rows: [{ groups: [{ field: CLIENT }] }, { groups: [] }] },
+      { rows: [{ field: CLIENT }] },
     ]
     const o = await mount([[1, "Mine", bodyOf({ parts })]])
     await o.choose("Mine")
@@ -441,6 +445,147 @@ describe("saving", () => {
     await changePeriod(o)
     await o.act("save")
     expect(o.stored(1).body).toMatchObject({ format: 1, settings: { parts } })
+  })
+
+  // Мутації: частину складено лише з рядків, колонок і показників; вкладку
+  // «Структура» відкрито — і сусіди злились.
+  it("fields side by side and what a part has of its own outlive the window and the saving", async () => {
+    const own = {
+      title: "Mine alone",
+      order: [{ by: QUANTITY, direction: "desc" as const }],
+      filters: [FILTER(STORE)],
+      // Посилання значення «North» не взяло б, і відбір відпав би сам.
+      off: [{ where: { attribute: CLIENT, op: "isNull" as const } }],
+    }
+    const rows = [
+      { field: CLIENT, rows: [{ field: PRODUCT }, { field: STORE }] },
+      { field: CLIENT, rows: [{ field: STORE }] },
+    ]
+    const parts = [{ rows, ...own }]
+    const o = await mount([[1, "Mine", bodyOf({ parts })]])
+    await o.choose("Mine")
+    const { title, off, ...asked } = parts[0]!
+    expect([title, off]).toEqual([own.title, own.off])
+    expect(lastRequest(o).parts).toStrictEqual([asked])
+    // «Структуру» відкрито, а змінено інше.
+    await o.settle()
+    fireEvent.click(within(o.window()).getByRole("tab", { name: "Structure" }))
+    await o.flush()
+    expect(
+      o.window().querySelectorAll('[data-side="rows"] [data-arranged]')
+    ).toHaveLength(3)
+    await o.tick("Measures", "Sum")
+    await o.press("Save", o.window())
+    expect(o.choice().settings.parts).toStrictEqual(parts)
+    expect(lastRequest(o).parts).toStrictEqual([asked])
+    const { settings, names } = o.stored(1).body as ReportVariantBody
+    expect(settings.parts).toEqual(parts)
+    expect(settings.measures).toEqual([QUANTITY, SUM])
+    // Зникле поле назве лише збережене: і з відборів частини, і з вимкнених.
+    expect(names).toMatchObject({ [STORE]: "Store", [CLIENT]: "Client" })
+  })
+
+  // Дві таблиці з одним деревом: різнить їх лише відбір, тож назву, вгадану за
+  // полями чи місцем, дістала б чужа.
+  it("a copy holds the titles of the developer with their tables, also swapped, and no later ones", async () => {
+    const income = { rows: [{ field: PRODUCT }], title: { en: "Income" } }
+    const expense = {
+      ...{ rows: [{ field: PRODUCT }], title: { en: "Expense" } },
+      filters: [FILTER(STORE)],
+    }
+    const entryOf = (...parts: Declared["parts"]): CatalogEntryReport => ({
+      ...ENTRY,
+      variants: ENTRY.variants.map((one) => ({ ...one, parts })),
+    })
+    const captions = (o: Opened) =>
+      [...o.region().querySelectorAll("[data-part] caption")].map(
+        (one) => one.textContent!.split(" · ")[0]
+      )
+    const first = await mount([], { entry: entryOf(income, expense) })
+    await first.settle()
+    fireEvent.click(
+      within(first.window()).getByRole("tab", { name: "Structure" })
+    )
+    await first.flush()
+    fireEvent.click(
+      first
+        .window()
+        .querySelector('.simetra-settings__table [data-part="down"]')!
+    )
+    await first.flush()
+    await first.press("Form", first.window())
+    await first.answer(2)
+    expect(captions(first)).toEqual(["Expense", "Income"])
+    const { filters } = expense
+    expect(lastRequest(first).parts).toStrictEqual([
+      { rows: expense.rows, filters },
+      { rows: income.rows },
+    ])
+    await first.act("saveAs")
+    await first.name("Mine")
+    // Збережене — те саме, що на екрані: ані «Змінений», ані «сформуйте».
+    expect(first.variants()).toEqual(["By client", "By product", "Mine*"])
+    expect(await first.items()).not.toContain("save")
+    expect(first.region().querySelector("[data-band]")).toBeNull()
+    expect(captions(first)).toEqual(["Expense", "Income"])
+    const { body } = first.fake.row(OBJECT, first.choice().own!.id)!
+      .values as unknown as { body: ReportVariantBody }
+    expect(body.settings.parts).toEqual([expense, income])
+
+    // Розробник перейменував, прибрав чи дав назву, якої за збереження не було.
+    const untitled = structuredClone(body)
+    for (const part of untitled.settings.parts) delete part.title
+    const renamed = entryOf(
+      { ...income, title: { en: "Renamed" } },
+      { ...expense, title: { en: "Renamed too" } }
+    )
+    for (const [saved, entry, shown] of [
+      [body, renamed, ["Expense", "Income"]],
+      [body, entryOf({ rows: income.rows }), ["Expense", "Income"]],
+      [untitled, renamed, ["Product", "Product"]],
+    ] as const) {
+      cleanup()
+      const o = await mount([[1, "Mine", saved]], { entry })
+      await o.choose("Mine")
+      await o.answer(2)
+      expect(captions(o).map((one) => one!.replace(/ \(\d\)$/, ""))).toEqual(
+        shown
+      )
+      expect(o.variants().at(-1)).toBe("Mine*")
+      expect(await o.items()).not.toContain("save")
+    }
+  })
+
+  it("the table left after the first one is removed keeps its own title", async () => {
+    const part = { rows: [{ field: PRODUCT }] }
+    const parts = [
+      { ...part, title: { en: "Income" } },
+      { ...part, title: { en: "Expense" }, measures: [SUM] },
+    ]
+    const variants = [{ ...ENTRY.variants[0]!, parts }]
+    const o = await mount([], { entry: { ...ENTRY, variants } })
+    await o.settle()
+    fireEvent.click(within(o.window()).getByRole("tab", { name: "Structure" }))
+    await o.flush()
+    await o.press("Remove: List: Income", o.window())
+    await o.press("Form", o.window())
+    await o.answer()
+    expect(o.region().querySelector("[data-part] caption")!.textContent).toBe(
+      "Expense"
+    )
+    expect(o.choice().settings.parts).toEqual([parts[1]])
+  })
+
+  // Мутація: поля вимкнених відборів частини в назви не йдуть.
+  it("a field only a filter switched off of a part names has its title in the copy", async () => {
+    const part = { rows: [{ field: PRODUCT }], off: [FILTER(STORE)] }
+    const { settings } = bodyOf({ parts: [part] })
+    const o = await mount([], { initial: { settings } })
+    await o.act("saveAs")
+    await o.name("Mine")
+    const { body } = o.fake.row(OBJECT, o.choice().own!.id)!
+      .values as unknown as { body: ReportVariantBody }
+    expect(body.names).toMatchObject({ [STORE]: "Store" })
   })
 
   it("a changed variant is saved over the base it was opened with", async () => {
@@ -895,6 +1040,27 @@ describe("the variant the report stands on", () => {
     expect(o.choice().settings).toEqual(bodyOf().settings)
   })
 
+  // Переведення старої форми немає: чужого читання вона не дістає, і запис цілий.
+  it("a body with blocks of groups is damaged: the first variant stands, the record is not written over", async () => {
+    const old = {
+      ...bodyOf(),
+      settings: {
+        ...bodyOf().settings,
+        parts: [{ rows: [{ groups: [{ field: PRODUCT }] }] }],
+      },
+    }
+    const o = await mount([[1, "Mine", old]])
+    await o.choose("Mine")
+    expect(
+      o.region().querySelector('[data-note="failed"]')?.textContent
+    ).toContain("«Mine»: The document is damaged")
+    expect(o.choice().own).toBeUndefined()
+    expect(o.variants()[0]).toBe("By client*")
+    await changePeriod(o)
+    expect(await o.items()).not.toContain("save")
+    expect(o.stored(1).body).toEqual(old)
+  })
+
   it("that can no longer be read says why there is nothing to save over", async () => {
     const o = await mount([[1, "Mine", bodyOf()]])
     await o.choose("Mine")
@@ -958,6 +1124,47 @@ describe("what the report no longer has", () => {
     expect(o.choice().own?.id).toBe(key(1))
   })
 
+  // Мутація: знімають лише спільні відбори, або рівний із першого ж місця.
+  it("a filter of a part stops the report too, and is taken away from its part", async () => {
+    const parts = [
+      { rows: [{ field: PRODUCT }], filters: [FILTER(PRODUCT)] },
+      { rows: [{ field: CLIENT }], filters: [FILTER(STORE), FILTER(CLIENT)] },
+    ]
+    const body = bodyOf({ parts, filters: [FILTER(STORE)] })
+    const entry = {
+      ...without(STORE),
+      // Поля лише текстові: посилання значення «North» не взяло б.
+      fields: without(STORE).fields.map((one) => ({
+        ...one,
+        from: [{ source: ENTRY.sources[0]!.id, attribute: "store" }],
+      })),
+    }
+    const o = await mount([[1, "Mine", body]], { entry })
+    await o.choose("Mine")
+    expect(o.sent).toHaveLength(0)
+    const press = async (at: number) => {
+      const buttons = within(o.region()).getAllByRole("button", {
+        name: "Take the filter away",
+      })
+      fireEvent.click(buttons[at]!)
+      await o.flush()
+      return buttons.length
+    }
+    expect(await press(1)).toBe(2)
+    expect(o.choice().settings).toMatchObject({
+      filters: [FILTER(STORE)],
+      parts: [parts[0], { ...parts[1], filters: [FILTER(CLIENT)] }],
+    })
+    expect(o.sent).toHaveLength(0)
+    expect(await press(0)).toBe(1)
+    expect(o.sent).toHaveLength(1)
+    expect(lastRequest(o)).not.toHaveProperty("filters")
+    expect(lastRequest(o).parts).toEqual([
+      parts[0],
+      { ...parts[1], filters: [FILTER(CLIENT)] },
+    ])
+  })
+
   // Мутації: рантайм не дає полям цілей; показник судять за колонками полів.
   it("a field through a reference and a filter by a measure are still there; a measure that is gone stops the report", async () => {
     const THROUGH = id(14)
@@ -980,7 +1187,7 @@ describe("what the report no longer has", () => {
       where: { attribute: SUM, op: "gt" as const, value: "10" },
     }
     const body = bodyOf({
-      parts: [{ rows: [{ groups: [{ field: THROUGH }] }] }],
+      parts: [{ rows: [{ field: THROUGH }] }],
       filters: [FILTER(THROUGH), more],
       order: [{ by: THROUGH, direction: "asc" }],
     })

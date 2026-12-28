@@ -261,11 +261,11 @@ describe("messages catalog", () => {
         params: {},
         en: {
           message: ["8 levels", "64 nodes"],
-          hint: ["Flatten nested and/or/not"],
+          hint: ["Flatten nested and/or/not", "together with the shared ones"],
         },
         uk: {
           message: ["8 рівнів", "64 вузли"],
-          hint: ["Сплющіть вкладені and/or/not"],
+          hint: ["Сплющіть вкладені and/or/not", "разом зі спільними"],
         },
       },
       {

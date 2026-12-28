@@ -5,20 +5,25 @@ import {
   MARK_TARGETS_MAX,
   metadataRefSchema,
   readQuerySchema,
-  reportSettingsSchema,
+  reportRequestSettingsSchema,
   thrownFate,
   type Batch,
   type MetadataRef,
   type Operation,
   type ReadQuery,
-  type ReportSettings,
+  type ReportRequestSettings,
   type RunOperationResult,
   type RuntimeCatalog,
   type SessionClaims,
 } from "simetra/model"
 import { z } from "zod"
 import { AgentUnknownObject, type AgentCore } from "./core"
-import { agentError, failureError, type AgentToolError } from "./errors"
+import {
+  REPORT_TIMEOUT_HINT,
+  agentError,
+  failureError,
+  type AgentToolError,
+} from "./errors"
 import {
   renderResult,
   type AgentToolResult,
@@ -125,7 +130,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: "describe",
     title: "Describe objects, registers and reports",
     description:
-      "List the objects, registers and reports of the application, or describe one of them. Without arguments it returns `objects` with their title, description, tools (verbs) and runtime operations, then `registers` (tools and operations only where records can be written) and `reports`; a long list is cut with `truncated` and `continuation.offset`, pass it as `offset` to get the next entries. With `object` ({ kind, name }) it returns that object's attributes (name, type, required, requiredOnPost, requiredForItem, maxLength, precision, scale, maxBytes, number bounds, autonumber, autotime (a date that also takes a day `YYYY-MM-DD`: the system gives the time; omit it on create for now), enum values, Ref target and its `choice`), its `search` fields and mode, the rule of `folders` when it has them, tabular sections, tools and operations. With `register` ({ kind, name }) it returns its `periodicity`, its fields with the role (dimension, resource, attribute) and the limits an attribute of an object has, and its `sources`: the value of `source` for read, the `parameters` that go into it, the columns a query may name and the key. A register you can write also has `write`: `scope`, the attribute that `filter` must always name (its `ref` is the object to read the value from), the record `key`, the names in it that take no empty value (`required`) and the form of `period`. With `report` ({ kind, name }) it returns its fields, measures and variants with the `id` of each (fields include `period`, with its `steps`, and, when the report can name documents, `recorder`): the `report` tool takes these ids in groups, in `order` and in filters, by a field or by a measure, and `settings` of a variant is ready to send. Call it first to learn the names and types that the other tools need. It does not judge access rights: the database does when you read or change data.",
+      "List the objects, registers and reports of the application, or describe one of them. Without arguments it returns `objects` with their title, description, tools (verbs) and runtime operations, then `registers` (tools and operations only where records can be written) and `reports`; a long list is cut with `truncated` and `continuation.offset`, pass it as `offset` to get the next entries. With `object` ({ kind, name }) it returns that object's attributes (name, type, required, requiredOnPost, requiredForItem, maxLength, precision, scale, maxBytes, number bounds, autonumber, autotime (a date that also takes a day `YYYY-MM-DD`: the system gives the time; omit it on create for now), enum values, Ref target and its `choice`), its `search` fields and mode, the rule of `folders` when it has them, tabular sections, tools and operations. With `register` ({ kind, name }) it returns its `periodicity`, its fields with the role (dimension, resource, attribute) and the limits an attribute of an object has, and its `sources`: the value of `source` for read, the `parameters` that go into it, the columns a query may name and the key. A register you can write also has `write`: `scope`, the attribute that `filter` must always name (its `ref` is the object to read the value from), the record `key`, the names in it that take no empty value (`required`) and the form of `period`. With `report` ({ kind, name }) it returns its fields, measures and variants with the `id` of each (fields include `period`, with its `steps`, and, when the report can name documents, `recorder`): the `report` tool takes these ids in `rows` and `cols`, in `order` and in filters, by a field or by a measure, and `settings` of a variant is ready to send. Call it first to learn the names and types that the other tools need. It does not judge access rights: the database does when you read or change data.",
     input: z
       .strictObject({
         object: metadataRefSchema.optional(),
@@ -166,10 +171,10 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: "report",
     title: "Form a report",
     description:
-      'Form a declared report under the current user\'s rights: totals of registers for a period, on every level of groups. Call describe with this `report` first: it lists the `id` of its fields, measures and variants. `settings` is the `settings` of a variant, as it is or changed: another `period`, `parts` (one table each: blocks of groups in `rows` and, across them, in `cols`, with own `measures` if it needs; `block` in the answer is the place of the block), `measures`, `filters` or `order`, all by `id`. A filter by a reference needs the `id` of the target row: find it with read. A member of `filters` names either fields or measures, never both. One by measures works on the counted rows: a row stays when the condition holds over the total of the row (a number is text, `missing` never passes) or when a row under it stays; totals and columns still cover all the data. A group by `period` also takes `step`, one of its `steps`: `{ field, step }`; a group by `recorder` splits by document. A filter on `recorder` takes `{ type: "Document.<name>", id }`; with opening or closing balances it must be one `eq`, not under `or` or `not`. Each of `parts` in the answer has `columns` and `rows`: the first row is the grand total, a row with a longer `key` is inside the one above it, `cells[i]` belongs to `columns[i]`; `path` of a column is its key by the groups of `cols`: a cell is where the row `key` meets it, an empty `path` is the total of the row. A number is final text: do not add or round it. `hiddenRef` in a key is a row the user may not see; its numbers are right. `noAccess` in a key is the same for a field that takes an attribute of such a row: the value is not told, all such rows are one group, and no filter selects or excludes it by this field; `empty` is another group. `missing` instead of a value: undefined is a division by zero, notApplicable means the measure has no sense on this level: group by its `onlyBy` fields or filter them to one value. none is a row and a column with no movements and a balance of zero. A row shows a balance only when the rows below add up to it: with groups by other fields below (in `rows` or `cols`), a `recorder` row has none, nor a `period` row under a filter by one document (read the lower rows). It is notApplicable too when the filtered document has no movements in the period. A day without a row had no movements, or they came to zero; its balance is the one of the row before it. `applied` tells the period and the scopes the numbers cover. The answer is never cut: when it is too large, the `path` of the refusal says what: narrow the period, take a longer `step`, add a filter by a field (one by a measure does not help), remove a group or a measure.',
+      'Form a declared report under the current user\'s rights: totals of registers for a period, on every level of groups. Call describe with this `report` first: it lists the `id` of its fields, measures and variants. `settings` is the `settings` of a variant, as it is or changed: another `period`, `parts` (one table each: a tree of fields in `rows` and, across them, in `cols`; a field is `{ field, step?, rows? }`, where `rows` are the fields inside it, one beside another, in `cols` too; `rows: []` of a part gives the total alone; own `measures` and `order` of a part stand instead of the shared ones, own `filters` are added), `measures`, `filters` or `order`, all by `id`. A filter by a reference needs the `id` of the target row: find it with read. A member of `filters` names either fields or measures, never both. One by measures works on the counted rows: a row stays when the condition holds over the total of the row (a number is text, `missing` never passes) or when a row under it stays; totals and columns still cover all the data. A group by `period` also takes `step`, one of its `steps`: `{ field, step }`; a group by `recorder` splits by document. A filter on `recorder` takes `{ type: "Document.<name>", id }`; with opening or closing balances it must be one `eq`, not under `or` or `not`. Each of `parts` in the answer has `columns` and `rows`: the first row is the grand total; `node` of a row is the place of its field in the tree (`[0, 1]` is the second field inside the first one) and `key` its values from the root to that field, so a row is inside the nearest row above it with a shorter `key`; `cells[i]` belongs to `columns[i]`; `node` and `path` of a column are the same by `cols`: a cell is where the row meets it, an empty `path` is the total of the row. A number is final text: do not add or round it. `hiddenRef` in a key is a row the user may not see; its numbers are right. `noAccess` in a key is the same for a field that takes an attribute of such a row: the value is not told, all such rows are one group, and no filter selects or excludes it by this field; `empty` is another group. `missing` instead of a value: undefined is a division by zero, notApplicable means the measure has no sense on this level: group by its `onlyBy` fields or filter them to one value. none is a row and a column with no movements and a balance of zero. A row shows a balance only when the rows below add up to it: with groups by other fields below (in `rows` or `cols`), a `recorder` row has none, nor a `period` row under a filter by one document (read the lower rows). It is notApplicable too when the filtered document has no movements in the period. A day without a row had no movements, or they came to zero; its balance is the one of the row before it. `applied` tells the period and the scopes the numbers cover. The answer is never cut: when it is too large, the `path` of the refusal says what: narrow the period, take a longer `step`, add a filter by a field (one by a measure does not help), remove a group or a measure.',
     input: z.strictObject({
       report: metadataRefSchema,
-      settings: reportSettingsSchema,
+      settings: reportRequestSettingsSchema,
     }),
     annotations: READ_ONLY,
   },
@@ -465,7 +470,7 @@ export function createToolCaller(
       case "report": {
         const { report, settings } = input as {
           report: MetadataRef
-          settings: ReportSettings
+          settings: ReportRequestSettings
         }
         const full: AgentToolSuccess = {
           state: "done",
@@ -511,8 +516,16 @@ export function createToolCaller(
       // Помилка рантайму на записі — з долею, яку поставила межа; без поля чи
       // з чужим значенням доказу немає — `unknown` (спека журналу «Сервер»
       // §5.3), звуження — лише функцією T0.
-      if (error instanceof CommandFailure)
-        return failureError(error, write ? thrownFate(error) : undefined)
+      if (error instanceof CommandFailure) {
+        const failed = failureError(
+          error,
+          write ? thrownFate(error) : undefined
+        )
+        return tool.name === "report" && error.error.code === "command.timeout"
+          ? // Той самий виклик знову не встигне: міняти треба звіт.
+            { ...failed, outcome: "fix_input", hint: REPORT_TIMEOUT_HINT }
+          : failed
+      }
       // Невідомий об'єкт на записі — відмова до `run`: нічого не надіслано.
       if (error instanceof AgentUnknownObject)
         return agentError(
