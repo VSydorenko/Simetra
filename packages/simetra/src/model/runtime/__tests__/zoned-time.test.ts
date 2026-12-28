@@ -4,6 +4,7 @@ import {
   ZonedTimeError,
   dayInZone,
   momentToZonedTime,
+  periodStart,
   zonedTimeToMoment,
 } from "simetra/model"
 
@@ -11,6 +12,8 @@ const KYIV = "Europe/Kyiv"
 const LORD_HOWE = "Australia/Lord_Howe"
 const KATHMANDU = "Asia/Kathmandu"
 const APIA = "Pacific/Apia"
+const HAVANA = "America/Havana"
+const SANTIAGO = "America/Santiago"
 
 describe("zonedTimeToMoment", () => {
   it.each([
@@ -155,4 +158,55 @@ describe("dayInZone", () => {
   ])("%s in %s is %s", (moment, zone, day) => {
     expect(dayInZone(moment, zone)).toBe(day)
   })
+})
+
+// Очікування — значення бази: рівність доводить `day-expressions.db.test.ts`.
+describe("periodStart", () => {
+  it.each([
+    // Північ двічі: база бере другу, тож період може бути пізніший за мить.
+    [HAVANA, "day", "2020-11-01T04:30:00Z", "2020-11-01T05:00:00Z"],
+    [HAVANA, "day", "2020-11-01T12:00:00Z", "2020-11-01T05:00:00Z"],
+    [HAVANA, "month", "2020-11-20T12:00:00Z", "2020-11-01T05:00:00Z"],
+    // Півночі немає: мить переходу.
+    [HAVANA, "day", "2025-03-09T12:00:00Z", "2025-03-09T05:00:00Z"],
+    [SANTIAGO, "day", "2024-09-08T12:00:00Z", "2024-09-08T04:00:00Z"],
+    [KYIV, "day", "2026-03-29T12:00:00Z", "2026-03-28T22:00:00Z"],
+    [KYIV, "day", "2026-10-25T12:00:00Z", "2026-10-24T21:00:00Z"],
+    // Місяць, квартал і рік — за годинником поясу, а не UTC.
+    [KYIV, "month", "2026-06-30T21:00:00Z", "2026-06-30T21:00:00Z"],
+    [KYIV, "month", "2026-06-30T20:59:59Z", "2026-05-31T21:00:00Z"],
+    [KYIV, "quarter", "2026-05-10T12:00:00Z", "2026-03-31T21:00:00Z"],
+    [KYIV, "quarter", "2026-12-15T12:00:00Z", "2026-09-30T21:00:00Z"],
+    [KYIV, "year", "2026-12-31T22:30:00Z", "2026-12-31T22:00:00Z"],
+    [HAVANA, "year", "2026-01-01T04:59:59Z", "2025-01-01T05:00:00Z"],
+    // Секунда не ходить через місцевий час: година настає двічі.
+    [KYIV, "second", "2026-10-25T00:30:07.5Z", "2026-10-25T00:30:07Z"],
+    [KYIV, "second", "2026-10-25T01:30:07.999999Z", "2026-10-25T01:30:07Z"],
+    [KYIV, "second", "2026-10-25 03:30:07+03", "2026-10-25T00:30:07Z"],
+    ["UTC", "year", "0001-07-01T00:00:00Z", "0001-01-01T00:00:00Z"],
+    ["UTC", "quarter", "9999-12-31T23:59:59.999999Z", "9999-10-01T00:00:00Z"],
+    // У поясі це вже рік 10000, а мить — ще в роках 1–9999.
+    [KYIV, "year", "9999-12-31T23:30:00Z", "9999-12-31T22:00:00Z"],
+  ] as const)("%s, %s: %s starts at %s", (zone, step, moment, start) => {
+    expect(periodStart(moment, step, zone)).toBe(start)
+  })
+
+  it.each([
+    [KYIV, "day"],
+    [HAVANA, "year"],
+  ] as const)("%s, %s: a start before year 1 is undefined", (zone, step) => {
+    expect(periodStart("0001-01-01T00:00:00Z", step, zone)).toBeUndefined()
+  })
+
+  it.each(["second", "day"] as const)(
+    "%s: refuses a text and a zone it cannot read",
+    (step) => {
+      expect(() => periodStart("2026-06-01T10:00", step, KYIV)).toThrow(
+        expect.objectContaining({ code: "zoned-time.invalid-moment" })
+      )
+      expect(() =>
+        periodStart("2026-06-01T10:00:00Z", step, "Europe/Nowhere")
+      ).toThrow(expect.objectContaining({ code: "zoned-time.unknown-zone" }))
+    }
+  )
 })
