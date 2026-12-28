@@ -24,6 +24,7 @@ import {
   type LookRule,
   type SettingsDraft,
 } from "./settings/settings-draft"
+import type { SettingsStart } from "./settings/settings-window"
 
 type Variant = CatalogEntryReport["variants"][number]
 
@@ -46,6 +47,19 @@ export interface ReportScreenOptions extends ReportStart {
    * form itself: its first variant is not what was asked for.
    */
   auto?: boolean
+  /** Where the settings window stands; without it the screen keeps that itself. */
+  settingsPlace?: ReportSettingsPlace | undefined
+}
+
+/**
+ * The place of the settings window in the history of the page, so that «Back»
+ * closes the window and not the report.
+ */
+export interface ReportSettingsPlace {
+  readonly isOpen: boolean
+  onOpen(this: void): void
+  /** Closes the window at once: it has asked about the changes before. */
+  onClose(this: void): void
 }
 
 /** One open report on the screen: give it to the parts of `simetra/ui`. */
@@ -80,6 +94,14 @@ export interface ReportScreen {
    * The numbers are not formed anew.
    */
   toggleRule(rule: LookRule): void
+  /** The settings window: `ReportFrame` draws it. */
+  readonly settings: {
+    readonly isOpen: boolean
+    readonly start: SettingsStart | undefined
+    /** `start` — what an action on a cell opens it with. */
+    open(this: void, start?: SettingsStart): void
+    close(this: void): void
+  }
   /** Takes what the settings window has made and forms the report. */
   apply(draft: SettingsDraft): void
   /** Tells whether the period on the screen can be used. */
@@ -143,6 +165,19 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const form = () => {
     if (ready.current) formNow()
   }
+  const [isOwnOpen, setOwnOpen] = useState(false)
+  const [start, setStart] = useState<SettingsStart>()
+  const place = options.settingsPlace ?? {
+    isOpen: isOwnOpen,
+    onOpen: () => setOwnOpen(true),
+    onClose: () => setOwnOpen(false),
+  }
+  // Правило з меню несе число: без права на числа не лишається й воно.
+  const isStale = start !== undefined && report.result === undefined
+  const isOpen = place.isOpen && !isStale
+  useEffect(() => {
+    if (place.isOpen && isStale) place.onClose()
+  }, [place.isOpen, isStale])
   const path = `catalog.${reportName(entry)}`
   const titleOf: ReportScreen["titleOf"] = (one) =>
     title(`${path}.${one.name}`, one.title, one.name)
@@ -186,6 +221,14 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       setChoices((times) => times + 1)
       report.choose({ settings: own })
       formNow()
+    },
+    settings: {
+      ...{ isOpen, start },
+      open(next) {
+        setStart(next)
+        place.onOpen()
+      },
+      close: place.onClose,
     },
     toggleRule(rule) {
       const whole = reportLookOf(variant, choice.look)

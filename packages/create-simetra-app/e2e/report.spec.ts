@@ -774,8 +774,17 @@ for (const width of [1280, 390])
       await expect(window.getByRole("button", { name: /^Товар: / })).toHaveText(
         "Товар: крім Гайка"
       )
+      // «Назад» закриває вікно, а не звіт; зі зміною — спершу питає.
+      const address = page.url()
+      await page.goBack()
+      await expect(window).toHaveCount(0)
+      await expect(page).toHaveURL(address)
+      await open()
       await tab("Структура")
       await window.getByRole("button", { name: "Прибрати: Місяць" }).click()
+      await page.goBack()
+      await page.getByRole("button", { name: "Лишитися", exact: true }).click()
+      await expect(window).toBeVisible()
       await window.getByRole("button", { name: "Скасувати" }).click()
       await page.getByRole("button", { name: "Вийти", exact: true }).click()
       await expect(window).toHaveCount(0)

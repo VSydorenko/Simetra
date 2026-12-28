@@ -17,6 +17,7 @@ import {
 import { ReportHost, useDeviceSetting, useNavigation } from "simetra/ui"
 import { isSame, lastOf, opened, withChoice } from "./frame/record-lists"
 import { useVisit } from "./frame/visit"
+import { useReportSettingsOver } from "./record-window"
 import { newView, type ReportStartState } from "./navigation"
 
 /*
@@ -131,6 +132,8 @@ export function ReportPage({ report }: { report: string }): ReactElement {
     },
     [here, setPages]
   )
+  const path = useMatch({ strict: false, select: (match) => match.pathname })
+  const settingsPlace = useReportSettingsOver(report, view, path)
   const { openReport } = useNavigation()
   const openAgain = (choice: ReportChoice) =>
     openReport(report)?.({
@@ -143,7 +146,7 @@ export function ReportPage({ report }: { report: string }): ReactElement {
   return createElement(ReportHost, {
     // Інший екземпляр — інший екран: набране в попередньому сюди не переходить.
     key: view ?? "",
-    ...{ report, page: true },
+    ...{ report, page: true, settingsPlace },
     instance: isReady && view !== undefined ? view : null,
     initial:
       start?.choice ??

@@ -14,6 +14,7 @@ import { Button } from "../primitives/button"
 import { Select } from "../primitives/select"
 import { PeriodPicker } from "../result/period-picker"
 import { QuickFilters } from "./quick-filters"
+import { SettingsWindow } from "./settings/settings-window"
 import type { ReportScreen } from "./use-report-screen"
 
 export interface ReportFrameProps {
@@ -34,7 +35,7 @@ export interface ReportFrameProps {
 
 /** The place of a report: its parts take their look from it. */
 export function ReportFrame(props: ReportFrameProps): ReactElement {
-  const { entry, name, report } = props.screen
+  const { entry, name, report, settings } = props.screen
   const labelledby = props["aria-labelledby"]
   return createElement(
     "section",
@@ -48,7 +49,13 @@ export function ReportFrame(props: ReportFrameProps): ReactElement {
         ? { "aria-label": name }
         : { "aria-labelledby": labelledby }),
     },
-    props.children
+    props.children,
+    settings.isOpen
+      ? createElement(SettingsWindow, {
+          ...{ screen: props.screen, start: settings.start },
+          onClose: settings.close,
+        })
+      : null
   )
 }
 

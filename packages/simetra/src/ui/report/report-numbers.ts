@@ -1,4 +1,4 @@
-import { createElement, useMemo, useState, type ReactElement } from "react"
+import { createElement, useMemo, type ReactElement } from "react"
 import type { UseReportResult } from "simetra/data/react"
 import {
   momentToZonedTime,
@@ -18,8 +18,6 @@ import { Notice } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { usePeriodText } from "../result/period-picker"
 import { useCellMenu } from "./cell-menu"
-import type { RuleStart } from "./settings/rules-tab"
-import { SettingsWindow } from "./settings/settings-window"
 import { FilterText } from "./filter-text"
 import { FormedAt } from "./formed-at"
 import {
@@ -202,14 +200,13 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     : status === "idle" && props.screen.isOutdated
       ? (["report.idle", "report.outdated"] as const)
       : (WORDS[status] ?? [])
-  const [asked, setAsked] = useState<{ rule: RuleStart; of: unknown }>()
-  const askRule = (rule: RuleStart) => setAsked({ rule, of: result })
   const { menuOf, window } = useCellMenu(
     ...([applied, context, report.resultLook] as const),
-    { toggle: props.screen.toggleRule, ask: askRule }
+    {
+      toggle: props.screen.toggleRule,
+      ask: (rule) => props.screen.settings.open({ rule }),
+    }
   )
-  // Вікно з правилом живе разом із числами, про які питали.
-  const isAsked = asked !== undefined && asked.of === result
   return createElement(
     "div",
     { className: "simetra-report__out" },
@@ -232,13 +229,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
           state: SHEET_STATE[status],
         })
       : null,
-    hasSheet ? window : null,
-    hasSheet && isAsked
-      ? createElement(SettingsWindow, {
-          ...{ screen: props.screen, start: { rule: asked.rule } },
-          onClose: () => setAsked(undefined),
-        })
-      : null
+    hasSheet ? window : null
   )
 }
 

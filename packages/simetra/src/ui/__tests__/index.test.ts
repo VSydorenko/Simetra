@@ -108,6 +108,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "ReportQuick",
     "ReportScreen",
     "ReportScreenOptions",
+    "ReportSettingsPlace",
     "ReportSheet",
     "ReportSheetProps",
     "ResultCell",
