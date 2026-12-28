@@ -3,8 +3,10 @@ import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   compileFilter,
   filterCollator,
+  reportCellSettings,
   reportDrillSettings,
   reportFieldColumns,
+  reportGroupSettings,
   type ReportDrill,
   type ReportKeyPart,
   type ReportKeyValue,
@@ -168,8 +170,12 @@ describe("reportDrillSettings: the period", () => {
 
   it("a name means the day of the result in the zone of the project", () => {
     const named = { period: { named: "thisMonth" as const } }
-    // Без періоду в ключі назва лишається назвою.
-    expect(period([], named)).toEqual(named.period)
+    // Без періоду в ключі теж дати: завтра назва означала б інші дні.
+    expect(period([], named)).toEqual({ from: "2026-04-01", to: "2026-04-30" })
+    expect(period([], { period: { named: "today" } })).toEqual({
+      from: "2026-04-01",
+      to: "2026-04-01",
+    })
     expect(period([month("2026-04-01")], named)).toEqual({
       from: "2026-04-01",
       to: "2026-04-30",
@@ -322,6 +328,19 @@ describe("reportDrillSettings: the rest of the settings", () => {
     expect(prepared(result)).not.toHaveProperty("error")
   })
 
+  it("does not repeat a condition the report has already", () => {
+    const seven = at("count", text("7"))
+    const where = { attribute: field("count"), op: "eq" as const, value: 7 }
+    const other = { attribute: field("active"), op: "eq" as const, value: true }
+    for (const filters of [[{ where }], [{ where: { and: [other, where] } }]])
+      expect(drill([seven], { filters })).toMatchObject({ filters })
+    // Під «або» умова нічого не закріплює.
+    const either = [{ where: { or: [other, where] } }]
+    expect(drill([seven], { filters: either })).toMatchObject({
+      filters: [...either, { where }],
+    })
+  })
+
   it("drops the order for a drill by the period or the document", () => {
     const by = (group: ReportDrill["group"]) =>
       drill([], { order: order() }, group)
@@ -354,5 +373,62 @@ describe("reportDrillSettings: the rest of the settings", () => {
     expect(drill([{ field: foreign, value: { type: "empty" } }])).toMatchObject(
       { code: "report.drill-field", field: foreign }
     )
+  })
+})
+
+describe("reportCellSettings and reportGroupSettings", () => {
+  const settings = (): ReportSettings => ({
+    variant: report().variants[0]!.id,
+    period: { from: "2026-01-15", to: "2026-05-10" },
+    parts: [
+      {
+        rows: [{ groups: [{ field: field("count") }] }],
+        measures: [measure("closing")],
+      },
+    ],
+    measures: [measure("opening")],
+    order: [{ by: measure("opening"), direction: "desc" }],
+  })
+
+  it("a cell narrows the report and leaves its groups, measures and order", () => {
+    const result = reportCellSettings({
+      applied: {
+        report: report().id,
+        readHash: report().readHash,
+        settings: settings(),
+        period: { from: null, to: null },
+        scopes: [],
+        formedAt: FORMED,
+      },
+      timezone: "Europe/Kyiv",
+      columns,
+      key: [at("count", text("7")), month("2026-02-01")],
+    })
+    expect(result).toEqual({
+      settings: {
+        ...settings(),
+        period: { from: "2026-02-01", to: "2026-02-28" },
+        filters: [{ where: { attribute: field("count"), op: "eq", value: 7 } }],
+      },
+    })
+  })
+
+  it("a new group goes under the rows; the order does not outlive a time group", () => {
+    const item = { field: field("item") }
+    const [part] = settings().parts
+    const rows = (group: object) => [
+      { ...part, rows: [{ groups: [{ field: field("count") }, group] }] },
+    ]
+    expect(reportGroupSettings(settings(), item)).toEqual({
+      settings: { ...settings(), parts: rows(item) },
+    })
+    const period = { field: field("period"), step: "month" as const }
+    const { order: _, ...rest } = settings()
+    expect(reportGroupSettings(settings(), period)).toEqual({
+      settings: { ...rest, parts: rows(period) },
+    })
+    expect(
+      reportGroupSettings(settings(), { field: field("count") })
+    ).toMatchObject({ refused: { code: "report.drill-group" } })
   })
 })

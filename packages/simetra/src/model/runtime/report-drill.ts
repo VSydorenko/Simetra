@@ -17,7 +17,7 @@ import {
 } from "./report"
 
 /*
- * Розшифровка клітинки звіту: той самий звіт, звужений до ланцюга клітинки й
+ * Дії з клітинкою звіту. Розшифровка: той самий звіт, звужений до ланцюга клітинки й
  * згрупований за іншим полем. Одна функція для екрана й доказу «підсумок
  * розшифровки дорівнює клітинці»: друга копія правила розійшлася б із числом.
  */
@@ -43,8 +43,8 @@ export interface ReportDrillRefusal {
   field?: string
 }
 
-/** What a cell of a report is drilled down with. */
-export interface ReportDrill {
+/** A cell of a report and what its key is read with. */
+export interface ReportCellPlace {
   /** `applied` of the result the cell stands in. */
   applied: ReportApplied
   /** `timezone` of the catalog. */
@@ -56,9 +56,22 @@ export interface ReportDrill {
   columns: ReadonlyMap<string, CatalogEntryAttribute>
   /** `key` of the row and `path` of the column of the cell, together. */
   key: readonly ReportKeyPart[]
-  /** What to break the cell down by; `step` only of `period`. */
-  group: { field: string; step?: ReportPeriodStep }
 }
+
+/** What to break the numbers down by; `step` only of `period`. */
+export interface ReportDrillGroup {
+  field: string
+  step?: ReportPeriodStep
+}
+
+/** What a cell of a report is drilled down with. */
+export interface ReportDrill extends ReportCellPlace {
+  group: ReportDrillGroup
+}
+
+/** New settings, or why there are none. */
+export type ReportDrillResult =
+  { settings: ReportSettings } | { refused: ReportDrillRefusal }
 
 const refuse = (
   code: ReportDrillRefusal["code"],
@@ -107,25 +120,31 @@ const common = (a: PeriodDates, b: PeriodDates): PeriodDates => ({
   to: a.to === null || (b.to !== null && b.to < a.to) ? b.to : a.to,
 })
 
+/** Чи людина вже поставила цю умову: другою вона нічого не звузить. */
+const holds = (filters: ReportSettings["filters"], where: Filter): boolean => {
+  const text = JSON.stringify(where)
+  const has = (node: Filter): boolean =>
+    JSON.stringify(node) === text || ("and" in node && node.and.some(has))
+  return (filters ?? []).some((filter) => has(filter.where as Filter))
+}
+
 /**
- * The settings that break one cell of a report down by another field: the
- * filters of the report and those of the cell, the period of the cell, and the
- * measures of the part. The total of the formed report is the cell. A cell that
- * cannot be written as settings is refused with a value, never widened.
+ * The settings of a report narrowed to one cell: its filters and those of the
+ * cell, and the period of the cell in dates. Groups, measures and order stay.
+ * A part of the key narrows to that part alone. A cell that cannot be written as
+ * settings is refused with a value, never widened.
  */
-export function reportDrillSettings({
+export function reportCellSettings({
   applied,
   timezone,
   columns,
   key,
-  group,
-}: ReportDrill):
-  { settings: ReportSettings } | { refused: ReportDrillRefusal } {
-  const { variant, period, parts, measures, filters, order } = applied.settings
-  if (!columns.has(group.field))
-    return refuse("report.drill-field", group.field)
+}: ReportCellPlace): ReportDrillResult {
+  const { settings } = applied
   const own: { where: Filter }[] = []
-  let dates: PeriodDates | undefined
+  // Назву періоду розкриває момент результату, а не «зараз»: завтра «сьогодні»
+  // було б уже іншим днем, а число на екрані — вчорашнє.
+  let dates = periodDates(settings.period, timezone, applied.formedAt)
   for (const part of key) {
     const { field, step, value } = part
     const column = columns.get(field)
@@ -133,7 +152,7 @@ export function reportDrillSettings({
     if (reportStandardFieldOf(field) !== "period") {
       const where = conditionOf(part, column)
       if (where === undefined) return refuse("report.drill-value", field)
-      own.push({ where })
+      if (!holds(settings.filters, where)) own.push({ where })
       continue
     }
     if (
@@ -144,35 +163,83 @@ export function reportDrillSettings({
     ) {
       return refuse("report.drill-value", field)
     }
-    // Назву періоду розкриває момент результату, а не «зараз»: після півночі
-    // «сьогодні» було б уже іншим днем.
-    dates = common(
-      dates ?? periodDates(period, timezone, applied.formedAt),
-      periodStepDates(value.value, step)
-    )
+    dates = common(dates, periodStepDates(value.value, step))
     if (dates.from !== null && dates.to !== null && dates.from > dates.to) {
       return refuse("report.drill-period", field)
     }
   }
-  const joined = [...(filters ?? []), ...own]
+  const joined = [...(settings.filters ?? []), ...own]
   if (
     joined.length > 1 &&
-    !filterWithinLimits({ and: joined.map(({ where }) => where) })
+    !filterWithinLimits({ and: joined.map(({ where }) => where as Filter) })
   ) {
     return refuse("report.drill-limits")
   }
+  return {
+    settings: {
+      ...settings,
+      period: dates,
+      ...(joined.length === 0 ? {} : { filters: joined }),
+    },
+  }
+}
+
+/** Налаштування з новою групою; `rows` і `measures` — уже з нею. */
+function grouped(
+  { order, ...settings }: ReportSettings,
+  { field }: ReportDrillGroup
+): ReportDrillResult {
   // Порядок рядків періоду й документа — часовий: у ньому наростає залишок.
-  const ordered =
-    reportStandardFieldOf(group.field) === undefined ? order : undefined
-  const settings = reportSettingsSchema.safeParse({
-    variant,
-    period: dates ?? period,
-    parts: [{ rows: [{ groups: [group] }] }],
-    measures: parts[0]!.measures ?? measures,
-    ...(joined.length === 0 ? {} : { filters: joined }),
+  const ordered = reportStandardFieldOf(field) === undefined ? order : undefined
+  const result = reportSettingsSchema.safeParse({
+    ...settings,
     ...(ordered === undefined ? {} : { order: ordered }),
   })
-  return settings.success
-    ? { settings: settings.data }
-    : refuse("report.drill-group", group.field)
+  return result.success
+    ? { settings: result.data }
+    : refuse("report.drill-group", field)
+}
+
+/**
+ * The settings that break one cell of a report down by another field: those of
+ * {@link reportCellSettings} with this field as the only group and the measures
+ * of the part. The total of the formed report is the cell.
+ */
+export function reportDrillSettings({
+  group,
+  ...place
+}: ReportDrill): ReportDrillResult {
+  if (!place.columns.has(group.field))
+    return refuse("report.drill-field", group.field)
+  const cell = reportCellSettings(place)
+  if ("refused" in cell) return cell
+  const { settings } = cell
+  return grouped(
+    {
+      ...settings,
+      parts: [{ rows: [{ groups: [group] }] }],
+      measures: settings.parts[0]!.measures ?? settings.measures,
+    },
+    group
+  )
+}
+
+/** The settings of the same report with one more group under its rows. */
+export function reportGroupSettings(
+  settings: ReportSettings,
+  group: ReportDrillGroup
+): ReportDrillResult {
+  return grouped(
+    {
+      ...settings,
+      parts: settings.parts.map((part) => ({
+        ...part,
+        rows: part.rows.map((block) => ({
+          ...block,
+          groups: [...block.groups, group],
+        })),
+      })),
+    },
+    group
+  )
 }
