@@ -471,6 +471,27 @@ function defaultsOf(object: RuntimeObject, op: RowOperation): LogicalRow {
   return content.values
 }
 
+/** Шлях першого `undefined` серед значень шапки й клітинок рядків. */
+function undefinedAt(
+  values: unknown,
+  sections: Record<string, unknown>
+): string | undefined {
+  const nameIn = (row: unknown) =>
+    isPlainObject(row)
+      ? Object.keys(row).find((name) => row[name] === undefined)
+      : undefined
+  const attribute = nameIn(values)
+  if (attribute !== undefined) return attribute
+  for (const [section, lines] of Object.entries(sections)) {
+    if (!Array.isArray(lines)) continue
+    for (const [i, line] of (lines as unknown[]).entries()) {
+      const cell = nameIn(line)
+      if (cell !== undefined) return `${section}.${i}.${cell}`
+    }
+  }
+  return undefined
+}
+
 /**
  * Що повернув хук, або текст його дефекту. Текст іде причиною в журнал і
  * називає місце, а не значення. `known` — ключі рядків чернетки, яку хук
@@ -565,6 +586,13 @@ function judgedResult(
     }
     sections[name] = keyed
   }
+  const missing = undefinedAt(values, sections)
+  if (missing !== undefined)
+    return defect(
+      `undefined at ${missing}`,
+      "undefined is no value: a price that was not found must not leave the old one in place.",
+      `Return null to empty ${missing}, or leave the key out to keep what stands there.`
+    )
   const content = contentOf(object, op, {
     ...(values === undefined ? {} : { values: values as LogicalRow }),
     tabularSections: sections as Sections,
