@@ -2,7 +2,7 @@ import {
   CommandFailure,
   fittingReportChoice,
   reportRequestSettings,
-  reportVariantSettings,
+  reportStartSettings,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CommandError,
@@ -281,7 +281,7 @@ function createInstance(
     start.initial && fittingReportChoice(entry, columns, start.initial)
   let choice: ReportChoice =
     opened === undefined
-      ? { settings: reportVariantSettings(entry.variants[0]!) }
+      ? { settings: reportStartSettings(entry.variants[0]!) }
       : {
           ...{ settings: opened.settings, off: opened.off, look: opened.look },
           own: start.initial?.own,

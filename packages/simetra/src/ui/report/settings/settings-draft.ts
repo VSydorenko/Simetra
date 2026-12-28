@@ -136,7 +136,7 @@ export function setFilters(
   void before
   return {
     ...draft,
-    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
+    // Порядок ключів — як у `reportStartSettings`: налаштування рівняють текстом.
     settings: {
       ...settings,
       ...(filters.length === 0 ? {} : { filters: [...filters] }),
@@ -166,7 +166,7 @@ export const setPartOrder = (
 export const setTitle = (
   draft: SettingsDraft,
   part: number,
-  title: string
+  title: Part["title"]
 ): SettingsDraft =>
   changePart(draft, part, { title: title === "" ? undefined : title })
 

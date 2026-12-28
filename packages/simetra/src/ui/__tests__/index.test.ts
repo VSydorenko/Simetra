@@ -283,6 +283,7 @@ it("simetra/ui/model exports exactly the public names, types included", () => {
     "lineTotals",
     "linesInOrder",
     "loadObjectForm",
+    "localizedText",
     "momentPeriodText",
     "numberText",
     "objectFormChange",

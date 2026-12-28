@@ -37,6 +37,7 @@ export {
   reportStandardColumns,
   reportName,
   reportRef,
+  reportStartSettings,
   reportVariantSettings,
   runtimeReportSchema,
   type CatalogEntryReport,

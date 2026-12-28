@@ -1,7 +1,8 @@
 import { Plus } from "lucide-react"
 import { createElement, Fragment, useId, type ReactElement } from "react"
-import { REPORT_TITLE_MAX } from "simetra/model"
-import { useTexts } from "../../messages"
+import { REPORT_TITLE_MAX, type LocalizedString } from "simetra/model"
+import { localizedText } from "simetra/ui/model"
+import { useTextOptions, useTexts } from "../../messages"
 import { Button } from "../../primitives/button"
 import { TextInput } from "../../primitives/input"
 import { Tabs } from "../../primitives/tabs"
@@ -51,17 +52,24 @@ export function PartPane(
     name: string
     tab: string
     onTab(this: void, tab: string): void
+    /** The titles of the developer the person has changed, by the key of the part. */
+    titles: Map<string, LocalizedString>
     choices: FieldChoices
     /** Own measures and order switched off while the window is open, by the key of the part. */
     aside: Map<string, PartAside>
   }
 ): ReactElement {
-  const { screen, draft, refusals, onChange, item, name, tab, onTab, aside } =
-    props
+  const { screen, draft, refusals, onChange } = props
+  const { item, name, tab, onTab, aside, titles } = props
   const { message } = useTexts()
   const id = useId()
   const { at, part } = item
   const own = part.measures
+  const options = useTextOptions()
+  const shown =
+    typeof part.title === "string"
+      ? part.title
+      : localizedText(part.title, options)
   const kept = aside.get(item.key) ?? {}
   const keep = (what: PartAside) =>
     void aside.set(item.key, { ...kept, ...definedOf(what) })
@@ -174,10 +182,20 @@ export function PartPane(
       ),
       createElement(TextInput, {
         id: `${id}-title`,
-        value: part.title ?? "",
+        value: shown ?? "",
         placeholder: name,
         maxLength: REPORT_TITLE_MAX,
-        onChange: (event) => onChange(setTitle(draft, at, event.target.value)),
+        onChange: ({ target: { value } }) => {
+          if (part.title !== undefined && typeof part.title !== "string")
+            titles.set(item.key, part.title)
+          // Та сама назва розробника лишається назвою всіма мовами.
+          const declared = titles.get(item.key)
+          const isSame =
+            declared !== undefined &&
+            value !== "" &&
+            localizedText(declared, options) === value
+          onChange(setTitle(draft, at, isSame ? declared : value))
+        },
       })
     ),
     createElement(Tabs, {

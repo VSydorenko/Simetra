@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { parseStandardElementId } from "../schemas/element-id"
+import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { LIMIT_REASONS } from "./errors"
 import { periodSelectionSchema } from "./period-selection"
@@ -1079,7 +1080,8 @@ export type ReportRequestSettings = z.infer<typeof reportRequestSettingsSchema>
 
 /**
  * Settings as a person keeps them: those of a request, and of each part its
- * title and the filters the person switched off.
+ * title and the filters the person switched off. The title is the text of the
+ * person or, as declared, the texts of the developer.
  */
 export const reportSettingsSchema = z
   .strictObject({
@@ -1087,7 +1089,11 @@ export const reportSettingsSchema = z
     ...reportBodyShape(REPORT_NAMING_BY_ID, {
       filters: requestFilters,
       own: {
-        title: z.string().max(REPORT_TITLE_MAX).optional(),
+        // Назва розробника їде з частиною усіма мовами: мову обирає екран, а
+        // пересунута чи вилучена частина свою назву тримає.
+        title: z
+          .union([z.string().max(REPORT_TITLE_MAX), localizedStringSchema])
+          .optional(),
         off: requestFilters.optional(),
       },
     }),

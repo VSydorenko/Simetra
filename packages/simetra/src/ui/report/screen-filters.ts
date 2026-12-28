@@ -342,7 +342,7 @@ export function withRow(
     (a, b) => place(a) - place(b)
   )
   return {
-    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
+    // Порядок ключів — як у `reportStartSettings`: налаштування рівняють текстом.
     settings: {
       ...body,
       ...(filters.length === 0 ? {} : { filters }),
@@ -425,7 +425,8 @@ export function isChanged(
     canonical([
       parts.map(({ title, filters: own, ...part }) => ({
         ...{ ...part, filters: joined(own) },
-        // Назва розробника — усіма мовами й у налаштування не йде.
+        // Назва розробника — не зміна людини: перейменовану згодом відкритий
+        // звіт не назве «Зміненим».
         title: typeof title === "string" ? title : undefined,
         // Вимкнене чисел не міняло, як і вимкнене всього звіту.
         off: undefined,

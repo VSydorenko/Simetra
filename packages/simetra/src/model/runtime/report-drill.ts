@@ -225,9 +225,12 @@ function grouped(
     parts: settings.parts.map((one) => ({ ...one })),
   }
   // Порядок рядків періоду й документа — часовий: у ньому наростає залишок.
+  // Власний порядок частини стоїть замість спільного: тоді спільний тут не діяв, а
+  // іншим частинам він потрібен.
   if (reportStandardFieldOf(field) !== undefined) {
-    delete all.order
-    delete all.parts[part]!.order
+    const own = all.parts[part]!
+    if (own.order === undefined) delete all.order
+    else delete own.order
   }
   const result = reportSettingsSchema.safeParse(all)
   return result.success

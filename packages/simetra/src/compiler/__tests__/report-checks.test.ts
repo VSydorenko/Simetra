@@ -388,6 +388,19 @@ describe("report checks", () => {
     [SUM_MAX + 1, 1, "order", [at("report.limits", "/variants/0/measures")]],
     [SUM_MAX, 1, "filters", []],
     [SUM_MAX + 1, 1, "filters", [at("report.limits", "/variants/0/measures")]],
+    // Мутація: рахують лише спільні порядок і відбори.
+    [SUM_MAX, 1, "part order", []],
+    [
+      SUM_MAX + 1,
+      1,
+      "part order",
+      [at("report.limits", "/variants/0/measures")],
+    ],
+    [SUM_MAX, 1, "part filters", []],
+    [
+      ...([SUM_MAX + 1, 1, "part filters"] as const),
+      [at("report.limits", "/variants/0/measures")],
+    ],
   ])(
     "a variant over %i different aggregates, %i of them only in %s",
     async (count, beside, place, expected) => {
@@ -412,14 +425,18 @@ describe("report checks", () => {
             ]
             r.variants[0]!.measures = ["total"]
             const others = names.slice(0, beside)
-            r.variants[0]!.order =
-              place === "order"
-                ? others.map((by) => ({ by, direction: "asc" }))
-                : []
-            if (place === "filters")
-              r.variants[0]!.filters = others.map((attribute) => ({
-                where: { attribute, op: "gt", value: "0" },
-              }))
+            const isPart = place.startsWith("part")
+            const own = place.endsWith("order")
+              ? { order: others.map((by) => ({ by, direction: "asc" })) }
+              : {
+                  filters: others.map((attribute) => ({
+                    where: { attribute, op: "gt", value: "0" },
+                  })),
+                }
+            Object.assign(
+              ...([r.variants[0]!, { order: [] }] as const),
+              isPart ? { parts: [{ rows: [], ...own }] } : own
+            )
           },
           (register) => {
             for (let i = 0; i < 5; i++) {
@@ -754,27 +771,34 @@ describe("the period and the document of a variant", () => {
     expect(await refusals(inVariant(patch))).toEqual(expected)
   })
 
-  it("a document outside the catalog is refused where it is named", async () => {
-    const found = kitchenSink()
-    const report = JSON.parse(found.get(REPORT_FILE)!) as {
-      variants: { parts: object[] }[]
+  // Мутація: місця документа шукають лише в деревах, спільних відборах і порядку.
+  it.each([
+    [{ rows: [recorder] }, "rows/0/field"],
+    [{ rows: [], order: [{ by: "recorder", direction: "asc" }] }, "order/0/by"],
+  ])(
+    "a document outside the catalog is refused where a part names it: %j",
+    async (part, place) => {
+      const found = kitchenSink()
+      const report = JSON.parse(found.get(REPORT_FILE)!) as {
+        variants: { parts: object[] }[]
+      }
+      report.variants[0]!.parts = [part]
+      found.set(REPORT_FILE, JSON.stringify(report))
+      const { model, diagnostics } = await compile(found)
+      expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+      const sale = model!.objects.find((o) => o.name === "Sale")!.id
+      const without = {
+        ...model!,
+        catalogCommands: model!.catalogCommands.filter(
+          (c) => c.objectId !== sale
+        ),
+      }
+      expect(without.catalogCommands).not.toHaveLength(0)
+      expect(reportDiagnostics(without, buildRuntimeCatalog(without))).toEqual([
+        expect.objectContaining(
+          at("report.recorder-unavailable", `/variants/0/parts/0/${place}`)
+        ),
+      ])
     }
-    report.variants[0]!.parts = [{ rows: [recorder] }]
-    found.set(REPORT_FILE, JSON.stringify(report))
-    const { model, diagnostics } = await compile(found)
-    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    const sale = model!.objects.find((o) => o.name === "Sale")!.id
-    const without = {
-      ...model!,
-      catalogCommands: model!.catalogCommands.filter(
-        (c) => c.objectId !== sale
-      ),
-    }
-    expect(without.catalogCommands).not.toHaveLength(0)
-    expect(reportDiagnostics(without, buildRuntimeCatalog(without))).toEqual([
-      expect.objectContaining(
-        at("report.recorder-unavailable", "/variants/0/parts/0/rows/0/field")
-      ),
-    ])
-  })
+  )
 })

@@ -561,7 +561,7 @@ describe("reportCellSettings and reportGroupSettings", () => {
     expect(rowsOf([1], { field: first })).toHaveLength(2)
   })
 
-  it("the order does not outlive a time field, that of the part too", () => {
+  it("the order does not outlive a time field: that of the part, or the shared one it hears", () => {
     const period = { field: field("period"), step: "month" as const }
     const [part] = settings().parts
     const own = {
@@ -570,11 +570,16 @@ describe("reportCellSettings and reportGroupSettings", () => {
     }
     expect(reportGroupSettings(own, period, { part: 0, node: [0] })).toEqual({
       settings: {
+        // Спільний тут не діяв, а іншим частинам він потрібен.
         ...settings(),
-        order: undefined,
         parts: [{ ...part, rows: [{ field: field("count"), rows: [period] }] }],
       },
     })
+    const shared = reportGroupSettings(settings(), period, {
+      ...{ part: 0, node: [0] },
+    })
+    expect(settings()).toHaveProperty("order")
+    expect(shared).not.toHaveProperty("settings.order")
   })
 
   it("a cell is refused when its condition with the filters of a part is over the limits", () => {

@@ -197,6 +197,37 @@ describe("a replaced one", () => {
     expect([[...moved], gone]).toEqual([[[SUM, NEW]], []])
   })
 
+  // Мутації: порядок чи відбори частини читають без заміни.
+  it("stands in what a part has of its own, and a gone measure leaves its order", () => {
+    const own = {
+      rows: [],
+      order: [{ by: SUM, direction: "asc" as const }],
+      filters: [{ where: { attribute: SUM, op: "gt" as const, value: "1" } }],
+    }
+    const body = {
+      ...BODY,
+      settings: { ...BODY.settings, parts: [own] },
+    }
+    const moved = read(
+      reportOf(FIELDS, [
+        { id: NEW, name: "sum", replaces: [SUM] },
+        MEASURES[1]!,
+      ]),
+      undefined,
+      body
+    )
+    expect(moved.settings.parts).toEqual([
+      {
+        ...{ rows: [], order: [{ by: NEW, direction: "asc" }] },
+        filters: [{ where: { ...own.filters[0]!.where, attribute: NEW } }],
+      },
+    ])
+    expect([moved.stuck, moved.gone]).toEqual([[], []])
+    const lost = read(reportOf(FIELDS, [MEASURES[1]!]), undefined, body)
+    expect(lost.settings.parts[0]!.order).toEqual([])
+    expect(lost.stuck).toEqual(own.filters)
+  })
+
   it("stands once where both were", () => {
     const { settings, isEmpty } = read(
       reportOf(FIELDS, [{ ...MEASURES[1]!, replaces: [SUM] }])
