@@ -229,10 +229,10 @@ export const OBJECT_COMPATIBILITY_RULES = {
   // T3 режим у SQL не кладе: старий хост лише покаже старий режим картки,
   // а повторне відкриття судить `operations`.
   saveMode: "notJudged",
-  // Лише назва регістра у відмові: старий хост дасть `command.internal`.
-  recordKeys: "notJudged",
   // Хост виконує власний код, тож зміна складу хуків не потребує `apply`.
   filling: "notJudged",
+  // Лише назва регістра у відмові: старий хост дасть `command.internal`.
+  recordKeys: "notJudged",
   membership: "equal",
   numbering: "equal",
   documentBody: "equal",

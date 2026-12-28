@@ -858,8 +858,8 @@ function runtimeObject(
       object.kind,
       object.data as { saveMode?: SaveMode }
     ),
-    ...recordKeysOf(object.id, facts.model),
     ...fillingOf(object),
+    ...recordKeysOf(object.id, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {

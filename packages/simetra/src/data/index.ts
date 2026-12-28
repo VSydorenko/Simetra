@@ -11,6 +11,7 @@ export {
   type DataErrorCode,
   type DataStateCode,
 } from "./errors"
+export type { FillOptions, FillOutcome, FillRequest, FillTarget } from "./fill"
 export {
   createDataRuntime,
   type DataLogEntry,
