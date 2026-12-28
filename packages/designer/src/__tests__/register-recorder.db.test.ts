@@ -1,11 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import {
-  channelTopic,
-  type MetadataRef,
-  type ObjectModule,
-  type Operation,
-} from "simetra/model"
+import { channelTopic, type ObjectModule, type Operation } from "simetra/model"
 import { fromPgPool, type CommandRuntime } from "simetra/server"
 import { ORG_KIND_ID } from "../../../simetra/test/support"
 import { heldPostingTarget } from "./posting-runtime.support"
