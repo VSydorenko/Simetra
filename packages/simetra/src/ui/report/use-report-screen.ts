@@ -19,7 +19,7 @@ import {
   reportName,
   fittingReportLook,
   reportLookOf,
-  reportVariantSettings,
+  reportStartSettings,
   type CatalogEntryReport,
   type ReportLook,
 } from "simetra/model"
@@ -41,7 +41,6 @@ import {
   type SettingsDraft,
 } from "./settings/settings-draft"
 import type { SettingsStart } from "./settings/settings-window"
-import { withTitles } from "./sheet-part"
 
 type Variant = CatalogEntryReport["variants"][number]
 type ReportFilter = NonNullable<ReportStart["fixed"]>[number]
@@ -245,7 +244,6 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   }
   const { own, variant, probe } = useOwnVariants({
     ...{ instance, entry, columns, choice, declared, nameOf: nameNow },
-    titled: (of) => withTitles(of, entry, titleOf),
     isDateReady: () => ready.current,
     take(next, how) {
       // Дата, набрана для попереднього варіанта, у полі не лишається; той самий
@@ -314,7 +312,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       const found = entry.variants.find(({ id }) => id === value)
       if (found === undefined) return
       own.leave()
-      const settled = reportVariantSettings(found)
+      const settled = reportStartSettings(found)
       if (found === variant) {
         // Той самий варіант лишає змінений період: це вибір людини, і варіанта
         // він не змінював.

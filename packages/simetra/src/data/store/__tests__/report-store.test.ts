@@ -344,6 +344,22 @@ describe("the instances of a report", () => {
     store.close(REPORT.id, "a")
   })
 
+  // Мутація: під час формування назву не оновлено.
+  it("a title given while the report is formed stands by its numbers", async () => {
+    const { store, sent } = await overCore()
+    const handle = store.report(REPORT, "titled")
+    handle.subscribe(() => {})
+    const { settings } = handle.getSnapshot()
+    handle.form()
+    await settle()
+    const parts = [{ ...settings.parts[0]!, title: "Mine" }]
+    handle.choose({ settings: { ...settings, parts } })
+    await sent.at(-1)!.answer("1")
+    expect(handle.getSnapshot()).toMatchObject({
+      ...{ status: "ready", resultSettings: { parts } },
+    })
+  })
+
   it("is not formed while a filter it cannot take, or an empty list of measures, waits", async () => {
     const { store, sent } = await overCore()
     const { settings } = store.report(REPORT, "a").getSnapshot()

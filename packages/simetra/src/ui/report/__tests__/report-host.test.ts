@@ -866,6 +866,35 @@ describe("the menu of a cell", () => {
     expect(last().parts[0]!.order).toEqual([{ by: QUANTITY, direction: "asc" }])
   })
 
+  it("a drill of the second table is no table of the variant; the same report keeps the titles", async () => {
+    const [bare] = BY_CLIENT.parts
+    const parts = [
+      { ...bare!, title: { en: "Income" } },
+      {
+        ...{ ...bare!, title: { en: "Expense" } },
+        filters: [{ where: { attribute: STORE, op: "isNull" as const } }],
+      },
+    ]
+    const o = await withMenu({}, [byClient(), byClient()], {
+      ...ENTRY,
+      variants: [{ ...BY_CLIENT, parts }],
+    })
+    const last = () => o.started.at(-1)!.choice.settings.parts
+    const second = () => o.cell("165.000", 1)
+    fireEvent.click(second(), { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    await press('[data-region="report-drill"] button')
+    await later()
+    expect(last()).toHaveLength(1)
+    expect(last()[0]).not.toHaveProperty("title")
+    fireEvent.click(second(), { detail: 1 })
+    await later()
+    await press('[data-do="order"]')
+    await press('[data-do="order:asc"]')
+    expect(last()).toEqual(parts)
+  })
+
   it("with months in the columns only a finer step goes under the rows", async () => {
     const month = { field: PERIOD, step: "month" as const }
     const parts = [{ rows: [{ field: CLIENT }], cols: [month] }]

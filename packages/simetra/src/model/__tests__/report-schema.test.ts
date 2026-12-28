@@ -15,6 +15,11 @@ import {
   type ReportKeyValue,
   type ReportPeriodStep,
 } from "../runtime/report"
+import {
+  reportStartSettings,
+  reportVariantSettings,
+  type CatalogEntryReport,
+} from "../runtime/catalog-report"
 import { periodColumn, recorderColumns } from "../kinds/standard"
 import { reportSchema } from "../schemas/report"
 import { nested } from "./report-tree"
@@ -630,6 +635,23 @@ describe("what only the client reads", () => {
     expect(
       refusals(reportSettingsSchema, { ...settings(), parts: long })
     ).toEqual(["parts.0.title"])
+  })
+
+  it("a title of the developer goes with its part in all languages, and not to a request", () => {
+    const title = { uk: "Дохід", en: "Income" }
+    const { variant, ...body } = settings()
+    const declared = {
+      ...{ id: variant, name: "main", ...body },
+      parts: [{ ...body.parts[0]!, title }],
+    } as unknown as CatalogEntryReport["variants"][number]
+    const start = reportStartSettings(declared)
+    expect(start.parts[0]!.title).toEqual(title)
+    expect(reportSettingsSchema.parse(start)).toEqual(start)
+    expect(reportVariantSettings(declared)).toEqual(settings())
+    const none = [{ ...start.parts[0], title: {} }]
+    expect(refusals(reportSettingsSchema, { ...start, parts: none })).toEqual([
+      "parts.0.title",
+    ])
   })
 })
 

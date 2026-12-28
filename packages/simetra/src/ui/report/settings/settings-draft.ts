@@ -252,7 +252,7 @@ export function removeFilter(
   const kept = without(filters)
   return {
     ...draft,
-    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
+    // Порядок ключів — як у `reportStartSettings`: налаштування рівняють текстом.
     settings: {
       ...settings,
       ...(kept.length === 0 ? {} : { filters: kept }),
