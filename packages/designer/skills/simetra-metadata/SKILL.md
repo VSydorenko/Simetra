@@ -232,7 +232,7 @@ Attribute properties (an element of `attributes`):
   matching type, `{ "empty": true }` on an array (`"array": true`), or
   `{ "empty": "object" | "array" }` on a scalar `Json`.
 - `unique`: `true`, or `"ignoreCase"` on a scalar String or Text; never on a field of an independent
-  information register (`register.field-unique`: its record key is the scope, the dimensions and the period; several values per day, a change of `periodicity` over records: `references/information-registers.md`). `uniqueWithin`: `"owner"` or `"parent"`,
+  information register (`register.field-unique`: its record key is the scope, the dimensions and the period; several values per day, a change of `periodicity`, writing records from code (`write`): `references/information-registers.md`). `uniqueWithin`: `"owner"` or `"parent"`,
   only on a catalog's own attributes and only when the catalog has owners or a
   hierarchy. Write no cycle check: the database rejects a `parent` cycle from any writer; a `parent` change needs `READ COMMITTED`.
 - Numbers (scalar only): `nonNegative`, `positive`, `minValue`, `maxValue`. Column totals: `references/section-totals.md`.
