@@ -1,6 +1,7 @@
 import {
   parseStandardElementId,
   type CatalogEntry,
+  type CatalogEntryRegister,
   type CatalogRelatedList,
   type MetadataRef,
 } from "simetra/model"
@@ -102,3 +103,32 @@ export function relatedLists(
     ])
   )
 }
+
+/**
+ * Регістр, якого немає в каталозі клієнта. Суддя — готовий каталог, а не копія
+ * умов його побудови: інакше вони розійшлися б.
+ */
+export const isUnreadRegister = (
+  model: CompiledModel,
+  id: string | undefined,
+  registers: Pick<ReadonlySet<string>, "has">
+): boolean =>
+  model.contracts.registers.some(
+    ({ registerId }) => registerId === id && !registers.has(registerId)
+  )
+
+/**
+ * Виміри регістра, що посилаються на об'єкт, зокрема один із кількох видів
+ * цілі: за ними картка закріплює записи. Ресурс чи реквізит ключа не звужує, а
+ * рухи документа показує його власна вкладка.
+ */
+export const dimensionsOf = (
+  { fields }: Pick<CatalogEntryRegister, "fields">,
+  object: Pick<SourceObject, "id" | "kind" | "name">
+): readonly { id?: string | undefined; name: string }[] =>
+  fields.filter(
+    ({ role, ref, pair }) =>
+      role === "dimension" &&
+      (ref?.object === object.id ||
+        pair?.targets.some((t) => refKey(t.object) === refKey(object)))
+  )

@@ -132,7 +132,7 @@ function interfaceTargetOf(role: string | number | undefined): string {
     case "subsystem.nested":
       return "an object of kind Subsystem"
     case "presentation.relatedObject":
-      return "a catalog or a document (a related list shows only a kind with presentation)"
+      return "a catalog, a document or a register (a related list shows only what a person can open)"
     case "presentation.report":
       return "an object of kind Report"
     case "subsystem.object":
@@ -148,7 +148,7 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
     case "subsystem.nested":
       return "об'єкт виду Subsystem"
     case "presentation.relatedObject":
-      return "довідник або документ (пов'язаний список показує лише вид із поданням)"
+      return "довідник, документ або регістр (пов'язаний список показує лише те, що людина може відкрити)"
     case "presentation.report":
       return "об'єкт виду Report"
     case "subsystem.object":
@@ -3396,14 +3396,28 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.related-list-target": {
     en: (p) =>
-      `The related list names attribute "${p.attribute}" of ${p.sourceKind} "${p.source}", which is not a single reference to ${p.kind} "${p.object}"`,
+      p.register
+        ? `The related list names field "${p.attribute}" of ${p.sourceKind} "${p.source}", which is not a dimension that references ${p.kind} "${p.object}"`
+        : `The related list names attribute "${p.attribute}" of ${p.sourceKind} "${p.source}", which is not a single reference to ${p.kind} "${p.object}"`,
     uk: (p) =>
-      `Пов'язаний список називає реквізит "${p.attribute}" ${p.sourceKind} "${p.source}", а той не посилається одиночним посиланням на ${p.kind} "${p.object}"`,
+      p.register
+        ? `Пов'язаний список називає поле "${p.attribute}" ${p.sourceKind} "${p.source}", а це не вимір, що посилається на ${p.kind} "${p.object}"`
+        : `Пов'язаний список називає реквізит "${p.attribute}" ${p.sourceKind} "${p.source}", а той не посилається одиночним посиланням на ${p.kind} "${p.object}"`,
     hint: {
       en: (p) =>
-        `A related list goes through one header attribute that references the object of the form: a single Ref (not an array) or a standard reference field (owner, parent, author). ${p.attributes ? `Name one of: ${p.attributes}; or remove the element.` : `${p.sourceKind} "${p.source}" has none: remove the element.`}`,
+        `${p.register ? "The card shows the records of a register by one of its dimensions: a Ref to the object of the form, alone or among several allowedTypes. A resource, an attribute and the recorder do not fit." : "A related list goes through one header attribute that references the object of the form: a single Ref (not an array) or a standard reference field (owner, parent, author)."} ${p.attributes ? `Name one of: ${p.attributes}; or remove the element.` : `${p.sourceKind} "${p.source}" has none: remove the element.`}`,
       uk: (p) =>
-        `Пов'язаний список іде за одним реквізитом шапки, що посилається на об'єкт форми: одиночним Ref (не масивом) або стандартним полем-посиланням (власник, батько, автор). ${p.attributes ? `Назвіть один з: ${p.attributes}; або приберіть елемент.` : `У ${p.sourceKind} "${p.source}" таких немає: приберіть елемент.`}`,
+        `${p.register ? "Картка показує записи регістра за одним його виміром: посиланням Ref на об'єкт форми, єдиним або серед кількох allowedTypes. Ресурс, реквізит і реєстратор не годяться." : "Пов'язаний список іде за одним реквізитом шапки, що посилається на об'єкт форми: одиночним Ref (не масивом) або стандартним полем-посиланням (власник, батько, автор)."} ${p.attributes ? `Назвіть один з: ${p.attributes}; або приберіть елемент.` : `У ${p.sourceKind} "${p.source}" таких немає: приберіть елемент.`}`,
+    },
+  },
+  "form.related-list-register-unread": {
+    en: (p) =>
+      `The related list names ${p.kind} "${p.name}", which is not in the client catalog: no document of its recorderTypes is there`,
+    uk: (p) =>
+      `Пов'язаний список називає ${p.kind} "${p.name}", а його немає в каталозі клієнта: там немає жодного документа з його recorderTypes`,
+    hint: {
+      en: "A form shows only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the element.",
+      uk: "Форма показує лише регістр, який є в каталозі клієнта. Додайте в recorderTypes документ із каталогу клієнта (у проєкті без ролей їх там немає: оголосіть роль) або приберіть елемент.",
     },
   },
   "form.report-field-target": {
