@@ -4256,11 +4256,12 @@
     gap: calc(var(--spacing) * 3);
   }
 
-  /* Відбори вікна: поле, умова, значення; у всіх рядків ті самі колонки */
+  /* Відбори вікна: поле, умова, значення; у всіх рядків ті самі колонки. Умова
+     вміщає найдовше слово переліку: обрізані «не більше» й «не менше» однакові */
   .simetra-lines__line {
     display: grid;
     grid-template-columns:
-      auto minmax(0, 1.4fr) calc(var(--spacing) * 31) minmax(0, 2fr)
+      auto minmax(0, 1.4fr) calc(var(--spacing) * 37) minmax(0, 2fr)
       calc(var(--spacing) * 24) auto;
     align-items: center;
     gap: calc(var(--spacing) * 2);
@@ -5364,8 +5365,7 @@
 
     /* Назва й хрестик — рядком, умова й значення — під ними */
     .simetra-lines__line {
-      /* Умова «не більше за» мусить читатись цілою */
-      grid-template-columns: auto minmax(0, 5fr) minmax(0, 4fr) auto;
+      grid-template-columns: auto minmax(0, 3fr) minmax(0, 2fr) auto;
       padding-block: calc(var(--spacing) * 1.5);
     }
 
