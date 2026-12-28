@@ -13,7 +13,10 @@ import {
   REGISTER_ID,
   registerCatalog,
   RATES_ID,
+  PRICES_ID,
+  prices,
   recordsCatalog,
+  writeCatalog,
 } from "./register-fixtures"
 
 const catalog = runtimeCatalogSchema.parse({
@@ -603,5 +606,64 @@ describe("checkCompatibility: a register read part (client-data «Звірка �
         })
       )
     ).toEqual(staleOf(UNKNOWN))
+  })
+})
+
+describe("checkCompatibility: write of a register", () => {
+  const index = catalogIndex(writeCatalog.objects, writeCatalog.registers)
+  const PERIOD = "2026-03-05T10:00:00Z"
+  const FILTER = { org_id: ID, period_at: PERIOD }
+  const HASH = { [PRICES_ID]: prices.kernelHash! }
+  const check = (
+    fields: object = {},
+    kernels: object = HASH,
+    object = PRICES_ID
+  ) =>
+    checkCompatibility(
+      index,
+      run(
+        {
+          action: "write",
+          object,
+          mode: "merge",
+          filter: FILTER,
+          records: [{ channel_code: "web" }],
+          expected: [],
+          ...fields,
+        },
+        kernels
+      )
+    )
+
+  it("passes the columns of the records, a pair as two", () => {
+    expect(
+      check({
+        filter: { ...FILTER, subject_type: "client", subject_id: ID },
+        records: [{ channel_code: "web", source_type: null, source_id: null }],
+        expected: [{ channel_code: "web", note_text: "a" }],
+      })
+    ).toBeUndefined()
+  })
+
+  // Стара вкладка не знає нового виміру: її `replace` накрив би всі його
+  // значення.
+  it.each<[string, object, object?, string?]>([
+    ["another kernelHash", {}, { [PRICES_ID]: "f".repeat(64) }],
+    ["no kernelHash", {}, {}],
+    ["a column outside the catalog in filter", { filter: { nope: 1 } }],
+    [
+      "a column outside the catalog in the second record",
+      { records: [{ channel_code: "web" }, { nope: 1 }] },
+    ],
+    [
+      "a column outside the catalog in expected",
+      { expected: [{ channel_code: "web", nope: 1 }] },
+    ],
+    // Регістр без операції хеша не має: неназваний хеш йому не рівня
+    ["a register without the operation", {}, {}, RATES_ID],
+    ["an unknown register", {}, { [UNKNOWN]: "f".repeat(64) }, UNKNOWN],
+    ["an object", {}, KERNELS, writeCatalog.objects[0]!.id],
+  ])("%s is stale-client", (_, fields, kernels, object) => {
+    expect(check(fields, kernels, object)).toEqual(staleOf(object ?? PRICES_ID))
   })
 })

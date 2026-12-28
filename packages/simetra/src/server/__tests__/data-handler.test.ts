@@ -52,7 +52,10 @@ import {
   doc,
   otherDoc,
   registerCatalog,
+  PRICES_ID,
+  prices,
   stock,
+  writeCatalog,
 } from "./register-fixtures"
 
 // Справжня звірка; кейс «`unknown` після звірки» підміняє один виклик.
@@ -2260,5 +2263,99 @@ describe("createDataHandler: requestId and the data.request event", () => {
     expect(names.indexOf("data.request")).toBeLessThan(
       names.indexOf("runtime.call")
     )
+  })
+})
+
+describe("write of a register through the handler", () => {
+  const SCOPE = { org_id: COMPANY, period_at: "2026-03-05T10:00:00Z" }
+  const wireWrite = (rest: object = {}) => ({
+    action: "write",
+    object: PRICES_ID,
+    mode: "merge",
+    filter: SCOPE,
+    records: [{ channel_code: "web", price_value: "1.50" }],
+    expected: [],
+    ...rest,
+  })
+  // Зміна ключа: `replace` старого й запис нового.
+  const rekey = [wireWrite({ mode: "replace", records: [] }), wireWrite()]
+  const failing = (n: number, fields: object): Override =>
+    (() => {
+      let seen = 0
+      return (text: string) =>
+        !text.includes("prices_write")
+          ? undefined
+          : seen++ === n
+            ? { error: Object.assign(new Error("db"), fields) }
+            : { rows: [{ r: "" }] }
+    })()
+  const send = async (override: Override, batch: object[]) => {
+    const { runtime } = await setup(override, { catalog: writeCatalog })
+    return createDataHandler(runtime, {
+      diagnostics: handlerRecorder().diagnostics,
+    })(session, batchOf(batch, { [PRICES_ID]: prices.kernelHash }), HTTP)
+  }
+  const refused = async (fields: object) => {
+    const response = await send(failing(1, fields), rekey)
+    if (response.ok) throw new Error("expected a failure")
+    return response.error
+  }
+
+  it("answers null rows and no changes", async () => {
+    const response = await send(failing(-1, {}), rekey)
+    const empty = { row: null, previousVersion: null, writtenVersion: null }
+    expect(response).toMatchObject({
+      ok: true,
+      value: { operations: [empty, empty], changes: [] },
+    })
+  })
+
+  it("a conflict of the second operation names it and the register", async () => {
+    expect(
+      await refused({
+        code: "P0001",
+        message: "command.conflict",
+        detail: "fields",
+      })
+    ).toStrictEqual({
+      code: "command.conflict",
+      reason: "fields",
+      object: PRICES_ID,
+      operation: "write",
+      operationIndex: 1,
+      fate: "not_applied",
+    })
+  })
+
+  it.each([
+    ["records.0.source_type", "records.0.source_id"],
+    ["records.0.period_at", "filter.period_at"],
+  ])("DETAIL %s goes as the path %s in columns", async (detail, path) => {
+    expect(
+      await refused({ code: "22023", message: "command.invalid", detail })
+    ).toStrictEqual({
+      code: "command.invalid",
+      path,
+      pathKind: "record",
+      object: PRICES_ID,
+      operation: "write",
+      operationIndex: 1,
+      fate: "not_applied",
+    })
+  })
+
+  it("a constraint of the register goes in columns, without a path", async () => {
+    expect(
+      await refused({
+        code: "23502",
+        message: "null value",
+        table: "prices",
+        column: "price_value",
+      })
+    ).toMatchObject({
+      code: "command.constraint",
+      attributes: ["price_value"],
+      object: PRICES_ID,
+    })
   })
 })
