@@ -1318,6 +1318,16 @@ describe("the fill envelope", () => {
       true,
       change(cell, { attribute: "date" }),
     ],
+    [
+      "a change with what stood there",
+      true,
+      change({ ...cell, previous: { price: null } }),
+    ],
+    [
+      "what stood there not by columns",
+      false,
+      change({ ...cell, previous: "5.00" }),
+    ],
     ["a change of nothing", false, change()],
     [
       "a cell without its line",

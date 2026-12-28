@@ -3,6 +3,7 @@ import {
   WireDecodeError,
   dayWithoutTime,
   decodeRow,
+  encodeWrittenValue,
   isPlainObject,
   operationToWire,
   wireFillResultSchema,
@@ -44,6 +45,30 @@ export type FillCall = (
 ) => Promise<FillOutcome>
 
 const refOf = ({ kind, name }: MetadataRef) => `${kind}.${name}`
+
+/**
+ * Підказка, а не вхід запису: значення, якого кодек не бере, — просто невідоме,
+ * і відмовляти за ним запитові не можна.
+ */
+function previousToWire(
+  attribute: CatalogEntryAttribute,
+  { previous }: FillChange
+): { readonly previous?: Record<string, unknown> } {
+  if (previous === undefined) return {}
+  const encoded = encodeWrittenValue(
+    attribute,
+    previous,
+    attribute.name,
+    "attribute"
+  )
+  if ("error" in encoded) return {}
+  return {
+    previous:
+      attribute.pair === undefined
+        ? { [attribute.column]: encoded.value }
+        : (encoded.value as Record<string, unknown>),
+  }
+}
 
 /** Помилки викликача: до транспорту, як у решти методів писаря. */
 function wireRequest(
@@ -88,10 +113,10 @@ function wireRequest(
   const known = (
     attributes: readonly CatalogEntryAttribute[],
     name: string
-  ): string => {
+  ): CatalogEntryAttribute => {
     const attribute = attributes.find((one) => one.name === name)
     if (attribute === undefined) throw unknown(attributes)
-    return attribute.column
+    return attribute
   }
   if (
     Object.keys(values).some(
@@ -99,9 +124,17 @@ function wireRequest(
     )
   )
     throw unknown(entry.attributes)
-  const changeToWire = ({ section: name, rowId, attribute }: FillChange) => {
+  const placeToWire = (
+    attribute: CatalogEntryAttribute,
+    change: FillChange
+  ) => ({
+    attribute: attribute.column,
+    ...previousToWire(attribute, change),
+  })
+  const changeToWire = (change: FillChange) => {
+    const { section: name, rowId, attribute } = change
     if (name === undefined)
-      return { attribute: known(entry.attributes, attribute) }
+      return placeToWire(known(entry.attributes, attribute), change)
     const section = entry.tabularSections.find((one) => one.name === name)
     if (section === undefined)
       throw new DataError(
@@ -115,7 +148,7 @@ function wireRequest(
       )
     return {
       ...{ section: section.id, rowId },
-      attribute: known(section.attributes, attribute),
+      ...placeToWire(known(section.attributes, attribute), change),
     }
   }
 
