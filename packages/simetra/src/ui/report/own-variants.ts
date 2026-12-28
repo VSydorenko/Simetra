@@ -7,7 +7,11 @@ import {
   useState,
   type ReactElement,
 } from "react"
-import { useCanEach, type ReportChoice } from "simetra/data/react"
+import {
+  useCanEach,
+  useDataRuntime,
+  type ReportChoice,
+} from "simetra/data/react"
 import {
   filterFields,
   fittingReportChoice,
@@ -57,16 +61,32 @@ const KIND = "reportVariant"
 
 /** What the person is asked about their variant. */
 export type OwnVariantQuestion =
-  /** `key` — of the new document, one for the whole dialog. */
-  | { readonly about: "create"; readonly key: string }
-  | { readonly about: "rename" | "remove" | "conflict" }
+  /**
+   * `key` — of the new document, one for the whole dialog; `choice` — what is
+   * saved when it is not the one on the screen.
+   */
+  | {
+      readonly about: "create"
+      readonly key: string
+      readonly choice?: ReportChoice | undefined
+    }
+  | { readonly about: "rename" | "remove" }
+  /** `of` was changed elsewhere; `choice` — what could not be saved over it. */
+  | {
+      readonly about: "conflict"
+      readonly of: Pick<ReportOwnVariant, "id" | "name">
+      readonly choice: ReportChoice
+    }
 
 /** Why the variant of the person is not on the screen any more. */
 export type OwnVariantLoss = "deleted" | "default-gone" | "default-unread"
 
 /** The saved variants of the person over one open report. */
 export interface OwnVariants {
-  /** The person may save variants: the application keeps them, the role lets. */
+  /**
+   * The person may keep variants: the application has the object for them and the
+   * role lets create. Without it there is no list and no actions.
+   */
   readonly canCreate: boolean
   /** The one the report stands on. */
   readonly current: ReportOwnVariant | undefined
@@ -85,12 +105,19 @@ export interface OwnVariants {
       }
     | undefined
   open(this: void, id: string, name: string): void
-  /** Nothing is being opened any more: something else was chosen. */
+  /** Nothing is being opened any more: the person pressed something else. */
   cancelOpening(this: void): void
+  /** Another variant was chosen: what was said of the one before is over. */
+  leave(this: void): void
+  /** The person has chosen a variant here: the notes of the opening are over. */
+  readonly hasChosen: boolean
   readonly question: OwnVariantQuestion | undefined
-  ask(this: void, about: OwnVariantQuestion["about"]): void
+  ask(this: void, about: "create" | "rename" | "remove"): void
   /** Closes the question without an answer. */
   dismiss(this: void): void
+  /** The two answers to a conflict. */
+  openNewer(this: void): void
+  saveAsNew(this: void): void
   /** An action is under way, or the last one was refused. */
   readonly isBusy: boolean
   readonly error: SettingsError | undefined
@@ -118,17 +145,23 @@ export function asVariant(
   return { id, name, ...body, ...look } as Variant
 }
 
+/** The look with nothing left to take from the variant. */
+const wholeLook = (
+  variant: Variant,
+  choice: ReportChoice
+): Required<ReportLook> => ({
+  ...reportLookOf(variant, choice.look),
+  screen: screenOf(variant, choice),
+})
+
 /** What is saved: a whole copy, whatever the variant it was made from says later. */
 export function ownVariantBody(
   variant: Variant,
   { settings, off = [], look }: ReportChoice,
-  nameOf: (id: string) => string
+  nameOf: (id: string) => string | undefined
 ): ReportVariantBody {
   const { parts, measures, filters = [], order = [] } = settings
-  const whole = {
-    ...reportLookOf(variant, look),
-    screen: screenOf(variant, { settings, off, look }),
-  }
+  const whole = wholeLook(variant, { settings, off, look })
   const ids = new Set([
     ...measures,
     ...parts.flatMap(({ rows, cols = [], measures: own = [] }) => [
@@ -148,7 +181,13 @@ export function ownVariantBody(
     ...{ kind: KIND, format: 1, settings },
     ...(off.length === 0 ? {} : { off: [...off] }),
     look: whole,
-    names: Object.fromEntries([...ids].map((id) => [id, nameOf(id)])),
+    names: Object.fromEntries(
+      // Чого вже ніхто не назве, те без назви: ключ людині нічого не каже.
+      [...ids].flatMap((id) => {
+        const name = nameOf(id)
+        return name === undefined ? [] : [[id, name]]
+      })
+    ),
   } as ReportVariantBody
 }
 
@@ -157,12 +196,17 @@ const contentOf = ({ settings, off = [], look }: ReportVariantBody) =>
 
 /** What the open report gives to its saved variants. */
 export interface OwnVariantsInput {
+  /** The open report of the place; another one shares nothing with it. */
+  readonly instance: string | null
   readonly entry: CatalogEntryReport
   readonly columns: ReadonlyMap<string, CatalogEntryAttribute>
   readonly choice: ReportChoice
   /** The declared variant the settings name. */
   readonly declared: Variant
-  readonly nameOf: (id: string) => string
+  /** The title by the declaration of today. */
+  readonly nameOf: (id: string) => string | undefined
+  /** `false` — a date of the period is not finished: nothing is saved. */
+  isDateReady(): boolean
   /** Stands the report on the choice; `form` — and forms it. */
   take(choice: ReportChoice, form: boolean): void
   /** The choice without `own`, its look by the declared variant. */
@@ -178,17 +222,19 @@ export function useOwnVariants(input: OwnVariantsInput): {
   readonly variant: Variant
   readonly probe: ReactElement | null
 } {
-  const { entry, columns, choice, declared, nameOf } = input
+  const { instance, entry, columns, choice, declared, nameOf } = input
   const { own } = choice
-  // Дія чекає сервера, а вибране тим часом міняється: відповідь бере останнє.
-  const latest = useRef(input)
-  latest.current = input
+  const runtime = useDataRuntime()
+  // Інша людина в тій самій вкладці й інший екземпляр починають з порожнього.
+  const place = [runtime, instance] as const
   const fields = useDocumentFields()
   // Переліком: без об'єкта питати ні про що.
   const [right] = useCanEach(
     "create",
     fields ? [{ object: fields.object }] : []
   )
+  const canCreate =
+    fields !== undefined && right !== "denied" && right !== "awaiting-snapshot"
   const actions = useSettingsDocumentActions()
   const read = useDocumentReader(KIND)
   const opened = useSettingsDocument({ kind: KIND, id: own?.id ?? null })
@@ -216,76 +262,136 @@ export function useOwnVariants(input: OwnVariantsInput): {
           ),
     [own, declared, reading, reading === undefined ? choice : undefined]
   )
+  // Дія чекає сервера, а вибране тим часом міняється: відповідь бере останнє.
+  const now = { ...input, variant, runtime }
+  const latest = useRef(now)
+  latest.current = now
 
-  const [items, setItems] = useState<readonly DocumentItem[]>([])
-  const [byDefault, setByDefault] = useState<DefaultVariantChoice>()
-  const [opening, setOpening] = useState<OwnVariants["opening"]>()
-  const [question, setQuestion] = useState<OwnVariantQuestion>()
-  const [isBusy, setBusy] = useState(false)
-  const [error, setError] = useState<SettingsError>()
-  const [loss, setLoss] = useState<OwnVariantLoss>()
-  // Діє останній натиск: попереднє відкриття своєї відповіді вже не бере.
-  const turn = useRef(0)
-  useEffect(() => () => void turn.current++, [])
+  const NO_ITEMS = useMemo((): readonly DocumentItem[] => [], [])
+  const [items, setItems] = useStateOf([runtime], NO_ITEMS)
+  const [byDefault, setByDefault] = useStateOf<
+    DefaultVariantChoice | undefined
+  >([runtime], undefined)
+  const [opening, setOpening] = useStateOf<OwnVariants["opening"]>(
+    place,
+    undefined
+  )
+  const [question, setQuestion] = useStateOf<OwnVariantQuestion | undefined>(
+    place,
+    undefined
+  )
+  const [isBusy, setBusy] = useStateOf(place, false)
+  const [error, setError] = useStateOf<SettingsError | undefined>(
+    place,
+    undefined
+  )
+  const [loss, setLoss] = useStateOf<OwnVariantLoss | undefined>(
+    place,
+    undefined
+  )
+  const [hasChosen, setChosen] = useStateOf(place, false)
+  /**
+   * Діє останній натиск: `opening` — черга відкриттів, `variant` — котрий за
+   * ліком варіант людина вибрала. Відповідь із минулої черги вже нічия.
+   */
+  const turn = useRef({ opening: 0, variant: 0 })
+  useEffect(
+    () => () => {
+      turn.current.opening++
+      turn.current.variant++
+    },
+    [runtime, instance]
+  )
 
   const cancelOpening = () => {
-    turn.current++
+    turn.current.opening++
     setOpening(undefined)
-    setLoss(undefined)
     setError(undefined)
+  }
+  const leave = () => {
+    cancelOpening()
+    turn.current.variant++
+    setLoss(undefined)
+    setChosen(true)
   }
   const open = async (id: string, name: string) => {
     if (read === undefined) return
     cancelOpening()
-    const mine = turn.current
+    const mine = turn.current.opening
     setOpening({ id, name })
     const found = await read(id)
-    if (mine !== turn.current) return
+    if (mine !== turn.current.opening) return
     if (found.state !== "ready") {
       if (found.state !== "reading") setOpening({ id, name, failed: found })
       return
     }
-    setOpening(undefined)
+    leave()
     latest.current.take(chosenOf({ id, ...found }, latest.current), true)
   }
 
-  /** Чинним стає збережене; без бази його ще раз читають. */
+  /** Звіт стоїть на збереженому: вибране лишається, яке є на цю мить. */
   const stand = (
     { id, name }: Pick<ReportOwnVariant, "id" | "name">,
-    base: SettingsBodyBase | undefined,
-    saved?: ReportChoice
+    base: SettingsBodyBase
   ) => {
-    if (base === undefined) return void open(id, name)
-    const { choice: now, take, declared: of } = latest.current
-    const { settings, off } = now
+    const { choice: of, variant: from, take } = latest.current
     take(
       {
-        ...{ settings, off },
-        // Вигляд свого варіанта — завжди повний: його нема з чого домалювати.
-        look: saved?.look ?? reportLookOf(of, now.look),
+        ...{ settings: of.settings, off: of.off },
+        // Вигляд поруч зі своїм варіантом завжди повний.
+        look: wholeLook(from, of),
         own: { id, name, base },
       },
       false
     )
   }
 
+  /**
+   * Дія над документом `of`. `content` — тіло, яке по ній має лежати: без бази у
+   * відповіді його звіряють зі свіжим, і чуже поверх нього не береться.
+   */
   const act = async (
+    of: Pick<ReportOwnVariant, "id" | "name">,
+    sent: ReportChoice,
+    content: string | undefined,
     run: () => Promise<SettingsDocumentResult<SettingsBodyBase>>,
-    done: (base: SettingsBodyBase | undefined) => void
+    done: (base: SettingsBodyBase) => void
   ) => {
+    const mine = latest.current.runtime
+    const isGone = () => latest.current.runtime !== mine
+    const conflict = () => setQuestion({ about: "conflict", of, choice: sent })
     setBusy(true)
     setError(undefined)
     const result = await run()
-    setBusy(false)
-    if (result.ok) {
-      setQuestion(undefined)
-      return done(result.base)
+    if (isGone()) return
+    if (!result.ok) {
+      setBusy(false)
+      if (result.error.code === "command.conflict") return conflict()
+      setError(result.error)
+      // Вікно назви каже відмову саме; питання місця для неї не має.
+      setQuestion((asked) => (asked?.about === "remove" ? undefined : asked))
+      return
     }
-    if (result.error.code === "command.conflict")
-      return setQuestion({ about: "conflict" })
-    setError(result.error)
+    let { base } = result
+    if (base === undefined && content !== undefined) {
+      const found = await read!(of.id)
+      if (isGone()) return
+      if (found.state === "ready" && contentOf(found.body) === content)
+        base = found.base
+      else if (found.state === "failed") setError(found.error)
+      else {
+        setBusy(false)
+        return conflict()
+      }
+    }
+    setBusy(false)
+    setQuestion(undefined)
+    if (base !== undefined) done(base)
   }
-  const bodyOf = (of: ReportChoice) => ownVariantBody(variant, of, nameOf)
+  // Назву зниклого знає лише прочитане тіло.
+  const bodyOf = (of: ReportChoice) =>
+    ownVariantBody(variant, of, (id) => nameOf(id) ?? body?.names?.[id])
+  const isOn = (id: string) => latest.current.choice.own?.id === id
 
   const isAbsent = own !== undefined && opened.state === "absent"
   const removing = useRef<string>(undefined)
@@ -309,77 +415,115 @@ export function useOwnVariants(input: OwnVariantsInput): {
 
   const isUnsaved =
     body !== undefined && contentOf(bodyOf(choice)) !== contentOf(body)
+  const isHeld = () =>
+    actions === undefined || isBusy || !latest.current.isDateReady()
+  const ask = (next: OwnVariantQuestion) => {
+    setError(undefined)
+    setQuestion(next)
+  }
   return {
     variant,
     own: {
-      canCreate:
-        fields !== undefined &&
-        right !== "denied" &&
-        right !== "awaiting-snapshot",
-      ...{ current: own, isUnsaved, reading, names: body?.names ?? {} },
+      ...{ canCreate, current: own, isUnsaved, reading, hasChosen },
+      names: body?.names ?? {},
       // Перелік міг ще не прийти, а чинний варіант уже на екрані.
-      items:
-        own === undefined || items.some(({ id }) => id === own.id)
+      items: !canCreate
+        ? own === undefined
+          ? NO_ITEMS
+          : [own]
+        : own === undefined || items.some(({ id }) => id === own.id)
           ? items
           : [own, ...items],
-      ...{ opening, cancelOpening, question, isBusy, error, loss, isDefault },
+      ...{ opening, cancelOpening, leave, question, isBusy, error, loss },
+      isDefault,
       open: (id, name) => void open(id, name),
       ask: (about) => {
-        setError(undefined)
-        setQuestion(
-          about === "create" ? { about, key: crypto.randomUUID() } : { about }
-        )
+        if (about !== "create") return ask({ about })
+        if (!latest.current.isDateReady()) return
+        ask({ about, key: crypto.randomUUID() })
       },
       dismiss: () => {
         setQuestion(undefined)
         setError(undefined)
       },
+      openNewer() {
+        if (question?.about !== "conflict") return
+        setQuestion(undefined)
+        void open(question.of.id, question.of.name)
+      },
+      saveAsNew() {
+        if (question?.about !== "conflict") return
+        // Людина могла вже перейти на інший варіант: зберігають те, що не лягло.
+        const mine = isOn(question.of.id) ? undefined : question.choice
+        ask({ about: "create", key: crypto.randomUUID(), choice: mine })
+      },
       save(of = choice) {
-        if (own === undefined || actions === undefined || isBusy) return
-        const { id, base } = own
+        if (own === undefined || isHeld()) return
+        const { id, name, base } = own
+        const sent = bodyOf(of)
         void act(
-          () => actions.save({ id, base, body: bodyOf(of) }),
+          { id, name },
+          of,
+          contentOf(sent),
+          () => actions!.save({ id, base, body: sent }),
           (next) => {
             // Поки зберігалось, людина могла перейти на інший варіант.
-            if (latest.current.choice.own?.id === id) stand(own, next)
+            if (isOn(id)) stand({ id, name }, next)
           }
         )
       },
       create(name) {
-        if (question?.about !== "create" || actions === undefined || isBusy)
-          return
-        const { key } = question
-        const input = { key, target: entry.id, name, body: bodyOf(choice) }
+        if (question?.about !== "create" || isHeld()) return
+        const { key, choice: aside } = question
+        const sent = bodyOf(aside ?? choice)
+        const mine = turn.current.variant
+        const id = key
         void act(
-          () => actions.create(input),
-          (base) =>
-            stand({ id: key, name }, base, { ...choice, look: input.body.look })
+          { id, name },
+          aside ?? choice,
+          contentOf(sent),
+          () => actions!.create({ key, target: entry.id, name, body: sent }),
+          (base) => {
+            // Збережене — не те, що на екрані: його відкривають, як кожен інший.
+            if (aside !== undefined) return void open(id, name)
+            // Вибрано інший варіант: новий лише стає в перелік.
+            if (mine !== turn.current.variant) return
+            setLoss(undefined)
+            setChosen(true)
+            stand({ id, name }, base)
+          }
         )
       },
       rename(name) {
         if (own === undefined || actions === undefined || isBusy) return
         const { id, base } = own
         void act(
+          { id, name: own.name },
+          choice,
+          body && contentOf(body),
           () => actions.rename({ id, base, name }),
           (next) => {
-            if (latest.current.choice.own?.id === id) stand({ id, name }, next)
+            if (isOn(id)) stand({ id, name }, next)
           }
         )
       },
       remove() {
         if (own === undefined || actions === undefined || isBusy) return
-        const { id, base } = own
+        const { id, name, base } = own
         removing.current = id
         void act(
+          { id, name },
+          choice,
+          undefined,
           async () => {
             const result = await actions.remove({ id, base })
-            return result.ok ? { ok: true, base: undefined } : result
-          },
-          () => {
+            if (!result.ok) return result
             if (isDefault === true) void setDefault(false)
-            const { choice: now, take, release } = latest.current
-            if (now.own?.id === id) take(release(), false)
-          }
+            const { take, release } = latest.current
+            if (isOn(id)) take(release(), false)
+            return { ok: true, base: undefined }
+          },
+          () => {}
         )
       },
       toggleDefault: () => void setDefault(isDefault !== true),
@@ -394,7 +538,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
               ...{ kind: KIND, target: entry.id },
               children: ({ documents }) =>
                 createElement(Told<readonly DocumentItem[]>, {
-                  ...{ value: documents, tell: setItems },
+                  ...{ of: runtime, value: documents, tell: setItems },
                   sameAs: (of) =>
                     JSON.stringify(of.map(({ id, name }) => [id, name])),
                 }),
@@ -403,7 +547,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
               target: entry.id,
               children: (found) =>
                 createElement(Told<DefaultVariantChoice>, {
-                  ...{ value: found, tell: setByDefault },
+                  ...{ of: runtime, value: found, tell: setByDefault },
                   sameAs: ({ current }) => JSON.stringify(current),
                 }),
             })
@@ -411,15 +555,44 @@ export function useOwnVariants(input: OwnVariantsInput): {
   }
 }
 
+/**
+ * State that belongs to `of`: with another one it starts anew, and what an answer
+ * to the former one sets is dropped.
+ */
+function useStateOf<T>(
+  of: readonly unknown[],
+  initial: T
+): [T, (next: T | ((now: T) => T)) => void] {
+  const [held, setHeld] = useState({ of, value: initial })
+  const latest = useRef(of)
+  latest.current = of
+  const isSame = (a: readonly unknown[], b: readonly unknown[]) =>
+    a.every((one, i) => one === b[i])
+  const set = (next: T | ((now: T) => T)) => {
+    if (!isSame(of, latest.current)) return
+    setHeld((now) => {
+      const value = isSame(now.of, of) ? now.value : initial
+      return {
+        of,
+        value:
+          typeof next === "function" ? (next as (now: T) => T)(value) : next,
+      }
+    })
+  }
+  return [isSame(held.of, of) ? held.value : initial, set]
+}
+
 /** Каже знайдене екранові: перелік читає лише компонент, а потрібен він усім. */
 function Told<T>(props: {
+  /** Чиє знайдене: іншій людині те саме значення кажуть знову. */
+  of: unknown
   value: T
   sameAs(value: T): string
   tell(value: T): void
 }): null {
-  const { value, sameAs, tell } = props
+  const { of, value, sameAs, tell } = props
   // Лише нове знайдене: функція в кожному кадрі інша.
-  useEffect(() => void tell(value), [sameAs(value)])
+  useEffect(() => void tell(value), [of, sameAs(value)])
   return null
 }
 
@@ -454,21 +627,19 @@ export function useOpeningVariant(
 } {
   const fields = useDocumentFields()
   const read = useDocumentReader(KIND)
-  const [found, setFound] = useState<{
-    of: string
-    initial?: ReportChoice
-    loss?: OwnVariantLoss
-  }>()
+  const runtime = useDataRuntime()
+  const place = [runtime, instance] as const
+  const [found, setFound] = useStateOf<
+    { initial?: ReportChoice; loss?: OwnVariantLoss } | undefined
+  >(place, undefined)
   // Потреба — раз на екземпляр: сторінка записує вибране, і воно стає «даним».
-  const asked = useRef<{ of: string; is: boolean }>(undefined)
-  if (instance !== null && asked.current?.of !== instance)
-    asked.current = { of: instance, is: isNeeded && fields !== undefined }
-  const waits = instance !== null && asked.current!.is && found?.of !== instance
-  const settle = (rest: { initial?: ReportChoice; loss?: OwnVariantLoss }) => {
-    if (instance === null) return
-    // Перша відповідь остаточна: пізня показаного не міняє.
-    setFound((now) => (now?.of === instance ? now : { of: instance, ...rest }))
-  }
+  const asked = useRef<{ of: typeof place; is: boolean }>(undefined)
+  if (asked.current?.of[0] !== runtime || asked.current?.of[1] !== instance)
+    asked.current = { of: place, is: isNeeded && fields !== undefined }
+  const waits = instance !== null && asked.current!.is && found === undefined
+  // Перша відповідь остаточна: пізня показаного не міняє.
+  const settle = (rest: { initial?: ReportChoice; loss?: OwnVariantLoss }) =>
+    setFound((now) => now ?? rest)
   useEffect(() => {
     if (!waits) return
     const timer = setTimeout(
@@ -476,7 +647,7 @@ export function useOpeningVariant(
       OPENING_LIMIT
     )
     return () => clearTimeout(timer)
-  }, [waits, instance])
+  }, [waits, runtime, instance])
   const hear = async ({ current }: DefaultVariantChoice) => {
     if (current.state === "reading") return
     if (current.state === "failed") return settle({ loss: "default-unread" })
@@ -498,16 +669,15 @@ export function useOpeningVariant(
           }
     )
   }
-  const mine = found?.of === instance ? found : undefined
   return {
     isReady: instance !== null && !waits,
-    ...{ initial: mine?.initial, loss: mine?.loss },
+    ...{ initial: found?.initial, loss: found?.loss },
     probe: waits
       ? createElement(DefaultVariant, {
           target: entry.id,
           children: (choice) =>
             createElement(Told<DefaultVariantChoice>, {
-              value: choice,
+              ...{ of: runtime, value: choice },
               sameAs: ({ current }) => JSON.stringify(current),
               tell: hear as (choice: DefaultVariantChoice) => void,
             }),

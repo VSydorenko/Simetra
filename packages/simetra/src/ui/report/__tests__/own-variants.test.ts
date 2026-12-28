@@ -15,7 +15,9 @@ import { DataRuntimeProvider, type ReportChoice } from "simetra/data/react"
 import {
   reportLookOf,
   reportVariantSettings,
+  CommandFailure,
   type CatalogEntry,
+  type CommandErrorCode,
   type CatalogEntryReport,
   type DataResponse,
   type ReportSettings,
@@ -150,9 +152,13 @@ async function mount(
     reports: [entry],
   }
   const sent: { settings: ReportSettings; answer(r: DataResponse): void }[] = []
-  const start = () => {
+  const start = ({ over = fake } = {}) => {
+    if (over !== fake) {
+      over.rightsSnapshot = fake.rightsSnapshot
+      over.rightsVersion = fake.rightsVersion
+    }
     const { runtime } = createTestRuntime({
-      ...{ fake, catalog },
+      ...{ fake: over, catalog },
       create: (options) =>
         createDataRuntime({
           ...options,
@@ -216,6 +222,19 @@ async function mount(
   }
   return {
     ...{ fake, sent, seed, region, press, flush },
+    choices,
+    /** «Оформити» назву першого рядка. */
+    style: async (style: string) => {
+      const name = [
+        ...region().querySelectorAll<HTMLElement>("[data-place]"),
+      ].find((one) => one.textContent === "Anchor")!
+      fireEvent.contextMenu(name)
+      await flush()
+      fireEvent.click(document.querySelector('[data-do="style"]')!)
+      await flush()
+      fireEvent.click(document.querySelector(`[data-do="style:${style}"]`)!)
+      await flush()
+    },
     choice: () => choices.at(-1)!,
     text: () => region().textContent,
     /** Рядки переліку варіантів у панелі; чинний — із зірочкою. */
@@ -276,6 +295,46 @@ async function mount(
           parts: [part([[PRODUCT]], [], [QUANTITY]).result],
         })
       )
+      await flush()
+    },
+    /** Запис на сервер стоїть, доки не відпущено. */
+    slow: () => {
+      const serve = fake.server.run
+      let go = () => {}
+      const gate = new Promise<void>((resolve) => (go = resolve))
+      fake.server.run = async (request) => {
+        await gate
+        return serve(request)
+      }
+      return async () => {
+        fake.server.run = serve
+        await act(async () => {
+          go()
+          await settle(3_000)
+        })
+      }
+    },
+    /** Наступний запис дістає цю відмову. */
+    refuse: (error: CommandErrorCode) => {
+      const serve = fake.server.run
+      fake.server.run = () => {
+        fake.server.run = serve
+        return Promise.reject(new CommandFailure({ code: error }))
+      }
+    },
+    /** Під відкритим звітом інша людина чи та сама після нового входу. */
+    swap: async (isOther: boolean) => {
+      const kept = choices.at(-1)!
+      // Сторінка дає вибране своєї людини ще до заміни рантайму.
+      if (!isOther) view.rerender(ui({ initial: kept }))
+      await act(async () =>
+        holder.replace(
+          isOther
+            ? start({ over: createFakeSource({ objects, epoch: EPOCH }) })
+            : start()
+        )
+      )
+      view.rerender(ui(isOther ? {} : { initial: kept }))
       await flush()
     },
     /** F5: новий рантайм нічого не пам'ятає, решту дає пристрій. */
@@ -525,6 +584,168 @@ describe("an opened variant", () => {
   })
 })
 
+describe("while the server is slow", () => {
+  it("a new variant does not take the place of the one chosen since", async () => {
+    const o = await mount()
+    const go = o.slow()
+    await o.act("saveAs")
+    await o.name("New")
+    await o.press("Cancel")
+    await o.choose("By product")
+    await go()
+    expect(o.choice().own).toBeUndefined()
+    expect(o.variants()).toEqual(["By client", "By product*", "New"])
+  })
+
+  it("what is changed meanwhile stays changed and unsaved", async () => {
+    const o = await mount()
+    await o.press("Form", o.region())
+    await o.answer()
+    const go = o.slow()
+    await o.act("saveAs")
+    await o.name("New")
+    await o.press("Cancel")
+    await o.style("red")
+    await go()
+    expect(o.choice().own).toMatchObject({ name: "New" })
+    expect(o.choice().look!.format).toHaveLength(1)
+    expect(await o.items()).toContain("save")
+  })
+
+  it("a conflict is about the variant that was saved, and its change is not lost", async () => {
+    const other = bodyOf({ measures: [SUM] })
+    const o = await mount([MINE, [2, "Second", other]])
+    await o.choose("Mine")
+    await changePeriod(o)
+    o.fake.edit(OBJECT, key(1), { updatedAt: at(500), body: other })
+    const go = o.slow()
+    await o.act("save")
+    await o.choose("Second")
+    await go()
+    expect(document.body.textContent).toContain("changed elsewhereMine")
+    await o.press("Save as a new one")
+    await o.name("Rescued")
+    expect(o.choice()).toMatchObject({
+      own: { name: "Rescued" },
+      settings: { period: { from: "2026-11-01" }, measures: [QUANTITY] },
+    })
+    expect(o.stored(2).body).toEqual(other)
+  })
+})
+
+describe("another person in the same tab", () => {
+  it("gets neither the variants nor the settings of the one before", async () => {
+    const secret = bodyOf({ filters: [FILTER(STORE)] })
+    const o = await mount([
+      [1, "Secret", secret],
+      [9, "", { kind: "defaultVariant", format: 1, variant: key(1) }],
+    ])
+    expect(o.choice().settings.filters).toHaveLength(1)
+    o.choices.length = 0
+    await o.swap(true)
+    expect(o.text()).not.toContain("Secret")
+    expect(o.variants()).toEqual(["By client*", "By product"])
+    expect(JSON.stringify(o.choices)).not.toContain("North")
+  })
+
+  it("the same person after a new sign-in keeps what was chosen over the default", async () => {
+    const o = await mount([
+      MINE,
+      [9, "", { kind: "defaultVariant", format: 1, variant: key(1) }],
+    ])
+    await changePeriod(o)
+    await o.swap(false)
+    expect(o.choice().settings.period).toMatchObject({ from: "2026-11-01" })
+  })
+})
+
+describe("the screen says", () => {
+  it("a rule made on the numbers belongs to the variant and can be saved", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await o.answer()
+    await o.style("red")
+    expect(o.choice().look!.format).toHaveLength(1)
+    await o.act("save")
+    const { look } = o.stored(1).body as unknown as ReportVariantBody
+    expect(look.format).toHaveLength(1)
+  })
+
+  it("a refused deletion", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await o.act("remove")
+    o.refuse("command.forbidden")
+    await o.press("Delete")
+    expect(
+      document.querySelector('[data-region="own-variant-remove"]')
+    ).toBeNull()
+    expect(o.region().querySelector('[data-note="refused"]')).not.toBeNull()
+    expect(o.variants().at(-1)).toBe("Mine*")
+  })
+
+  it("nothing of the opening once another variant is chosen", async () => {
+    const gone = [
+      9,
+      "",
+      { kind: "defaultVariant", format: 1, variant: key(5) },
+    ] as const
+    const o = await mount([gone])
+    expect(o.text()).toContain("is gone; the first variant is shown")
+    await o.choose("By product")
+    expect(o.text()).not.toContain("is gone")
+  })
+
+  it("a press on the current variant stops the opening of another", async () => {
+    const o = await mount([MINE])
+    o.fake.hold = isCard
+    await o.choose("Mine")
+    await o.choose("By client")
+    expect(o.text()).not.toContain("Opening")
+    o.fake.hold = undefined
+    await act(async () => {
+      while (o.fake.pending.length > 0) {
+        o.fake.take().answer()
+        await settle(2_000)
+      }
+    })
+    expect(o.variants()[0]).toBe("By client*")
+  })
+
+  it("an unfinished date is not saved over by the one before it", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await changePeriod(o)
+    const from = () =>
+      within(o.region()).getByLabelText<HTMLInputElement>("From")
+    fireEvent.change(from(), { target: { value: "2026-12-" } })
+    await o.flush()
+    await o.act("save")
+    await o.act("saveAs")
+    expect(o.stored(1).body).toEqual(MINE[2])
+    expect(from().value).toBe("2026-12-")
+    expect(
+      document.querySelector('[data-region="own-variant-name"]')
+    ).toBeNull()
+  })
+
+  it("«Esc» on a conflict only leaves the change on the screen", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await changePeriod(o)
+    o.fake.edit(OBJECT, key(1), { updatedAt: at(500) })
+    await o.act("save")
+    const question = document.querySelector(
+      '[data-region="own-variant-conflict"]'
+    )!
+    fireEvent.keyDown(question, { key: "Escape" })
+    await o.flush()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(o.choice().settings.period).toMatchObject({ from: "2026-11-01" })
+  })
+})
+
 describe("what the report no longer has", () => {
   const without = (gone: string): CatalogEntryReport => ({
     ...ENTRY,
@@ -555,10 +776,15 @@ describe("what the report no longer has", () => {
     expect(o.sent).toHaveLength(0)
     expect(note(o, "stuck 0")).toContain("«Store»")
     expect(o.choice().settings.filters).toEqual([FILTER(STORE)])
+    // Збережений із новим періодом, він далі називає зникле поле за назвою.
+    await changePeriod(o)
+    await o.act("save")
+    expect(note(o, "stuck 0")).toContain("«Store»")
     await o.again()
     await o.press("Form", o.region())
     expect(o.sent).toHaveLength(0)
     await o.press("Take the filter away")
+    expect(document.activeElement).not.toBe(document.body)
     expect(o.sent).toHaveLength(1)
     expect(lastRequest(o)).not.toHaveProperty("filters")
     expect(o.choice().own?.id).toBe(key(1))

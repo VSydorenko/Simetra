@@ -362,6 +362,7 @@ export const en = {
   "report.saveAsNew": "Save as a new one",
   "report.ownDeleted":
     "The variant was deleted elsewhere. Its settings stay on the screen.",
+  "report.ownGone": "this variant was deleted elsewhere.",
   "report.defaultGone":
     "The variant chosen to open by default is gone; the first variant is shown.",
   "report.defaultUnread":
@@ -372,7 +373,7 @@ export const en = {
   "report.moved": "Replaced in the report:",
   "report.stuck": "This filter does not work any more:",
   "report.stuckWhy":
-    "The report is not formed: without the filter the numbers would be wider.",
+    "The report is not formed: without the filter the numbers would cover more records.",
   "report.dropFilter": "Take the filter away",
   "report.openSettings": "Open the settings",
   "report.nothingLeft":
@@ -930,6 +931,7 @@ export const uk: Record<MessageKey, string> = {
   "report.saveAsNew": "Зберегти як новий",
   "report.ownDeleted":
     "Варіант видалено деінде. Його налаштування лишаються на екрані.",
+  "report.ownGone": "цей варіант видалено деінде.",
   "report.defaultGone":
     "Варіанта, який мав відкриватися типово, вже немає. Показано перший.",
   "report.defaultUnread":
@@ -939,7 +941,8 @@ export const uk: Record<MessageKey, string> = {
   "report.goneField": "поля, яке було раніше",
   "report.moved": "У звіті замінено:",
   "report.stuck": "Цей відбір більше не діє:",
-  "report.stuckWhy": "Звіт не формується: без відбору числа були б ширші.",
+  "report.stuckWhy":
+    "Звіт не формується: без відбору числа охопили б більше записів.",
   "report.dropFilter": "Прибрати відбір",
   "report.openSettings": "Відкрити налаштування",
   "report.nothingLeft":

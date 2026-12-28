@@ -1822,6 +1822,11 @@
     gap: calc(var(--spacing) * 2);
   }
 
+  /* Пояснення й дві кнопки поруч стисли б текст до смужки */
+  .simetra-report__refusal .simetra-notice__text:has(+ .simetra-report__acts) {
+    flex-basis: calc(var(--spacing) * 60);
+  }
+
   .simetra-report__opening {
     margin: 0;
     color: var(--color-text-secondary);
@@ -5040,6 +5045,11 @@
     .simetra-settings__row > :has(.simetra-select),
     .simetra-settings__row > .simetra-select {
       margin-inline-end: auto;
+    }
+
+    /* Причина — над кнопками: збоку від чотирьох від неї лишався б стовпчик */
+    .simetra-settings__actions > :first-child:not(:empty) {
+      flex-basis: 100%;
     }
 
     .simetra-settings__grid {

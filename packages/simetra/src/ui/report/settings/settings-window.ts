@@ -204,7 +204,9 @@ export function SettingsWindow(props: {
                 message("report.saveAsMore")
               )
             : null,
-          own.current !== undefined && (isChanged || own.isUnsaved)
+          own.canCreate &&
+            own.current !== undefined &&
+            (isChanged || own.isUnsaved)
             ? createElement(
                 Button,
                 {

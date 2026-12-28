@@ -94,6 +94,8 @@ export interface ReportSnapshot
    * settings of `result` is seen at once, one for other settings waits for them.
    */
   readonly resultLook: ReportLook | undefined
+  /** The `id` of the saved variant `result` was formed on. */
+  readonly resultOwn: string | undefined
   /**
    * No forming has ended yet, with numbers or with a refusal: only such a report
    * may form itself. A cancelled one does not count.
@@ -194,6 +196,7 @@ interface Formed {
   readonly settings: string
   readonly start: number
   readonly look: ReportLook | undefined
+  readonly own: string | undefined
 }
 
 export function createReportStore(deps: ReportStoreDeps): ReportStore {
@@ -277,6 +280,7 @@ function createInstance(
         /** Що запитано, текстом. */
         readonly settings: string
         look: ReportLook | undefined
+        own: string | undefined
       }
     | undefined
   let last: "none" | "cleared" | "released" | CommandError = "none"
@@ -337,6 +341,7 @@ function createInstance(
     stop()
     const current: NonNullable<typeof run> = {
       ...{ abort: new AbortController(), look: choice.look },
+      own: choice.own?.id,
       settings: JSON.stringify(choice.settings),
     }
     const asked = choice.settings
@@ -370,8 +375,8 @@ function createInstance(
       const value = await port(entry, withFixed(asked, fixed), {
         signal: current.abort.signal,
       })
-      const { look } = current
-      settle({ value, settings: current.settings, start, look })
+      const { look, own, settings } = current
+      settle({ value, settings, start, look, own })
     } catch (error) {
       settle(
         error instanceof CommandFailure
@@ -391,7 +396,7 @@ function createInstance(
         status: status(),
         ...{ ...choice, isNew, stuck, isEmpty, gone: opened?.gone ?? NOTHING },
         result: formed?.value,
-        resultLook: formed?.look,
+        ...{ resultLook: formed?.look, resultOwn: formed?.own },
         error: status() === "failed" ? (last as CommandError) : undefined,
       })
     },
@@ -413,8 +418,9 @@ function createInstance(
       // Вигляд чисел не міняє, тож формування не чекає; але числам інших
       // налаштувань він чужий.
       const text = JSON.stringify(next.settings)
-      if (formed?.settings === text) formed = { ...formed, look: next.look }
-      if (run?.settings === text) run.look = next.look
+      const seen = { look: next.look, own: next.own?.id }
+      if (formed?.settings === text) formed = { ...formed, ...seen }
+      if (run?.settings === text) Object.assign(run, seen)
       choice = next
       changed()
     },

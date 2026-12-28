@@ -250,7 +250,8 @@ Put the report on the form of the object it is about, in `presentation.form`:
   are of this record only: the filter by `field` goes with every request and cannot
   be taken off. The report forms itself when the tab is first opened.
 - `field` takes a single `Ref` to the object of the form (`form.report-field-target`).
-  `variant` is the one it opens with, by default the first; `title` names the tab.
+  `variant` is the one it opens with; without it, the default variant of the person,
+  then the first; `title` names the tab.
 
 A screen of your own takes the parts of `simetra/ui`; the standard page and the
 card are made of the same:

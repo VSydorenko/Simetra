@@ -38,16 +38,13 @@ export function OwnVariantDialogs(props: {
       return createElement(Question, {
         "data-region": "own-variant-conflict",
         title: message("report.ownConflict"),
-        subject: current?.name,
+        subject: question.of.name,
         text: message("report.ownConflictText"),
         stay: message("report.saveAsNew"),
         leave: message("report.openNewer"),
-        // Обидві відповіді щось роблять: зі зміною на екрані нічия не пропадає.
-        onStay: () => own.ask("create"),
-        onLeave() {
-          dismiss()
-          if (current !== undefined) own.open(current.id, current.name)
-        },
+        ...{ onStay: own.saveAsNew, onLeave: own.openNewer },
+        // Обидві відповіді щось роблять, а `Esc` лише лишає зміну на екрані.
+        onEscape: dismiss,
       })
   }
 }

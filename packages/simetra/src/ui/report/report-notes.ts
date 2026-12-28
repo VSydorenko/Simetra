@@ -1,4 +1,4 @@
-import { createElement, type ReactElement, type ReactNode } from "react"
+import { createElement, useRef, type ReactElement, type ReactNode } from "react"
 import { filterFields, type Filter } from "simetra/model"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -23,6 +23,7 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
     props.screen
   const { message } = useTexts()
   const { opening, error, reading } = own
+  const region = useRef<HTMLDivElement>(null)
   const band = (
     key: string,
     text: ReactNode,
@@ -49,14 +50,22 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
     message("report.openSettings")
   )
   // Збережене каже про втрату щоразу, доки варіант не збережено наново.
-  const gone = choice.own === undefined ? report.gone : (reading?.gone ?? [])
+  const gone =
+    choice.own !== undefined
+      ? (reading?.gone ?? [])
+      : own.hasChosen
+        ? []
+        : report.gone
   const moved =
     choice.own === undefined ? [] : [...(reading?.moved ?? new Map())]
   const loss = own.loss ?? openingLoss
   return createElement(
     "div",
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
-    { className: "simetra-report__refusal", role: "status" },
+    {
+      ...{ ref: region, role: "status", tabIndex: -1 },
+      className: "simetra-report__refusal",
+    },
     report.stuck.map((filter, i) =>
       band(
         `stuck ${i}`,
@@ -69,7 +78,14 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
           { className: "simetra-report__acts" },
           createElement(
             Button,
-            { "data-action": "drop-filter", onClick: () => dropFilter(filter) },
+            {
+              "data-action": "drop-filter",
+              onClick() {
+                dropFilter(filter)
+                // Кнопка зникне разом зі смугою, а фокус лишається на місці.
+                region.current?.focus()
+              },
+            },
             message("report.dropFilter")
           ),
           openSettings
@@ -114,7 +130,7 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
                     ...{ key: "why", reason: opening.failed.reason },
                   })
                 : opening.failed.state === "absent"
-                  ? message("report.ownDeleted")
+                  ? message("report.ownGone")
                   : createElement(RefusalText, {
                       ...{ key: "why", error: opening.failed.error },
                     }),

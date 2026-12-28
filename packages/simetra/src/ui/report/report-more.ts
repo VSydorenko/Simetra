@@ -40,7 +40,7 @@ export function ReportMore(props: {
       ...(own.canCreate
         ? [act("saveAs", "report.saveAsMore", () => own.ask("create"))]
         : []),
-      ...(own.current === undefined
+      ...(own.current === undefined || !own.canCreate
         ? []
         : [
             ...(own.isUnsaved

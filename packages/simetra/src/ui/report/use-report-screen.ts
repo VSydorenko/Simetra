@@ -166,7 +166,8 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     initial === undefined
   )
   const report = useReport(entry, opening.isReady ? instance! : undefined, {
-    initial: opening.initial ?? initial,
+    // Дане місцем — раніше: воно вже чиєсь вибране.
+    initial: initial ?? opening.initial,
     fixed,
   })
   const {
@@ -234,11 +235,12 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       : undefined
   }
   const { own, variant, probe } = useOwnVariants({
-    ...{ entry, columns, choice, declared },
-    nameOf: (id) => nameNow(id) ?? id,
+    ...{ instance, entry, columns, choice, declared, nameOf: nameNow },
+    isDateReady: () => ready.current,
     take(next, form) {
-      // Дата, набрана для попереднього варіанта, у полі не лишається.
-      setChoices((times) => times + 1)
+      // Дата, набрана для попереднього варіанта, у полі не лишається; той самий
+      // варіант її не забирає.
+      if (form) setChoices((times) => times + 1)
       report.choose(next)
       if (form) formNow()
     },
@@ -258,7 +260,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const changed = isChanged(variant, choice)
   // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
   // інакше під старими числами стояла б чужа шапка.
-  const { result, resultLook } = report
+  const { result, resultLook, resultOwn } = report
   const formed = entry.variants.find(
     ({ id }) => id === result?.applied.settings.variant
   )
@@ -269,7 +271,10 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const current = changed ? CHANGED : (ownVariant?.id ?? variant.id)
   return {
     ...{ entry, report, choice, fixed, variant, current, choices, own },
-    ...{ isReady: opening.isReady, openingLoss: opening.loss },
+    ...{
+      isReady: opening.isReady,
+      openingLoss: own.hasChosen ? undefined : opening.loss,
+    },
     probe: createElement(Fragment, null, opening.probe, probe),
     nameOf: (id) => nameNow(id) ?? own.names[id],
     ...{ form, titleOf, fixedNote, resultLook: seen },
@@ -284,12 +289,13 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       })),
     ],
     chooseVariant(value) {
-      if (value === current) return
+      // Натиск на чинний теж останній: відкриття, що в дорозі, вже не потрібне.
+      if (value === current) return own.cancelOpening()
       const saved = own.items.find(({ id }) => id === value)
       if (saved !== undefined) return own.open(saved.id, saved.name)
       const found = entry.variants.find(({ id }) => id === value)
       if (found === undefined) return
-      own.cancelOpening()
+      own.leave()
       const settled = reportVariantSettings(found)
       if (found === variant) {
         // Той самий варіант лишає змінений період: це вибір людини, і варіанта
@@ -318,7 +324,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       const format = withRule(seen.format, rule)
       const isOn = format.some((one) => sameRule(one, rule))
       report.restyle(
-        ownVariant === undefined
+        resultOwn === undefined
           ? ownLook(
               formed ?? variant,
               { ...fit(resultLook), format },
@@ -326,7 +332,11 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
             )
           : { ...seen, format }
       )
-      if (formed !== variant) return
+      // Числа іншого варіанта: вибраного зараз правило не стосується.
+      const isOfChosen =
+        resultOwn === ownVariant?.id &&
+        (ownVariant !== undefined || formed === variant)
+      if (!isOfChosen) return
       const { format: chosen } = reportLookOf(variant, look)
       const next = lookOf(
         { ...look, format: setRule(chosen, rule, isOn) },
@@ -339,6 +349,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       // Чого людина на екрані не міняла, те й далі каже варіант.
       const kept = lookOf(whole, { settings: next, off: aside })
       // Дата, недописана на екрані, вже не чинна: період каже вікно.
+      ready.current = true
       setChoices((times) => times + 1)
       const applied: ReportChoice = {
         ...{ settings: next, off: aside, own: ownVariant },
