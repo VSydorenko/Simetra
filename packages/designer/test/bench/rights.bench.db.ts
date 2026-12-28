@@ -61,6 +61,16 @@ async function series(
   return times
 }
 
+/** Новий рядок `party` організації актора: ключ і версія. */
+async function party(env: MarkEnv): Promise<{ id: string; version: number }> {
+  const id = randomUUID()
+  const { rows } = await env.owner.query<{ version: number }>(
+    "INSERT INTO public.party (id, org_id, is_folder) VALUES ($1, $2, false) RETURNING version::int AS version",
+    [id, env.all.org]
+  )
+  return { id, version: rows[0]!.version }
+}
+
 /** Довідники й ролі скоупу понад модель; кожна роль — на всі ці довідники. */
 function bulk(): Layer {
   const names = Array.from({ length: CATALOGS }, (_, i) => `Extra${i + 10}`)
@@ -141,31 +151,26 @@ describe.each(MODELS)("rights: %s", (label, layers) => {
       )
       lines.push(`  projection rows ${size!.n}\n`)
 
-      const parties = Array.from({ length: BATCH }, () => randomUUID())
-      for (const id of parties)
-        await env.owner.query(
-          "INSERT INTO public.party (id, org_id, is_folder) VALUES ($1, $2, false)",
-          [id, env.all.org]
-        )
+      const parties: { id: string; version: number }[] = []
+      while (parties.length < BATCH) parties.push(await party(env))
 
       let n = 0
-      const versions = new Map<string, number>()
       await withRuntime(env, async (runtime) => {
-        /** Одна команда: нова назва кожного з рядків `ids`. */
-        const rename = async (ids: readonly string[]) => {
+        /** Одна команда: нова назва кожного з рядків. */
+        const rename = async (rows: typeof parties) => {
           const done = await runtime.run(
             session,
-            ids.map((id): Operation => ({
+            rows.map(({ id, version }): Operation => ({
               action: "update",
               object: PARTY,
               id,
-              expectedVersion: versions.get(id) ?? 1,
+              expectedVersion: version,
               values: { description: `n${++n}` },
             }))
           )
-          ids.forEach((id, i) =>
-            versions.set(id, done.operations[i]!.writtenVersion!)
-          )
+          rows.forEach((row, i) => {
+            row.version = done.operations[i]!.writtenVersion!
+          })
         }
         lines.push(
           shown("one update", await series(() => rename(parties.slice(0, 1)))),
@@ -213,26 +218,21 @@ describe.each(MODELS)("rights: %s", (label, layers) => {
       })
 
       for (const count of [50, 100, 500].filter((c) => c <= MARK_TARGETS_MAX)) {
-        const party = randomUUID()
-        await env.owner.query(
-          "INSERT INTO public.party (id, org_id, is_folder) VALUES ($1, $2, false)",
-          [party, env.all.org]
-        )
+        const root = await party(env)
         await env.owner.query(
           "INSERT INTO public.deal (id, org_id, owner_type, owner_id) SELECT gen_random_uuid(), $1, 'party', $2 FROM generate_series(1, $3)",
-          [env.all.org, party, count]
+          [env.all.org, root.id, count]
         )
         let timer: ReturnType<typeof lockTimer> | undefined
         await withRuntime(
           env,
           async (runtime) => {
-            let version = 1
             for (let i = 0; i < 6; i++) {
               const done = await runtime.run(
                 session,
-                markOp(PARTY, party, version, i % 2 === 0)
+                markOp(PARTY, root.id, root.version, i % 2 === 0)
               )
-              version = done.operations[0]!.writtenVersion!
+              root.version = done.operations[0]!.writtenVersion!
             }
           },
           { wrap: (inner) => (timer = lockTimer(inner)).database }

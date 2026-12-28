@@ -441,7 +441,10 @@ describe("loadPlpgsqlParser", () => {
       `/* it's */ -- it's\n '${"x".repeat(9000)}'`,
     ],
     ["text of an alias", `'${"x".repeat(9000)}; inner ALIAS FOR new; '`],
-    ["text of the filler", `'simetra_long_literal0${"x".repeat(9000)}'`],
+    [
+      "text of the filler",
+      `'simetra_long_literal0';\n  q record := ROW(2);\n  b text := '${"x".repeat(9000)}'`,
+    ],
   ])("reads what follows a long literal: %s", (_, literal) => {
     const r = parsed(afterLiteral(literal))
     expect(r.aliases).toEqual(["shadow"])
@@ -458,7 +461,7 @@ describe("loadPlpgsqlParser", () => {
     ["a dollar-quoted text", `$q$ '${"x".repeat(9000)}' $q$`],
     ["an escape string", `E'${"x".repeat(9000)}'`],
     ["a quoted name", `(SELECT 1 AS "'${"x".repeat(9000)}'")`],
-    ["a continued string", `'${"x".repeat(9000)}'\n'${"x".repeat(9000)}'`],
+    ["a continued string", `'${"x".repeat(9000)}'\n'x'`],
   ])("refuses a long text it cannot prove to be a literal: %s", (_, text) => {
     expect(parse(afterLiteral(text))).toMatchObject({
       ok: false,

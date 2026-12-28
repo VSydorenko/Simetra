@@ -213,10 +213,11 @@ const LONG_LITERAL = 256
 
 /**
  * Лексеми тексту без коментарів. Сканер обгортки не читає довгої лексеми, тож
- * після його збою довгі рядки замінює короткий заповнювач. Заміна чинна, лише
- * коли сканер віддав заповнювач окремою рядковою лексемою на його місці: тоді
- * там справді був простий рядок, а не коментар, `$…$`, ім'я чи `E'…'`.
- * Без такого доказу текст непрочитаний — `undefined`.
+ * після його збою довгі рядки замінює короткий заповнювач, якого в тексті немає.
+ * Заміна чинна, лише коли сканер віддав окремою лексемою рівно `'заповнювач'`:
+ * тоді там справді був простий рядок, а не коментар, `$…$`, ім'я, `E'…'` чи
+ * частина рядка з продовженням. Без такого доказу текст непрочитаний —
+ * `undefined`.
  */
 function scan(source: string): BodyToken[] | undefined {
   const tokensOf = (text: string) =>
@@ -230,18 +231,14 @@ function scan(source: string): BodyToken[] | undefined {
   }
   let filler = "simetra_long_literal"
   while (source.includes(filler)) filler += "_"
-  const literals: { start: number; text: string; short: string }[] = []
-  let length = 0
+  const literals: { text: string; short: string }[] = []
   let from = 0
   let shortened = ""
   for (const { 0: text, index } of source.matchAll(QUOTED)) {
     if (!text.startsWith("'") || text.length < LONG_LITERAL) continue
-    const before = source.slice(from, index)
-    length += utf8.encode(before).length
     const short = `'${filler}${literals.length}'`
-    literals.push({ start: length, text, short })
-    shortened += before + short
-    length += short.length
+    literals.push({ text, short })
+    shortened += source.slice(from, index) + short
     from = index + text.length
   }
   if (literals.length === 0) return undefined
@@ -250,12 +247,7 @@ function scan(source: string): BodyToken[] | undefined {
   const tokens = tokensOf(shortened + source.slice(from)).map((token) => {
     const literal = literals[next]
     const start = token.start + shift
-    if (
-      literal === undefined ||
-      token.tokenName !== "SCONST" ||
-      token.start !== literal.start ||
-      token.text !== literal.short
-    )
+    if (literal === undefined || token.text !== literal.short)
       return { text: token.text, start, end: token.end + shift }
     next++
     shift += utf8.encode(literal.text).length - literal.short.length

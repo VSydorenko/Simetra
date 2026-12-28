@@ -19,6 +19,7 @@ import {
   LIVE,
   RIGHTS_FUNCTIONS,
   containerHeldBody,
+  expandedProjection,
   hasRightsFunctions,
   hasVisibleUsers,
   liveInputs,
@@ -78,6 +79,7 @@ import {
   objects,
   polyColumns,
   polyGrantTable,
+  policyDomain,
   polymorphicGrantsDomain,
   rightsFiles,
   role,
@@ -88,6 +90,8 @@ import {
   unscopedDimension,
   withRoles,
   withoutUsers,
+  writableRegister,
+  writeRoles,
   type Layer,
 } from "./fixtures/rights"
 import { uuid } from "./helpers"
@@ -562,6 +566,64 @@ describe("rights functions", () => {
     const everyUser = of("everyUser", null)
     expect(everyUser).not.toEqual([])
     expect(everyUser.filter((r) => r.includes(" any "))).toEqual([])
+  })
+
+  it("renders every row of the projection, the domain and the denials", async () => {
+    // Регістр із ядром набору: лише в нього заборона дії знімає ще й іншу.
+    const { model: found } = await compileRights(
+      policyDomain(writeRoles(), writableRegister())
+    )
+    const { contracts } = found!
+    const rowsOf = (fn: { name: string }) =>
+      tableRows(found!, fn.name).map(String).sort()
+    const labels = new Map(
+      contracts.rights.map((c) => [c.objectId, c.kindLabel])
+    )
+
+    expect(rowsOf(RIGHTS_FUNCTIONS.projection)).toEqual(
+      expandedProjection(contracts)
+        .map(({ roleId, objectId, action, extent }) => [
+          roleId,
+          labels.get(objectId),
+          action,
+          ...(typeof extent === "string"
+            ? [extent, null]
+            : ["dimension", extent.dimensionId]),
+        ])
+        .map(String)
+        .sort()
+    )
+
+    const levels = new Map(
+      tableRows(found!, RIGHTS_FUNCTIONS.roles.name).map(
+        ([role, level, id]) => [role, [level, id]]
+      )
+    )
+    expect(rowsOf(RIGHTS_FUNCTIONS.domain)).toEqual(
+      [
+        ...new Set(
+          rightsDomainRows(contracts).map((r) =>
+            String([
+              ...levels.get(r.roleId)!,
+              r.object,
+              r.action,
+              r.extent,
+              r.dimensionId,
+            ])
+          )
+        ),
+      ].sort()
+    )
+
+    const denials = contracts.rights.flatMap((c) =>
+      c.actions.flatMap((a) =>
+        (a.deniedWith ?? []).map((denied) =>
+          String([c.kindLabel, denied, a.action])
+        )
+      )
+    )
+    expect(denials).not.toEqual([])
+    expect(rowsOf(RIGHTS_FUNCTIONS.denials)).toEqual(denials.sort())
   })
 
   it("closes requires in exactly two passes", () => {
