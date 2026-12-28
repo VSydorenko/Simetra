@@ -449,6 +449,13 @@ describe("the judgement by the re-read record", () => {
       "foreign",
     ],
     [
+      "add, a late write of the lost attempt landed before the repeat",
+      saved(added),
+      ["conflict", AT(0)],
+      [row({ period: DECEMBER, price: "12" })],
+      "written",
+    ],
+    [
       "add, the key is taken",
       saved(added),
       ["conflict", AT(0)],
