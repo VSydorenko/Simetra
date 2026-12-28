@@ -286,7 +286,7 @@ describe("the title of a part", () => {
     ],
   } as unknown as typeof REPORT
   const titles = (...parts: ReportSettings["parts"]) =>
-    partNames(partsOf(settingsOf(parts), report), context())
+    partNames(partsOf(settingsOf(parts), report, false), context())
 
   it("stands instead of the groups and of the only measure", () => {
     expect(titles({ ...table, title: "Mine" }, list)).toEqual([
@@ -313,9 +313,9 @@ describe("the title of a part", () => {
         { ...variant!, parts: [{ ...table, title: { uk: "За складом" } }] },
       ],
     }
-    expect(partNames(partsOf(settingsOf([table]), other), context())).toEqual([
-      "Sum",
-    ])
+    expect(
+      partNames(partsOf(settingsOf([table]), other, false), context())
+    ).toEqual(["Sum"])
   })
 
   it("a part shows its own measures and only its own filters", () => {
@@ -326,7 +326,7 @@ describe("the title of a part", () => {
     }
     const { result } = part([[PRODUCT]], [], [QUANTITY])
     const [own, other] = sheetParts(
-      partsOf(settings, report),
+      partsOf(settings, report, false),
       [result, part([[PRODUCT]], [], [SUM]).result],
       context()
     )

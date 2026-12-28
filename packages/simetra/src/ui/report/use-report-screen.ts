@@ -41,6 +41,7 @@ import {
   type SettingsDraft,
 } from "./settings/settings-draft"
 import type { SettingsStart } from "./settings/settings-window"
+import { withTitles } from "./sheet-part"
 
 type Variant = CatalogEntryReport["variants"][number]
 type ReportFilter = NonNullable<ReportStart["fixed"]>[number]
@@ -244,6 +245,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   }
   const { own, variant, probe } = useOwnVariants({
     ...{ instance, entry, columns, choice, declared, nameOf: nameNow },
+    titled: (of) => withTitles(of, entry, titleOf),
     isDateReady: () => ready.current,
     take(next, how) {
       // Дата, набрана для попереднього варіанта, у полі не лишається; той самий

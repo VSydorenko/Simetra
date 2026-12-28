@@ -1,4 +1,5 @@
 import {
+  REPORT_TITLE_MAX,
   compileFilter,
   reportCellAttribute,
   reportFilterSides,
@@ -55,13 +56,17 @@ export interface PartSettings extends Settings {
 /**
  * Частини з показниками, які вони показують, також коли ті спільні, і з назвою
  * варіанта розробника. Назва там усіма мовами, тож у налаштування не йде; вона
- * про ті самі поля, і частина з іншим деревом її не має.
+ * про ті самі поля, і частина з іншим деревом її не має. `isOwn` — числа варіанта
+ * людини: він повна копія, і назви розробника до нього вже не доходять.
  */
 export function partsOf(
   settings: ReportSettings,
-  { variants }: Pick<CatalogEntryReport, "variants">
+  { variants }: Pick<CatalogEntryReport, "variants">,
+  isOwn: boolean
 ): PartSettings[] {
-  const variant = variants.find(({ id }) => id === settings.variant)
+  const variant = isOwn
+    ? undefined
+    : variants.find(({ id }) => id === settings.variant)
   const fields = ({ rows, cols = [] }: Pick<Settings, "rows" | "cols">) =>
     JSON.stringify([rows, cols])
   return settings.parts.map((part, i) => {
@@ -78,6 +83,42 @@ export function partsOf(
       ? own
       : { ...own, declared: { name: `${variant.name}.${at! + 1}`, title } }
   })
+}
+
+/** The title of a part: the person's, else the developer's; none — by its groups. */
+function shownTitle(
+  { title, declared }: PartSettings,
+  titleOf: SheetContext["title"]
+): string | undefined {
+  if (title !== undefined || declared === undefined) return title
+  const own = titleOf(declared)
+  // Мовою людини назви немає: місце частини у варіанті назвою не є.
+  return own === declared.name ? undefined : own
+}
+
+/**
+ * The settings for a saved variant of the person: a whole copy holds the titles of
+ * the developer too, as the person sees them now.
+ */
+export function withTitles(
+  settings: ReportSettings,
+  report: Pick<CatalogEntryReport, "variants">,
+  titleOf: SheetContext["title"]
+): ReportSettings {
+  const titles = partsOf(settings, report, false).map((part) =>
+    part.declared === undefined ? undefined : shownTitle(part, titleOf)
+  )
+  if (titles.every((title) => title === undefined)) return settings
+  return {
+    ...settings,
+    parts: settings.parts.map((part, i) => {
+      // Половина знака на межі довжини не пройшла б у базу.
+      const title = titles[i]
+        ?.slice(0, REPORT_TITLE_MAX)
+        .replace(/[\uD800-\uDBFF]$/, "")
+      return title === undefined ? part : { ...part, title }
+    }),
+  }
 }
 
 /** Whether a filter by a measure chose the rows: the totals are of all of them. */
@@ -346,12 +387,7 @@ export function partNames(
 ): (string | undefined)[] {
   const titleOf = groupTitles(context)
   const measureOf = measureTitles(context)
-  const titled = ({ title, declared }: PartSettings) => {
-    if (title !== undefined || declared === undefined) return title
-    const own = context.title(declared)
-    // Мовою людини назви немає: місце частини у варіанті назвою не є.
-    return own === declared.name ? undefined : own
-  }
+  const titled = (part: PartSettings) => shownTitle(part, context.title)
   // Вкладені групи — через «/», сусідні гілки — через «і»: це різні таблиці.
   const side = (nodes: readonly ReportNode[]) =>
     nodes.length === 0

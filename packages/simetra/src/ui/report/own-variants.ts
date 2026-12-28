@@ -27,6 +27,7 @@ import {
   type FittingReportChoice,
   type ReportLook,
   type ReportOwnVariant,
+  type ReportSettings,
   type ReportVariantBody,
 } from "simetra/model"
 import type { SettingsDocumentResult } from "../settings/actions"
@@ -220,6 +221,8 @@ export interface OwnVariantsInput {
   readonly choice: ReportChoice
   /** The declared variant the settings name. */
   readonly declared: Variant
+  /** The settings with the titles of the parts as the person sees them. */
+  readonly titled: (settings: ReportSettings) => ReportSettings
   /** The title by the declaration of today. */
   readonly nameOf: (id: string) => string | undefined
   /** `false` — a date of the period is not finished: nothing is saved. */
@@ -242,7 +245,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
   readonly variant: Variant
   readonly probe: ReactElement | null
 } {
-  const { instance, entry, columns, choice, declared, nameOf } = input
+  const { instance, entry, columns, choice, declared, nameOf, titled } = input
   const { own } = choice
   const runtime = useDataRuntime()
   // Інша людина в тій самій вкладці й інший екземпляр починають з порожнього.
@@ -364,6 +367,9 @@ export function useOwnVariants(input: OwnVariantsInput): {
     take({ ...chosen, settings: { ...chosen.settings, period } }, "again")
   }
 
+  /** Повна копія: свій варіант її вже має, і назви розробника йому чужі. */
+  const copyOf = ({ settings, own }: ReportChoice) =>
+    own === undefined ? titled(settings) : settings
   /** Звіт стоїть на збереженому: вибране лишається, яке є на цю мить. */
   const stand = (
     { id, name }: Pick<ReportOwnVariant, "id" | "name">,
@@ -372,7 +378,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
     const { choice: of, variant: from, take } = latest.current
     take(
       {
-        ...{ settings: of.settings, off: of.off },
+        ...{ settings: copyOf(of), off: of.off },
         // Вигляд поруч зі своїм варіантом завжди повний.
         look: wholeLook(entry, from, of),
         own: { id, name, base },
@@ -436,7 +442,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
   const bodyOf = (of: ReportChoice) =>
     ownVariantBody(
       ...([entry, variant] as const),
-      of,
+      { ...of, settings: copyOf(of) },
       (id) => nameOf(id) ?? body?.names?.[id]
     )
   const isOn = (id: string) => latest.current.choice.own?.id === id

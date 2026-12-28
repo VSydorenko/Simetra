@@ -99,7 +99,10 @@ function Refusal(props: {
   const part =
     big === undefined || report.settings.parts.length < 2
       ? undefined
-      : partNames(partsOf(report.settings, entry), props.context)[big.part]
+      : partNames(
+          partsOf(report.settings, entry, report.own !== undefined),
+          props.context
+        )[big.part]
   return createElement(
     "div",
     { className: "simetra-report__refusal", role: "alert" },
@@ -162,7 +165,7 @@ const WORDS: Partial<
  */
 export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const { report, entry, name, resultLook, stoppedBy } = props.screen
-  const { status, result, resultSettings } = report
+  const { status, result, resultSettings, resultOwn } = report
   const { message, title } = useTexts()
   const options = useTextOptions()
   const timezone = useTimeZone()
@@ -186,11 +189,15 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     () =>
       result === undefined || resultSettings === undefined
         ? undefined
-        : sheetParts(partsOf(resultSettings, entry), result.parts, {
-            ...context,
-            ...{ format, view },
-          }),
-    [result, resultSettings, entry, format, view, context]
+        : sheetParts(
+            partsOf(resultSettings, entry, resultOwn !== undefined),
+            result.parts,
+            {
+              ...context,
+              ...{ format, view },
+            }
+          ),
+    [result, resultSettings, resultOwn, entry, format, view, context]
   )
   const about = useAbout(applied, context)
 
