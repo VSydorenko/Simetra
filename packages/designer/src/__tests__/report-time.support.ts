@@ -262,9 +262,12 @@ function flowLayer(): Layer {
   }
 }
 
-export const heldFlowTarget = () =>
+/** `extend` дає тестові модель, більшу за спільну. */
+export const heldFlowTarget = (
+  extend: (flow: Layer) => Layer = (flow) => flow
+) =>
   heldTarget(
-    () => policyDomain(flowLayer(), principalsLayer()),
+    () => policyDomain(extend(flowLayer()), principalsLayer()),
     async () => ({})
   )
 
