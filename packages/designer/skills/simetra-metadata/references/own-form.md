@@ -198,13 +198,18 @@ reason. Show each of them, not `state.error`:
   left; `state.reasonsCut` — there were more than a refusal carries, so say that
   not all are shown.
 
-A reason about a cell is only in `state.reasons`: neither `FormSection.error` nor
-`lineErrors` has it. `fieldErrors` and `FormSection.error` hold only the first
-open reason of a field or of a whole section, so do not show them again beside
-`reasons`. Other refusals have no reasons: show `FormSection.error`,
-`fieldErrors` or `state.error`, each once. The refusal of a section or of a field
-is then the same object as `state.error`, and `refusalPlaces(state.error, entry)`
-gives its place.
+A reason about a line or a cell is only in `state.reasons`: neither
+`FormSection.error` nor `lineErrors` has it. `fieldErrors` and
+`FormSection.error` also carry the first open reason of a field or of a whole
+section: skip an entry that is the same object as some `reason.refusal`, and show
+the rest — `fieldErrors` also holds the values your parser refused, which block a
+save.
+
+A refusal of another code, and a `command.rejected` whose `fate` is `unknown` or
+`applied`, give no reasons: show `FormSection.error`, `fieldErrors` or
+`state.error`, each once. The refusal of a section or of a field is then the same
+object as `state.error`, and `refusalPlaces(state.error, entry)` gives its
+place.
 
 The text of `reason.refusal` is `applicationReason(refusal, { locale })`, the
 words of the application from `ctx.reject` or `fillCheck`, ready to show; without
