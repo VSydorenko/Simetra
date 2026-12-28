@@ -1166,6 +1166,36 @@ describe("several blocks of rows and of columns", () => {
     }
   })
 
+  // Мутація: назви бере лише бік рядків.
+  it("a document of columns and of another part has a name only for who may see it", async () => {
+    const { session } = await member(
+      [org],
+      [USER_ROLE_ID, READER_ROLE_ID, INTAKE_READER_ROLE_ID]
+    )
+    const { parts } = await run(session, {
+      ...settingsOf({
+        period: { from: "2025-03-12", to: "2025-03-12" },
+        groups: [],
+        measures: ["receipt"],
+      }),
+      parts: [
+        { rows: [blockOf([])], cols: [blockOf(["recorder"])] },
+        { rows: [blockOf(["recorder"])] },
+      ],
+    })
+    const seenBy = (keys: Row["key"][]) =>
+      new Set(
+        keys.flatMap(([one]) =>
+          one !== undefined && "ref" in one.value
+            ? [`${one.value.ref!.name} ${one.value.type}`]
+            : []
+        )
+      )
+    const expected = new Set(["Intake ref", "WriteOff hiddenRef"])
+    expect(seenBy(parts[0]!.columns.map(({ path }) => path))).toEqual(expected)
+    expect(seenBy(parts[1]!.rows.map(({ key }) => key))).toEqual(expected)
+  })
+
   // Мутація: `READ COMMITTED`.
   it("the parts are one snapshot: a movement between their statements is in none of them", async () => {
     const { session, movement } = await tenant()
