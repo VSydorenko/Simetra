@@ -571,6 +571,8 @@ export const en = {
     "You have no right to do this with one of the subordinate records.",
   "outcome.recordSkipped": "The record has just changed. Open it again.",
   "outcome.fillIn": "Fill in this field.",
+  "refusal.more": "More reasons: {count}.",
+  "refusal.moreThan": "More reasons: over {count}.",
   "outcome.choiceMismatch":
     "This record does not match the other fields. Choose another one.",
   "outcome.constraint":
@@ -1163,6 +1165,8 @@ export const uk: Record<MessageKey, string> = {
     "Немає права зробити це з одним із підлеглих записів.",
   "outcome.recordSkipped": "Запис щойно змінився. Відкрийте його знову.",
   "outcome.fillIn": "Заповніть це поле.",
+  "refusal.more": "Ще причин: {count}.",
+  "refusal.moreThan": "Ще причин: понад {count}.",
   "outcome.choiceMismatch":
     "Цей запис не відповідає іншим полям. Виберіть інший.",
   "outcome.constraint":

@@ -69,6 +69,7 @@ import { HostStatus } from "../primitives/host-status"
 import { Notice, stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
+import { toldWithoutPlace, useRefusalPlace } from "../refusal-place"
 import { isFolder } from "../folder"
 import { isFocusElsewhere, useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
@@ -108,8 +109,6 @@ import {
   closedByPosting,
   RefusalReasons,
   refusalLead,
-  toldWithoutPlace,
-  useRefusalPlace,
   useRecordKeyTaken,
   useShortage,
   usePostingRights,
@@ -943,14 +942,14 @@ function Status(
             : null) ??
           notSavedKey(draft) ??
           stateMessageKey(state.label ?? row.state))
-  const place = useRefusalPlace(props.object, entry, refusal)
+  const place = useRefusalPlace(entry, refusal)
   const shortage = useShortage(refusal, props.rowScope)
   const taken = useRecordKeyTaken(refusal)
   const several = refusal !== undefined && refusalReasons(refusal).length > 1
   const reason = several
     ? {
         detail: createElement(RefusalReasons, {
-          ...{ object: props.object, entry, refusal },
+          ...{ entry, refusal },
         }),
         alone: true,
       }

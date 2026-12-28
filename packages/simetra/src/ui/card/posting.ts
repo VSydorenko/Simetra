@@ -11,7 +11,6 @@ import {
 import {
   applicationReason,
   consequenceText,
-  refusalPlaces,
   refusalReasons,
   resolveText,
   type FormState,
@@ -23,6 +22,7 @@ import { RefView, type RowScope } from "../fields"
 import { useTextOptions, useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
 import { RefusalText } from "../refusal"
+import { toldWithoutPlace, useRefusalPlace } from "../refusal-place"
 import { markingPorts } from "./mark-deletion"
 
 const POSTED = postAction.transition!.column
@@ -278,66 +278,12 @@ export const closedByPosting = (
   held: boolean
 ): boolean => posted === true && rights?.closed !== undefined && !held
 
-/**
- * The places a refusal names, in words: a field of the header, or the section,
- * the line and the field of it. `undefined` — it names none the user knows.
- */
-export function useRefusalPlace(
-  object: string,
-  entry: CatalogEntry,
-  error: FormState["error"]
-): string | undefined {
-  const { message, title } = useTexts()
-  const words = refusalPlaces(error, entry).flatMap((place) => {
-    const section = entry.tabularSections.find((s) => s.name === place.section)
-    const path =
-      section === undefined
-        ? `catalog.${object}`
-        : `catalog.${object}.${section.name}`
-    const attribute = (section ?? entry).attributes.find(
-      (a) => a.name === place.field
-    )
-    const field =
-      attribute === undefined
-        ? []
-        : [title(`${path}.${attribute.name}`, attribute.title, attribute.name)]
-    if (section === undefined) return field
-    return [
-      [
-        title(path, section.title, section.name),
-        // Номер рядка в шляху — від нуля, людина лічить від одного.
-        ...(place.line === undefined
-          ? []
-          : [`${message("lines.line")} ${place.line + 1}`]),
-        ...field,
-      ].join(", "),
-    ]
-  })
-  return words.length === 0 ? undefined : words.join("; ")
-}
-
-/**
- * The refusal as it is told where no field or section is named: «Fill in this
- * field» would say nothing there, so the text of the code stands instead.
- */
-export const toldWithoutPlace = <
-  E extends Parameters<typeof consequenceText>[0],
->(
-  refusal: E
-): E =>
-  consequenceText(refusal).key !== "outcome.fillIn"
-    ? refusal
-    : refusal.code === "command.constraint"
-      ? { ...refusal, kind: undefined }
-      : { ...refusal, reason: undefined }
-
 function Reason(props: {
-  object: string
   entry: CatalogEntry
   refusal: NonNullable<FormState["error"]>
 }): ReactElement {
-  const { object, entry, refusal } = props
-  const place = useRefusalPlace(object, entry, refusal)
+  const { entry, refusal } = props
+  const place = useRefusalPlace(entry, refusal)
   return createElement(
     "span",
     { "data-refusal-reason": "" },
@@ -351,7 +297,6 @@ function Reason(props: {
 
 /** The reasons of a refusal in words, each on its line after the name of its place. */
 export const RefusalReasons = (props: {
-  object: string
   entry: CatalogEntry
   refusal: NonNullable<FormState["error"]>
 }): ReactElement =>

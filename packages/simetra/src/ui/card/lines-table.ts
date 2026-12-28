@@ -52,8 +52,8 @@ import {
 } from "../primitives/menu"
 import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
+import { toldWithoutPlace, useRefusalPlace } from "../refusal-place"
 import { useReturnFocus } from "../return-focus"
-import { toldWithoutPlace, useRefusalPlace } from "./posting"
 import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
   NoLines,
@@ -382,7 +382,7 @@ export function LinesTable(props: {
   const catalog = useCatalogIndex()
   const headingId = useId()
   const entry = useCatalogEntry(object)
-  const place = useRefusalPlace(object, entry, error)
+  const place = useRefusalPlace(entry, error)
   // Назва самої ТЧ уже стоїть над відмовою.
   const inside = refusalPlaces(error, entry).some(
     (at) => at.section !== undefined && (at.line ?? at.field) !== undefined

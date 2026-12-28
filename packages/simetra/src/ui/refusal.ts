@@ -1,35 +1,71 @@
 import { createElement, useState } from "react"
 import type { MetadataRef } from "simetra/model"
-import { applicationReason, consequenceText } from "simetra/ui/model"
+import {
+  applicationReason,
+  consequenceText,
+  refusalPlaces,
+  refusalReasons,
+  type CardWriteError,
+} from "simetra/ui/model"
+import { useKnownCatalog } from "./catalog"
 import { inputRefusalText } from "./fields/input-refusal"
 import { useTextOptions, useTexts } from "./messages"
 import { Button } from "./primitives/button"
+import { toldWithoutPlace, usePlaceWords } from "./refusal-place"
+
+type RefusalError = Parameters<typeof consequenceText>[0]
 
 /**
  * The text of an error for a person, in the language of `MessagesProvider`
  * (`en` without it), never its code. The reason an application gave in
  * `ctx.reject` stands as it is, instead of the text of the code and of
- * `translate`, in whatever language there is. Needs no session and no data runtime.
+ * `translate`, in whatever language there is. Of several reasons it says the
+ * first one, with the title of its place under a `CatalogProvider`, and how many
+ * more there are; `refusalReasons` of `simetra/ui/model` gives each of them.
+ * Needs no session and no data runtime.
  * The properties are the public contract, not the markup.
  */
 export function RefusalText(props: {
   /** A refusal of a command or of the data runtime; `fate` of a write decides before the code. */
-  error: Parameters<typeof consequenceText>[0]
+  error: RefusalError
   /** The object of the form that sent the write: a conflict of another object then has its own text. */
   object?: MetadataRef
 }) {
-  const { key, params } = consequenceText(props.error, props.object)
-  // Відмову вводу дає саме поле: порад команди вона не потребує.
   const { message } = useTexts()
-  const reason = applicationReason(props.error, useTextOptions())
-  if (reason !== undefined) return reason
-  const own = inputRefusalText(props.error)
-  if (own === undefined) return message(key, params)
-  // Межу числа каже саме поле.
-  const { detail } = props.error as { readonly detail?: string }
-  return detail === undefined
-    ? message(own, params)
-    : `${message(own)} ${detail}.`
+  const options = useTextOptions()
+  const catalog = useKnownCatalog()
+  const wordsOf = usePlaceWords()
+  const textOf = (error: RefusalError): string => {
+    const reason = applicationReason(error, options)
+    if (reason !== undefined) return reason
+    const { key, params } = consequenceText(error, props.object)
+    // Відмову вводу дає саме поле: порад команди вона не потребує.
+    const own = inputRefusalText(error)
+    if (own === undefined) return message(key, params)
+    // Межу числа каже саме поле.
+    const { detail } = error as { readonly detail?: string }
+    return detail === undefined
+      ? message(own, params)
+      : `${message(own)} ${detail}.`
+  }
+  const [first = props.error, ...rest] = refusalReasons(props.error)
+  if (rest.length === 0) return textOf(props.error)
+  const object = first.object ?? props.object
+  const entry = object && catalog?.byRef.get(`${object.kind}.${object.name}`)
+  const [at] =
+    entry === undefined ? [] : refusalPlaces(first as CardWriteError, entry)
+  const place = entry && at && wordsOf(entry, at)
+  const said =
+    place === undefined
+      ? textOf(toldWithoutPlace(first))
+      : `${place}: ${textOf(first)}`
+  // Обрізаний перелік справжнього числа не знає.
+  const more =
+    "problemsTruncated" in first && first.problemsTruncated === true
+      ? "refusal.moreThan"
+      : "refusal.more"
+  // Слова застосунку крапки в кінці можуть не мати.
+  return `${/[.!?…]$/.test(said) ? said : `${said}.`} ${message(more, { count: String(rest.length) })}`
 }
 
 /**
