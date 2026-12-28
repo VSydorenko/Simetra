@@ -485,6 +485,26 @@ describe("смуга", () => {
     }
   )
 
+  it("новіша відмова того самого рядка витіснила власну: слова — про ту, чиї причини показано", async () => {
+    const o = await openDocument()
+    await refusePosting(o, ["title", undefined])
+    expect(o.sentence()).toBe("Not posted. Reasons: 2")
+    o.server.refuse(refusal(["title", undefined, undefined]))
+    await act(async () => {
+      await writerOf(o.runtime).perform(
+        TASK,
+        "post",
+        { key: K, expectedVersion: 2 },
+        { values: { rank: 7 } }
+      ).settled
+    })
+    await flush()
+    const words = "Not saved and not posted. Reasons: 3"
+    expect(o.sentence()).toBe(words)
+    await o.reopen()
+    expect(o.sentence()).toBe(words)
+  })
+
   it("позначка, якій відмовило скасування проведення, — її речення з числом", async () => {
     const o = await openDocument(true)
     o.server.refuse({

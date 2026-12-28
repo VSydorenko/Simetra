@@ -32,6 +32,7 @@ import {
   type LinesBySection,
 } from "./draft"
 import {
+  ownAttempt,
   draftView,
   mutationState,
   type DraftFacts,
@@ -1124,8 +1125,8 @@ export function existingForm(
               return true
             })
           : undefined,
-      action: status === undefined ? undefined : own?.action,
-      carried: status !== undefined && own?.carries === true,
+      action: ownAttempt(status) && own?.action,
+      carried: ownAttempt(status) !== undefined && own?.carries === true,
       posted,
       postBlocked: posts && !posted && marked ? "deletion-marked" : undefined,
       post:

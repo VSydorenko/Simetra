@@ -25,7 +25,12 @@ import {
   type DraftEvent,
   type LinesBySection,
 } from "./draft"
-import { mutationState, problemsOf, type CardDraftState } from "./draft-view"
+import {
+  ownAttempt,
+  mutationState,
+  problemsOf,
+  type CardDraftState,
+} from "./draft-view"
 import { atRisk } from "./exit"
 import {
   draftLines,
@@ -1005,8 +1010,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
       serverUnknown: NONE,
       leftOut: [],
       acknowledge: undefined,
-      action: status === undefined ? undefined : doing,
-      carried: status !== undefined,
+      action: ownAttempt(status) && doing,
+      carried: ownAttempt(status) !== undefined,
       posted: undefined,
       postBlocked: undefined,
       post:

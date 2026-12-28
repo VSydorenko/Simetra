@@ -39,18 +39,23 @@ export type CardDraftState =
 /** The mutation a draft shows: its own one, or the row's mutation. */
 export type ShownMutation = MutationStatus | RowMutation
 
+/** The own attempt, while it is one: a refusal already dealt with elsewhere (`settled`) is not. */
+export const ownAttempt = (
+  own: MutationStatus | undefined
+): MutationStatus | undefined =>
+  own?.state === "settled" && !own.result.ok ? undefined : own
+
 /*
  * Чия відмова на екрані (Р-475а-3): власна спроба; без спроби й без правок —
  * мутація рядка, бо інакше його відмова лишилась би без дій і тримала б місце
- * в журналі; правки без спроби чужої відмови не показують. Відмова, з якою
- * користувач уже щось зробив деінде (`settled`), — уже не спроба.
+ * в журналі; правки без спроби чужої відмови не показують.
  */
 function shownMutation(
   own: MutationStatus | undefined,
   row: RowView | undefined,
   edits: boolean
 ): ShownMutation | undefined {
-  const attempt = own?.state === "settled" && !own.result.ok ? undefined : own
+  const attempt = ownAttempt(own)
   if (attempt !== undefined || edits) return attempt
   return row !== undefined && row.state !== "removed" && "mutation" in row
     ? row.mutation
@@ -149,6 +154,10 @@ export interface DraftView {
    * when the old value returns; a removed line takes its reasons along. A reason
    * without a place stays until the next write. Reasons do not block a save.
    * The same reason is the same object from state to state.
+   *
+   * A form opened anew shows the reasons of the mutation of the row, which it
+   * did not send: there the first edit of any place takes all of them away, and
+   * the next refused write lists them again.
    */
   readonly reasons: readonly OpenReason[]
   /** How many reasons the refusal came with; `0` — none. */
