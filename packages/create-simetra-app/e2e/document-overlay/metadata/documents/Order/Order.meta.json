@@ -10,9 +10,7 @@
     "en": "Orders"
   },
   "trackAuthor": true,
-  "ownership": [
-    "createdBy"
-  ],
+  "ownership": ["createdBy"],
   "attributes": [
     {
       "id": "06b610e4-79b0-47c5-b8a4-72d33d491b43",

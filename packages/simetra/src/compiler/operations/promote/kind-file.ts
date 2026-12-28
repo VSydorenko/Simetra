@@ -2,10 +2,10 @@ import {
   KIND_REGISTRY,
   singleUuidKeyColumn,
   type CustomTable,
-  type MetadataKind,
   type MetadataRef,
   type StandardColumnDef,
 } from "simetra/model"
+import { isAdoptedTable } from "../../adopted-table"
 import type { CompiledModel } from "../../compile"
 import { diagnostic, type Diagnostic } from "../../diagnostics"
 import { isRecord, type Json } from "../../object-files"
@@ -49,10 +49,6 @@ export interface KindFileContext {
    */
   owner?: MetadataRef
 }
-
-/** Вид описує прийняту таблицю: на неї посилаються як на `CustomTable`. */
-const isAdoptedTable = (kind: MetadataKind) =>
-  KIND_REGISTRY[kind].declared && KIND_REGISTRY[kind].materializes === "table"
 
 const sameRef = (a: MetadataRef, b: MetadataRef) =>
   a.kind === b.kind && a.name === b.name

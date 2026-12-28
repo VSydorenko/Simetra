@@ -12,10 +12,9 @@ import type { FrameOptions } from "simetra/shell"
 import type { ReportItems } from "simetra/ui"
 import type { InterfaceCodeNames } from "../generated/interface-names"
 
-// Усе, що шаблон знає про демо-об'єкти (`Client`, `Contract`, `Country`, приклад «Склад»)
-// поза `server/object-modules.ts`. Код хоста читає лише ці два файли;
-// `scripts/strip-demo.mjs` замінює їх порожньою формою разом із видаленням
-// демо-метаданих, маршрутів і seed.
+// Усе, що шаблон знає про демо-об'єкти (`Client`, `Contract`, `Country`, приклад «Склад»).
+// Код хоста читає лише цей файл; `scripts/strip-demo.mjs` замінює його
+// порожньою формою разом із видаленням демо-метаданих, маршрутів і seed.
 
 /** Стратегія резидентності за об'єктом; решта об'єктів — вікном. */
 export const RESIDENCY: Readonly<Record<string, "full" | "window">> = {

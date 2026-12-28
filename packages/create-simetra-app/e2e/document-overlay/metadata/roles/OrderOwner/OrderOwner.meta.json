@@ -13,11 +13,7 @@
             "name": "Order"
           }
         ],
-        "actions": [
-          "read",
-          "create",
-          "update"
-        ],
+        "actions": ["read", "create", "update"],
         "extent": "own"
       }
     }

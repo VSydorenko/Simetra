@@ -34,7 +34,7 @@ host». Рішення й причини:
 | SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts` |
 | рамка: проводка `AppFrame`, меню й іконки, головна, сторінка без рамки (вхід, запрошення) | `root-view.tsx`, `frame.ts`, `demo-config.ts`, `routes/index.tsx`, `entry-page.tsx` |
 
-Ціль збірки — Nitro `node-server`; демо host знає лише через `demo-config.ts` і `server/object-modules.ts`;
+Ціль збірки — Nitro `node-server`; демо host знає лише через `demo-config.ts` і генеровані файли;
 шов інструментування — порожній модуль `#instrument`. `template/` не залежить
 від `test-host` і `simetra/*/testing`; e2e — у `packages/create-simetra-app/e2e/`.
 

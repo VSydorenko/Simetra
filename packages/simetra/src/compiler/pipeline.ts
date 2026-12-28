@@ -111,6 +111,7 @@ import {
 import { buildAuthorUnits } from "./author-units"
 import { checkBasedOn, checkObjectEvents } from "./event-declarations"
 import { catalogCommandContracts } from "./catalog-command/contracts"
+import { checkModuleOwners } from "./object-modules"
 import { buildAdmitUnits } from "./catalog-command/admit"
 import { buildMarkTargetsUnits } from "./catalog-command/mark-targets"
 import { buildCatalogCommandUnits } from "./catalog-command/units"
@@ -1567,11 +1568,21 @@ export async function runStages(
       ].map((f) => qualifiedName(f.schema, f.name))
     )
   )
+  // Без функцій прав каталог рантайму порожній для всіх об'єктів: хоста такий
+  // проєкт ще не має, тож і губити нічого.
+  const modules = rightsFunctions
+    ? checkModuleOwners(
+        stage1.objects,
+        stage1.moduleFiles,
+        new Set(catalogCommands.map((c) => c.objectId))
+      )
+    : []
   if (
     triggerConflicts.length > 0 ||
     grants.diagnostics.length > 0 ||
     collisions.length > 0 ||
-    attributes.length > 0
+    attributes.length > 0 ||
+    modules.length > 0
   ) {
     return {
       ok: false,
@@ -1581,6 +1592,7 @@ export async function runStages(
         ...grants.diagnostics,
         ...collisions,
         ...attributes,
+        ...modules,
       ]),
     }
   }

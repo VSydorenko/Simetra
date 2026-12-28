@@ -77,7 +77,7 @@ async function refuseIncomplete(
     })
 }
 
-export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
+export default defineObjectModule<Documents.GoodsIssue>({
   // Ціна на дату й суми за нею разом: код форми після відповіді не кличуть
   async filling({ ctx, cause, draft }) {
     const lines: readonly Line[] = draft.tabularSections?.lines ?? []
