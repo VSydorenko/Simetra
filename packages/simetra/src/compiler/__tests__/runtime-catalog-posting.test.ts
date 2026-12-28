@@ -428,7 +428,7 @@ describe("регістри відомостей у розділі registers", ()
         .sql.matchAll(/^ {4}WHEN '([0-9a-f-]+)'::uuid THEN /gm),
     ].map(([, id]) => id!)
 
-  describe.each(["NonPeriodic", "Day"])(
+  describe.each(["NonPeriodic", "Day", "Recorder"])(
     "підлеглий регістр, періодичність %s, з правом читання",
     (periodicity) => {
       let built: Awaited<ReturnType<typeof compiledWith>>
@@ -438,12 +438,27 @@ describe("регістри відомостей у розділі registers", ()
         })
       })
 
-      it("читається рухами; зріз — лише періодичного, без межі за документом", () => {
+      it("читається рухами; зріз — лише періодичного, межа за документом — лише «за реєстратором»", () => {
         const note = built.catalog.registers!.find((r) => r.id === NOTE)!
         expect(note.movements).toBeDefined()
         expect(note.virtualTables.map((t) => [t.kind, t.parameters])).toEqual(
-          periodicity === "NonPeriodic" ? [] : [["sliceLast", ["at"]]]
+          {
+            NonPeriodic: [],
+            Day: [["sliceLast", ["at"]]],
+            Recorder: [["sliceLast", ["at", "recorder", "inclusive"]]],
+          }[periodicity]
         )
+      })
+
+      // За `id` колонки клієнт знаходить документ-реєстратор
+      it("зріз називає реєстратора тією самою колонкою, що й рухи", () => {
+        const note = built.catalog.registers!.find((r) => r.id === NOTE)!
+        const recorder = note.movements!.columns.find((c) => c.pair)!
+        expect(recorder.pair!.targets).not.toEqual([])
+        for (const { columns } of note.virtualTables)
+          expect(columns.find((c) => c.id === recorder.id)?.pair).toEqual(
+            recorder.pair
+          )
       })
 
       it("має канал", () => {

@@ -1,16 +1,35 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import type { MetadataRef, Operation } from "simetra/model"
-import { fromPgPool, type CommandRuntime } from "simetra/server"
 import {
-  ROLE_FILE,
-  grant,
-  role,
-  type Layer,
-} from "../../../simetra/src/compiler/__tests__/fixtures/rights"
-import { uuid } from "../../../simetra/src/compiler/__tests__/helpers"
+  channelTopic,
+  type MetadataRef,
+  type ObjectModule,
+  type Operation,
+} from "simetra/model"
+import { fromPgPool, type CommandRuntime } from "simetra/server"
+import { ORG_KIND_ID } from "../../../simetra/test/support"
 import { heldPostingTarget } from "./posting-runtime.support"
-import { commandRefusal, seedMember, sessionOf } from "./support/db"
+import {
+  LABELS,
+  NOTICE,
+  NOTICE_WRITER,
+  PRICES,
+  REGION_NARROW,
+  REGION_PRICES,
+  REGION_WRITER,
+  TARIFF,
+  WRITER,
+  document,
+  pricesLayer,
+  type Kind,
+} from "./register-recorder.support"
+import {
+  commandRefusal,
+  seedMember,
+  seedRuntimeActor,
+  seedUnderMaintenance,
+  sessionOf,
+} from "./support/db"
 import {
   heldLogin,
   runtime,
@@ -25,127 +44,7 @@ import {
  * DB, бо порядок кортежу, `UNIQUE` і межу виконує Postgres.
  */
 
-const PRICES: MetadataRef = { kind: "InformationRegister", name: "Prices" }
-const NEWEST: MetadataRef = { kind: "InformationRegister", name: "Newest" }
-/**
- * Документи й мітки їхніх видів. За `"C"` велика літера раніша за малу, за
- * мовою бази — навпаки, тож порядок міток відрізняє одну колляцію від іншої.
- */
-const LABELS = { Quote: "quote", Recall: "Recall" } as const
-type Kind = keyof typeof LABELS
-const KINDS = Object.keys(LABELS) as Kind[]
-/** Нескоуплений документ нескоупленого регістра: скоупи мусять збігатися. */
-const NOTICE = "Notice"
-const document = (name: Kind | typeof NOTICE): MetadataRef => ({
-  kind: "Document",
-  name,
-})
-const WRITER = uuid(99401)
-const NOTICE_WRITER = uuid(99402)
-const ACTIONS = ["read", "create", "update", "post", "unpost"]
-
-const field = (n: number, name: string) => ({
-  id: uuid(n),
-  name,
-  physicalName: name,
-  type: "Integer",
-})
-
-const layer = (): Layer => {
-  const register = (
-    n: number,
-    { name }: MetadataRef,
-    table: string,
-    rest: object
-  ) => ({
-    [`information-registers/${name}/${name}.meta.json`]: {
-      id: uuid(n),
-      kind: "InformationRegister",
-      name,
-      physicalName: table,
-      kindLabel: table,
-      periodicity: "Recorder",
-      writeMode: "RecorderSubordinate",
-      resources: [field(n + 2, "amount")],
-      ...rest,
-    },
-  })
-  const recorder = (n: number, name: Kind) => ({
-    [`documents/${name}/${name}.meta.json`]: {
-      id: uuid(n),
-      kind: "Document",
-      name,
-      physicalName: name.toLowerCase(),
-      kindLabel: LABELS[name],
-      scope: "org",
-      numbering: { autonumber: false },
-      attributes: [
-        field(n + 1, "item"),
-        field(n + 2, "other"),
-        field(n + 3, "amount"),
-      ],
-      registerMovements: [PRICES],
-      posting: {
-        // Два рухи одного документа: однакові `item` і `other` — той самий ключ
-        movements: ["item", "other"].map((source) => ({
-          register: PRICES,
-          source: "document",
-          fields: { item: `doc.${source}`, amount: "doc.amount" },
-        })),
-      },
-    },
-  })
-  return {
-    ...register(99410, PRICES, "prices", {
-      scope: "org",
-      recorderTypes: KINDS.map(document),
-      dimensions: [field(99411, "item")],
-    }),
-    // Без скоупу й вимірів: увесь регістр — один ключ
-    ...register(99420, NEWEST, "newest", {
-      scope: "none",
-      recorderTypes: [document(NOTICE)],
-    }),
-    [`documents/${NOTICE}/${NOTICE}.meta.json`]: {
-      id: uuid(99450),
-      kind: "Document",
-      name: NOTICE,
-      physicalName: "notice",
-      kindLabel: "notice",
-      scope: "none",
-      numbering: { autonumber: false },
-      attributes: [field(99451, "amount")],
-      registerMovements: [NEWEST],
-      posting: {
-        movements: [
-          {
-            register: NEWEST,
-            source: "document",
-            fields: { amount: "doc.amount" },
-          },
-        ],
-      },
-    },
-    [ROLE_FILE("NoticeWriter")]: role(NOTICE_WRITER, "NoticeWriter", "global", {
-      grants: [grant([document(NOTICE)], ACTIONS, "any")],
-    }),
-    ...recorder(99430, "Quote"),
-    ...recorder(99440, "Recall"),
-    [ROLE_FILE("PriceWriter")]: role(
-      WRITER,
-      "PriceWriter",
-      { scopeKind: "org" },
-      {
-        grants: [
-          grant(KINDS.map(document), ACTIONS, "any"),
-          grant([PRICES], ["read"], "any"),
-        ],
-      }
-    ),
-  }
-}
-
-const target = heldPostingTarget(layer())
+const target = heldPostingTarget(pricesLayer())
 let url = ""
 const login = heldLogin(() => url, "register_recorder")
 let env: Env
@@ -398,4 +297,183 @@ it("one document with the same key twice is refused by the register and its fiel
     attributes: ["org", "item", "period", "recorder"],
   })
   expect(await slice(6, null)).toEqual([])
+})
+
+it("posting reads the price in force before its own document, also when it is posted again", async () => {
+  const item = 8
+  const seen: number[][] = []
+  const module: ObjectModule<object> = {
+    async posting({ ctx }) {
+      const own = await ctx.read({ object: document("Quote"), id: ctx.id })
+      const { rows } = await ctx.read({
+        register: PRICES,
+        source: {
+          virtualTable: "sliceLast",
+          at: own.rows[0]!.date as string,
+          recorder: { object: document("Quote"), id: ctx.id },
+        },
+        where: { attribute: "item", op: "eq", value: item },
+        limit: 10,
+      })
+      seen.push(rows.map((r) => r.amount as number))
+    },
+  }
+  const plain = commands
+  commands = await runtime(env, fromPgPool(env.direct), {
+    objectModules: { "Document.Quote": module },
+  })
+  try {
+    const first = await posted("Quote", EARLIER, item)
+    const second = await posted("Quote", MOMENT, item)
+    // Правка проведеного: старий запис документа теж не видно
+    const { rows } = await env.owner.query<{ version: number }>(
+      "SELECT version::int AS version FROM public.quote WHERE id = $1",
+      [second.id]
+    )
+    await run(
+      {
+        action: "update",
+        object: document("Quote"),
+        id: second.id,
+        values: { amount: ++amounts },
+        expectedVersion: rows[0]!.version,
+      },
+      { action: "post", object: document("Quote"), id: second.id }
+    )
+    expect(seen).toEqual([[], [first.amount], [first.amount]])
+  } finally {
+    commands = plain
+  }
+})
+
+describe("a subordinate register under the rights of the reader", () => {
+  const SOURCES = ["movements", { virtualTable: "sliceLast" }]
+  let narrow: { user: string; members: string[] }
+  let writer = ""
+  let shown = ""
+  let hidden = ""
+
+  const region = async (org: string) => {
+    const id = randomUUID()
+    await env.owner.query(
+      "INSERT INTO public.region (id, org_id) VALUES ($1, $2)",
+      [id, org]
+    )
+    return id
+  }
+  const tariff = async (region: string, amount: number) => {
+    const id = randomUUID()
+    await commands.run(sessionOf(writer), [
+      {
+        action: "create",
+        object: document(TARIFF),
+        id,
+        values: { org: env.users.org, date: MOMENT, region, amount },
+      },
+      { action: "post", object: document(TARIFF), id },
+    ] as Operation[])
+    return id
+  }
+  /** Значення рухів і зрізу, які дістає користувач. */
+  const read = (user: string) =>
+    Promise.all(
+      SOURCES.map(async (source) => {
+        const { rows } = (await commands.read(sessionOf(user), {
+          register: REGION_PRICES,
+          source,
+          limit: 10,
+        } as never)) as unknown as { rows: { amount: number }[] }
+        return rows.map((r) => r.amount).sort()
+      })
+    )
+
+  beforeAll(async () => {
+    const org = env.users.org!
+    writer = (await seedMember(env.owner, [org], [REGION_WRITER])).user
+    narrow = await seedMember(env.owner, [org], [REGION_NARROW])
+    shown = await region(org)
+    hidden = await region(org)
+    await seedUnderMaintenance(env.owner, async () => {
+      await env.owner.query(
+        "INSERT INTO public.member_region (org_id, member_id, region_id) VALUES ($1, $2, $3)",
+        [org, narrow.members[0], shown]
+      )
+    })
+    await tariff(shown, 1)
+    await tariff(hidden, 2)
+  })
+
+  // Мутація: вимкнути RLS на `region_prices`.
+  it("the movements and the slice hold only the value of the reader's dimension and scope", async () => {
+    expect(await read(writer)).toEqual([
+      [1, 2],
+      [1, 2],
+    ])
+    expect(await read(narrow.user)).toEqual([[1], [1]])
+    const foreign = await seedRuntimeActor(env.owner, [REGION_WRITER])
+    expect(await read(foreign.user)).toEqual([[], []])
+  })
+
+  it("a right taken away closes both sources", async () => {
+    const org = env.users.org!
+    const { user, members } = await seedMember(
+      env.owner,
+      [org],
+      [REGION_WRITER]
+    )
+    expect(await read(user)).toEqual([
+      [1, 2],
+      [1, 2],
+    ])
+    await seedUnderMaintenance(env.owner, async () => {
+      await env.owner.query(
+        "DELETE FROM public.org_role_assignments WHERE subject = $1",
+        [members[0]]
+      )
+    })
+    expect(await read(user)).toEqual([[], []])
+  })
+
+  it("the channel is open to a reader of the scope only; posting and its undo signal it", async () => {
+    const org = env.users.org!
+    const channel = channelTopic({
+      kind: "changes",
+      scopeKindId: ORG_KIND_ID,
+      scope: org,
+      object: env.catalog.registers!.find((r) => r.name === REGION_PRICES.name)!
+        .id,
+    })
+    const allowed = async (user: string) =>
+      (await commands.authorizeChannels(sessionOf(user), [channel])).channels
+    const foreign = await seedRuntimeActor(env.owner, [REGION_WRITER])
+    const bare = await seedMember(env.owner, [org], [])
+    expect(await allowed(writer)).toEqual([channel])
+    expect(await allowed(foreign.user)).toEqual([])
+    expect(await allowed(bare.user)).toEqual([])
+
+    const sent = async () =>
+      (
+        await env.owner.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM simetra.signal_outbox WHERE payload ->> 'channel' = $1",
+          [channel]
+        )
+      ).rows[0]!.n
+    const start = await sent()
+    const id = await tariff(shown, 3)
+    const afterPost = await sent()
+    expect(afterPost).toBeGreaterThan(start)
+    const { rows } = await env.owner.query<{ version: number }>(
+      "SELECT version::int AS version FROM public.tariff WHERE id = $1",
+      [id]
+    )
+    await commands.run(sessionOf(writer), [
+      {
+        action: "unpost",
+        object: document(TARIFF),
+        id,
+        expectedVersion: rows[0]!.version,
+      },
+    ] as Operation[])
+    expect(await sent()).toBeGreaterThan(afterPost)
+  })
 })

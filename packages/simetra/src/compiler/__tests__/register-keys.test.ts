@@ -16,8 +16,8 @@ import { readReferenceDomain } from "./fixtures/reference-domain"
 /**
  * Обмеження ключа запису регістра відомостей (`docs/architecture/registers.md`
  * «Періодичність регістра відомостей») і факти каталогів, які з нього виходять,
- * — на еталонних метаданих: незалежний `ExchangeRates` і підлеглий
- * `ContractRates` з періодом «секунда», місячний `Rates`.
+ * — на еталонних метаданих: незалежні `ExchangeRates` з періодом «секунда» і
+ * місячний `Rates`, підлеглий `ContractRates` з періодом «за реєстратором».
  */
 
 let model: CompiledModel
@@ -34,33 +34,51 @@ const tableOf = (name: string) =>
 
 describe("the record key of an information register", () => {
   it.each([
-    ["exchange_rates", "second", false, ["org_id", "currency_id", "period"]],
-    ["contract_rates", "second", true, ["org_id", "contract_id", "period"]],
-    ["rates", "month", false, ["org_id", "performer_id", "period"]],
-  ])(
-    "%s: the table keeps the start of the %s",
-    (name, unit, subordinate, columns) => {
-      const contract = registerKeyContracts(model).find(
-        (r) => r.table.name === name
-      )!
-      const expression = `period = date_trunc('${unit}', period, 'Europe/Kyiv')`
-      expect(contract).toMatchObject({
-        subordinate,
-        key: { columns },
-        period: { column: "period", expression, timezone: "Europe/Kyiv" },
-      })
-      // Імена — ті, під якими обмеження справді стоять у таблиці
-      expect(tableOf(name).checks).toContainEqual({
-        name: contract.period!.constraint,
-        expression,
-      })
-      expect(tableOf(name).uniques).toContainEqual({
-        name: contract.key!.constraint,
-        columns,
-        nullsNotDistinct: true,
-      })
-    }
-  )
+    ["exchange_rates", "second", ["org_id", "currency_id", "period"]],
+    ["rates", "month", ["org_id", "performer_id", "period"]],
+  ])("%s: the table keeps the start of the %s", (name, unit, columns) => {
+    const contract = registerKeyContracts(model).find(
+      (r) => r.table.name === name
+    )!
+    const expression = `period = date_trunc('${unit}', period, 'Europe/Kyiv')`
+    expect(contract).toMatchObject({
+      subordinate: false,
+      key: { columns },
+      period: { column: "period", expression, timezone: "Europe/Kyiv" },
+    })
+    // Імена — ті, під якими обмеження справді стоять у таблиці
+    expect(tableOf(name).checks).toContainEqual({
+      name: contract.period!.constraint,
+      expression,
+    })
+    expect(tableOf(name).uniques).toContainEqual({
+      name: contract.key!.constraint,
+      columns,
+      nullsNotDistinct: true,
+    })
+  })
+
+  it("the period of a document: its own record, no start to keep", () => {
+    const contract = registerKeyContracts(model).find(
+      (r) => r.table.name === "contract_rates"
+    )!
+    const columns = [
+      "org_id",
+      "contract_id",
+      "period",
+      "recorder_type",
+      "recorder_id",
+    ]
+    expect(contract).toMatchObject({ subordinate: true, key: { columns } })
+    expect(contract.period).toBeUndefined()
+    const table = tableOf("contract_rates")
+    expect(table.uniques).toContainEqual({
+      name: contract.key!.constraint,
+      columns,
+      nullsNotDistinct: true,
+    })
+    expect(JSON.stringify(table.checks)).not.toContain("date_trunc")
+  })
 
   it("an accumulation register has no such key", () => {
     expect(registerKeyContracts(model).map((r) => r.table.name)).not.toContain(
@@ -79,7 +97,7 @@ describe("the catalogs", () => {
       name: "ContractRates",
       title: { uk: "Ставки договорів" },
     }
-    const names = ["org", "contract", "period"]
+    const names = ["org", "contract", "period", "recorder"]
     const server = document(catalog)
     expect(server).toMatchObject({
       recordKeys: [
@@ -98,7 +116,7 @@ describe("the catalogs", () => {
     expect(Object.keys(key!)).toEqual(["register", "fields"])
     expect(key).toMatchObject({
       register,
-      fields: [{}, { title: { uk: "Договір" } }, {}],
+      fields: [{}, { title: { uk: "Договір" } }, {}, {}],
     })
   })
 
