@@ -505,6 +505,10 @@ describe("no numbers", () => {
       { code: "command.invalid", reason: "response-too-large" },
       ...([true, en["report.tooMuch"]] as const),
     ],
+    [
+      { code: "command.invalid", reason: "report-blocks-balance" },
+      ...([true, en["report.blocksBalance"]] as const),
+    ],
     [{ code: "command.timeout" }, true, en["report.timeout"]],
     [{ code: "command.unavailable" }, true, en["outcome.tryAgain"]],
     [{ code: "command.stale-client" }, false, en["outcome.staleClient"]],
@@ -797,6 +801,81 @@ describe("the menu of a cell", () => {
         (one) => one.textContent
       )
     ).toEqual(["Product", "Store", "Day", "Document"])
+  })
+
+  /** Кількість — залишок: його поруч із двома блоками колонок місяці рядків не дають. */
+  const measures = ENTRY.measures.map((one) =>
+    one.id === QUANTITY ? { ...one, value: "closing" } : one
+  ) as (typeof ENTRY)["measures"]
+  const blocks = [PRODUCT, STORE].map((field) => ({ groups: [{ field }] }))
+  /** Пункти гілки меню над першим числом частини. */
+  const offered = async (region: HTMLElement, at: number, branch: string) => {
+    fireEvent.click(
+      region.querySelector(`[data-part="${at}"] tbody td[data-place]`)!,
+      { detail: 1 }
+    )
+    await later()
+    expect(
+      document.querySelector('[data-do="filter"], [data-do="group"]')
+    ).not.toBeNull()
+    if (document.querySelector(`[data-do="${branch}"]`) === null) return []
+    await press(`[data-do="${branch}"]`)
+    return [...document.querySelectorAll(`[data-do^="${branch}:"]`)].map(
+      (one) => one.textContent
+    )
+  }
+
+  it("a group the report would refuse is not offered", async () => {
+    const groupsWith = async (cols: typeof blocks) => {
+      const total = part(
+        [[]],
+        cols.map(({ groups }) => groups.map(({ field }) => field)),
+        [QUANTITY]
+      )
+      const o = await withMenu({}, total.result, {
+        ...{ ...ENTRY, measures },
+        variants: [{ ...BY_CLIENT, parts: [{ rows: [{ groups: [] }], cols }] }],
+      })
+      const found = await offered(o.region, 0, "group")
+      cleanup()
+      sent = []
+      return found
+    }
+    expect(await groupsWith(blocks)).toEqual(["Client", "Document"])
+    expect(await groupsWith(blocks.slice(0, 1))).toEqual([
+      ...["Client", "Store", "Year", "Quarter", "Month", "Day", "Document"],
+    ])
+  })
+
+  it("an order that another part would refuse is not offered", async () => {
+    const months = part([[STORE]], [[PRODUCT], [STORE]], [SUM]).result
+    const rows = months.rows.map((row, i) => ({
+      ...row,
+      key: row.key.map(() => ({
+        ...{ field: PERIOD, step: "month" as const },
+        value: { type: "value" as const, value: `2026-0${i + 1}-01` },
+      })),
+    }))
+    const list = part([[PRODUCT]], [], [QUANTITY]).result
+    const o = await withMenu({}, [{ ...months, rows }, list], {
+      ...{ ...ENTRY, measures },
+      variants: [
+        {
+          ...BY_CLIENT,
+          parts: [
+            {
+              rows: [{ groups: [{ field: PERIOD, step: "month" }] }],
+              ...{ cols: blocks, measures: [SUM] },
+            },
+            { rows: [{ groups: [{ field: PRODUCT }] }] },
+          ],
+        },
+      ],
+    })
+    expect(await offered(o.region, 1, "order")).toEqual([])
+    expect(await offered(o.region, 0, "order")).toEqual([
+      ...["Sum descending", "Sum ascending"],
+    ])
   })
 
   it("a field a filter already holds is not offered again", async () => {

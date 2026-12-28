@@ -10,12 +10,15 @@ import { useDataRuntime, useFormCodeLog } from "simetra/data/react"
 import {
   REPORT_PERIOD_STEPS,
   finestPeriodStep,
+  refusedReportSettings,
   reportCellSettings,
   reportDrillSettings,
   reportGroupSettings,
   reportHeldFields,
+  reportMeasureFacts,
   reportName,
   reportStandardFieldOf,
+  standardElementId,
   type ReportApplied,
   type ReportDrillGroup,
   type ReportDrillResult,
@@ -157,13 +160,30 @@ export function useCellMenu(
         })
     )
 
-  /** Пункт, що відкриває звіт із цими налаштуваннями; без них пункту немає. */
+  const facts = useMemo(() => reportMeasureFacts(report.measures), [report])
+  const recorder = standardElementId(report.id, { logicalName: "recorder" })
+  /**
+   * Чи сервер відмовить цим налаштуванням: той самий суддя, на весь звіт, бо
+   * порядок спільний і відмова може стояти в іншій частині.
+   */
+  const isRefused = (settings: ReportSettings) =>
+    refusedReportSettings(
+      settings,
+      reportStandardFieldOf,
+      columns.has(recorder),
+      facts
+    ).length > 0
+
+  /**
+   * Пункт, що відкриває звіт із цими налаштуваннями; без них і з такими, яким
+   * сервер відмовить, пункту немає.
+   */
   const opening = (
     id: string,
     label: string,
     result: ReportDrillResult
   ): SheetAction[] =>
-    "refused" in result
+    "refused" in result || isRefused(result.settings)
       ? []
       : [{ id, label, onSelect: () => parts!.start(result.settings) }]
   const branch = (

@@ -21,6 +21,7 @@ export {
   catalogEntryReportSchema,
   filterFields,
   formulaMeasures,
+  reportMeasureFacts,
   reportFieldColumns,
   reportRecorderAvailable,
   reportRecorderInCatalog,

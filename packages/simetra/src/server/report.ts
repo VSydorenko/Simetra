@@ -10,6 +10,7 @@ import {
   refusedReportSettings,
   reportDocumentFilter,
   reportFieldColumns,
+  reportMeasureFacts,
   reportNeedsBalance,
   reportRecorderInCatalog,
   reportRef,
@@ -24,7 +25,6 @@ import {
   type FieldInfo,
   type Filter,
   type FilterCondition,
-  type ReportMeasureFacts,
   type ReportPeriodStep,
   type ReportSettings,
   type RuntimeAttribute,
@@ -333,20 +333,11 @@ function resolve(
     attributeOf(by, `settings.order.${i}.by`)
     return []
   })
-  const components = (id: string) => componentsOf(measures.get(id)!)
-  const facts: ReportMeasureFacts = {
-    componentsOf: (id) => (measures.has(id) ? components(id) : []),
-    valueOf: (id) => {
-      const measure = measures.get(id)
-      return measure === undefined || "formula" in measure
-        ? undefined
-        : measure.value
-    },
-  }
+  const facts = reportMeasureFacts(report.measures)
   const parts = settings.parts.map((part, p): ReportPart => {
     const shown = part.measures ?? settings.measures
     const named = [...shown, ...ordered]
-    const within = withinAggregateLimit(named, components, (id) => {
+    const within = withinAggregateLimit(named, facts.componentsOf, (id) => {
       const measure = measures.get(id)!
       return "formula" in measure
         ? undefined
@@ -359,7 +350,7 @@ function resolve(
           : `settings.parts.${p}.measures`
       )
     }
-    const needed = measureClosure(named, components)
+    const needed = measureClosure(named, facts.componentsOf)
     return {
       ...groupsOf[p]!,
       shown,

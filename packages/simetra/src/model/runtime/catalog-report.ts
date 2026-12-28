@@ -16,6 +16,7 @@ import {
   REPORT_STANDARD_FIELDS,
   reportBodyShape,
   reportLookShape,
+  type ReportMeasureFacts,
   type ReportSettings,
   type ReportStandardField,
 } from "./report"
@@ -68,6 +69,27 @@ export function formulaMeasures(formula: CatalogReportFormula): string[] {
         ...formulaMeasures(formula.left),
         ...formulaMeasures(formula.right),
       ]
+  }
+}
+
+/** The facts of the measures of a catalog report; an unknown `id` has none. */
+export function reportMeasureFacts(
+  measures: CatalogEntryReport["measures"]
+): ReportMeasureFacts {
+  const byId = new Map(measures.map((one) => [one.id, one]))
+  return {
+    componentsOf: (id) => {
+      const measure = byId.get(id)
+      return measure !== undefined && "formula" in measure
+        ? formulaMeasures(measure.formula)
+        : []
+    },
+    valueOf: (id) => {
+      const measure = byId.get(id)
+      return measure === undefined || "formula" in measure
+        ? undefined
+        : measure.value
+    },
   }
 }
 
