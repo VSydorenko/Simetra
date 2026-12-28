@@ -20,10 +20,15 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
   зміна об'єкта host-а після створення не розводить того, що звірено з базою, з
   тим, що рантайм виконує. Форма каталогу — [Шлях метаданих](metadata-pipeline.md)
   «Каталог рантайму».
-- `objectModules` — мапа «`<kind>.<name>` → модуль об'єкта». Невідомий об'єкт,
+- `objectModules` — мапа «`<kind>.<name>` → модуль об'єкта», яку генерує
+  компілятор (`emitObjectModules`, `object-modules.server.ts`). Невідомий об'єкт,
   ключ поза `OBJECT_MODULE_KEYS` (`packages/simetra/src/model/runtime/module.ts`)
   чи значення, що не є функцією, відмовляє тут, а не на першій команді
   (`checkModules`). Це звичайний `Error`, код стоїть у кінці тексту.
+- Об'єкт із файлом модуля (`hasModule` каталогу хоста) без модуля в мапі
+  (`object-modules.module-missing`) чи модуль без `export default`
+  (`object-modules.no-default`) — старту немає. Модуль без файлу поруч старт
+  приймає: хук виконується.
 - Подію `filling` звірено в обидва боки з каталогом хоста: оголошено без функції
   (`object-modules.filling-missing`) чи функція без оголошення
   (`object-modules.filling-undeclared`) — старту немає.
