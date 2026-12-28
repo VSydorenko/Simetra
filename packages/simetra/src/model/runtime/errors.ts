@@ -108,6 +108,13 @@ export const LIMIT_REASONS = {
 export const REOPEN_WITHOUT_POST = "reopen-without-post"
 
 /**
+ * The `reason` of `command.constraint` when a movement of a posted document
+ * takes the record key of an information register that another record already
+ * has. `object` is the register and `attributes` are the fields of its key.
+ */
+export const RECORD_KEY_TAKEN = "register.record-key-taken"
+
+/**
  * The `reason` of `command.invalid` when `ctx.run` sends an `update` of a
  * document whose `posting` event is still running, directly or through another
  * document. The update would post the document again from inside its own

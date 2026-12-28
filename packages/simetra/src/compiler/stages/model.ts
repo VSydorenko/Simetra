@@ -82,6 +82,7 @@ import {
   searchFieldColumn,
 } from "../search-fields"
 import type { EffectiveNumberings } from "../numerators"
+import { periodCheckExpression } from "../record-period"
 import { COLUMN_NAME_ROLES, type ResolvedReference } from "./identity"
 import {
   materializedStandardColumns,
@@ -797,6 +798,21 @@ class SnapshotBuilder {
         recorder,
         lineNumber: standardOf((column) => column.logicalName === LINE_NUMBER),
       })
+      // Період — частина ключа запису, тож необрізаний момент став би другим
+      // записом того самого періоду. Правило тримає таблиця, а не лише функції
+      // запису: запис старої функції, що чекав на замок `apply`, і пряме
+      // вставлення повз ядро інакше поклали б старий період.
+      const [periodColumn] = period
+      const truncated =
+        periodColumn === undefined || !registerKeys.recordKeyUnique
+          ? undefined
+          : periodCheckExpression(object, periodColumn, this.project.timezone)
+      if (truncated !== undefined)
+        main.checks.push({
+          label: TRUNCATED_LABEL,
+          column: periodColumn!,
+          expression: truncated,
+        })
       const recorderColumn = standard.find((c) => c.ref === "recorders")
       if (recorderColumn !== undefined && recorder.length === 2) {
         this.recorderHosts.push({
@@ -2322,6 +2338,9 @@ export const folderCheckName = (table: string, column: string): string =>
 
 /** Мітка CHECK непорожнього рядка (`<таблиця>_<колонка>_nonempty`). */
 const NONEMPTY_LABEL = "nonempty"
+
+/** Мітка CHECK періоду, обрізаного до періодичності (`<таблиця>_<колонка>_truncated`). */
+const TRUNCATED_LABEL = "truncated"
 
 /** Мітка CHECK форми виміру-масиву регістра (`<таблиця>_<колонка>_shape`). */
 const ARRAY_SHAPE_LABEL = "shape"

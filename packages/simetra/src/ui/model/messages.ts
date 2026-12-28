@@ -84,6 +84,10 @@ export const en = {
   "posting.notReopened":
     "Nothing was saved, because the posting could not be undone.",
   "posting.shortage": "Not enough left",
+  "posting.recordKeyTaken":
+    "The register already has a record with the same fields",
+  "posting.recordKeyTakenFix":
+    "Change these values in the document, or cancel the posting of the document that wrote that record.",
   "movements.title": "Movements",
   "movements.receipt": "Receipt",
   "movements.expense": "Expense",
@@ -497,6 +501,9 @@ export const uk: Record<MessageKey, string> = {
   "posting.notReopened":
     "Не збережено нічого, бо проведення не вдалося скасувати.",
   "posting.shortage": "Бракує залишку",
+  "posting.recordKeyTaken": "У регістрі вже є запис із тими самими полями",
+  "posting.recordKeyTakenFix":
+    "Змініть ці значення в документі або скасуйте проведення документа, що зробив той запис.",
   "movements.title": "Рухи",
   "movements.receipt": "Прихід",
   "movements.expense": "Витрата",

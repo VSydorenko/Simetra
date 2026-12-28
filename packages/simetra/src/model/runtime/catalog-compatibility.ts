@@ -229,6 +229,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   // T3 режим у SQL не кладе: старий хост лише покаже старий режим картки,
   // а повторне відкриття судить `operations`.
   saveMode: "notJudged",
+  // Лише назва регістра у відмові: старий хост дасть `command.internal`.
+  recordKeys: "notJudged",
   membership: "equal",
   numbering: "equal",
   documentBody: "equal",
@@ -348,6 +350,8 @@ export const REGISTER_COMPATIBILITY_RULES = {
   kindLabel: "equal",
   title: "notJudged",
   registerType: "equal",
+  // T3 періодичність у SQL не кладе: момент обрізають функції бази.
+  periodicity: "notJudged",
   scopeKind: "equal",
   fields: "registerColumns",
   records: "registerTable",

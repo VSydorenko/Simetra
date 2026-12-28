@@ -376,6 +376,9 @@ describe("CustomTable physics round-trip", () => {
     // `required` чи `folder` замість `NOT NULL` — решта таблиць та сама.
     // Далі індекс назви довідника з групами починається з `is_folder DESC`:
     // інший лише він.
+    // Далі період регістра відомостей тримає `CHECK` обрізання
+    // (`docs/architecture/registers.md` «Періодичність регістра відомостей»); без
+    // нього хеш той самий.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -403,7 +406,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "e09c7c8ed251aacdb4cb445c7b6f8bd511f446170bba758855cd99d388c2558c"
+      "7596cb9201e9f1195aa7ba79e17e6eb791f5150616e690063ce3c8e1ea5282ab"
     )
   })
 })
