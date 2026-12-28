@@ -271,11 +271,13 @@ const stored = async (place: string) => {
 }
 const amounts = (rows: readonly Row[]) => rows.map((r) => [r.amount, r.note])
 
-/** Відмова мутації разом зі станом, який бачить форма. */
+/** Відмова мутації разом зі станом, який бачить форма; успіх — без `error`. */
 const refusal = async (mutation: Mutation) => {
   const result = await mutation.settled
-  if (result.ok) throw new Error("the write succeeded")
-  return { state: mutationStatus(mutation).state, error: result.error }
+  return {
+    state: mutationStatus(mutation).state,
+    error: result.ok ? undefined : result.error,
+  }
 }
 const conflictAt = (operationIndex: number) => ({
   state: "conflict",
