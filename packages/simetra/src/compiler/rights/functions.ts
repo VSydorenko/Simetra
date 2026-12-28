@@ -274,7 +274,7 @@ interface Declaration {
   args: readonly [name: string, type: string][]
   returns: string
   body: string
-  shape: ClosedFunctionShape | "stable" | "write" | "dispatcher"
+  shape: ClosedFunctionShape | "rows" | "stable" | "write" | "dispatcher"
   grants?: readonly GrantPurpose[]
   requires?: readonly CreationNode[]
 }
@@ -363,11 +363,17 @@ export function buildRightsUnits(
   const F = RIGHTS_FUNCTIONS
   const text = (name: string): [string, string] => [name, "text"]
   const uuid = (name: string): [string, string] => [name, "uuid"]
-  const data = (
+  const rows = (
     fn: QualifiedName,
-    returns: string,
-    body: string
-  ): Declaration => ({ fn, args: [], returns, body, shape: "data" })
+    columns: readonly Column[],
+    values: Value[][]
+  ): Declaration => ({
+    fn,
+    args: [],
+    returns: table(columns),
+    body: rowsBody(columns, values),
+    shape: "rows",
+  })
   const definer = (
     fn: QualifiedName,
     args: Declaration["args"],
@@ -484,36 +490,12 @@ export function buildRightsUnits(
       : definer(fn, args, returns, current)
   const heldObject = param(F.containerHeld, "p_object")
   const declarations: Declaration[] = [
-    data(
-      F.projection,
-      table(PROJECTION_COLUMNS),
-      valuesBody(PROJECTION_COLUMNS, projectionRows(contracts))
-    ),
-    data(
-      F.requires,
-      table(REQUIRES_COLUMNS),
-      valuesBody(REQUIRES_COLUMNS, requiresRows(contracts.rights))
-    ),
-    data(
-      F.denials,
-      table(DENIALS_COLUMNS),
-      valuesBody(DENIALS_COLUMNS, denialRows(contracts.rights))
-    ),
-    data(
-      F.domain,
-      table(DOMAIN_COLUMNS),
-      valuesBody(DOMAIN_COLUMNS, domainRows(contracts))
-    ),
-    data(
-      F.roles,
-      table(ROLES_COLUMNS),
-      valuesBody(ROLES_COLUMNS, rolesRows(contracts))
-    ),
-    data(
-      F.sourceKeys,
-      table(SOURCE_KEYS_COLUMNS),
-      valuesBody(SOURCE_KEYS_COLUMNS, sourceKeysRows(contracts))
-    ),
+    rows(F.projection, PROJECTION_COLUMNS, projectionRows(contracts)),
+    rows(F.requires, REQUIRES_COLUMNS, requiresRows(contracts.rights)),
+    rows(F.denials, DENIALS_COLUMNS, denialRows(contracts.rights)),
+    rows(F.domain, DOMAIN_COLUMNS, domainRows(contracts)),
+    rows(F.roles, ROLES_COLUMNS, rolesRows(contracts)),
+    rows(F.sourceKeys, SOURCE_KEYS_COLUMNS, sourceKeysRows(contracts)),
     fact(
       F.myScopes,
       [],
@@ -774,26 +756,15 @@ export function buildRightsUnits(
   ]
   if (contracts.rightsCatalogs.length > 0) {
     declarations.push(
-      data(
+      rows(
         F.fullAccessRoles,
-        table([
-          ["role_id", "uuid"],
-          ["storage", "text"],
-          ["storage_id", "uuid"],
-        ]),
-        valuesBody(
-          [
-            ["role_id", "uuid"],
-            ["storage", "text"],
-            ["storage_id", "uuid"],
-          ],
-          contracts.roles
-            .filter((role) => role.fullAccess)
-            .map((role) => [
-              role.roleId,
-              ...storageValues(rightsLevelOf(role.assignedOn, contracts)),
-            ])
-        )
+        FULL_ACCESS_ROLES_COLUMNS,
+        contracts.roles
+          .filter((role) => role.fullAccess)
+          .map((role) => [
+            role.roleId,
+            ...storageValues(rightsLevelOf(role.assignedOn, contracts)),
+          ])
       ),
       {
         fn: F.roleGrants,
@@ -879,7 +850,9 @@ export function buildRightsUnits(
           ? `CREATE OR REPLACE FUNCTION ${signature} RETURNS ${returns} LANGUAGE sql STABLE SET search_path = '' AS ${tag}\n${body}\n${tag};`
           : shape === "dispatcher"
             ? dispatcherFunction(signature, returns, body)
-            : closedFunction(signature, returns, body, shape)
+            : shape === "rows"
+              ? rowsFunction(signature, returns, body)
+              : closedFunction(signature, returns, body, shape)
     return [
       sql,
       ...executeGrants(
@@ -901,11 +874,11 @@ export function buildRightsUnits(
     const version = sha256HexSync(units.map((unit) => unit.sql).join("\n"))
     units.push(
       ...render({
-        ...data(
-          F.projectionVersion,
-          "text",
-          `SELECT ${sqlLiteral(version)}::text`
-        ),
+        fn: F.projectionVersion,
+        args: [],
+        returns: "text",
+        body: `SELECT ${sqlLiteral(version)}::text`,
+        shape: "data",
         grants: SET_ROLES,
       })
     )
@@ -953,8 +926,8 @@ function roleGrantsBody(): string {
 
 // --- Функції даних --------------------------------------------------------
 
-type Column = readonly [name: string, type: string]
-type Value = string | null
+export type Column = readonly [name: string, type: string]
+export type Value = string | null
 
 const PROJECTION_COLUMNS: readonly Column[] = [
   ["role_id", "uuid"],
@@ -992,6 +965,11 @@ const SOURCE_KEYS_COLUMNS: readonly Column[] = [
   ["source_id", "uuid"],
   ["key", "text"],
   ["role_id", "uuid"],
+]
+const FULL_ACCESS_ROLES_COLUMNS: readonly Column[] = [
+  ["role_id", "uuid"],
+  ["storage", "text"],
+  ["storage_id", "uuid"],
 ]
 const MY_SCOPES_COLUMNS: readonly Column[] = [
   ["scope_kind_id", "uuid"],
@@ -1276,8 +1254,48 @@ function table(columns: readonly Column[]): string {
 }
 
 /**
- * Тіло функції даних — `VALUES` з типізованими сталими; без рядків —
- * порожня множина тих самих типів.
+ * Функція таблиці прав (`docs/architecture/rights.md` «Функції прав»):
+ * `plpgsql`, бо її план живе на з'єднанні. Функцію `sql` з `SET search_path`
+ * Postgres не вбудовує й планує все тіло на кожен виклик.
+ */
+export function rowsFunction(
+  signature: string,
+  returns: string,
+  body: string
+): string {
+  const tag = dollarTag(body)
+  return `CREATE OR REPLACE FUNCTION ${signature} RETURNS ${returns} LANGUAGE plpgsql IMMUTABLE SET search_path = '' AS ${tag}\n${body}\n${tag};`
+}
+
+/**
+ * Рядки таблиці прав: один літерал масиву на колонку, а не `VALUES`, — інакше
+ * план на кожному з'єднанні тримав би окремий вузол на кожне значення.
+ */
+export function rowsBody(columns: readonly Column[], rows: Value[][]): string {
+  const arrays = columns.map(
+    ([, type], i) =>
+      `    ${sqlLiteral(arrayText(rows.map((row) => must(row[i]))))}::${type}[]`
+  )
+  return [
+    "BEGIN",
+    "  RETURN QUERY SELECT * FROM unnest(",
+    arrays.join(",\n"),
+    "  );",
+    "END",
+  ].join("\n")
+}
+
+/** Текст масиву Postgres: кожне значення в лапках, тож `NULL` без них — лише `null`. */
+function arrayText(values: readonly Value[]): string {
+  const items = values.map((v) =>
+    v === null ? "NULL" : `"${v.replace(/["\\]/g, "\\$&")}"`
+  )
+  return `{${items.join(",")}}`
+}
+
+/**
+ * Рядки сталими `VALUES` з типами — підзапит усередині тіла функції прав; без
+ * рядків — порожня множина тих самих типів.
  */
 function valuesBody(columns: readonly Column[], rows: Value[][]): string {
   const names = columns.map(([name]) => name).join(", ")

@@ -178,7 +178,7 @@ describe("batchSchema", () => {
 })
 
 describe("MARK_TARGETS_MAX", () => {
-  // Межа тримає час під advisory-замком ієрархії (#1249).
+  // Межа тримає час під advisory-замком ієрархії нижчим за типовий `lockTimeoutMs`.
   it("is 50", () => {
     expect(MARK_TARGETS_MAX).toBe(50)
   })

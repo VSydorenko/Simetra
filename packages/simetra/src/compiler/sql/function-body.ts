@@ -65,7 +65,8 @@ export function modelViews(
 /**
  * Оператор тіла поза переліком і рядок від початку тексту одиниці (1 —
  * перший рядок). `statement` — вузол дерева розбору або `language`,
- * `nonLiteralExecute`, `dynamicText`, `unread`.
+ * `nonLiteralExecute`, `dynamicText`, `unread`, `longText` (Postgres тіло
+ * прочитав, а сканер компілятора — ні).
  */
 export interface BodyProblem {
   statement: string
@@ -206,7 +207,10 @@ class BodyWalker {
   private plpgsqlBody(createFunction: string, bodyAt: number): void {
     const body = this.plpgsql(createFunction)
     if (!body.ok || body.fn === undefined) {
-      this.fail("unread", bodyAt)
+      this.fail(
+        !body.ok && body.unscanned === true ? "longText" : "unread",
+        bodyAt
+      )
       return
     }
     const [unread] = body.fn.unreadLines
@@ -739,6 +743,7 @@ const SHELL_PROBLEMS: ReadonlySet<string> = new Set([
   "language",
   "nonLiteralExecute",
   "unread",
+  "longText",
 ])
 
 /** Класи, що не виконують виразів: ціль гранту чи коментаря — не виклик. */

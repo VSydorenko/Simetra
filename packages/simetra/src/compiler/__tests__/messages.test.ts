@@ -2394,6 +2394,7 @@ describe("messages catalog", () => {
     },
     { statement: "language", en: "is written in a language" },
     { statement: "unread", en: "has a part the compiler could not read" },
+    { statement: "longText", en: "too long for the compiler to read" },
   ])(
     "sql.function-body-statement gives $statement its own text",
     ({ statement, en }) => {
