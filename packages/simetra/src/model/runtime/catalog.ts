@@ -523,6 +523,11 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
     z.strictObject({
       kind: registerVirtualTableKindSchema,
       function: qualifiedNameSchema,
+      /**
+       * Двійник без згортання, де він є: ті самі параметри й колонки, рядок на
+       * доданок. Читає його лише звіт, який згортає сам; у `readHash` не входить.
+       */
+      rows: qualifiedNameSchema.optional(),
       parameters: z.array(registerParameterSchema),
       columns: z.array(runtimeAttributeSchema),
       key: z.array(z.string()),

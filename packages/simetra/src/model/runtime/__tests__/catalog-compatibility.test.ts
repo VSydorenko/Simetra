@@ -1070,6 +1070,7 @@ const VIRTUAL_TABLE_CHANGES: {
 } = {
   kind: { kind: "balanceAndTurnovers" },
   function: { function: { schema: "public", name: "stock_balance_v2" } },
+  rows: { rows: { schema: "public", name: "stock_balance_rows" } },
   parameters: { parameters: [] },
   key: { key: [] },
 }

@@ -140,6 +140,7 @@ describe("reports section of the runtime catalog", () => {
   it("names the columns that cut an aggregate in time", async () => {
     const balance = {
       opening: "qty_opening",
+      balance: "qty",
       receipt: "qty_receipt",
       expense: "qty_expense",
     }
@@ -151,6 +152,8 @@ describe("reports section of the runtime catalog", () => {
     expect(byPeriod.columns.map((c) => c.column)).toEqual(
       expect.arrayContaining([balance.receipt, balance.expense])
     )
+    const atMoment = stock().virtualTables.find((t) => t.kind === "balance")!
+    expect(atMoment.columns.map((c) => c.column)).toContain(balance.balance)
     const turnover = await reportOf({
       report: (r) => {
         r.measures[0]!.value = "expense"

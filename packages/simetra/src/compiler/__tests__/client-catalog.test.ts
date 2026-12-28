@@ -90,6 +90,7 @@ const SERVER_ONLY = [
   "pgType",
   "castType",
   "function",
+  "rows",
   // Реквізит-номер для перевірки префікса в T3
   // (`docs/architecture/numbering.md` «Префікс»): клієнт його не бачить
   "numbering",

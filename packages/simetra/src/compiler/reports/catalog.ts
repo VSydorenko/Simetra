@@ -369,9 +369,9 @@ function reportOf(
         )
       ).name
     const table = reportTableOf(source.contract)
-    const byPeriod = source.contract.virtualTables.find(
-      (t) => t.kind === "turnoversByPeriod"
-    )
+    const tableBy = (kind: "balance" | "turnoversByPeriod") =>
+      source.contract.virtualTables.find((t) => t.kind === kind)
+    const byPeriod = tableBy("turnoversByPeriod")
     const column = columnOf(table, measure.value)
     return {
       ...header,
@@ -389,6 +389,8 @@ function reportOf(
         measure.value === "opening" || measure.value === "closing"
           ? {
               opening: columnOf(table, "opening"),
+              // Таблиця `balance` має одну міру ресурсу — залишок на момент.
+              balance: columnOf(tableBy("balance"), "closing"),
               receipt: columnOf(byPeriod, "receipt"),
               expense: columnOf(byPeriod, "expense"),
             }

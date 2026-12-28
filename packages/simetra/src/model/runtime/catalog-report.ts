@@ -204,12 +204,14 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
          * Columns that give the value when the report is cut by `period` or
          * `recorder`. A turnover has its own column of `turnoversByPeriod`; a
          * balance is `opening` of `balanceAndTurnovers` plus `receipt` minus
-         * `expense` of `turnoversByPeriod`.
+         * `expense` of `turnoversByPeriod`; `balance` is the column of its
+         * resource in the virtual table `balance`.
          */
         time: z.union([
           z.strictObject({ turnover: z.string() }),
           z.strictObject({
             opening: z.string(),
+            balance: z.string(),
             receipt: z.string(),
             expense: z.string(),
           }),
