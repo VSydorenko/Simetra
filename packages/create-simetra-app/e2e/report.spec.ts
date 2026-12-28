@@ -397,6 +397,193 @@ for (const width of [1280, 390])
     }
   })
 
+/** Натиск на число рядка з цією назвою; `at` — колонка чисел. */
+const pressNumber = async (page: Page, name: string, at = 0) => {
+  await page
+    .locator("[data-scroll=sheet] [data-row-key]")
+    .filter({ hasText: name })
+    .locator("[role=gridcell][data-place]")
+    .nth(at)
+    .click()
+  await expect(page.getByRole("menu")).toBeVisible()
+}
+const drillBy = async (page: Page, field: string) => {
+  await page.getByRole("menuitem", { name: "Розшифрувати…" }).click()
+  await page
+    .locator("[data-region=report-drill]")
+    .getByRole("button", { name: field, exact: true })
+    .click()
+}
+
+for (const width of [1280, 390])
+  test(`from a number to its document and back (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const isPhone = width < 760
+    const context = await contextWithCookie(
+      browser,
+      app,
+      app.users.b.cookie,
+      isPhone ? { hasTouch: true, isMobile: true } : {}
+    )
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 480 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await choosePeriod(page, "01.01.2025", "31.12.2025")
+      await form(page)
+      const area = page.locator("[data-scroll=sheet]")
+      await expect(page.locator("[data-row-key]").first()).toBeVisible()
+      const parent = page.url()
+      // Рядок стоїть нижче за екран: «Назад» мусить вернути й прокрутку.
+      await area.evaluate((node) => (node.scrollTop = node.scrollHeight))
+      const row = page
+        .locator("[data-scroll=sheet] [data-level='1']")
+        .filter({ hasText: "ТОВ «Гранд-Буд»" })
+      await expect(row).toBeVisible()
+      const top = await area.evaluate((node) => node.scrollTop)
+      expect(top).toBeGreaterThan(0)
+
+      await pressNumber(page, "ТОВ «Гранд-Буд»")
+      if (isPhone) {
+        // Нижній аркуш на всю ширину, підменю — на його місці.
+        const box = (await page.getByRole("menu").boundingBox())!
+        expect([box.x, box.width]).toEqual([0, width])
+        expect(Math.round(box.y + box.height)).toBe(480)
+        await page.getByRole("menuitem", { name: "Відфільтрувати" }).click()
+        await expect(
+          page.getByRole("menuitem", { name: "Клієнт: ТОВ «Гранд-Буд»" })
+        ).toBeVisible()
+        await page.getByRole("menuitem", { name: "Назад" }).click()
+      }
+      await drillBy(page, "Товар")
+      await expect(page).not.toHaveURL(parent)
+      await expect(page).toHaveURL(REPORT_URL)
+      await expect
+        .poll(() => lines(page))
+        .toEqual(["Болт|7,000", "Гайка|5,000", "Разом|12,000"])
+      await expect(page.locator(".simetra-sheet__about")).toContainText(
+        "ВідбірКлієнт дорівнює ТОВ «Гранд-Буд»"
+      )
+
+      const products = page.url()
+      await pressNumber(page, "Болт")
+      await drillBy(page, "Документ")
+      await expect
+        .poll(async () => (await lines(page)).at(-1))
+        .toBe("Разом|7,000")
+      const documents = await lines(page)
+      expect(documents).toHaveLength(2)
+      expect(documents[0]).toMatch(/\|7,000$/)
+      await page.locator("[data-row-key] [data-place] button").first().click()
+      await expect(page).toHaveURL(/\/goods-issues\/[0-9a-f-]{36}/)
+      await page.goBack()
+      await expect.poll(() => lines(page)).toEqual(documents)
+      await page.goBack()
+      await expect(page).toHaveURL(products)
+      await expect.poll(async () => (await lines(page))[0]).toBe("Болт|7,000")
+      await page.goBack()
+      await expect(page).toHaveURL(parent)
+      await expect(row).toBeVisible()
+      expect(await area.evaluate((node) => node.scrollTop)).toBe(top)
+
+      // Нова вкладка браузера: налаштування розшифровки є, а чисел немає.
+      await page.goto(products)
+      await page.waitForSelector("html[data-hydrated]")
+      await expect(page.getByText("Звіт ще не сформовано")).toBeVisible()
+      await form(page)
+      await expect
+        .poll(() => lines(page))
+        .toEqual(["Болт|7,000", "Гайка|5,000", "Разом|12,000"])
+    } finally {
+      await context.close()
+    }
+  })
+
+test("a balance and its movements break down to the same numbers; the item of the application opens the sales", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(15_000)
+    await page.goto(`${app.origin}/reports/stock`)
+    await page.waitForSelector("html[data-hydrated]")
+    await choosePeriod(page, "01.02.2025", "31.12.2025")
+    await form(page)
+    // На початок, прихід, витрата, на кінець.
+    const numbers = "100,000|0,000|31,000|69,000"
+    await expect.poll(() => lines(page)).toContain(`Болт|${numbers}`)
+    const parent = page.url()
+    for (const [at, field] of [
+      [0, "Місяць"],
+      [3, "Документ"],
+    ] as const) {
+      await pressNumber(page, "Болт", at)
+      await drillBy(page, field)
+      await expect(page).not.toHaveURL(parent)
+      await expect
+        .poll(async () => (await lines(page)).at(-1))
+        .toBe(`Разом|${numbers}`)
+      if (field === "Місяць")
+        expect((await lines(page))[0]).toMatch(/^лютий 2025\|/)
+      await page.goBack()
+      await expect(page).toHaveURL(parent)
+    }
+
+    await pressNumber(page, "Болт", 2)
+    await page.getByRole("menuitem", { name: "Продажі товару" }).click()
+    await expect(page).toHaveURL(REPORT_URL)
+    await expect
+      .poll(async () => (await lines(page)).at(-1))
+      .toBe("Разом|31,000")
+  } finally {
+    await context.close()
+  }
+})
+
+test("a number in a card breaks down in a page; «Back» returns the card, its tab and numbers", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(15_000)
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    const name = "ТОВ «Гранд-Буд»"
+    await page.getByRole("textbox", { name: "Пошук" }).fill(name)
+    await page.getByText(name, { exact: true }).first().click()
+    await page.getByRole("tab", { name: "Продажі", exact: true }).click()
+    await choosePeriod(page, "01.01.2025", "31.12.2025")
+    await form(page)
+    const own = ["Болт|7,000", "Гайка|5,000", "Разом|12,000"]
+    await expect.poll(() => lines(page)).toEqual(own)
+    const card = page.url()
+    await pressNumber(page, "Болт")
+    await drillBy(page, "Документ")
+    await expect
+      .poll(async () => (await lines(page)).at(-1))
+      .toBe("Разом|7,000")
+    // Клієнт картки став відбором, який людина може зняти.
+    await expect(page.locator(".simetra-sheet__about")).toContainText(name)
+    await expect(page.locator("[data-fixed]")).toHaveCount(0)
+    await page.goBack()
+    await expect(page).toHaveURL(card)
+    await expect(
+      page.getByRole("tab", { name: "Продажі", exact: true })
+    ).toHaveAttribute("aria-selected", "true")
+    await expect.poll(() => lines(page)).toEqual(own)
+  } finally {
+    await context.close()
+  }
+})
+
 test("a role taken away: the numbers go, and the refusal names the report", async ({
   app,
   browser,

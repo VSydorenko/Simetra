@@ -4,9 +4,11 @@ import { sheetPart, type SheetContext } from "../sheet-part"
 import type { SheetCell, SheetPart } from "../types"
 import {
   CLIENT,
+  PERIOD,
   PRICE,
   PRODUCT,
   QUANTITY,
+  RECORDER,
   SALES,
   STORE,
   SUM,
@@ -251,5 +253,51 @@ describe("the rules of the format", () => {
         result: { ...made.result, rows },
       })
     ).toEqual(["- - -", "- - -", "- -"])
+  })
+})
+
+describe("the standard groups", () => {
+  it("a period is said by its step, a document by its name; the cell knows its chain", () => {
+    const period = (value: string, step: "year" | "month") => ({
+      ...{ field: PERIOD, step },
+      value: { type: "value" as const, value },
+    })
+    const document = {
+      field: RECORDER,
+      value: {
+        ...{ type: "ref" as const, id: CLIENT, presentation: "Sale 7" },
+        ref: { kind: "Document", name: "Sale" },
+      },
+    }
+    // Рік і його перший місяць мають ту саму дату: рядки різні.
+    const keys = [
+      [],
+      [period("2026-01-01", "year")],
+      [period("2026-01-01", "year"), period("2026-01-01", "month")],
+      [period("2026-01-01", "year"), period("2026-01-01", "month"), document],
+    ]
+    const groups = [
+      { field: PERIOD, step: "year" as const },
+      { field: PERIOD, step: "month" as const },
+      { field: RECORDER },
+    ]
+    const sheet = make({
+      settings: { rows: [{ groups }], measures: [SUM] },
+      result: {
+        columns: [{ id: "c", block: 0, measure: SUM, path: [] }],
+        rows: keys.map((key) => ({
+          ...{ block: 0, level: key.length, key },
+          cells: [{ value: "1234.50" }],
+        })),
+      },
+    })
+    expect(sheet.corner).toEqual([["Year", "Month", "Document"]])
+    expect(lines(sheet).map(([name]) => name)).toEqual([
+      ...["2026", "January 2026", "Sale 7", "Total"],
+    ])
+    expect(new Set(sheet.rows.map(({ key }) => key)).size).toBe(4)
+    expect(sheet.rows[2]!.path).toEqual(keys[3])
+    expect(sheet.rows[2]!.valueAt(0)).toBe("1234.50")
+    expect(sheet.columns[0]).toMatchObject({ measure: SUM, title: "Sum" })
   })
 })
