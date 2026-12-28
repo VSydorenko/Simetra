@@ -82,8 +82,8 @@ export interface PhaseSteps {
 
 /**
  * The steps of the write phase each operation turns on; their order is fixed in
- * the phase itself. `undefined` — the operation writes no row of an object, so
- * it has no such phase.
+ * the phase itself. `undefined` — the operation does not go through this phase:
+ * it has a small phase of its own.
  */
 // Подію визначає операція, а не дія контексту: на довідниках прав дія —
 // `administerRights` і для запису, і для видалення. Нова операція без рядка не
