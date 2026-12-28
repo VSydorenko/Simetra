@@ -2359,6 +2359,53 @@ describe("write of a register through the handler", () => {
     })
   })
 
+  // Ці відмови стаються до рантайму: номер операції ставить сам обробник.
+  const many = Array.from({ length: TABULAR_LINES_MAX + 1 }, () => ({}))
+  it.each<[string, object, object]>([
+    [
+      "no expected",
+      { expected: undefined },
+      { reason: "expected-required", path: "expected" },
+    ],
+    ["an unknown mode", { mode: "upsert" }, { path: "mode" }],
+    [
+      "too many records",
+      { records: many },
+      { reason: "tabular-too-large", path: "records" },
+    ],
+    [
+      "too many expected",
+      { expected: many },
+      { reason: "tabular-too-large", path: "expected" },
+    ],
+    [
+      "an unknown label of a pair",
+      { records: [{ source_type: "nobody", source_id: OTHER }] },
+      { path: "records.0.source_id", pathKind: "record" },
+    ],
+  ])("%s: names the operation, alone and in a batch", async (_, bad, error) => {
+    const errorOf = async (input: object) => {
+      const response = await send(failing(-1, {}), input)
+      if (response.ok) throw new Error("expected a failure")
+      return response.error
+    }
+    const told = {
+      code: "command.invalid",
+      pathKind: "structural",
+      object: PRICES_ID,
+      fate: "not_applied",
+      ...error,
+    }
+    expect(await errorOf(wireWrite(bad))).toStrictEqual({
+      ...told,
+      operationIndex: 0,
+    })
+    expect(await errorOf([rekey[0]!, wireWrite(bad)])).toStrictEqual({
+      ...told,
+      operationIndex: 1,
+    })
+  })
+
   it("takes an empty record when the key is whole in filter", async () => {
     const response = await send(
       (text) =>

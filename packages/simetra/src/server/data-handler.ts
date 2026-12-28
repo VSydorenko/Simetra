@@ -36,6 +36,7 @@ import {
   type SessionClaims,
   type VersionValue,
   type WireCommandError,
+  type WireMappedError,
   type WireOperation,
   type WireWriteError,
   type WriteFate,
@@ -153,6 +154,15 @@ function rawObject(read: () => unknown): string | undefined {
   }
 }
 
+/** Чи сира операція — `write` регістра; читання — у `try`. */
+function isRawWrite(read: () => unknown): boolean {
+  try {
+    return (read() as { action?: unknown } | undefined)?.action === "write"
+  } catch {
+    return false
+  }
+}
+
 /**
  * Звіт, чий `readHash` у невдалому запиті не той, що в каталозі: стара вкладка
  * складає налаштування старої форми, і їй треба оновитись, а не читати
@@ -186,14 +196,16 @@ type Raw = { request?: Record<string, unknown> } | null | undefined
  * приходить префіксом `prefix`); шлях
  * операції — без `tabularSections`, перший сегмент — `<id ТЧ>`; без
  * `object` шлях операції пакета зберігає її індекс. ТЧ понад
- * межу — лише `<id ТЧ>`; пакет понад межу — без шляху й об'єкта.
+ * межу — лише `<id ТЧ>`; пакет понад межу — без шляху й об'єкта. Операцію
+ * `write` називає `operationIndex`, тож індексу в шляху вона не має: далі
+ * рантайму ця відмова не йде, і поставити його більше нікому.
  */
 function envelopeRefusal(
   index: CatalogIndex,
   raw: unknown,
   error: z.ZodError,
   prefix: readonly PropertyKey[] = []
-): WireCommandError {
+): WireMappedError {
   const reason = issueReason(error)
   if (reason === LIMIT_REASONS.batchTooLarge) {
     return { code: "command.invalid", reason }
@@ -211,12 +223,14 @@ function envelopeRefusal(
   // — перелік, а не ТЧ.
   let operation = false
   let opIndex: number | undefined
+  let write = false
   const [root, field, at] = path
   if (root === "request" && path.length > 1) {
     if (field === "operation" && path.length > 2) {
       object = rawObject(
         () => (request()?.[field] as { object?: unknown } | undefined)?.object
       )
+      write = isRawWrite(() => request()?.[field])
       operation = true
       path = path.slice(2)
     } else if (field === "items" && typeof at === "number") {
@@ -239,6 +253,9 @@ function envelopeRefusal(
         () =>
           (request()?.batch as { object?: unknown }[] | undefined)?.[at]?.object
       )
+      write = isRawWrite(
+        () => (request()?.batch as unknown[] | undefined)?.[at]
+      )
       operation = true
       opIndex = at
       path = path.slice(3)
@@ -254,12 +271,15 @@ function envelopeRefusal(
   const segments = operation
     ? operationRefusalPath(path, decidingIssue(error))
     : path.map(String)
+  const place = write ? { operationIndex: opIndex ?? 0 } : {}
   if (reason === LIMIT_REASONS.tabularTooLarge) {
     return {
       code: "command.invalid",
       reason,
       path: segments.at(-1) ?? "",
-      pathKind: "attribute",
+      // `records` і `expected` — голови операції, а не ТЧ об'єкта.
+      pathKind: write ? "structural" : "attribute",
+      ...place,
       ...(object === undefined ? {} : { object }),
     }
   }
@@ -279,7 +299,7 @@ function envelopeRefusal(
       : undefined
   if (section !== undefined) segments[0] = section.name
   // Без `object` операцію пакета називає лише її індекс.
-  if (opIndex !== undefined && object === undefined) {
+  if (opIndex !== undefined && object === undefined && !write) {
     segments.unshift(String(opIndex))
   }
   return {
@@ -288,6 +308,7 @@ function envelopeRefusal(
     ...(segments.length === 0
       ? {}
       : { path: segments.join("."), pathKind: "structural" as const }),
+    ...place,
     ...(object === undefined ? {} : { object }),
   }
 }
@@ -543,10 +564,14 @@ export function createDataHandler(
       request.batch ??
       (request.operation === undefined ? [] : [request.operation])
     const logical: Operation[] = []
-    for (const wire of operations) {
+    for (const [i, wire] of operations.entries()) {
       const op = mappedOrRefused(operationFromWire(index, wire))
       if ("refused" in op) {
-        return failure(mappingRefusal(index, wire.object, op.refused), stage)
+        const error =
+          wire.action === "write"
+            ? { ...op.refused, operationIndex: i }
+            : op.refused
+        return failure(mappingRefusal(index, wire.object, error), stage)
       }
       logical.push(op.value)
     }
