@@ -30,7 +30,11 @@ async function seedSales(app: App) {
     })
     return id
   }
-  const bolt = await make("Product", { description: "Болт" })
+  const parent = await make("Product", {
+    description: "Метизи",
+    isFolder: true,
+  })
+  const bolt = await make("Product", { description: "Болт", parent })
   const nut = await make("Product", { description: "Гайка" })
   const client = await make("Client", {
     description: "ТОВ «Гранд-Буд»",
@@ -330,6 +334,34 @@ for (const width of [1280, 390])
       await context.close()
     }
   })
+
+test("the variant by the group of the product: a field through a reference", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto(`${app.origin}/reports/stock`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.getByRole("button", { name: "За групами товарів" }).click()
+    await choosePeriod(page, "01.03.2025", "31.03.2025")
+    await form(page)
+    // Гайка групи не має: її рядок — під «порожньо».
+    await expect
+      .poll(() => lines(page))
+      .toEqual([
+        "Метизи|100,000|0,000|7,000|93,000",
+        "Болт|100,000|0,000|7,000|93,000",
+        "порожньо|100,000|0,000|5,000|95,000",
+        "Гайка|100,000|0,000|5,000|95,000",
+        "Разом|200,000|0,000|12,000|188,000",
+      ])
+  } finally {
+    await context.close()
+  }
+})
 
 for (const width of [1280, 390])
   test(`the report on the cards of two clients and of a product (${width} px)`, async ({
