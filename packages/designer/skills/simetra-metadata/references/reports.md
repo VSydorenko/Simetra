@@ -37,7 +37,7 @@ SQL, view or totals in application code for it.
       "name": "main",
       "title": { "en": "By warehouse" },
       "period": { "named": "thisMonth" },
-      "parts": [{ "rows": [{ "groups": [{ "field": "warehouse" }, { "field": "product" }] }] }],
+      "parts": [{ "rows": [{ "field": "warehouse", "rows": [{ "field": "product" }] }] }],
       "measures": ["opening", "closing", "growth"],
       "order": [{ "by": "closing", "direction": "desc" }]
     }
@@ -50,7 +50,7 @@ SQL, view or totals in application code for it.
 - The names of sources, fields, measures and variants are one namespace; a repeated name
   is `identity.name-duplicate`.
 - `title` and `description` go on the report, its fields, measures and
-  variants, not on a source. A field without a title takes the title of its
+  variants, not on a source; a part of a variant has a `title` only. A field without a title takes the title of its
   dimension or of the attribute it takes; a measure and a variant show their `name`, so give them a title.
 - `rename` rewrites formulas and references of the report.
 
@@ -140,43 +140,54 @@ which gives the new `id`:
   `to` — dates in the time zone of the project, both included, `null` is an open
   bound. A request with
   year `0000` is refused.
-- `parts`: the tables of the report, one under another. A part has blocks of
-  rows: `[{ "rows": [{ "groups": [{ "field": "warehouse" }] }] }]`;
-  `"groups": []` gives the grand total only. `cols` has the same form and makes
-  the part a table: `"cols": [{ "groups": [{ "field": "period", "step": "month"
-  }] }]`; a block of columns needs at least one group. Its own `measures` replace those of
-  the variant.
+- `parts`: the tables of the report, one under another. A part has a tree of
+  fields in `rows` and, to be a table, another in `cols`; without `cols` it is a
+  list. `"rows": []` gives the grand total only; an empty `cols` is
+  `report.part-empty`. A part may have a `title` (localized).
+- Its own `measures` and `order` stand instead of those of the variant; its own
+  `filters` are added to them.
 - A person saves variants of their own when the application has the catalog of
   personal variants (people-and-rights.md). A saved variant is a whole copy: a
   measure or a filter you add to a variant later does not reach it. Put a
   condition without which a number is wrong into the register, or into a
   right — not into `filters` of a variant.
-- Several blocks of `rows` stand one under another, several blocks of `cols` side
-  by side. A group by `period` in the rows, a balance and two blocks of `cols`
-  do not go together (`report.blocks-balance`): keep one block of columns, or
+- A node of a tree is `{ "field": "<name>", "step"?, "rows"? }`. `rows` are the
+  fields inside this one, next to each other, in the columns too. A node without
+  fields inside has no `rows`; an empty list there is `report.part-empty`. A
+  node has no `order`, `filters` or look of its own, and `field` names a declared
+  field, `period` or `recorder`.
+  - One inside another: `[{ "field": "warehouse", "rows": [{ "field": "product" }] }]`
+    — products under each warehouse.
+  - Side by side: `[{ "field": "warehouse", "rows": [{ "field": "product" },
+    { "field": "period", "step": "month" }] }]` — under each warehouse all its
+    products, then all its months.
+- A group by `period` takes `step` (`report.period-step`), see "Period and
+  document".
+- A group by `period` in the rows, a balance and two or more branches of `cols`
+  do not go together (`report.blocks-balance`): keep one branch of columns, or
   show turnovers, or put the period into `cols`.
-- A group is `{ "field": "<name>" }`; a group by `period` is
-  `{ "field": "period", "step": "month" }` (`report.period-step`), see
-  "Period and document".
 - `filters`: `[{ "where": <condition> }]`, the condition tree of a read where
   `attribute` is a field or a measure of the report; several are joined by "and". A field
   that is not grouped still filters. An unknown operator is
   `condition.operator-unknown`. A filter does not name `period`: narrow the
   `period` of the variant (`report.filter-period`).
 - A filter by a measure hides rows: `{ "where": { "attribute": "closing", "op": "gt", "value": "0" } }`,
-  the value is a decimal text. It judges the total column of a row (of the first block of `cols`)
+  the value is a decimal text. It judges the total column of a row
   after the numbers are counted. A row that fails is hidden, unless a row under it is shown; a cell
   without a number never passes. Totals and columns stay those of all the data, and the measure
   need not be shown. One filter names either fields or measures (`report.filter-mixed`): write two.
-- `order`: by a field or a measure, shown or not. A field that is not grouped
-  has no effect. The default is by the fields, ascending. A measure orders the
-  rows by their total column (of the first block of `cols`) and never the
-  columns: periods stand by date.
-- A measure, a grouped field and an `order` member do not repeat
-  (`report.duplicate`). At most 4 parts, 4 blocks of rows and 4 of columns in a
-  part, 4 groups in a block of rows together with a block of columns, 4 order members, 16 measures and,
-  separately, 16 different aggregates with the components of formulas
-  (`report.limits`).
+- `order`: by a field or a measure, shown or not. A field that the part does not
+  group by has no effect. The default is by the fields, ascending. A measure
+  orders the rows by their total column and never the columns: periods stand by
+  date.
+- A measure and an `order` member do not repeat. A field (with its `step`) does
+  not stand twice on the way from the root to a leaf, nor both in `rows` and in
+  `cols` of a part; siblings may repeat it (`report.duplicate`).
+- Limits (`report.limits`): 4 parts; in a part 4 leaves (fields without others
+  inside) in `rows` and 4 in `cols`, and 4 fields one inside another, rows and
+  columns together; 4 order members, 16 measures and, separately, 16 different
+  aggregates with the components of formulas. The limits of a condition tree hold
+  for the shared filters together with those of a part (`condition.limits`).
 
 ## Period and document
 
@@ -191,23 +202,23 @@ movements) without declaring them, so no field or measure may take their names
   kind, id), periods by date.
 - A balance over time runs along the rows: `opening` of a period or a document
   is the balance before it, `closing` after it.
-- A period without movements has a row only when a field that is not time follows
-  it in the groups, before `recorder` (by month, then by product): while a balance
+- A period without movements has a row only when a field that is not time stands
+  inside it, before `recorder` (by month, then by product): while a balance
   is not zero.
   Otherwise (product, then by day; year, then by month; month, then by document)
   only periods with movements have rows. A day without a row had no movements,
   or they came to zero; its balance is the one of the row before it. With a
   filter by one document no period without movements has a row.
 - In `cols` a period without movements has a column while a balance is not
-  zero, also with no field after it; a period after `recorder` in `cols` has
+  zero, also with no field inside it; a period after `recorder` in `cols` has
   one only with movements. A part that shows no balance, and a report
   filtered to one document, have no such columns.
-- A row shows a balance only when the rows below it add up to it; groups of
-  `cols` count as groups below too. A row of a
-  document with groups by other fields below it has none (`notApplicable`), and
-  with a filter by one document neither has such a row of a period: read the
-  lower rows or the grand total. Put `recorder` or `period` as the last group to
-  see the balance on its row.
+- A row shows a balance only when the rows below it add up to it; fields of
+  `cols` count as fields below too. A row of a document with other fields inside
+  it, in any of the branches, has none (`notApplicable`), and with a filter by
+  one document neither has such a row of a period: read the lower rows or the
+  grand total. Put `recorder` or `period` innermost to see the balance on its
+  row.
 
 Balances by year, then by month:
 
@@ -215,7 +226,7 @@ Balances by year, then by month:
 {
   "name": "byMonth",
   "period": { "from": "2025-01-01", "to": "2026-12-31" },
-  "parts": [{ "rows": [{ "groups": [{ "field": "period", "step": "year" }, { "field": "period", "step": "month" }] }] }],
+  "parts": [{ "rows": [{ "field": "period", "step": "year", "rows": [{ "field": "period", "step": "month" }] }] }],
   "measures": ["opening", "closing"],
   "filters": [{ "where": { "attribute": "product", "op": "eq", "value": "<uuid>" } }]
 }
@@ -227,7 +238,7 @@ By month, then by document:
 {
   "name": "byDocument",
   "period": { "named": "thisQuarter" },
-  "parts": [{ "rows": [{ "groups": [{ "field": "period", "step": "month" }, { "field": "recorder" }] }] }],
+  "parts": [{ "rows": [{ "field": "period", "step": "month", "rows": [{ "field": "recorder" }] }] }],
   "measures": ["opening", "closing"],
   "filters": [{ "where": { "attribute": "product", "op": "eq", "value": "<uuid>" } }]
 }
@@ -236,8 +247,10 @@ By month, then by document:
 The filter on `product` is there because `onlyBy` still applies: `opening` and
 `closing` of the file above have `"onlyBy": ["product"]`.
 
-Goods down, months across. `opening` and `closing` stand on the rows of a good;
-they are `notApplicable` on the grand total over all goods (`onlyBy`):
+Two parts: goods down and months across, then warehouses with their goods and
+their months side by side, in an order of its own. `opening` and `closing`
+stand on the rows of a good; they are `notApplicable` on a total over several
+goods (`onlyBy`):
 
 ```json
 {
@@ -245,8 +258,15 @@ they are `notApplicable` on the grand total over all goods (`onlyBy`):
   "period": { "named": "thisYear" },
   "parts": [
     {
-      "rows": [{ "groups": [{ "field": "product" }] }],
-      "cols": [{ "groups": [{ "field": "period", "step": "month" }] }]
+      "rows": [{ "field": "product" }],
+      "cols": [{ "field": "period", "step": "month" }]
+    },
+    {
+      "title": { "en": "Goods and months by warehouse" },
+      "rows": [
+        { "field": "warehouse", "rows": [{ "field": "product" }, { "field": "period", "step": "month" }] }
+      ],
+      "order": [{ "by": "closing", "direction": "desc" }]
     }
   ],
   "measures": ["opening", "closing"]
@@ -334,8 +354,8 @@ return (
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
 - `fixedNote` says beside a fixed filter where it comes from.
-- `ReportBar` has the variant, «Form» and «Settings…», which opens the settings window: a person changes the period, groups,
-  measures, filters, order, rules of look and palette. `ReportFrame` draws the window. What
+- `ReportBar` has the variant, «Form» and «Settings…», which opens the settings window: a person changes the period, the fields of rows
+  and columns, measures, filters, order, rules of look and palette. `ReportFrame` draws the window. What
   the person changes stays with the open report and never touches your declaration; `view`,
   `format` and `screen` of the variant are only where the person starts. A button of your
   own opens the same window with `screen.settings.open()`. `settingsPlace` of
@@ -376,7 +396,7 @@ export const app = simetraApp(clientCatalog, {
   items stand first, so a double press on a number runs the first one. If the function or an
   `onSelect` throws, the menu of the platform stays, and the runtime log gets
   `form-handler-failed`.
-- `keys` has the groups of the pressed cell by the name of the field; the document is
+- `keys` has the fields of the pressed cell by their names; the document is
   `recorder`. `hiddenRef` is a record the person may not read: do not open its card.
   `noAccess` has no key: the field takes a value of a record the person may not read.
 - `useOpenReport()` of `simetra/ui` gives the same `openReport` to any component: `variant`,
@@ -408,15 +428,15 @@ export const app = simetraApp(clientCatalog, {
 
 ## The request and the answer
 
-`settings` is a variant without its name, titles and look, where every reference is
-the `id` of a field or a measure, and `variant` is the `id` of the variant it
-started from (required):
+`settings` is a variant without its name, titles (those of parts too) and look,
+where every reference is the `id` of a field or a measure, and `variant` is the
+`id` of the variant it started from (required):
 
 ```json
 {
   "variant": "<variant id>",
   "period": { "from": "2026-01-01", "to": null },
-  "parts": [{ "rows": [{ "groups": [{ "field": "<field id>" }] }] }],
+  "parts": [{ "rows": [{ "field": "<field id>", "rows": [{ "field": "<field id>" }] }] }],
   "measures": ["<measure id>"],
   "filters": [{ "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }],
   "order": [{ "by": "<measure id>", "direction": "desc" }]
@@ -433,17 +453,19 @@ started from (required):
   `{ "report": { "kind": "Report", "name": "StockFlow" } }`: it lists the ids and
   the ready `settings` of every variant. Then the tool `report` with
   `{ "report": { "kind": "Report", "name": "StockFlow" }, "settings": { … } }`.
-- `parts` go as in the settings, each with `columns` and `rows`; `block` is the
-  number of the block in the part, in a column that of `cols`. `rows` is a tree
-  laid flat: the grand total first, a parent before its children; each block of
-  rows has its own. `cells[i]` belongs to `columns[i]`. A number is final decimal
-  text: do not add or round it.
-- A column is `{ "id", "block", "measure", "path" }`. In a part without `cols`
-  there is one column per measure, `id` is the measure and `path` is empty. With
-  `cols` there is a column for every group of the columns and every measure, `id`
-  is `c0`, `c1`, …, and `path` is the key of the column, in the form of a row
-  `key`: an empty `path` is the total of the row. A cell is where the row `key`
-  meets the column `path`.
+- `parts` go as in the settings, each with `columns` and `rows`. A row is
+  `{ "node", "key", "cells" }`. `node` is the place of its field in the tree of
+  `rows`: `[0, 1]` is the second field inside the first one, `[]` the grand
+  total. `key` holds the values from the root down to that field. `rows` is the
+  tree laid flat: the grand total first, under a row all rows of the first field
+  inside it, then of the second. The same `key` under two fields side by side is
+  two rows. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
+  do not add or round it.
+- A column is `{ "id", "node", "measure", "path" }`, `node` and `path` being the
+  same by `cols`. In a part without `cols` there is one column per measure, `id`
+  is the measure and `path` is empty. With `cols` there is a column for every key
+  of the columns and every measure, `id` is `c0`, `c1`, …: an empty `path` is the
+  total of the row. A cell is where the row meets the column.
 - A row where every resource of the register, shown or not, has zero movements
   and, in a report that shows a balance, zero balance is left out. So a row of
   zeros can appear (received 5, spent 5), and a balance measure, also one used
@@ -451,7 +473,10 @@ started from (required):
   and no movements (for periods see "Period and document"). In a register of
   turnovers sold 5 and returned 5 come to a turnover of zero: there is no row,
   although there were movements.
-- A key is a list of `{ "field": "<field id>", "value": … }`. The value is one of:
+- `key` and `path` are lists of values alone: the field and the step are those of
+  `node`. `reportKeyParts(nodes, node, values)` of `simetra/model` puts them
+  together as `{ "field", "step"?, "value" }`, `nodes` being `rows` or `cols` of
+  that part in `applied.settings`. A value is one of:
   `{ "type": "value", "value": "10" }` (a boolean is `true` or `false`; an enumeration gives the name of its
   value, the same for every reader); `{ "type": "empty" }`;
   `{ "type": "ref", "ref": { "kind", "name" }, "id", "presentation", "date" }`;
@@ -468,8 +493,8 @@ started from (required):
   up to it (see "Period and document"), also of a column beside a document that
   did not touch it, or of a filtered document
   without movements in the period. Zero is always a real number.
-- A key part of `period` also has `"step"`; the value of `recorder` is a `ref`
-  or a `hiddenRef`.
+- A value of `period` is the first day of its step; the value of `recorder` is a
+  `ref` or a `hiddenRef`.
 - `applied` holds the settings, the resolved period, the covered tenants and the
   time the numbers were formed. `scopes: []` means the source was not narrowed
   by tenant, not that there were none.
@@ -483,9 +508,9 @@ started from (required):
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
 | `command.invalid`, `report-filter-mixed` | one filter names a field and a measure: split it into two members of `filters` |
-| `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several blocks of columns: keep one block in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |
+| `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several branches of columns: keep one branch in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |
 | `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder` |
-| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter by a field (a filter by a measure works after this limit), remove a group or its block, take a longer step, for cells also remove measures |
+| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter by a field (a filter by a measure works after this limit), remove a field of the tree, take a longer step, for cells also remove measures |
 | `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
 | `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
 | `command.timeout` | the time of a read ran out: the same fix |
