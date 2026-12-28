@@ -77,6 +77,7 @@ import {
   randomUUID,
   thrownDetail,
   type CallRequest,
+  type CallSpec,
 } from "./call-scope"
 import { type MethodFate } from "./write-fate"
 import { type CommandDatabase } from "./port"
@@ -105,6 +106,7 @@ import {
   type CheckUploadInput,
   type UploadLimits,
 } from "./files"
+import { runFill, type FillAnswer, type FillInput } from "./fill"
 import {
   BudgetExpired,
   inStartTransaction,
@@ -369,6 +371,22 @@ export interface CommandRuntime {
    * the numbers were formed with.
    */
   report(session: SessionClaims, request: ReportRequest): Promise<ReportResult>
+  /**
+   * Asks the object for the values its form is missing: the defaults of a new
+   * row, then its `filling` event. It writes nothing: one transaction that is
+   * read only and always rolls back. The database judges the right of the write
+   * (`create` with the scope, or `update` of the row) and `read` of the source
+   * before any application code. The answer holds the changes only; it is empty
+   * for a folder and when nothing changes. Rejects with `CommandFailure`:
+   * `command.nested` from inside a hook; `command.unauthenticated`;
+   * `command.forbidden` for an anonymous session, and `no-right` alike for a
+   * hidden and a missing row, scope or source; `command.invalid` with the
+   * `path`, or with `reason: "filling-without-modules"` on a host created with
+   * `objectModules: "none"`; `command.busy` over `maxConcurrentTrials`;
+   * `command.timeout` past `trialBudgetMs`; `command.internal` when the hook
+   * throws or returns what the write would not take — the journal names it.
+   */
+  fill(session: SessionClaims, input: FillInput): Promise<FillAnswer>
   /**
    * The rights snapshot of the session's user and its `rightsVersion`
    * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Знімок»), read as
@@ -1124,6 +1142,13 @@ function runtimeOf(
     readParts: (session, parts, options) =>
       readParts(state, session, parts, options),
     report: (session, request) => report(state, session, request),
+    fill: async (session, input) => {
+      rejectNested()
+      // Гість запису не має, тож і чернетки, яку заповнювати.
+      if (checkedKind(session) === "anonymous")
+        throw new CommandFailure({ code: "command.forbidden" })
+      return runFill(state, session, input)
+    },
     rightsSnapshot: async (session) => {
       const { items } = await readParts(
         state,
@@ -1198,6 +1223,11 @@ type CountsOf = (
   value: unknown
 ) => NonNullable<DiagnosticEvent["counts"]>
 
+/** Про що виклик: об'єкт і стала причина, без значень входу. */
+type SubjectOf = (
+  args: readonly unknown[]
+) => ReturnType<NonNullable<CallSpec["subjectOf"]>>
+
 /**
  * Рядок на метод (Р-Ж2-8): повноту тримає `Record` — метод без рядка не
  * компілюється. Атрибуцію визначає лише `claimsText`, не таблиця. `fate` —
@@ -1206,7 +1236,7 @@ type CountsOf = (
  */
 export const RUNTIME_METHODS: Record<
   RuntimeMethod,
-  { fate: MethodFate; counts?: CountsOf }
+  { fate: MethodFate; counts?: CountsOf; subject?: SubjectOf }
 > = {
   run: {
     fate: "write",
@@ -1235,6 +1265,13 @@ export const RUNTIME_METHODS: Record<
         0
       ),
     }),
+  },
+  fill: {
+    fate: "outside",
+    subject: ([, input]) => {
+      const { object, cause } = input as FillInput
+      return { object, reason: cause?.type }
+    },
   },
   rightsSnapshot: { fate: "outside" },
   authorizeChannels: { fate: "outside" },
@@ -1371,6 +1408,7 @@ function inCalls(
             anonymousClaim: PROVIDER_IDENTITY_SOURCES.anonymousClaim,
             objectIdOf: objectIdOf(catalog),
             countsOf: (value) => RUNTIME_METHODS[method].counts?.(args, value),
+            subjectOf: () => RUNTIME_METHODS[method].subject?.(args),
           }
         ),
     ])

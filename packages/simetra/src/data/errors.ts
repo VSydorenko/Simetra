@@ -126,7 +126,7 @@ export const DATA_ERROR_TEXT = {
   "data.not-a-mutation": {
     channel: "caller",
     rule: "mutationStatus and onMutationStatus take a mutation that the data writer returned.",
-    fix: "Pass the value returned by update, create, markDeletion or perform.",
+    fix: "Pass the value returned by update, create, markDeletion, perform or writeRecords.",
   },
   "data.unknown-object": {
     channel: "caller",
@@ -150,8 +150,8 @@ export const DATA_ERROR_TEXT = {
   },
   "data.unknown-attribute": {
     channel: "caller",
-    rule: "A field in values is an attribute the object declares; a line of tabularSections carries only its key and the attributes of its section that the write takes.",
-    fix: "Name only the attributes the object declares in the values of update and create; drop every other field from a line, its number (the place in the array) and its owner included.",
+    rule: "A field in values is an attribute the object declares; a line of tabularSections carries only its key and the attributes of its section that the write takes; filter, records and expected of writeRecords carry only the attributes of the register.",
+    fix: "Name only the attributes the object declares in the values of update and create, and those of the register in writeRecords; drop every other field from a line, its number (the place in the array) and its owner included.",
   },
   "data.include-not-ref": {
     channel: "caller",
@@ -165,12 +165,12 @@ export const DATA_ERROR_TEXT = {
   },
   "data.base-values-incomplete": {
     channel: "caller",
-    rule: "baseValues covers every field of values: it is the state the user saw before the change.",
-    fix: "Pass in baseValues the value of each field named in values of update, or omit baseValues.",
+    rule: "baseValues covers every field of values, and expected of writeRecords every field a record of the same key names: it is the state the user saw before the change.",
+    fix: "Pass in baseValues the value of each field named in values of update, or omit baseValues; in expected of writeRecords pass the values of the shown row whole, as they were when the edit began.",
   },
   "data.value-not-copyable": {
     channel: "caller",
-    rule: "The data writer keeps a full copy of values, baseValues, creatorMember and tabularSections, taken at the call, so each of their fields is plain data.",
+    rule: "The data writer keeps a full copy of values, baseValues, creatorMember, tabularSections and the filter, records and expected of writeRecords, taken at the call, so each of their fields is plain data.",
     fix: "Pass in the field primitives, arrays and plain objects of them (a Date as its ISO string); at no depth a class instance, a function, a symbol, a cycle, an array with holes or a getter that throws.",
   },
   "data.creator-member-not-taken": {
@@ -260,8 +260,8 @@ export const DATA_ERROR_TEXT = {
   },
   "data.perform-not-performable": {
     channel: "caller",
-    rule: "The data writer performs only the actions of its table, and post and unpost only on an object that has them.",
-    fix: 'Pass an action the writer performs: the writer performs only create, update, markDeletion, post, unpost. Read rows through a view (core.view), not perform("read"); give post and unpost a document with posting.',
+    rule: "The data writer performs only the actions of its table, post and unpost only on an object that has them, and writeRecords only on a register that has the operation write.",
+    fix: 'Pass an action the writer performs: the writer performs only create, update, markDeletion, post, unpost. Read rows through a view (core.view), not perform("read"); give post and unpost a document with posting, and writeRecords an independent information register (a register with a recorder is written by posting its document).',
   },
   "data.perform-target-mismatch": {
     channel: "caller",
@@ -275,8 +275,8 @@ export const DATA_ERROR_TEXT = {
   },
   "data.perform-payload-invalid": {
     channel: "caller",
-    rule: "The payload of perform is an object or undefined, and tabularSections in it, as in the content of fill, is a plain object of arrays of lines.",
-    fix: "Pass payload { values }, { values, tabularSections: { <section>: [{ <key>, <attribute> }] } } or { mark }, or omit it; not null, a string or an array.",
+    rule: "The payload of perform is an object or undefined, with tabularSections, as in the content of fill, a plain object of arrays of lines; writeRecords takes a non-empty array of operations, merge and replace with expected and keepExisting without it; a record of expected has the values of filter in every attribute of filter it names.",
+    fix: "Pass payload { values }, { values, tabularSections: { <section>: [{ <key>, <attribute> }] } } or { mark }, or omit it, not null, a string or an array; pass to writeRecords [{ mode, filter, records, expected }] with expected the records the user saw ([] for none): for merge those with the keys of records, for replace every one under filter; to change the key of a record, pass two operations: replace with the old key in filter, records [] and the record seen, then merge with the new key in filter, every field to keep in records and expected [].",
   },
   "data.perform-root-tabular-sections": {
     channel: "caller",

@@ -814,6 +814,7 @@ const CALLS: Record<
   read: (r) => r.read({} as never, {} as never),
   readParts: (r) => r.readParts({} as never, []),
   report: (r) => r.report({} as never, {} as never),
+  fill: (r) => r.fill({} as never, {} as never),
   rightsSnapshot: (r) => r.rightsSnapshot({} as never),
   authorizeChannels: (r) => r.authorizeChannels({} as never, []),
   checkUpload: (r) => r.checkUpload({} as never, {} as never),

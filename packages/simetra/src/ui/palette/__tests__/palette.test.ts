@@ -169,6 +169,7 @@ async function opened(
                 newCard: (object) => () => void calls.push(`new ${object}`),
                 useExitGuard: () => {},
                 leave: (proceed) => proceed(),
+                openReport: () => undefined,
                 useLeaving: () => false,
               },
             },

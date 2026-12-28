@@ -149,6 +149,7 @@ async function opened(options: Options = {}) {
     openCard() {},
     list: () => undefined,
     newCard: () => undefined,
+    openReport: () => undefined,
     useExitGuard() {},
     leave: (proceed: () => void) => proceed(),
     useLeaving: () => false,

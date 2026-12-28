@@ -1,3 +1,5 @@
+import type { LucideIcon } from "lucide-react"
+import type { ReportKeyPart } from "simetra/model"
 import type { ResultCell } from "../result/types"
 
 /** How a rule of the format shows a cell. */
@@ -43,6 +45,10 @@ export interface SheetRow {
   readonly groups: readonly SheetCell[]
   /** `cells[i]` stands under `columns[i]`. */
   readonly cells: readonly SheetCell[]
+  /** The chain of groups from the outer one down, as the server gave it. */
+  readonly path: readonly ReportKeyPart[]
+  /** The number under `columns[i]` as the server gave it; none — no value. */
+  valueAt(column: number): string | undefined
 }
 
 /** One table of the sheet: a tree laid flat, a group before its children. */
@@ -53,10 +59,46 @@ export interface SheetPart {
   /** The header of each group column, line by line. */
   readonly corner: readonly (readonly string[])[]
   readonly head: readonly (readonly SheetHead[])[]
-  readonly columns: readonly { readonly id: string }[]
+  readonly columns: readonly {
+    readonly id: string
+    /** The `id` of the measure. */
+    readonly measure: string
+    /** The title of the measure. */
+    readonly title: string
+    /** The chain of groups over the column; empty in a list and in a total. */
+    readonly path: readonly ReportKeyPart[]
+  }[]
   readonly rows: readonly SheetRow[]
   /** The most groups of a block. */
   readonly depth: number
   /** The declared groups have no rows. */
   readonly isEmpty: boolean
 }
+
+/** The cell of a sheet the person pressed. */
+export interface SheetPress {
+  readonly part: SheetPart
+  readonly row: SheetRow
+  /** The number under `part.columns[column]`; none — the name of the group. */
+  readonly column: number | undefined
+  /** The groups of the row down to the pressed name, then those of the column. */
+  readonly path: readonly ReportKeyPart[]
+  /** What the cell shows; none — the name of a total. */
+  readonly cell: SheetCell | undefined
+}
+
+/** An action with a cell. */
+export interface SheetAction {
+  readonly id: string
+  readonly label: string
+  readonly icon?: LucideIcon | undefined
+  /** A line stands over it: another group of actions starts. */
+  readonly starts?: boolean | undefined
+  /** Runs when the menu is closed and the focus is back on the cell. */
+  readonly onSelect: (this: void) => void
+}
+
+/** An action, or a name with actions of its own. */
+export type SheetMenuItem =
+  | SheetAction
+  | (Omit<SheetAction, "onSelect"> & { readonly items: readonly SheetAction[] })

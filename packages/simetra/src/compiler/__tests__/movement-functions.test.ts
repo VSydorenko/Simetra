@@ -183,7 +183,7 @@ describe("movement query functions", () => {
     `)
   })
 
-  it("periodic information register truncates period in project timezone", async () => {
+  it("the moment of a periodic information register comes as the author gives it", async () => {
     const withPrices = async (
       projectOverrides: Record<string, unknown>,
       period?: string
@@ -238,11 +238,9 @@ describe("movement query functions", () => {
     }
 
     expect(await withPrices({}, "doc.shippedAt")).toContain(
-      "date_trunc('month', d.shipped_at, 'UTC') AS period"
+      "d.shipped_at AS period"
     )
     const kyiv = await withPrices({ timezone: "Europe/Kyiv" })
-    expect(kyiv).toContain("date_trunc('month', d.date, 'Europe/Kyiv')")
-    expect(await withPrices({})).toContain("date_trunc('month', d.date, 'UTC')")
     expect(kyiv).toMatchInlineSnapshot(`
       "CREATE OR REPLACE FUNCTION public.sale_prices_movements(p_document_id uuid)
       RETURNS TABLE (period timestamp with time zone, item_id uuid, price numeric(15,2))
@@ -250,7 +248,7 @@ describe("movement query functions", () => {
       AS $simetra$
       SELECT m.period, m.item_id, m.price
       FROM (
-        SELECT date_trunc('month', d.date, 'Europe/Kyiv') AS period, r.item_id AS item_id, (r.amount)::numeric / r.qty AS price, 1 AS __movement, r.line_number AS __line
+        SELECT d.date AS period, r.item_id AS item_id, (r.amount)::numeric / r.qty AS price, 1 AS __movement, r.line_number AS __line
         FROM public.goods r
         JOIN public.sale d ON d.id = r.parent_id
         WHERE d.id = sale_prices_movements.p_document_id

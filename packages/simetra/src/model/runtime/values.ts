@@ -507,6 +507,11 @@ export interface EncodeValueOptions {
    * default.
    */
   day?: boolean
+  /**
+   * Accept `null` on a `NOT NULL` column with a default: a form holds an erased
+   * value that no command writes yet. Off by default.
+   */
+  erased?: boolean
 }
 
 const refused = (
@@ -532,11 +537,21 @@ export function encodeAttributeValue(
   pathKind: ErrorPathKind,
   options: EncodeValueOptions = {}
 ): Encoded<unknown> {
-  const { maxBytes = false, profile = true, day = false } = options
+  const {
+    maxBytes = false,
+    profile = true,
+    day = false,
+    erased = false,
+  } = options
   // Колонка NOT NULL з типовим значенням (`required` хибне): явний `null`
   // відхиляє команда, а не база — клієнт бачить `command.invalid` зі шляхом.
   // Пропущене значення лишається за типовим.
-  if (value === null && attribute.notNull === true && !attribute.required) {
+  if (
+    value === null &&
+    attribute.notNull === true &&
+    !attribute.required &&
+    !erased
+  ) {
     return invalid(path, pathKind)
   }
   const encoded = (day ? encodeWrittenValue : encodeItemValue)(
@@ -603,6 +618,8 @@ export interface EncodeAttributesOptions<
   profile?: false
   /** Accept a day without a time; see {@link EncodeValueOptions}. */
   day?: true
+  /** Accept an erased value; see {@link EncodeValueOptions}. */
+  erased?: boolean
 }
 
 /**
@@ -629,6 +646,7 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
     maxBytes,
     profile,
     day,
+    erased,
   } = options
   let keys: Set<string>
   try {
@@ -657,6 +675,7 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
       maxBytes,
       profile,
       day,
+      erased,
     })
     if ("error" in encoded) return encoded
     if (attribute.pair !== undefined) {

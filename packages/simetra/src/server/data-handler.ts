@@ -50,12 +50,13 @@ import {
 } from "./call-scope"
 import { checkCompatibility } from "./compatibility"
 import { defaultSink } from "./default-sink"
+import { fillFromWire, fillToWire } from "./fill-wire"
 import { originRefused, type RequestOrigin } from "./origin"
 import { decidingIssue, issueReason, operationRefusalPath } from "./read"
 import {
   fitParts,
   fitRunResult,
-  reportFits,
+  fitsWhole,
   type ReadSlot,
   type WireReadItem,
 } from "./response-budget"
@@ -73,6 +74,7 @@ import { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
 type Request = DataRequest["request"]
 type RunRequest = Extract<Request, { type: "run" }>
 type ReadRequest = Extract<Request, { type: "read" }>
+type FillWireRequest = Extract<Request, { type: "fill" }>
 type ReportWireRequest = Extract<Request, { type: "report" }>
 
 /**
@@ -102,6 +104,13 @@ const FORBIDDEN: WireCommandError = {
 
 const guid = z.guid()
 
+/** Типи запиту, які сервер знає; `read` судиться ще й за формою. */
+const KNOWN_TYPES: ReadonlySet<string> = new Set<Request["type"]>([
+  "run",
+  "report",
+  "fill",
+])
+
 // Ключ ТЧ логічного рядка (`encodeRow`).
 const SECTIONS = "tabularSections"
 
@@ -116,7 +125,7 @@ function staleRequest(raw: unknown): boolean {
     if (!isPlainObject(request)) return false
     const { type } = request
     if (type === "read") return !Object.hasOwn(request, "items")
-    return typeof type === "string" && type !== "run" && type !== "report"
+    return typeof type === "string" && !KNOWN_TYPES.has(type)
   } catch {
     return false
   }
@@ -267,11 +276,15 @@ function envelopeRefusal(
       opIndex = at
       path = path.slice(3)
     } else {
-      // Відмову налаштувань називає звіт, як і відмова рантайму.
+      // Відмову налаштувань називає звіт, а вмісту `fill` — його об'єкт, як і
+      // відмова рантайму.
+      let fill = false
       object = rawObject(() => {
-        const { type, report } = request() as Record<string, unknown>
-        return type === "report" ? report : undefined
+        const { type, report, object } = request() as Record<string, unknown>
+        fill = type === "fill"
+        return type === "report" ? report : fill ? object : undefined
       })
+      operation = fill && field === "tabularSections"
       path = path.slice(1)
     }
   }
@@ -549,13 +562,36 @@ export function createDataHandler(
       return failure({ code: "command.stale-client", object: report }, {})
     }
     const value = await runtime.report(claims, { report, settings })
-    return reportFits(value, serverHash)
+    return fitsWhole(value, serverHash)
       ? { ok: true, value, serverHash }
       : failure(
           {
             code: "command.invalid",
             reason: LIMIT_REASONS.responseTooLarge,
             object: report,
+          },
+          {}
+        )
+  }
+
+  async function fill(
+    runtime: CommandRuntime,
+    claims: SessionClaims,
+    request: FillWireRequest
+  ): Promise<DataResponse> {
+    const input = mappedOrRefused(fillFromWire(index, request))
+    if ("refused" in input)
+      return failure(mappingRefusal(index, request.object, input.refused), {})
+    const answer = await runtime.fill(claims, input.value)
+    const value = mappedOrRefused(fillToWire(index, input.value.object, answer))
+    if ("refused" in value) throw new Defect(value.refused)
+    return fitsWhole(value.value, serverHash)
+      ? { ok: true, value: value.value, serverHash }
+      : failure(
+          {
+            code: "command.invalid",
+            reason: LIMIT_REASONS.responseTooLarge,
+            object: request.object,
           },
           {}
         )
@@ -722,7 +758,7 @@ export function createDataHandler(
     }
     // Крок 3: помилка звірки — уже форми передачі, з UUID із запиту. Частини
     // читання звіряються кожна окремо (`slotOf`).
-    if (request.type === "run") {
+    if (request.type === "run" || request.type === "fill") {
       const stale = checkCompatibility(index, request)
       if (stale !== undefined) return failure(stale, stage)
     }
@@ -734,8 +770,7 @@ export function createDataHandler(
         case "report":
           return await report(runtime, claims, request)
         case "fill":
-          // Обробник додає задача T3 #1258; доти запит — дефект, а не відмова.
-          throw new Defect("fill has no handler yet")
+          return await fill(runtime, claims, request)
         case "run":
           return await run(runtime, stage, claims, request)
       }

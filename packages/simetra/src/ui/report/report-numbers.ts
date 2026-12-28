@@ -16,9 +16,16 @@ import { Button } from "../primitives/button"
 import { Notice } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { usePeriodText } from "../result/period-picker"
+import { useCellMenu } from "./cell-menu"
 import { FilterText } from "./filter-text"
 import { FormedAt } from "./formed-at"
-import { filterAttribute, ScopeNames, scopeRoot } from "./record-names"
+import {
+  filterAttribute,
+  ScopeNames,
+  scopeRoot,
+  useReportRecordName,
+} from "./record-names"
+import { fieldTitle } from "./report-fields"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
 import { sheetPart, type SheetContext } from "./sheet-part"
 import type { SheetPlace } from "./types"
@@ -123,14 +130,15 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const variant = entry.variants.find(
     ({ id }) => id === applied?.settings.variant
   )
+  const recordName = useReportRecordName()
   const context = useMemo(
     (): Omit<SheetContext, "format" | "view"> => ({
-      ...{ report: entry, catalog, collator },
+      ...{ report: entry, catalog, collator, recordName },
       options: { ...options, timezone },
       title: (one) =>
         title(`catalog.${reportName(entry)}.${one.name}`, one.title, one.name),
     }),
-    [entry, catalog, collator, options, timezone, title]
+    [entry, catalog, collator, recordName, options, timezone, title]
   )
   // Рядків може бути десять тисяч, а період міняють по дню: рахуємо раз на
   // результат. Прибраний результат міняє залежність, і чисел тут не лишається.
@@ -153,7 +161,12 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const about = useAbout(applied, context)
 
   const hasSheet = parts !== undefined && variant !== undefined
-  const [heading, hint] = hasSheet ? [] : (WORDS[status] ?? [])
+  const [heading, hint] = hasSheet
+    ? []
+    : status === "idle" && props.screen.isOutdated
+      ? (["report.idle", "report.outdated"] as const)
+      : (WORDS[status] ?? [])
+  const { menuOf, window } = useCellMenu(applied, context)
   return createElement(
     "div",
     { className: "simetra-report__out" },
@@ -170,12 +183,13 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     hasSheet
       ? createElement(ReportSheet, {
           label: name,
-          ...{ about, parts, view: variant.view, onForm },
+          ...{ about, parts, view: variant.view, onForm, menuOf },
           place: report.kept() as SheetPlace | undefined,
           onPlace: report.keep,
           state: SHEET_STATE[status],
         })
-      : null
+      : null,
+    hasSheet ? window : null
   )
 }
 
@@ -197,14 +211,10 @@ function useAbout(
   const trees = (applied.settings.filters ?? []).map(
     ({ where }) => where as Filter
   )
-  const fieldOf = (id: string) => {
-    const field = report.fields.find((one) => one.id === id)
-    if (field === undefined) return { title: id, attribute: undefined }
-    return {
-      title: context.title(field),
-      attribute: filterAttribute(context, field),
-    }
-  }
+  const fieldOf = (field: string) => ({
+    title: fieldTitle(report, { field }, { title: context.title, message }),
+    attribute: filterAttribute(context, field),
+  })
   const root = scopeRoot(catalog, report.scopeKind)
   const scopes = [...new Set(applied.scopes.flatMap(({ ids }) => ids))]
   return [

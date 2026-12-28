@@ -341,6 +341,8 @@ export const checkedRuntime = (
     return result
   },
   report: (...args) => runtime.report(...args),
+  fill: (session, input) =>
+    checked(catalog, input, runtime.fill(session, input)),
   rightsSnapshot: (session) => runtime.rightsSnapshot(session),
   authorizeChannels: (session, channels) =>
     runtime.authorizeChannels(session, channels),

@@ -9,11 +9,11 @@ import { useDataRuntime } from "./provider"
 // «each tier is self-contained in dist»).
 const NO_RUNTIME: CanAnswer = "server-decides"
 
-/** One question of {@link useCanEach}: the object and its scope. */
+/** One question of {@link useCanEach}: the object, register or report and its scope. */
 export interface CanTarget {
-  /** The object, `"<Kind>.<Name>"`. */
+  /** The object, the register or the report, `"<Kind>.<Name>"`. */
   readonly object: string
-  /** The scope of a scoped object; an unscoped object ignores it. */
+  /** The scope of a scoped object or register; an unscoped one and a report ignore it. */
   readonly scope?: string | null
   /** The action to ask about this object instead of the common one. */
   readonly action?: string
@@ -71,6 +71,16 @@ function useRightsAnswer<T extends string>(judge: (ask: Ask) => T): T {
  * answer `"awaiting-snapshot"` where only a snapshot decides: the client
  * reads the rights after `endHydration`. `"server-decides"` without a live
  * runtime.
+ *
+ * A register is asked about `"read"` and `"write"`. `"denied"` — no grant row of
+ * that action can open a record of it (in the `scope` of the question, when the
+ * register is scoped and a scope is given); `publicRead` counts for `"read"`
+ * only, and a register the client cannot write (`writeRecords` refuses it) is
+ * always `"denied"` for `"write"`. `"awaiting-snapshot"` — as above. Otherwise
+ * `"server-decides"`, never `"allowed"`: a grant for another dimension value
+ * looks the same, and the database refuses it. `"write"` is the right of the
+ * modes `merge` and `replace`; a grant of `"append"` alone is `"denied"` here,
+ * and any other action, `"append"` too, is always `"server-decides"`.
  */
 export function useCan(
   action: string,

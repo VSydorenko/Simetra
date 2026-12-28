@@ -129,6 +129,14 @@ export const REOPEN_WITHOUT_POST = "reopen-without-post"
 export const RECORD_KEY_TAKEN = "register.record-key-taken"
 
 /**
+ * The `reason` of `command.invalid` when the `source` of a register read names
+ * a parameter that this virtual table of this register does not take: a slice
+ * is bounded by a document only in a register with periodicity `Recorder`.
+ * Without the refusal the read would answer without the bound.
+ */
+export const SOURCE_PARAMETER_UNKNOWN = "register.source-parameter"
+
+/**
  * The `reason` of `command.invalid` when `ctx.run` sends an `update` of a
  * document whose `posting` event is still running, directly or through another
  * document. The update would post the document again from inside its own
@@ -137,6 +145,14 @@ export const RECORD_KEY_TAKEN = "register.record-key-taken"
  * (`docs/architecture/posting.md` «Події й читання для контролю»).
  */
 export const POSTING_IN_PROGRESS = "posting-in-progress"
+
+/**
+ * The `reason` of `command.invalid` when `fill` names an object whose `filling`
+ * event this host cannot run: its runtime was created with `objectModules:
+ * "none"`. Send the request to the host of the application, or create the
+ * runtime with the object modules.
+ */
+export const FILLING_WITHOUT_MODULES = "filling-without-modules"
 
 /**
  * `reason` values a `command.invalid` carries for a value its attribute's

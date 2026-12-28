@@ -234,14 +234,13 @@
      * вміщаються цілком; текст, довший за колонку, обрізається.
      */
     --spacing-column-text: 200px;
+    --spacing-column-record: 260px;
     --spacing-column-choice: 140px;
     --spacing-column-number: 120px;
     --spacing-column-date: 110px;
     --spacing-column-moment: 150px;
     --spacing-column-flag: 120px;
     --spacing-column-gap: 20px;
-
-    --spacing-result-cell: 150px;
 
     /*
      * Аркуш звіту. Рядок щільний, бо звіт читають, а не заповнюють; назва має
@@ -279,6 +278,8 @@
     --sheet-pinned: 0px;
 
     /* Рівні аркуша без палітри */
+    /* Домішка тексту, а не колір: рядок під курсором видно на кожному рівні */
+    --color-sheet-hover: color-mix(in oklab, var(--color-text) 6%, transparent);
     --color-sheet-line: var(--color-line);
     --color-sheet-head: var(--color-surface-sunken);
     --color-sheet-head-text: var(--color-text-secondary);
@@ -377,8 +378,11 @@
       --spacing-control-md: 40px;
       --spacing-control-lg: 44px;
       --spacing-page-x: 16px;
-      /* Поруч із назвою видно ще колонку чисел */
-      --spacing-sheet-name: 172px;
+      /*
+       * Дві лінії вміщають вид, номер і дату документа, а поруч видно ще
+       * колонку чисел
+       */
+      --spacing-sheet-name: 216px;
       --spacing-sheet-number: 84px;
       --text-input: var(--text-lg);
     }

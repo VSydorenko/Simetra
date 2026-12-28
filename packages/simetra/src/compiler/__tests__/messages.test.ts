@@ -488,16 +488,16 @@ describe("messages catalog", () => {
         code: "interface.target-kind",
         params: {
           role: "subsystem.object",
-          kind: "InformationRegister",
-          name: "Rates",
+          kind: "Enumeration",
+          name: "Color",
         },
         en: {
           message: ["a subsystem shows only what a person can open"],
-          hint: ["a catalog, a document or a report"],
+          hint: ["a catalog, a document, a report or a register"],
         },
         uk: {
           message: ["підсистема показує лише те, що людина може відкрити"],
-          hint: ["довідник, документ або звіт"],
+          hint: ["довідник, документ, звіт або регістр"],
         },
       },
       {
@@ -856,6 +856,34 @@ describe("messages catalog", () => {
         uk: {
           message: ['"abc"', "прибрано", "нічого не показав би"],
           hint: ['"removed"', "приберіть пункт", "def"],
+        },
+      },
+      {
+        code: "interface.subsystem-register-unread",
+        params: { kind: "InformationRegister", name: "Rates" },
+        en: {
+          message: [
+            'InformationRegister "Rates"',
+            "not in the client catalog",
+            "recorderTypes",
+          ],
+          hint: [
+            "only a register the client catalog carries",
+            "the item",
+            "recorderTypes",
+          ],
+        },
+        uk: {
+          message: [
+            'InformationRegister "Rates"',
+            "немає в каталозі клієнта",
+            "recorderTypes",
+          ],
+          hint: [
+            "лише регістр, який є в каталозі клієнта",
+            "пункт",
+            "recorderTypes",
+          ],
         },
       },
       {

@@ -85,6 +85,22 @@
       "grant": {
         "objects": [
           {
+            "kind": "InformationRegister",
+            "name": "ProductPrices"
+          }
+        ],
+        "actions": [
+          "read",
+          "append",
+          "write"
+        ],
+        "extent": "any"
+      }
+    },
+    {
+      "grant": {
+        "objects": [
+          {
             "kind": "Report",
             "name": "Sales"
           },

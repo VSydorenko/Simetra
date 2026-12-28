@@ -874,7 +874,7 @@ describe("posting and register contracts", () => {
     const stock = (await contracts(withStock({}))).registers[0]!
     expect(stock.source).toBe("movements")
     expect(stock).not.toHaveProperty("recordKey")
-    // Підлеглий регістр тримає UNIQUE ключа запису, але сам не читається.
+    // Підлеглий регістр читається рухами й теж тримає UNIQUE ключа запису.
     const entries = withStock({})
     entries["information-registers/Rates/Rates.meta.json"] = {
       id: "00000000-0000-4000-8000-000000000982",
@@ -892,7 +892,7 @@ describe("posting and register contracts", () => {
     const rates = (await contracts(entries)).registers.find(
       (r) => r.movements.name === "rates"
     )!
-    expect(rates).not.toHaveProperty("source")
+    expect(rates.source).toBe("movements")
     expect(rates.recordKey).toEqual(["period"])
   })
 

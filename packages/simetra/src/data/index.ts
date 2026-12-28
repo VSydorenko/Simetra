@@ -46,6 +46,7 @@ export type {
   MutationStatus,
   PerformPayload,
   PerformTarget,
+  RegisterWriteOperation,
   RowDisplayState,
   RowMutation,
   RowState,

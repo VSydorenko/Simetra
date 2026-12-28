@@ -19,6 +19,7 @@ export {
   type ReportRequest,
   type Workspace,
 } from "./runtime"
+export { type FillAnswer, type FillInput } from "./fill"
 export { createDataHandler } from "./data-handler"
 export { isWriteEnvelope, refusedBeforeCall } from "./write-fate"
 export { commandFailureToWire } from "./wire-failure"

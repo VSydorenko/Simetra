@@ -135,7 +135,7 @@ function interfaceTargetOf(role: string | number | undefined): string {
     case "presentation.report":
       return "an object of kind Report"
     case "subsystem.object":
-      return "a catalog, a document or a report (a subsystem shows only what a person can open)"
+      return "a catalog, a document, a report or a register (a subsystem shows only what a person can open)"
     default:
       return "an object with storage (a table)"
   }
@@ -151,7 +151,7 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
     case "presentation.report":
       return "об'єкт виду Report"
     case "subsystem.object":
-      return "довідник, документ або звіт (підсистема показує лише те, що людина може відкрити)"
+      return "довідник, документ, звіт або регістр (підсистема показує лише те, що людина може відкрити)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }
@@ -3209,6 +3209,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `${p.reason === "removed" ? `Приберіть запис standard з "removed" у presentation.commands об'єкта або приберіть пункт` : "Назвіть команду об'єкта або приберіть пункт"}. ${p.commands ? `Команди об'єкта: ${p.commands}.` : "В об'єкта немає команд: приберіть пункт."}`,
     },
   },
+  "interface.subsystem-register-unread": {
+    en: (p) =>
+      `${p.kind} "${p.name}" is not in the client catalog: no document of its recorderTypes is there, so the subsystem item would open nothing`,
+    uk: (p) =>
+      `${p.kind} "${p.name}" немає в каталозі клієнта: там немає жодного документа з його recorderTypes, тож пункт підсистеми нічого не відкрив би`,
+    hint: {
+      en: "A subsystem names only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the item.",
+      uk: "Підсистема називає лише регістр, який є в каталозі клієнта. Додайте в recorderTypes документ із каталогу клієнта (у проєкті без ролей їх там немає: оголосіть роль) або приберіть пункт.",
+    },
+  },
   "interface.code-name-undeclared": {
     en: (p) => `"${p.name}" is not declared in project.interface.${p.list}`,
     uk: (p) => `"${p.name}" не оголошено в project.interface.${p.list}`,
@@ -5575,6 +5585,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
       uk: "Додайте до recorderTypes хоча б один документ: рухи регістра з реєстратором прив'язані до нього CHECK і зовнішнім ключем.",
+    },
+  },
+  "register.recorder-periodicity": {
+    en: (p) =>
+      `Independent register "${p.name}" has periodicity "Recorder": its records have no document to order them`,
+    uk: (p) =>
+      `Незалежний регістр "${p.name}" має periodicity "Recorder": документа, який упорядкував би його записи, немає`,
+    hint: {
+      en: 'Periodicity "Recorder" keeps one record per document at its moment, so documents must write the register. Set writeMode: "RecorderSubordinate" and list the documents in recorderTypes, or set periodicity: "Second" on a register that the application writes itself.',
+      uk: 'Періодичність "Recorder" тримає один запис на документ у його момент, тож регістр мусять писати документи. Задайте writeMode: "RecorderSubordinate" і перелічіть документи в recorderTypes, або поставте periodicity: "Second" регістрові, який застосунок пише сам.',
     },
   },
   "posting.fields-incomplete": {

@@ -229,6 +229,7 @@ async function opened(options: Options = {}) {
         return () => void guards.splice(guards.indexOf(guard), 1)
       }, [guard]),
     leave: (proceed: () => void) => proceed(),
+    openReport: () => undefined,
     useLeaving: () => false,
   }
   const { alone } = options

@@ -22,12 +22,14 @@ const lastTurn = (pages: readonly OpenPage[]) =>
 
 /**
  * Сторінку відкрито чи знову показано. Місце наявної не міняється; зайвою стає
- * та, до якої найдовше не повертались, але не сама відкрита.
+ * та, до якої найдовше не повертались, але не сама відкрита; розшифровки
+ * забирає межа першими: їх відкривають десятками, а картку людина правила.
  */
 export function opened(
   pages: readonly OpenPage[],
   { object, key }: RecordRef,
-  choice?: OpenChoice
+  choice?: OpenChoice,
+  isDerived = false
 ): readonly OpenPage[] {
   const at = pages.findIndex((one) => isSame(one, { object, key }))
   const { settings, off } = choice ?? pages[at] ?? {}
@@ -35,6 +37,7 @@ export function opened(
     ...{ object, key, used: lastTurn(pages) + 1 },
     ...(settings === undefined ? {} : { settings }),
     ...(off === undefined || off.length === 0 ? {} : { off }),
+    ...(isDerived || pages[at]?.derived ? { derived: true } : {}),
   }
   if (at >= 0) {
     // Уже остання за використанням: сховище не чіпаємо.
@@ -43,7 +46,9 @@ export function opened(
   }
   const next = [...pages, page]
   while (next.length > OPEN_MAX) {
-    const others = next.filter((one) => one !== page)
+    const rest = next.filter((one) => one !== page)
+    const derived = rest.filter((one) => one.derived)
+    const others = derived.length > 0 ? derived : rest
     const oldest = others.reduce((a, b) => (b.used < a.used ? b : a))
     next.splice(next.indexOf(oldest), 1)
   }
@@ -61,22 +66,23 @@ export function withChoice(
   const text = (choice: OpenChoice) =>
     JSON.stringify([choice.settings, choice.off ?? []])
   if (text(now) === text({ settings, off })) return pages
-  const { object, key, used } = now
+  const { object, key, used, derived } = now
   const next = {
     ...{ object, key, used },
     ...(settings === undefined ? {} : { settings }),
     ...(off.length === 0 ? {} : { off }),
+    ...(derived === undefined ? {} : { derived }),
   }
   return pages.map((one) => (one === now ? next : one))
 }
 
-/** Відкрита сторінка об'єкта, до якої вертались останньою. */
+/** Відкрита сторінка об'єкта, до якої вертались останньою; не розшифровка. */
 export const lastOf = (
   pages: readonly OpenPage[],
   object: string
 ): OpenPage | undefined =>
   pages
-    .filter((one) => one.object === object)
+    .filter((one) => one.object === object && one.derived !== true)
     .reduce<OpenPage | undefined>(
       (last, one) => (last === undefined || one.used > last.used ? one : last),
       undefined
