@@ -137,6 +137,7 @@ const ware = commandObject({
   tabularSections: linesWith([
     text("goods", { required: true }),
     text("unit", { required: true, defaultValue: "pc" }),
+    text("remark"),
   ]),
 })
 const world = runtimeCatalogSchema.parse({
@@ -417,6 +418,17 @@ describe("what the platform names", () => {
       if (value === undefined) delete op.values![name]
     const o = await ran(op, state)
     expect(o.problems).toEqual(problems)
+    // Інша відмова теж не має переліку, тож вдалий запис — окремо.
+    if (problems === undefined) expect(o.error).toBeUndefined()
+  })
+
+  // Про скоуп каже вхід, а після хука — ядро: без нього права не судили б.
+  it("the scope a hook dropped is left to the kernel", async () => {
+    const o = await ran(create(), undefined, {
+      "Document.Bill": { beforeWrite: () => ({ values: { title: "t" } }) },
+    })
+    expect(o.error).toBeUndefined()
+    expect(o.steps).toEqual(["admit", "save"])
   })
 
   it("a refusal of the draft a hook returned comes first, as without the check", async () => {
@@ -491,6 +503,12 @@ describe("forPosting", () => {
       [update({ memo: "x" }), thenPost],
       [false],
       marked,
+    ],
+    // Перевірка діє на одне проведення: між ним і другим документ міняли.
+    [
+      "update, post, unpost, post",
+      [update({ memo: "x" }), thenPost, act("unpost"), thenPost],
+      [true, true],
     ],
     [
       "unpost, post",

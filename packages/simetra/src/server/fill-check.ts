@@ -203,12 +203,9 @@ async function emptyOnes(input: FillCheckInput): Promise<Found[]> {
   const folder = isFolder(object, values)
   const found: Found[] = []
   for (const attribute of headerOf(object, action)) {
-    const { name } = attribute
-    // У рядку, який уже є, відсутній ключ — не порожнє, а невідоме.
-    if (action !== "create" && !Object.hasOwn(values, name)) continue
     const code = lackOf(attribute, values, { action, forPosting, folder })
     if (code !== undefined)
-      found.push({ problem: { code }, place: { attribute: name } })
+      found.push({ problem: { code }, place: { attribute: attribute.name } })
   }
   // Рядків група не має: про надіслані каже ядро.
   if (folder) return found
@@ -227,8 +224,6 @@ async function emptyOnes(input: FillCheckInput): Promise<Found[]> {
     for (const [row, line] of lines.entries()) {
       const fresh = action !== "post" && isNew(line)
       for (const attribute of cells) {
-        const { name } = attribute
-        if (!fresh && !Object.hasOwn(line, name)) continue
         const code = lackOf(attribute, line, {
           action: fresh ? "create" : action,
           forPosting,
@@ -237,7 +232,7 @@ async function emptyOnes(input: FillCheckInput): Promise<Found[]> {
         if (code !== undefined)
           found.push({
             problem: { code },
-            place: { attribute: name, section: { section, row } },
+            place: { attribute: attribute.name, section: { section, row } },
           })
       }
     }

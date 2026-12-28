@@ -361,7 +361,11 @@ describe("warehouse sample", () => {
         })
       ).rejects.toMatchObject({
         error: {
-          problems: [{ code: "fill.required-on-post", path: "lines.0.price" }],
+          // Сума без ціни теж порожня: обидві причини разом.
+          problems: [
+            { code: "fill.required-on-post", path: "lines.0.price" },
+            { code: "fill.required-on-post", path: "lines.0.amount" },
+          ],
         },
       })
     }, 60_000)
