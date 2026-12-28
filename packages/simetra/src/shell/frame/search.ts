@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router"
-import { Search, SunMoon } from "lucide-react"
+import { FilePlus2, Search, SunMoon } from "lucide-react"
 import {
   createElement,
   Fragment,
@@ -8,9 +8,11 @@ import {
   useState,
   type ReactElement,
 } from "react"
+import { useRow } from "simetra/data/react"
 import {
   CreateMenu,
   Palette,
+  useBasedOnOffers,
   useDeviceSetting,
   useNavigation,
   useTexts,
@@ -28,7 +30,11 @@ import {
   type SectionRegister,
   type SectionReport,
 } from "./hooks"
-import { usePaletteRecords, type PaletteRecord } from "./records"
+import {
+  usePaletteRecords,
+  useShownRecord,
+  type PaletteRecord,
+} from "./records"
 
 type Link = SectionObject | SectionRegister | SectionReport
 
@@ -140,6 +146,27 @@ const recordLines = (
       : []
   )
 
+/**
+ * «Створити: …» за записом на екрані. Незбережене в ньому питає сторож виходу, як
+ * за кожного іншого переходу; те, чого зараз не можна, палітра не показує.
+ */
+function useCreatesFrom(frame: Frame, open: boolean) {
+  const shown = useShownRecord()
+  const record =
+    open && shown !== undefined && frame.objects.has(shown.object)
+      ? shown
+      : undefined
+  const entry = record && frame.objects.get(record.object)
+  const basis = entry?.basisOf === undefined ? undefined : record
+  const { row } = useRow({
+    object: basis?.object ?? [...frame.objects.keys()][0]!,
+    id: basis?.key ?? null,
+  })
+  return useBasedOnOffers(entry, row).filter(
+    ({ reason }) => reason === undefined
+  )
+}
+
 function FramePalette(props: {
   frame: Frame
   open: boolean
@@ -158,6 +185,14 @@ function FramePalette(props: {
       title: `${message("appearance.theme")}: ${message(`appearance.${one}`)}`,
       icon: SunMoon,
       run: () => setTheme(one),
+    })
+  )
+  const creates = useCreatesFrom(frame, open).map(
+    ({ id, title, create }): PaletteItem => ({
+      id: `create-from:${id}`,
+      title,
+      icon: FilePlus2,
+      run: create,
     })
   )
   const go = (to: string, search?: object) =>
@@ -190,7 +225,7 @@ function FramePalette(props: {
   return createElement(Palette, {
     open,
     onClose,
-    commands: themes,
+    commands: [...creates, ...themes],
     openPages: recordLines("open", openPages),
     recent: recordLines("recent", recent),
     groups: [sections],

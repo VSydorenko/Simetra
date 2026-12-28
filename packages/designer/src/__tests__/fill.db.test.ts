@@ -57,6 +57,7 @@ const fillLayer = (): Layer => ({
     // Лічильник номерів мусить лишитися на місці, тож номер — від бази.
     numbering: { autonumber: true },
     events: [{ event: "filling", whenChanged: ["date", "place"] }],
+    basedOn: [ENTRY],
     attributes: [
       refAttribute(9961, "place", "place_id", {
         kind: "Catalog",

@@ -794,7 +794,8 @@ const offersMenu = ({
   card.row !== undefined &&
   card.row.state !== "removed" &&
   !card.isStale &&
-  entry.operationFacts?.markDeletion !== undefined &&
+  (entry.operationFacts?.markDeletion !== undefined ||
+    entry.basisOf !== undefined) &&
   (CARD_STATES[draft.state] as CardStateEntry).menu === true
 
 function Actions(
@@ -1195,8 +1196,10 @@ export function CardScreen(props: {
   card: UseRowResult
   draft: FormState
   form: FormController
-  /** What stands under the heading: the scope of a new record. */
+  /** What stands under the heading: the scope and the source of a new record. */
   scope?: ReactElement
+  /** Of a new record with a source: the way on when that is unavailable. */
+  onWithoutSource?: (() => void) | undefined
   /** The card is the page: it names the browser tab and offers the way to the list. */
   page?: boolean | undefined
   /** Gets the element of the card. */
@@ -1410,6 +1413,7 @@ export function CardScreen(props: {
             ...{ entry, draft, rowScope },
             // Відкрите меню — теж портал, а дія йде повз `change`.
             onRun: leaving ? () => {} : acts.mark,
+            leaving,
           })
         : null,
     }),
@@ -1470,7 +1474,12 @@ export function CardScreen(props: {
           handlerFailed: draft.handlerFailed,
         })
       : null,
-    withFields ? createElement(FormFillNotice, { fill: draft.fill }) : null,
+    withFields
+      ? createElement(FormFillNotice, {
+          fill: draft.fill,
+          onWithoutSource: props.onWithoutSource,
+        })
+      : null,
     !withFields
       ? null
       : createElement(FormBody, {

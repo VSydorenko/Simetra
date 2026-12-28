@@ -150,6 +150,7 @@ describe("розділ registers", () => {
       hours.virtualTables.map((t) => [
         t.kind,
         t.function.name,
+        t.rows?.name,
         t.parameters,
         t.key,
       ])
@@ -157,18 +158,21 @@ describe("розділ registers", () => {
       [
         "balance",
         balance.function.name,
+        "task_hours_balance_rows",
         ["at", "recorder", "inclusive"],
         ["org_id", "region_id", "grade"],
       ],
       [
         "balanceAndTurnovers",
         "task_hours_balance_and_turnovers",
+        undefined,
         ["from", "to"],
         ["org_id", "region_id", "grade"],
       ],
       [
         "turnoversByPeriod",
         "task_hours_turnovers_by_period",
+        "task_hours_turnovers_by_period_rows",
         ["from", "to", "periodicity"],
         [
           "org_id",
@@ -389,6 +393,7 @@ describe("розділ registers", () => {
     expect(json).not.toContain("balance_check")
     expect(json).not.toContain("task_hours_balance")
     expect(hours!.virtualTables[0]).not.toHaveProperty("function")
+    expect(hours!.virtualTables[0]).not.toHaveProperty("rows")
     expect(hours!.movements).not.toHaveProperty("table")
     expect(region!.records).not.toHaveProperty("table")
     expect(client.registers!.map((r) => [r.signal, r.readHash])).toEqual(
@@ -701,6 +706,17 @@ describe("readHash запису регістра", () => {
       },
     }
     expect(registerReadHashOf(moved)).toBe(hours.readHash)
+  })
+
+  it("не залежить від двійників віртуальних таблиць: клієнт їх не має", () => {
+    const hours = catalog.registers!.find((r) => r.id === HOURS)!
+    const virtualTables = hours.virtualTables.map((table) => {
+      const copy = { ...table }
+      delete copy.rows
+      return copy
+    })
+    expect(virtualTables).not.toEqual(hours.virtualTables)
+    expect(registerReadHashOf({ ...hours, virtualTables })).toBe(hours.readHash)
   })
 
   // Форма дроту — множина міток: порядок лише сортує (#1023), і відкрита вкладка

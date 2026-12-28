@@ -196,8 +196,9 @@ describe("day expressions in the project time zone", () => {
 
   // Ключ запису клієнт рахує сам: інша мить — «запису немає» після запису.
   it("the start of a record period in T0 is the one the database stores", async () => {
+    // `Recorder` моменту не обрізає: такі записи пише документ, а не форма.
     const periodicities = registerPeriodicitySchema.options.filter(
-      (one) => one !== "NonPeriodic"
+      (one) => one !== "NonPeriodic" && one !== "Recorder"
     )
     expect(periodicities).toHaveLength(5)
     await withRollback(async (client) => {

@@ -4,10 +4,19 @@ import {
   useNavigate,
   useParams,
   useRouter,
+  useRouterState,
   useSearch,
   type AnyRouter,
 } from "@tanstack/react-router"
-import { createElement, useCallback, type ReactElement } from "react"
+import {
+  createElement,
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react"
+import { useDataRuntime } from "simetra/data/react"
 import { dayInZone, type Filter, type OrderBy } from "simetra/model"
 import {
   CardHost,
@@ -33,6 +42,7 @@ import {
 import type { SimetraRouterContext } from "./context"
 import {
   isSamePath,
+  newSourceOf,
   pageLoadOf,
   recordOver,
   registerRecordOver,
@@ -113,7 +123,10 @@ function usePageSearch<Search extends object>(
   pick: (search: Search) => Search,
   isOver: (state: object, router: AnyRouter) => boolean
 ) {
-  const search = useSearch({ strict: false }) as Search
+  // Окремо: під `as` вивід бере `Search`, і з типами роутера застосунку виклик
+  // не збирається.
+  const found: object = useSearch({ strict: false })
+  const search = found as Search
   const navigate = useNavigate()
   const router = useRouter()
   const here = useMatch({ strict: false }).pathname
@@ -286,8 +299,11 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * the form code of the object.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
-  const { timezone, loadForm } = entryOf(entity)
+  const { timezone, loadForm, catalog } = entryOf(entity)
   const object = entity.ref
+  const hasSources = [...catalog.byRef.values()].some((one) =>
+    one.basisOf?.includes(entity.id)
+  )
   return {
     // День читається тут, а не під час рендера: сервер і перший кадр браузера
     // по різні боки півночі дали б різний.
@@ -308,7 +324,10 @@ export function entityNewRoute(entity: EntityDescriptor) {
       const { folder, parent } = newRecordSearch(useSearch({ strict: false }))
       const loaded = useLoaderData({ strict: false }) as
         { today?: string } | undefined
+      const { source, waits } = useNewSource(hasSources)
       return createElement(NewCardHost, {
+        source,
+        waits,
         object,
         page: true,
         folder,
@@ -319,6 +338,38 @@ export function entityNewRoute(entity: EntityDescriptor) {
     ssr: true as const,
     staticData: { simetraNew: entity.id, simetraObject: object },
   }
+}
+
+const never = () => () => {}
+
+/**
+ * З якого запису відкрито форму. Стану переходу сервер не має, тож форма об'єкта,
+ * який узагалі має джерела, чекає першого кадру браузера: запит на заповнення
+ * один, і він уже з джерелом.
+ */
+function useNewSource(hasSources: boolean) {
+  const isKnown = useSyncExternalStore(
+    never,
+    () => true,
+    () => false
+  )
+  const subject = useDataRuntime()?.subject
+  const here = useMatch({ strict: false }).pathname
+  const state = useRouterState({
+    select: ({ location }) =>
+      // Людина вже йде далі: стан — чужої сторінки, а форма ще стоїть.
+      isSamePath(location.pathname, here) ? location.state : undefined,
+  })
+  const [held, setHeld] = useState(state)
+  if (state !== undefined && state !== held) setHeld(state)
+  const now = state ?? held
+  const source = useMemo(
+    () => (now === undefined ? undefined : newSourceOf(now, subject)),
+    [now, subject]
+  )
+  return hasSources && isKnown
+    ? { source, waits: false }
+    : { source: undefined, waits: hasSources }
 }
 
 /**

@@ -73,6 +73,7 @@ export const stock: RuntimeRegister = {
     {
       kind: "balance",
       function: { schema: "public", name: "stock_balance" },
+      rows: { schema: "public", name: "stock_balance_rows" },
       parameters: ["at", "recorder", "inclusive"],
       columns: [ORG, ITEM, SUM],
       key: ["org_id", "item_id"],
@@ -80,6 +81,7 @@ export const stock: RuntimeRegister = {
     {
       kind: "turnovers",
       function: { schema: "public", name: "stock_turnovers" },
+      rows: { schema: "public", name: "stock_turnovers_rows" },
       parameters: ["from", "to"],
       columns: [ORG, ITEM, SUM],
       key: ["org_id", "item_id"],

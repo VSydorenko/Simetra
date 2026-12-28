@@ -39,6 +39,20 @@
           "product": "row.product",
           "quantity": "row.quantity"
         }
+      },
+      {
+        "register": {
+          "kind": "AccumulationRegister",
+          "name": "Settlements"
+        },
+        "source": "document",
+        "movementType": "Receipt",
+        "condition": "doc.client != null and doc.contract != null and doc.amount != null",
+        "fields": {
+          "client": "doc.client",
+          "contract": "doc.contract",
+          "amount": "doc.amount"
+        }
       }
     ]
   },
@@ -50,6 +64,10 @@
     {
       "kind": "AccumulationRegister",
       "name": "Sales"
+    },
+    {
+      "kind": "AccumulationRegister",
+      "name": "Settlements"
     }
   ],
   "events": [

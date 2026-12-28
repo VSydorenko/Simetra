@@ -369,25 +369,35 @@ it("порожній вимір — теж запис: відкриваєтьс�
   expect(o.stored()).toEqual([STORED, { ...stored, price: "42" }])
 })
 
-it("вимір, що посилається на кілька об'єктів, зветься назвою запису", async () => {
-  const goods = { type: "Catalog.Task", id: key(1) }
-  const pair = {
-    typeColumn: "goods_type",
-    targets: [
-      { object: { kind: "Catalog" as const, name: "Task" }, label: "task" },
-    ],
+// Реквізит називає інший запис, ніж вимір: інакше назва вже прочитана.
+it.each([
+  ["goods", 1],
+  ["note", 2],
+])(
+  "%s, що посилається на кілька об'єктів, зветься назвою запису",
+  async (name, n) => {
+    const task = { type: "Catalog.Task", id: key(n) }
+    const pair = {
+      typeColumn: `${name}_type`,
+      targets: [
+        { object: { kind: "Catalog" as const, name: "Task" }, label: "task" },
+      ],
+    }
+    const register = pricesOf({
+      [name]: { type: "UUID", ref: undefined, pair },
+    })
+    const stored = { ...STORED, [name]: task }
+    const at = name === "goods" ? { ...KEY, goods: task } : KEY
+    const o = await opened(
+      { record: { key: at } },
+      { register, rows: [stored] }
+    )
+    expect(o.slot(name).textContent).toBe(`${name}Nail ${n}`)
+    if (name !== "goods") return
+    await o.give({ pinned: { goods: task }, record: { initial: {} } })
+    expect(o.slot("goods").textContent).toBe("goodsNail 1")
   }
-  const register = pricesOf({
-    goods: { type: "UUID", ref: undefined, pair },
-  })
-  const o = await opened(
-    { record: { key: { ...KEY, goods } } },
-    { register, rows: [{ ...STORED, goods }] }
-  )
-  expect(o.slot("goods").textContent).toBe("goodsNail 1")
-  await o.give({ pinned: { goods }, record: { initial: {} } })
-  expect(o.slot("goods").textContent).toBe("goodsNail 1")
-})
+)
 
 describe("видалення", () => {
   it("питання називає товар, дату й значення; «Не видаляти» лишає запис", async () => {

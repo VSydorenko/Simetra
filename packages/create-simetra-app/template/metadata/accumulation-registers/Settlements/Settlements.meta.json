@@ -1,0 +1,70 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/accumulation-registers.schema.json",
+  "id": "4b8e10c2-0bb9-4a0e-8b72-2d6658709397",
+  "kind": "AccumulationRegister",
+  "name": "Settlements",
+  "physicalName": "settlements",
+  "kindLabel": "settlements",
+  "scope": "none",
+  "title": {
+    "uk": "Розрахунки з клієнтами",
+    "en": "Client settlements"
+  },
+  "registerType": "Balance",
+  "recorderTypes": [
+    {
+      "kind": "Document",
+      "name": "GoodsIssue"
+    },
+    {
+      "kind": "Document",
+      "name": "Payment"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "097cfb45-d19a-486f-91fe-96e1fdcf8d5a",
+      "name": "client",
+      "physicalName": "client_id",
+      "title": {
+        "uk": "Клієнт",
+        "en": "Client"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Client"
+      },
+      "required": true
+    },
+    {
+      "id": "8ad5c63c-6b17-4061-a0bd-5c568faca338",
+      "name": "contract",
+      "physicalName": "contract_id",
+      "title": {
+        "uk": "Договір",
+        "en": "Contract"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Contract"
+      },
+      "required": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "1c2187b8-1f6d-4d2a-adf4-7f49c0f59e24",
+      "name": "amount",
+      "physicalName": "amount",
+      "title": {
+        "uk": "Сума",
+        "en": "Amount"
+      },
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 2
+    }
+  ]
+}

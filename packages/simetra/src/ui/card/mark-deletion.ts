@@ -11,6 +11,7 @@ import type { RowScope } from "../fields"
 import { useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
 import { Menu } from "../primitives/menu"
+import { useBasedOnOffers } from "./based-on"
 import { QuestionDialog } from "./question-dialog"
 
 /** The attribute that says the record is marked for deletion. */
@@ -67,9 +68,11 @@ export function markReasons(
 }
 
 /**
- * The menu «…» of the card: «Mark for deletion» or «Remove the deletion mark».
- * A user without the right sees no menu; the mark of a posted document needs
- * the right to undo its posting too. The question stands outside the menu, so
+ * The menu «…» of the card: the records that may be created from this one, then
+ * «Mark for deletion» or «Remove the deletion mark». Without the rights for any
+ * of them there is no menu; the mark of a posted document needs the right to
+ * undo its posting too. A new record is filled from the saved row, so with
+ * unsaved edits its item waits for a save and says so. The question stands outside the menu, so
  * the menu closes first and the focus comes back to its button.
  */
 export function CardMenu(props: {
@@ -78,8 +81,11 @@ export function CardMenu(props: {
   rowScope: RowScope | null | undefined
   /** Runs the action of the frame. */
   onRun(this: void): void
+  /** The page is being left: nothing new opens over it. */
+  leaving: boolean
 }): ReactElement | null {
-  const { entry, draft, rowScope, onRun } = props
+  const { entry, draft, rowScope, onRun, leaving } = props
+  const offers = useBasedOnOffers(entry, draft.shown)
   const mark = useOperationRight(entry, "markDeletion", rowScope?.value)
   const undo = useOperationRight(entry, "unpost", rowScope?.value)
   const { message } = useTexts()
@@ -95,7 +101,12 @@ export function CardMenu(props: {
   )
     setAsking(undefined)
   const rights = draft.posted === true ? [mark, undo] : [mark]
-  if (draft.marked === undefined || rights.includes("denied")) return null
+  const marks =
+    entry.operationFacts?.markDeletion !== undefined &&
+    draft.marked !== undefined &&
+    !rights.includes("denied")
+  if (!marks && offers.length === 0) return null
+  const unsaved = draft.unsent || draft.state === "saving"
   return createElement(
     Fragment,
     null,
@@ -105,14 +116,29 @@ export function CardMenu(props: {
         draft.state === "saving" &&
         (draft.action === "mark" || draft.action === "unmark"),
       items: [
-        {
-          id: about,
-          label: message(
-            draft.marked ? "action.unmarkDeletion" : "action.markDeletion"
-          ),
-          disabled: run === undefined || rights.includes("awaiting-snapshot"),
-          onSelect: reasons.length === 0 ? onRun : () => setAsking(about),
-        },
+        ...offers.map(({ id, title, create, reason }) => ({
+          id: `create:${id}`,
+          label: title,
+          disabled: unsaved || reason !== undefined,
+          note: unsaved ? message("card.saveFirst") : reason?.text,
+          onSelect: () => {
+            if (!leaving) create()
+          },
+        })),
+        ...(marks
+          ? [
+              {
+                id: about,
+                starts: offers.length > 0,
+                label: message(
+                  draft.marked ? "action.unmarkDeletion" : "action.markDeletion"
+                ),
+                disabled:
+                  run === undefined || rights.includes("awaiting-snapshot"),
+                onSelect: reasons.length === 0 ? onRun : () => setAsking(about),
+              },
+            ]
+          : []),
       ],
     }),
     asking !== undefined

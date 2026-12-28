@@ -24,6 +24,7 @@ function exportedNames(path: string): string[] {
 // перевіряльник типів, бо типи — теж частина обіцянки, а в модулі їх не видно.
 it("simetra/ui exports exactly the public names, types included", () => {
   expect(exportedNames("../index.ts")).toEqual([
+    "BasedOnOffer",
     "Button",
     "ButtonProps",
     "CalendarModule",
@@ -68,6 +69,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "NavigationProvider",
     "NewCardHost",
     "NewCardHostProps",
+    "NewCardSource",
     "Notice",
     "NoticeProps",
     "OpenReport",
@@ -157,6 +159,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "preloadRegisterColumns",
     "refPresentation",
     "registerQuery",
+    "useBasedOnOffers",
     "useCardTitle",
     "useCatalogEntry",
     "useDerivedReport",

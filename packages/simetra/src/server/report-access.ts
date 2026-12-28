@@ -23,7 +23,7 @@ import {
   type SourceNarrowing,
 } from "./read"
 import type { LevelsBalance } from "./read-balance"
-import type { ResolvedReport } from "./report"
+import { turnoversOf, type ResolvedReport } from "./report"
 
 /**
  * Суд і межі звіту в його транзакції, до чисел (спека звітів §5.4 «Період»,
@@ -147,28 +147,23 @@ export async function reportMoments(
 }
 
 /**
- * The source of the report numbers for `prepareRegisterLevels`: the virtual
- * table over the moments, the filters of the person and, beside them, the
- * covered scopes. A report cut in time reads the turnovers by period, and its
- * balances start from a second read, under the same filters and scopes.
+ * The source of the report numbers for `prepareRegisterLevels`: the turnovers
+ * over the moments, the filters of the person and, beside them, the covered
+ * scopes. A report that shows a balance reads `closing` too, under the same
+ * filters and scopes.
  */
 export function reportSource(
-  {
-    register,
-    source,
-    table,
-    where: filters,
-    time,
-    balance,
-    document,
-  }: ResolvedReport,
+  resolved: ResolvedReport,
   { scopes }: ReportAccess,
   { from, to }: ReportMoments
 ): Pick<RegisterLevelsQuery, "register" | "source" | "where" | "narrow"> & {
-  opening?: LevelsBalance["source"]
+  closing?: LevelsBalance["source"]
 } {
+  const { register, source, where: filters, balance, document } = resolved
+  const { table, periodicity } = turnoversOf(resolved)
   // Документ, за яким звужено залишок, рядків не відсіває: рухи до нього —
-  // залишок на початок. Самі обороти відсіває, як кожен відбір.
+  // залишок на початок, а рухи після нього треба відняти від залишку на
+  // кінець. Самі обороти відсіває, як кожен відбір.
   const where = balance && document !== undefined ? document.rest : filters
   const narrow: SourceNarrowing | undefined =
     scopes === undefined
@@ -176,24 +171,15 @@ export function reportSource(
       : { column: source.scopeColumn!, ids: scopes }
   return {
     register: refOf(register),
-    source: (time === undefined
-      ? { virtualTable: table.kind, from, to }
-      : {
-          virtualTable: time.table.kind,
-          from,
-          to,
-          periodicity: time.periodicity,
-        }) as RegisterLevelsQuery["source"],
-    // До відкритого початку рухів немає, тож і читати нічого.
-    ...(time === undefined || !balance || from === null
-      ? {}
-      : {
-          opening: {
-            virtualTable: table.kind,
-            from,
-            to: from,
-          } as LevelsBalance["source"],
-        }),
+    source: {
+      virtualTable: table.kind,
+      from,
+      to,
+      ...(periodicity === undefined ? {} : { periodicity }),
+    } as RegisterLevelsQuery["source"],
+    ...(balance
+      ? { closing: { virtualTable: "balance" as const, at: to, start: from } }
+      : {}),
     ...(where === undefined ? {} : { where }),
     ...(narrow === undefined ? {} : { narrow }),
   }

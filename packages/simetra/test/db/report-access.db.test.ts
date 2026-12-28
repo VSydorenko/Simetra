@@ -32,19 +32,10 @@ import {
   teamReport,
 } from "../../src/compiler/__tests__/fixtures/rights-report"
 import { uuid } from "../../src/compiler/__tests__/helpers"
-import {
-  executeLevels,
-  prepareRegisterLevels,
-  type ReadStatementRunner,
-} from "../../src/server/read"
+import type { ReadStatementRunner } from "../../src/server/read"
 import { prepareReport, type ResolvedReport } from "../../src/server/report"
-import {
-  judgeReport,
-  reportMoments,
-  reportSource,
-  type ReportAccess,
-  type ReportMoments,
-} from "../../src/server/report-access"
+import { judgeReport, reportMoments } from "../../src/server/report-access"
+import { reportNumbers } from "../../src/server/report-numbers"
 import { signUp } from "./auth"
 import { asRole } from "./connection"
 import { planNodes, scansOf } from "./explain-plan"
@@ -378,28 +369,6 @@ function resolve(id: string, settings: ReportSettings): ResolvedReport {
   return resolved
 }
 
-/** План чисел: групи звіту й загальний підсумок. */
-function levelsOf(
-  resolved: ResolvedReport,
-  access: ReportAccess,
-  moments: ReportMoments
-) {
-  const groups = resolved.groups.map((g) => g.attribute)
-  const measure = resolved.measures[0]!
-  if (!("column" in measure)) throw new Error("an aggregate is expected")
-  const prepared = prepareRegisterLevels(catalog, {
-    ...reportSource(resolved, access, moments),
-    groupBy: groups.map((attribute) => ({ attribute })),
-    sum: [
-      resolved.table.columns.find((c) => c.column === measure.column)!.name,
-    ],
-    levels: [groups, []],
-    max: 100,
-  })
-  if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
-  return prepared
-}
-
 /** Звіт за першою групою: суми за назвою значення, `total` і охоплені скоупи. */
 async function form(
   user: string,
@@ -412,16 +381,14 @@ async function form(
     const access = await judgeReport(resolved, run)
     if ("error" in access) return access
     const moments = await reportMoments(catalog, resolved, access, run)
-    const { object, plan } = levelsOf(resolved, access, moments)
-    const rows = await executeLevels(object, plan, run)
+    const rows = await reportNumbers(catalog, resolved, access, moments, run)
     if ("error" in rows) throw new Error(JSON.stringify(rows.error))
-    const sums: Record<string, string | null> = {}
-    for (const row of rows) {
-      const name =
-        row.level.length === 0
-          ? "total"
-          : nameOf(String(Object.values(row.key)[0]))
-      sums[name] = Object.values(row.sum!)[0]!
+    const sums: Record<string, string> = {}
+    for (const { raw, measures } of rows) {
+      const [value] = raw.values()
+      const [cell] = measures.values()
+      if (!("value" in cell!)) throw new Error("a value is expected")
+      sums[raw.size === 0 ? "total" : nameOf(String(value))] = cell.value
     }
     return { scopes: access.scopes?.map(nameOf).sort(), sums }
   })
@@ -668,12 +635,23 @@ describe("the plan of the numbers", () => {
       const access = await judgeReport(resolved, run)
       if ("error" in access) throw new Error("refused")
       const moments = await reportMoments(catalog, resolved, access, run)
-      const { statement } = levelsOf(resolved, access, moments).plan
-      const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
-        `EXPLAIN (FORMAT JSON) ${statement.text}`,
-        [...statement.params]
+      const plans: unknown[] = []
+      await reportNumbers(
+        catalog,
+        resolved,
+        access,
+        moments,
+        async (sent, owner) => {
+          const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+            `EXPLAIN (FORMAT JSON) ${sent.text}`,
+            [...sent.params]
+          )
+          plans.push(rows[0]!["QUERY PLAN"])
+          return run(sent, owner)
+        }
       )
-      return rows[0]!["QUERY PLAN"]
+      expect(plans).toHaveLength(1)
+      return plans[0]
     })
     // Колонка скоупу в `Index Cond` не доказ: її дає й RLS. Доказ — сам масив.
     const covered = `'{${key("A")}}'::uuid[]`
@@ -686,7 +664,8 @@ describe("the plan of the numbers", () => {
             )
       )
     )
-    // Гілки функції: рухи на краях періоду, `totals` і місяці оборотів.
+    // Гілки двійників: рухи місяця й місяці між краями; залишок на кінець —
+    // `totals`, місяці після періоду й рухи до кінця його місяця.
     expect(arms.sort()).toEqual([
       "task_hours: true",
       "task_hours: true",

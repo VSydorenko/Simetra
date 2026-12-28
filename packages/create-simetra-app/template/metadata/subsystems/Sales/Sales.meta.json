@@ -32,6 +32,13 @@
     {
       "type": "object",
       "object": {
+        "kind": "Document",
+        "name": "Payment"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
         "kind": "InformationRegister",
         "name": "ProductPrices"
       }
@@ -41,6 +48,13 @@
       "object": {
         "kind": "AccumulationRegister",
         "name": "Sales"
+      }
+    },
+    {
+      "type": "object",
+      "object": {
+        "kind": "AccumulationRegister",
+        "name": "Settlements"
       }
     },
     {

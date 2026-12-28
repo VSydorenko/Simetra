@@ -126,8 +126,14 @@ movements) without declaring them, so no field or measure may take their names
 - A group by `recorder` splits by document. Documents stand in time (moment,
   kind, id), periods by date.
 - A balance over time runs along the rows: `opening` of a period or a document
-  is the balance before it, `closing` after it. A period without movements still
-  has its row while a balance is not zero.
+  is the balance before it, `closing` after it.
+- A period without movements has a row only when a field that is not time follows
+  it in the groups, before `recorder` (by month, then by product): while a balance
+  is not zero.
+  Otherwise (product, then by day; year, then by month; month, then by document)
+  only periods with movements have rows. A day without a row had no movements,
+  or they came to zero; its balance is the one of the row before it. With a
+  filter by one document no period without movements has a row.
 - A row shows a balance only when the rows below it add up to it. A row of a
   document with groups by other fields below it has none (`notApplicable`), and
   with a filter by one document neither has such a row of a period: read the
@@ -341,6 +347,13 @@ started from (required):
   number of the block in the part. `rows` is a tree laid flat: the grand total first, a parent before its
   children. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
   do not add or round it.
+- A row where every resource of the register, shown or not, has zero movements
+  and, in a report that shows a balance, zero balance is left out. So a row of
+  zeros can appear (received 5, spent 5), and a balance measure, also one used
+  only by `order` or a formula, adds the rows of products that have a balance
+  and no movements (for periods see "Period and document"). In a register of
+  turnovers sold 5 and returned 5 come to a turnover of zero: there is no row,
+  although there were movements.
 - A key is a list of `{ "field": "<field id>", "value": … }`. The value is one of:
   `{ "type": "value", "value": "10" }` (a boolean is `true` or `false`; an enumeration gives the name of its
   value, the same for every reader); `{ "type": "empty" }`;
