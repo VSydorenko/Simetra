@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "31720ee88bf2a2213428015ecda91938d5db34b46d431add02bc57b5df755ebe",
+  "snapshotHash": "367cad8cc50b63d2d6ea29cd275e946d0783049c6664ef2da87a291fdd404e85",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -4929,12 +4929,35 @@
             {
               "type": "field",
               "attribute": "ebead7ed-4b63-4893-948a-2ec9604c2f3b",
+              "readOnly": true,
               "movable": true
             },
             {
               "type": "table",
               "section": "a50d4719-5941-42b9-889a-e877b54b5c40",
-              "children": [],
+              "children": [
+                {
+                  "type": "column",
+                  "attribute": "9b8de7a1-3c3a-480b-823b-45c59c7627f6",
+                  "movable": true
+                },
+                {
+                  "type": "column",
+                  "attribute": "a48571da-bc7e-43cb-9310-b38d42f8a557",
+                  "movable": true
+                },
+                {
+                  "type": "column",
+                  "attribute": "f2e43706-c537-41fd-9b34-5d89c7ae53ee",
+                  "movable": true
+                },
+                {
+                  "type": "column",
+                  "attribute": "ef93b45b-e470-434b-b0fc-cfa94b09f2e3",
+                  "readOnly": true,
+                  "movable": true
+                }
+              ],
               "movable": true
             }
           ]

@@ -564,6 +564,42 @@ describe("messages catalog", () => {
         },
       },
       {
+        code: "form.read-only-unfilled",
+        params: {
+          kind: "Document",
+          object: "Order",
+          section: "lines",
+          attribute: "amount",
+          requiredOn: "posting",
+        },
+        en: {
+          message: ['column of tabular section "lines"', "cannot post"],
+          hint: ['"filledByCode": true', '"defaultValue"', '"readOnly"'],
+        },
+        uk: {
+          message: ['табличної частини "lines"', "не проведе"],
+          hint: ['"filledByCode": true', '"defaultValue"', '"readOnly"'],
+        },
+      },
+      {
+        code: "form.read-only-unfilled",
+        params: {
+          kind: "Document",
+          object: "Order",
+          attribute: "date",
+          autotime: "yes",
+          builtIn: "yes",
+        },
+        en: {
+          message: ["could not give or change the day"],
+          hint: ['Remove "readOnly"'],
+        },
+        uk: {
+          message: ["ні задати, ні змінити день"],
+          hint: ['Приберіть "readOnly"'],
+        },
+      },
+      {
         code: "form.related-list-target",
         params: {
           kind: "Catalog",

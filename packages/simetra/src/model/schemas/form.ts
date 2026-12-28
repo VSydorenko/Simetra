@@ -95,9 +95,10 @@ export type FormElement =
       type: "field"
       attribute: string
       editor?: Record<string, JsonScalar>
+      readOnly?: boolean
     })
   | (ElementProps & { type: "table"; section: string; children: FormElement[] })
-  | (ElementProps & { type: "column"; attribute: string })
+  | (ElementProps & { type: "column"; attribute: string; readOnly?: boolean })
   | (ElementProps & {
       type: "relatedList"
       id?: string
@@ -128,6 +129,13 @@ const commonProps = {
   visibleWhen: visibleWhenSchema.optional(),
   pinned: z.boolean().optional(),
   movable: z.boolean().default(true),
+}
+// Лише в поля й колонки: решта елементів значення не вводить.
+const readOnlyProp = {
+  readOnly: z.boolean().optional().meta({
+    description:
+      "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+  }),
 }
 const optionalId = { id: metadataIdSchema.optional() }
 
@@ -168,6 +176,7 @@ const elementSchemas = {
     type: z.literal("field"),
     attribute: elementNameSchema,
     editor: jsonScalarRecordSchema.optional(),
+    ...readOnlyProp,
     ...commonProps,
   }),
   table: z.strictObject({
@@ -181,6 +190,7 @@ const elementSchemas = {
   column: z.strictObject({
     type: z.literal("column"),
     attribute: elementNameSchema,
+    ...readOnlyProp,
     ...commonProps,
   }),
   relatedList: z.strictObject({

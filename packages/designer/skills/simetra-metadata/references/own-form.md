@@ -11,6 +11,7 @@ data writer beside it.
 - [Open the form](#open-the-form)
 - [Change the lines](#change-the-lines)
 - [Show the lines](#show-the-lines)
+- [Values the server fills in](#values-the-server-fills-in)
 - [After a lost answer](#after-a-lost-answer)
 - [Known limits](#known-limits)
 
@@ -142,26 +143,11 @@ without an `error` is refused as `command.invalid` at the cell.
 | `error` | the refusal of the server, above the section; `refusalPlaces(error, entry)` gives its line and attribute |
 | `server` | in `conflict`: the server lines beside the entered ones |
 
-### Values the server fills in
-
-An object that declares the `filling` event needs the port `fill` beside
-`writer`, or `createFormController` throws `ui.form-fill-missing`: without it a
-record would be saved with the values missing. The form asks by itself, when a
-new record opens and when a person completes an edit of a `whenChanged`
-attribute. So call `form.commit()` on blur and on Enter also when the object has
-no form code.
-
-| `state.fill` | What to do |
-| --- | --- |
-| `opening` | the new record is not filled yet: show the fields without inputs (`change` answers `"filling"`) and no save |
-| `status: "asking"` | with `opening` or `waits` say that the values are on the way (`state.filling`) |
-| `waits` | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again |
-| `status: "failed"` | say `error` and offer `retry`; after `opening` it is the only way on, otherwise the next save writes at once |
-
-An answer never overwrites what the person changed after the request: the form
-drops it and asks again. A value that has arrived stays in the form as if it was
-entered, also when the right to read its source is withdrawn later; the server
-judges the save.
+`readOnly` of a `field` or a `column` in the declared form is for the view: your
+form shows the value without an input. `formLayout` from `simetra/ui/model` names
+them in `readOnly` beside `names` and `columns`; the controller does not refuse
+an input there. A value the form code wrote and the field does not take stays in
+`fieldErrors` or `lineErrors` and holds the save: show it beside the value.
 
 The refusal of a section or of a field is the same object as `state.error`: show
 `state.error` on its own only when neither a section nor `state.fieldErrors` has it.
@@ -191,6 +177,41 @@ Resolve every text with `resolveText(key, { locale })` and a title with
 is the reason the application gave in `ctx.reject`, ready to show. Without one
 resolve `consequenceText(error).key`. All are from `simetra/ui/model`; a React form
 may render `RefusalText` from `simetra/ui`, which does both.
+
+## Values the server fills in
+
+An object that declares the `filling` event needs the port `fill` beside
+`writer`, or `createFormController` throws `ui.form-fill-missing`: without it a
+record would be saved with the values missing. The form asks by itself, when a
+new record opens and when a person completes an edit of a `whenChanged`
+attribute. So call `form.commit()` on blur and on Enter also when the object has
+no form code.
+
+```ts
+const fill: FillPorts["fill"] = ({ key, cause, content }, options) =>
+  writerOf(runtime).fill(
+    {
+      object,
+      // No key — the record is not saved yet; `scope` is that of `target`.
+      target: key === undefined ? { new: true, scope } : { id: key },
+      cause,
+      content,
+    },
+    options
+  )
+```
+
+| `state.fill` | What to do |
+| --- | --- |
+| `opening` | the new record is not filled yet: show the fields without inputs (`change` answers `"filling"`) and no save |
+| `status: "asking"` | with `opening` or `waits` say that the values are on the way (`state.filling`) |
+| `waits` | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again |
+| `status: "failed"` | say `error` and offer `retry`; after `opening` it is the only way on, otherwise the next save writes at once |
+
+An answer never overwrites what the person changed after the request: the form
+drops it and asks again. A value that has arrived stays in the form as if it was
+entered, also when the right to read its source is withdrawn later; the server
+judges the save.
 
 ## After a lost answer
 

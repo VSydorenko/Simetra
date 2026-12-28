@@ -908,7 +908,7 @@
             "type": "boolean"
           },
           "filledByCode": {
-            "description": "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
+            "description": "Whether a command, a hook or the form code fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
             "type": "boolean"
           }
         },
@@ -1329,7 +1329,7 @@
                   }
                 },
                 "filledByCode": {
-                  "description": "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
+                  "description": "Whether a command, a hook or the form code fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
                   "type": "boolean"
                 },
                 "total": {
@@ -1563,6 +1563,10 @@
                           ]
                         }
                       },
+                      "readOnly": {
+                        "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                        "type": "boolean"
+                      },
                       "visibleWhen": {
                         "$ref": "#/$defs/__schema1"
                       },
@@ -1617,6 +1621,10 @@
                                   "type": "string",
                                   "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                                   "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                                },
+                                "readOnly": {
+                                  "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                                  "type": "boolean"
                                 },
                                 "visibleWhen": {
                                   "$ref": "#/$defs/__schema1"
@@ -2285,6 +2293,10 @@
                           ]
                         }
                       },
+                      "readOnly": {
+                        "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                        "type": "boolean"
+                      },
                       "visibleWhen": {
                         "$ref": "#/$defs/__schema1"
                       },
@@ -2665,6 +2677,10 @@
                       ]
                     }
                   },
+                  "readOnly": {
+                    "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                    "type": "boolean"
+                  },
                   "visibleWhen": {
                     "$ref": "#/$defs/__schema1"
                   },
@@ -2719,6 +2735,10 @@
                               "type": "string",
                               "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                               "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                            },
+                            "readOnly": {
+                              "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                              "type": "boolean"
                             },
                             "visibleWhen": {
                               "$ref": "#/$defs/__schema1"
@@ -3256,6 +3276,10 @@
                                 ]
                               }
                             },
+                            "readOnly": {
+                              "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                              "type": "boolean"
+                            },
                             "visibleWhen": {
                               "$ref": "#/$defs/__schema1"
                             },
@@ -3310,6 +3334,10 @@
                                         "type": "string",
                                         "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
                                         "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                                      },
+                                      "readOnly": {
+                                        "description": "Whether the form shows the value without an input (default false). Form code and the server still write it. It is a matter of the view, not a protection: the server takes the value from any writer.",
+                                        "type": "boolean"
                                       },
                                       "visibleWhen": {
                                         "$ref": "#/$defs/__schema1"
