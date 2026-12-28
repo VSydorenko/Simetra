@@ -190,10 +190,18 @@ describe("no application code runs without the right", () => {
           [reader.user, env.all.org],
           [env.all.user, stranger.org],
           [env.all.user, randomUUID()],
-        ] as const)
-          expect(
-            await commandRefusal(runtime.run(sessionOf(who), create(org)))
-          ).toEqual({ ...NO_RIGHT, operation: "create", fate: "not_applied" })
+        ] as const) {
+          const refused = (rt: typeof runtime) =>
+            commandRefusal(rt.run(sessionOf(who), create(org)))
+          const hooked = await refused(runtime)
+          expect(hooked).toEqual({
+            ...NO_RIGHT,
+            operation: "create",
+            fate: "not_applied",
+          })
+          // Без хука судить саме ядро, а відповідь та сама.
+          expect(await withRuntime(env, refused)).toEqual(hooked)
+        }
         expect(seen).toEqual([])
         await runtime.run(all(), create(env.all.org))
         expect(seen).toEqual(["Line create"])
