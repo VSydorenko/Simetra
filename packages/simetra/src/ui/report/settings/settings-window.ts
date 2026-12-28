@@ -73,25 +73,31 @@ function useRefusals(
   const catalog = useCatalogIndex()
   return useMemo(() => {
     const form = reportSettingsSchema.safeParse(settings)
-    if (!form.success)
-      return form.error.issues.map((issue) => {
+    const issues =
+      form.error?.issues.map((issue): SettingsRefusal => {
         const { path } = issue
         const rule =
           issue.code === "custom" ? issue.params?.["rule"] : undefined
         const [text, isInPlace = false] = formText(path, rule)
         return { path, text: message(text), isInPlace }
-      })
+      }) ?? []
+    if (issues.some((one) => one.isInPlace !== true)) return issues
     const of = { report: entry, catalog }
     const columns = reportColumns(of)
     // Закріплений відбір іде в кожен запит, тож судиться з рештою; його місце —
     // після вибраних, і шлях відмови вказує на вкладку відборів.
     const asked = {
       ...settings,
+      // Порожні колонки ще заповнюють, а решту судимо й тим часом.
+      parts: settings.parts.map(({ cols, ...part }) => {
+        const filled = cols?.filter(({ groups }) => groups.length > 0) ?? []
+        return { ...part, ...(filled.length === 0 ? {} : { cols: filled }) }
+      }),
       ...(fixed.length === 0
         ? {}
         : { filters: [...(settings.filters ?? []), ...fixed] }),
     }
-    return reportSettingsRefusals(entry, asked, {
+    const judged = reportSettingsRefusals(entry, asked, {
       columns,
       recorderAvailable: actionColumns(of).size === columns.size,
       // Мова не впливає на те, чи прийме умову обчислювач.
@@ -100,6 +106,7 @@ function useRefusals(
       path,
       text: message(REASONS[reason ?? ""] ?? "report.refused"),
     }))
+    return [...issues, ...judged]
   }, [entry, catalog, settings, fixed, message])
 }
 

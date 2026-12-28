@@ -224,12 +224,14 @@ export function StructureTab(
               {
                 ...{ variant: "ghost", "data-action": `add-${which}` },
                 onClick: () => {
-                  // Четвертий блок кнопку забирає.
+                  const added = newKey()
+                  // Кнопка переїздить у новий блок, а четвертий її забирає.
                   if (blocks.length + 1 === REPORT_BLOCKS_MAX)
                     wanted.current = key
+                  else keepFocus(added, `[data-action="add-${which}"]`)
                   setAll(
                     [...blocks, { groups: [] }],
-                    [...keys[p]![which], newKey()]
+                    [...keys[p]![which], added]
                   )
                 },
               },
@@ -352,14 +354,17 @@ export function StructureTab(
               createElement("input", {
                 ...{ type: "checkbox", checked: own !== undefined },
                 "data-action": "own-measures",
-                onChange: () =>
+                onChange: () => {
+                  // У єдиної таблиці знята позначка зникає.
+                  if (parts.length === 1) wanted.current = key
                   change(
                     setOwnMeasures(
                       draft,
                       p,
                       own === undefined ? draft.settings.measures : undefined
                     )
-                  ),
+                  )
+                },
               }),
               message("report.ownMeasures")
             ),

@@ -1556,6 +1556,31 @@ describe("the settings window", () => {
       )
     })
 
+    it("the focus stays by what was pressed when its control goes away", async () => {
+      await opened()
+      const press_ = async (at: number, action: string) => {
+        const one = tables()[at]!.querySelector<HTMLElement>(
+          `[data-action="${action}"]`
+        )!
+        one.focus()
+        fireEvent.click(one)
+        await later()
+      }
+      for (let count = 2; count < 4; count++) {
+        await press_(0, "add-rows")
+        expect(document.activeElement).toBe(
+          tables()[0]!.querySelector('[data-action="add-rows"]')
+        )
+      }
+      await press_(0, "add-rows")
+      expect(document.activeElement).toBe(tables()[0])
+      await press("+ List")
+      await press_(0, "own-measures")
+      await press("Remove: List: Total")
+      await press_(0, "own-measures")
+      expect(document.activeElement).toBe(tables()[0])
+    })
+
     it("a group past the limit is not offered, and that is said", async () => {
       await opened()
       await pick(boxes(0)[0]!, "Store")
@@ -1617,8 +1642,14 @@ describe("the settings window", () => {
       const words = en["report.blocksBalance"]
       fireEvent.click(tables()[1]!.querySelector('[data-action="add-cols"]')!)
       await later()
+      // Порожній блок ще не відмова: його заповнюють.
+      expect(inTable(1).queryByText(words)).toBeNull()
       await pick(boxes(1)[2]!, "Product")
       expect(inTable(1).getAllByText(words)).toHaveLength(1)
+      // Нова таблиця чужої відмови не ховає.
+      await press("+ Table")
+      expect(inTable(1).getAllByText(words)).toHaveLength(1)
+      expect(inWindow().getByRole("status").textContent).toContain(words)
       expect(inTable(0).queryByText(words)).toBeNull()
       await press("Remove: Columns, Block 2")
       expect(inTable(1).queryByText(words)).toBeNull()
