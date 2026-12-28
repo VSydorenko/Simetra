@@ -276,6 +276,21 @@ describe("buildRuntimeCatalog", () => {
     )
   })
 
+  it("every object names its admission function outside the operations", () => {
+    for (const object of catalog.objects) {
+      expect(object.admit, object.name).toEqual({
+        schema: object.table.schema,
+        name: `${object.table.name}_admit`,
+      })
+      // Поза операціями: поява функції не робить стару вкладку застарілою.
+      expect(JSON.stringify(object.operations)).not.toContain("_admit")
+    }
+    // У клієнта імен функцій немає.
+    expect(JSON.stringify(buildClientCatalog(catalog, model))).not.toContain(
+      "_admit"
+    )
+  })
+
   it("operations come from the contract functions and actions", () => {
     expect(objectOf("OrgRoleAssignments").operations).toEqual({
       create: {
@@ -1422,7 +1437,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "8ddbae60f10792a3db50edd2093b4d2cb19792ecc7e46042bcedefc799053378"
+      "cacce63fcffc811c03771df55e66cc0bdb0992f7fbf45631ec1d94552b1cf9b3"
     )
   })
 })

@@ -1198,7 +1198,12 @@ function resolveElementReferences(
     const names = model === true ? modelOf(target) : undefined
     // Колонки стандартної ТЧ не адресуються (спека UI-1 §5.1): її id
     // синтетичний, а id колонки від нього мав би два роздільники.
-    if (section !== undefined && names?.standardSections.has(section)) {
+    // Шлях `whenChanged` судить правило подій своїм кодом.
+    if (
+      role !== "events.whenChanged" &&
+      section !== undefined &&
+      names?.standardSections.has(section)
+    ) {
       diagnostics.push(
         diagnostic("form.standard-section-column", object.file, pointer, {
           section,

@@ -4,8 +4,15 @@
 import { randomUUID } from "node:crypto"
 import type { Page } from "@playwright/test"
 import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
-import { contextWithCookie } from "./browser"
+import {
+  contextWithCookie,
+  framesFromRows,
+  recordFrames,
+  serverRendered,
+  watchDataFn,
+} from "./browser"
 import { expect, test, type App } from "./fixtures"
+import { send } from "./http"
 
 const ROLE = "WarehouseKeeper"
 
@@ -137,6 +144,141 @@ test("from the menu to the prices in force and to the document of a movement", a
       await expect(page).toHaveURL(new RegExp(`/goods-receipts/${receipt}`))
     }
     expect(errors).toEqual([])
+  } finally {
+    await context.close()
+  }
+})
+
+test("the card of a product shows its own prices and which one is in force", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const tag = randomUUID().slice(0, 8)
+  const [product, other] = [randomUUID(), randomUUID()]
+  for (const [id, name] of [
+    [product, `Carded ${tag}`],
+    [other, `Other ${tag}`],
+  ] as const)
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Catalog", name: "Product" },
+      ...{ id, values: { description: name } },
+    })
+  await app.query(
+    `INSERT INTO app.product_prices (product_id, period, price)
+     VALUES ($1, '2026-01-10', 10), ($1, '2026-02-10', 20),
+       ($1, '2099-01-01', 30), ($2, '2026-02-10', 777)`,
+    [product, other]
+  )
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await open(page, `${app.origin}/products/${product}`)
+      await page.getByRole("tab", { name: "Product prices" }).click()
+      const prices = page.locator("[data-region=register]")
+      await expect(prices.locator("[data-row-key]")).toHaveCount(3)
+      await expect(prices).not.toContainText("777")
+      // Не найновіша: та почне діяти згодом
+      const inForce = prices
+        .locator("[data-row-key]")
+        .filter({ hasText: "In force" })
+      await expect(inForce).toHaveCount(1)
+      await expect(inForce).toContainText("20.00")
+      // Дві колонки вміщаються: вбік гортати нічого
+      const beyond = await prices
+        .getByRole("grid")
+        .evaluate((grid) =>
+          Math.max(
+            ...[grid, ...grid.querySelectorAll("[data-scroll]")].map(
+              (area) => area.scrollWidth - area.clientWidth
+            )
+          )
+        )
+      expect(beyond).toBeLessThanOrEqual(0)
+    }
+  } finally {
+    await context.close()
+  }
+})
+
+// Рядки їдуть разом зі сторінкою, тож усе, що сервер поклав у розмітку, вже в
+// браузері: чужого там не має бути жодного сліду.
+test("the server HTML carries the movements of this person only; then one read and silence", async ({
+  app,
+  browser,
+}) => {
+  const { runtime, claims } = app.runtimeAdmin
+  const tag = randomUUID().slice(0, 8)
+  const [product, receipt] = [randomUUID(), randomUUID()]
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Catalog", name: "Product" },
+    id: product,
+    values: { description: `Moved ${tag}` },
+  })
+  const document = { kind: "Document", name: "GoodsReceipt" } as const
+  await runtime.run(claims, [
+    {
+      action: "create",
+      object: document,
+      id: receipt,
+      values: { date: "2026-12-21T09:00:00Z", comment: tag },
+      tabularSections: {
+        lines: [{ ref: randomUUID(), product, quantity: "7.125" }],
+      },
+    },
+    { action: "post", object: document, id: receipt },
+  ])
+  const filter = encodeURIComponent(
+    JSON.stringify({ product: { in: [product] } })
+  )
+  const path = `/registers/stock?filter=${filter}`
+  const { a, b } = app.users
+
+  const own = await serverRendered(browser, app, b.cookie, path)
+  expect(own.rows).toHaveLength(1)
+  expect(own.rows[0]).toContain(`Moved ${tag}`)
+  expect(own.rows[0]).toContain("7.125")
+  // Назву документа ще не питали: рядок каже його вид, а не «недоступний».
+  expect(own.rows[0]).toContain("Goods receipt")
+  expect(own.rows[0]).not.toContain("unavailable record")
+
+  const foreign = await send(app, { path, headers: { cookie: a.cookie } })
+  expect(foreign.status).toBe(200)
+  expect(foreign.text).toContain('data-region="register"')
+  for (const trace of [receipt, "7.125"])
+    expect(foreign.text).not.toContain(trace)
+
+  const context = await contextWithCookie(browser, app, b.cookie)
+  try {
+    const page = await context.newPage()
+    await recordFrames(page, "frame")
+    const errors: string[] = []
+    page.on("console", (message) => {
+      if (/hydrat|recoverable render error/i.test(message.text()))
+        errors.push(message.text())
+    })
+    const log = watchDataFn(page, app)
+    await page.goto(app.origin + path)
+    await page.waitForSelector("html[data-hydrated]")
+    await expect(
+      page.locator('[data-region="register"][data-view-state="ready"]')
+    ).toBeVisible()
+    await expect(rows(page).first()).toContainText("Goods receipt")
+    await page.waitForTimeout(1_500)
+    await log.flush()
+    const frames = await framesFromRows(page)
+    expect(frames.some((frame) => frame.hydrated)).toBe(true)
+    for (const frame of frames) expect(frame.keys).toEqual(own.keys)
+    expect(frames[0]!.rows).toEqual(own.rows)
+    expect(errors).toEqual([])
+    // Рядки регістра їдуть звіркою, поруч із `version` і `rights`.
+    const read = log.calls.filter(({ text }) => text.includes("7.125"))
+    expect(read).toHaveLength(1)
+    expect(read[0]!.items.slice(0, 2)).toEqual(["rights", "version"])
   } finally {
     await context.close()
   }

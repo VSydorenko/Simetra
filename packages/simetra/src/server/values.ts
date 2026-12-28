@@ -106,15 +106,19 @@ export type RowOperation = Exclude<Operation, { action: "write" }>
  * `documentDay` — день, який вхід дав замість моменту. У `item` на його місці
  * `null`: приведений до `timestamptz` день став би північчю поясу сесії, тож
  * базі він іде окремо, налаштуванням фази.
+ *
+ * `erased` — вхід, який ніхто не пише (`fill`): `null` там каже «стерто» і на
+ * колонці, що порожньою не буває.
  */
 export function encodeItem(
   object: RuntimeObject,
   op: RowOperation,
   draft: Draft<object>,
-  bodySchemas?: DocumentBodySchemas
+  bodySchemas?: DocumentBodySchemas,
+  erased = false
 ): EncodedItem | { error: CommandError } {
   try {
-    return itemOf(object, op, draft, bodySchemas)
+    return itemOf(object, op, draft, bodySchemas, erased)
   } catch (error) {
     if (error instanceof InvalidInput) {
       return {
@@ -133,7 +137,8 @@ function itemOf(
   object: RuntimeObject,
   op: RowOperation,
   draft: Draft<object>,
-  bodySchemas: DocumentBodySchemas | undefined
+  bodySchemas: DocumentBodySchemas | undefined,
+  erased: boolean
 ): EncodedItem {
   const item: Record<string, unknown> = { [object.key]: op.id }
   let documentDay: string | undefined
@@ -150,6 +155,7 @@ function itemOf(
         prefix: "",
         maxBytes: true,
         day: true,
+        erased,
       })
     )
     documentDay = takeDocumentDay(object, columns)
@@ -172,7 +178,7 @@ function itemOf(
   for (const section of object.tabularSections) {
     if (!names.includes(section.name)) continue
     const rows = at(section.name, "attribute", () => sections[section.name])
-    tabular[section.table.name] = encodeRows(section, rows)
+    tabular[section.table.name] = encodeRows(section, rows, erased)
   }
   item.tabular = tabular
   return { item, documentDay }
@@ -194,7 +200,8 @@ function takeDocumentDay(
 
 function encodeRows(
   section: RuntimeSection,
-  rows: unknown
+  rows: unknown,
+  erased: boolean
 ): Record<string, unknown>[] {
   const length = at(section.name, "attribute", () =>
     Array.isArray(rows) ? rows.length : undefined
@@ -224,6 +231,7 @@ function encodeRows(
         prefix: `${path}.`,
         rowKey: section.keyName,
         maxBytes: true,
+        erased,
       })
     )
     encoded.push({ [section.key]: key, ...columns })

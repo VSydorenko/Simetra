@@ -1609,6 +1609,7 @@
       grid-row: 1;
       grid-column: 4;
       padding-inline-start: calc(var(--spacing) * 2.5);
+      text-align: end;
     }
 
     .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *)
@@ -1642,6 +1643,11 @@
 
     .simetra-list__row > .simetra-list__state:has(> .simetra-list__marks) {
       align-self: start;
+    }
+
+    /* Перша лінія зайнята числом: позначка запису регістра — під ним */
+    .simetra-list__row > .simetra-list__state[data-line="2"] {
+      grid-row: 2;
     }
   }
 
@@ -2007,6 +2013,8 @@
     padding: calc(var(--spacing) * 3.5) var(--spacing-page-x)
       calc(var(--spacing) * 8);
     overflow: auto;
+    /* `100cqi` частин — видима ширина, хоч би яким широким був аркуш */
+    container-type: inline-size;
     /* Рядки поза вікном замінює сталий простір: якір браузера зсував би їх */
     overflow-anchor: none;
   }
@@ -2099,7 +2107,23 @@
     color: var(--color-text-secondary);
   }
 
+  .simetra-sheet__parts {
+    width: min-content;
+    min-width: 100%;
+  }
+
+  /*
+   * Порожня частина вузька: прогорнута вбік разом із широкою сусідкою, вона
+   * лишала б порожнє місце без слів
+   */
+  .simetra-sheet__part[data-empty] {
+    position: sticky;
+    left: 0;
+  }
+
   .simetra-sheet__part {
+    /* Вузька таблиця вміщається в екран, хоч би яка широка стояла поруч */
+    max-width: 100cqi;
     margin: 0 0 calc(var(--spacing) * 5.5);
     border-spacing: 0;
     border-collapse: separate;
@@ -2110,6 +2134,24 @@
     padding: 0 0 calc(var(--spacing) * 1.5);
     color: var(--color-text-secondary);
     text-align: start;
+  }
+
+  /* Назва частини видна й тоді, коли широку таблицю прогорнуто вбік */
+  .simetra-sheet__part caption > span {
+    position: sticky;
+    left: 0;
+    display: inline-block;
+    max-width: 100cqi;
+  }
+
+  /*
+   * Телефон: назва рядка закріплена, а поруч мусять стояти дві колонки чисел.
+   * Повну назву каже підпис меню числа
+   */
+  @media (max-width: 760px) {
+    .simetra-sheet__part[data-table] {
+      --spacing-sheet-name: var(--spacing-sheet-name-table);
+    }
   }
 
   .simetra-sheet__part :is(th, td) {
@@ -2208,11 +2250,16 @@
 
   .simetra-sheet__part tr[data-level] > [data-style="red"] {
     color: var(--color-sheet-red);
-    font-weight: var(--font-weight-medium);
   }
 
   .simetra-sheet__part tr[data-level] > [data-style="green"] {
     color: var(--color-sheet-green);
+  }
+
+  /* Правило видно й без кольору; група й підсумок жирніші й так */
+  .simetra-sheet__part
+    tr[data-leaf]
+    > :is([data-style="red"], [data-style="green"]) {
     font-weight: var(--font-weight-medium);
   }
 

@@ -275,13 +275,18 @@ export const DATA_ERROR_TEXT = {
   },
   "data.perform-payload-invalid": {
     channel: "caller",
-    rule: "The payload of perform is an object or undefined, with tabularSections a plain object of arrays of lines; writeRecords takes a non-empty array of operations, merge and replace with expected and keepExisting without it; a record of expected has the values of filter in every attribute of filter it names.",
+    rule: "The payload of perform is an object or undefined, with tabularSections, as in the content of fill, a plain object of arrays of lines; writeRecords takes a non-empty array of operations, merge and replace with expected and keepExisting without it; a record of expected has the values of filter in every attribute of filter it names.",
     fix: "Pass payload { values }, { values, tabularSections: { <section>: [{ <key>, <attribute> }] } } or { mark }, or omit it, not null, a string or an array; pass to writeRecords [{ mode, filter, records, expected }] with expected the records the user saw ([] for none): for merge those with the keys of records, for replace every one under filter; to change the key of a record, pass two operations: replace with the old key in filter, records [] and the record seen, then merge with the new key in filter, every field to keep in records and expected [].",
   },
   "data.perform-root-tabular-sections": {
     channel: "caller",
     rule: "A new scope kind root takes no lines: the server creates it from its values and creatorMember only.",
     fix: 'Drop tabularSections from the payload of this create; after it settles, pass them to perform("update") of the created row.',
+  },
+  "data.fill-request-invalid": {
+    channel: "caller",
+    rule: "A fill names one record and its working values: the target is { new: true }, with the scope key of an object that belongs to a scope, or { id }; content.values is an object of attributes.",
+    fix: "Pass target { new: true, scope } for a record not saved yet, or { id } with the lowercase UUID of the row, and content { values, tabularSections? }.",
   },
   "data.line-key-invalid": {
     channel: "caller",

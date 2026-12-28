@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ReportCell } from "simetra/model"
-import { sheetPart, type SheetContext } from "../sheet-part"
+import { sheetParts, type SheetContext } from "../sheet-part"
 import type { SheetCell, SheetPart } from "../types"
 import {
   CLIENT,
@@ -33,7 +33,7 @@ const textOf = (cell: SheetCell | undefined) =>
 const make = (
   made: ReturnType<typeof part>,
   over: Partial<SheetContext> = {}
-) => sheetPart("0", made.settings, made.result, context(over))
+) => sheetParts([made.settings], [made.result], context(over))[0]!
 const lines = (sheet: SheetPart) =>
   sheet.rows.map(({ level, groups, cells }) => [
     level === 0 ? "Total" : textOf(groups.at(-1)),
@@ -97,6 +97,9 @@ describe("a table", () => {
   it("one measure: a caption, the columns by name, their total last", () => {
     const sheet = make(part([[CLIENT]], [[STORE]], [SUM]))
     expect(sheet.caption).toBe("Sum")
+    expect(sheet.columns.map(({ over }) => over)).toEqual([
+      ...["North", "South", "Total"],
+    ])
     expect(headOf(sheet)).toEqual([["North 1×1", "South 1×1", "Total 1×1"]])
     // Сервер ставить підсумок колонок першим: число їде разом із назвою.
     expect(lines(sheet)).toEqual([
@@ -114,6 +117,9 @@ describe("a table", () => {
       ["North 4×1", "South 6×1", "Total 2×2"],
       ["Anchor 2×1", "Total 2×1", "Anchor 2×1", "Bolt 2×1", "Total 2×1"],
       Array.from({ length: 6 }, () => ["Quantity 1×1", "Sum 1×1"]).flat(),
+    ])
+    expect(sheet.columns.map(({ over }) => over).slice(0, 4)).toEqual([
+      ...["North · Anchor", "North · Anchor", "North · Total", "North · Total"],
     ])
     expect(lines(sheet)[0]).toEqual([
       ...["Master", "40.000", "400.00", "40.000", "400.00"],
@@ -150,6 +156,44 @@ describe("a table", () => {
     expect(lines(sheet)[0]).toEqual([
       ...["Master", "40.000", "140.000", "180.000"],
       ...["165.000", "15.000", "180.000"],
+    ])
+  })
+})
+
+describe("the name of a part", () => {
+  const names = (...parts: ReturnType<typeof part>[]) =>
+    sheetParts(
+      parts.map(({ settings }) => settings),
+      parts.map(({ result }) => result),
+      context()
+    ).map(({ caption }) => caption)
+
+  it("a single part is named by the report; a table names its only measure", () => {
+    expect(names(part([[CLIENT]]))).toEqual([undefined])
+    expect(names(part([[CLIENT]], [[STORE]], [SUM]))).toEqual(["Sum"])
+  })
+
+  it("several parts are named by their groups; nested groups and blocks differ", () => {
+    expect(
+      names(
+        part([[CLIENT, PRODUCT]]),
+        part([[CLIENT], [PRODUCT]]),
+        part([[PRODUCT]], [[STORE], [CLIENT]]),
+        part([[]], [[STORE]], [SUM])
+      )
+    ).toEqual([
+      "Client / Product",
+      "Client and Product",
+      "Product × Store and Client",
+      "Total × Store · Sum",
+    ])
+  })
+
+  it("no two names are the same: the measures tell them apart, then a number", () => {
+    const by = (...measures: string[]) => part([[CLIENT]], [], measures)
+    expect(names(by(QUANTITY), by(SUM), by(SUM), part([[STORE]]))).toEqual([
+      ...["Client · Quantity", "Client · Sum (1)", "Client · Sum (2)"],
+      "Store",
     ])
   })
 })

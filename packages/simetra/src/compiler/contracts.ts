@@ -1294,7 +1294,8 @@ export function derivedFunctionLabels(
       {
         label: CATALOG_COMMAND_LABELS.createRoot,
         description: "command create root",
-      }
+      },
+      { label: CATALOG_COMMAND_LABELS.admit, description: "command admission" }
     )
     if (
       KIND_REGISTRY[object.kind].rightsSystem?.(object.data) ===

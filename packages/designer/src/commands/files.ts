@@ -46,6 +46,8 @@ const defaultPorts: FilesPorts = {
       const runtime = await createCommandRuntime({
         database: fromPgPool(pool),
         catalog,
+        // Команда оператора не виконує подій об'єктів: коду застосунку тут немає.
+        objectModules: "none",
       })
       return { runtime, close: () => pool.end() }
     } catch (error) {

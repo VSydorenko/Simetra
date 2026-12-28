@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react"
 import type { DataWriter } from "../data-writer"
 import { runtimeHandleOf } from "../runtime/handle"
-import { closedMutation } from "../store/closed-mutation"
+import { closedError, closedMutation } from "../store/closed-mutation"
 import { useHolder } from "./provider"
 import type { CloseReason, PerformTarget } from "../store/types"
 
@@ -19,7 +19,7 @@ const closedWriters = new Map<CloseReason, DataWriter>()
 
 /**
  * The writer of a holder without a runtime: every mutation settles with the
- * close reason and is never sent; without a catalog `defaults` gives no
+ * close reason and is never sent, a `fill` is refused with it; without a catalog `defaults` gives no
  * initial values.
  */
 function closedWriter(reason: CloseReason): DataWriter {
@@ -34,6 +34,8 @@ function closedWriter(reason: CloseReason): DataWriter {
       perform: closedPerform(reason),
       writeRecords: () => closedMutation(reason),
       defaults: () => ({}),
+      fill: () =>
+        Promise.resolve({ status: "refused", error: closedError(reason) }),
     } satisfies DataWriter)
     closedWriters.set(reason, writer)
   }

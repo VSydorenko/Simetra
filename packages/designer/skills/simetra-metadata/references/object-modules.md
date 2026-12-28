@@ -5,7 +5,8 @@ commands of an object; the router is `SKILL.md`. The typed contract is
 `ObjectModule`, `HookContext` and `PostingContext`, exported by
 `simetra/model`.
 
-Contents: shape; the context; posting documents; no external I/O in a hook.
+Contents: shape; the context; filling a form (`filling`); the price on the date of
+the document (`ctx.at`); posting documents; no external I/O in a hook.
 
 ## Shape
 
@@ -47,7 +48,12 @@ export const client = defineObjectModule<Catalogs.Client>({
   `command.invalid`. The mark of `markDeletion` is `ctx.mark`.
 - The host passes modules to `createCommandRuntime` (`simetra/server`) as
   `objectModules`, keyed `"<Kind>.<Name>"` (`"Catalog.Client"`). An unknown
-  object or hook key fails runtime creation, not the first command.
+  object or hook key fails runtime creation, not the first command. So does a
+  `filling` declared without a function (`object-modules.filling-missing`) or a
+  function without the declaration (`object-modules.filling-undeclared`). A tool that has no
+  application code passes `objectModules: "none"`: it reads and writes as
+  before, and only `fill` of an object with `filling` refuses
+  (`command.invalid`, `reason: "filling-without-modules"`).
 
 ## The context
 
@@ -107,6 +113,228 @@ export const client = defineObjectModule<Catalogs.Client>({
   - A refusal inside a phase of `ctx.run` carries no `path`: it stands above the
     form. In a phase of a subordinate row that a deletion mark spreads to, only
     `code` reaches the caller, as `reason`.
+
+## Filling a form: `filling`
+
+`filling` computes on the server what the form cannot: a price, the terms of a
+contract. A client reaches it through `writerOf(runtime).fill` (`simetra/data`), server code
+through `runtime.fill(session, input)`: once for a new record and again after a
+person changes an attribute you name. It writes nothing.
+
+1. Declare the event in the object's `.meta.json`:
+
+   ```json
+   "events": [
+     { "event": "filling", "whenChanged": ["date", "lines.product"] }
+   ]
+   ```
+
+   `whenChanged` takes header attributes, also a written standard one such as `date`,
+   and `<section>.<attribute>`; leave it out to fill only a new record. It is not
+   allowed with `saveMode: "autosave"` (`events.when-changed-autosave`): count
+   the value in `beforeWrite` there.
+2. Put the function into `<Name>.module.ts` beside the metadata file. Without the file the
+   compiler refuses (`events.module-missing`).
+3. Regenerate the catalogs and pass the module in `objectModules`.
+
+```ts
+import { defineObjectModule, multiplyDecimals, sumDecimals } from "simetra/model"
+import type { Documents } from "./generated/entities"
+import { idOf, pricesOf } from "./prices-of.ts" // reads prices at a moment, below
+
+const amountOf = (quantity: unknown, price: string | null) =>
+  price === null || quantity == null
+    ? null
+    : (multiplyDecimals(String(quantity), price, 2) ?? null)
+
+export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
+  async filling({ ctx, cause, draft }) {
+    const lines = draft.tabularSections?.lines ?? []
+    if (cause.type === "new" || lines.length === 0) return {}
+    const { changed } = cause
+    const products = lines.map(({ product }) => product)
+    const now = await pricesOf(ctx, products, draft.values?.date)
+    const dated = changed.find(
+      (one) => one.section === undefined && one.attribute === "date"
+    )
+    const before =
+      dated?.previous === undefined
+        ? new Map<string, string>()
+        : await pricesOf(ctx, products, dated.previous)
+    const filled = lines.map(({ ref, product, quantity, price }) => {
+      const placeOf = (attribute: string) =>
+        changed.findIndex(
+          (one) =>
+            one.section !== undefined &&
+            one.rowId === ref &&
+            one.attribute === attribute
+        )
+      const chosen = placeOf("product")
+      // `changed` is in order: a price typed after the product is the person's
+      const another =
+        chosen !== -1 &&
+        idOf(changed[chosen]!.previous) !== idOf(product) &&
+        placeOf("price") < chosen
+      const old = before.get(idOf(product))
+      // The price of the old date follows the date, an agreed one stays
+      const own =
+        dated !== undefined &&
+        (price == null ? old === undefined : Number(price) === Number(old))
+      const next =
+        another || own
+          ? (now.get(idOf(product)) ?? null)
+          : price == null
+            ? null
+            : String(price)
+      return { ref, price: next, amount: amountOf(quantity, next) }
+    })
+    return {
+      values: {
+        amount: sumDecimals(filled.flatMap(({ amount }) => amount ?? [])) ?? null,
+      },
+      tabularSections: { lines: filled },
+    }
+  },
+})
+```
+
+- The rule of the price in the example: another product takes its own price, also over a
+  price typed before the choice; a new date changes only a price equal to the price of the
+  old date.
+- `cause` is `{ type: "new" }` or `{ type: "change", changed }`. `changed` lists
+  every value changed since the last answer, in the order of the last change, with the key of
+  the line (`rowId`).
+- `previous` of a change is what stood there at the last answer. It is a hint of the form,
+  not a fact of the database: judge no right, refusal or write by it, and work
+  without it. Absent means unknown or a new line: then a new date
+  leaves a price that is not empty. If the price in the source changed since, the hook takes its own old price for a
+  typed one and leaves it.
+- `draft` is the whole record: for `new` the defaults under what the caller
+  gave, for `change` the values of the form over the stored row. An erased value
+  is `null`, also on a required attribute. `date` may be a day, a moment or absent.
+- Return only what changes. An absent key leaves the value, `null` erases it.
+  `undefined` is refused (`command.internal`, `filling-result`): it would silently keep the
+  price of the previous product. `Map.get` and `?.` need `?? null`. A
+  returned section is its whole array: a line you leave out is removed, a line
+  may leave out cells and keep its `ref`; a line without `ref` is new and the
+  server gives it a key. The scope attribute, `numberPrefix`, a key of another
+  row or a value the write would refuse is an error of the hook
+  (`command.internal`, `runtime.hook-error` with `filling-result`).
+- Return a consistent result: the price together with the amounts computed from it. Form code
+  (`<Name>.form.ts`) does not run after the answer. Keep the formula in one file for
+  the form, `filling` and `beforeWrite`.
+- No price on that date: decide it in the hook. `null` clears the old price, an
+  absent key leaves it.
+- The save does not call `filling`. A value that must be right in the database is counted
+  in `beforeWrite` too: an import or your own server code may never ask for `fill`.
+- `source` is the row the new record is filled from. Read it with `ctx.read`.
+  Do not copy its `date`: the new document has its own.
+- `ctx` has only `object`, `user`, `act`, `read`, `at` and `diagnose`. The call
+  runs in a transaction that reads one snapshot and always rolls back; a write or
+  a call of the runtime from the hook refuses. The right is checked before the hook: `create`
+  for a new record, `update` for a stored one, `read` of the source.
+- Keep it short: the call has its own budget (`trialBudgetMs`, 5 s), and one user runs
+  at most `maxConcurrentTrials` (4) of them at once; the next one gets `command.busy`.
+- A folder of a catalog is never filled.
+
+## The price on the date of the document: `ctx.at`
+
+`ctx.at(value)` turns a document date into the moment to read registers at. It is
+synchronous and works in `filling` and `beforeWrite`:
+
+| `value` | The moment |
+| --- | --- |
+| a full moment | the same |
+| today, or nothing | now, one value for the whole attempt, from the database clock |
+| another day | the last instant of that day in the project time zone |
+
+A value that is no date is an error of the hook (`command.internal`).
+
+```ts
+// prices-of.ts
+import type { HookContext } from "simetra/model"
+
+const BATCH = 200 // the most values one `in` takes
+
+/** Keys compare without letter case: a caller may send them in capitals. */
+export const idOf = (value: unknown) => String(value).toLowerCase()
+
+/** The prices of the products at the date, by product; no price, no entry. */
+export async function pricesOf(
+  ctx: Pick<HookContext, "read" | "at">,
+  products: readonly unknown[],
+  date: unknown
+): Promise<Map<string, string>> {
+  const prices = new Map<string, string>()
+  const at = ctx.at(date as string | null | undefined)
+  const ids = [...new Set(products.flatMap((id) => (id == null ? [] : [idOf(id)])))]
+  for (let from = 0; from < ids.length; from += BATCH) {
+    const { rows } = await ctx.read({
+      register: { kind: "InformationRegister", name: "Prices" },
+      source: { virtualTable: "sliceLast", at },
+      where: { attribute: "product", op: "in", value: ids.slice(from, from + BATCH) },
+      limit: BATCH,
+    })
+    for (const { product, price } of rows)
+      if (price != null) prices.set(idOf(product), String(price))
+  }
+  return prices
+}
+```
+
+Never read a price in a loop over the lines: a section holds thousands of them, and the call
+has a time budget. With one more dimension (a price type) fix it in `where`, so that a
+product has one row.
+
+In `beforeWrite` set a price only when the operation names none **and** the line is new or
+its product is another one. A cell left out of an `update` keeps its stored value: a hook
+that prices every line without `price` would wipe an agreed price when only the quantity
+changes. The date may be absent on an `update` too, and `ctx.at()` would then give today's
+price to an old document: take the stored date.
+
+```ts
+import type { Draft, HookContext } from "simetra/model"
+import type { Documents } from "./generated/entities"
+import { idOf, pricesOf } from "./prices-of.ts"
+
+type Line = Partial<Documents.GoodsIssue["tabularSections"]["lines"][number]>
+
+async function pricedDraft(
+  ctx: HookContext,
+  draft: Draft<Documents.GoodsIssue>
+): Promise<Draft<Documents.GoodsIssue>> {
+  const lines: readonly Line[] | undefined = draft.tabularSections?.lines
+  if (lines === undefined || lines.every((line) => "price" in line)) return draft
+  const stored = ctx.isNew
+    ? undefined
+    : (await ctx.read({ object: ctx.object, id: ctx.id, tabularSections: ["lines"] }))
+        .rows[0]
+  const sections = stored?.tabularSections as { lines: Line[] } | undefined
+  const kept = new Map(
+    sections?.lines.map((line) => [idOf(line.ref), idOf(line.product)])
+  )
+  const asks = (line: Line) =>
+    !("price" in line) &&
+    (!kept.has(idOf(line.ref)) ||
+      ("product" in line && idOf(line.product) !== kept.get(idOf(line.ref))))
+  const prices = await pricesOf(
+    ctx,
+    lines.filter(asks).map(({ product }) => product),
+    draft.values?.date ?? stored?.date
+  )
+  const priced = lines.map((line) =>
+    asks(line) ? { ...line, price: prices.get(idOf(line.product)) ?? null } : line
+  )
+  // Count the amounts here as well, from the sent cells over the stored ones
+  return {
+    ...draft,
+    tabularSections: { ...draft.tabularSections, lines: priced },
+  } as Draft<Documents.GoodsIssue>
+}
+```
+
+- For another day the form asks at the last instant, and the saved document stands earlier in
+  that day. When a price changes within the day, the two may differ.
 
 ## Posting documents
 

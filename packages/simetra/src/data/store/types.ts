@@ -8,6 +8,7 @@ import type {
 } from "simetra/model"
 import type { DataError, DataStateCode } from "../errors"
 import type { PutResult } from "./object-store"
+import type { HeldResultSnapshot } from "./result-view"
 
 /** Logical object name: `"<kind>.<name>"`. */
 export type ObjectName = string
@@ -734,6 +735,8 @@ export interface CoreSnapshot {
   readonly objects: Readonly<Record<ObjectName, ObjectSnapshot>>
   readonly sections: Readonly<Record<ObjectName, readonly SectionSnapshot[]>>
   readonly subsets: readonly SubsetSnapshot[]
+  /** The ready held results of registers. */
+  readonly results: readonly HeldResultSnapshot[]
   /**
    * The rights snapshot the server rendered with
    * (`docs/architecture/client-data.md` «SSR-гідратація», «Кеш прав клієнта»
@@ -790,6 +793,12 @@ export interface CoreLimits {
    * above the server read budget, as `readTimeoutMs`.
    */
   readonly reportTimeoutMs: number
+  /**
+   * How long a `fill` waits for its answer (default 10 s): past it the request
+   * is aborted and refused with `command.timeout`. A person waits for it in an
+   * open form; keep it above the server budget of the call.
+   */
+  readonly fillTimeoutMs: number
   readonly keysPerRequest: number
   readonly fullPageSize: number
   /**
@@ -831,6 +840,7 @@ export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   readTimeoutMs: 30_000,
   runTimeoutMs: 75_000,
   reportTimeoutMs: 30_000,
+  fillTimeoutMs: 10_000,
   keysPerRequest: 200,
   fullPageSize: 200,
   windowPage: 100,

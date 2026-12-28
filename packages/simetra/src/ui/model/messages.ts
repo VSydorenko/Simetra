@@ -180,6 +180,7 @@ export const en = {
   "filter.starts": "starts with",
   "filter.eq": "equals",
   "filter.in": "one of",
+  "filter.except": "except",
   "filter.range": "range",
   "filter.empty": "is empty",
   "filter.more": "and more:",
@@ -271,6 +272,7 @@ export const en = {
   "register.records": "Records",
   "register.all": "All records",
   "register.inForce": "In force on",
+  "register.acts": "In force",
   "register.date": "Date",
   "register.document": "Document",
   "register.empty": "There is nothing here yet",
@@ -312,6 +314,12 @@ export const en = {
   "report.one": "Report",
   "report.tooMuch":
     "There is too much data for one report. Narrow the period or the filters.",
+  "report.tooManyColumns":
+    "There are too many columns. Remove a group of the columns or take a longer step of the period.",
+  "report.tooManyRows":
+    "There are too many rows. Remove a group of the rows or narrow the period or the filters.",
+  "report.tooBigTable":
+    "The table is too big. Remove a group of its rows or columns.",
   "report.timeout":
     "The report takes too long to form. Narrow the period or the filters.",
   "report.forbidden": "You have no right to form this report. No access to",
@@ -622,6 +630,7 @@ export const uk: Record<MessageKey, string> = {
   "filter.starts": "починається з",
   "filter.eq": "дорівнює",
   "filter.in": "одне з",
+  "filter.except": "крім",
   "filter.range": "діапазон",
   "filter.empty": "порожнє",
   "filter.more": "ще",
@@ -710,6 +719,7 @@ export const uk: Record<MessageKey, string> = {
   "register.records": "Записи",
   "register.all": "Усі записи",
   "register.inForce": "Чинні на дату",
+  "register.acts": "Діє",
   "register.date": "Дата",
   "register.document": "Документ",
   "register.empty": "Тут ще нічого немає",
@@ -750,6 +760,12 @@ export const uk: Record<MessageKey, string> = {
   "report.one": "Звіт",
   "report.tooMuch":
     "Забагато даних для одного звіту. Звузьте період або відбори.",
+  "report.tooManyColumns":
+    "Забагато колонок. Приберіть групу з колонок або візьміть довший крок періоду.",
+  "report.tooManyRows":
+    "Забагато рядків. Приберіть групу з рядків або звузьте період чи відбір.",
+  "report.tooBigTable":
+    "Завелика таблиця. Приберіть групу з її рядків чи колонок.",
   "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousKept": "Нижче попередні числа.",

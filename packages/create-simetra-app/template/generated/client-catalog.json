@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "3b290a7a142d920f6775c58a9aac9cbefd332797f99d875598c4f5201a559815",
+  "snapshotHash": "d3d1f518cd1549198ae1a62642045029e81298270890f0337138e5153e3f33e7",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -4944,6 +4944,13 @@
             {
               "type": "field",
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder",
+              "movable": true
+            },
+            {
+              "type": "relatedList",
+              "id": "13a8893a-2b50-412c-afd7-dc3c36001537",
+              "object": "53818aa3-7a2d-4d27-8eed-22d733ce3b75",
+              "attribute": "d8e569d8-bb48-4782-a66d-2ad97d963033",
               "movable": true
             },
             {

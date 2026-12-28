@@ -341,7 +341,7 @@ function rejectedObject(
  * логічне ім'я, пакет понад межу — без шляху: це корінь. Операцію `write`
  * верхнього рівня називає `operationIndex`, тож індексу в шляху вона не має.
  */
-function schemaRefusal(
+export function schemaRefusal(
   catalog: RuntimeCatalog,
   input: unknown,
   error: z.ZodError,
@@ -415,7 +415,7 @@ export interface InputLimits {
  * Перша ТЧ понад зменшену межу — та сама відмова, що й понад сталу в схемі,
  * щоб викликач не розрізняв, яка з меж спрацювала.
  */
-function tabularOverLimit(
+export function tabularOverLimit(
   object: RuntimeObject,
   op: RowOperation,
   max: number

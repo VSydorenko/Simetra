@@ -18,7 +18,11 @@ import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { objectEntity } from "../entity-fields"
 import { objectTarget } from "../reference-targets"
 import { personAttributes, personRowAttributes } from "./person-attributes"
-import type { IncomingReference } from "./related-lists"
+import {
+  dimensionsOf,
+  isUnreadRegister,
+  type IncomingReference,
+} from "./related-lists"
 
 // Перевірки форми (спека UI-1 §5.2). Модель тут уже без помилок: посилання
 // розв'язала стадія 2, і імена вдруге ніхто не шукає.
@@ -242,7 +246,8 @@ function enumValuesOf(
 }
 
 /**
- * `relatedList` форми й внесків, чий реквізит на об'єкт форми не посилається.
+ * `relatedList` форми й внесків, чий реквізит чи вимір регістра на об'єкт форми
+ * не посилається, і регістр, якого клієнт не читає.
  * Типова форма пропонує вужчий набір (`offered`), а оголосити можна список за
  * кожним одиночним посиланням.
  */
@@ -250,7 +255,8 @@ export function relatedListDiagnostics(
   model: CompiledModel,
   object: SourceObject,
   entry: RuntimeObject | undefined,
-  incoming: ReadonlyMap<string, readonly IncomingReference[]>
+  incoming: ReadonlyMap<string, readonly IncomingReference[]>,
+  { registers = [] }: RuntimeCatalog
 ): Diagnostic[] {
   const presentation = (object.data as { presentation?: Presentation })
     .presentation
@@ -269,12 +275,24 @@ export function relatedListDiagnostics(
       )
     const source = target("object")
     const attribute = target("attribute")
-    const fitting = (incoming.get(object.id) ?? []).filter(
-      (reference) => reference.object === source
-    )
-    if (fitting.some((reference) => reference.attribute === attribute)) {
-      return []
-    }
+    const known = new Set(registers.map(({ id }) => id))
+    if (isUnreadRegister(model, source, known))
+      return [
+        diagnostic(
+          "form.related-list-register-unread",
+          object.file,
+          `${pointer}/object`,
+          { kind: element.object.kind, name: element.object.name }
+        ),
+      ]
+    const register = registers.find(({ id }) => id === source)
+    const fitting =
+      register === undefined
+        ? (incoming.get(object.id) ?? [])
+            .filter((reference) => reference.object === source)
+            .map(({ attribute: id, name }) => ({ id, name }))
+        : dimensionsOf(register, object)
+    if (fitting.some(({ id }) => id === attribute)) return []
     return [
       diagnostic(
         "form.related-list-target",
@@ -287,6 +305,7 @@ export function relatedListDiagnostics(
           source: element.object.name,
           attribute: element.attribute,
           attributes: fitting.map(({ name }) => name).join(", "),
+          ...(register === undefined ? {} : { register: "yes" }),
         }
       ),
     ]

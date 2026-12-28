@@ -168,6 +168,28 @@ await runtime.run(session, [
   `source: { virtualTable: "sliceLast", at }` and name the products in `where`
   with `in`. It gives the last record up to `at`, and no row when there is none.
 
+## Show a register in the card of a record
+
+The form of an object shows the records of a register that name the record: the
+prices of a product, the movements of a product. The author declares it, the
+default form does not offer it.
+
+```json
+{
+  "type": "relatedList",
+  "id": "<uuid>",
+  "object": { "kind": "InformationRegister", "name": "ProductPrices" },
+  "attribute": "product"
+}
+```
+
+- `attribute` is a dimension that references the object of the form, alone or
+  among several `allowedTypes`. A resource, an attribute or the recorder is
+  refused with `form.related-list-target`.
+- The tab is there only for a person with `read` on the register, and not for a
+  new record. Every read is narrowed to the record of the card.
+- A register with `sliceLast` marks the records in force today with «In force».
+
 ## Write records from a screen: `writeRecords`
 
 A screen writes with `writeRecords` of `useWriter()` (`writerOf(runtime)`
@@ -273,6 +295,10 @@ function PriceEditor({
 ```
 
 `useResult` takes `{ kind, name }`, `writeRecords` takes `"Kind.Name"`.
+
+A mount over rows nobody watched any more reads them again by itself: they stay
+on the screen with `isUnconfirmed` until the answer. Do not call `refresh()` in
+an effect on mount: it is a second request.
 
 A new record is `merge` with `expected: []`, not `keepExisting`: `keepExisting`
 leaves an occupied key alone without a word and the write ends `ok`. To find the
