@@ -1053,9 +1053,9 @@ export const runtimeObjectSchema = catalogEntrySchema
      * The function that locks an existing row and judges the version, the right
      * and the fields before any application code (`<t>_lock(p_action, p_id,
      * p_expected_version, p_expected_values, p_keys)`). Outside `operations`, as
-     * `admit`: one function serves every operation of `LOCKED_OPERATIONS`, and
-     * its rights context is the context of that operation. Present exactly when
-     * the object has one of them.
+     * `admit`: one function serves every operation `lockActions` names, and its
+     * rights context is the context of that operation. Present exactly when the
+     * object has an operation of `LOCKED_OPERATIONS`.
      */
     lock: qualifiedNameSchema.optional(),
     /**
