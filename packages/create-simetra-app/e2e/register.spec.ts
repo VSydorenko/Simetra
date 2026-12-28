@@ -79,11 +79,15 @@ test("from the menu to the prices in force and to the document of a movement", a
       await expect(page).toHaveURL(/\/registers\/product-prices/)
       await expect(rows(page).first()).toBeVisible()
 
-      // Відбір — адресою, як у посиланні, яке надіслав колега
-      await open(
-        page,
-        `${app.origin}/registers/product-prices?filter=${filter}`
-      )
+      await page.getByRole("button", { name: "Filter", exact: true }).click()
+      const form = page.getByRole("dialog", { name: "Filter" })
+      await form.getByRole("combobox", { name: "Field" }).click()
+      await page.getByRole("option", { name: "Product", exact: true }).click()
+      await form
+        .getByRole("combobox", { name: "Product" })
+        .fill(`Priced ${tag}`)
+      await page.getByRole("option", { name: `Priced ${tag}` }).click()
+      await form.getByRole("button", { name: "Apply" }).click()
       await expect(rows(page)).toHaveCount(2)
       // Новіша ціна згори
       await expect(rows(page).first()).toContainText("20.00")
@@ -126,8 +130,12 @@ test("from the menu to the prices in force and to the document of a movement", a
     await expect(rows(page)).toHaveCount(1)
     await expect(rows(page)).toContainText("3.000")
 
-    await rows(page).locator("[role=row]").click()
-    await expect(page).toHaveURL(new RegExp(`/goods-receipts/${receipt}`))
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await open(page, `${app.origin}/registers/stock?filter=${filter}`)
+      await rows(page).locator("[role=row]").click()
+      await expect(page).toHaveURL(new RegExp(`/goods-receipts/${receipt}`))
+    }
     expect(errors).toEqual([])
   } finally {
     await context.close()

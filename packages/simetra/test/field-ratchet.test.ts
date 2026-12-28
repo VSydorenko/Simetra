@@ -27,6 +27,7 @@ import { engineScope } from "simetra/schema"
 import { readFiles, runStages } from "../src/compiler/pipeline"
 import type { FilesStageResult } from "../src/compiler/stages/files"
 import { kitchenSink } from "../src/compiler/__tests__/fixtures/kitchen-sink"
+import { uuid } from "../src/compiler/__tests__/helpers"
 import { graftPresentation } from "../src/compiler/__tests__/fixtures/ratchet-presentation"
 
 /**
@@ -113,17 +114,12 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     `${kind}.attributes.load`,
     "a register row is always read whole",
   ]),
-  // `maxBytes` обмежує вхід команди, а полів регістра команда не приймає.
-  ...[
-    [
-      "AccumulationRegister",
-      "movements are written only by posting, not by command input",
-    ],
-    [
-      "InformationRegister",
-      "a register attribute cannot set maxBytes: no command input carries it",
-    ],
-  ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
+  // `maxBytes` обмежує вхід команди, а рухи накопичення пише лише проведення.
+  // Незалежний регістр відомостей пише команда: його `maxBytes` має споживача.
+  [
+    "AccumulationRegister.attributes.maxBytes",
+    "movements are written only by posting, not by command input",
+  ],
   // `choice` звужує вибір значення, яке вводять з екрана, а значення регістра
   // з екрана не вводять: ключ відхиляє сама схема регістра
   // (`attribute.choice-not-allowed`). Коли з'явиться «Запис у регістр
@@ -355,6 +351,27 @@ const refusesOnlyBait = (error: unknown) =>
       issue.keys.every((key) => key === BAIT)
   )
 
+// Регістри kitchen sink пише проведення, а `maxBytes` реквізиту має споживача
+// лише в незалежного. Окремим файлом: хеші й id kitchen sink зафіксовано.
+const QUOTES_FILE = "information-registers/Quotes/Quotes.meta.json"
+const INDEPENDENT_REGISTER = {
+  id: uuid(8901),
+  kind: "InformationRegister",
+  name: "Quotes",
+  physicalName: "quotes",
+  kindLabel: "quotes",
+  scope: "none",
+  attributes: [
+    {
+      id: uuid(8902),
+      name: "note",
+      physicalName: "note",
+      type: "Text",
+      maxBytes: 2048,
+    },
+  ],
+}
+
 /**
  * Прогін компілятора й кодогену під записом. `tamper` змінює розібрані дані
  * до запису — для контрольних полів, які ніхто не читає, — і повертає їхні
@@ -363,7 +380,12 @@ const refusesOnlyBait = (error: unknown) =>
 async function unreadPaths(
   tamper: (stage1: FilesStageResult) => readonly string[] = () => []
 ): Promise<string[]> {
-  const stage1 = readFiles(kitchenSink())
+  const stage1 = readFiles(
+    new Map([
+      ...kitchenSink(),
+      [QUOTES_FILE, JSON.stringify(INDEPENDENT_REGISTER)],
+    ])
+  )
   graftPresentation(stage1)
   const extraPaths = tamper(stage1)
   const reads = new Set<string>()

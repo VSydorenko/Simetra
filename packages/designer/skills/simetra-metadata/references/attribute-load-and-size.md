@@ -21,15 +21,19 @@ writes, and what to do when the compiler or a command refuses a size.
 ## `maxBytes`: the most a command may write
 
 - Applies to `Text`, `Json`, `Bytes` and arrays (`"array": true`); on any
-  other type the compiler reports `type.max-bytes-type`, on a register
-  attribute `attribute.max-bytes-not-allowed`: no command input carries
-  register rows. A `String` is limited by `length` instead.
+  other type the compiler reports `type.max-bytes-type`. A `String` is limited
+  by `length` instead.
+- An attribute of an independent information register takes it: the operation
+  `write` carries its records. On a register that posting writes (an
+  accumulation register or `"writeMode": "RecorderSubordinate"`) the compiler
+  reports `attribute.max-bytes-not-allowed`: no command input carries the value.
 - The measure is the UTF-8 bytes of the JSON value as it goes over the wire:
   an array counts as a whole, `Bytes` as its `\x…` hex text.
 - Defaults: 1 MiB for `Json` and `Bytes`, 64 KiB for `Text` and arrays.
   Standard attributes get the default of their type and cannot set their own.
 - A command whose value is over the limit is refused with `command.invalid`,
-  `reason: "too-large"`, `path` — the attribute. Only command input is
+  `reason: "too-large"`, `path` — the attribute (in a `write` of a register its
+  place, `records.<i>.<attribute>`; its `expected` is not checked). Only command input is
   checked: a stored value over the limit still reads.
 
 To store a long `Text` (an article body, a long description), raise its

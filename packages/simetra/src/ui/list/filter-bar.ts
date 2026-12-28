@@ -173,6 +173,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
             `${message("filter.dropped")}: ${dropped
               .map((name) => {
                 if (name === "q") return message("search.label")
+                if (name === "at") return message("register.date")
                 const column = byName(name)
                 return column === undefined ? name : titleOf(column)
               })

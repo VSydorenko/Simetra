@@ -1,7 +1,10 @@
-# Information registers: the period and the record key
+# Information registers: the period, the record key and writing records
 
 An information register keeps one record per key: the scope, the dimensions and,
 in a periodic register, the period.
+
+Contents: periodicity; writing records from code; `expected`; refusals of a
+write; who may write; posting refused; a plan that refuses the periodicity.
 
 ```json
 {
@@ -39,6 +42,126 @@ A register written by posting (`"writeMode": "RecorderSubordinate"`, documents i
 `recorderTypes`) takes the same values. Its period is the date of the document,
 or `period` of the movement.
 
+## Write records from code: the operation `write`
+
+The records of an independent register have no `id` and no version. Code writes
+them as a set with `runtime.run`, or with `ctx.run` in a hook (it returns `null`
+for a `write`). `filter` names a part of the key by equality, `records` the rest
+of the key and the fields, `mode` what happens to the records that exist:
+
+- `merge` changes or inserts the records you name and leaves the others alone;
+- `replace` does the same and deletes every other record under `filter`;
+- `keepExisting` only inserts keys that do not exist yet (a journal).
+
+A field you omit keeps its value, `null` clears it. A record never repeats an
+attribute of `filter`. The examples write prices: the scope `company`, the
+dimension `product`, a period and the resource `price`.
+
+```ts
+const object = { kind: "InformationRegister", name: "Prices" } as const
+
+// New prices of one day: one operation for the whole set.
+await runtime.run(session, {
+  action: "write",
+  object,
+  mode: "merge",
+  filter: { company, period },
+  records: [
+    { product: bread, price: "10.50" },
+    { product: milk, price: "7.00" },
+  ],
+  expected: [], // these keys have no records yet
+})
+
+// Replace the history of one product: read it first.
+const { rows } = await runtime.read(session, {
+  register: object,
+  source: "records",
+  where: {
+    and: [
+      { attribute: "company", op: "eq", value: company },
+      { attribute: "product", op: "eq", value: bread },
+    ],
+  },
+  limit: 2000,
+})
+// `expected` has the form of `records`: without the attributes of `filter`.
+const expected = rows.map((row) => ({ period: row.period, price: row.price }))
+await runtime.run(session, {
+  action: "write",
+  object,
+  mode: "replace",
+  filter: { company, product: bread },
+  records: [{ period, price: "11.00" }],
+  expected,
+})
+
+// Another key is another record: delete the old one and write the new one in
+// one batch, so that a refusal of either leaves both as they were.
+await runtime.run(session, [
+  {
+    action: "write",
+    object,
+    mode: "replace",
+    filter: { company, product: bread, period: oldPeriod },
+    records: [],
+    expected: [{ price: "11.00" }],
+  },
+  {
+    action: "write",
+    object,
+    mode: "merge",
+    filter: { company, product: bread, period: newPeriod },
+    records: [{ price: "11.00" }],
+    expected: [],
+  },
+])
+```
+
+- Removal is the first operation of that batch alone: `replace` with empty
+  `records`. Name the whole key, `period` included: without the period it
+  deletes the whole history of the product.
+- Write a set with one operation, not one `ctx.run` per record in a loop: each
+  operation is a phase of the command and sends its own signal, and open views
+  of the register read again on a signal.
+- The price on a date is `sliceLast`: read
+  `source: { virtualTable: "sliceLast", at }` and name the products in `where`
+  with `in`. It gives the last record up to `at`, and no row when there is none.
+
+## `expected`: do not erase a change of someone else
+
+`expected` holds the records as you read them; `[]` states that there are none.
+When the database holds something else, nothing is written and the command fails
+with `command.conflict`: read again and decide. In `merge` name the same fields
+as in `records`; in `replace` name every record under `filter`, and those it
+deletes with all their fields. `keepExisting` takes no `expected`.
+
+Code of the application may omit it in `merge` and `replace`, for example an
+import whose source is the only truth. The price: the last writer wins. A
+`merge` silently overwrites a value a person has just changed, and a `replace`
+also deletes a record added after your read. Over the wire these modes without
+it are refused with `command.invalid`, `reason: "expected-required"`, and
+`data-command` refuses such an input with the same code in its text.
+
+## Refusals of a write
+
+- `path` with `pathKind: "record"` is a place in the input: `filter.<attribute>`,
+  `records.<i>.<attribute>` or `expected.<i>.<attribute>`, `<i>` from 0. A scoped
+  register always needs its scope in `filter`; the scope, the period and a
+  required dimension never take `null`.
+- `operationIndex` is the position of the refused `write` in the batch; a refusal
+  through `ctx.run` has none and names the register in `object`.
+- `NOT NULL` and `CHECK` come as `command.constraint` with the fields in
+  `attributes`, without the number of the record.
+
+## Who may write
+
+`merge` and `replace` need the action `write`, which requires `read` and
+`append`; `keepExisting` needs `append` alone. A role assigned in a scope only
+reads a register without a scope: prices without a scope are written by a global
+role. Tariffs that each tenant keeps for itself belong in a register with a
+`scope`.
+
 ## Posting is refused with `register.record-key-taken`
 
 Another movement already wrote a record with the same key: the refusal names the
@@ -54,14 +177,23 @@ on the records, and the refusal carries their count and the query that shows the
 
 - `plan.register-period-untruncated`: a coarser periodicity, or another time zone
   of the project. Register with a recorder: unpost its documents, plan and apply,
-  post them again. Independent register: as the owner of the database, leave one
-  record per key in each new period with `period` at its start, then plan again.
+  post them again. Independent register: leave one record per key in each new
+  period with `period` at its start, then plan again. Do it with SQL as the owner
+  of the database, or with one batch of `write`: `replace` with the whole key and
+  empty `records` for each record to remove, then `merge` at the start of the
+  period, with every field to keep. Records older than this rule are changed only with SQL.
   For another time zone, also together with the periodicity, first apply
   `"Second"`, move the records, then apply the zone and the periodicity you need.
 - `plan.register-key-duplicates`: the change takes the period or a dimension out of
   the key, and records would repeat. Leave one record per key, or keep the field.
+  A `replace` that removes a record names its whole key, `period` included.
 - `plan.not-null-violation` on a register that becomes periodic: its records have
-  no period. Save them, delete them, apply, write them back with a period.
+  no period. Save them, delete them, apply, write them back with a period: with
+  SQL or with `merge`.
+
+The operation runs with the rights of its user, in each tenant separately, and
+only when the applied metadata already gives the register `operations.write`;
+otherwise use SQL.
 
 `apply.register-*` means that such records appeared after the plan, or that the
 change itself wrote them (the default of a new field, or of

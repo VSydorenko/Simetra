@@ -931,9 +931,19 @@
   /* Стоїть там, де список має пошук */
   .simetra-slice {
     display: flex;
-    flex-wrap: wrap;
+    flex: 0 1 calc(var(--spacing) * 80);
     align-items: center;
     gap: calc(var(--spacing) * 2);
+  }
+
+  /* Обидва поля — одним рядком і на телефоні: порожнє місце лишилось би під ними */
+  .simetra-slice > :not(.simetra-hidden-text) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .simetra-slice :is(.simetra-select, .simetra-input) {
+    height: var(--spacing-control-md);
   }
 
   .simetra-filter {
@@ -1434,7 +1444,8 @@
    * ставлять вкладені елементи, бо запит контейнера не змінює його самого.
    */
   @container simetra-list (max-width: 619px) {
-    .simetra-search {
+    .simetra-search,
+    .simetra-slice {
       flex-basis: 100%;
     }
 
@@ -2850,6 +2861,13 @@
   .simetra-card__movements {
     display: grid;
     gap: calc(var(--spacing) * 5);
+  }
+
+  /* Відступ уже дала секція картки: таблиця стає від краю до краю, як
+     пов'язаний список */
+  .simetra-card__movements > .simetra-list {
+    width: calc(100% + 2 * var(--spacing-page-x));
+    margin-inline: calc(-1 * var(--spacing-page-x));
   }
 
   .simetra-card__section-note {

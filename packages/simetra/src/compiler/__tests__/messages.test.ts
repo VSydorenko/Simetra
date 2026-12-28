@@ -1202,24 +1202,12 @@ describe("messages catalog", () => {
     }
   })
 
-  // Документів платформи в пакеті немає, тож тимчасову межу запису
-  // регістра каже сама підказка; для решти видів вона хибна.
   it.each([
-    [
-      "en",
-      "has no operation that writes records",
-      "Grant the required action",
-      "also removes append",
-    ],
-    [
-      "uk",
-      "Операції, яка пише записи",
-      "Дайте й потрібну дію",
-      "знімає й append",
-    ],
+    ["en", "Grant the required action", "also removes append", "no operation"],
+    ["uk", "Дайте й потрібну дію", "знімає й append", "Операції, яка пише"],
   ] as const)(
-    "rights.requires-missing (%s) tells about the missing write operation and the denial of append only for a record-set kernel",
-    (locale, limit, fix, denial) => {
+    "rights.requires-missing (%s) tells about the denial of append only for a record-set kernel",
+    (locale, fix, denial, limit) => {
       const hintOf = (extra: Record<string, string>) =>
         localize(
           diagnostic("rights.requires-missing", "a.meta.json", "", {
@@ -1233,13 +1221,87 @@ describe("messages catalog", () => {
           locale
         ).hint
       expect(hintOf({ kernel: "recordSet" })).toContain(fix)
-      expect(hintOf({ kernel: "recordSet" })).toContain(limit)
       expect(hintOf({})).toContain(fix)
-      expect(hintOf({})).not.toContain(limit)
       expect(hintOf({ kernel: "recordSet" })).toContain(denial)
       expect(hintOf({})).not.toContain(denial)
+      // Операція `write` є: підказка не каже, що грантом ніхто не скористається.
+      expect(hintOf({ kernel: "recordSet" })).not.toContain(limit)
     }
   )
+
+  describe("records in the way of a new register key", () => {
+    const hintOf = (
+      code: RuleCode,
+      locale: "en" | "uk",
+      params: Record<string, string>
+    ) =>
+      localize(
+        diagnostic(code, "a.meta.json", "", {
+          table: "app.price",
+          rows: 2,
+          periodicity: "Month",
+          timezone: "UTC",
+          column: "",
+          step: 1,
+          ...params,
+        }),
+        locale
+      ).hint
+    const SHOW = { show: "SELECT 1" }
+    const SQL = { en: "SQL as the owner", uk: "SQL від власника бази" }
+    const OPERATION = "runtime.run"
+    const LIMIT = "operations.write"
+
+    // `period` у `filter`: без нього `replace` зітре всю історію ключа.
+    it.each([
+      ["plan.register-period-untruncated", '"merge"'],
+      ["apply.register-period-untruncated", '"merge"'],
+      ["plan.register-key-duplicates", "period"],
+      ["apply.register-key-duplicates", "period"],
+    ] as const)("%s names SQL and the operation", (code, detail) => {
+      for (const locale of ["en", "uk"] as const) {
+        const hint = hintOf(code, locale, SHOW)
+        for (const part of [
+          SHOW.show,
+          SQL[locale],
+          OPERATION,
+          '"replace"',
+          detail,
+          LIMIT,
+        ])
+          expect(hint, locale).toContain(part)
+      }
+    })
+
+    it("a period that is not cut is left to SQL alone", () => {
+      const code = "plan.register-period-untruncated"
+      expect(hintOf(code, "en", SHOW)).toContain("changed only with SQL")
+      expect(hintOf(code, "uk", SHOW)).toContain("змінює лише SQL")
+    })
+
+    it("a register that becomes periodic takes its records back by either way", () => {
+      for (const locale of ["en", "uk"] as const) {
+        const hint = hintOf("plan.not-null-violation", locale, {
+          detail: "registerPeriod",
+        })
+        for (const part of [SQL[locale], OPERATION, '"merge"', LIMIT])
+          expect(hint, locale).toContain(part)
+      }
+    })
+
+    // Записи підлеглого регістра пише проведення, а значення, які дає сама
+    // зміна, ще не існують: операції `write` там нема що робити.
+    it.each<[RuleCode, Record<string, string>]>([
+      ["plan.register-period-untruncated", { ...SHOW, detail: "subordinate" }],
+      ["plan.register-key-duplicates", { ...SHOW, detail: "subordinate" }],
+      ["apply.register-period-untruncated", {}],
+      ["apply.register-key-duplicates", {}],
+      ["plan.not-null-violation", { detail: "registerPeriodSubordinate" }],
+    ])("%s with %j does not name the operation", (code, params) => {
+      for (const locale of ["en", "uk"] as const)
+        expect(hintOf(code, locale, params), locale).not.toContain(OPERATION)
+    })
+  })
 
   it("localize returns uk text", () => {
     const d = diagnostic("identity.id-missing", "a.meta.json", "/id")

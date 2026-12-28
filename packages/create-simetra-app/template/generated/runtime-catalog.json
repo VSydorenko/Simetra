@@ -568,9 +568,9 @@
           "pgType": "uuid",
           "castType": "uuid",
           "type": "Ref",
-          "required": false,
+          "required": true,
           "notNull": true,
-          "insert": false,
+          "insert": true,
           "update": false,
           "ref": {
             "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
@@ -589,12 +589,12 @@
           "pgType": "numeric(15,2)",
           "castType": "numeric",
           "type": "Numeric",
-          "required": false,
+          "required": true,
           "notNull": true,
           "precision": 15,
           "scale": 2,
-          "insert": false,
-          "update": false,
+          "insert": true,
+          "update": true,
           "title": {
             "uk": "Ціна",
             "en": "Price"
@@ -615,9 +615,9 @@
             "pgType": "timestamp with time zone",
             "castType": "timestamp with time zone",
             "type": "DateTime",
-            "required": false,
+            "required": true,
             "notNull": true,
-            "insert": false,
+            "insert": true,
             "update": false,
             "title": {
               "uk": "Період",
@@ -631,9 +631,9 @@
             "pgType": "uuid",
             "castType": "uuid",
             "type": "Ref",
-            "required": false,
+            "required": true,
             "notNull": true,
-            "insert": false,
+            "insert": true,
             "update": false,
             "ref": {
               "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
@@ -651,12 +651,12 @@
             "pgType": "numeric(15,2)",
             "castType": "numeric",
             "type": "Numeric",
-            "required": false,
+            "required": true,
             "notNull": true,
             "precision": 15,
             "scale": 2,
-            "insert": false,
-            "update": false,
+            "insert": true,
+            "update": true,
             "title": {
               "uk": "Ціна",
               "en": "Price"
@@ -686,9 +686,9 @@
               "pgType": "uuid",
               "castType": "uuid",
               "type": "Ref",
-              "required": false,
+              "required": true,
               "notNull": true,
-              "insert": false,
+              "insert": true,
               "update": false,
               "ref": {
                 "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
@@ -706,9 +706,9 @@
               "pgType": "timestamp with time zone",
               "castType": "timestamp with time zone",
               "type": "DateTime",
-              "required": false,
+              "required": true,
               "notNull": true,
-              "insert": false,
+              "insert": true,
               "update": false,
               "title": {
                 "uk": "Період",
@@ -722,12 +722,12 @@
               "pgType": "numeric(15,2)",
               "castType": "numeric",
               "type": "Numeric",
-              "required": false,
+              "required": true,
               "notNull": true,
               "precision": 15,
               "scale": 2,
-              "insert": false,
-              "update": false,
+              "insert": true,
+              "update": true,
               "title": {
                 "uk": "Ціна",
                 "en": "Price"
@@ -771,7 +771,47 @@
         "access": [],
         "readBoundary": []
       },
-      "readHash": "b23d7e2d64fb39c2e48ae0933bc22b5e8d70264643b00c2eca37df7e25659522"
+      "readHash": "b23d7e2d64fb39c2e48ae0933bc22b5e8d70264643b00c2eca37df7e25659522",
+      "operations": {
+        "write": {
+          "function": {
+            "schema": "app",
+            "name": "product_prices_write"
+          },
+          "key": [
+            "product_id",
+            "period"
+          ]
+        }
+      },
+      "kernelHash": "17f4691f7e75f6990d0f8053b43552196f1b81df2861954813b60bd9a4b40194",
+      "constraints": [
+        {
+          "name": "product_prices_product_id_period_key",
+          "kind": "unique",
+          "columns": [
+            "product_id",
+            "period"
+          ]
+        },
+        {
+          "name": "product_prices_period_truncated",
+          "kind": "check",
+          "columns": [
+            "period"
+          ]
+        },
+        {
+          "name": "product_prices_product_id_fkey",
+          "kind": "foreignKey",
+          "columns": [
+            "product_id"
+          ],
+          "references": [
+            "id"
+          ]
+        }
+      ]
     },
     {
       "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833",

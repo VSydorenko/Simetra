@@ -100,8 +100,7 @@ export async function seed(client, { count, owner, root = TEMPLATE_ROOT }) {
         folders[(i - 1) % folders.length],
       ]
     )
-    // Прямий INSERT від власника, як решта рядків: команди запису незалежного
-    // регістра відомостей платформа ще не має (#1508)
+    // Прямий INSERT від власника, як решта рядків: засів іде повз команди
     const dates =
       i <= PRODUCTS_WITH_THIRD_PRICE
         ? [...PRICE_DATES, THIRD_PRICE_DATE]

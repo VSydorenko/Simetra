@@ -99,6 +99,11 @@ async function opened(
     useLeaving: () => false,
   }
   const holder = createRuntimeHolder(runtime)
+  /** Адреса, новіша за показану: її дістає кожна зміна. */
+  let latest: RegisterSearch = {}
+  const onSearch = (change: (latest: RegisterSearch) => RegisterSearch) => {
+    latest = change(latest)
+  }
   const ui = (search?: RegisterSearch) =>
     createElement(
       CatalogProvider,
@@ -111,7 +116,7 @@ async function opened(
           { holder },
           createElement(RegisterHost, {
             ...{ register, today: "2026-12-28" },
-            ...(search === undefined ? {} : { search, onSearch: () => {} }),
+            ...(search === undefined ? {} : { search, onSearch }),
           })
         )
       )
@@ -120,7 +125,9 @@ async function opened(
   await flush()
   return {
     ...{ fake, runtime, container, openCard },
+    latest: () => latest,
     show: async (search: RegisterSearch) => {
+      latest = search
       rerender(ui(search))
       await flush()
     },
@@ -267,4 +274,88 @@ it("збій росту: край більше не просить, а «Пов�
   expect(
     screen.container.querySelector("[role=grid]")!.getAttribute("aria-rowcount")
   ).toBe("301")
+})
+
+const button = (container: HTMLElement, text: string) =>
+  [...container.querySelectorAll("button")].find(
+    (one) => one.textContent === text
+  )!
+
+it("дата переживає сортування, а відбір — зміну дати", async () => {
+  const screen = await opened(PRICES_NAME, () => {})
+  const filter = { price: { from: "1" } }
+  await screen.show({ at: "2026-12-01", filter })
+  fireEvent.click(button(screen.container, "price"))
+  expect(screen.latest()).toEqual({ at: "2026-12-01", filter, sort: "price" })
+  const date = screen.container.querySelector<HTMLInputElement>(
+    '[data-region="slice"] input[aria-label]'
+  )!
+  date.focus()
+  fireEvent.change(date, { target: { value: "2026-12-05" } })
+  fireEvent.keyDown(date, { key: "Enter" })
+  expect(screen.latest()).toEqual({ at: "2026-12-05", filter, sort: "price" })
+  // Поле те саме: фокус лишається в ньому.
+  await screen.show(screen.latest())
+  expect(document.activeElement).toBe(date)
+  expect(date.value).toBe("2026-12-05")
+})
+
+it("хибну дату прибирає та сама кнопка, що й решту відкинутого", async () => {
+  const screen = await opened(PRICES_NAME, () => {})
+  await screen.show({ at: "2026-02-30" })
+  expect(screen.text()).toContain(
+    `${en["filter.dropped"]}: ${en["register.date"]}`
+  )
+  fireEvent.click(button(screen.container, en["action.remove"]))
+  expect(screen.latest()).toEqual({})
+})
+
+// Назви читаються порціями, а малює рядки віртуалізатор із запасом.
+it("рядок поза прочитаною порцією не каже «недоступний» і відкривається", async () => {
+  // Документ у кожного рядка свій: спільний прочитала б перша порція.
+  const numbers = Array.from({ length: 150 }, (_, i) => i + 1)
+  const screen = await opened(STOCK_NAME, (fake) => {
+    for (const n of numbers.slice(1))
+      fake.insert(TASK, taskValues(n, { posted: true, deletionMark: false }))
+    fake.setRegisterRows(
+      STOCK_NAME,
+      "movements",
+      numbers.map((n) => movement(n, key(n)))
+    )
+  })
+  for (const last of [48, 52, 99, 103]) {
+    await act(() => {
+      const node = screen.container.querySelector<HTMLElement>("[data-scroll]")!
+      node.scrollTop = last * ROW_HEIGHT - LIST_HEIGHT
+      fireEvent.scroll(node)
+    })
+    // До `flush`: перший кадр після прокрутки теж правдивий.
+    expect(screen.text()).not.toContain(en["value.hiddenRef"])
+    expect(screen.rows().every((row) => row.tabIndex === 0)).toBe(true)
+    await flush()
+    expect(screen.text()).not.toContain(en["value.hiddenRef"])
+  }
+})
+
+it("рядки нічого не відкривають — гортати клавішами можна саму область", async () => {
+  const screen = await opened(STOCK_NAME, (fake) =>
+    fake.setRegisterRows(
+      STOCK_NAME,
+      "movements",
+      Array.from({ length: 60 }, (_, i) => movement(i + 1, key(77)))
+    )
+  )
+  expect(screen.rows().some((row) => row.hasAttribute("tabindex"))).toBe(false)
+  expect(
+    screen.container.querySelector("[data-scroll]")!.getAttribute("tabindex")
+  ).toBe("0")
+})
+
+it("вузька таблиця лишає шапку, коли двох ліній замало", async () => {
+  const wide = async (name: string) =>
+    (await opened(name, () => {})).container
+      .querySelector("[role=grid]")!
+      .hasAttribute("data-wide")
+  expect(await wide(STOCK_NAME)).toBe(true)
+  expect(await wide(PRICES_NAME)).toBe(false)
 })

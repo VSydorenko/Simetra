@@ -20,7 +20,7 @@ import { tableRow, type OwnCell } from "../list/table-row"
 import { useTextOptions, useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
-import { useRecordTitles } from "../record-title"
+import { useRecordTitles, type RecordTitle } from "../record-title"
 import {
   recorderOf,
   registerLines,
@@ -149,7 +149,17 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
       }
     return [...keys].map(([object, ids]) => ({ object, keys: ids }))
   }, [recorder, rows, seen])
-  const titleOfRecord = useRecordTitles(recorders)
+  const readTitle = useRecordTitles(recorders)
+  const asked = useMemo(
+    () => new Map(recorders.map(({ object, keys }) => [object, new Set(keys)])),
+    [recorders]
+  )
+  // Рядок поза прочитаною порцією (запас віртуалізатора, перший кадр після
+  // прокрутки) ще ніхто не питав: «недоступний» було б неправдою.
+  const titleOfRecord = (object: string, id: string): RecordTitle =>
+    asked.get(object)?.has(id) === true
+      ? readTitle(object, id)
+      : { state: "reading" }
 
   const words = (key: MessageKey): OwnCell => ({
     isBlank: false,
@@ -183,12 +193,14 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
         const title = titleOfRecord(document.object, document.id)
         if (title.state === "denied" || title.state === "unavailable")
           return words("value.hiddenRef")
+        const text =
+          title.state === "named"
+            ? `${singular(entry)} ${title.text}`
+            : singular(entry)
         return {
           isBlank: false,
-          content:
-            title.state === "named"
-              ? `${singular(entry)} ${title.text}`
-              : singular(entry),
+          // Обрізане дає підказка.
+          content: createElement("span", { title: text }, text),
         }
       }
       if (name === period && step !== undefined && typeof value === "string")
@@ -221,7 +233,11 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
     contentKey: props.contentKey,
     empty: props.empty,
     size: props.size,
-    focusable: recorder === undefined,
+    // Без права на документи рядки нічого не відкривають, а гортати клавішами
+    // треба й тоді.
+    focusable: !rows
+      .slice(seen.from, seen.to)
+      .some((row) => opened(row) !== undefined),
     rows,
     atEnd: !(view.hasMore && rows.length > 0),
     setVisibleRange: onRange,

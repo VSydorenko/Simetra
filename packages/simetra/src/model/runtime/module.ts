@@ -74,11 +74,16 @@ export interface HookContext {
   readonly act?: { sub: string }
   /** The row of the phase. */
   run(
-    operation: Exclude<HookOperation, { action: "provisionPrincipal" }>
+    operation: Exclude<
+      HookOperation,
+      { action: "provisionPrincipal" | "write" }
+    >
   ): Promise<Record<string, unknown>>
+  /** `null`: the records a `write` changes have no row of the phase. */
+  run(operation: Extract<HookOperation, { action: "write" }>): Promise<null>
   /**
    * The row of the phase; `null` for a rowless operation
-   * (`isRowlessOperation`): `provisionPrincipal` on the global level. A hook
+   * (`isRowlessOperation`): `write` and `provisionPrincipal` on the global level. A hook
    * never runs a principal key operation (principal keys spec §5.3): the
    * phase refuses one at run time with `command.invalid`.
    */
