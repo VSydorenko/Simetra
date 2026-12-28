@@ -1,4 +1,4 @@
-import { createElement, Fragment, type ReactElement } from "react"
+import { createElement, type ReactElement } from "react"
 import type { DataWriter } from "simetra/data"
 import type { CanAnswer } from "simetra/data/react"
 import {
@@ -11,7 +11,6 @@ import {
 import {
   applicationReason,
   consequenceText,
-  refusalReasons,
   resolveText,
   type FormState,
   type MessageKey,
@@ -21,8 +20,6 @@ import { useCatalogIndex } from "../catalog"
 import { RefView, type RowScope } from "../fields"
 import { useTextOptions, useTexts } from "../messages"
 import { useOperationRight } from "../operation-right"
-import { RefusalText } from "../refusal"
-import { toldWithoutPlace, useRefusalPlace } from "../refusal-place"
 import { markingPorts } from "./mark-deletion"
 
 const POSTED = postAction.transition!.column
@@ -277,38 +274,3 @@ export const closedByPosting = (
   rights: PostingRights | undefined,
   held: boolean
 ): boolean => posted === true && rights?.closed !== undefined && !held
-
-function Reason(props: {
-  entry: CatalogEntry
-  refusal: NonNullable<FormState["error"]>
-}): ReactElement {
-  const { entry, refusal } = props
-  const place = useRefusalPlace(entry, refusal)
-  return createElement(
-    "span",
-    { "data-refusal-reason": "" },
-    place === undefined ? null : `${place}: `,
-    createElement(RefusalText, {
-      error: place === undefined ? toldWithoutPlace(refusal) : refusal,
-      object: entry,
-    })
-  )
-}
-
-/** The reasons of a refusal in words, each on its line after the name of its place. */
-export const RefusalReasons = (props: {
-  entry: CatalogEntry
-  refusal: NonNullable<FormState["error"]>
-}): ReactElement =>
-  createElement(
-    Fragment,
-    null,
-    refusalReasons(props.refusal).map((refusal, index) =>
-      createElement(
-        Fragment,
-        { key: index },
-        index === 0 ? null : createElement("br"),
-        createElement(Reason, { ...props, refusal })
-      )
-    )
-  )

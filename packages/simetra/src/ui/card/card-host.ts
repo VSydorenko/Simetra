@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type ReactElement,
   type RefObject,
 } from "react"
@@ -16,11 +17,12 @@ import {
   type CardSection,
   type UseRowResult,
 } from "simetra/data/react"
-import type {
-  CatalogEntry,
-  CatalogEntrySection,
-  CatalogIndex,
-  CommandError,
+import {
+  PROBLEMS_MAX,
+  type CatalogEntry,
+  type CatalogEntrySection,
+  type CatalogIndex,
+  type CommandError,
 } from "simetra/model"
 import { isUnknownValue } from "simetra/data"
 import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
@@ -46,8 +48,6 @@ import {
   exitAnswer,
   isTabularTooLarge,
   linesInOrder,
-  refusalPlaces,
-  refusalReasons,
   type CardDraftState,
   type FormAction,
   type FormChange,
@@ -69,7 +69,11 @@ import { HostStatus } from "../primitives/host-status"
 import { Notice, stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
-import { toldWithoutPlace, useRefusalPlace } from "../refusal-place"
+import {
+  toldWithoutPlace,
+  usePlaceWords,
+  useRefusalPlace,
+} from "../refusal-place"
 import { isFolder } from "../folder"
 import { isFocusElsewhere, useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
@@ -91,7 +95,7 @@ import {
   type FormPlace,
 } from "./form-body"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
-import { LinesTable } from "./lines-table"
+import { LinesTable, editableColumns, type LinesGoal } from "./lines-table"
 import { useRelatedElements, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
 import { RecordHeading, RecordMarks, useObjectTitles } from "./record-heading"
@@ -107,13 +111,20 @@ import {
   PostingNote,
   canBePosted,
   closedByPosting,
-  RefusalReasons,
   refusalLead,
   useRecordKeyTaken,
   useShortage,
   usePostingRights,
   type PostingRights,
 } from "./posting"
+import {
+  cardReasons,
+  nextReason,
+  type CardPlaces,
+  type CardReason,
+  type CardSpot,
+  type SectionPlaces,
+} from "./refusal-reasons"
 import { ValueBox } from "./value-box"
 
 export interface CardHostProps {
@@ -209,6 +220,30 @@ interface FieldNeeds {
   readonly left: FormState["leftOut"][number] | undefined
 }
 
+/** The place of the form an element stands at. */
+function spotAt(
+  element: Element,
+  places: readonly FormPlace[]
+): CardSpot | undefined {
+  const field =
+    element.closest<HTMLElement>("[data-field-slot]")?.dataset.fieldSlot
+  if (field !== undefined) {
+    const at = places.find((p) => p.type === "field" && p.name === field)
+    return at && { at }
+  }
+  const section = element
+    .closest(".simetra-card__section")
+    ?.querySelector<HTMLElement>("[data-section]")?.dataset.section
+  const at = places.find((p) => p.type === "section" && p.name === section)
+  return (
+    at && {
+      at,
+      rowId: element.closest<HTMLElement>("[data-line-key]")?.dataset.lineKey,
+      column: element.closest<HTMLElement>("[data-field]")?.dataset.field,
+    }
+  )
+}
+
 /** What waits for the person at the table of a section. */
 interface SectionNeeds {
   /** The refusal stands over the table or in a cell of it. */
@@ -219,8 +254,12 @@ interface SectionNeeds {
   readonly undecided: boolean
 }
 
-// Єдиний перелік причин: поле й таблиця показують саме їх, і з них же
-// складається позначка закритої вкладки. Нову причину додають сюди.
+/** The form gives the first reason of a place as its refusal too. */
+const isReason = (draft: FormState, refusal: FormState["error"]): boolean =>
+  refusal !== undefined && draft.reasons.some((r) => r.refusal === refusal)
+
+// Єдиний перелік причин, крім `draft.reasons`: поле й таблиця показують саме
+// їх, і з них же складається позначка закритої вкладки. Нову причину додають сюди.
 function fieldNeeds(
   column: HeaderColumn,
   { draft, card, posting }: Pick<ItemProps, "draft" | "card" | "posting">,
@@ -228,11 +267,8 @@ function fieldNeeds(
 ): FieldNeeds {
   const { name, readOnly } = column
   const given = draft.fieldErrors[name]
-  // Кілька причин поки що каже смуга, усі разом.
-  const refused =
-    draft.reasonsTotal > 1 && draft.reasons.some((r) => r.refusal === given)
-      ? undefined
-      : given
+  // Причини поле дістає всі, а не лише першу: їх дає `cardReasons`.
+  const refused = isReason(draft, given) ? undefined : given
   return {
     // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон. Він
     // не знає лише про значення коду форми, якого поле не бере.
@@ -250,7 +286,7 @@ function fieldNeeds(
 
 function sectionNeeds(
   section: CatalogEntrySection,
-  props: Pick<ItemProps, "draft" | "card" | "posting" | "entry">
+  props: Pick<ItemProps, "draft" | "card" | "posting">
 ): SectionNeeds {
   const lines = entryLines(section, props)
   const { error } = props.card
@@ -312,6 +348,8 @@ function Field(props: {
   refsReading: boolean
   posting: PostingRights | undefined
   needs: FieldNeeds
+  /** The open reasons of the last refusal about the field. */
+  reasons: readonly CardReason[]
 }): ReactElement {
   const { object, column, shown, card, draft, onInput, rowScope } = props
   const { onCommit, refsReading } = props
@@ -326,7 +364,11 @@ function Field(props: {
     props.posting
   )
   const value = draft.values[name]
-  const { refused: error, server, left } = props.needs
+  const { refused, server, left } = props.needs
+  const errors = [
+    ...(refused === undefined ? [] : [{ index: -1, refusal: refused }]),
+    ...props.reasons.map(({ reason }) => reason),
+  ]
   const long = isLongText(attribute)
   // Ціль читається разом із рядком; щойно вибраний ключ поле читає саме.
   const target = includedTarget(shown?.refs?.[name], refsReading)
@@ -351,12 +393,14 @@ function Field(props: {
           : requiredFor(attribute),
       // Біля поля — його відмова: кодек T0, `command.invalid` з `path` чи обмеження бази.
       error:
-        error === undefined
+        errors.length === 0
           ? undefined
-          : createElement(
-              "span",
-              { "data-field-error": error.code },
-              createElement(RefusalText, { error })
+          : errors.map(({ index, refusal }) =>
+              createElement(
+                "div",
+                { key: index, "data-field-error": refusal.code },
+                createElement(RefusalText, { error: refusal })
+              )
             ),
       children: unread
         ? box(createElement(Skeleton, { lines: long ? 3 : 1 }))
@@ -556,27 +600,6 @@ function Section(props: {
 const sectionOf = (draft: FormState, { name }: CatalogEntrySection) =>
   Object.hasOwn(draft.sections, name) ? draft.sections[name] : undefined
 
-/*
- * Таблиця бере відмову клітинки з відмови ТЧ і шукає рядок за номером, а
- * кілька причин каже смуга. Єдину причину віддаємо таблиці, доки номер веде до
- * того самого рядка: інакше вона позначила б чужий.
- */
-function withRefusedCell(
-  { draft, entry }: Pick<ItemProps, "draft" | "entry">,
-  { name }: CatalogEntrySection,
-  lines: FormSection
-): FormSection {
-  if (draft.reasonsTotal > 1) return { ...lines, error: undefined }
-  const [reason] = draft.reasons
-  if (reason?.place?.section !== name || reason.place.rowId === undefined)
-    return lines
-  const { rowId } = reason.place
-  const [at] = refusalPlaces(reason.refusal, entry)
-  return lines.lines[at?.line ?? -1]?.key === rowId
-    ? { ...lines, error: reason.refusal }
-    : lines
-}
-
 /**
  * The section as the table of entered lines shows it; `undefined` — the card
  * shows the lines of its reader without editors. What the user has entered
@@ -584,11 +607,15 @@ function withRefusedCell(
  */
 function entryLines(
   section: CatalogEntrySection,
-  props: Pick<ItemProps, "draft" | "card" | "posting" | "entry">
+  props: Pick<ItemProps, "draft" | "card" | "posting">
 ): FormSection | undefined {
   const { draft, card, posting } = props
   const held = sectionOf(draft, section)
-  const lines = held && withRefusedCell(props, section, held)
+  // Причини таблиця дістає всі, а не лише першу: їх дає `cardReasons`.
+  const lines =
+    held !== undefined && isReason(draft, held.error)
+      ? { ...held, error: undefined }
+      : held
   if (lines === undefined || isNew(draft) || lines.edited) return lines
   return section.attributes.some(({ update }) => update) &&
     card.writable === "ok" &&
@@ -920,10 +947,22 @@ function Status(
     refusedSections: readonly string[]
     /** The last input was not taken. */
     inputLost: boolean
+    /** The open reasons of the refusal, in the order of the form. */
+    reasons: readonly CardReason[]
+    /** Goes to the next place with a reason; none — no reason has a place. */
+    onNext: (() => void) | undefined
   }
 ): ReactElement {
-  const { card, draft, entry, refusal, refusalField, inputLost } = props
-  const { refusedSections } = props
+  const { card, draft, entry, refusalField, inputLost } = props
+  const { refusedSections, reasons } = props
+  const { message } = useTexts()
+  const wordsOf = useReasonPlace(entry)
+  // Єдина причина без місця на екрані лічильника не потребує: смуга каже її саму.
+  const [only] = reasons
+  const alone =
+    draft.reasonsTotal === 1 && only?.spot === undefined ? only : undefined
+  const refusal = alone?.reason.refusal ?? props.refusal
+  const counted = reasons.length > 0 && alone === undefined
   const { row } = card
   const { shown } = draft
   const state: CardStateEntry = CARD_STATES[draft.state]
@@ -942,18 +981,28 @@ function Status(
             : null) ??
           notSavedKey(draft) ??
           stateMessageKey(state.label ?? row.state))
-  const place = useRefusalPlace(entry, refusal)
+  const named = useRefusalPlace(entry, refusal)
+  // Номер рядка у шляху — посланий: після правки рядків він чужий.
+  const place = alone === undefined ? named : wordsOf(alone)
   const shortage = useShortage(refusal, props.rowScope)
   const taken = useRecordKeyTaken(refusal)
-  const several = refusal !== undefined && refusalReasons(refusal).length > 1
-  const reason = several
-    ? {
-        detail: createElement(RefusalReasons, {
-          ...{ entry, refusal },
-        }),
-        alone: true,
-      }
-    : (shortage ?? taken)
+  const reason = shortage ?? taken
+  // Нову відмову диктор каже одразу, а число після виправлення — згодом: воно не
+  // перебиває того, хто пише.
+  const left = reasons.length
+  const [came, setCame] = useState<{ refusal: typeof refusal; left: number }>()
+  if (counted && came?.refusal !== refusal) setCame({ refusal, left })
+  const corrected = came?.refusal === refusal && came?.left !== left
+  const count = counted
+    ? createElement(
+        "span",
+        { "data-reasons": left },
+        `${message(draft.action === "post" ? "posting.notPosted" : "state.failed")}. ${message(
+          draft.reasonsCut ? "card.reasonsCut" : "card.reasons",
+          { count: String(left), max: String(PROBLEMS_MAX) }
+        )}`
+      )
+    : null
   // Причину каже смуга відмови: назва стану поруч повторила б її.
   const told =
     refusal !== undefined &&
@@ -1010,11 +1059,38 @@ function Status(
     view,
     refusal: said,
     refusalObject: entry,
-    // Кожна з кількох причин називає своє місце сама.
-    refusalField: several ? undefined : (refusalField ?? place),
-    refusalLead: refusalLead(refusal, draft),
-    refusalDetail: reason?.detail,
-    refusalDetailAlone: reason?.alone,
+    refusalField: counted ? undefined : (refusalField ?? place),
+    refusalLead: counted ? undefined : refusalLead(refusal, draft),
+    refusalDetail: counted ? (corrected ? null : count) : reason?.detail,
+    refusalDetailAlone: counted || reason?.alone,
+    refusalBelow: createElement(
+      Fragment,
+      null,
+      createElement(
+        "div",
+        { "aria-live": "polite", "data-status": "reasons" },
+        corrected ? count : null
+      ),
+      counted
+        ? createElement(ReasonList, {
+            entry,
+            reasons: reasons.filter(({ spot }) => spot === undefined),
+          })
+        : null
+    ),
+    refusalActions:
+      counted && props.onNext !== undefined
+        ? createElement(
+            Button,
+            {
+              onClick: props.onNext,
+              "aria-label": message("card.nextReasonName"),
+              "data-action": "next-reason",
+            },
+            message("card.nextReason")
+          )
+        : undefined,
+    refusalCode: !counted,
     tone,
     // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
     dataRefresh:
@@ -1052,18 +1128,69 @@ function Status(
   })
 }
 
+/** The place of a reason in words, with the number the line has on the screen. */
+function useReasonPlace(
+  entry: CatalogEntry
+): (reason: CardReason) => string | undefined {
+  const wordsOf = usePlaceWords()
+  return ({ reason: { place }, line }) => {
+    if (place === undefined) return undefined
+    if (place.section === undefined) return wordsOf(entry, place)
+    const { section, field } = place
+    return wordsOf(entry, {
+      section,
+      ...(line === undefined ? {} : { line }),
+      ...(field === undefined ? {} : { field }),
+    })
+  }
+}
+
+/** The reasons no place of the card shows, each with the name of its own. */
+function ReasonList(props: {
+  entry: CatalogEntry
+  reasons: readonly CardReason[]
+}): ReactElement | null {
+  const { entry, reasons } = props
+  const { message } = useTexts()
+  const wordsOf = useReasonPlace(entry)
+  const items = reasons.map((one) => {
+    const { index, refusal } = one.reason
+    const place = wordsOf(one)
+    return createElement(
+      reasons.length === 1 ? "div" : "li",
+      { key: index, "data-refusal-reason": "" },
+      place === undefined ? null : `${place}: `,
+      createElement(RefusalText, {
+        error: place === undefined ? toldWithoutPlace(refusal) : refusal,
+        object: entry,
+      })
+    )
+  })
+  if (items.length < 2) return createElement(Fragment, null, items)
+  return createElement(
+    "div",
+    {
+      className: "simetra-card__reasons",
+      role: "region",
+      "aria-label": message("card.reasonsElsewhere"),
+      // Перелік гортається у своїй межі: клавіатура мусить до нього дійти.
+      tabIndex: 0,
+      "data-long": items.length > 3 ? "" : undefined,
+    },
+    createElement("ul", null, items)
+  )
+}
+
 /**
- * Puts the focus on the first field with a refusal after a refused save
- * (visual language spec §5.10). Returns what the user's write calls first.
+ * Puts the focus on the first refused place after a refused save (visual
+ * language spec §5.10). Returns what the user's write calls first.
  */
 function useRefusalFocus(
   draft: FormState,
   root: RefObject<HTMLElement | null>,
   actions: RefObject<HTMLElement | null>,
-  /** Where the write was refused: the first field, else the section. */
-  refused: FormPlace | undefined,
-  /** Opens the tab; the call comes back once it is on the screen. */
-  show: (tab: string, then: () => void) => void
+  /** Goes to the first refused place; none — the card shows no such place. */
+  toFirst: (() => void) | undefined
 ): () => void {
   // Лише запис, який почала людина в цій картці: відмова з журналу чи запису
   // поза карткою фокуса не рухає.
@@ -1071,20 +1198,9 @@ function useRefusalFocus(
   useLayoutEffect(() => {
     if (!asked.current || draft.state === "saving") return
     asked.current = false
-    if (refused === undefined) return
     // Хто вже пише деінде, місця не втрачає.
     if (isFocusElsewhere(root.current, actions.current)) return
-    show(refused.tab, () => {
-      // Про рядки каже їхня таблиця: місця в них сервер певно не називає.
-      if (refused.type === "section") return
-      ;[
-        ...(root.current?.querySelectorAll<HTMLElement>("[data-field-slot]") ??
-          []),
-      ]
-        .find((slot) => slot.dataset.fieldSlot === refused.name)
-        ?.querySelector<HTMLElement>("[data-field]")
-        ?.focus()
-    })
+    toFirst?.()
   })
   return () => {
     asked.current = true
@@ -1330,7 +1446,7 @@ export function CardScreen(props: {
   })
   const sectionNamed = (section: string) =>
     entry.tabularSections.find(({ name }) => name === section)!
-  const waiting = { draft, card, posting, entry }
+  const waiting = { draft, card, posting }
   const needsOf = ({ type, name }: Pick<FormPlace, "type" | "name">) =>
     type === "field"
       ? fieldNeeds(columnOf(name), waiting, catalog)
@@ -1361,18 +1477,69 @@ export function CardScreen(props: {
           ({ section }) => entryLines(section, waiting)?.error === error
         )
 
+  const tables = new Map<string, SectionPlaces>(
+    shownSections.flatMap(({ place: { table }, section }) => {
+      const lines = entryLines(section, waiting)
+      if (lines === undefined || lines.blocked !== undefined) return []
+      const columns = namedColumns(section, table?.columns)
+      const editable = editableColumns(
+        section,
+        columns,
+        table?.readOnly,
+        catalog
+      )
+      return [
+        [
+          section.name,
+          {
+            columns: columns.map((column) => column.name),
+            edits: (rowId, column) => {
+              const line = lines.lines.find(({ key }) => key === rowId)
+              return (
+                line !== undefined &&
+                editable.has(column) &&
+                !isUnknownValue(line.values, column)
+              )
+            },
+          },
+        ],
+      ]
+    })
+  )
+  const onCard: CardPlaces = {
+    places,
+    hasEditor: (field) =>
+      hasEditor(columnOf(field), card, draft, catalog, posting),
+    tableOf: (section) => tables.get(section),
+  }
+  const reasons = cardReasons(draft, onCard)
+  const reasonsAt = (type: FormPlace["type"], name: string) =>
+    reasons.filter(
+      ({ spot }) => spot?.at.type === type && spot.at.name === name
+    )
+
   // Чого людина на закритій вкладці не бачить, а без того далі не піде.
-  const reasons = places.map((place) => ({
+  const waits = places.map((place) => ({
     tab: place.tab,
-    mark: tabMark(needsOf(place)),
+    mark:
+      reasonsAt(place.type, place.name).length > 0
+        ? ("card.tabRefused" as const)
+        : tabMark(needsOf(place)),
   }))
   const marks = new Map<string, string>(
     TAB_MARKS.flatMap((key) =>
-      reasons.flatMap(({ tab, mark }): [string, string][] =>
+      waits.flatMap(({ tab, mark }): [string, string][] =>
         mark === key ? [[tab, message(key)]] : []
       )
     )
   )
+
+  const notes = new Map<string, string>()
+  for (const { tab } of places) {
+    const count = reasons.filter(({ spot }) => spot?.at.tab === tab).length
+    if (count > 0)
+      notes.set(tab, message("card.tabReasons", { count: String(count) }))
+  }
 
   // Поле видно, а редактора немає: відмову каже смуга, тож вона називає й поле.
   const refusedView =
@@ -1395,13 +1562,45 @@ export function CardScreen(props: {
   const loadFailure = useFormCode(object, form)
   const actions = useRef<HTMLDivElement | null>(null)
   // Дія чи відкритий вибір зникли — фокус лишається в картці.
-  const onFocus = useReturnFocus(() => () => [root.current])
+  const returnFocus = useReturnFocus(() => () => [root.current])
+  const [goal, setGoal] = useState<LinesGoal>()
+  // Натиск «До наступної» сам забирає фокус із поля, тож місце тримаємо тут.
+  const lastSpot = useRef<CardSpot>(undefined)
+  const onFocus = (event: FocusEvent) => {
+    returnFocus(event)
+    // Подія React іде й з порталу: вікно з карткою цілі має свої поля.
+    if (root.current?.contains(event.target) === true)
+      lastSpot.current = spotAt(event.target, places) ?? lastSpot.current
+  }
+  const goTo = (spot: CardSpot) => {
+    const { at, rowId, column } = spot
+    lastSpot.current = spot
+    show(at.tab, () => {
+      if (at.type === "section")
+        return setGoal({ section: at.name, rowId, column })
+      const slot = [
+        ...(root.current?.querySelectorAll<HTMLElement>("[data-field-slot]") ??
+          []),
+      ].find((one) => one.dataset.fieldSlot === at.name)
+      slot?.querySelector<HTMLElement>("[data-field]")?.focus()
+      slot?.scrollIntoView?.({ block: "nearest" })
+    })
+  }
+  const firstSpot = nextReason(draft, onCard, reasons, undefined)
+  const [refusedField] = atField ? refusedFields : []
+  const [refusedSection] = refusedSections
   const asked = useRefusalFocus(
     draft,
     root,
     actions,
-    atField ? refusedFields[0] : refusedSections[0]?.place,
-    show
+    firstSpot !== undefined
+      ? () => goTo(firstSpot)
+      : refusedField !== undefined
+        ? () => goTo({ at: refusedField })
+        : refusedSection !== undefined
+          ? // Про рядки каже їхня таблиця: місця в них сервер певно не називає.
+            () => show(refusedSection.place.tab, () => {})
+          : undefined
   )
   const acts = cardActs(draft, form, asked, () => setInputLost(false), discard)
   const objectTitle = useObjectTitles()(entry, folder)
@@ -1472,7 +1671,15 @@ export function CardScreen(props: {
         entry,
         rowScope,
         posting,
-        refusal: atField || refusedSections.length > 0 ? undefined : error,
+        refusal:
+          reasons.length === 0 && (atField || refusedSections.length > 0)
+            ? undefined
+            : error,
+        reasons,
+        onNext:
+          firstSpot === undefined
+            ? undefined
+            : () => goTo(nextReason(draft, onCard, reasons, lastSpot.current)!),
         sections: shownSections.map(({ section }) => section),
         refusedSections: refusedSections.map(({ section: s }) =>
           title(`catalog.${object}.${s.name}`, s.title, s.name)
@@ -1524,6 +1731,7 @@ export function CardScreen(props: {
           layout,
           open,
           marks,
+          notes,
           onOpen: choose,
           movements: withMovements
             ? createElement(Movements, {
@@ -1546,6 +1754,7 @@ export function CardScreen(props: {
               refsReading,
               posting,
               needs: fieldNeeds(columnOf(name), waiting, catalog),
+              reasons: reasonsAt("field", name),
             }),
           table: ({ section: name, columns, readOnly }, alone) => {
             const section = sectionNamed(name)
@@ -1574,6 +1783,9 @@ export function CardScreen(props: {
                             : 0,
                         }),
                   refusalLead: refusalLead(lines.error, draft),
+                  reasons: reasonsAt("section", name),
+                  refusal: reasons.length === 0 ? undefined : error,
+                  goal,
                   rowScope,
                   header: draft.values,
                   change,
