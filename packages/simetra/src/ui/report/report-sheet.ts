@@ -2,6 +2,8 @@ import { Copy, Minus, Plus } from "lucide-react"
 import {
   createElement,
   Fragment,
+  memo,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -83,6 +85,10 @@ interface CellMenu {
   readonly label: string
 }
 
+/** The measure of a column with the names over it: «January · Quantity». */
+export const columnTitle = ({ over, title }: SheetPart["columns"][number]) =>
+  over === "" ? title : `${over} · ${title}`
+
 const collapseKey = (part: string, row: string) => `${part} ${row}`
 
 /** Рядки поза згорнутими групами. */
@@ -147,6 +153,14 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       if (!next.delete(key)) next.add(key)
       return next
     })
+  // Сталий: із новим на кожен рендер стрілка малювала б наново всі рядки.
+  const onToggle = useCallback((part: SheetPart, row: SheetRow) => {
+    toggle(part, row)
+    // Після миші стрілки діють далі: фокус — на назві групи.
+    const place = { part: part.key, row: row.key, column: 0 }
+    setActive(place)
+    wanted.current = place
+  }, [])
   const openLevels = (part: SheetPart, levels: number) =>
     setClosed((now) => {
       const next = new Set(now)
@@ -285,7 +299,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     // Нижній аркуш телефона накриває натиснутий рядок: чиє число, каже підпис.
     const group = row.groups[row.level - 1]
     const name = group === undefined ? message("result.total") : cellText(group)
-    return `${name} · ${part.columns[column]!.title}: ${text}`
+    return `${name} · ${columnTitle(part.columns[column]!)}: ${text}`
   }
   const openMenu = (place: Place): boolean => {
     const press = pressOf(place)
@@ -483,37 +497,35 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
             createElement("h2", null, message("report.empty")),
             createElement("p", null, message("report.emptyHint"))
           )
-        : parts.map((part, at) =>
-            createElement(PartTable, {
-              key: part.key,
-              part,
-              label: part.caption ?? props.label,
-              rows: shown[at]!,
-              names: nameColumns(part),
-              area,
-              closed,
-              tabStop:
-                tabStop?.at === at
-                  ? placeKey({
-                      part: part.key,
-                      row: shown[at]![tabStop.index]!.key,
-                      column: tabStop.column,
-                    })
-                  : undefined,
-              onScroller: (scroll) =>
-                void (scroll === undefined
-                  ? scrollers.current.delete(part.key)
-                  : scrollers.current.set(part.key, scroll)),
-              onActive: setActive,
-              onToggle: (row) => {
-                toggle(part, row)
-                // Після миші стрілки діють далі: фокус — на назві групи.
-                const place = { part: part.key, row: row.key, column: 0 }
-                setActive(place)
-                wanted.current = place
-              },
-              onLevels: (levels) => openLevels(part, levels),
-            })
+        : createElement(
+            "div",
+            { className: "simetra-sheet__parts" },
+            parts.map((part, at) =>
+              createElement(PartTable, {
+                key: part.key,
+                part,
+                label: part.caption ?? props.label,
+                rows: shown[at]!,
+                names: nameColumns(part),
+                area,
+                closed,
+                tabStop:
+                  tabStop?.at === at
+                    ? placeKey({
+                        part: part.key,
+                        row: shown[at]![tabStop.index]!.key,
+                        column: tabStop.column,
+                      })
+                    : undefined,
+                onScroller: (scroll) =>
+                  void (scroll === undefined
+                    ? scrollers.current.delete(part.key)
+                    : scrollers.current.set(part.key, scroll)),
+                onActive: setActive,
+                onToggle,
+                onLevels: (levels) => openLevels(part, levels),
+              })
+            )
           )
     ),
     createElement(MenuAt<CellMenu>, {
@@ -545,7 +557,7 @@ interface PartTableProps {
   tabStop: string | undefined
   onScroller(scroll: ((index: number) => void) | undefined): void
   onActive(place: Place): void
-  onToggle(row: SheetRow): void
+  onToggle(part: SheetPart, row: SheetRow): void
   onLevels(levels: number): void
 }
 
@@ -579,6 +591,7 @@ function PartTable(props: PartTableProps): ReactElement {
           })
         )
   const measureRows = Math.max(part.head.length, 1)
+  const stop = props.tabStop === undefined ? undefined : placeOf(props.tabStop)
   return createElement(
     "table",
     {
@@ -588,11 +601,17 @@ function PartTable(props: PartTableProps): ReactElement {
       // У DOM лише вікно рядків, тож число каже сама таблиця.
       "aria-rowcount": rows.length + measureRows,
       "data-part": part.key,
+      "data-table": part.isTable ? "" : undefined,
+      "data-empty": part.isEmpty ? "" : undefined,
       onFocus,
     },
     part.caption === undefined
       ? null
-      : createElement("caption", null, part.caption),
+      : createElement(
+          "caption",
+          null,
+          createElement("span", null, part.caption)
+        ),
     createElement(
       "thead",
       { ref: head },
@@ -673,7 +692,7 @@ function PartTable(props: PartTableProps): ReactElement {
               part,
               names,
               isOpen: !closed.has(collapseKey(part.key, row.key)),
-              tabStop: props.tabStop,
+              stop: stop?.row === row.key ? stop.column : undefined,
               onActive: props.onActive,
               onToggle: props.onToggle,
             })
@@ -745,15 +764,21 @@ function Gutter(props: {
 
 const EMPTY_CELL: SheetCell = { type: "missing", reason: "none" }
 
-function Row(props: {
+/**
+ * Рядок таблиці. Прокрутка й стрілки малюють лише змінені: у широкій таблиці
+ * рядок — сотня клітинок. Усе, що міняє його вигляд, — у властивостях: новий
+ * результат, правило оформлення чи палітра дають нові `row` і `part`.
+ */
+const Row = memo(function Row(props: {
   row: SheetRow
   index: number
   part: SheetPart
   names: number
   isOpen: boolean
-  tabStop: string | undefined
+  /** The column of the only cell the `Tab` stops at, when it is in this row. */
+  stop: number | undefined
   onActive(place: Place): void
-  onToggle(row: SheetRow): void
+  onToggle(part: SheetPart, row: SheetRow): void
 }) {
   const { row, part, names, isOpen } = props
   const { message } = useTexts()
@@ -765,7 +790,7 @@ function Row(props: {
     const key = placeKey(at)
     return {
       "data-place": key,
-      tabIndex: props.tabStop === key ? 0 : -1,
+      tabIndex: props.stop === column ? 0 : -1,
       onFocus: () => props.onActive(at),
     }
   }
@@ -813,7 +838,7 @@ function Row(props: {
               isOpen,
               depth: part.depth,
               name: isTotal ? "" : cellText(row.groups[own]!),
-              onToggle: () => props.onToggle(row),
+              onToggle: () => props.onToggle(part, row),
             })
           )
         : null,
@@ -850,7 +875,7 @@ function Row(props: {
       })
     )
   )
-}
+})
 
 function Content(props: { cell: SheetCell; plain: boolean }) {
   const { cell, plain } = props
@@ -897,7 +922,11 @@ const CANDIDATES = 3
  * Невидимий рядок із найдовшими значеннями кожної колонки. У DOM лише вікно
  * рядків, і без нього ширина стрибала б під час гортання.
  */
-function Sizer(props: { part: SheetPart; names: number; gutter: boolean }) {
+const Sizer = memo(function Sizer(props: {
+  part: SheetPart
+  names: number
+  gutter: boolean
+}) {
   const { part, names } = props
   const { message } = useTexts()
   const cellText = useCellText()
@@ -962,4 +991,4 @@ function Sizer(props: { part: SheetPart; names: number; gutter: boolean }) {
       )
     )
   )
-}
+})

@@ -33,6 +33,7 @@ import {
 } from "./readers"
 import { equalValue } from "./snapshot"
 import { requestOf, type RegisterPageQuery } from "./source"
+import { bad, isRecord, ownValues, unknownFields } from "./snapshot-values"
 import type { Flight } from "./sync/flight"
 import type {
   CloseReason,
@@ -88,6 +89,8 @@ export interface ResultForm {
   readonly specKey: string
   /** The register name: the target of every read of the view. */
   readonly register: ObjectName
+  /** The columns of the source. */
+  readonly columns: readonly CatalogEntryAttribute[]
   /** Without `limit`: the step belongs to the view, not to the form. */
   readonly query: Omit<RegisterPageQuery, "limit" | "offset">
   readonly include: readonly IncludeStep[]
@@ -152,6 +155,74 @@ export interface HeldResult {
   readonly start: number
   /** The request that answered: the first rights snapshot spares its own. */
   readonly request: number | undefined
+}
+
+/** What a preload of a result has read, as `PreloadedView` of a view. */
+export type PreloadedResult = Pick<ResultSnapshot, "status" | "rows">
+
+/**
+ * A ready held result in a core snapshot. The rows of its `include` targets are
+ * in `objects`: which ones, the values of the rows say. The keys of the rows
+ * are not sent: the form counts them again.
+ */
+export interface HeldResultSnapshot {
+  readonly spec: ResultSpec
+  readonly rows: readonly Values[]
+  /** The names of the unknown values of a row, by its place. */
+  readonly unknown?: Readonly<Record<string, readonly string[]>>
+  readonly step: ResultStep
+  readonly hasMore: boolean
+  readonly atLimit: boolean
+}
+
+export function heldSnapshot(
+  { spec }: ResultForm,
+  { rows, step, hasMore, atLimit }: HeldResult
+): HeldResultSnapshot {
+  const unknown = rows.flatMap(({ values }, at) => {
+    const names = unknownFields(values)
+    return names.length === 0 ? [] : [[at, names] as const]
+  })
+  return {
+    ...{ spec, rows: rows.map(({ values }) => values) },
+    ...(unknown.length === 0 ? {} : { unknown: Object.fromEntries(unknown) }),
+    ...{ step, hasMore, atLimit },
+  }
+}
+
+/** The rows of a snapshot as the view holds them, before any write. */
+export function parseHeld(
+  form: ResultForm,
+  raw: Record<string, unknown>
+): Omit<HeldResult, "start"> {
+  const { rows, unknown = {}, hasMore, atLimit } = raw
+  const step = RESULT_STEPS.find((one) => one === raw.step)
+  if (
+    !Array.isArray(rows) ||
+    !isRecord(unknown) ||
+    step === undefined ||
+    rows.length > step ||
+    typeof hasMore !== "boolean" ||
+    typeof atLimit !== "boolean" ||
+    (hasMore && atLimit)
+  )
+    return bad(what`a result`)
+  return {
+    rows: Object.freeze(
+      (rows as unknown[]).map((row, at) => {
+        const values = isRecord(row)
+          ? ownValues(
+              form.columns,
+              row,
+              Object.hasOwn(unknown, at) ? unknown[at] : undefined
+            )
+          : undefined
+        if (values === undefined) return bad(what`a result row`)
+        return Object.freeze({ key: form.keyOf(values, at), values })
+      })
+    ),
+    ...{ step, hasMore, atLimit, request: undefined },
+  }
 }
 
 const NO_ROWS: readonly ResultRow[] = Object.freeze([])
@@ -228,6 +299,7 @@ export function resultFormOf(
       include.map((step) => step.attribute).sort(),
     ]),
     register: spec.object,
+    columns: source.columns,
     query,
     include,
     keyOf(values, at) {
