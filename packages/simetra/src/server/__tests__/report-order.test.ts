@@ -97,13 +97,19 @@ async function formed(
     string,
     Record<string, string | null | { name: string; date: string | null }>
   > = {},
-  shown = "closing"
+  shown = "closing",
+  // Скільки останніх груп — групи колонок.
+  cols = 0
 ) {
+  const named = groups.map((name) => ({ field: field(name) }))
   const settings: ReportSettings = {
     variant: report().variants[0]!.id,
     period: { from: null, to: null },
     parts: [
-      { rows: [{ groups: groups.map((name) => ({ field: field(name) })) }] },
+      {
+        rows: [{ groups: named.slice(0, groups.length - cols) }],
+        ...(cols === 0 ? {} : { cols: [{ groups: named.slice(-cols) }] }),
+      },
     ],
     measures: [measure(shown)],
     order: order.map(([by, direction]) => ({ by, direction })),
@@ -145,19 +151,16 @@ async function formed(
         ])
       )
       return Promise.resolve(
-        rows.map(([key, value = "1"]) => {
-          const collapsed =
-            groups.length -
-            Object.keys(key).filter((c) => c !== "place_owner_type").length
-          return {
-            key: JSON.stringify({ ...absent, ...key }),
-            n: "1",
-            level: String(2 ** collapsed - 1),
-            sum: JSON.stringify(
-              Object.fromEntries(wanted.map((id) => [id, value]))
-            ),
-          }
-        })
+        rows.map(([key, value = "1"]) => ({
+          key: JSON.stringify({ ...absent, ...key }),
+          n: "1",
+          level: String(
+            groups.reduce((n, g) => n * 2 + (FIELDS[g] in key ? 0 : 1), 0)
+          ),
+          sum: JSON.stringify(
+            Object.fromEntries(wanted.map((id) => [id, value]))
+          ),
+        }))
       )
     }
   )
@@ -381,5 +384,65 @@ it("a field the report does not group by has no effect", async () => {
     "",
     "1",
     "2",
+  ])
+})
+
+// Мутації: показник упорядковує й колонки; пари зводить сирий текст ключа.
+it("a measure orders the rows by their total and never the columns; a field orders both", async () => {
+  const pair = (rating?: number, amount?: string, value?: string): Row => [
+    {
+      ...(rating === undefined ? {} : { place_rating: rating }),
+      ...(amount === undefined ? {} : { place_amount: amount }),
+    },
+    value,
+  ]
+  const rows = [
+    pair(1, "2.0", "9"),
+    pair(2, "1.0", "4"),
+    pair(2, "2.0", "3"),
+    // Перша колонка впорядкувала б рядки навпаки.
+    pair(1, "1.0", "-7"),
+    pair(3, "1.0", "0"),
+    pair(1, undefined, "2"),
+    pair(2, undefined, "7"),
+    pair(3, undefined, "0"),
+    pair(undefined, "2.00", "12"),
+    pair(undefined, "1.00", "-3"),
+    pair(undefined, undefined, "9"),
+  ]
+  const sheet = async (order: Order) => {
+    const { result } = await formed(
+      ["rating", "amount"],
+      rows,
+      order,
+      {},
+      "closing",
+      1
+    )
+    const { columns } = result.parts[0]!
+    return [
+      columns.map(({ path: [part] }) =>
+        part?.value.type === "value" ? part.value.value : ""
+      ),
+      ...result.parts[0]!.rows.map(({ key, cells }) => [
+        key[0]?.value.type === "value" ? key[0].value.value : "",
+        ...cells.map((cell) =>
+          "value" in cell ? cell.value : `?${cell.missing}`
+        ),
+      ]),
+    ]
+  }
+  expect(await sheet([[measure("closing"), "desc"]])).toEqual([
+    ["", "1.00", "2.00"],
+    ["", "9", "-3", "12"],
+    ["2", "7", "4", "3"],
+    ["1", "2", "-7", "9"],
+    // Пари немає, хоч нуль поруч — число.
+    ["3", "0", "0", "?none"],
+  ])
+  expect((await sheet([[field("amount"), "desc"]]))[0]).toEqual([
+    "",
+    "2.00",
+    "1.00",
   ])
 })

@@ -1282,13 +1282,11 @@ const UNSUPPORTED: Readonly<
 > = {
   en: {
     parts: "a second part",
-    cols: "columns",
-    blocks: "a second block of rows",
+    blocks: "a second block of rows or of columns",
   },
   uk: {
     parts: "другої частини",
-    cols: "колонок",
-    blocks: "другого блоку рядків",
+    blocks: "другого блоку рядків чи колонок",
   },
 }
 
@@ -1865,8 +1863,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Звіт ще не формує ${UNSUPPORTED.uk[String(p.feature)] ?? "цього"}`,
     hint: {
-      en: "A report now forms one part with one block of rows: remove this member; declare a second variant or report for another breakdown.",
-      uk: "Зараз звіт формує одну частину з одним блоком рядків: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
+      en: "A report now forms one part with one block of rows and one of columns: remove this member; declare a second variant or report for another breakdown.",
+      uk: "Зараз звіт формує одну частину з одним блоком рядків і одним блоком колонок: приберіть цей член; для іншого розрізу оголосіть другий варіант або звіт.",
     },
   },
   "report.recorder-unavailable": {

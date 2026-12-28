@@ -240,9 +240,18 @@ describe("report checks", () => {
       [
         ["a second part", { parts: [{ rows }, { rows }] }, "parts/1"],
         [
-          "columns",
-          { parts: [{ rows, cols: [{ groups: [{ field: "product" }] }] }] },
-          "parts/0/cols",
+          "a second block of columns",
+          {
+            parts: [
+              {
+                rows,
+                cols: ["product", "company"].map((field) => ({
+                  groups: [{ field }],
+                })),
+              },
+            ],
+          },
+          "parts/0/cols/1",
         ],
         [
           "a second block of rows",

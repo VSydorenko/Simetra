@@ -287,7 +287,7 @@ describe("refusals", () => {
     ).toMatchObject({
       code: "command.invalid",
       error: { path: "settings.parts.1", reason: "report-unsupported" },
-      hint: expect.stringContaining("without `cols`"),
+      hint: expect.stringContaining("one in `cols`"),
     })
   })
 

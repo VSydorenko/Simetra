@@ -371,7 +371,9 @@ describe("reportDrillSettings: the rest of the settings", () => {
     })
     for (const group of [period, { field: field("recorder") }]) {
       expect(by(group)).not.toHaveProperty("order")
-      expect(prepared(by(group))).toMatchObject({ groups: [group] })
+      expect(prepared(by(group))).toMatchObject({
+        parts: [{ rows: [[group]] }],
+      })
     }
     expect(by({ field: field("item") })).toHaveProperty("order")
   })

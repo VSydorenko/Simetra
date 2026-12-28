@@ -519,7 +519,7 @@ export function reportLookShape(naming: ReportNaming) {
 }
 
 /** What the engine does not form yet; the feature a refusal names. */
-export type ReportUnsupported = "parts" | "cols" | "blocks"
+export type ReportUnsupported = "parts" | "blocks"
 
 interface ReportBody {
   parts: {
@@ -587,8 +587,9 @@ export function unsupportedReportSettings(
     found.push({ feature, path })
   if (body.parts.length > 1) add("parts", ["parts", 1])
   body.parts.forEach(({ rows, cols }, p) => {
-    if (cols !== undefined) add("cols", ["parts", p, "cols"])
     if (rows.length > 1) add("blocks", ["parts", p, "rows", 1])
+    if (cols !== undefined && cols.length > 1)
+      add("blocks", ["parts", p, "cols", 1])
   })
   return found
 }

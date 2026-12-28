@@ -23,7 +23,7 @@ import {
   type SourceNarrowing,
 } from "./read"
 import type { LevelsBalance } from "./read-balance"
-import { turnoversOf, type ResolvedReport } from "./report"
+import { turnoversOf, type ReportCrossing, type ResolvedReport } from "./report"
 
 /**
  * Суд і межі звіту в його транзакції, до чисел (спека звітів §5.4 «Період»,
@@ -153,7 +153,7 @@ export async function reportMoments(
  * filters and scopes.
  */
 export function reportSource(
-  resolved: ResolvedReport,
+  resolved: ReportCrossing,
   { scopes }: ReportAccess,
   { from, to }: ReportMoments
 ): Pick<RegisterLevelsQuery, "register" | "source" | "where" | "narrow"> & {

@@ -1,4 +1,5 @@
 import {
+  REPORT_ROWS_MAX,
   compareRows,
   fieldOrderable,
   filterCollator,
@@ -10,9 +11,11 @@ import {
   type FieldDescriptor,
   type FilterCollator,
   type OrderBy,
+  type ReportCell,
   type ReportKeyPart,
   type ReportKeyValue,
   type ReportResult,
+  type ReportResultPart,
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
@@ -22,9 +25,15 @@ import type { ReportAccess, ReportMoments } from "./report-access"
 import {
   isReferenceColumn,
   reportNumbers,
-  type NumbersRow,
+  type CrossingNumbers,
+  type NumbersPair,
 } from "./report-numbers"
-import type { ResolvedReport } from "./report"
+import {
+  reportCrossing,
+  type ReportGroup,
+  type ReportPart,
+  type ResolvedReport,
+} from "./report"
 
 /**
  * Результат звіту з його чисел (спека звітів §5.4 «Порядок», §5.5): назви
@@ -32,6 +41,16 @@ import type { ResolvedReport } from "./report"
  * немає, порівняння — за десятковим текстом, правилом порядку списку
  * (`compareRows` T0).
  */
+
+/**
+ * Рядок або колонка блоку: ключ із назвами й те, за чим вони стоять. Рядок
+ * береться з підсумкової колонки, колонка — з рядка підсумку.
+ */
+interface Line extends Pick<NumbersPair, "raw" | "place"> {
+  key: ReportKeyPart[]
+  /** Клітинка показника, за яким упорядковано; у колонок її немає. */
+  cell?: (measure: string) => ReportCell
+}
 
 /** Видимі рядки цілі за `id`; назва `null` — ціль її не має. */
 type Names = ReadonlyMap<string, { presentation: string | null; date?: string }>
@@ -67,11 +86,11 @@ function dateAttributeOf(object: RuntimeObject): RuntimeAttribute | undefined {
  */
 async function targetsOf(
   catalog: RuntimeCatalog,
-  rows: readonly NumbersRow[],
+  keys: Iterable<readonly ReportKeyPart[]>,
   run: ReadStatementRunner
 ): Promise<Targets> {
   const ids = new Map<string, Set<string>>()
-  for (const { key } of rows) {
+  for (const key of keys) {
     for (const { value } of key) {
       if (value.type !== "ref" || value.ref === null) continue
       const name = targetName(value.ref)
@@ -125,7 +144,7 @@ const describe = (attribute: RuntimeAttribute): FieldDescriptor => ({
   attribute,
 })
 
-type Comparator = (a: NumbersRow, b: NumbersRow) => number
+type Comparator = (a: Line, b: Line) => number
 type Direction = OrderBy[number]["direction"]
 
 /**
@@ -136,7 +155,7 @@ function step(
   field: FieldDescriptor,
   direction: Direction,
   collator: FilterCollator,
-  valueOf: (row: NumbersRow) => unknown,
+  valueOf: (row: Line) => unknown,
   nulls?: "last"
 ): Comparator {
   const compare = compareRows(
@@ -170,7 +189,7 @@ const placeOf = (value: ReportKeyValue): number =>
  */
 function fieldSteps(
   resolved: ResolvedReport,
-  group: ResolvedReport["groups"][number],
+  group: ReportGroup,
   direction: Direction,
   collator: FilterCollator,
   targets: Targets
@@ -193,8 +212,8 @@ function fieldSteps(
       ),
     ]
   }
-  const valueOf = ({ key }: NumbersRow) => key.at(-1)!.value
-  const targetOf = (row: NumbersRow) => {
+  const valueOf = ({ key }: Line) => key.at(-1)!.value
+  const targetOf = (row: Line) => {
     const value = valueOf(row)
     return "ref" in value && value.ref !== null
       ? targetName(value.ref)
@@ -238,28 +257,32 @@ function fieldSteps(
   ]
 }
 
-/** Порівняння братів рівня, який додає групу `group`. */
+/**
+ * Порівняння братів рівня, який додає групу `group`. Показник упорядковує лише
+ * рядки: колонки періодів мусять іти за часом.
+ */
 function siblings(
   resolved: ResolvedReport,
-  group: ResolvedReport["groups"][number],
+  group: ReportGroup,
   collator: FilterCollator,
   targets: Targets
 ): Comparator {
   const byField = (direction: Direction) =>
     fieldSteps(resolved, group, direction, collator, targets)
   const order = resolved.settings.order ?? []
+  const measures = new Set(resolved.report.measures.map(({ id }) => id))
   const steps = order.flatMap(({ by, direction }) => {
     if (by === group.field) return byField(direction)
     // Поле іншого рівня в братів однакове чи відсутнє.
-    if (!resolved.measures.some(({ id }) => id === by)) return []
+    if (!measures.has(by)) return []
     return [
       step(
         describe(reportCellAttribute(by)),
         direction,
         collator,
-        ({ measures }) => {
-          const cell = measures.get(by)!
-          return "value" in cell ? cell.value : null
+        ({ cell: cellOf }) => {
+          const cell = cellOf?.(by)
+          return cell !== undefined && "value" in cell ? cell.value : null
         },
         "last"
       ),
@@ -293,45 +316,114 @@ const pathOf = (resolved: ResolvedReport, key: readonly ReportKeyPart[]) =>
     })
   )
 
-/** Дерево рядків, розкладене пласко: батько перед дітьми, підсумок перший. */
+/** Дерево рядків чи колонок пласко: батько перед дітьми, підсумок перший. */
 function inOrder(
   resolved: ResolvedReport,
-  rows: readonly NumbersRow[],
+  groups: readonly ReportGroup[],
+  lines: readonly Line[],
   targets: Targets,
   collator: FilterCollator
-): NumbersRow[] {
-  const children = new Map<string, NumbersRow[]>()
-  let root: NumbersRow | undefined
-  for (const row of rows) {
-    if (row.key.length === 0) {
-      root = row
+): Line[] {
+  const children = new Map<string, Line[]>()
+  let root: Line | undefined
+  for (const line of lines) {
+    if (line.key.length === 0) {
+      root = line
       continue
     }
-    const parent = pathOf(resolved, row.key.slice(0, -1))
+    const parent = pathOf(resolved, line.key.slice(0, -1))
     const siblings = children.get(parent)
-    if (siblings === undefined) children.set(parent, [row])
-    else siblings.push(row)
+    if (siblings === undefined) children.set(parent, [line])
+    else siblings.push(line)
   }
-  const compare = resolved.groups.map((group) =>
+  const compare = groups.map((group) =>
     siblings(resolved, group, collator, targets)
   )
-  const out: NumbersRow[] = []
-  const visit = (row: NumbersRow) => {
-    out.push(row)
-    const own = children.get(pathOf(resolved, row.key))
-    own?.sort(compare[row.key.length]).forEach(visit)
+  const out: Line[] = []
+  const visit = (line: Line) => {
+    out.push(line)
+    const own = children.get(pathOf(resolved, line.key))
+    own?.sort(compare[line.key.length]).forEach(visit)
   }
   if (root !== undefined) visit(root)
   // Загублений рядок читався б як менший підсумок.
-  if (out.length !== rows.length)
+  if (out.length !== lines.length)
     throw new Error("a row of the report has no parent")
   return out
+}
+
+/** Числа перетину таблицею: колонки спільні для всіх рядків. */
+function tableOfPairs(
+  resolved: ResolvedReport,
+  part: ReportPart,
+  { pairs, cellOf }: CrossingNumbers,
+  targets: Targets,
+  collator: FilterCollator
+): ReportResultPart {
+  const [rowGroups, colGroups] = [part.rows[0]!, part.cols[0]]
+  const naming = (key: readonly ReportKeyPart[]) =>
+    key.map((one) => ({ ...one, value: named(one.value, targets) }))
+  // Той самий `pathOf` зводить пари з рядками й колонками: `1.0` і `1.00` —
+  // одна група, хоч база пише їх на різних рівнях по-різному.
+  const at = (row: readonly ReportKeyPart[], col: readonly ReportKeyPart[]) =>
+    `${pathOf(resolved, row)} ${pathOf(resolved, col)}`
+  const values = new Map(
+    pairs.map((pair) => [at(pair.row, pair.col), pair.values])
+  )
+  const rows = inOrder(
+    resolved,
+    rowGroups,
+    pairs
+      .filter(({ col }) => col.length === 0)
+      .map((pair) => ({
+        ...pair,
+        key: naming(pair.row),
+        cell: (id) => cellOf({ row: pair.row.length, col: 0 }, id, pair.values),
+      })),
+    targets,
+    collator
+  )
+  const cols: Pick<Line, "key">[] =
+    colGroups === undefined
+      ? [{ key: [] }]
+      : inOrder(
+          resolved,
+          colGroups,
+          pairs
+            .filter(({ row }) => row.length === 0)
+            .map((pair) => ({ ...pair, key: naming(pair.col) })),
+          targets,
+          collator
+        )
+  const columns = cols.flatMap(({ key }) =>
+    part.shown.map((measure) => ({ block: 0, measure, path: key }))
+  )
+  return {
+    columns: columns.map((column, i) => ({
+      // Список має по колонці на показник, а в таблиці їх стільки, скільки
+      // ланцюгів.
+      id: colGroups === undefined ? column.measure : `c${i}`,
+      ...column,
+    })),
+    rows: rows.map(({ key }) => ({
+      block: 0,
+      level: key.length,
+      key,
+      cells: columns.map(({ measure, path }) =>
+        cellOf(
+          { row: key.length, col: path.length },
+          measure,
+          values.get(at(key, path))
+        )
+      ),
+    })),
+  }
 }
 
 /**
  * Forms the result in the caller's transaction, after the judgment and the
  * moments: the numbers, the names of the references they are grouped by, the
- * order of the rows and the snapshot of what was applied.
+ * order of the rows and of the columns and the snapshot of what was applied.
  */
 export async function reportResult(
   catalog: RuntimeCatalog,
@@ -340,17 +432,23 @@ export async function reportResult(
   moments: ReportMoments,
   run: ReadStatementRunner
 ): Promise<ReportResult | { error: CommandError }> {
-  const numbers = await reportNumbers(catalog, resolved, access, moments, run)
+  // Частина й блоки одні: решту відхиляє `prepareReport`.
+  const part = resolved.parts[0]!
+  const numbers = await reportNumbers(
+    catalog,
+    reportCrossing(resolved, part, part.rows[0]!, part.cols[0]),
+    access,
+    moments,
+    run,
+    { part: 0, max: REPORT_ROWS_MAX }
+  )
   if ("error" in numbers) return numbers
-  const targets = await targetsOf(catalog, numbers, run)
-  const rows = numbers.map((row) => ({
-    ...row,
-    key: row.key.map((part) => ({
-      ...part,
-      value: named(part.value, targets),
-    })),
-  }))
-  const { report, source, settings, shown } = resolved
+  const targets = await targetsOf(
+    catalog,
+    numbers.pairs.flatMap(({ row, col }) => [row, col]),
+    run
+  )
+  const { report, source, settings } = resolved
   return {
     applied: {
       report: report.id,
@@ -363,22 +461,14 @@ export async function reportResult(
           : [{ source: source.id, ids: [...access.scopes] }],
       formedAt: access.now,
     },
-    // Частина й блок одні: решту відхиляє `prepareReport`.
     parts: [
-      {
-        columns: shown.map((id) => ({ id, block: 0, measure: id, path: [] })),
-        rows: inOrder(
-          resolved,
-          rows,
-          targets,
-          filterCollator(catalog.sortLanguage)
-        ).map(({ key, measures }) => ({
-          block: 0,
-          level: key.length,
-          key,
-          cells: shown.map((id) => measures.get(id)!),
-        })),
-      },
+      tableOfPairs(
+        resolved,
+        part,
+        numbers,
+        targets,
+        filterCollator(catalog.sortLanguage)
+      ),
     ],
   }
 }

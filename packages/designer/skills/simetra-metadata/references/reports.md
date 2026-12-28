@@ -94,10 +94,12 @@ SQL, view or totals in application code for it.
   year `0000` is refused.
 - `parts`: the tables of the report, one under another. A part has blocks of
   rows: `[{ "rows": [{ "groups": [{ "field": "warehouse" }] }] }]`;
-  `"groups": []` gives the grand total only. Its own `measures` replace those of
+  `"groups": []` gives the grand total only. `cols` has the same form and makes
+  the part a table: `"cols": [{ "groups": [{ "field": "period", "step": "month"
+  }] }]`; a block of columns needs at least one group. Its own `measures` replace those of
   the variant.
 - **Not formed yet**, refused as `report.unsupported`: a second part, a second
-  block of rows and columns (`cols`).
+  block of rows and a second block of columns.
 - A group is `{ "field": "<name>" }`; a group by `period` is
   `{ "field": "period", "step": "month" }` (`report.period-step`), see
   "Period and document".

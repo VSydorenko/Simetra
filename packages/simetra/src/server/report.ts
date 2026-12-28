@@ -54,6 +54,30 @@ type ReportMeasure = RuntimeReport["measures"][number]
 export const componentsOf = (measure: ReportMeasure): string[] =>
   "formula" in measure ? formulaMeasures(measure.formula) : []
 
+/** A group of rows or of columns and the attribute of the source under it. */
+export interface ReportGroup {
+  field: string
+  attribute: string
+  step?: ReportPeriodStep
+}
+
+/** A part of a request resolved against the catalog. */
+export interface ReportPart {
+  /** Groups of every block. */
+  rows: ReportGroup[][]
+  /** The same of the columns; without blocks the part is a list. */
+  cols: ReportGroup[][]
+  /** Measures the part shows, in order: its own or the shared ones. */
+  shown: string[]
+  /**
+   * Everything the answer is computed from: the shown measures, the measures
+   * of `order` and their components, in the declared order.
+   */
+  measures: RuntimeReport["measures"]
+  /** Whether `measures` need a balance: `opening` or `closing`. */
+  balance: boolean
+}
+
 /** A request resolved against the catalog. */
 export interface ResolvedReport {
   report: RuntimeReport
@@ -62,28 +86,10 @@ export interface ResolvedReport {
   table: RuntimeRegister["virtualTables"][number]
   /** The full settings, by `id`, whatever form the request had. */
   settings: ReportSettings
-  /** Measures the part shows, in order: its own or the shared ones. */
-  shown: string[]
-  /**
-   * Groups in order, each with the attribute of the source. The key of a group
-   * is the field with its step (`reportGroupKey`): one field may stand twice.
-   */
-  groups: { field: string; attribute: string; step?: ReportPeriodStep }[]
+  /** In the order of the settings. */
+  parts: ReportPart[]
   /** Columns of the fields by `id`, `period` and an available `recorder` too. */
   columns: ReadonlyMap<string, RuntimeAttribute>
-  /**
-   * How the report is cut in time; absent when neither a group names `period`
-   * or `recorder` nor a filter names `recorder`.
-   */
-  time?: {
-    /** `turnoversByPeriod` of the register. */
-    table: RuntimeRegister["virtualTables"][number]
-    periodicity: TurnoverPeriodicity
-    /** The finest step of the groups by `period`. */
-    step?: ReportPeriodStep
-  }
-  /** Whether `measures` need a balance: `opening` or `closing`. */
-  balance: boolean
   /** The one document the filters hold the report to. */
   document?: {
     /** Kind label: the value of the type column of the pair. */
@@ -92,13 +98,67 @@ export interface ResolvedReport {
     /** `where` without the conditions on the document. */
     rest?: Filter
   }
-  /**
-   * Everything the answer is computed from: the shown measures, the measures
-   * of `order` and their components, in the declared order.
-   */
-  measures: RuntimeReport["measures"]
   /** The filters joined by `and`, over attribute names of the source. */
   where?: Filter
+}
+
+/**
+ * One block of rows across one block of columns: what one statement of numbers
+ * reads.
+ */
+export interface ReportCrossing
+  extends
+    Omit<ResolvedReport, "parts">,
+    Pick<ReportPart, "shown" | "measures" | "balance"> {
+  /** Groups of the rows, then of the columns. */
+  groups: ReportGroup[]
+  /** How many of `groups` are of the rows. */
+  rowGroups: number
+  /**
+   * How the numbers are cut in time; absent when neither a group names
+   * `period` or `recorder` nor a filter names `recorder`.
+   */
+  time?: {
+    /** `turnoversByPeriod` of the register. */
+    table: RuntimeRegister["virtualTables"][number]
+    periodicity: TurnoverPeriodicity
+    /** The finest step of the groups by `period`. */
+    step?: ReportPeriodStep
+  }
+}
+
+/** The crossing of two blocks of a part; a list has no block of columns. */
+export function reportCrossing(
+  resolved: Omit<ResolvedReport, "parts">,
+  { shown, measures, balance }: ReportPart,
+  rows: ReportGroup[],
+  cols: ReportGroup[] = []
+): ReportCrossing {
+  const { register, settings } = resolved
+  const groups = [...rows, ...cols]
+  const byRecorder =
+    groups.some(({ field }) => reportStandardFieldOf(field) === "recorder") ||
+    reportStandardPlaces(
+      { parts: [], filters: settings.filters },
+      reportStandardFieldOf
+    ).length > 0
+  const step = finestPeriodStep(groups)
+  const periodicity = byRecorder ? "recorder" : step
+  return {
+    ...resolved,
+    ...{ shown, measures, balance, groups, rowGroups: rows.length },
+    ...(periodicity === undefined
+      ? {}
+      : {
+          time: {
+            table: register.virtualTables.find(
+              (t) => t.kind === "turnoversByPeriod"
+            )!,
+            periodicity,
+            ...(step === undefined ? {} : { step }),
+          },
+        }),
+  }
 }
 
 /**
@@ -106,7 +166,7 @@ export interface ResolvedReport {
  * balances has no table without a period: its turnovers by month add up to the
  * same numbers, because the period is not a group.
  */
-export function turnoversOf({ time, table, register }: ResolvedReport): {
+export function turnoversOf({ time, table, register }: ReportCrossing): {
   table: RuntimeRegister["virtualTables"][number]
   periodicity?: TurnoverPeriodicity
 } {
@@ -244,13 +304,20 @@ function resolve(
   const attributeOf = (field: string, path?: string): string =>
     columns.get(field)?.name ?? invalid(path)
 
-  // Частина одна, блок рядків один: решту відхилено вище.
-  const part = settings.parts[0]!
-  const groups = part.rows[0]!.groups.map(({ field, step }, g) => ({
-    field,
-    attribute: attributeOf(field, `settings.parts.0.rows.0.groups.${g}.field`),
-    ...(step === undefined ? {} : { step }),
-  }))
+  const groupsOf = settings.parts.map(({ rows, cols = [] }, p) => {
+    const blocks = (side: "rows" | "cols", list: typeof rows) =>
+      list.map(({ groups }, b) =>
+        groups.map(({ field, step }, g) => ({
+          field,
+          attribute: attributeOf(
+            field,
+            `settings.parts.${p}.${side}.${b}.groups.${g}.field`
+          ),
+          ...(step === undefined ? {} : { step }),
+        }))
+      )
+    return { rows: blocks("rows", rows), cols: blocks("cols", cols) }
+  })
 
   const measures = new Map(report.measures.map((m) => [m.id, m]))
   const known = (list: readonly string[], at: string) =>
@@ -258,30 +325,48 @@ function resolve(
       if (!measures.has(id)) invalid(`${at}.${i}`)
     })
   known(settings.measures, "settings.measures")
-  known(part.measures ?? [], "settings.parts.0.measures")
-  const shown = part.measures ?? settings.measures
+  settings.parts.forEach((part, p) =>
+    known(part.measures ?? [], `settings.parts.${p}.measures`)
+  )
   const ordered = (settings.order ?? []).flatMap(({ by }, i) => {
     if (measures.has(by)) return [by]
     attributeOf(by, `settings.order.${i}.by`)
     return []
   })
-
-  const named = [...shown, ...ordered]
   const components = (id: string) => componentsOf(measures.get(id)!)
-  const within = withinAggregateLimit(named, components, (id) => {
-    const measure = measures.get(id)!
-    return "formula" in measure
-      ? undefined
-      : [measure.source, measure.resource, measure.value]
-  })
-  if (!within) {
-    invalid(
-      part.measures === undefined
-        ? "settings.measures"
-        : "settings.parts.0.measures"
-    )
+  const facts: ReportMeasureFacts = {
+    componentsOf: (id) => (measures.has(id) ? components(id) : []),
+    valueOf: (id) => {
+      const measure = measures.get(id)
+      return measure === undefined || "formula" in measure
+        ? undefined
+        : measure.value
+    },
   }
-  const needed = measureClosure(named, components)
+  const parts = settings.parts.map((part, p): ReportPart => {
+    const shown = part.measures ?? settings.measures
+    const named = [...shown, ...ordered]
+    const within = withinAggregateLimit(named, components, (id) => {
+      const measure = measures.get(id)!
+      return "formula" in measure
+        ? undefined
+        : [measure.source, measure.resource, measure.value]
+    })
+    if (!within) {
+      invalid(
+        part.measures === undefined
+          ? "settings.measures"
+          : `settings.parts.${p}.measures`
+      )
+    }
+    const needed = measureClosure(named, components)
+    return {
+      ...groupsOf[p]!,
+      shown,
+      measures: report.measures.filter((m) => needed.has(m.id)),
+      balance: reportNeedsBalance(named, facts),
+    }
+  })
 
   const fields: FieldInfo = new Map(
     [...columns].map(([id, attribute]) => [
@@ -294,15 +379,6 @@ function resolve(
   const recorderId = standardElementId(report.id, { logicalName: "recorder" })
   const { recorder } = reportStandardColumns(register)
   const available = reportRecorderInCatalog(catalog, register)
-  const facts: ReportMeasureFacts = {
-    componentsOf: (id) => (measures.has(id) ? components(id) : []),
-    valueOf: (id) => {
-      const measure = measures.get(id)
-      return measure === undefined || "formula" in measure
-        ? undefined
-        : measure.value
-    },
-  }
   const [refused] = refusedReportSettings(
     settings,
     reportStandardFieldOf,
@@ -324,35 +400,14 @@ function resolve(
     reportStandardFieldOf
   )
   const restWhere = whereOf(rest, nameOf)
-  const byRecorder =
-    groups.some(({ field }) => field === recorderId) ||
-    reportStandardPlaces(
-      { parts: [], filters: settings.filters },
-      reportStandardFieldOf
-    ).length > 0
-  const step = finestPeriodStep(groups)
-  const periodicity = byRecorder ? "recorder" : step
   return {
     report,
     source,
     register,
     table,
     settings,
-    shown,
-    groups,
+    parts,
     columns,
-    ...(periodicity === undefined
-      ? {}
-      : {
-          time: {
-            table: register.virtualTables.find(
-              (t) => t.kind === "turnoversByPeriod"
-            )!,
-            periodicity,
-            ...(step === undefined ? {} : { step }),
-          },
-        }),
-    balance: reportNeedsBalance(named, facts),
     ...(document === undefined
       ? {}
       : {
@@ -364,7 +419,6 @@ function resolve(
             ...(restWhere === undefined ? {} : { rest: restWhere }),
           },
         }),
-    measures: report.measures.filter((m) => needed.has(m.id)),
     ...(where === undefined ? {} : { where }),
   }
 }

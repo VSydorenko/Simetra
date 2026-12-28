@@ -429,6 +429,44 @@ export interface ExpectedRow {
   cells: Record<MeasureName, string>
 }
 
+/** Показники з рухів клітинки `own` і всього, що стоїть перед нею. */
+function countedCells(
+  own: readonly Movement[],
+  earlier: readonly Movement[]
+): Record<MeasureName, string> {
+  const receipts = own.filter((m) => m.type === "Receipt")
+  const expenses = own.filter((m) => m.type === "Expense")
+  const opening = total(earlier, net)
+  const closing = opening + total(own, net)
+  const unitsIn = total(receipts, (m) => m.units)
+  return {
+    opening: money(opening),
+    receipt: money(total(receipts, (m) => m.cents)),
+    expense: money(total(expenses, (m) => m.cents)),
+    closing: money(closing),
+    unitsIn: String(unitsIn),
+    unitsClosing: String(total(earlier, netUnits) + total(own, netUnits)),
+    delta: money(closing - opening),
+    price: unitsIn === 0 ? "?undefined" : money(divided(closing, unitsIn)),
+  }
+}
+
+/** Чи є серед рухів рух: не нуль хоч одна міра таблиці. */
+const isMoved = (own: readonly Movement[]) =>
+  (["Receipt", "Expense"] as const).some((type) =>
+    [(m: Movement) => m.cents, (m: Movement) => m.units].some(
+      (value) =>
+        total(
+          own.filter((m) => m.type === type),
+          value
+        ) !== 0
+    )
+  )
+const hasBalance = (of: readonly Movement[]) =>
+  [net, netUnits].some((value) => total(of, value) !== 0)
+
+const timed = ({ field }: Group) => field === "period" || field === "recorder"
+
 /**
  * Рядки звіту з рухів `movements`, які читач бачить і які пройшли відбір:
  * дерево, розкладене пласко, де брати за періодом і документом стоять у часі, а
@@ -452,7 +490,6 @@ export function expectedRows(
       (from === null || dayOf(m.at) >= from) &&
       (to === null || dayOf(m.at) <= to)
   )
-  const timed = ({ field }: Group) => field === "period" || field === "recorder"
   const rows = new Map<string, ExpectedRow & { place: string; live: boolean }>()
   // Періоди без рухів, де залишок не нуль, — для груп до останньої нечасової,
   // що стоїть до документа.
@@ -497,39 +534,19 @@ export function expectedRows(
       earlier: readonly Movement[],
       place: string
     ) => {
-      const receipts = own.filter((m) => m.type === "Receipt")
-      const expenses = own.filter((m) => m.type === "Expense")
-      const opening = total(earlier, net)
-      const closing = opening + total(own, net)
-      const unitsIn = total(receipts, (m) => m.units)
       // Під документом є ще вимір: рядки під ним — не весь його залишок.
       const partial =
         (byDocument || (held && periods.length > 0)) &&
         under.some((g) => !timed(g))
-      const cells: Record<MeasureName, string> = {
-        opening: money(opening),
-        receipt: money(total(receipts, (m) => m.cents)),
-        expense: money(total(expenses, (m) => m.cents)),
-        closing: money(closing),
-        unitsIn: String(unitsIn),
-        unitsClosing: String(total(earlier, netUnits) + total(own, netUnits)),
-        delta: money(closing - opening),
-        price: unitsIn === 0 ? "?undefined" : money(divided(closing, unitsIn)),
-      }
+      const cells = countedCells(own, earlier)
       if (partial) for (const name of BALANCES) cells[name] = "?notApplicable"
       const id = JSON.stringify(key)
       if (rows.has(id)) throw new Error(`the oracle repeats ${id}`)
       const live =
-        [receipts, expenses].some((of) =>
-          [(m: Movement) => m.cents, (m: Movement) => m.units].some(
-            (value) => total(of, value) !== 0
-          )
-        ) ||
+        isMoved(own) ||
         (balance &&
           (!level.some(timed) || length <= grid.length) &&
-          [net, netUnits].some(
-            (value) => total([...earlier, ...own], value) !== 0
-          ))
+          hasBalance([...earlier, ...own]))
       rows.set(id, { key, cells, place, live })
     }
 
@@ -654,3 +671,221 @@ function comparePlaces(a: string, b: string): number {
   return 0
 }
 const isBefore = (a: string, b: string) => comparePlaces(a, b) < 0
+
+/** Таблиця: ключі рядків і колонок у порядку показу й клітинка їх перетину. */
+export interface ExpectedSheet {
+  rows: string[][]
+  cols: string[][]
+  cell(row: string[], col: string[]): Record<MeasureName, string>
+}
+
+/**
+ * Таблиця з тих самих рухів, клітинка за клітинкою. Рядок є, коли під ним є рух
+ * хоч в одній колонці або — вище за останню нечасову групу — залишок; колонка
+ * періоду є й без руху, поки є залишок. Показаний рядок із показаною колонкою
+ * мають число завжди, коли там був рух або залишок не нуль.
+ */
+export function expectedSheet(
+  movements: readonly Movement[],
+  rowGroups: readonly Group[],
+  colGroups: readonly Group[],
+  { from, to }: Dates,
+  balance: boolean,
+  held = false
+): ExpectedSheet {
+  const active = movements.filter((m) => m.active)
+  const before = active.filter((m) => from !== null && dayOf(m.at) < from)
+  const inside = active.filter(
+    (m) =>
+      (from === null || dayOf(m.at) >= from) &&
+      (to === null || dayOf(m.at) <= to)
+  )
+  const days = inside.map((m) => dayOf(m.at)).sort()
+  const [first, last] = [from ?? days[0], to ?? days.at(-1)]
+  const keyOf = (groups: readonly Group[], m: Movement) =>
+    groups.map((g) => valueOf(g, m))
+  const text = (key: readonly string[]) => JSON.stringify(key)
+  const groupedBy = (of: readonly Movement[], groups: readonly Group[]) => {
+    const found = new Map<string, Movement[]>()
+    for (const m of of) {
+      const id = text(keyOf(groups, m))
+      found.set(id, [...(found.get(id) ?? []), m])
+    }
+    return [...found.values()]
+  }
+  /** Групи боку до документа; за відбору документа — лише до часу. */
+  const steadyOf = (groups: readonly Group[]) => {
+    const at = groups.findIndex((g) =>
+      held ? timed(g) : g.field === "recorder"
+    )
+    return at === -1 ? groups : groups.slice(0, at)
+  }
+  const plainKeys = [...steadyOf(rowGroups), ...steadyOf(colGroups)].filter(
+    (g) => !timed(g)
+  )
+  // Рухи, що дали рух на найдрібніших групах обох боків.
+  const moved = groupedBy(inside, [...rowGroups, ...colGroups])
+    .filter(isMoved)
+    .flat()
+
+  type Fixed = { group: Group; value: string }[]
+  const fixedOf = (groups: readonly Group[], key: readonly string[]): Fixed =>
+    key.map((value, i) => ({ group: groups[i]!, value }))
+  const matches = (fixed: Fixed) => (m: Movement) =>
+    fixed.every(({ group, value }) => valueOf(group, m) === value)
+  /** Дні, спільні всім періодам; `null` — таких немає. */
+  const spanOf = (fixed: Fixed): [string, string] | null => {
+    let [start, end] = ["", "9999"]
+    for (const { group, value } of fixed) {
+      if (group.field !== "period") continue
+      const next = after(value, group.step!)
+      if (value > start) start = value
+      if (next < end) end = next
+    }
+    return start < end ? [start, end] : null
+  }
+  /** Чи не нуль залишок наприкінці періоду хоч за одним дрібнішим ключем. */
+  const stands = (fixed: Fixed, end: string) =>
+    balance &&
+    !fixed.some(({ group }) => group.field === "recorder") &&
+    groupedBy(
+      [...before, ...inside.filter((m) => dayOf(m.at) < end)].filter(
+        matches(fixed.filter(({ group }) => !timed(group)))
+      ),
+      plainKeys
+    ).some(hasBalance)
+
+  /** Ключі одного боку, без порядку: рухи і, до `steady` груп, залишок. */
+  const keysOf = (groups: readonly Group[], steady: readonly Group[]) => {
+    const keys = new Map<string, string[]>([["[]", []]])
+    const add = (key: string[]) => {
+      for (let i = 1; i <= key.length; i++)
+        keys.set(text(key.slice(0, i)), key.slice(0, i))
+    }
+    for (const m of moved) add(keyOf(groups, m))
+    const plain = steady.filter((g) => !timed(g))
+    const steps = steady.flatMap(({ step }) => step ?? [])
+    const step = (["day", "month", "quarter", "year"] as const).find((s) =>
+      steps.includes(s)
+    )
+    if (!balance || (step !== undefined && first === undefined)) return keys
+    const starts: string[] = []
+    if (step === undefined) starts.push("")
+    else
+      for (
+        let start = startOf(first!, step);
+        start <= last!;
+        start = after(start, step)
+      )
+        starts.push(start)
+    for (const [m] of groupedBy(active, plain))
+      for (const start of starts) {
+        const key = steady.map((g) =>
+          g.field === "period" ? startOf(start, g.step!) : valueOf(g, m!)
+        )
+        const end = step === undefined ? "9999" : after(start, step)
+        if (key.length > 0 && stands(fixedOf(steady, key), end)) add(key)
+      }
+    return keys
+  }
+
+  const placeOf = (fixed: Fixed, group: readonly Movement[]) => {
+    const document = fixed.find(({ group }) => group.field === "recorder")
+    if (document === undefined) return ""
+    const own = group.filter(matches(fixed))
+    if (own.length === 0) return undefined
+    return JSON.stringify([
+      own.map(({ at }) => at).sort()[0]!,
+      KINDS[own[0]!.kind],
+      document.value,
+    ])
+  }
+  const treeOf = (groups: readonly Group[], keys: Map<string, string[]>) => {
+    const out: string[][] = []
+    const visit = (key: string[]) => {
+      out.push(key)
+      const next = groups[key.length]
+      const place = (child: string[]) => {
+        const fixed = fixedOf(groups, child)
+        const peers = fixed.filter(({ group }) => !timed(group))
+        return placeOf(fixed, inside.filter(matches(peers)))!
+      }
+      ;[...keys.values()]
+        .filter(
+          (one) =>
+            one.length === key.length + 1 &&
+            text(one.slice(0, key.length)) === text(key)
+        )
+        .sort((a, b) =>
+          next!.field === "recorder"
+            ? comparePlaces(place(a), place(b))
+            : byText(a.at(-1)!, b.at(-1)!)
+        )
+        .forEach(visit)
+    }
+    visit([])
+    return out
+  }
+
+  // У рядках період без руху стоїть лише над нечасовою групою.
+  const steadyRows = steadyOf(rowGroups)
+  const rows = keysOf(
+    rowGroups,
+    steadyRows.slice(0, steadyRows.map((g) => !timed(g)).lastIndexOf(true) + 1)
+  )
+  const cols = keysOf(colGroups, steadyOf(colGroups))
+
+  return {
+    rows: treeOf(rowGroups, rows),
+    cols: treeOf(colGroups, cols),
+    cell(row, col) {
+      const fixed = [...fixedOf(rowGroups, row), ...fixedOf(colGroups, col)]
+      const under = [
+        ...rowGroups.slice(row.length),
+        ...colGroups.slice(col.length),
+      ]
+      const isCut = fixed.some(
+        ({ group: { field } }) =>
+          field === "recorder" || (held && field === "period")
+      )
+      const span = spanOf(fixed)
+      const peers = inside.filter(
+        matches(fixed.filter(({ group }) => !timed(group)))
+      )
+      const own = peers.filter(matches(fixed))
+      const isEmpty = row.length + col.length === 0
+      const isThere =
+        isEmpty ||
+        moved.some(matches(fixed)) ||
+        (span !== null &&
+          (!held || !fixed.some(({ group }) => timed(group))) &&
+          stands(fixed, span[1]))
+      const place = placeOf(fixed, peers)
+      const slot = fixed.filter(({ group }) => group.field === "period")
+      const earlier = peers.filter((m) => {
+        if (span === null) return false
+        const day = dayOf(m.at)
+        if (day < span[0]) return true
+        if (place === "" || place === undefined || day >= span[1]) return false
+        // Місце сусіда — у тому самому періоді й за тими самими вимірами.
+        const other = placeOf(
+          [...slot, { group: { field: "recorder" }, value: m.document }],
+          peers
+        )
+        return other !== undefined && isBefore(other, place)
+      })
+      const cells = countedCells(own, [
+        ...before.filter(matches(fixed.filter(({ group }) => !timed(group)))),
+        ...earlier,
+      ])
+      const isPartial = isCut && under.some((g) => !timed(g))
+      for (const name of MEASURES) {
+        const isOfBalance = BALANCES.includes(name)
+        if (isOfBalance && isPartial) cells[name] = "?notApplicable"
+        else if (!isThere)
+          cells[name] = isOfBalance && isCut ? "?notApplicable" : "?none"
+      }
+      return cells
+    },
+  }
+}

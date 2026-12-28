@@ -8,7 +8,7 @@ import {
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
-import { prepareReport } from "../report"
+import { prepareReport, reportCrossing } from "../report"
 
 // Звірка запиту звіту (спека звітів §5.3, кейс 13 — частина до бази).
 // Фікстура — звіт повної фікстури (каталог регістрів буває лише з функціями
@@ -100,6 +100,13 @@ const resolved = (result: ReturnType<typeof prepareReport>) => {
   return result
 }
 
+/** Те, що читає оператор чисел: перетин першого блоку рядків і колонок. */
+const crossed = (result: ReturnType<typeof prepareReport>) => {
+  const whole = resolved(result)
+  const part = whole.parts[0]!
+  return reportCrossing(whole, part, part.rows[0]!, part.cols[0])
+}
+
 const refusal = (path: string, reason?: string) => ({
   error: {
     code: "command.invalid",
@@ -144,7 +151,7 @@ describe("prepareReport: the resolved form", () => {
   })
 
   it("names the source attributes and takes the components of derived measures", () => {
-    const result = resolved(
+    const result = crossed(
       run(
         settings({
           parts: [{ rows: groups(field("company"), field("item")) }],
@@ -469,7 +476,7 @@ describe("prepareReport: the period and the document", () => {
   }
 
   it("groups by a field with its step, over the turnovers by period", () => {
-    const result = resolved(
+    const result = crossed(
       run(settings(list(step("year"), { field: field("item") }, step("month"))))
     )
     expect(result.groups).toEqual([
@@ -488,7 +495,7 @@ describe("prepareReport: the period and the document", () => {
 
   it("the document in a group or a filter asks for the rows by document", () => {
     const of = (change: Partial<ReportSettings>) =>
-      resolved(run(settings(change), turnovers()))
+      crossed(run(settings(change), turnovers()))
     expect(of(list(recorder(), step("year"))).time).toMatchObject({
       periodicity: "recorder",
       step: "year",
@@ -598,9 +605,13 @@ describe("prepareReport: what the engine does not form yet", () => {
   it.each<[string, () => Partial<ReportSettings>, string]>([
     ["a second part", () => ({ parts: [list(), list()] }), "parts.1"],
     [
-      "columns",
-      () => ({ parts: [{ rows: [block], cols: list().rows }] }),
-      "parts.0.cols",
+      "a second block of columns",
+      () => ({
+        parts: [
+          { rows: [block], cols: [...list().rows, ...groups(field("item"))] },
+        ],
+      }),
+      "parts.0.cols.1",
     ],
     [
       "a second block of rows",
@@ -619,7 +630,7 @@ describe("prepareReport: own measures of the part", () => {
     parts: [{ rows: groups(field("company")), measures }],
   })
   it("replace the shared ones, and are judged like them", () => {
-    const { shown, measures } = resolved(
+    const { shown, measures } = crossed(
       run(settings(part([measure("closing")])))
     )
     expect(shown).toEqual([measure("closing")])
