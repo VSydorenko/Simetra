@@ -25,12 +25,14 @@ import { createFormController } from "simetra/ui/model"
 export function openNewDocument(
   runtime: DataRuntime,
   entry: CatalogEntry,
+  /** `timezone` of the client catalog. */
+  timezone: string,
   scope: string
 ) {
   const writer = writerOf(runtime)
   const object = `${entry.kind}.${entry.name}`
   return createFormController({
-    target: { new: true, entry, scope },
+    target: { new: true, entry, timezone, scope },
     open: (id) =>
       cardReader(runtime, {
         object,
@@ -60,6 +62,8 @@ export function openNewDocument(
 - An object with `presentation.changeHandler` also needs `handler`,
   `handlerReady()` and `commit()`: "A form of your own" in the reference on form
   code (`SKILL.md`).
+- An object that declares the `filling` event also needs the port `fill` and
+  `commit()`: [Values the server fills in](#values-the-server-fills-in).
 - Pass `content` of `create` and `update` to `perform` unchanged: it holds the
   header values and the lines. Do not call `writer.create` or `writer.update`
   here, they take no lines.
@@ -155,11 +159,12 @@ The refusal of a section or of a field is the same object as `state.error`: show
 | `blocked` | Meaning |
 | --- | --- |
 | `"root"` | a new root of a scope takes no lines: save it first |
+| `"filling"` | a new record waits for its first values from the server; its header takes no input either |
 | `"saving"` | a save left, and the lines it wrote are not read yet: `beforeWrite` may have changed any of them |
 | `"unread"` | the lines of the shown version are not read whole yet |
 | `"ahead"` | the edits began over an older version than the shown one: only `cancel` opens the lines |
 
-`"root"` and `"saving"` close every section. `"unread"` and `"ahead"` close one
+`"root"`, `"filling"` and `"saving"` close every section. `"unread"` and `"ahead"` close one
 section, never one the user has edited already. A `change` call with a change of
 lines of a blocked section applies nothing, not even its header fields, and
 answers the reason for each change.
@@ -188,6 +193,9 @@ attribute. So call `form.commit()` on blur and on Enter also when the object has
 no form code.
 
 ```ts
+import type { FillPorts } from "simetra/ui/model"
+
+// Beside `writer`, over the same `runtime`, `object` and `scope`.
 const fill: FillPorts["fill"] = ({ key, cause, content }, options) =>
   writerOf(runtime).fill(
     {
@@ -205,7 +213,7 @@ const fill: FillPorts["fill"] = ({ key, cause, content }, options) =>
 | --- | --- |
 | `opening` | the new record is not filled yet: show the fields without inputs (`change` answers `"filling"`) and no save |
 | `status: "asking"` | with `opening` or `waits` say that the values are on the way (`state.filling`) |
-| `waits` | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again |
+| `waits` | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again. A failure, a new edit or a hidden row drops it, and nothing is saved: the person presses again |
 | `status: "failed"` | say `error` and offer `retry`; after `opening` it is the only way on, otherwise the next save writes at once |
 
 An answer never overwrites what the person changed after the request: the form

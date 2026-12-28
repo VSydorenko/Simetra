@@ -152,6 +152,7 @@ export type LinesBlock = "root" | "filling" | "saving" | "unread" | "ahead"
  * neither its key nor an attribute no write takes can be entered. A
  * {@link LinesBlock} — the call changes lines, which is not allowed now:
  * nothing of the call was applied, and every change of it has this answer.
+ * `"filling"` also answers a change of the header of a new record.
  */
 export type FormAnswer = WritableAnswer | "fixed" | LinesBlock
 
@@ -327,8 +328,9 @@ export interface FormState extends Pick<
    * an overwrite. A state that showed no row takes no new field: nobody saw the
    * value the edit replaces.
    *
-   * An object with form code (`defineObjectForm`) runs it when an edit is
-   * completed, in the same transition. Pass `commit: true` when the input is
+   * A completed edit runs the form code of the object (`defineObjectForm`), in
+   * the same transition, and asks its `filling` event for the values that need
+   * the server. Pass `commit: true` when the input is
    * final at once: a choice, a checkbox, a reference. For typing leave it out
    * and call {@link FormController.commit} when the person leaves the field or
    * presses Enter. Forgotten, the edit stays open and its dependent values stay
@@ -446,14 +448,16 @@ export interface FormController {
    * Sends every edit made so far as one write; `false` — `canSave` is false
    * now. An own refusal known as not applied leaves the journal first. The
    * edits stay until the write succeeds. While the server fills values in, the
-   * save is taken and leaves with the answer ({@link FormFill.waits}).
+   * save is taken and leaves with the answer, unless something drops it
+   * ({@link FormFill.waits}).
    */
   save(): boolean
   /**
    * Completes the edit the person has open: call it when they leave a field or
    * press Enter. The form code of the object runs when the value differs from
-   * the one the edit began with; a value the codec refused stays open. Without
-   * form code it does nothing. A forgotten call loses no input, see
+   * the one the edit began with; a value the codec refused stays open. For an
+   * object with the `filling` event it also sends the request. It does nothing
+   * only when the object has neither. A forgotten call loses no input, see
    * {@link FormState.change}.
    */
   commit(): void
@@ -800,21 +804,21 @@ export function existingForm(
       linesReady,
       ready: () => linesReady() && mutationState(statusNow()) !== "saving",
       takes: ({ update }) => update,
-      replace: (name, lines, errors) => {
+      takesLines: (name) => {
         const now = reader.getSnapshot()
-        // Рядків, яких не прочитано чи не дозволено писати, відповідь не міняє.
-        if (
-          linesBlock(name, now) !== undefined ||
-          (entryOf(draft.sections, name) === undefined && now.writable !== "ok")
+        return (
+          linesBlock(name, now) === undefined &&
+          (entryOf(draft.sections, name) !== undefined || now.writable === "ok")
         )
-          return
+      },
+      replace: (name, lines, errors) => {
         const section = sections.find((one) => one.name === name)!
         dropServerSide(name)
         apply({
           type: "lines",
           section: name,
           edit: { type: "replace", lines, errors },
-          lines: linesOf(section, now),
+          lines: linesOf(section, reader.getSnapshot()),
           base: clash ? undefined : seen,
         })
       },

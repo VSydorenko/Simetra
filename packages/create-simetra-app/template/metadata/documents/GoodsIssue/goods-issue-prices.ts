@@ -81,7 +81,10 @@ export function changedPrices(
     )
   return priced(ctx, lines, (line) => {
     const product = placeOf(line, "product")
-    return product !== -1 && placeOf(line, "price") < product
+    if (product === -1 || placeOf(line, "price") > product) return false
+    // Той самий товар вибрано ще раз: ціна вже його або введена людиною
+    const { previous } = changed[product]!
+    return previous == null || idOf(previous) !== idOf(line.product)
   })
 }
 

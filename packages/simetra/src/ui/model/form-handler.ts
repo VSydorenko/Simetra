@@ -80,6 +80,8 @@ export interface FormHost extends HandlerHost {
   ready(): boolean
   /** Whether a write of this record takes the attribute. */
   takes(attribute: CatalogEntryAttribute): boolean
+  /** Whether {@link replace} would take the section now. */
+  takesLines(section: string): boolean
   /** Puts the lines of a section in the place of the shown ones. */
   replace(
     section: string,
@@ -460,6 +462,7 @@ export function handlerRunner(
 
   function call(change: Handler, edit: Edit, host: HandlerHost) {
     const restore = host.checkpoint()
+    const restoreList = fill?.checkpoint()
     let alive = true
     running = true
     try {
@@ -480,6 +483,7 @@ export function handlerRunner(
     } catch (error) {
       // Половина залежних значень гірша за жодного: вони не узгоджені між собою.
       restore()
+      restoreList?.()
       failed = true
       failures.push(error)
     } finally {

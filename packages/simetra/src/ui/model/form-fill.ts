@@ -51,7 +51,11 @@ export interface FormFill {
    * and nothing can be saved. After a failure only `retry` opens them.
    */
   readonly opening: boolean
-  /** The save or the post pressed meanwhile: it leaves with the answer. Show its button at work. */
+  /**
+   * The save or the post pressed meanwhile: it leaves with the answer. Show its
+   * button at work. A failure, a new edit or a hidden row drops it: nothing is
+   * written, and the person presses again.
+   */
   readonly waits: "save" | "post" | undefined
   readonly error: FillError | undefined
   readonly retry: (() => boolean) | undefined
@@ -87,6 +91,8 @@ export interface FillRunner {
    * stood there, `undefined` when it is not known or the line is new.
    */
   mark(change: FillChange, revision: number, before: unknown): void
+  /** Remembers the list; the result puts it back when the form code failed. */
+  checkpoint(): () => void
   /** The line is gone with everything written in it. */
   forgetLine(section: string, rowId: string): void
   /** The person has completed the edit. */
@@ -242,12 +248,29 @@ export function filledLines(
   }
 }
 
-/** Puts the answer into the draft as one part of the running transition. */
+/**
+ * Puts the answer into the draft as one part of the running transition;
+ * `false` — a section it changes takes no lines now, and nothing is written.
+ */
 function apply(
   entry: CatalogEntry,
   host: FormHost,
   { values = {}, tabularSections = {} }: Filled
-) {
+): boolean {
+  // Рядки першими: шапка без них показала б суму за ціни, яких у них немає.
+  const sections = entry.tabularSections.flatMap((section) => {
+    const rows = entryOf(tabularSections, section.name)
+    const after =
+      rows &&
+      filledLines(
+        section,
+        rows,
+        host.lines(section.name),
+        refusedLines(host.draft(), section.name)
+      )
+    return after === undefined ? [] : [{ name: section.name, ...after }]
+  })
+  if (sections.some(({ name }) => !host.takesLines(name))) return false
   for (const attribute of entry.attributes) {
     const { name } = attribute
     const value = entryOf(values, name)
@@ -264,18 +287,9 @@ function apply(
       ...("error" in encoded ? { error: encoded.error } : {}),
     })
   }
-  for (const section of entry.tabularSections) {
-    const rows = entryOf(tabularSections, section.name)
-    if (rows === undefined) continue
-    const after = filledLines(
-      section,
-      rows,
-      host.lines(section.name),
-      refusedLines(host.draft(), section.name)
-    )
-    if (after !== undefined)
-      host.replace(section.name, after.lines, after.errors)
-  }
+  for (const { name, lines, errors } of sections)
+    host.replace(name, lines, errors)
+  return true
 }
 
 const isRefusal = (error: unknown): error is FillError =>
@@ -437,6 +451,14 @@ export function fillRunner(
     )
   }
 
+  function refuse(error: FillError, draft: Draft) {
+    failure = { error, draft }
+    waits = undefined
+    // «Зберегти» чи вихід із поля в дорозі вже просили запиту: після відмови
+    // питає лише «Повторити» або нова правка.
+    wanted = false
+  }
+
   function settled(asked: Draft, sent: readonly string[], answer: FillOutcome) {
     attempt = undefined
     const host = owner!.host()
@@ -445,15 +467,14 @@ export function fillRunner(
       wanted = true
       return
     }
-    if (answer.status === "refused") {
-      failure = { error: answer.error, draft: asked }
-      waits = undefined
-      return
-    }
+    if (answer.status === "refused") return refuse(answer.error, asked)
     if (opening) {
       opening = false
       host.begin?.(answer)
-    } else apply(entry, host, answer)
+      // Рядок пішов уперед чужою версією: саме це не мине, тож і питати знову
+      // нічого, доки людина не вирішить розбіжність.
+    } else if (!apply(entry, host, answer))
+      return refuse({ code: "command.conflict" }, asked)
     // Місце з відмовою кодека в запиті не було: воно ще чекає свого.
     for (const id of sent) changed.delete(id)
     seen = new Map([...seen].filter(([id]) => changed.has(id)))
@@ -483,6 +504,10 @@ export function fillRunner(
         change: from === undefined ? change : { ...change, previous: from },
         revision,
       })
+    },
+    checkpoint() {
+      const before = { changed: new Map(changed), seen: new Map(seen) }
+      return () => void ({ changed, seen } = before)
     },
     forgetLine(section, rowId) {
       for (const [id, { change }] of [...changed])

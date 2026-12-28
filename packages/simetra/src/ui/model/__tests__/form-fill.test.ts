@@ -227,6 +227,15 @@ function opened({
   }
 }
 
+/** Обробник, який на новий товар стирає ціну. */
+const wipes = ({ change, draft }: Args) => {
+  if (change.type !== "cell" || change.attribute !== "product") return
+  draft
+    .lines("lines")
+    .find(({ id }) => id === change.rowId)!
+    .set("price", null)
+}
+
 describe("запит", () => {
   it("іде із завершенням правки: усі робочі значення й перелік за порядком", () => {
     const o = opened()
@@ -313,6 +322,18 @@ describe("запит", () => {
       { attribute: "client" },
     ])
     expect(o.asks[0]!.content.values.client).toBe("of title")
+  })
+
+  it("відкочене після збою коду форми в перелік не йде", () => {
+    const o = opened({
+      body: (args) => {
+        wipes(args)
+        throw new Error("broken")
+      },
+    })
+    o.enter(cell("product", "p2"), true)
+    expect(o.column("price")).toEqual([10, 10])
+    expect(o.changed()).toEqual([inLine("product")])
   })
 
   it("група не просить", () => {
@@ -580,6 +601,38 @@ describe("збій", () => {
     expect(o.state().fill.status).toBe("asking")
   })
 
+  it.each<[string, (o: ReturnType<typeof opened>) => unknown]>([
+    ["«Зберегти»", (o) => o.form.save()],
+    ["«Провести»", (o) => o.state().post!()],
+    ["вихід із поля", (o) => o.form.commit()],
+  ])(
+    "%s у дорозі: після збою сам не питає, наступне «Зберегти» пише",
+    async (_, press) => {
+      const o = opened({ first: card(1, { values: { posted: false } }) })
+      o.enter(cell("product", "p2"), true)
+      press(o)
+      await o.answer({ status: "refused", error: BUSY })
+      expect(o.state().fill).toMatchObject({ status: "failed", error: BUSY })
+      expect(o.asks).toHaveLength(1)
+      expect(o.writer.attempts).toEqual([])
+      expect(o.form.save()).toBe(true)
+      expect(o.writer.attempts).toHaveLength(1)
+    }
+  )
+
+  it("чужа версія в дорозі: без рядків не лягає й шапка", async () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    o.reader.show(card(2))
+    await o.price(25)
+    expect(o.state().values.total).toBe(20)
+    expect(o.column("price")).toEqual([10, 10])
+    expect(o.state().fill).toMatchObject({
+      ...{ status: "failed", error: { code: "command.conflict" } },
+    })
+    expect(o.asks).toHaveLength(1)
+  })
+
   it("наступне «Зберегти» пише одразу; нова правка питає", async () => {
     const o = opened()
     o.enter(cell("product", "p2"), true)
@@ -704,15 +757,6 @@ describe("запис і межі чернетки", () => {
     expect(o.asks).toHaveLength(2)
   })
 })
-
-/** Обробник, який на новий товар стирає ціну. */
-const wipes = ({ change, draft }: Args) => {
-  if (change.type !== "cell" || change.attribute !== "product") return
-  draft
-    .lines("lines")
-    .find(({ id }) => id === change.rowId)!
-    .set("price", null)
-}
 
 describe("код форми, що спізнився", () => {
   it("до відповіді: її відкинуто, другий запит бачить записане кодом", async () => {

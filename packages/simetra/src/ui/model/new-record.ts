@@ -593,6 +593,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
           errors,
         })
     }
+    // Ревізії нової чернетки — від нуля: перелік про стару вже нічого не каже.
+    fill?.clear()
     return {
       draft: next,
       clash: hasEdits(next),
@@ -830,6 +832,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       key: undefined,
       ready: () => phase.stage === "new" && !sending(),
       takes: ({ insert, name }) => insert || name === carrier,
+      takesLines: () => linesBlock() === undefined,
       replace: (name, lines, errors) =>
         apply({
           type: "lines",

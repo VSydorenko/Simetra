@@ -84,6 +84,14 @@ describe("the price of a line in the form", () => {
     expect(prices(rows)).toEqual(["20.00"])
   })
 
+  it("the same product chosen again keeps the price", async () => {
+    const { rows } = await fill([line("a", "p2", { price: "7.00" })], {
+      type: "change",
+      changed: [{ ...at("product"), previous: "P2" }],
+    })
+    expect(prices(rows)).toEqual(["7.00"])
+  })
+
   it.each([["free"], [null]])(
     "product %s has none: the price of the previous one goes away",
     async (product) => {
