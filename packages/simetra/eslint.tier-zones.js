@@ -290,6 +290,8 @@ const T5_IMPORTS = [
   "@base-ui/react/popover",
   "@base-ui/react/select",
   "@base-ui/react/tabs",
+  "@headless-tree/core",
+  "@headless-tree/react",
   "lucide-react",
   "simetra/model",
   "simetra/data",
