@@ -356,7 +356,10 @@ it("every event reads the price without its own document, whatever date the docu
   const first = await posted("Quote", EARLIER, item)
   const seen: Record<string, number[][]> = {}
   // Момент пізніший за всі записи: власний старий відсіває не кортеж
-  const read = async (event: string, { ctx }: { ctx: HookContext }) => {
+  const read = async (
+    event: string,
+    { ctx }: { ctx: Pick<HookContext, "read" | "id"> }
+  ) => {
     const { rows } = await ctx.read({
       register: PRICES,
       source: {

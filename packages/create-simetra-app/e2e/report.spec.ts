@@ -115,6 +115,16 @@ async function choosePeriod(page: Page, from: string, to: string) {
   await page.getByRole("textbox", { name: "Від" }).fill(from)
   await page.getByRole("textbox", { name: "До" }).fill(to)
 }
+/** Варіант: на вузькому екрані — список, на широкому — кнопки. */
+async function chooseVariant(page: Page, width: number, name: string) {
+  if (width < 760) {
+    await page.getByRole("combobox", { name: "Варіант звіту" }).click()
+    await page.getByRole("option", { name, exact: true }).click()
+    return
+  }
+  const group = page.getByRole("group", { name: "Варіант звіту" })
+  await group.getByRole("button", { name, exact: true }).click()
+}
 const REPORT_URL = /\/reports\/sales\?view=[0-9a-f]{32}$/
 const form = (page: Page) => page.locator('header [data-action="form"]').click()
 
@@ -511,6 +521,60 @@ for (const width of [1280, 390])
       await expect
         .poll(() => lines(page))
         .toEqual(["Болт|7,000", "Гайка|5,000", "Разом|12,000"])
+    } finally {
+      await context.close()
+    }
+  })
+
+for (const width of [1280, 390])
+  test(`months in the columns: a number, its breakdown and back (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await chooseVariant(page, width, "За місяцями")
+      await expect(page.getByRole("combobox", { name: "Період" })).toHaveText(
+        "Цей рік"
+      )
+      await choosePeriod(page, "01.01.2025", "31.12.2025")
+      await form(page)
+      const months = [
+        "Болт|7,000|24,000|31,000",
+        "Гайка|5,000|12,000|17,000",
+        "Разом|12,000|36,000|48,000",
+      ]
+      await expect.poll(() => lines(page)).toEqual(months)
+      const heads = page
+        .locator("[data-scroll=sheet]")
+        .getByRole("columnheader")
+      await expect(heads.filter({ hasText: "березень 2025" })).toBeVisible()
+      // Вбік гортається аркуш, а сторінка — ні
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth
+        )
+      ).toBe(0)
+      const parent = page.url()
+
+      // Відбором стають і рядок, і місяць: підсумок дорівнює клітинці
+      await pressNumber(page, "Болт")
+      await drillBy(page, "Клієнт")
+      await expect(page).not.toHaveURL(parent)
+      await expect
+        .poll(() => lines(page))
+        .toEqual(["ТОВ «Гранд-Буд»|7,000", "Разом|7,000"])
+      await expect(page.locator(".simetra-sheet__about")).toContainText(
+        /Період01\.03\.2025 – 31\.03\.2025.*Товар дорівнює Болт/
+      )
+      await page.goBack()
+      await expect(page).toHaveURL(parent)
+      await expect.poll(() => lines(page)).toEqual(months)
     } finally {
       await context.close()
     }

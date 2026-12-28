@@ -213,6 +213,7 @@ describe("catalogCommandContracts", () => {
       [
         "save",
         "admit",
+        "lock",
         ...("markDeletion" in actions ? ["markDeletion"] : []),
         ...("delete" in actions ? ["delete"] : []),
         ...("createRoot" in actions ? ["createRoot"] : []),
@@ -231,6 +232,7 @@ describe("catalogCommandContracts", () => {
       },
       delete: { schema: "public", name: "global_role_assignments_delete" },
       admit: { schema: "public", name: "global_role_assignments_admit" },
+      lock: { schema: "public", name: "global_role_assignments_lock" },
     })
   })
 
@@ -490,7 +492,7 @@ describe("«Користувачі»: рядок тримає провізія",
     expect(diagnostics.map((d) => d.code)).toEqual(codes)
     const users = contractOf(contractsOf(model!), "users")
     expect(Object.keys(users.actions)).toEqual(["update"])
-    expect(Object.keys(users.functions)).toEqual(["save", "admit"])
+    expect(Object.keys(users.functions)).toEqual(["save", "admit", "lock"])
   })
 })
 
@@ -721,7 +723,7 @@ function physicalOf(value: unknown): unknown {
   )
 }
 
-it.each(["ticket_save", "ticket_mark_targets", "ticket_admit"])(
+it.each(["ticket_save", "ticket_mark_targets", "ticket_admit", "ticket_lock"])(
   "ім'я %s довідника, зайняте дослівною функцією, — physical.function-duplicate",
   async (name) => {
     const { diagnostics } = await compiledPolicyDomain(

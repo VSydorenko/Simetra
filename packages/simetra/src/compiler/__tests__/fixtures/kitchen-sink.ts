@@ -1379,6 +1379,7 @@ export function kitchenSink(): Map<string, string> {
         parts: [
           {
             rows: [{ groups: [{ field: "period", step: "month" }] }],
+            cols: [{ groups: [{ field: "period", step: "year" }] }],
             measures: ["opening"],
           },
         ],

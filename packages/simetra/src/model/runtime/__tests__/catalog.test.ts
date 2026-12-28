@@ -335,10 +335,42 @@ describe("runtimeObjectSchema: operationFacts", () => {
     })
   })
 
+  it.each<[string, object, boolean]>([
+    ["no lock with an update", { lock: undefined }, false],
+    [
+      "a lock without an operation that changes a row",
+      { operations: { create: { function: task("save"), context: "create" } } },
+      false,
+    ],
+    ...(["markDeletion", "publish", "unpublish"] as const).map(
+      (operation): [string, object, boolean] => [
+        `a lock with ${operation} alone`,
+        {
+          operations: {
+            [operation]: { function: task("x"), context: operation },
+          },
+        },
+        true,
+      ]
+    ),
+  ])(
+    "lock comes exactly with an operation that changes a row: %s",
+    (_, change, fits) => {
+      const entry = { ...withFacts(undefined), ...change }
+      expect(pathsOf(entry).filter(([key]) => key === "lock")).toEqual(
+        fits ? [] : [["lock"]]
+      )
+    }
+  )
+
   it("refuses facts without operations", () => {
-    expect(pathsOf({ ...withFacts(FACTS), operations: undefined })).toEqual([
-      ["operationFacts"],
-    ])
+    expect(
+      pathsOf({
+        ...withFacts(FACTS),
+        operations: undefined,
+        lock: undefined,
+      })
+    ).toEqual([["operationFacts"]])
   })
 
   it("refuses a command context outside the standard actions", () => {

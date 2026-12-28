@@ -12,6 +12,7 @@ import {
   COMMIT,
   CURRENT_USER,
   OPEN,
+  admitCreate,
   READ_BEGIN,
   ROLLBACK,
   USER,
@@ -230,7 +231,12 @@ describe("runtime.authorizeChannels", () => {
       code: "command.nested",
     })
     expect(inner).toEqual([{ code: "command.nested" }])
-    expect(db.calls).toEqual([...OPEN, ROLLBACK, { release: false }])
+    expect(db.calls).toEqual([
+      ...OPEN,
+      admitCreate("client"),
+      ROLLBACK,
+      { release: false },
+    ])
   })
 
   it("an answer outside the request is an anomaly: rolled back, logged, command.internal", async () => {

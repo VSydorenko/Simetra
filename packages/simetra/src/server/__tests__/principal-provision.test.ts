@@ -401,9 +401,8 @@ describe("the provision phase", () => {
     const { runtime } = await setupProvision(undefined, {
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             seen.push(await ctx.run(onUsers))
-            return draft
           },
         },
       },
@@ -465,9 +464,8 @@ describe("a provision in a session with act", () => {
     const { db, runtime } = await setupProvision(undefined, {
       objectModules: {
         "Catalog.Client": {
-          async beforeWrite({ ctx, draft }) {
+          async onWrite({ ctx }) {
             await ctx.run(onMember)
-            return draft
           },
         },
       },

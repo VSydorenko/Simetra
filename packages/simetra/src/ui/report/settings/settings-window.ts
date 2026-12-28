@@ -37,7 +37,7 @@ import {
 } from "./settings-tabs"
 
 const REASONS: Readonly<Record<string, MessageKey>> = {
-  [LIMIT_REASONS.reportUnsupported]: "report.refusedUnsupported",
+  [LIMIT_REASONS.reportBlocksBalance]: "report.blocksBalance",
   [LIMIT_REASONS.reportRecorderUnavailable]: "report.refusedRecorder",
   [LIMIT_REASONS.reportRecorderBalance]: "report.refusedBalance",
 }

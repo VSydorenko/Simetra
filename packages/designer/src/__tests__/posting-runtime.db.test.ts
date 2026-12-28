@@ -670,9 +670,12 @@ const IN_PROGRESS = {
 }
 /** Скільки разів рантайм звертався до ядра замка `update` документа `id`. */
 const locksOf = (statements: readonly RecordedStatement[], id: string) => {
-  const lock = report().operations!.update!.lock!.function.name
+  const lock = report().lock!.name
   return statements.filter(
-    (s) => s.text.includes(`"${lock}"(`) && s.params[0] === id
+    (s) =>
+      s.text.includes(`"${lock}"(`) &&
+      s.params[0] === "update" &&
+      s.params[1] === id
   ).length
 }
 
@@ -695,6 +698,37 @@ describe("unpost with markDeletion and the guard of a posted document (К3-12, �
       movements: [],
     })
     expect(await sumOf("task_hours_totals", x)).toBe("0")
+  })
+
+  // `m` лише позначає: зміна документа й пакет із проведенням відмовляють у
+  // замку, раніше за перший хук.
+  it("without the right to update no hook runs: update, [update, post]", async () => {
+    const lines = [line("1", await region())]
+    const id = randomUUID()
+    const created = await (await rt()).run(as("w"), createOp(id, lines))
+    const version = versionOf(created.operations[0]!.row!)
+    const seen: string[] = []
+    const hooked = await rt({
+      "Document.TaskReport": {
+        beforeWrite({ ctx, draft }) {
+          seen.push(ctx.action)
+          return draft
+        },
+        posting() {
+          seen.push("posting")
+        },
+      },
+    })
+    const update = updateOp({ id }, lines, version)
+    for (const input of [update, [update, op("post", { id })]])
+      expect(await commandRefusal(hooked.run(as("m"), input))).toMatchObject({
+        code: "command.forbidden",
+        reason: "no-right",
+        operation: "update",
+      })
+    expect(seen).toEqual([])
+    await hooked.run(as("w"), [update, op("post", { id })])
+    expect(seen).toEqual(["update", "posting"])
   })
 
   it("К3-12: a ctx.run in posting that changes its own document is refused, the movements roll back with it", async () => {
@@ -985,7 +1019,7 @@ describe("update of a posted document posts it again itself (#1449)", () => {
     expect(await snapshot()).toEqual(before)
   })
 
-  it("posted since the client read the draft, by fields: an untouched field is saved and posted again; a changed one is a conflict and the reopening rolls back", async () => {
+  it("posted since the client read the draft, by fields: an untouched field is saved and posted again; a changed one is a conflict before the reopening", async () => {
     const { read, before, snapshot } = await postedSince()
     const { calls, modules } = spy()
     const commands = await rt(modules)
@@ -1017,10 +1051,11 @@ describe("update of a posted document posts it again itself (#1449)", () => {
       reason: "fields",
       fate: "not_applied",
     })
-    // Відмовляє `save`, уже після відкриття: стан нижче — справа відкату
+    // Відмовляє замок, ще до відкриття: відкочувати нічого
     const reopen = report().operations!.unpost!.reopen!.function.name
+    expect(locksOf(rec.statements, read.id)).toBe(1)
     expect(rec.statements.some((s) => s.text.includes(`"${reopen}"(`))).toBe(
-      true
+      false
     )
     expect(calls).toEqual({ posting: 1, undoPosting: 0 })
     expect(await snapshot()).toEqual(saved)

@@ -1,6 +1,7 @@
 import { createElement, useMemo, type ReactElement } from "react"
 import type { UseReportResult } from "simetra/data/react"
 import {
+  LIMIT_REASONS,
   momentToZonedTime,
   reportName,
   reportRef,
@@ -42,7 +43,12 @@ const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
   "command.timeout": "report.timeout",
   "command.forbidden": "report.forbidden",
 }
-const TOO_MUCH = new Set<unknown>(["too-many-groups", "response-too-large"])
+/** Причини `command.invalid`, що мають свої слова. */
+const REASONS: ReadonlyMap<unknown, MessageKey> = new Map([
+  [LIMIT_REASONS.tooManyGroups, "report.tooMuch"],
+  [LIMIT_REASONS.responseTooLarge, "report.tooMuch"],
+  [LIMIT_REASONS.reportBlocksBalance, "report.blocksBalance"],
+])
 
 /** Частини з показниками, які вони показують, також коли ті спільні. */
 const partsOf = ({ parts, measures }: ReportSettings): PartSettings[] =>
@@ -72,9 +78,8 @@ function tooBig({
 }
 
 const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
-  code === "command.invalid" && TOO_MUCH.has(reason)
-    ? "report.tooMuch"
-    : REFUSALS[code]
+  (code === "command.invalid" ? REASONS.get(reason) : undefined) ??
+  REFUSALS[code]
 
 /** Чому звіт не сформовано й що зробити. */
 function Refusal(props: {

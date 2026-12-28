@@ -664,6 +664,8 @@ assign the first role with the operator tool.
   missing required attribute, or a reference to a row that is missing or that
   the creator cannot read, fails with `command.invalid` and the path
   `creatorMember.<attribute>`.
+- When the root or the membership catalog has a `beforeWrite`, the right to create the root is
+  judged first, once for both: without it no hook runs.
 - Hooks run in this order: `beforeWrite` of the root, `beforeWrite` of the
   membership catalog (draft `{ values: creatorMember }`, `ctx.id` is the
   member row id, `ctx.isNew`), `onWrite` of the root, `onWrite` of the

@@ -87,7 +87,6 @@ const inVariant =
   (r) => {
     Object.assign(r.variants[0]!, patch)
   }
-const rows = [{ groups: [{ field: "warehouse" }] }]
 const recorder = { field: "recorder" }
 
 const WHERE = "/variants/0/filters/0/where"
@@ -236,26 +235,6 @@ describe("report checks", () => {
       "report.name-reserved",
       "/measures/4/name",
     ],
-    ...(
-      [
-        ["a second part", { parts: [{ rows }, { rows }] }, "parts/1"],
-        [
-          "columns",
-          { parts: [{ rows, cols: [{ groups: [{ field: "product" }] }] }] },
-          "parts/0/cols",
-        ],
-        [
-          "a second block of rows",
-          { parts: [{ rows: [...rows, ...rows] }] },
-          "parts/0/rows/1",
-        ],
-      ] as [string, object, string][]
-    ).map(([name, patch, at]): [string, Change, string, string] => [
-      `${name}, which the engine does not form yet`,
-      inVariant(patch),
-      "report.unsupported",
-      `/variants/0/${at}`,
-    ]),
     [
       "a rule of look with a text for a measure",
       inVariant({
@@ -626,6 +605,23 @@ describe("the period and the document of a variant", () => {
     expect(
       await refusals(inVariant({ parts, filters: [{ where: is() }] }))
     ).toEqual([])
+  })
+
+  it("two blocks of columns take a balance, unless the rows are periods", async () => {
+    const month = { field: "period", step: "month" }
+    const part = (row: object, ...cols: object[]) => ({
+      parts: [
+        {
+          rows: [{ groups: [row] }],
+          cols: cols.map((group) => ({ groups: [group] })),
+        },
+      ],
+    })
+    const [product, company] = [{ field: "product" }, { field: "company" }]
+    expect(await refusals(inVariant(part(product, month, company)))).toEqual([])
+    expect(await refusals(inVariant(part(month, product, company)))).toEqual([
+      at("report.blocks-balance", "/variants/0/parts/0/cols/1"),
+    ])
   })
 
   it.each<[string, object, object[]]>([

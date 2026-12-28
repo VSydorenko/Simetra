@@ -66,6 +66,7 @@ export const CATALOG_COMMAND_LABELS = {
   publish: "publish",
   unpublish: "unpublish",
   admit: "admit",
+  lock: "lock",
 } as const
 
 /** Мітки імен функцій ядра набору записів (незалежний регістр відомостей). */
@@ -116,6 +117,11 @@ export interface CatalogCommandContract {
      * не читає, тож не входить до операцій.
      */
     admit: QualifiedName
+    /**
+     * Замок наявного рядка до коду застосунку: одна функція на всі операції, що
+     * його змінюють. Є завжди: ядра без дії зміни немає.
+     */
+    lock: QualifiedName
   }
   /** Дія контексту кожної функції чи гілки (спека П4 §6.6); немає — немає й гілки. */
   actions: {
@@ -141,7 +147,7 @@ export interface CatalogCommandContract {
   marking?: CatalogMarking
   /**
    * Оболонка проведення документа (`docs/architecture/posting.md` «Ядра
-   * проведення»): ядра `post`, `unpost`, `lock`, `reopen`, `markLock` і функції
+   * проведення»): ядра `post`, `unpost`, `reopen` і функції
    * рухів, які кличуть перші два, та обов'язкові при проведенні реквізити шапки й ТЧ. Ті
    * самі факти, що й `PostingContract`: контракт будується вже після SQL, а
    * ядро — до нього.
@@ -388,6 +394,7 @@ export function catalogCommandContracts(input: {
                   createRoot: derived(table, CATALOG_COMMAND_LABELS.createRoot),
                 }),
             admit: derived(table, CATALOG_COMMAND_LABELS.admit),
+            lock: derived(table, CATALOG_COMMAND_LABELS.lock),
           },
           actions,
           createKeys,

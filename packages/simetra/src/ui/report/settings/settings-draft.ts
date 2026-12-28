@@ -1,5 +1,4 @@
 import {
-  reportGroupKey,
   reportGroupSettings,
   type ReportDrillGroup,
   type ReportLook,
@@ -21,7 +20,8 @@ export interface SettingsDraft {
 
 type Order = NonNullable<ReportSettings["order"]>
 
-// Рушій бере одну частину з одним блоком рядків.
+// Вікно показує й править лише перший блок рядків першої частини; решту
+// налаштувань воно лишає, як є.
 export const groupsOf = ({
   settings,
 }: SettingsDraft): readonly ReportDrillGroup[] =>
@@ -52,9 +52,6 @@ export function setGroups(
   const { settings } = draft
   const [part, ...parts] = settings.parts
   const [block, ...blocks] = part!.rows
-  const gone = groupsOf(draft)
-    .map(({ field }) => field)
-    .filter((field) => groups.every((one) => one.field !== field))
   const next = {
     ...draft,
     settings: {
@@ -65,24 +62,34 @@ export function setGroups(
       ],
     },
   }
-  // Порядок за групою, якої вже немає, нічого не впорядковує.
+  const left = new Set(
+    next.settings.parts
+      .flatMap(({ rows, cols = [] }) => [...rows, ...cols])
+      .flatMap((one) => one.groups.map(({ field }) => field))
+  )
+  const gone = groupsOf(draft).flatMap(({ field }) =>
+    left.has(field) ? [] : [field]
+  )
+  // Порядок спільний для всього звіту: зайвий він лише за полем, якого вже немає
+  // ні в рядках, ні в колонках жодної частини.
   return setOrder(
     next,
     orderOf(next).filter(({ by }) => !gone.includes(by))
   )
 }
 
-export const hasGroup = (draft: SettingsDraft, group: ReportDrillGroup) =>
-  groupsOf(draft).some((one) => reportGroupKey(one) === reportGroupKey(group))
-
-/** One more group under the rest, by the rule of the menu of a number. */
+/** One more group under the shown ones, by the rule of the menu of a number. */
 export function addGroup(
   draft: SettingsDraft,
   group: ReportDrillGroup
 ): SettingsDraft {
-  const result = reportGroupSettings(draft.settings, group, 0)
+  const result = reportGroupSettings(draft.settings, group, 0, 0)
   return "settings" in result ? { ...draft, settings: result.settings } : draft
 }
+
+/** Whether the settings take the group: the schema judges, as in `addGroup`. */
+export const canAddGroup = (draft: SettingsDraft, group: ReportDrillGroup) =>
+  addGroup(draft, group) !== draft
 
 /** The measures the report shows: those of the part, when it has its own. */
 export const measuresOf = ({ settings }: SettingsDraft): readonly string[] =>

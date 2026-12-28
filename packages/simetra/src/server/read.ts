@@ -82,6 +82,10 @@ const VERSION_CAST: BaseCastType = "bigint"
 export const ident = (name: string) => `"${name.replaceAll('"', '""')}"`
 /** A string literal quoted for SQL text. */
 export const literal = (text: string) => `'${text.replaceAll("'", "''")}'`
+/** A `text[]` parameter: the port passes parameters as text only. */
+// Кожен елемент у лапках, щоб кома чи дужка в імені не розірвали його.
+export const textArray = (values: readonly string[]): string =>
+  `{${values.map((v) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(",")}}`
 /** The SQL text of a moment: fixed-width UTC with microseconds, as `normalDateTime`. */
 // Текст не залежить від поясу й `DateStyle` сесії. Функції — зі схемою: точніше
 // за типами перевантаження в `public` інакше підмінило б відповідь.
@@ -607,6 +611,12 @@ export type GroupValues = (
  */
 export interface GroupLevels {
   levels: readonly (readonly string[])[]
+  /**
+   * How many first groups are groups of rows; those after them are groups of
+   * columns, and a level is a start of the rows with a start of the columns.
+   * Absent — all of them are of rows.
+   */
+  rowGroups?: number
   max: number
   values?: GroupValues
   /**
@@ -721,6 +731,7 @@ function groupsPlan(
   { params, bind }: ReturnType<typeof binder>,
   {
     levels: names,
+    rowGroups = query.groupBy.length,
     max,
     values,
     recorder,
@@ -865,11 +876,19 @@ function groupsPlan(
   }
   if (rows?.reach !== undefined && planned.length > 0) {
     // Число груп рівня рядка; порожня вибірка підсумку не ховає.
-    const depth = [
-      planned.length,
-      ...planned.map((k) => `GROUPING(${k.columns[0]})`),
-    ].join(" - ")
-    shown = `, coalesce(pg_catalog.max(t.${ident(rows.reach)}), 0) >= ${depth} AS shown`
+    const reached = (name: string, groups: readonly GroupKey[]) =>
+      `coalesce(pg_catalog.max(t.${ident(name)}), 0) >= ${[
+        groups.length,
+        ...groups.map((k) => `GROUPING(${k.columns[0]})`),
+      ].join(" - ")}`
+    // Два окремі найбільші чесні: з двох глибин рядків згорнутого одна не
+    // менша за іншу в обох боках, тож обидва досягає той самий рядок.
+    shown = `, ${[
+      reached(rows.reach, planned.slice(0, rowGroups)),
+      ...(rows.across === undefined
+        ? []
+        : [reached(rows.across, planned.slice(rowGroups))]),
+    ].join(" AND ")} AS shown`
   }
   const text = `SELECT ${key} AS key, ${count} AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
   if (values === undefined) {
@@ -1897,15 +1916,18 @@ export function issueReason(error: z.ZodError): string | undefined {
  * `command.invalid` before the database. `known` is allowed only where
  * `knownFormAllowed` allows it, else `reason: "known-form"`. `object` — the
  * read target: a catalog object or, for a register form, the register.
+ * `schema` holds the bounds of the entrance: a hook reads longer lists than a
+ * request over the network.
  */
 export function prepareRead(
   catalog: RuntimeCatalog,
   query: unknown,
-  known?: unknown
+  known?: unknown,
+  schema = readQuerySchema
 ): { object: ReadTarget; plan: ReadPlan } | { error: CommandError } {
   let parsed: ReturnType<typeof readQuerySchema.safeParse>
   try {
-    parsed = readQuerySchema.safeParse(query)
+    parsed = schema.safeParse(query)
   } catch {
     // Геттер, що кидає, чи відкликаний `Proxy` у запиті.
     return { error: { code: "command.invalid" } }

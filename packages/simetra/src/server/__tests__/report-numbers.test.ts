@@ -95,8 +95,10 @@ const turnovers = () => {
 }
 
 describe("reportNumbers", () => {
+  type Answer = Record<string, unknown>[]
   const numbers = async (
-    rows: Record<string, unknown>[],
+    // Відповідь бази, одна на кожен оператор чисел або за його номером.
+    rows: Answer | ((statement: number) => Answer),
     change?: Partial<ReportSettings>,
     of = catalog,
     // Назви за `id`; без них кожна ціль видима й назви не має.
@@ -116,7 +118,9 @@ describe("reportNumbers", () => {
       (statement) => {
         if (statement.text.includes("count(*)")) {
           sent.push(statement)
-          return Promise.resolve(rows)
+          return Promise.resolve(
+            typeof rows === "function" ? rows(sent.length - 1) : rows
+          )
         }
         const asked = statement.params[0]!.slice(1, -1).split(",")
         return Promise.resolve(
@@ -266,6 +270,113 @@ describe("reportNumbers", () => {
     await expect(
       numbers([row("0", { item_id: ITEM }, { ...values, growth: "NaN" })])
     ).rejects.toThrow()
+  })
+
+  describe("the bounds", () => {
+    const opening = { opening: "1" }
+    const items = () => [{ groups: [{ field: field("item") }] }]
+    /** Рядки списку за товаром, з підсумком. */
+    const list = (count: number) =>
+      Array.from({ length: count }, (_, n) =>
+        row(
+          n === 0 ? "1" : "0",
+          { item_id: n === 0 ? null : uuid(n + 10) },
+          opening
+        )
+      )
+    /** Таблиця товар × організація без жодної пари, лише з підсумками. */
+    const table = (
+      rows: number,
+      cols: number,
+      values: Record<string, string> = opening
+    ) => [
+      ...Array.from({ length: rows }, (_, n) =>
+        row(
+          n === 0 ? "3" : "1",
+          { item_id: n === 0 ? null : uuid(n + 10), org_id: null },
+          values
+        )
+      ),
+      ...Array.from({ length: cols - 1 }, (_, n) =>
+        row("2", { item_id: null, org_id: uuid(n + 10) }, values)
+      ),
+    ]
+    const across = () => ({
+      rows: items(),
+      cols: [{ groups: [{ field: field("company") }] }],
+    })
+    const refused = (path: string) => ({
+      error: {
+        code: "command.invalid",
+        reason: "too-many-groups",
+        path: `settings.parts.${path}`,
+        pathKind: "structural",
+        object: { kind: "Report", name: "StockFlow" },
+      },
+    })
+    const formedBy = async (
+      answers: Answer[],
+      parts: ReportSettings["parts"]
+    ) => {
+      const { result, sent } = await numbers((i) => answers[i]!, {
+        parts,
+        measures: [measure("opening")],
+      })
+      const limits = sent.map(({ params }) =>
+        params.filter((one) => /^\d{4,5}$/.test(one ?? ""))
+      )
+      return { result, limits }
+    }
+
+    it("every next statement has what the others left of the pairs", async () => {
+      const parts = [{ rows: items() }, { rows: items() }]
+      const { result, limits } = await formedBy(
+        [list(9_000), list(1_000)],
+        parts
+      )
+      expect((result as ReportResult).parts[1]!.rows).toHaveLength(1_000)
+      expect(limits.map((of) => new Set(of))).toEqual([
+        new Set(["10001"]),
+        new Set(["1001"]),
+      ])
+      expect(
+        (await formedBy([list(9_000), list(1_001)], parts)).result
+      ).toEqual(refused("1.rows"))
+    })
+
+    it("columns are chains by measures, cells are rows by columns of all parts", async () => {
+      const wide = await formedBy([table(2, 100)], [across()])
+      expect((wide.result as ReportResult).parts[0]!.columns).toHaveLength(100)
+      expect((await formedBy([table(2, 101)], [across()])).result).toEqual(
+        refused("0.cols")
+      )
+      expect(
+        (
+          await formedBy(
+            [table(2, 51, { opening: "1", closing: "1" })],
+            [
+              {
+                ...across(),
+                measures: [measure("opening"), measure("closing")],
+              },
+            ]
+          )
+        ).result
+      ).toEqual(refused("0.cols"))
+      const full = await formedBy([table(1_000, 100)], [across()])
+      expect((full.result as ReportResult).parts[0]!.rows).toHaveLength(1_000)
+      expect((await formedBy([table(1_001, 100)], [across()])).result).toEqual(
+        refused("0")
+      )
+      expect(
+        (
+          await formedBy(
+            [table(1_000, 100), list(1)],
+            [across(), { rows: items() }]
+          )
+        ).result
+      ).toEqual(refused("1"))
+    })
   })
 
   it("a key carries every kind of a dimension", async () => {

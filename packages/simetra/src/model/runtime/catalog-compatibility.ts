@@ -242,6 +242,7 @@ export const OBJECT_COMPATIBILITY_RULES = {
   description: "notJudged",
   operations: "equal",
   admit: "equal",
+  lock: "equal",
   attributes: "attributes",
   tabularSections: "tabularSections",
   constraints: "constraints",

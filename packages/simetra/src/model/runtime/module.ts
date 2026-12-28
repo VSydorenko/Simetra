@@ -82,7 +82,14 @@ export interface HookContext {
    * Works in `filling` and `beforeWrite`.
    */
   at(value?: string | null): string
-  /** The row of the phase. */
+  /**
+   * Runs an operation in the same transaction and returns the row of its phase.
+   * The calls of one hook run one after another, also when the hook starts them
+   * together. So a hook of a nested phase must not await a call its outer hook
+   * started later: that call waits for this phase, and the command ends with
+   * `command.timeout`.
+   * `beforeWrite` has no `run`.
+   */
   run(
     operation: Exclude<
       HookOperation,
@@ -100,7 +107,9 @@ export interface HookContext {
   run(operation: HookOperation): Promise<Record<string, unknown> | null>
   /**
    * Reads under the command role with the user's claims, in the command's
-   * transaction: object forms and register forms.
+   * transaction: object forms and register forms. `in` takes up to
+   * `TABULAR_LINES_MAX` values (200 for a polymorphic reference), and `limit`
+   * up to as many rows: one read finds the rows for all lines of a document.
    */
   read<Q extends ServerReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**
@@ -125,6 +134,7 @@ export interface HookContext {
    * deletion mark spreads to, only `code` reaches the caller, as `reason`.
    */
   reject(code: string, options?: RejectOptions): never
+  /** Runs `fn` after the commit, at most once; `beforeWrite` has none. */
   afterCommit(fn: () => unknown): void
   /**
    * Adds an application event to the technical journal of the call: it stays in
@@ -143,6 +153,16 @@ export interface HookContext {
     attributes?: Record<string, string | number | boolean>
   }): void
 }
+
+/**
+ * The context of `beforeWrite`: `HookContext` without the methods that write.
+ * The hook runs before the row is stored, so it reads, changes its draft and
+ * may refuse. Write another object in `onWrite`; when the row must refer to a
+ * new object, send a batch whose first operation creates it. At run time `run`
+ * and `afterCommit` fail the command with `command.internal` for as long as a
+ * `beforeWrite` runs, also through the `ctx` an outer hook kept.
+ */
+export type BeforeWriteContext = Omit<HookContext, "run" | "afterCommit">
 
 /**
  * What a rejection of the application points at (`docs/architecture/posting.md`
@@ -248,6 +268,34 @@ export interface FillDraft<E> {
   tabularSections?: FillSections<E>
 }
 
+/** Names of the tabular sections of an entity type. */
+type SectionName<E> = Extract<keyof FillSections<E>, string>
+
+/**
+ * One state of the object of a phase: the stored one, or the candidate, which is
+ * the stored one under the draft. A copy: changing it changes nothing of the
+ * write.
+ *
+ * `null` is a value that was erased or is stored empty. An absent key means that
+ * nobody named the attribute and it has no constant default: the database may
+ * still fill it (the current time, an automatic number) or refuse the row. The
+ * same holds for the cells of a new line, and for the marks the system keeps
+ * (`deletionMark`, `posted`, `isFolder`): test them with `=== true`.
+ */
+export interface Candidate<E> {
+  /** Attributes only: the lines come from {@link Candidate.rows}. */
+  readonly values: FillRow<EntityHeader<E>>
+  /**
+   * All lines of one tabular section, in the order of the draft when it names
+   * the section, with the key of each and without the owner and the number: they
+   * may go back into the draft as they are. The stored lines are read once per
+   * section, only when a hook asks, with the rights of the person.
+   */
+  rows<S extends SectionName<E>>(
+    section: S
+  ): Promise<NonNullable<FillSections<E>[S]>>
+}
+
 /**
  * What `filling` returns: the changes, in the shape of a draft. An absent key
  * leaves the value as it is and `null` erases it; a returned tabular section is
@@ -274,9 +322,24 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     source?: FillSource
     draft: FillDraft<E>
   }): FillResult<E> | Promise<FillResult<E>>
+  /**
+   * Changes the draft or refuses, before the row is stored. It runs only after
+   * the database admitted the person: an existing row is already locked and
+   * read as the last writer left it. The core judges the result once more.
+   *
+   * Compute from `candidate`: it has the whole object also when one cell
+   * changed. Compare with `stored` to see what changed: a line with another
+   * product and no price has the price of the previous product in `candidate`.
+   * Return only `draft`; `candidate` and `stored` are copies.
+   */
   beforeWrite?(args: {
-    ctx: HookContext
+    ctx: BeforeWriteContext
+    /** What the operation names: an absent key is not an erased value. */
     draft: Draft<E>
+    /** The stored row, as the last writer left it; absent for a new row. */
+    stored?: Candidate<E>
+    /** The stored row, or the defaults of a new one, under the draft. */
+    candidate: Candidate<E>
   }): Draft<E> | Promise<Draft<E>>
   onWrite?(args: { ctx: HookContext; row: WrittenRow<E> }): void | Promise<void>
   /**
