@@ -1837,6 +1837,68 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Формула рахується з уже порахованих показників: приберіть ім'я, яке веде назад до цього показника.",
     },
   },
+  "report.replaces": {
+    // `reason`: `live` і `repeated` — у самому файлі, решта — проти бази.
+    en: (p) =>
+      p.reason === "live"
+        ? `"replaces" names ${p.id}, and "${p.name}" of this report still has that id`
+        : p.reason === "repeated"
+          ? `"replaces" names ${p.id}, and "${p.name}" already replaces it`
+          : p.reason === "collection"
+            ? `"replaces" of an element of ${p.now} names ${p.id}, which was "${p.name}" of ${p.was}`
+            : `No element replaces ${p.id} any more; it was in "replaces" of "${p.name}" or of the element "${p.name}" replaced`,
+    uk: (p) =>
+      p.reason === "live"
+        ? `"replaces" називає ${p.id}, а цей id досі має "${p.name}" цього звіту`
+        : p.reason === "repeated"
+          ? `"replaces" називає ${p.id}, а його вже замінює "${p.name}"`
+          : p.reason === "collection"
+            ? `"replaces" елемента з ${p.now} називає ${p.id}, а це був "${p.name}" з ${p.was}`
+            : `${p.id} більше ніхто не замінює; він стояв у "replaces" елемента "${p.name}" або того, що "${p.name}" замінив`,
+    hint: {
+      en: (p) =>
+        p.reason === "live"
+          ? `An element replaces only a removed one: remove ${p.id} from "replaces", or remove "${p.name}".`
+          : p.reason === "repeated"
+            ? `One element takes the place of a removed one, and names it once: keep ${p.id} in "replaces" of one element.`
+            : p.reason === "collection"
+              ? `A field replaces a field, a measure replaces a measure: remove ${p.id} from "replaces".`
+              : `A variant a person saved may still name the oldest id, so an element keeps every id it replaced and passes them to its successor: add "${p.id}" to "replaces" of "${p.name}".`,
+      uk: (p) =>
+        p.reason === "live"
+          ? `Елемент замінює лише прибраний: приберіть ${p.id} з "replaces" або приберіть "${p.name}".`
+          : p.reason === "repeated"
+            ? `Місце прибраного елемента бере один елемент і називає його раз: лишіть ${p.id} у "replaces" одного елемента.`
+            : p.reason === "collection"
+              ? `Поле замінює поле, показник — показник: приберіть ${p.id} з "replaces".`
+              : `Збережений варіант людини може називати найперший id, тож елемент тримає кожен id, який замінив, і передає їх наступникові: додайте "${p.id}" у "replaces" елемента "${p.name}".`,
+    },
+  },
+  "report.content-changed": {
+    // Однакові тексти — та сама назва тепер належить іншому елементові.
+    en: (p) =>
+      p.component !== undefined
+        ? `"${p.name}" changed under the same id: its ${p.property} names "${p.component}", which has a new id`
+        : p.after === undefined
+          ? `"${p.name}" changed under the same id: ${p.property} no longer has "${p.before}"`
+          : p.after === p.before
+            ? `"${p.name}" changed under the same id: "${p.before}" in ${p.property} is now another element`
+            : `"${p.name}" changed under the same id: ${p.property} was "${p.before}" and is now "${p.after}"`,
+    uk: (p) =>
+      p.component !== undefined
+        ? `"${p.name}" змінився під тим самим id: його ${p.property} називає "${p.component}", а той елемент має новий id`
+        : p.after === undefined
+          ? `"${p.name}" змінився під тим самим id: ${p.property} більше не має "${p.before}"`
+          : p.after === p.before
+            ? `"${p.name}" змінився під тим самим id: "${p.before}" у ${p.property} — тепер інший елемент`
+            : `"${p.name}" змінився під тим самим id: ${p.property} було "${p.before}", стало "${p.after}"`,
+    hint: {
+      en: (p) =>
+        `A saved variant names elements by id and would show another number under the old title, so other content needs a new id: ${p.component === undefined ? "restore the content" : `restore the id of "${p.component}"`}, or remove "id" of "${p.name}"${p.replaces === undefined ? "" : `, write "replaces": ${p.replaces} in it`} and run \`simetra fix\`.`,
+      uk: (p) =>
+        `Збережений варіант називає елементи за id і показав би інше число під старою назвою, тож інший зміст потребує нового id: ${p.component === undefined ? "поверніть зміст" : `поверніть id елемента "${p.component}"`} або приберіть "id" в "${p.name}"${p.replaces === undefined ? "" : `, запишіть у ньому "replaces": ${p.replaces}`} і запустіть \`simetra fix\`.`,
+    },
+  },
   "report.formula-scale": {
     // `field` дає лише схема T0 (межа), `component` — лише складник.
     en: (p) =>

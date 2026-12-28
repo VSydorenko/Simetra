@@ -2866,10 +2866,12 @@ describe.concurrent("executePlan", () => {
       })
     })
 
-    it("takes the longest statement of a large table from its measure", async () => {
-      // Спека промоції §8: без повільного кроку двигуна найдовший
-      // оператор репетиції — замір великої таблиці, і саме він, а не сума
-      // фази, входить у формулу тайм-ауту застосування
+    it("counts a large table's measure in the longest statement, not in a phase sum", async () => {
+      // Спека промоції §8: замір великої таблиці — теж оператор, і в формулу
+      // тайм-ауту застосування входить найдовший оператор, а не сума фази.
+      // Оператори різних фаз між собою не порівнюємо: під навантаженням
+      // відбиток буває довшим за замір. Велика таблиця робить замір зазвичай
+      // найдовшим: пропущений у максимумі, він змінив би число звіту
       const record: PromotionRecord = { ...RECORD, typeChanges: [] }
       const setup = `${BASE};
         create table app.pt (id int primary key, c text, x bigint);
@@ -2924,17 +2926,23 @@ describe.concurrent("executePlan", () => {
           { schema: "app", table: "pt", rows: 500000 },
         ])
         expect(evidence.preservation).toEqual(evidence.rows)
-        // Найдовший — за сирим виміром: округлення звіту могло б зрівняти
-        // два заміри; звіт бере його округленим угору
-        const timed = evidence.durations.steps
-        const max = Math.max(...timed.map((s) => s.ms))
-        const longest = timed.filter((s) => s.ms === max)
-        expect(longest.map((s) => s.id)).toEqual([
-          expect.stringMatching(/^measure(Before|After)-\d+$/),
-        ])
-        expect(
-          rehearsalReport("e".repeat(64), evidence).durations.longestStatementMs
-        ).toBe(Math.ceil(max))
+        const { durations } = rehearsalReport("e".repeat(64), evidence)
+        expect(durations.longestStatementMs).toBe(
+          Math.max(...durations.steps.map((s) => s.ms))
+        )
+        for (const phase of ["measureBefore", "measureAfter"]) {
+          const own = durations.steps.filter((s) =>
+            s.id.startsWith(`${phase}-`)
+          )
+          // Читання налаштувань, їх закріплення, замір таблиці, повернення
+          expect(own.map((s) => s.id)).toEqual(
+            [1, 2, 3, 4].map((k) => `${phase}-${k}`)
+          )
+          // Фаза — сума своїх операторів, тож довша за найдовший із них
+          expect(
+            durations.phases.find((p) => p.phase === phase)!.ms
+          ).toBeGreaterThan(Math.max(...own.map((s) => s.ms)))
+        }
       })
     })
 
