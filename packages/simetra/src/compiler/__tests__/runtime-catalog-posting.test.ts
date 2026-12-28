@@ -657,6 +657,17 @@ describe("readHash запису регістра", () => {
     expect(registerReadHashOf(moved)).toBe(hours.readHash)
   })
 
+  it("не залежить від двійників віртуальних таблиць: клієнт їх не має", () => {
+    const hours = catalog.registers!.find((r) => r.id === HOURS)!
+    const virtualTables = hours.virtualTables.map((table) => {
+      const copy = { ...table }
+      delete copy.rows
+      return copy
+    })
+    expect(virtualTables).not.toEqual(hours.virtualTables)
+    expect(registerReadHashOf({ ...hours, virtualTables })).toBe(hours.readHash)
+  })
+
   // Форма дроту — множина міток: порядок лише сортує (#1023), і відкрита вкладка
   // після перестановки читає регістр далі.
   it("не змінюється від перестановки значень переліку, а від набору міток — змінюється", () => {
