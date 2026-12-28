@@ -221,6 +221,12 @@ test("the card of a product shows its own prices, which one is in force, and tak
     }
   } finally {
     await context.close()
+    const goods = [[product, other]]
+    await app.query(
+      "DELETE FROM app.product_prices WHERE product_id = ANY($1)",
+      goods
+    )
+    await app.query("DELETE FROM app.product WHERE id = ANY($1)", goods)
   }
 })
 

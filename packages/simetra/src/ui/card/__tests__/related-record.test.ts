@@ -4,7 +4,13 @@ import { createElement } from "react"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog } from "simetra/model"
 import { en } from "simetra/ui/model"
-import { OBJECTS, TASK, key } from "../../../data/store/__tests__/core-support"
+import {
+  OBJECTS,
+  S,
+  TASK,
+  key,
+} from "../../../data/store/__tests__/core-support"
+import { T } from "../../../data/store/__tests__/rights-support"
 import { serverEvents } from "../../../data/store/testing/server-events"
 import { answer, newPress, settleFocus } from "../../__tests__/dialog.support"
 import {
@@ -153,6 +159,18 @@ describe("набране в новому записі", () => {
     expect(o.stored()).toHaveLength(3)
     expect(o.rows()).toHaveLength(2)
   })
+})
+
+it("запис іде у скоуп картки, а не у вибраний згори", async () => {
+  const register = pricesOf({ scoped: true })
+  const o = await opened({ register, rows: [], scope: { org: T } })
+  await o.tap(o.add()!)
+  o.type("price", "43")
+  o.press(en["action.save"])
+  await o.settleAll()
+  expect(o.stored()).toEqual([
+    expect.objectContaining({ org: S, goods: key(1), price: "43" }),
+  ])
 })
 
 it("без права писати «Додати» немає, а запис лише видно", async () => {
