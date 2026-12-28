@@ -470,26 +470,26 @@ describe("the queue of ctx.run", () => {
   })
 
   // Черга на `ctx`, а не на кадр: фаза чекала б на себе саму.
-  it(
-    "a nested hook that calls the ctx of the outer one does not wait for itself",
-    { timeout: 2000 },
-    async () => {
-      let outer: HookContext | undefined
-      const { db, runtime } = await onClient(
-        async ({ ctx }) => {
-          outer = ctx
-          await ctx.run(ticket())
-        },
-        {
-          "Catalog.Ticket": {
-            async onWrite({ ctx }: { ctx: HookContext }) {
-              if (ctx.id === OTHER) await outer!.run(ticket(THIRD))
-            },
+  it("a nested hook that calls the ctx of the outer one does not wait for itself", async () => {
+    let outer: HookContext | undefined
+    const { db, runtime } = await onClient(
+      async ({ ctx }) => {
+        outer = ctx
+        await ctx.run(ticket())
+      },
+      {
+        "Catalog.Ticket": {
+          async onWrite({ ctx }: { ctx: HookContext }) {
+            if (ctx.id === OTHER) await outer!.run(ticket(THIRD))
           },
-        }
-      )
-      await runtime.run(session, create)
-      expect(ticketsOf(db.calls)).toEqual([OTHER, THIRD])
-    }
-  )
+        },
+      }
+    )
+    const outcome = await Promise.race([
+      runtime.run(session, create).then(() => "done"),
+      new Promise((resolve) => setTimeout(resolve, 1000, "waits for itself")),
+    ])
+    expect(outcome).toBe("done")
+    expect(ticketsOf(db.calls)).toEqual([OTHER, THIRD])
+  })
 })
