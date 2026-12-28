@@ -317,6 +317,8 @@ describe("<doc>_lock('post')", () => {
   let changer: string
   /** `post` в одному призначенні, `update` — лише в іншому. */
   let split: string
+  /** Контроль: та сама роль тенанта, але без дельти. */
+  let custom: string
   let task: string
   let foreign: string
   /** Версія рядка `task` після вставки. */
@@ -329,20 +331,28 @@ describe("<doc>_lock('post')", () => {
     split = apart.user
     // Роль із `post` без `update` компілятор не пускає, тож `update` знімає
     // дельта ролі тенанта.
+    const whole = await seedMember(env.owner, [org], [])
+    custom = whole.user
     await seedUnderMaintenance(env.owner, async () => {
-      const roleId = randomUUID()
-      await env.owner.query(
-        "INSERT INTO public.org_roles (id, org_id, archetype) VALUES ($1, $2, $3)",
-        [roleId, org, TASK_POSTER_ID]
-      )
-      await env.owner.query(
-        "INSERT INTO public.org_roles_delta (id, org_id, parent_id, line_number, object, action, extent, effect) VALUES ($1, $2, $3, 1, 'task', 'update', 'any', 'deny')",
-        [randomUUID(), org, roleId]
-      )
-      await env.owner.query(
-        "INSERT INTO public.org_role_assignments (id, org_id, subject, custom_role) VALUES ($1, $2, $3, $4)",
-        [randomUUID(), org, apart.members[0], roleId]
-      )
+      for (const [member, denied] of [
+        [apart.members[0], true],
+        [whole.members[0], false],
+      ] as const) {
+        const roleId = randomUUID()
+        await env.owner.query(
+          "INSERT INTO public.org_roles (id, org_id, archetype) VALUES ($1, $2, $3)",
+          [roleId, org, TASK_POSTER_ID]
+        )
+        if (denied)
+          await env.owner.query(
+            "INSERT INTO public.org_roles_delta (id, org_id, parent_id, line_number, object, action, extent, effect) VALUES ($1, $2, $3, 1, 'task', 'update', 'any', 'deny')",
+            [randomUUID(), org, roleId]
+          )
+        await env.owner.query(
+          "INSERT INTO public.org_role_assignments (id, org_id, subject, custom_role) VALUES ($1, $2, $3, $4)",
+          [randomUUID(), org, member, roleId]
+        )
+      }
     })
     const other = await seedRuntimeActor(env.owner, [TASK_POSTER_ID])
     ;[task, foreign] = [randomUUID(), randomUUID()]
@@ -436,13 +446,9 @@ describe("<doc>_lock('post')", () => {
   })
 
   it("post and update of two assignments do not add up: the lock and the kernel refuse alike", async () => {
-    // Стан: обидва призначення є, і `update` людина має.
-    const { rows } = await env.owner.query(
-      `SELECT count(*)::int AS n FROM public.org_role_assignments a
-         JOIN public.org_member m ON m.id = a.subject WHERE m.user_id = $1`,
-      [split]
-    )
-    expect(rows).toEqual([{ n: 2 }])
+    // Стан: роль тенанта без дельти дає `post`, а `update` людина має з іншої.
+    expect(await lock({ user: custom })).toMatchObject({ id: task })
+    expect(await kernel({ user: custom })).toMatchObject({ id: task })
     expect(
       await ask(
         { user: split, action: "update" },
