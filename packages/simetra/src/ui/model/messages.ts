@@ -394,8 +394,6 @@ export const en = {
   "report.styleGreen": "in green",
   "report.styleHighlight": "highlight the row",
   "report.refused": "The report does not take this setting.",
-  "report.refusedUnsupported":
-    "The report cannot be formed with such a structure yet.",
   "report.refusedRecorder":
     "The report cannot name documents: one of their kinds is not available.",
   "report.refusedBalance":
@@ -411,9 +409,11 @@ export const en = {
   "report.tooManyRows":
     "There are too many rows. Remove a group of the rows or narrow the period or the filters.",
   "report.tooBigTable":
-    "The table is too big. Remove a group of its rows or columns.",
+    "The table has too many cells. Remove some of its measures or a group of its rows or columns.",
+  "report.blocksBalance":
+    "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order.",
   "report.timeout":
-    "The report takes too long to form. Narrow the period or the filters.",
+    "The report takes too long to form. Narrow the period or the filters, or remove a table or a block of columns.",
   "report.forbidden": "You have no right to form this report. No access to",
   "report.previousKept": "The previous numbers are below.",
   "report.formedAt": "Formed",
@@ -930,7 +930,6 @@ export const uk: Record<MessageKey, string> = {
   "report.styleGreen": "зеленим",
   "report.styleHighlight": "виділити рядок",
   "report.refused": "Звіт не приймає цього налаштування.",
-  "report.refusedUnsupported": "З такою структурою звіт іще не формується.",
   "report.refusedRecorder":
     "Звіт не може назвати документи: одного з їхніх видів немає.",
   "report.refusedBalance":
@@ -945,8 +944,11 @@ export const uk: Record<MessageKey, string> = {
   "report.tooManyRows":
     "Забагато рядків. Приберіть групу з рядків або звузьте період чи відбір.",
   "report.tooBigTable":
-    "Завелика таблиця. Приберіть групу з її рядків чи колонок.",
-  "report.timeout": "Звіт формується надто довго. Звузьте період або відбори.",
+    "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
+  "report.blocksBalance":
+    "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку.",
+  "report.timeout":
+    "Звіт формується надто довго. Звузьте період чи відбори або приберіть таблицю чи блок колонок.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
   "report.previousKept": "Нижче попередні числа.",
   "report.formedAt": "Сформовано",

@@ -33,8 +33,17 @@ import {
 } from "../../src/compiler/__tests__/fixtures/rights-report"
 import { uuid } from "../../src/compiler/__tests__/helpers"
 import type { ReadStatementRunner } from "../../src/server/read"
-import { prepareReport, type ResolvedReport } from "../../src/server/report"
-import { judgeReport, reportMoments } from "../../src/server/report-access"
+import {
+  prepareReport,
+  reportCrossing,
+  type ResolvedReport,
+} from "../../src/server/report"
+import {
+  judgeReport,
+  reportMoments,
+  type ReportAccess,
+  type ReportMoments,
+} from "../../src/server/report-access"
 import { reportNumbers } from "../../src/server/report-numbers"
 import { signUp } from "./auth"
 import { asRole } from "./connection"
@@ -369,6 +378,24 @@ function resolve(id: string, settings: ReportSettings): ResolvedReport {
   return resolved
 }
 
+/** Числа єдиної частини звіту — списку. */
+function numbersOf(
+  resolved: ResolvedReport,
+  access: ReportAccess,
+  moments: ReportMoments,
+  send = run
+) {
+  const part = resolved.parts[0]!
+  return reportNumbers(
+    catalog,
+    reportCrossing(resolved, part, part.rows[0]!),
+    access,
+    moments,
+    send,
+    { part: 0, max: 100 }
+  )
+}
+
 /** Звіт за першою групою: суми за назвою значення, `total` і охоплені скоупи. */
 async function form(
   user: string,
@@ -381,14 +408,14 @@ async function form(
     const access = await judgeReport(resolved, run)
     if ("error" in access) return access
     const moments = await reportMoments(catalog, resolved, access, run)
-    const rows = await reportNumbers(catalog, resolved, access, moments, run)
-    if ("error" in rows) throw new Error(JSON.stringify(rows.error))
+    const numbers = await numbersOf(resolved, access, moments)
+    if ("error" in numbers) throw new Error(JSON.stringify(numbers.error))
     const sums: Record<string, string> = {}
-    for (const { raw, measures } of rows) {
+    for (const { raw, values } of numbers.pairs) {
       const [value] = raw.values()
-      const [cell] = measures.values()
-      if (!("value" in cell!)) throw new Error("a value is expected")
-      sums[raw.size === 0 ? "total" : nameOf(String(value))] = cell.value
+      const [cell] = Object.values(values)
+      if (typeof cell !== "string") throw new Error("a value is expected")
+      sums[raw.size === 0 ? "total" : nameOf(String(value))] = cell
     }
     return { scopes: access.scopes?.map(nameOf).sort(), sums }
   })
@@ -636,20 +663,14 @@ describe("the plan of the numbers", () => {
       if ("error" in access) throw new Error("refused")
       const moments = await reportMoments(catalog, resolved, access, run)
       const plans: unknown[] = []
-      await reportNumbers(
-        catalog,
-        resolved,
-        access,
-        moments,
-        async (sent, owner) => {
-          const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
-            `EXPLAIN (FORMAT JSON) ${sent.text}`,
-            [...sent.params]
-          )
-          plans.push(rows[0]!["QUERY PLAN"])
-          return run(sent, owner)
-        }
-      )
+      await numbersOf(resolved, access, moments, async (sent, owner) => {
+        const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+          `EXPLAIN (FORMAT JSON) ${sent.text}`,
+          [...sent.params]
+        )
+        plans.push(rows[0]!["QUERY PLAN"])
+        return run(sent, owner)
+      })
       expect(plans).toHaveLength(1)
       return plans[0]
     })

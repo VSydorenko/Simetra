@@ -13,13 +13,16 @@ import {
   REPORT_STYLES,
   filterFields,
   finestPeriodStep,
+  refusedReportSettings,
   reportCellSettings,
   reportDrillSettings,
   reportGroupSettings,
   reportHeldFields,
   reportKeyCondition,
+  reportMeasureFacts,
   reportName,
   reportStandardFieldOf,
+  standardElementId,
   type Filter,
   type ReportApplied,
   type ReportDrillGroup,
@@ -174,22 +177,47 @@ export function useCellMenu(
   })
   const heldBy = (settings: ReportSettings) =>
     reportHeldFields(settings.filters)
-  const drillsOf = ({ path }: SheetPress) =>
+  /** Ключ частини — її місце в налаштуваннях. */
+  const partAt = ({ part }: SheetPress) => Number(part.key)
+  const drillsOf = (press: SheetPress) =>
     groupsLeft(
       [...parts!.columns.keys()],
-      path,
+      press.path,
       heldBy(applied!.settings)
     ).filter(
-      (group) => "settings" in reportDrillSettings({ ...place(path), group })
+      (group) =>
+        "settings" in
+        reportDrillSettings({
+          ...place(press.path),
+          part: partAt(press),
+          group,
+        })
     )
 
-  /** Пункт, що відкриває звіт із цими налаштуваннями; без них пункту немає. */
+  const facts = useMemo(() => reportMeasureFacts(report), [report])
+  const recorder = standardElementId(report.id, { logicalName: "recorder" })
+  /**
+   * Чи сервер відмовить цим налаштуванням: той самий суддя, на весь звіт, бо
+   * порядок спільний і відмова може стояти в іншій частині.
+   */
+  const isRefused = (settings: ReportSettings) =>
+    refusedReportSettings(
+      settings,
+      reportStandardFieldOf,
+      columns.has(recorder),
+      facts
+    ).length > 0
+
+  /**
+   * Пункт, що відкриває звіт із цими налаштуваннями; без них і з такими, яким
+   * сервер відмовить, пункту немає.
+   */
   const opening = (
     id: string,
     label: string,
     result: ReportDrillResult
   ): SheetAction[] =>
-    "refused" in result
+    "refused" in result || isRefused(result.settings)
       ? []
       : [{ id, label, onSelect: () => parts!.start(result.settings) }]
   const branch = (
@@ -214,8 +242,7 @@ export function useCellMenu(
           ? ""
           : titleOf(path.at(-1)!)
         : part.columns[column]!.title
-    // Ключ частини — її місце в налаштуваннях.
-    const own = Number(part.key)
+    const own = partAt(press)
     const { rows, cols = [] } = applied!.settings.parts[own]!
     const groups = [...rows, ...cols].flatMap((one) => one.groups)
     return [
@@ -411,6 +438,7 @@ export function useCellMenu(
             open: () => {
               const result = reportDrillSettings({
                 ...place(drilled.path),
+                part: partAt(drilled),
                 group,
               })
               setAsked(undefined)

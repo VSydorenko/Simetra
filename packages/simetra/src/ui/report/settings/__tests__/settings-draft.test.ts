@@ -1,8 +1,13 @@
-import { standardElementId, type ReportSettings } from "simetra/model"
+import {
+  standardElementId,
+  type ReportDrillGroup,
+  type ReportSettings,
+} from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { moved } from "../../../primitives/row-focus"
 import {
   addGroup,
+  canAddGroup,
   groupsOf,
   measuresOf,
   orderOf,
@@ -68,6 +73,66 @@ describe("the groups", () => {
       { field: PERIOD, step: "month" },
     ])
     expect(next.settings).not.toHaveProperty("order")
+  })
+
+  describe("of a report with columns, several blocks and parts", () => {
+    const STORE = id(4)
+    const [client, product, store] = [CLIENT, PRODUCT, STORE].map((field) => ({
+      field,
+    })) as [{ field: string }, { field: string }, { field: string }]
+    const month = { field: PERIOD, step: "month" as const }
+    const year = { field: PERIOD, step: "year" as const }
+    const blocks = (...list: ReportDrillGroup[][]) =>
+      list.map((groups) => ({ groups }))
+    const of = (
+      parts: ReportSettings["parts"],
+      order: ReportSettings["order"] = []
+    ): SettingsDraft => ({ ...draft, settings: { ...settings, parts, order } })
+
+    it("only the shown block of the rows changes, there and back", () => {
+      const other = { rows: blocks([client]), cols: blocks([month]) }
+      const own = of([{ rows: blocks([client], [product]) }, other])
+      const more = addGroup(own, store)
+      expect(more.settings.parts).toEqual([
+        { rows: blocks([client, store], [product]) },
+        other,
+      ])
+      expect(setGroups(more, [client]).settings.parts).toEqual(
+        own.settings.parts
+      )
+      // Група іншого блоку рядків цьому не заважає.
+      expect(groupsOf(addGroup(own, product))).toEqual([client, product])
+    })
+
+    it("a group that the columns have or that is over the limit cannot be added", () => {
+      const own = of([
+        { rows: blocks([client]), cols: blocks([month], [store]) },
+      ])
+      expect(
+        [client, product, store, month, year].map((one) =>
+          canAddGroup(own, one)
+        )
+      ).toEqual([false, true, false, false, true])
+      const day = { field: PERIOD, step: "day" as const }
+      const full = of([
+        { rows: blocks([client, year]), cols: blocks([month, day]) },
+      ])
+      expect(canAddGroup(full, product)).toBe(false)
+    })
+
+    it("the order goes only with the last group of its field", () => {
+      const order = [{ by: PERIOD, direction: "desc" as const }]
+      const left = (parts: ReportSettings["parts"]) =>
+        orderOf(setGroups(of(parts, order), [client]))
+      const rows = blocks([client, year])
+      expect(left([{ rows, cols: blocks([month]) }])).toEqual(order)
+      expect(left([{ rows: [...rows, ...blocks([month])] }])).toEqual(order)
+      expect(left([{ rows }, { rows: blocks([month]) }])).toEqual(order)
+      expect(
+        left([{ rows }, { rows: blocks([product]), cols: blocks([month]) }])
+      ).toEqual(order)
+      expect(left([{ rows }, { rows: blocks([product]) }])).toEqual([])
+    })
   })
 
   it("moves one place", () => {
