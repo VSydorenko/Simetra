@@ -10,6 +10,8 @@ export const en = {
   "state.pending": "Saving…",
   "state.unknown": "Checking the result…",
   "state.failed": "Not saved",
+  "state.failedPost": "Could not be posted",
+  "state.failedSaveAndPost": "Not saved and not posted",
   "state.conflict": "Changed by someone else",
   "state.stale": "May be out of date",
   "state.storeAhead":
@@ -613,6 +615,8 @@ export const uk: Record<MessageKey, string> = {
   "state.pending": "Зберігається…",
   "state.unknown": "Перевіряємо результат…",
   "state.failed": "Не збережено",
+  "state.failedPost": "Не вдалося провести",
+  "state.failedSaveAndPost": "Не збережено й не проведено",
   "state.conflict": "Змінено іншим",
   "state.stale": "Може бути застарілим",
   "state.storeAhead":

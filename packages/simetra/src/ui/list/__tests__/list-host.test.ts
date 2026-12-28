@@ -1152,6 +1152,22 @@ describe("ListRow — стани мутації", () => {
     ])
   })
 
+  it.each([
+    ["post", false, "Could not be posted"],
+    ["post", true, "Not saved and not posted"],
+    ["update", true, "Not saved"],
+    ["create", true, "Not saved"],
+    ["unpost", false, "Not saved"],
+    ["markDeletion", false, "Not saved"],
+  ])("failed після %s (правки: %s) каже «%s»", (action, carries, said) => {
+    const row = synced({
+      state: "failed",
+      mutation: { ...mutation, action, carries },
+    })
+    const cell = stateCellOf(draw(row))
+    expect(cell.textContent).toBe(said)
+  })
+
   it.each(["synced", "pending", "failed", "conflict", "unknown", "stale"])(
     "hidden над %s — без значень",
     (state) => {

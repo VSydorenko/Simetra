@@ -1,5 +1,5 @@
 import { createElement, type ReactElement, type ReactNode } from "react"
-import type { RowView } from "simetra/data/react"
+import type { RowMutation, RowView } from "simetra/data/react"
 import type { MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
 import { stateTone, ToneGlyph } from "../primitives/notice"
@@ -23,6 +23,21 @@ export function stateMessageKey(state: DisplayState): MessageKey | undefined {
   return STATE_KEYS[state]
 }
 
+/** The failed attempt of a row, as its `RowMutation` tells it. */
+export type FailedAttempt = Pick<
+  Extract<RowMutation<"live">, { state: "failed" }>,
+  "action" | "carries"
+>
+
+// Невдале проведення документ не змінило, але «Не збережено» про нього — неправда,
+// коли зберігати було нічого.
+const failedKey = ({ action, carries }: FailedAttempt): MessageKey =>
+  action !== "post"
+    ? "state.failed"
+    : carries
+      ? "state.failedSaveAndPost"
+      : "state.failedPost"
+
 function StateText(props: { messageKey: MessageKey }) {
   return useTexts().message(props.messageKey)
 }
@@ -37,6 +52,8 @@ function StateText(props: { messageKey: MessageKey }) {
 export function StateCell(props: {
   state: DisplayState
   errorCode?: string
+  /** Of a `failed` row: what the attempt was, so that the cell names it. */
+  failed?: FailedAttempt | undefined
   stale?: boolean
   /** `false`: the panel tells the reason of the state, so the cell is empty. */
   named?: boolean
@@ -45,7 +62,12 @@ export function StateCell(props: {
   /** The states of the record, for a narrow row: a wide one has columns. */
   marks?: ReactNode
 }): ReactElement {
-  const key = props.named === false ? undefined : stateMessageKey(props.state)
+  const key =
+    props.named === false
+      ? undefined
+      : props.state === "failed" && props.failed !== undefined
+        ? failedKey(props.failed)
+        : stateMessageKey(props.state)
   const tone = stateTone(props.state)
   // Стан мутації старший за `stale` у назві (`docs/architecture/page-hosts.md` «Стан → показ → дії»), але факт
   // застарілості не зникає: підказка стоїть поруч. `hidden` і `removed`
