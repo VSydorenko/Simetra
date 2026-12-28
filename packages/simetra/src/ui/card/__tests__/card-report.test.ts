@@ -184,7 +184,12 @@ async function opened(rights = [...READS, USE], isNamed = true) {
   })
   runtimes.push(runtime)
   const adapter = {
-    ...{ openCard: () => {}, list: () => undefined, newCard: () => undefined },
+    ...{
+      openCard: () => {},
+      list: () => undefined,
+      newCard: () => undefined,
+      openReport: () => undefined,
+    },
     ...{ useExitGuard: () => {}, leave: (go: () => void) => go() },
     useLeaving: () => false,
   }

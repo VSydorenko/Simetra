@@ -320,7 +320,7 @@ export function reportVariantSettings({
   }
 }
 
-const filterFields = (node: Filter): string[] =>
+export const filterFields = (node: Filter): string[] =>
   "and" in node
     ? node.and.flatMap(filterFields)
     : "or" in node

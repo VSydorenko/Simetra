@@ -872,11 +872,12 @@ export type CoreLogEntry =
 
 /**
  * The form code of an object did not load (`load`), or it threw or returned a
- * promise (`change`).
+ * promise (`change`). `report-items` — the items an application adds to the menu
+ * of a report threw; `object` is the report.
  */
 export interface FormCodeFailure {
   readonly object: ObjectName
-  readonly phase: "load" | "change"
+  readonly phase: "load" | "change" | "report-items"
   /** What the code of the application or its import threw: the author reads it. */
   readonly error: unknown
 }

@@ -50,7 +50,12 @@ const TABLE = made("1", part([[CLIENT, PRODUCT]], [[STORE]], [SUM]))
 function mount(over: Partial<ReportSheetProps> = {}) {
   const openCard = vi.fn<NavigationAdapter["openCard"]>()
   const adapter: NavigationAdapter = {
-    ...{ openCard, list: () => undefined, newCard: () => undefined },
+    ...{
+      openCard,
+      list: () => undefined,
+      newCard: () => undefined,
+      openReport: () => undefined,
+    },
     ...{ useExitGuard: () => {}, leave: (proceed) => proceed() },
     useLeaving: () => false,
   }
@@ -141,12 +146,17 @@ describe("the numbers", () => {
       { type: "missing", reason: "notApplicable" },
       { type: "missing", reason: "unavailable" },
     ]
-    const row = { level: 1, isLeaf: true, startsBlock: false, cells }
+    const row = {
+      ...{ level: 1, isLeaf: true, startsBlock: false, cells },
+      ...{ path: [], valueAt: () => undefined },
+    }
     const o = mount({
       parts: [
         {
           ...{ ...LIST, depth: 1, head: [] },
-          columns: cells.map((_, i) => ({ id: `c${i}` })),
+          columns: cells.map((_, i) => ({
+            ...{ id: `c${i}`, measure: SUM, title: "Sum", path: [] },
+          })),
           rows: [
             { ...row, key: "a", groups: [{ type: "empty" }] },
             { ...row, key: "b", groups: [{ type: "hiddenRef", id: "x" }] },

@@ -3822,6 +3822,68 @@
     color: var(--color-text-faint);
   }
 
+  /* Інша група дій: лінія над пунктом, а не окремий елемент між ними */
+  .simetra-menu__item[data-starts] {
+    position: relative;
+    margin-top: calc(var(--spacing) * 2);
+  }
+
+  .simetra-menu__item[data-starts]::before {
+    content: "";
+    position: absolute;
+    top: calc(var(--spacing) * -1);
+    right: 0;
+    left: 0;
+    border-top: 1px solid var(--color-line);
+  }
+
+  .simetra-menu__item > .simetra-menu__more {
+    margin-inline-start: auto;
+  }
+
+  /* Під пальцем: унизу екрана на всю ширину */
+  .simetra-select__popup[data-touch] {
+    width: 100vw;
+    max-width: none;
+    max-height: 70dvh;
+    padding-bottom: calc(var(--spacing) * 4);
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+
+  .simetra-select__popup[data-touch] .simetra-menu__item {
+    min-height: calc(var(--spacing) * 11);
+  }
+
+  .simetra-drill h2 {
+    margin: 0;
+    font-size: var(--text-lg);
+  }
+
+  .simetra-drill p {
+    margin: var(--spacing) 0 0;
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .simetra-drill ul {
+    margin: calc(var(--spacing) * 3) calc(var(--spacing) * -2) 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .simetra-drill li > button {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+  }
+
+  .simetra-drill li > button:hover {
+    background: var(--color-surface-hover);
+  }
+
   .simetra-menu__noted {
     display: grid;
     min-width: 0;

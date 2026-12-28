@@ -17,6 +17,7 @@ import {
 } from "simetra/model"
 import type { CalendarSource } from "./calendar-source"
 import { useTexts } from "./messages"
+import type { ReportItems } from "./report/report-items"
 import type { ObjectForms } from "simetra/ui/model"
 
 // Каталог — артефакт збірки, а не стан сесії: хости читають його з власного
@@ -25,7 +26,8 @@ const CatalogContext = createContext<CatalogIndex | null>(null)
 
 // Звіти — окремо від індексу: він тримає лише те, чим відмова називає звіт, а
 // екрану потрібне все оголошення.
-const ReportsContext = createContext<{
+/** Не публічний API. */
+export const ReportsContext = createContext<{
   readonly byName: ReadonlyMap<string, CatalogEntryReport>
   /** Порядок тексту в умовах: мова проєкту, як у сервера. */
   readonly collator: FilterCollator
@@ -40,6 +42,9 @@ const CalendarContext = createContext<CalendarSource | undefined>(undefined)
 
 // Код форм дає застосунок згенерованою реєстрацією: каталог несе лише ознаку.
 const FormsContext = createContext<ObjectForms | undefined>(undefined)
+
+// Пункти меню клітинки звіту дає застосунок: каталог їх не знає.
+const ReportItemsContext = createContext<ReportItems | undefined>(undefined)
 
 // Назва застосунку — окремо з тієї ж причини.
 const ApplicationContext = createContext<ClientCatalog["application"] | null>(
@@ -63,6 +68,11 @@ export function CatalogProvider(props: {
    * `object-forms.ts`. `simetraApp` checks them against the catalog.
    */
   forms?: ObjectForms | undefined
+  /**
+   * The items the application adds to the menu of a cell of a report, by the name
+   * of the report. `simetraApp` checks the names.
+   */
+  reportItems?: ReportItems | undefined
   children?: ReactNode
 }) {
   const index = useMemo(
@@ -102,7 +112,11 @@ export function CatalogProvider(props: {
             createElement(
               ReportsContext.Provider,
               { value: reports },
-              props.children
+              createElement(
+                ReportItemsContext.Provider,
+                { value: props.reportItems },
+                props.children
+              )
             )
           )
         )
@@ -136,6 +150,10 @@ export function PageTitle(props: { children?: string }) {
 export const useObjectFormLoader = (
   object: string
 ): ObjectForms[string] | undefined => useContext(FormsContext)?.[object]
+
+/** The items of the application for the cells of reports; не публічний API. */
+export const useReportItems = (): ReportItems | undefined =>
+  useContext(ReportItemsContext)
 
 /** What loads the calendar of the date fields; не публічний API. */
 export const useCalendarSource = (): CalendarSource | undefined =>

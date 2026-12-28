@@ -47,6 +47,7 @@ import {
   STORE,
   catalog,
   part,
+  registerOf,
 } from "./sheet-examples"
 
 /*
@@ -168,7 +169,12 @@ function open(
     })
   )
   const adapter = {
-    ...{ openCard: () => {}, list: () => undefined, newCard: () => undefined },
+    ...{
+      openCard: () => {},
+      list: () => undefined,
+      newCard: () => undefined,
+      openReport: () => undefined,
+    },
     ...{ useExitGuard: () => {}, leave: (go: () => void) => go() },
     useLeaving: () => false,
   }
@@ -445,7 +451,7 @@ describe("the filters on the screen", () => {
     ]
     const o = open(
       { ...ENTRY, variants: [{ ...BY_CLIENT, screen: [CLIENT], filters }] },
-      [{ ...register!, movements: { ...register!.movements!, columns } }]
+      [registerOf(columns)]
     )
     await flush()
     const value = o.region.querySelector(`[data-field-id="${CLIENT}"] button`)!

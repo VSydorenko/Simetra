@@ -37,9 +37,7 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
     id: string,
     kindsOf: (column: ScreenField["column"]) => ScreenField["kinds"]
   ): ScreenField[] => {
-    const field = entry.fields.find((one) => one.id === id)
-    const attribute =
-      field && filterAttribute({ report: entry, catalog }, field)
+    const attribute = filterAttribute({ report: entry, catalog }, id)
     if (attribute === undefined) return []
     // Поле називає відбір своїм `id`, тож так само зветься й колонка форми.
     const column = { name: id, attribute: { ...attribute, name: id } }
@@ -75,6 +73,7 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
       createElement(FixedRow, {
         key: `fixed ${column.name}`,
         ...{ column, condition, title: titleBy(column.name) },
+        note: props.screen.fixedNote,
       })
     ),
     rows.map((row) =>
@@ -97,9 +96,9 @@ function FixedRow(props: {
   column: ScreenField["column"]
   condition: ListCondition
   title: string
+  note: string | undefined
 }): ReactElement {
-  const { column, condition, title } = props
-  const { message } = useTexts()
+  const { column, condition, title, note } = props
   return createElement(
     "div",
     { className: "simetra-report__filter", "data-fixed": column.name },
@@ -117,7 +116,7 @@ function FixedRow(props: {
         { className: "simetra-report__value" },
         createElement(ConditionText, { column, condition, rowScope: null })
       ),
-      createElement("small", null, message("report.fixed"))
+      note === undefined ? null : createElement("small", null, note)
     )
   )
 }

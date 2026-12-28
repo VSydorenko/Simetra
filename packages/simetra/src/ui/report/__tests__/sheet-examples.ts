@@ -1,6 +1,9 @@
 import {
   catalogIndex,
   filterCollator,
+  standardElementId,
+  type CatalogEntryAttribute,
+  type CatalogEntryRegister,
   type CatalogEntryReport,
   type CatalogIndex,
   type ReportCell,
@@ -29,25 +32,50 @@ const PRICE = id(23)
 const RESOURCE = { quantity: id(31), sum: id(32) }
 
 const base = catalogEntryRegister()
-const register = {
+const COLUMNS = [
+  catalogEntryAttribute({ name: "client", type: "Ref" }),
+  catalogEntryAttribute({ name: "product", type: "Ref" }),
+  catalogEntryAttribute({ name: "store", type: "String" }),
+  catalogEntryAttribute({
+    ...{ name: "quantity", type: "Numeric", scale: 3 },
+    id: RESOURCE.quantity,
+  }),
+  catalogEntryAttribute({
+    ...{ name: "sum", type: "Numeric", scale: 2 },
+    id: RESOURCE.sum,
+  }),
+]
+const standard = (logicalName: string) =>
+  standardElementId(base.id, { logicalName })
+/** Регістр приклада з цими колонками; звіт читає його таблицю за періодом. */
+export const registerOf = (
+  columns: CatalogEntryAttribute[]
+): CatalogEntryRegister => ({
   ...base,
-  movements: {
-    ...base.movements!,
-    columns: [
-      catalogEntryAttribute({ name: "client", type: "Ref" }),
-      catalogEntryAttribute({ name: "product", type: "Ref" }),
-      catalogEntryAttribute({ name: "store", type: "String" }),
-      catalogEntryAttribute({
-        ...{ name: "quantity", type: "Numeric", scale: 3 },
-        id: RESOURCE.quantity,
-      }),
-      catalogEntryAttribute({
-        ...{ name: "sum", type: "Numeric", scale: 2 },
-        id: RESOURCE.sum,
-      }),
-    ],
-  },
-}
+  movements: { ...base.movements!, columns },
+  virtualTables: [
+    {
+      ...{ kind: "turnoversByPeriod" as const, key: [] },
+      parameters: ["from", "to", "periodicity"],
+      columns: [
+        ...columns,
+        catalogEntryAttribute({
+          ...{ id: standard("period"), name: "period", type: "Date" },
+        }),
+        catalogEntryAttribute({
+          ...{ id: standard("recorder"), name: "recorder", type: "Ref" },
+          pair: {
+            typeColumn: "recorder_type",
+            targets: [
+              { object: { kind: "Document", name: "Sale" }, label: "sale" },
+            ],
+          },
+        }),
+      ],
+    },
+  ],
+})
+const register = registerOf(COLUMNS)
 
 const field = (of: string, name: string, title: string) => ({
   ...{ id: of, name, title: { en: title } },
@@ -81,6 +109,7 @@ export const catalog: CatalogIndex = catalogIndex(
   [
     catalogEntry({ id: id(41), kind: "Catalog", name: "Client" }),
     catalogEntry({ id: id(42), kind: "Catalog", name: "Product" }),
+    catalogEntry({ id: id(44), kind: "Document", name: "Sale" }),
   ],
   [register]
 )
@@ -138,6 +167,10 @@ const MEASURE: Record<string, (sales: readonly Sale[]) => ReportCell> = {
   [PRICE]: () => ({ value: "10.00" }),
 }
 export { PRICE }
+export const PERIOD = standardElementId(REPORT.id, { logicalName: "period" })
+export const RECORDER = standardElementId(REPORT.id, {
+  logicalName: "recorder",
+})
 
 interface Node {
   readonly key: ReportKeyPart[]

@@ -7,7 +7,7 @@ import {
   type CatalogIndex,
 } from "simetra/model"
 import { ValueList } from "../fields/value-list"
-import { fieldAttribute } from "./sheet-part"
+import { reportColumns } from "./report-fields"
 
 /*
  * Записи, на які звіт посилається не реквізитом-посиланням: скоуп — самим UUID,
@@ -62,12 +62,11 @@ export function carrierAsRef(
 /** The type a field of the report has in a filter: what its values mean to a person. */
 export function filterAttribute(
   of: { readonly report: CatalogEntryReport; readonly catalog: CatalogIndex },
-  field: CatalogEntryReport["fields"][number]
+  field: string
 ): CatalogEntryAttribute | undefined {
   const { report, catalog } = of
-  const attribute = fieldAttribute(of, field)
-  const source = report.sources.find(({ id }) => id === field.from[0]!.source)
-  const register = catalog.registerById.get(source?.register ?? "")
+  const attribute = reportColumns(of).get(field)
+  const register = catalog.registerById.get(report.sources[0]!.register)
   return attribute && carrierAsRef(attribute, catalog, register?.scopeKind)
 }
 

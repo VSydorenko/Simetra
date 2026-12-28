@@ -99,6 +99,7 @@ async function opened(
     openCard: vi.fn(),
     list: () => undefined,
     newCard: () => undefined,
+    openReport: () => undefined,
     useExitGuard: () => {},
     leave: (proceed: () => void) => proceed(),
     useLeaving: () => false,
