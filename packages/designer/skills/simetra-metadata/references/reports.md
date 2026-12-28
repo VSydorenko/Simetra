@@ -59,8 +59,9 @@ SQL, view or totals in application code for it.
 - A field takes a dimension of the register, or its scope: name the scope kind
   (`"from": { "stock": "org" }`). Two fields with the same `from` are
   `report.duplicate`.
-- A field may take an attribute of the object a dimension refers to: write two
-  names, the dimension and the attribute, its own or a standard one:
+- A field may take an attribute of the object a dimension refers to, or of an
+  object further on: write a path of 2 to 6 names, the dimension and then the
+  attributes, own or standard (`["product", "parent", "code"]`):
 
 ```json
 { "name": "productGroup", "title": { "en": "Product group" }, "from": { "stock": ["product", "parent"] } }
@@ -68,9 +69,9 @@ SQL, view or totals in application code for it.
 
   - It groups, filters and orders like any field, by the value the object has
     now: move a product to another group and the past months move with it.
-  - The dimension must refer to one kind of object. A path that is not two
-    names, or starts with the scope, a dimension with `allowedTypes` or one that
-    is no reference, is `report.path-length`. A name the register or the target
+  - Every name but the last must refer to one kind of object. A path of another
+    length, one that starts with the scope, or goes on after a name with several
+    kinds of target or with none, is `report.path-length`. A name the register or a target
     does not have, and a target outside the runtime catalog, is
     `report.field-unknown`; a type that cannot be grouped by (`Json`, an array, a
     lazy attribute, the key, the version) is `report.field-type`.

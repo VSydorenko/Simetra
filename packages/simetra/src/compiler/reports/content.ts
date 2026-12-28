@@ -226,12 +226,20 @@ function partsOf(state: ReportState, { collection, at }: Item): Part[] {
   ]
 }
 
-/** Ключ шляху — обидва кроки: той самий реквізит за іншим виміром — інше поле. */
-function pathKey(state: ReportState, at: Path): Pick<Part, "key"> {
-  const steps = [
-    targetKey(state, [...at, 0], "report.dimension"),
-    targetKey(state, [...at, 1], "report.targetAttribute"),
-  ].map(({ key }) => key)
+/** Ключ шляху — кожен крок: той самий реквізит іншим шляхом — інше поле. */
+function pathKey(
+  state: ReportState,
+  at: Path,
+  names: readonly string[]
+): Pick<Part, "key"> {
+  const steps = names.map(
+    (_, i) =>
+      targetKey(
+        state,
+        [...at, i],
+        i === 0 ? "report.dimension" : "report.targetAttribute"
+      ).key
+  )
   return steps.includes(undefined) ? {} : { key: steps.join(" ") }
 }
 
@@ -255,7 +263,7 @@ function fromOf(state: ReportState, { at }: Item) {
       property: "from",
       at: place,
       ...(Array.isArray(name)
-        ? { text: name.join("."), ...pathKey(state, place) }
+        ? { text: name.join("."), ...pathKey(state, place, name) }
         : { text: name, ...targetKey(state, place, "report.dimension") }),
     })
   }

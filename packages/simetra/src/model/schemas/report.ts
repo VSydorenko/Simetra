@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { ExprForm } from "../posting"
 import {
+  REPORT_PATH_MAX,
   REPORT_QUICK_SETTINGS,
   REPORT_SCALE_MAX,
   refineJoinedFilters,
@@ -52,15 +53,18 @@ export const reportSourceSchema = z.strictObject({
   }),
 })
 
-// Масив — вимір і реквізит його цілі. Довжину судить правило, а не форма, щоб
-// відмова мала свій код.
+// Масив — вимір і реквізити далі за посиланнями. Довжину судить правило, а не
+// форма, щоб відмова мала свій код.
 const fromSchema = z
   .union([elementNameSchema, z.array(elementNameSchema).min(1)])
   .superRefine((from, ctx) => {
-    if (Array.isArray(from) && from.length !== 2) {
+    if (
+      Array.isArray(from) &&
+      (from.length < 2 || from.length > REPORT_PATH_MAX)
+    ) {
       ctx.addIssue({
         code: "custom",
-        message: "a path is a dimension and an attribute of its target",
+        message: `a path is a dimension and attributes after it, 2 to ${REPORT_PATH_MAX} names together`,
         params: { rule: "report.path-length" },
       })
     }
@@ -71,8 +75,7 @@ export const reportFieldSchema = z.strictObject({
   ...captionShape,
   ...replacesShape,
   from: z.record(elementNameSchema, fromSchema).meta({
-    description:
-      "For each source (by name): the dimension or the scope carrier the field takes, or a path of two names, [<dimension>, <attribute of its target>].",
+    description: `For each source (by name): the dimension or the scope carrier the field takes, or a path of 2 to ${REPORT_PATH_MAX} names through references, [<dimension>, <attribute of its target>, …].`,
   }),
 })
 

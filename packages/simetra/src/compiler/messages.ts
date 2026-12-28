@@ -6,6 +6,7 @@ import {
   REPORT_DEPTH_MAX,
   REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
+  REPORT_PATH_MAX,
   REPORT_PERIOD_STEPS,
   REPORT_SCALE_MAX,
   SUM_MAX,
@@ -1717,7 +1718,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.field-unknown": {
-    // `step` — крок шляху; `target` — вимір, чиєї цілі каталог не має.
+    // `step` — рід кроку; `target` — крок, чиєї цілі каталог не має.
     en: (p) =>
       p.source !== undefined
         ? `The field takes nothing from source "${p.source}"`
@@ -1732,7 +1733,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       p.source !== undefined
         ? `Поле нічого не бере з джерела "${p.source}"`
         : p.target !== undefined
-          ? `Поле бере "${p.name}" цілі виміру "${p.target}", а каталог рантайму її не має`
+          ? `Поле бере "${p.name}" цілі "${p.target}", а каталог рантайму її не має`
           : p.step === "attribute"
             ? `Поле бере "${p.name}", а це не реквізит ${p.owner}`
             : p.step === "dimension"
@@ -1741,17 +1742,17 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: (p) =>
         p.target !== undefined
-          ? `A path reads an object the platform reads with rights: take the dimension "${p.target}" itself, or another field.`
+          ? `A path reads an object the platform reads with rights: take "${p.target}" itself, or another field.`
           : p.step !== undefined
-            ? `A path is a dimension of the register and an attribute of its target, by their names: ${p.known === undefined ? "declare it first" : `write one of ${p.known}`}.`
+            ? `A path is a dimension of the register and attributes of the targets after it, by their names: ${p.known === undefined ? "declare it first" : `write one of ${p.known}`}.`
             : p.source !== undefined
               ? `A field takes a dimension or the scope carrier of every source: add "${p.source}": "<dimension>" to from.`
               : `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
       uk: (p) =>
         p.target !== undefined
-          ? `Шлях читає об'єкт, який платформа читає за правами: візьміть сам вимір "${p.target}" або інше поле.`
+          ? `Шлях читає об'єкт, який платформа читає за правами: візьміть сам "${p.target}" або інше поле.`
           : p.step !== undefined
-            ? `Шлях — вимір регістра й реквізит його цілі, за іменами: ${p.known === undefined ? "спершу оголосіть його" : `пишіть одне з ${p.known}`}.`
+            ? `Шлях — вимір регістра й далі реквізити цілей, за іменами: ${p.known === undefined ? "спершу оголосіть його" : `пишіть одне з ${p.known}`}.`
             : p.source !== undefined
               ? `Поле бере вимір або носій скоупу кожного джерела: додайте в from "${p.source}": "<вимір>".`
               : `Поле бере лише вимір або носій скоупу джерела (його називає вид скоупу): ${p.known === undefined ? "спершу оголосіть вимір у регістрі" : `пишіть у from одне з ${p.known}`}.`,
@@ -2026,26 +2027,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.path-length": {
-    // `reason` — чому перший крок шляху не годиться; без нього не та довжина.
+    // `reason` — чому шлях не йде далі за названий крок; без нього не та довжина.
     en: (p) =>
       p.reason === "carrier"
         ? `The path of the field starts with "${p.name}", which is the scope carrier, not a dimension`
         : p.reason === "pair"
-          ? `The path of the field starts with "${p.name}", which refers to objects of several kinds`
+          ? `The path of the field goes on after "${p.name}", which refers to objects of several kinds`
           : p.reason === "value"
-            ? `The path of the field starts with "${p.name}", which refers to no object`
-            : `The path of the field from source "${p.field ?? "?"}" is not two names`,
+            ? `The path of the field goes on after "${p.name}", which refers to no object`
+            : `The path of the field from source "${p.field ?? "?"}" is not 2 to ${REPORT_PATH_MAX} names`,
     uk: (p) =>
       p.reason === "carrier"
         ? `Шлях поля починається з "${p.name}", а це носій скоупу, не вимір`
         : p.reason === "pair"
-          ? `Шлях поля починається з "${p.name}", а він посилається на об'єкти кількох видів`
+          ? `Шлях поля йде далі після "${p.name}", а він посилається на об'єкти кількох видів`
           : p.reason === "value"
-            ? `Шлях поля починається з "${p.name}", а він ні на що не посилається`
-            : `Шлях поля з джерела "${p.field ?? "?"}" — не два імені`,
+            ? `Шлях поля йде далі після "${p.name}", а він ні на що не посилається`
+            : `Шлях поля з джерела "${p.field ?? "?"}" — не від 2 до ${REPORT_PATH_MAX} імен`,
     hint: {
-      en: 'The first step of a path is a dimension of the register with one kind of target, the second and last one is an attribute of that target: write "from": { "<source>": ["<dimension>", "<attribute>"] }, or the dimension alone as "<dimension>".',
-      uk: 'Перший крок шляху — вимір регістра з одним видом цілі, другий і останній — реквізит цієї цілі: пишіть "from": { "<джерело>": ["<вимір>", "<реквізит>"] } або сам вимір — "<вимір>".',
+      en: `The first name of a path is a dimension of the register, each next one is an attribute of the object the name before it refers to; only the last may refer to several kinds or to none. Write "from": { "<source>": ["<dimension>", "<attribute>", …] } with 2 to ${REPORT_PATH_MAX} names, or the dimension alone as "<dimension>".`,
+      uk: `Перше ім'я шляху — вимір регістра, кожне наступне — реквізит об'єкта, на який посилається попереднє; посилатись на кілька видів чи ні на що може лише останнє. Пишіть "from": { "<джерело>": ["<вимір>", "<реквізит>", …] }, від 2 до ${REPORT_PATH_MAX} імен, або сам вимір — "<вимір>".`,
     },
   },
   "report.limits": {

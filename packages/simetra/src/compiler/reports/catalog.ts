@@ -265,13 +265,13 @@ export interface CatalogFacts {
   objects: readonly RuntimeObject[]
 }
 
-/** Реквізит цілі, який називає крок шляху після `dimension`. */
+/** Реквізит цілі, який називає крок шляху після `from`. */
 export function throughOf(
   objects: readonly RuntimeObject[],
-  dimension: RuntimeAttribute,
+  from: RuntimeAttribute,
   element: string
 ): { object: RuntimeObject; attribute: RuntimeAttribute } | undefined {
-  const object = objects.find(({ id }) => id === dimension.ref?.object)
+  const object = objects.find(({ id }) => id === from.ref?.object)
   const attribute = object?.attributes.find(({ id }) => id === element)
   return object && attribute && { object, attribute }
 }
@@ -383,7 +383,8 @@ function reportOf(
   const fields = report.fields.map((field, i) => {
     const from = sources.flatMap((source) => {
       const at = ["fields", i, "from", source.name]
-      const isPath = Array.isArray(field.from[source.name])
+      const names = field.from[source.name]
+      const isPath = Array.isArray(names)
       const element = targetAt(
         references,
         toPointer(isPath ? [...at, 0] : at),
@@ -396,16 +397,19 @@ function reportOf(
           ? source.table.columns.find((c) => c.name === source.scope?.name)
           : source.table.columns.find((c) => c.id === element)
       )
+      let last = attribute
       const through = isPath
-        ? [
-            known(
+        ? names.slice(1).map((_, step) => {
+            const found = known(
               throughOf(
                 facts.objects,
-                attribute,
-                target([...at, 1], "report.targetAttribute")
+                last,
+                target([...at, step + 1], "report.targetAttribute")
               )
-            ),
-          ]
+            )
+            last = found.attribute
+            return found
+          })
         : undefined
       const dimension = element === source.scope?.id ? undefined : element
       return [{ source: source.id, attribute, dimension, through }]

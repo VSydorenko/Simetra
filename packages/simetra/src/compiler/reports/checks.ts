@@ -452,40 +452,46 @@ function fieldDiagnostics(
       )
     }
     if (!Array.isArray(path)) return describe(field.name, attribute, pointer)
-    if (attribute.ref === undefined) {
-      found.push(
-        diagnostic("report.path-length", object.file, pointer, {
-          name: attribute.name,
-          reason: attribute.pair === undefined ? "value" : "pair",
-        })
-      )
-      return
+    let last = attribute
+    for (const [i, name] of path.entries()) {
+      if (i === 0) continue
+      if (last.ref === undefined) {
+        found.push(
+          diagnostic("report.path-length", object.file, `${own}/${i - 1}`, {
+            name: path[i - 1]!,
+            reason: last.pair === undefined ? "value" : "pair",
+          })
+        )
+        return
+      }
+      // Без функцій прав каталог порожній, і звіту в ньому немає.
+      if (objects.length === 0) return
+      const step = `${own}/${i}`
+      const { object: target } = last.ref
+      if (!objects.some(({ id }) => id === target)) {
+        found.push(
+          diagnostic("report.field-unknown", object.file, step, {
+            name,
+            target: path[i - 1]!,
+          })
+        )
+        return
+      }
+      const [element] = targets(step, "report.targetAttribute")
+      const through = throughOf(objects, last, element!)
+      if (through === undefined) {
+        // Ключ і версія — елементи моделі, а не реквізити рядка.
+        found.push(
+          diagnostic("report.field-type", object.file, step, {
+            name,
+            type: "Key",
+          })
+        )
+        return
+      }
+      last = through.attribute
     }
-    // Без функцій прав каталог порожній, і звіту в ньому немає.
-    if (objects.length === 0) return
-    const step = `${own}/1`
-    const named = targets(step, "report.targetAttribute")[0]!
-    if (!objects.some(({ id }) => id === attribute.ref!.object)) {
-      found.push(
-        diagnostic("report.field-unknown", object.file, step, {
-          name: path[1]!,
-          target: attribute.name,
-        })
-      )
-      return
-    }
-    const through = throughOf(objects, attribute, named)
-    if (through === undefined) {
-      // Ключ і версія — елементи моделі, а не реквізити рядка.
-      found.push(
-        diagnostic("report.field-type", object.file, step, {
-          name: path[1]!,
-          type: "Key",
-        })
-      )
-      return
-    }
-    describe(field.name, through.attribute, step)
+    describe(field.name, last, `${own}/${path.length - 1}`)
   })
   // Без опису кожного поля лист нема чим судити: відмова на полі вже є.
   if (described.size !== report.fields.length) return found

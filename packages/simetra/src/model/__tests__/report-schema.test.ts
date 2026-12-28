@@ -167,11 +167,11 @@ describe("reportSchema", () => {
       ["sources.0"],
     ],
     [
-      "a path of three names",
+      "a path of seven names",
       (r) => ({
         ...r,
         fields: [
-          { name: "category", from: { stock: ["product", "kind", "name"] } },
+          { name: "category", from: { stock: Array(7).fill("parent") } },
         ],
       }),
       ["fields.0.from.stock report.path-length"],

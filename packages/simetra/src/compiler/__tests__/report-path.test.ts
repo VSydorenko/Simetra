@@ -9,6 +9,7 @@ import {
   type CompiledModel,
 } from "simetra/compiler"
 import {
+  reportFieldRef,
   reportFields,
   runtimeCatalogSchema,
   type RuntimeCatalog,
@@ -22,7 +23,7 @@ import {
 import { uuid } from "./helpers"
 
 // Поле звіту через посилання (спека звітів §5.1): шлях «вимір → реквізит його
-// цілі» у перевірках, каталозі, `readHash` і каскаді імен.
+// цілі → …» у перевірках, каталозі, `readHash` і каскаді імен.
 
 const ITEM = { kind: "Catalog", name: "Item" } as const
 const AT = "/fields/2/from/stock"
@@ -99,6 +100,41 @@ describe("a path in from", () => {
       ["item", "itemPayload"],
       "report.field-type",
       `${AT}/1`,
+      { type: "Json" },
+    ],
+    [
+      "seven names",
+      ["item", ...Array<string>(5).fill("parent"), "itemSku"],
+      "report.path-length",
+      AT,
+      { field: "stock" },
+    ],
+    [
+      "a step after a value",
+      ["item", "parent", "itemSku", "description"],
+      "report.path-length",
+      `${AT}/2`,
+      { name: "itemSku", reason: "value" },
+    ],
+    [
+      "a step after several kinds",
+      ["item", "itemOwner", "description"],
+      "report.path-length",
+      `${AT}/1`,
+      { name: "itemOwner", reason: "pair" },
+    ],
+    [
+      "an attribute the target of a later step does not have",
+      ["item", "parent", "nope"],
+      "report.field-unknown",
+      `${AT}/2`,
+      { name: "nope", step: "attribute" },
+    ],
+    [
+      "the last of three that cannot be grouped by",
+      ["item", "parent", "itemPayload"],
+      "report.field-type",
+      `${AT}/2`,
       { type: "Json" },
     ],
     [
@@ -293,6 +329,75 @@ describe("a path in the catalog", () => {
   })
 })
 
+describe("a path of several steps", () => {
+  const LONG = ["item", "parent", "parent", "parent", "parent", "itemSku"]
+
+  it("goes through the catalog step by step, the same for the client", async () => {
+    const own = await modelOf(reportPathFiles(LONG))
+    const catalog = buildRuntimeCatalog(own)
+    const parent = { object: item().id, attribute: `${item().id}#parent` }
+    const [from] = fieldOf(catalog).from
+    expect(from!.through).toEqual([
+      ...Array(4).fill({ ...parent, column: "parent_id" }),
+      {
+        ...{ object: item().id, attribute: attributeId("itemSku") },
+        column: "item_sku",
+      },
+    ])
+    const client = fieldOf(buildClientCatalog(catalog, own) as never).from[0]!
+    expect(client.through).toEqual(
+      from!.through!.map(({ object, attribute }) => ({ object, attribute }))
+    )
+    const free = [from!.dimension, ...client.through!.map((s) => s.attribute)]
+    const report = catalog.reports![0]!
+    expect(reportFieldRef(report, free.join("/"))).toBe(PATH_FIELD)
+    expect(columnsOf(catalog).get(PATH_FIELD)!.type).toBe("String")
+  })
+
+  // Мутація: кожен крок читає ціль виміру, а не попереднього кроку.
+  it.each([
+    ["Partner", ["item", "parent", "owner", "code"]],
+    ["Users", ["item", "parent", "createdBy", "code"]],
+  ])("a step takes its attribute from %s", async (name, path) => {
+    const catalog = buildRuntimeCatalog(await modelOf(reportPathFiles(path)))
+    const target = catalog.objects.find((o) => o.name === name)!
+    expect(fieldOf(catalog).from[0]!.through!.at(-1)).toMatchObject({
+      object: target.id,
+      attribute: target.attributes.find((a) => a.name === "code")!.id,
+    })
+  })
+
+  it("two fields with the same steps are one, those that part at the last step are two", async () => {
+    const compiled = async (...paths: string[][]) => {
+      const files = reportPathFiles(paths[0])
+      const report = JSON.parse(files.get(REPORT_FILE)!) as {
+        fields: { id: string; name: string; from: object }[]
+      }
+      report.fields.push({
+        ...{ id: uuid(791_020), name: "again", from: { stock: paths[1] } },
+      })
+      files.set(REPORT_FILE, JSON.stringify(report))
+      return errorsOf((await compile(files)).diagnostics)
+    }
+    expect(await compiled(LONG, LONG)).toEqual([
+      expect.objectContaining({
+        ...{ code: "report.duplicate", pointer: "/fields/3/from" },
+      }),
+    ])
+    expect(await compiled(LONG, [...LONG.slice(0, -1), "itemSlug"])).toEqual([])
+  })
+
+  it("readHash changes with the shape of every step", async () => {
+    const hash = async (path: string[]) =>
+      buildRuntimeCatalog(await modelOf(reportPathFiles(path))).reports![0]!
+        .readHash
+    const long = await hash(["item", "parent", "itemSku"])
+    expect(await hash(["item", "itemSku"])).not.toBe(long)
+    expect(await hash(["item", "parent", "parent", "itemSku"])).not.toBe(long)
+    expect(await hash(["item", "parent", "itemSlug"])).not.toBe(long)
+  })
+})
+
 describe("names of a path", () => {
   const pathIn = (files: ReadonlyMap<string, string>) =>
     (
@@ -322,6 +427,17 @@ describe("names of a path", () => {
     )
   })
 
+  it("follow a rename at a later step", async () => {
+    const files = reportPathFiles(["item", "parent", "itemSku"])
+    const result = await renameElement(files, {
+      ...{ target: { ...ITEM, element: ["itemSku"] }, newName: "article" },
+    })
+    expect(errorsOf(result.diagnostics)).toEqual([])
+    expect(pathIn(applyChanges(files, result.changes))).toEqual([
+      ...["item", "parent", "article"],
+    ])
+  })
+
   it("hold the attribute from deletion", async () => {
     const result = await deleteElement(reportPathFiles(["item", "itemSlug"]), {
       target: { ...ITEM, element: ["itemSlug"] },
@@ -343,6 +459,22 @@ describe("the content of a path under the same id", () => {
     })
     return errorsOf(diagnostics)
   }
+  // Мутація: ключ змісту — лише перші два кроки.
+  it("another third step needs a new id", async () => {
+    const { diagnostics } = await compile(
+      reportPathFiles(["item", "parent", "itemSlug"]),
+      { baseline: reportPathFiles(["item", "parent", "itemSku"]) }
+    )
+    expect(errorsOf(diagnostics)).toEqual([
+      expect.objectContaining({
+        code: "report.content-changed",
+        params: expect.objectContaining({
+          ...{ before: "item.parent.itemSku", after: "item.parent.itemSlug" },
+        }) as unknown,
+      }),
+    ])
+  })
+
   it("another attribute, or the dimension itself, needs a new id", async () => {
     expect(await refusals(["item", "itemSku"])).toEqual([])
     for (const [path, after] of [
