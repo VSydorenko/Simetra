@@ -201,7 +201,7 @@ const EXACT_HINTS: readonly {
       code: "command.invalid",
       reason: LIMIT_REASONS.reportBlocksBalance,
     },
-    hint: "The report cannot give a balance by periods of rows across several blocks of columns (report-blocks-balance): a row of a period is there where something moved, and each block has its own movements. Keep one block in `cols` of the part named in path, or remove the opening and closing measures and those computed from them from `measures` and `order`, or move the group by `period` to `cols`.",
+    hint: "The report cannot give a balance by periods of rows across several blocks of columns (report-blocks-balance): a row of a period is there where something moved, and each block has its own movements. Keep one block in `cols` of the part named in path, or remove the opening and closing measures and those computed from them from `measures`, `order` and `filters`, or move the group by `period` to `cols`.",
   },
   {
     where: {

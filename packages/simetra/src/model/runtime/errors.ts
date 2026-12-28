@@ -84,7 +84,7 @@ export const LIMIT_REASONS = {
    * a group of rows by `period`. A period stands in the rows where something
    * moved in its own block, so a balance of the other block would be missing.
    * Keep one block of columns, or remove the balances and the measures computed
-   * from them from `measures` and `order`.
+   * from them from `measures`, `order` and `filters`.
    */
   reportBlocksBalance: "report-blocks-balance",
   /**

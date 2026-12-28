@@ -469,7 +469,7 @@ export const en = {
   "report.tooBigTable":
     "The table has too many cells. Remove some of its measures or a group of its rows or columns.",
   "report.blocksBalance":
-    "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order.",
+    "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order and the filters.",
   "report.timeout":
     "The report takes too long to form. Narrow the period or the filters, or remove a table or a block of columns.",
   "report.forbidden": "You have no right to form this report. No access to",
@@ -1065,7 +1065,7 @@ export const uk: Record<MessageKey, string> = {
   "report.tooBigTable":
     "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
   "report.blocksBalance":
-    "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку.",
+    "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку й відборів.",
   "report.timeout":
     "Звіт формується надто довго. Звузьте період чи відбори або приберіть таблицю чи блок колонок.",
   "report.forbidden": "Немає права сформувати цей звіт. Немає доступу до",
