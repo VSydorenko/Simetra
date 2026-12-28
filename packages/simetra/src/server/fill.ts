@@ -3,7 +3,6 @@ import {
   FILLING_WITHOUT_MODULES,
   FILL_CHANGED_MAX,
   LIMIT_REASONS,
-  attributeDefaults,
   dayWithoutTime,
   decodeValues,
   encodeAttributeValue,
@@ -11,8 +10,6 @@ import {
   lengthLimited,
   metadataRefSchema,
   operationSchema,
-  sectionLineFields,
-  standardAttribute,
   type CommandError,
   type ErrorPathKind,
   type FillCause,
@@ -23,12 +20,20 @@ import {
   type MetadataRef,
   type RuntimeAttribute,
   type RuntimeObject,
-  type RuntimeSection,
   type SessionClaims,
 } from "simetra/model"
 import { z } from "zod"
+import {
+  contentOf,
+  defaultsOf,
+  isFolder,
+  linesOver,
+  rowKey,
+  storedContent,
+  type Content,
+  type Sections,
+} from "./candidate"
 import type { TransactionHandle } from "./db-transaction"
-import { decodeCoreRow } from "./decode"
 import { refOf, withObject, type ErrorPhase } from "./errors"
 import { callFilling, hookError } from "./hook-context"
 import {
@@ -40,7 +45,6 @@ import {
   scopeAttributeOf,
   tabularOverLimit,
 } from "./phase"
-import { executeRead, prepareRead } from "./read"
 import {
   CURRENT_USER,
   claimsText,
@@ -48,15 +52,13 @@ import {
   runTrial,
   type RuntimeState,
 } from "./transaction"
-import { encodeItem, type RowOperation } from "./values"
+import { foldId, type RowOperation } from "./values"
 
 /*
  * Виклик `fill`: код застосунку над чернеткою форми, без запису. Право судить
  * `<t>_admit` до першого рядка цього коду, а транзакція (`trial`) завжди
  * відкочується.
  */
-
-type Sections = Record<string, LogicalRow[]>
 
 /** The request of `CommandRuntime.fill`, by logical names. */
 export interface FillInput {
@@ -85,11 +87,13 @@ export interface FillAnswer {
 // Значення й ТЧ — ті самі схеми, що в операції запису.
 const [createSchema] = operationSchema.options
 const previous = z.unknown().optional()
+// Малими, як їх друкує база: хук шукає за id у `Map`
+const idSchema = z.guid().toLowerCase()
 const inputSchema = z.strictObject({
   object: metadataRefSchema,
   target: z.union([
-    z.strictObject({ new: z.literal(true), scope: z.guid().optional() }),
-    z.strictObject({ id: z.guid() }),
+    z.strictObject({ new: z.literal(true), scope: idSchema.optional() }),
+    z.strictObject({ id: idSchema }),
   ]),
   cause: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("new") }),
@@ -102,7 +106,7 @@ const inputSchema = z.strictObject({
               z.strictObject({ attribute: z.string(), previous }),
               z.strictObject({
                 section: z.string(),
-                rowId: z.guid(),
+                rowId: idSchema,
                 attribute: z.string(),
                 previous,
               }),
@@ -115,19 +119,13 @@ const inputSchema = z.strictObject({
     }),
   ]),
   source: z
-    .strictObject({ object: metadataRefSchema, id: z.guid() })
+    .strictObject({ object: metadataRefSchema, id: idSchema })
     .optional(),
   values: createSchema.shape.values,
   tabularSections: createSchema.shape.tabularSections,
 })
 
 type Input = z.infer<typeof inputSchema>
-
-/** Values and rows in the form a hook sees. */
-interface Content {
-  values: LogicalRow
-  tabularSections: Sections
-}
 
 type FillOperation = RowOperation & { action: "create" | "update" }
 
@@ -148,38 +146,6 @@ const invalid = (
 ): CommandError => ({ code: "command.invalid", path, pathKind })
 
 const nameOf = (object: RuntimeObject) => `${object.kind}.${object.name}`
-
-/** Реквізити шапки рядка: без ключа, версії й ТЧ. */
-const headerOf = (object: RuntimeObject, row: LogicalRow): LogicalRow =>
-  Object.fromEntries(
-    object.attributes
-      .filter(({ name }) => Object.hasOwn(row, name))
-      .map(({ name }) => [name, row[name]])
-  )
-
-/**
- * Вміст під тими самими правилами, що й вхід запису цієї операції, з однією
- * різницею: `null` — «стерто», і форма тримає його й там, де запис його не
- * візьме. Повертає значення у формі рядка бази (`bigint`, момент в UTC): хук
- * бачить одну форму, звідки б значення не прийшло.
- */
-function contentOf(
-  object: RuntimeObject,
-  op: RowOperation,
-  draft: { values?: LogicalRow; tabularSections?: Sections }
-): Content | { error: CommandError } {
-  const encoded = encodeItem(object, op, draft, undefined, true)
-  if ("error" in encoded) return encoded
-  const { item, documentDay } = encoded
-  const { tabularSections = {}, ...row } = decodeCoreRow(object, item)
-  const values = headerOf(object, row)
-  if (documentDay !== undefined) {
-    // Кодек рядка бази дня без часу не знає: `encodeItem` віддає його окремо.
-    const date = object.attributes.find((a) => a.autotime === true)!
-    values[date.name] = documentDay
-  }
-  return { values, tabularSections: tabularSections as Sections }
-}
 
 /**
  * `previous` тим самим кодеком, що й `values`. Це старе значення, а не запис,
@@ -202,7 +168,7 @@ function previousOf(
       ? { [attribute.column]: encoded.value }
       : (encoded.value as Record<string, unknown>)
   const decoded = decodeValues([attribute], columns, { strict: true })
-  return { previous: decoded[attribute.name] }
+  return { previous: foldId(attribute, decoded[attribute.name]) }
 }
 
 function changedOf(
@@ -335,20 +301,6 @@ function prepareFill(state: RuntimeState, raw: unknown): PreparedFill {
   }
 }
 
-/**
- * Рядок ТЧ без того, чого запис не бере (власник, номер): хук повертає рядки
- * чернетки зі зміненою клітинкою, і зайвий ключ став би його дефектом.
- */
-const writtenLine = (section: RuntimeSection, line: LogicalRow): LogicalRow =>
-  Object.fromEntries(
-    sectionLineFields(section)
-      .filter(({ name }) => Object.hasOwn(line, name))
-      .map(({ name }) => [name, line[name]])
-  )
-
-const rowKey = (section: RuntimeSection, line: LogicalRow) =>
-  String(line[section.keyName]).toLowerCase()
-
 /** Шлях першого ключа, який у своїй ТЧ уже був. */
 function repeatedKeyOf(
   object: RuntimeObject,
@@ -363,96 +315,25 @@ function repeatedKeyOf(
   return undefined
 }
 
-/** Рядок бази під правами людини, у знімку допуску. */
-async function storedRow(
-  tx: TransactionHandle,
-  object: RuntimeObject,
-  id: string
-): Promise<Content> {
-  const prepared = prepareRead(tx.state.catalog, {
-    object: refOf(object),
-    id,
-    ...(object.tabularSections.length === 0 ? {} : { tabularSections: true }),
-  })
-  if ("error" in prepared) tx.abort(prepared.error)
-  let result: Awaited<ReturnType<typeof executeRead>>
-  try {
-    result = await executeRead(
-      prepared.object,
-      prepared.plan,
-      async (one, target) =>
-        (await tx.enqueue([one], { kind: "read", object: target })).rows,
-      null
-    )
-  } catch (error) {
-    // Відмова черги вже закрила спробу; інакше — відповідь не тієї форми.
-    if (tx.terminal !== undefined) throw error
-    tx.anomaly(error)
-  }
-  if ("error" in result) tx.abort(result.error)
-  const row = "rows" in result ? (result.rows[0] as LogicalRow) : undefined
-  // Допуск щойно бачив цей рядок у тому самому знімку.
-  if (row === undefined)
-    tx.anomaly(new Error("fill: the admitted row is not readable"))
-  const sections = (row.tabularSections ?? {}) as Sections
-  return {
-    values: headerOf(object, row),
-    tabularSections: Object.fromEntries(
-      object.tabularSections.map((section) => [
-        section.name,
-        (sections[section.name] ?? []).map((line) =>
-          writtenLine(section, line)
-        ),
-      ])
-    ),
-  }
-}
-
 /** Робочі значення над основою; власний ключ перемагає й тоді, коли він `null`. */
-function candidateOf(
+const workingOver = (
   object: RuntimeObject,
   base: Content,
   given: Content
-): Content {
-  return {
-    values: { ...base.values, ...given.values },
-    tabularSections: Object.fromEntries(
-      object.tabularSections.map((section) => {
-        const stored = base.tabularSections[section.name] ?? []
-        const lines = given.tabularSections[section.name]
-        if (lines === undefined) return [section.name, stored]
-        const byKey = new Map(
-          stored.map((line) => [rowKey(section, line), line])
-        )
-        // Клітинку, якої форма не прислала, дає той самий рядок бази.
-        return [
-          section.name,
-          lines.map((line) => ({
-            ...byKey.get(rowKey(section, line)),
-            ...line,
-          })),
-        ]
-      })
-    ),
-  }
-}
-
-/** Типові значення метаданих, які створення пише; скоуп дає ціль. */
-function defaultsOf(object: RuntimeObject, op: RowOperation): LogicalRow {
-  const carrier = scopeAttributeOf(object)
-  const content = contentOf(object, op, {
-    values: attributeDefaults(
-      object.attributes.filter(
-        (a) => a.insert && a.service !== true && a !== carrier
-      )
-    ),
-  })
-  if ("error" in content)
-    throw new Error(
-      `fill: a default of ${nameOf(object)} is not a value of ${content.error.path}`
-    )
-  return content.values
-}
+): Content => ({
+  values: { ...base.values, ...given.values },
+  tabularSections: Object.fromEntries(
+    object.tabularSections.map((section) => {
+      const stored = base.tabularSections[section.name] ?? []
+      const lines = given.tabularSections[section.name]
+      // Нового рядка типовими не доповнено: клітинка без ключа тут — недописана.
+      return [
+        section.name,
+        lines === undefined ? stored : linesOver(section, stored, lines),
+      ]
+    })
+  ),
+})
 
 /** Шлях першого `undefined` серед значень шапки й клітинок рядків. */
 function undefinedAt(
@@ -637,12 +518,6 @@ const answerOf = ({ values, tabularSections }: Content): FillAnswer => ({
   ...(Object.keys(tabularSections).length === 0 ? {} : { tabularSections }),
 })
 
-/** Група власних реквізитів не має, тож заповнювати в ній нічого. */
-function isFolder(object: RuntimeObject, values: LogicalRow): boolean {
-  const flag = standardAttribute(object, "isFolder")
-  return flag !== undefined && values[flag.name] === true
-}
-
 async function filled(
   tx: TransactionHandle,
   fill: PreparedFill
@@ -651,12 +526,15 @@ async function filled(
   const hook = fillingOf(tx.state, object)
   const base: Content =
     cause.type === "new"
-      ? { values: defaultsOf(object, op), tabularSections: {} }
+      ? {
+          values: defaultsOf(object, op, (a) => a === scopeAttributeOf(object)),
+          tabularSections: {},
+        }
       : // Без хука чернетки ніхто не бачить, тож і рядка читати нема для чого.
         op.action === "update" && hook !== undefined
-        ? await storedRow(tx, object, op.id)
+        ? await storedContent(tx, object, op.id, object.tabularSections)
         : { values: {}, tabularSections: {} }
-  const candidate = candidateOf(object, base, content)
+  const candidate = workingOver(object, base, content)
   if (isFolder(object, candidate.values)) return {}
   const defaults =
     cause.type === "new"

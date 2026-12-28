@@ -5,7 +5,7 @@ commands of an object; the router is `SKILL.md`. The typed contract is
 `ObjectModule`, `HookContext`, `BeforeWriteContext` and `PostingContext`, exported by
 `simetra/model`.
 
-Contents: shape; `beforeWrite` only reads; the context; filling a form (`filling`); a document created from
+Contents: shape; `beforeWrite` only reads; the stored row and the candidate (`beforeWrite`); the context; filling a form (`filling`); a document created from
 another (`basedOn`); the price on the date of
 the document (`ctx.at`); posting documents; no external I/O in a hook.
 
@@ -19,7 +19,7 @@ import { defineObjectModule } from "simetra/model"
 import type { Catalogs } from "./generated/entities" // the compile --out file
 
 export default defineObjectModule<Catalogs.Client>({
-  beforeWrite({ ctx, draft }) {
+  beforeWrite({ ctx, draft, candidate, stored }) {
     return draft
   },
   onWrite({ ctx, row }) {},
@@ -118,6 +118,57 @@ Keep the hook short: it holds the lock of the row, and other commands on that ro
 the operation names the parent of a hierarchical catalog, or marks a row for deletion, moves
 of rows in every scope wait too.
 
+## The stored row and the candidate
+
+An operation names only what changes. `beforeWrite` gets the whole object beside it, so
+do not read the object yourself:
+
+| | Header: `values` | Lines |
+| --- | --- | --- |
+| `draft` — what the operation names | `draft.values` | `draft.tabularSections?.lines` |
+| `stored` — what stands in the database | `stored?.values` | `await stored?.rows("lines")` |
+| `candidate` — both together | `candidate.values` | `await candidate.rows("lines")` |
+
+```ts
+export default defineObjectModule<Documents.GoodsIssue>({
+  async beforeWrite({ draft, candidate }) {
+    if (draft.tabularSections?.lines === undefined) return draft
+    // Every line with all its cells, also when the operation names one cell
+    const lines = (await candidate.rows("lines")).map((line) => ({
+      ...line,
+      amount: lineAmount(line.quantity, line.price),
+    }))
+    const amount = documentAmount(lines.map((line) => line.amount))
+    return {
+      ...draft,
+      values: { ...draft.values, amount },
+      tabularSections: { ...draft.tabularSections, lines },
+    }
+  },
+})
+```
+
+- Compute from `candidate`, return `draft`. `stored` and `candidate` are copies: a change in
+  them writes nothing.
+- `stored` is absent for a new record. It is the row under the lock, so nobody changes it
+  before your write.
+- To see what changed, compare with `stored`. A line with another product and no price still
+  has the price of the previous product in `candidate`. Never compare numbers with `!==`: the
+  database gives `"10.00"` where the caller sent `"10"`.
+- `null` is an empty value. An absent key means that nobody named the attribute and it has no
+  constant default: the database may fill it (a number, the current time) or refuse the row.
+  A new record and a new line have their constant defaults, a folder has none. The marks the
+  system keeps (`deletionMark`, `posted`, `isFolder`) are absent in a new record: test them
+  with `=== true`.
+- `rows` reads the section once, only when you call it, with the rights of the user. Do not
+  call it when the header is enough. The lines come in the order of the draft and may go back
+  into it as they are. Call it only while the hook runs; an unknown section is an error of the
+  hook (`command.internal`, `candidate-section-unknown`).
+- On `markDeletion`, `publish` and `unpublish` `candidate` equals `stored`.
+- Ids come in lower case in every hook, as the database prints them: compare them and use them
+  as keys of a `Map` directly. An id inside a text attribute stays as it is, and so
+  does `ctx.act.sub`: it is the address of an agent, not an id.
+
 ## The context
 
 - `ctx.action` is the operation (`create`, `update`, `markDeletion`,
@@ -135,6 +186,10 @@ of rows in every scope wait too.
   that transaction. It takes the query of `data-read` and returns `{ rows }`,
   `{ count, capped? }` or `{ groups }`, e.g.
   `ctx.read({ object, where: { attribute: "code", op: "eq", value }, limit: 1 })`.
+- In a hook one `in` takes up to `TABULAR_LINES_MAX` (5000) values, 200 for a polymorphic
+  reference, and `limit` goes up to the same 5000 rows. Pass a `limit` as large as the list,
+  or rows are lost. A longer list ends the command (`command.invalid`), and the journal names
+  the limit (`hook-read-limit`). A request over the network keeps its own smaller limits.
 - The `ctx.run` calls of one hook run one after another, also when you start them together:
   `Promise.all` saves no time. The first one that fails ends the command.
 - Groups (`groupBy`, `sum`) follow the rules of `data-read`, its warnings
@@ -203,25 +258,21 @@ person changes an attribute you name. It writes nothing.
 3. Regenerate the catalogs: the generated map takes the module.
 
 ```ts
-import { defineObjectModule, multiplyDecimals, sumDecimals } from "simetra/model"
+import { defineObjectModule } from "simetra/model"
 import type { Documents } from "./generated/entities"
-import { idOf, pricesOf } from "./prices-of.ts" // reads prices at a moment, below
-
-const amountOf = (quantity: unknown, price: string | null) =>
-  price === null || quantity == null
-    ? null
-    : (multiplyDecimals(String(quantity), price, 2) ?? null)
+import { documentAmount, lineAmount } from "./goods-issue-amounts.ts" // form-code.md
+import { pricesOf } from "./prices-of.ts" // reads prices at a moment, below
 
 export default defineObjectModule<Documents.GoodsIssue>({
   async filling({ ctx, cause, draft }) {
     if (cause.type === "new") return {}
     const chosen = new Set(
       cause.changed.flatMap(({ attribute, rowId }) =>
-        attribute === "product" ? [idOf(rowId)] : []
+        attribute === "product" ? rowId : []
       )
     )
     const lines = draft.tabularSections?.lines ?? []
-    const isChosen = (line: (typeof lines)[number]) => chosen.has(idOf(line.ref))
+    const isChosen = (line: (typeof lines)[number]) => chosen.has(line.ref!)
     const prices = await pricesOf(
       ctx,
       lines.filter(isChosen).map(({ product }) => product),
@@ -229,13 +280,11 @@ export default defineObjectModule<Documents.GoodsIssue>({
     )
     const filled = lines.map((line) => {
       if (!isChosen(line)) return line
-      const price = prices.get(idOf(line.product)) ?? null
-      return { ...line, price, amount: amountOf(line.quantity, price) }
+      const price = prices.get(line.product) ?? null
+      return { ...line, price, amount: lineAmount(line.quantity, price) }
     })
     return {
-      values: {
-        amount: sumDecimals(filled.flatMap(({ amount }) => amount ?? [])) ?? null,
-      },
+      values: { amount: documentAmount(filled.map(({ amount }) => amount ?? null)) },
       tabularSections: { lines: filled },
     }
   },
@@ -337,31 +386,21 @@ A value that is no date is an error of the hook (`command.internal`).
 // prices-of.ts
 import type { HookContext } from "simetra/model"
 
-const BATCH = 200 // the most values one `in` takes
-
-/** Keys compare without letter case: a caller may send them in capitals. */
-export const idOf = (value: unknown) => String(value).toLowerCase()
-
 /** The prices of the products at the date, by product; no price, no entry. */
 export async function pricesOf(
   ctx: Pick<HookContext, "read" | "at">,
-  products: readonly unknown[],
-  date: unknown
-): Promise<Map<string, string>> {
-  const prices = new Map<string, string>()
-  const at = ctx.at(date as string | null | undefined)
-  const ids = [...new Set(products.flatMap((id) => (id == null ? [] : [idOf(id)])))]
-  for (let from = 0; from < ids.length; from += BATCH) {
-    const { rows } = await ctx.read({
-      register: { kind: "InformationRegister", name: "Prices" },
-      source: { virtualTable: "sliceLast", at },
-      where: { attribute: "product", op: "in", value: ids.slice(from, from + BATCH) },
-      limit: BATCH,
-    })
-    for (const { product, price } of rows)
-      if (price != null) prices.set(idOf(product), String(price))
-  }
-  return prices
+  products: readonly (string | null | undefined)[],
+  date: string | null | undefined
+): Promise<Map<unknown, string>> {
+  const value = products.flatMap((id) => id ?? [])
+  if (value.length === 0) return new Map()
+  const { rows } = await ctx.read({
+    register: { kind: "InformationRegister", name: "Prices" },
+    source: { virtualTable: "sliceLast", at: ctx.at(date) },
+    where: { attribute: "product", op: "in", value },
+    limit: value.length,
+  })
+  return new Map(rows.map(({ product, price }) => [product, price as string]))
 }
 ```
 
@@ -370,50 +409,49 @@ has a time budget. With one more dimension (a price type) fix it in `where`, so 
 product has one row.
 
 In `beforeWrite` set a price only when the operation names none **and** the line is new or
-its product is another one. A cell left out of an `update` keeps its stored value: a hook
-that prices every line without `price` would wipe an agreed price when only the quantity
-changes. The date may be absent on an `update` too, and `ctx.at()` would then give today's
-price to an old document: take the stored date.
+its product is another one: a hook that prices every line without `price` would wipe an
+agreed price when only the quantity changes. Take the date from `candidate`: an `update` may
+leave it out, and `ctx.at()` would then give today's price to an old document.
 
 ```ts
-import type { BeforeWriteContext, Draft } from "simetra/model"
+import { defineObjectModule } from "simetra/model"
 import type { Documents } from "./generated/entities"
-import { idOf, pricesOf } from "./prices-of.ts"
+import { documentAmount, lineAmount } from "./goods-issue-amounts.ts" // form-code.md
+import { pricesOf } from "./prices-of.ts"
 
-type Line = Partial<Documents.GoodsIssue["tabularSections"]["lines"][number]>
-
-async function pricedDraft(
-  ctx: BeforeWriteContext,
-  draft: Draft<Documents.GoodsIssue>
-): Promise<Draft<Documents.GoodsIssue>> {
-  const lines: readonly Line[] | undefined = draft.tabularSections?.lines
-  if (lines === undefined || lines.every((line) => "price" in line)) return draft
-  const stored = ctx.isNew
-    ? undefined
-    : (await ctx.read({ object: ctx.object, id: ctx.id, tabularSections: ["lines"] }))
-        .rows[0]
-  const sections = stored?.tabularSections as { lines: Line[] } | undefined
-  const kept = new Map(
-    sections?.lines.map((line) => [idOf(line.ref), idOf(line.product)])
-  )
-  const asks = (line: Line) =>
-    !("price" in line) &&
-    (!kept.has(idOf(line.ref)) ||
-      ("product" in line && idOf(line.product) !== kept.get(idOf(line.ref))))
-  const prices = await pricesOf(
-    ctx,
-    lines.filter(asks).map(({ product }) => product),
-    draft.values?.date ?? stored?.date
-  )
-  const priced = lines.map((line) =>
-    asks(line) ? { ...line, price: prices.get(idOf(line.product)) ?? null } : line
-  )
-  // Count the amounts here as well, from the sent cells over the stored ones
-  return {
-    ...draft,
-    tabularSections: { ...draft.tabularSections, lines: priced },
-  } as Draft<Documents.GoodsIssue>
-}
+export default defineObjectModule<Documents.GoodsIssue>({
+  async beforeWrite({ ctx, draft, candidate, stored }) {
+    const sent = draft.tabularSections?.lines
+    if (sent === undefined) return draft
+    const before = new Map(
+      (await stored?.rows("lines"))?.map(({ ref, product }) => [ref, product])
+    )
+    const all = await candidate.rows("lines")
+    const asked = new Set(
+      all.filter(
+        ({ ref, product }, i) =>
+          !Object.hasOwn(sent[i]!, "price") && product !== before.get(ref)
+      )
+    )
+    const prices = await pricesOf(
+      ctx,
+      [...asked].map(({ product }) => product),
+      candidate.values.date
+    )
+    const lines = all.map((line) => {
+      const priced = asked.has(line)
+        ? { ...line, price: prices.get(line.product) ?? null }
+        : line
+      return { ...priced, amount: lineAmount(priced.quantity, priced.price) }
+    })
+    const amount = documentAmount(lines.map((line) => line.amount))
+    return {
+      ...draft,
+      values: { ...draft.values, amount },
+      tabularSections: { ...draft.tabularSections, lines },
+    }
+  },
+})
 ```
 
 - For another day the form asks at the last instant, and the saved document stands earlier in

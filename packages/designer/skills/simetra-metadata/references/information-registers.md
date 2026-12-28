@@ -175,8 +175,8 @@ not change it.
 
 - One function serves the `filling` hook and `beforeWrite`, so an agent or an
   import that names no price gets the same one as a person. It reads `sliceLast`
-  with `at: ctx.at(date)` and the products in `where` with `in`, at most 200 at
-  a time.
+  with `at: ctx.at(date)` and the products in `where` with `in`, all of them in
+  one read: a hook takes up to 5000 values; set `limit` to as many.
 - Name the product in `whenChanged`: `["lines.product"]`. A chosen product takes its
   price on the date of the document; another date then leaves the prices as they are.
   Whether a new date should price the lines again is a decision of the application.

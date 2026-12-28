@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
   CommandFailure,
+  FILTER_IN_MAX,
+  HOOK_READ_LIMITS,
   REJECT_MESSAGE_MAX,
   WireEncodeError,
   dayInZone,
@@ -9,15 +11,18 @@ import {
   isPlainObject,
   metadataRefSchema,
   normalDateTime,
+  readQuerySchemaOf,
   rejectMessageSchema,
   shortageKeyAttributes,
   zonedDayEnd,
 } from "simetra/model"
 import type {
   BeforeWriteContext,
+  Candidate,
   CommandError,
   FillingContext,
   HookContext,
+  LogicalRow,
   Operation,
   BalanceRow,
   PostingContext,
@@ -27,6 +32,7 @@ import type {
   RuntimeObject,
   Shortage,
 } from "simetra/model"
+import type { ObjectState } from "./candidate"
 import { refOf, withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
 import { executeRead, prepareRead } from "./read"
@@ -207,15 +213,95 @@ export function callHook<T>(
 export function callBeforeWrite<T>(
   tx: TransactionHandle,
   phase: HookPhase,
-  hook: (ctx: BeforeWriteContext) => T | Promise<T>
+  { candidate, stored }: { candidate: ObjectState; stored?: ObjectState },
+  hook: (args: {
+    ctx: BeforeWriteContext
+    candidate: Candidate<object>
+    stored?: Candidate<object>
+  }) => T | Promise<T>
 ): Promise<T> {
   return settleHook(
     tx,
     phase,
-    (scope) => hook(contextOf(tx, phase, scope)),
+    (scope) => {
+      const { track } = commonOf(tx, phase, scope)
+      const shown = (state: ObjectState) => shownState(phase, state, track)
+      return hook({
+        ctx: contextOf(tx, phase, scope),
+        candidate: shown(candidate),
+        ...(stored === undefined ? {} : { stored: shown(stored) }),
+      })
+    },
     phase
   )
 }
+
+/**
+ * Стан об'єкта для хука: копії, тож змінене на місці запису не міняє, а `rows`
+ * діє, лише поки діє `ctx` цього хука.
+ */
+const shownState = (
+  { object }: HookPhase,
+  state: ObjectState,
+  track: <R>(work: () => Promise<R>) => Promise<R>
+): Candidate<object> => ({
+  values: structuredClone(state.values),
+  rows: (name: string) =>
+    track(async () => {
+      const section = object.tabularSections.find((s) => s.name === name)
+      if (section === undefined)
+        throw new Error(
+          `candidate-section-unknown: beforeWrite of ${object.kind}.${object.name} asked for the rows of ${name}. ` +
+            "rows takes the name of a tabular section of the object. " +
+            (object.tabularSections.length === 0
+              ? "This object has none: remove the call."
+              : `Use one of: ${object.tabularSections.map((s) => s.name).join(", ")}.`)
+        )
+      return structuredClone(await state.rows(section)) as LogicalRow[]
+    }),
+})
+
+/**
+ * Межі `ctx.read` — у журнал: код відмови їх не називає, а межа поліморфного
+ * посилання менша за решту. Лише на місцях, які межу мають.
+ */
+function readLimitDetail(
+  place: HookPlace,
+  query: unknown,
+  { path = "" }: CommandError
+): AttemptDetail | undefined {
+  if (path !== "limit" && !isListAt(query, path)) return undefined
+  const { kind, name } = place.object
+  return hookError(
+    place,
+    new Error(
+      `hook-read-limit: ctx.read in a hook of ${kind}.${name} was refused at ${path}. ` +
+        `In a hook one "in" takes 1 to ${HOOK_READ_LIMITS.in} values, ${FILTER_IN_MAX} for a polymorphic reference, and limit is 1 to ${HOOK_READ_LIMITS.page}. ` +
+        "Skip the read when the list is empty, and read a longer list in parts."
+    )
+  )
+}
+
+/** Чи стоїть за `path` запиту перелік `in`; геттер, що кидає, — ні. */
+function isListAt(query: unknown, path: string): boolean {
+  try {
+    return Array.isArray(
+      path
+        .split(".")
+        .reduce<unknown>(
+          (at, key) => (at as Record<string, unknown>)[key],
+          query
+        )
+    )
+  } catch {
+    return false
+  }
+}
+
+let readSchema: ReturnType<typeof readQuerySchemaOf> | undefined
+/** Схема `ctx.read`: та сама, що в запиту, лише з межами коду застосунку. */
+const hookReadSchema = () =>
+  (readSchema ??= readQuerySchemaOf(HOOK_READ_LIMITS))
 
 /** {@link callHook} for `filling`: its `ctx` only reads. */
 export function callFilling<T>(
@@ -325,8 +411,17 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
     // Форму результату задає форма запиту; `executeRead` будує її з плану.
     read: <Q extends ServerReadQuery>(query: Q) =>
       track(async () => {
-        const prepared = prepareRead(tx.state.catalog, query)
-        if ("error" in prepared) tx.abort(prepared.error)
+        const prepared = prepareRead(
+          tx.state.catalog,
+          query,
+          undefined,
+          hookReadSchema()
+        )
+        if ("error" in prepared)
+          throw tx.close(
+            prepared.error,
+            readLimitDetail(phase, query, prepared.error)
+          )
         const { object: target, plan } = prepared
         try {
           // Та сама транзакція й роль команд: хук читає те, що бачить ядро.

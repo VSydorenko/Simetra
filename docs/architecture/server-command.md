@@ -414,8 +414,10 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 - Їх викликають `create`, `update`, `markDeletion`, `publish` і `unpublish`
   (клітинки `beforeWrite` і `event` таблиці `PHASE_STEPS`,
   `packages/simetra/src/model/runtime/operation.ts`).
-- `beforeWrite({ ctx, draft })` повертає чернетку, і ядро отримує саме її.
-  Повернуте не об'єкт — `command.internal`.
+- `beforeWrite({ ctx, draft, candidate, stored })` повертає чернетку, і ядро отримує
+  саме її. Повернуте не об'єкт — `command.internal`. `stored` і `candidate` — копії
+  збереженого рядка й повного стану під чернеткою; рядки ТЧ у них — на вимогу
+  ([життєвий цикл](../superpowers/specs/2026-12-23-object-lifecycle-server-design.md) §5.2).
 - **Допуск.** `beforeWrite` виконується лише після суду права («Кроки команди»).
   Наявний рядок уже замкнено, тож `ctx.read` бачить його таким, як лишила
   попередня команда.

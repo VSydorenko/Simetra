@@ -17,6 +17,7 @@ import {
   type CommandError,
   type ErrorPathKind,
   type Draft,
+  type LogicalRow,
   type MetadataRef,
   type ObjectModule,
   type ObjectOperation,
@@ -52,6 +53,7 @@ import {
   momentOf,
   targetOf as balanceTargetOf,
 } from "./balance-check"
+import { candidateOf, storedState } from "./candidate"
 import {
   callBeforeWrite,
   callHook,
@@ -74,7 +76,7 @@ import { MARK_TARGET_UNKNOWN, SAVE_SHAPE_MISMATCH } from "./call-scope"
 import type { TransactionHandle } from "./db-transaction"
 import type { Statement } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
-import { encodeItem, type RowOperation } from "./values"
+import { encodeItem, foldIds, type RowOperation } from "./values"
 import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"
 import { newPrincipalKey, principalKeyHash } from "./principal-key"
 import {
@@ -607,7 +609,8 @@ export function prepareInput(
         fail(carrier === undefined ? invalid() : invalid(carrier, "attribute"))
       }
     }
-    return prepared
+    const { membership } = rootCreateOf(catalog, found.object, op) ?? {}
+    return foldedInput(found.object, prepared, membership)
   })
   return prepared.map((op, i): PreparedInput => {
     if (op.action !== "update") return op
@@ -616,6 +619,25 @@ export function prepareInput(
     )
     return { ...op, reposting: repostingOf(later) }
   })
+}
+
+/** Операція з id малими літерами, як їх друкує база ({@link foldIds}). */
+function foldedInput(
+  object: RuntimeObject,
+  op: PreparedFacts,
+  membership: RuntimeObject | undefined
+): PreparedFacts {
+  const folded = { ...op, id: op.id.toLowerCase() }
+  if (folded.action !== "create" && folded.action !== "update") return folded
+  const ids = { ...folded, ...foldIds(object, draftOf(folded)) }
+  if (
+    ids.action !== "create" ||
+    ids.creatorMember === undefined ||
+    membership === undefined
+  )
+    return ids
+  const { values } = foldIds(membership, { values: ids.creatorMember })
+  return { ...ids, creatorMember: values }
 }
 
 /**
@@ -1112,6 +1134,11 @@ function participantsOf(
 interface Admission {
   /** Версія рядка під замком — «до» операції; `null` — рядок новий. */
   readonly version: number | null
+  /**
+   * Рядок під замком; немає — рядок новий. Саме із замка, а не з повторного
+   * відкриття: хук має бачити проведений документ проведеним.
+   */
+  readonly row?: LogicalRow
 }
 
 /**
@@ -1120,13 +1147,24 @@ interface Admission {
  */
 async function beforeWrite(
   tx: TransactionHandle,
-  _admission: Admission,
+  { row }: Admission,
   { module, phase, draft, root }: Participant
 ): Promise<Draft<object>> {
   if (module?.beforeWrite === undefined) return draft
   const hook = module.beforeWrite.bind(module)
-  const returned: unknown = await callBeforeWrite(tx, phase, (ctx) =>
-    hook({ ctx, draft })
+  const { object, op } = phase
+  const stored =
+    row === undefined ? undefined : storedState(tx, object, op.id, row)
+  const candidate = candidateOf(object, op, stored, draft)
+  // Чернетку вже судив вхід тими самими правилами
+  if ("error" in candidate)
+    tx.abort(withObject(candidate.error, root ?? object))
+  const returned: unknown = await callBeforeWrite(
+    tx,
+    phase,
+    { candidate, ...(stored === undefined ? {} : { stored }) },
+    // Копія: рядки кандидата беруть чернетку пізніше, на вимогу
+    (args) => hook({ ...args, draft: structuredClone(draft) })
   )
   // Ключ поза чернеткою членства — дефект `creatorMember` операції кореня:
   // і шлях, і `object` — її, а не довідника членства. `id` чернетки — ключ
@@ -1647,8 +1685,7 @@ async function admitPhase(
 ): Promise<Admission | undefined> {
   const gate = gateOf(object, op, steps, participants)
   if (gate === undefined) return undefined
-  if (gate === "lock")
-    return { version: await runLockPhases(tx, object, op, steps, run) }
+  if (gate === "lock") return runLockPhases(tx, object, op, steps, run)
   // Один допуск на всіх учасників: членство творця йде за правом на корінь.
   const scope = scopeOf(object, op)
   await tx.enqueue(
@@ -1750,7 +1787,7 @@ function lockCallOf(
  * `whenPosted` (проведення «Операції й пакет»). Проведеність — з відповіді
  * замка: прочитана до нього, вона могла б уже змінитися. Операція виду `fields`
  * звіряє в замку поля, решта — версію; дальші кроки беруть версію з його
- * результату. Повертає версію рядка під замком — «до» операції.
+ * результату. Повертає рядок під замком і його версію — «до» операції.
  */
 async function runLockPhases(
   tx: TransactionHandle,
@@ -1758,7 +1795,7 @@ async function runLockPhases(
   op: ObjectPhaseOperation,
   steps: PhaseSteps,
   run: PhaseRun
-): Promise<number> {
+): Promise<Admission> {
   const { ov } = run
   const first = versionOf(op, run, undefined)
   if (first === undefined) tx.abort(withObject(invalid(), object))
@@ -1768,7 +1805,8 @@ async function runLockPhases(
   const row = await kernelPhase(tx, found, op, call, false)
   const lockedVersion = row[object.versionName] as number
   ov?.record(lockedVersion)
-  if (!judgesPosted(object, op, steps)) return lockedVersion
+  const admission = { version: lockedVersion, row }
+  if (!judgesPosted(object, op, steps)) return admission
   if (typeof row.posted !== "boolean") coreAnomaly(tx, object)
   if (row.posted) {
     // Без носія йдуть лише переходи публікації й цілі позначки, а це не
@@ -1778,7 +1816,7 @@ async function runLockPhases(
     // Зміну рядка записує лише позначка: операція одна.
     else await runPostingStep(tx, object, op, "unpost", run)
   }
-  return lockedVersion
+  return admission
 }
 
 /** Фаза проведення як крок іншої операції над тим самим рядком. */
