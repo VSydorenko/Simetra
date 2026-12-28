@@ -92,6 +92,18 @@ export const settingsNamed = <
   parts: settings.parts.map((part) => placeNamed(part, nameOf)),
 })
 
+/** Every reference the settings name: fields, paths and measures, each once. */
+export function reportNamedRefs(
+  settings: Parameters<typeof settingsNamed>[0]
+): ReadonlySet<string> {
+  const refs = new Set<string>()
+  settingsNamed(settings, (ref) => {
+    refs.add(ref)
+    return ref
+  })
+  return refs
+}
+
 /** The same over the choice of a person: the settings, what is off, the look. */
 export function choiceNamed<T extends NamedReportChoice>(
   choice: T,

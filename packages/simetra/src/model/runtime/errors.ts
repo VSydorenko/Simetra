@@ -99,6 +99,18 @@ export const LIMIT_REASONS = {
    * part.
    */
   reportCrossings: "report-crossings",
+  /**
+   * Report settings name a path `<dimension id>/<attribute id>/…` that leads to no
+   * field: an `id` the catalog does not know, a start that is no dimension, a step
+   * from an attribute that does not refer to one object, or an end nothing can be
+   * grouped by. Build the path of the `id` of attributes, step by step.
+   */
+  reportPath: "report-path",
+  /**
+   * Report settings name one field twice: by its `id` and by the path that the
+   * declared field takes. Keep one of them.
+   */
+  reportSameField: "report-same-field",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

@@ -554,13 +554,16 @@ export function createDataHandler(
   async function report(
     runtime: CommandRuntime,
     claims: SessionClaims,
-    { report, readHash, settings }: ReportWireRequest
+    request: ReportWireRequest
   ): Promise<DataResponse> {
+    const { report, readHash, settings } = request
     // Налаштування називають `id` каталогу: під іншим хешем вони могли б
     // означати інші числа, тож клієнт спершу оновлює каталог.
     if (index.reportById.get(report)?.readHash !== readHash) {
       return failure({ code: "command.stale-client", object: report }, {})
     }
+    const stale = checkCompatibility(index, request)
+    if (stale !== undefined) return failure(stale, {})
     const value = await runtime.report(claims, { report, settings })
     return fitsWhole(value, serverHash)
       ? { ok: true, value, serverHash }

@@ -132,6 +132,61 @@ describe("refusals before the runtime", () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
+  // Умова Е7: хеш форми вільного шляху не несе. Мутація: звірки шляху немає —
+  // вкладка дістала б `invalid` і не оновилась.
+  it.each<[string, (path: string) => Partial<ReportSettings>]>([
+    ["a group", (field) => ({ parts: [{ rows: [{ field }] }] })],
+    [
+      "a column of the second part",
+      (field) => ({ parts: [{ rows: [] }, { rows: [], cols: [{ field }] }] }),
+    ],
+    ["an order", (by) => ({ order: [{ by, direction: "asc" as const }] })],
+    [
+      "a filter under not",
+      (attribute) => ({
+        filters: [
+          { where: { not: { attribute, op: "isNull" } } },
+        ] as ReportSettings["filters"],
+      }),
+    ],
+  ])(
+    "%s by a path with a step the catalog does not know is a stale client of the report",
+    async (_, change) => {
+      const { spy, send } = handlerOf()
+      const { dimension } = declared().fields.find(
+        ({ name }) => name === "item"
+      )!.from[0]!
+      const response = await send(
+        request({ settings: settings(change(`${dimension}/${uuid(98)}`)) })
+      )
+      expect(response).toMatchObject({
+        ok: false,
+        error: { code: "command.stale-client", object: declared().id },
+      })
+      expect(spy).not.toHaveBeenCalled()
+    }
+  )
+
+  it("a path that every catalog refuses is invalid and not a stale client", async () => {
+    const { dimension } = declared().fields.find(({ name }) => name === "item")!
+      .from[0]!
+    const item = catalog.objects.find(({ name }) => name === "Item")!
+    const sku = item.attributes.find(({ name }) => name === "itemSku")!.id!
+    const { send } = handlerOf()
+    const field = `${dimension}/${sku}/${sku}`
+    expect(
+      await send(
+        request({ settings: settings({ parts: [{ rows: [{ field }] }] }) })
+      )
+    ).toMatchObject({
+      error: {
+        code: "command.invalid",
+        reason: LIMIT_REASONS.reportPath,
+        path: "settings.parts.0.rows.0.field",
+      },
+    })
+  })
+
   it("an unknown report is a stale client that names the UUID of the request", async () => {
     const { spy, send } = handlerOf()
     const report = uuid(99)

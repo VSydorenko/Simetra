@@ -55,6 +55,7 @@ export {
 export {
   canonicalReportChoice,
   canonicalReportSettings,
+  reportNamedRefs,
 } from "./report-canonical"
 export {
   fittingReportChoice,

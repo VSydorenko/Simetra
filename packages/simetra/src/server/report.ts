@@ -1,5 +1,7 @@
 import {
+  LIMIT_REASONS,
   actingMeasures,
+  canonicalReportSettings,
   columnsOf,
   compileFilter,
   filterCollator,
@@ -13,8 +15,10 @@ import {
   reportFieldsWithout,
   reportFilterSides,
   reportMeasureFacts,
+  reportNamedRefs,
   reportNeedsBalance,
   reportNodes,
+  reportPathNames,
   reportPlace,
   reportRecorderInCatalog,
   reportRef,
@@ -135,7 +139,7 @@ export interface ResolvedReport {
   parts: ReportPart[]
   /** Columns of the fields by `id`, `period` and an available `recorder` too. */
   columns: ReportColumns<RuntimeAttribute>
-  /** Attributes of the targets of dimensions that the fields take. */
+  /** The fields through references: the declared ones and the named paths. */
   through: readonly LevelsThrough[]
 }
 
@@ -259,7 +263,13 @@ const requestSchema = z.strictObject({
 })
 
 /** Відмова схеми: шлях від кореня запиту й причина межі, без значень. */
-function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
+function parsed<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  at: string[],
+  /** Причина, коли сама схема її не каже. */
+  reason?: string
+): T {
   let result: ReturnType<typeof schema.safeParse>
   try {
     result = schema.safeParse(value)
@@ -271,7 +281,7 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   const path = [...at, ...(decidingIssue(result.error)?.path ?? [])]
   return invalid(
     path.length === 0 ? undefined : path.map(String).join("."),
-    issueReason(result.error)
+    issueReason(result.error) ?? reason
   )
 }
 
@@ -325,49 +335,52 @@ function havingOf(
   }
 }
 
-/**
- * Поля, які рушій уміє порахувати: оголошені, щонайбільше з одним кроком через
- * посилання. Решта для запиту поки не існує: хибне число гірше за відмову.
- */
-// Завдання 2 #1716: рушій піде довшими шляхами, і цього звуження не стане.
-function servedFields(
-  { fields: declared }: RuntimeReport,
-  fields: ReportFields<RuntimeAttribute>
-): ReportFields<RuntimeAttribute> {
-  const isLong = (id: string) =>
-    (declared.find((one) => one.id === id)?.from[0]?.through?.length ?? 0) > 1
-  const served = new Map([...fields.declared].filter(([id]) => !isLong(id)))
-  return {
-    declared: served,
-    get: (ref) => served.get(ref),
-    has: (ref) => served.has(ref),
-    path: (ref) =>
-      served.has(ref) ? fields.path(ref) : { refused: "unknown" },
-  }
-}
-
-/** Поля через посилання: де лежить реквізит, який поле бере. */
+/** Поля через посилання: об'єкти на шляху й реквізит, який поле бере. */
 function throughOf(
   { objects }: RuntimeCatalog,
-  report: RuntimeReport,
-  columns: ReportColumns<RuntimeAttribute>
+  { fields: declared }: RuntimeReport,
+  fields: ReportFields<RuntimeAttribute>,
+  settings: ReportRequestSettings
 ): LevelsThrough[] {
-  return report.fields.flatMap(({ id, from: [from] }) => {
-    if (from?.through === undefined || !columns.has(id)) return []
-    const [step] = from.through
-    // Ціль і реквізит гарантує схема каталогу.
-    const object = objects.find((o) => o.id === step!.object)!
-    const target = object.attributes.find((a) => a.id === step!.attribute)!
+  const refs = new Set([
+    ...declared.map(({ id }) => id),
+    ...reportNamedRefs(settings),
+  ])
+  return [...refs].flatMap((ref) => {
+    // Показник шляху не має.
+    const path = fields.path(ref)
+    if ("refused" in path || path.steps.length === 0) return []
     return [
       {
-        attribute: columns.get(id)!,
-        dimension: from.column,
-        table: tableOf(object),
-        key: object.key,
-        columns: columnsOf(target),
+        attribute: fields.get(ref)!,
+        dimension: path.root.column,
+        steps: path.steps.map(({ object: id, attribute }) => {
+          const object = objects.find((o) => o.id === id)!
+          return {
+            table: tableOf(object),
+            key: object.key,
+            columns: columnsOf(attribute),
+          }
+        }),
       },
     ]
   })
+}
+
+/** Чому шлях, який називає місце `at`, не веде до поля; інше — не шлях. */
+function pathReason(
+  settings: ReportRequestSettings,
+  at: readonly PropertyKey[],
+  fields: ReportFields<RuntimeAttribute>
+): string | undefined {
+  if (!["field", "attribute", "by"].includes(String(at.at(-1)))) return
+  const ref = at.reduce<unknown>(
+    (value, key) => (value as Record<PropertyKey, unknown>)[key],
+    settings
+  ) as string
+  return reportPathNames(ref).length > 1 && !fields.has(ref)
+    ? LIMIT_REASONS.reportPath
+    : undefined
 }
 
 function resolve(
@@ -375,7 +388,16 @@ function resolve(
   report: RuntimeReport,
   input: unknown
 ): ResolvedReport {
-  const settings = parsed(reportRequestSettingsSchema, input, ["settings"])
+  // Канонічна форма зводить два імені одного поля в одне, і повтор стає видно.
+  const settings = parsed(
+    reportRequestSettingsSchema,
+    canonicalReportSettings(
+      report,
+      parsed(reportRequestSettingsSchema, input, ["settings"])
+    ),
+    ["settings"],
+    LIMIT_REASONS.reportSameField
+  )
   // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
   const source = report.sources[0]!
   const register = catalog.registers!.find((r) => r.id === source.register)!
@@ -385,17 +407,19 @@ function resolve(
 
   const fields = reportFields(report, register, catalog.objects)
   const available = reportRecorderInCatalog(catalog, register)
-  const served = servedFields(report, fields)
   const [refused] = reportSettingsRefusals(report, settings, {
-    ...{ columns: served, recorderAvailable: available },
+    ...{ columns: fields, recorderAvailable: available },
     sortLanguage: catalog.sortLanguage,
   })
   if (refused !== undefined)
-    invalid(["settings", ...refused.path].join("."), refused.reason)
+    invalid(
+      ["settings", ...refused.path].join("."),
+      refused.reason ?? pathReason(settings, refused.path, fields)
+    )
   const columns = available
-    ? served
+    ? fields
     : reportFieldsWithout(
-        served,
+        fields,
         standardElementId(report.id, { logicalName: "recorder" })
       )
 
@@ -484,7 +508,7 @@ function resolve(
     settings,
     parts,
     columns,
-    through: throughOf(catalog, report, columns),
+    through: throughOf(catalog, report, columns, settings),
   }
 }
 

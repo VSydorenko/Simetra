@@ -107,6 +107,8 @@ interface CatalogReport {
   readonly id: string
   readonly ref: MetadataRef
   readonly readHash: string
+  /** The declaration that the paths of a request are followed by. */
+  readonly entry: Pick<CatalogEntryReport, "id" | "sources" | "fields">
 }
 
 /**
@@ -212,6 +214,7 @@ export function catalogIndex(
     // Заморожений з тієї самої причини, що й `ref` цілі.
     ref: Object.freeze(reportRef(report)),
     readHash: report.readHash,
+    entry: report,
   }))
   return {
     targetById,

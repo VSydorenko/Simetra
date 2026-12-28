@@ -110,46 +110,101 @@ async function formed(
   return { text: sent[0]!.text, result }
 }
 
-// Поки рушій знає один крок (завдання 2 #1716): число з довшого шляху було б
-// хибним. Мутація: запит бере `reportFields` без звуження.
-describe("a path the engine cannot follow yet", () => {
-  const LONG = uuid(791_012)
-  it.each([
-    "a path of the person",
-    "a path of one step",
-    "a declared field",
-    "a path of no such attribute",
-  ])("%s is refused at its place", (what) => {
-    const of = structuredClone(catalog)
-    const own = report(of)
-    const path = own.fields.find(({ id }) => id === PATH_FIELD)!
-    const [from] = path.from
-    const [sku] = from!.through!
-    const parent = own.fields.find(({ id }) => id === PARENT)!.from[0]!
-      .through![0]!
-    own.fields.push({
-      ...{ ...path, id: LONG, name: "long" },
-      from: [{ ...from!, through: [parent, sku!] }],
+/** Колонки шляху в операторі короткі: за місцем поля, а не за іменем. */
+const COLUMN = { [SKU]: "f0", [PARENT]: "f1", [RATING]: "f2" }
+
+const objectNamed = (name: string) =>
+  catalog.objects.find((o) => o.name === name)!
+const attributeId = (object: string, name: string) =>
+  objectNamed(object).attributes.find((a) => a.name === name)!.id!
+/** Шлях від товару іменами реквізитів самого товару. */
+const itemPath = (...names: string[]) =>
+  [
+    report().fields.find(({ id }) => id === SKU)!.from[0]!.dimension!,
+    ...names.map((name) => attributeId("Item", name)),
+  ].join("/")
+
+describe("the settings of a request", () => {
+  const settingsOf = (part: object) => ({
+    variant: report().variants[0]!.id,
+    period: { from: null, to: null },
+    ...{ parts: [{ rows: [] }], measures: [report().measures[0]!.id], ...part },
+  })
+  const prepared = (part: object) =>
+    prepareReport(catalog, "user", {
+      report: report().id,
+      settings: settingsOf(part),
     })
-    const ref = {
-      "a declared field": LONG,
-      "a path of no such attribute": `${from!.dimension}/${uuid(99)}`,
-      "a path of one step": `${from!.dimension}/${sku!.attribute}`,
-      "a path of the person": [
-        ...[from!.dimension, parent.attribute, sku!.attribute],
-      ].join("/"),
-    }[what]!
-    const [SUM] = own.measures.map((m) => m.id)
-    const refusal = (part: object) => {
-      const got = prepareReport(of, "user", {
-        report: own.id,
-        settings: {
-          variant: own.variants[0]!.id,
-          period: { from: null, to: null },
-          ...{ parts: [{ rows: [] }], measures: [SUM], ...part },
-        },
+
+  // Мутація: канонічної форми на вході немає — зліпок і ключі називають шлях.
+  it("name a declared field by its id in every place, whatever way it came", () => {
+    const at = (sku: string, parent: string) =>
+      settingsOf({
+        parts: [
+          {
+            rows: [{ field: sku }],
+            cols: [{ field: parent }],
+            filters: [{ where: { not: isNull(sku) } }],
+          },
+        ],
+        filters: [{ where: { or: [isNull(parent), isNull(sku)] } }],
+        order: [{ by: sku, direction: "asc" }],
       })
-      return "error" in got ? [got.error.code, got.error.path] : undefined
+    const resolved = prepared(at(itemPath("itemSku"), itemPath("parent")))
+    if ("error" in resolved) throw new Error(JSON.stringify(resolved.error))
+    expect(resolved.settings).toEqual(at(SKU, PARENT))
+    expect(resolved.parts[0]!.rows.nodes[0]!.group.field).toBe(SKU)
+  })
+
+  // Мутація: після канонічної форми схеми немає — одне поле двічі.
+  it.each<[string, () => object, string]>([
+    [
+      "in one branch",
+      () => ({
+        parts: [
+          { rows: [{ field: SKU, rows: [{ field: itemPath("itemSku") }] }] },
+        ],
+      }),
+      "parts.0.rows.0.rows.0.field",
+    ],
+    [
+      "across rows and columns",
+      () => ({
+        parts: [
+          { rows: [{ field: itemPath("parent") }], cols: [{ field: PARENT }] },
+        ],
+      }),
+      "parts.0.cols.0.field",
+    ],
+    [
+      "in the order",
+      () => ({
+        order: [SKU, itemPath("itemSku")].map((by) => ({
+          by,
+          direction: "asc",
+        })),
+      }),
+      "order.1.by",
+    ],
+  ])("refuse one field under two names %s", (_, part, path) => {
+    expect(prepared(part())).toMatchObject({
+      error: {
+        code: "command.invalid",
+        path: `settings.${path}`,
+        reason: "report-same-field",
+      },
+    })
+  })
+
+  it.each<[string, () => string]>([
+    ["an unknown attribute", () => itemPath() + `/${uuid(99)}`],
+    ["an unknown dimension", () => `${uuid(99)}/${uuid(98)}`],
+    ["a step after a value", () => itemPath("itemSku", "itemSku")],
+  ])("refuse a path that leads to no field at its place: %s", (_, of) => {
+    const ref = of()
+    const refusal = (part: object) => {
+      const got = prepared(part)
+      return "error" in got ? got.error : undefined
     }
     expect([
       refusal({ parts: [{ rows: [{ field: ref }] }] }),
@@ -162,8 +217,23 @@ describe("a path the engine cannot follow yet", () => {
         "parts.0.cols.0.field",
         "filters.0.where.not.attribute",
         "order.0.by",
-      ].map((path) => ["command.invalid", `settings.${path}`])
+      ].map((path) => ({
+        ...{ code: "command.invalid", reason: "report-path" },
+        ...{ path: `settings.${path}`, pathKind: "structural" },
+        object: { kind: "Report", name: report().name },
+      }))
     )
+  })
+
+  // Значення з рискою — не шлях.
+  it("give no reason of a path for another refusal", () => {
+    const got = prepared({
+      filters: [{ where: { attribute: PARENT, op: "eq", value: "a/b" } }],
+    })
+    expect(got).toMatchObject({
+      error: { path: "settings.filters.0.where.value" },
+    })
+    expect(got).not.toHaveProperty("error.reason")
   })
 })
 
@@ -177,10 +247,67 @@ describe("the statement", () => {
     )
     expect(text).toContain(`(t.d0 IS NOT NULL AND r0."id" IS NULL) AS h0`)
     // Ключ рівня — значення разом з ознакою, і сама ознака у відповіді.
-    expect(text).toContain(`(t."${SKU}", t."${SKU}_hidden")`)
+    expect(text).toContain(`(t."f0", t."f0_hidden")`)
     expect(text).toContain(
-      `jsonb_build_object('${SKU}', t."${SKU}_hidden", '${PARENT}', t."${PARENT}_hidden")::text AS hidden`
+      `jsonb_build_object('${SKU}', t."f0_hidden", '${PARENT}', t."f1_hidden")::text AS hidden`
     )
+  })
+
+  // Мутації: ознака лише останнього кроку; спільний крок з'єднано двічі.
+  it("joins a shared step once and hides a value behind any hidden step", async () => {
+    const { text } = await formed(
+      resolvedOf([
+        itemPath("parent", "parent", "itemSku"),
+        itemPath("parent", "itemAmount"),
+        PARENT,
+      ])
+    )
+    const item = `"public"."item"`
+    expect(text).toContain(
+      ` LEFT JOIN ${item} r0 ON r0."id" = t.d0` +
+        ` LEFT JOIN ${item} r1 ON r1."id" = r0."parent_id"` +
+        ` LEFT JOIN ${item} r2 ON r2."id" = r1."parent_id") t`
+    )
+    expect(text.match(/ LEFT JOIN /g)).toHaveLength(3)
+    const [first, second, third] = [
+      `(t.d0 IS NOT NULL AND r0."id" IS NULL)`,
+      `(r0."parent_id" IS NOT NULL AND r1."id" IS NULL)`,
+      `(r1."parent_id" IS NOT NULL AND r2."id" IS NULL)`,
+    ]
+    for (const values of [
+      `r0."parent_id" AS c0_0, ${first} AS h0`,
+      `r2."item_sku" AS c1_0, (${first} OR ${second} OR ${third}) AS h1`,
+      `r1."item_amount" AS c2_0, (${first} OR ${second}) AS h2`,
+    ])
+      expect(text).toContain(values)
+  })
+
+  // Мутація: шлях дає ім'я колонці — база ріже його на 63 байтах.
+  it("no name in it is longer than the database takes", async () => {
+    const long = itemPath("parent", "parent", "parent", "parent", "itemSku")
+    const { text } = await formed(
+      resolvedOf([long, itemPath("parent", "parent", "itemSku")], {
+        where: isNull(long),
+      })
+    )
+    const names = [...text.matchAll(/"([^"]+)"/g)].map(([, name]) => name!)
+    expect(names.length).toBeGreaterThan(20)
+    expect(names.filter((name) => Buffer.byteLength(name) > 63)).toEqual([])
+  })
+
+  it("the name of its column gives way to a column of the register", async () => {
+    const of = structuredClone(catalog)
+    for (const { virtualTables } of of.registers!)
+      for (const table of virtualTables) {
+        for (const column of table.columns)
+          if (column.name === "placeSku") column.column = "f0_hidden"
+        if ("key" in table)
+          table.key = table.key.map((k) =>
+            k === "place_sku" ? "f0_hidden" : k
+          )
+      }
+    const { text } = await formed(resolvedOf([SKU], { of }), [], of)
+    expect(text).toContain(`(t."_f0", t."_f0_hidden")`)
   })
 
   // Мутації: гілку «і» без такого поля відкладено; `or` розбито на гілки.
@@ -245,16 +372,16 @@ describe("names", () => {
       resolvedOf([field("company"), PARENT], { of }),
       [
         {
-          key: JSON.stringify({ parent_id: "sku", [PARENT]: uuid(5) }),
+          key: JSON.stringify({ parent_id: "sku", [COLUMN[PARENT]!]: uuid(5) }),
           hidden: JSON.stringify({ [PARENT]: false }),
           ...{ n: "1", level: "0", sum: sum("1") },
         },
         {
-          key: JSON.stringify({ parent_id: "sku", [PARENT]: null }),
+          key: JSON.stringify({ parent_id: "sku", [COLUMN[PARENT]!]: null }),
           hidden: JSON.stringify({ [PARENT]: null }),
           ...{ n: "1", level: "1", sum: sum("1") },
         },
-        total({ parent_id: null, [PARENT]: null }, "3"),
+        total({ parent_id: null, [COLUMN[PARENT]!]: null }, "3"),
       ],
       of
     )
@@ -303,7 +430,7 @@ const total = (key: object, level = "1") => ({
 
 describe("the value of a hidden row", () => {
   const row = (id: string, value: unknown, isHidden = false) => ({
-    key: JSON.stringify({ [id]: value }),
+    key: JSON.stringify({ [COLUMN[id]!]: value }),
     hidden: JSON.stringify({ [id]: isHidden }),
     ...{ n: "1", level: "0", sum: sum("1") },
   })
@@ -317,7 +444,7 @@ describe("the value of a hidden row", () => {
         [id],
         direction === undefined ? {} : { order: [{ by: id, direction }] }
       ),
-      [total({ [id]: null }), ...(rows as Record<string, unknown>[])]
+      [total({ [COLUMN[id]!]: null }), ...(rows as Record<string, unknown>[])]
     )
     return result.parts[0]!.rows.slice(1).map(({ key: [part] }) =>
       part!.type === "value" ? part!.value : part!.type

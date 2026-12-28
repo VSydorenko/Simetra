@@ -66,6 +66,7 @@ import {
   documentOrder,
   documentPlaceText,
   periodStart,
+  shortThrough,
   type LevelRows,
   type LevelsClosing,
   type LevelsFold,
@@ -2050,8 +2051,8 @@ export type RegisterLevelsQuery = Omit<
      */
     fold: LevelsFold
     /**
-     * Attributes of the targets of dimensions; `groupBy` and `where` name them
-     * by the name of their `attribute`.
+     * Attributes that references lead to from dimensions; `groupBy` and `where`
+     * name them by the name of their `attribute`.
      */
     through?: readonly LevelsThrough[]
   }
@@ -2088,7 +2089,7 @@ function splitFilter(
  * by {@link executeLevels}. Only the server calls it: a request has neither
  * levels nor `narrow`. The rows are those of the ungrouped twin of the virtual
  * table, and the balances of `fold` are a second read of the same register,
- * under the same `where` and `narrow`. A dimension is joined to the visible rows
+ * under the same `where` and `narrow`. A reference is joined to the visible rows
  * of its target once, after both reads are folded; the branches of `where` that
  * name an attribute of `through` are judged there, for both reads at once.
  * Throws on a level outside `groupBy`, a repeated level, a `groupBy` attribute
@@ -2102,8 +2103,11 @@ export function prepareRegisterLevels(
   if (register === undefined) return invalid("register", "structural")
   const binding = binder()
   const plan = ((): GroupsPlan | { error: CommandError } => {
-    const { fold, through = [] } = query
-    const { source: where, joined } = splitFilter(query.where, through)
+    const { fold } = query
+    const { source: where, joined } = splitFilter(
+      query.where,
+      query.through ?? []
+    )
     const select = (
       source: Parameters<typeof registerSelection>[2]["source"]
     ) =>
@@ -2120,6 +2124,12 @@ export function prepareRegisterLevels(
       )
     const selection = select(query.source)
     if ("error" in selection) return selection
+    const through = shortThrough(
+      query.through ?? [],
+      [...selection.filterColumns.values()].flatMap(({ column, attribute }) =>
+        attribute === undefined ? [column] : columnsOf(attribute)
+      )
+    )
     const filterColumns = new Map([
       ...selection.filterColumns,
       ...[...attributeColumns(through.map(({ attribute }) => attribute))].map(
@@ -2146,7 +2156,7 @@ export function prepareRegisterLevels(
       fold.balance === undefined ? undefined : select(fold.balance.source)
     if (closing !== undefined && "error" in closing) return closing
     const rows = levelRows(
-      query,
+      { ...query, through },
       filterColumns,
       selection,
       closing,

@@ -15,8 +15,8 @@ const [ITEM, REGION, REGISTER, REPORT, SOURCE] = [1, 2, 3, 4, 5].map(id)
 const [PRODUCT, PLACE, PAIRED, QUANTITY, NOTE_DIMENSION] = [
   ...[11, 12, 13, 14, 15],
 ].map(id)
-const [SKU, GROUP, REGION_OF, OWNER, PHOTO, REGION_NAME] = [
-  ...[21, 22, 23, 24, 25, 26],
+const [SKU, GROUP, REGION_OF, OWNER, PHOTO, REGION_NAME, ANY] = [
+  ...[21, 22, 23, 24, 25, 26, 27],
 ].map(id)
 const PARENT = `${ITEM}#parent`
 const [BY_PRODUCT, BY_GROUP, BY_SCOPE] = [31, 32, 33].map(id)
@@ -68,7 +68,7 @@ const register = {
 }
 const objects = [
   {
-    id: ITEM!,
+    ...{ id: ITEM!, kind: "Catalog" as const, name: "Item" },
     attributes: [
       attribute(PARENT, "parent", refTo(ITEM!)),
       attribute(SKU, "sku", { notNull: true }),
@@ -76,9 +76,22 @@ const objects = [
       attribute(OWNER, "owner", pair),
       attribute(PHOTO, "photo", { load: "lazy" }),
       attribute(REGION_OF, "elsewhere", refTo(id(99))),
+      attribute(ANY, "any", {
+        ...pair,
+        pair: {
+          ...pair.pair!,
+          targets: [
+            ...pair.pair!.targets,
+            { object: { kind: "CustomTable", name: "Old" }, label: "old" },
+          ],
+        },
+      }),
     ],
   },
-  { id: REGION!, attributes: [attribute(REGION_NAME, "name")] },
+  {
+    ...{ id: REGION!, kind: "Catalog" as const, name: "Region" },
+    attributes: [attribute(REGION_NAME, "name")],
+  },
 ]
 const from = (
   name: string,
@@ -175,6 +188,17 @@ describe("a path", () => {
     ["an attribute of another object", way(PRODUCT, REGION_NAME), "unknown"],
     ["an object out of the catalog", way(PRODUCT, REGION_OF, SKU), "unknown"],
     ["an attribute that cannot be grouped by", way(PRODUCT, PHOTO), "type"],
+    // Ні прав, ні назви такого об'єкта каталог не дає.
+    [
+      "a last reference to an object out of the catalog",
+      way(PRODUCT, REGION_OF),
+      "type",
+    ],
+    [
+      "a last reference to several kinds, one out of the catalog",
+      way(PRODUCT, ANY),
+      "type",
+    ],
     ["a dimension that cannot be grouped by", way(NOTE_DIMENSION), "type"],
     ["no name after the slash", way(PRODUCT, ""), "unknown"],
     ["nothing", "", "unknown"],

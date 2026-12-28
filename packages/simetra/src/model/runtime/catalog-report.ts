@@ -373,7 +373,8 @@ export interface ReportPath<A> {
  * - `root` — it starts from a column that is no dimension: `period`, `recorder`
  *   or a resource;
  * - `step` — a step before the last refers to no object or to several kinds;
- * - `type` — nothing can be grouped by the last attribute.
+ * - `type` — nothing can be grouped by the last attribute, or it refers to an
+ *   object outside the catalog, which has neither rights nor a name to show.
  */
 export type ReportPathRefusal = "length" | "unknown" | "root" | "step" | "type"
 
@@ -445,7 +446,10 @@ export function reportFields<A extends CatalogEntryAttribute>(
   register: RegisterColumns<A> & {
     fields: readonly { id?: string | undefined; role: string }[]
   },
-  objects: readonly { id: string; attributes: readonly A[] }[]
+  objects: readonly (MetadataRef & {
+    id: string
+    attributes: readonly A[]
+  })[]
 ): ReportFields<A> {
   type Found = ReportPath<A> | { refused: ReportPathRefusal }
   const columns = periodColumnsOf(register)
@@ -485,10 +489,17 @@ export function reportFields<A extends CatalogEntryAttribute>(
     )
     if (!isDimension) return { refused: "root" }
     const found = walk(root, names)
-    return "refused" in found || attributeGroupable(lastOf(found))
+    if ("refused" in found) return found
+    const last = lastOf(found)
+    return attributeGroupable(last) && isTargetKnown(last)
       ? found
       : { refused: "type" }
   }
+  const isTargetKnown = ({ ref, pair }: A) =>
+    (ref === undefined || objects.some(({ id }) => id === ref.object)) &&
+    (pair?.targets ?? []).every(({ object }) =>
+      objects.some((o) => o.kind === object.kind && o.name === object.name)
+    )
   const lastOf = ({ root, steps }: ReportPath<A>) =>
     steps.at(-1)?.attribute ?? root
   const columnOf = (ref: string, found: Found): A | undefined =>
