@@ -1411,6 +1411,15 @@ describe("judgeRows: read of a register by the rows of the snapshot", () => {
     expect(judgeRows(snapshot, "read", target, scope)).toBe(expected)
   })
 
+  it("щойно створений корінь чекає нового знімка, а не каже «заборонено»", () => {
+    const created = (scope: string) => scope === SCOPE
+    const judge = (target: Parameters<typeof judgeRows>[2], scope: string) =>
+      judgeRows(snap([]), "read", target, scope, created)
+    expect(judge(scopedRegister, SCOPE)).toBe("snapshot")
+    expect(judge(scopedRegister, OTHER)).toBe(false)
+    expect(judge(plain, SCOPE)).toBe(false)
+  })
+
   it("publicRead не відкриває іншої дії", () => {
     expect(judgeRows(snap([]), "write", open("anon"), SCOPE)).toBe(false)
   })

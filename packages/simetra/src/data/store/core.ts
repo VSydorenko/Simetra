@@ -3518,7 +3518,13 @@ export function createCore(options: {
         // Знімок судить лише `read` регістра: запис (`write`) — #1128.
         if (target?.section === "registers")
           return action === "read"
-            ? judgeRows(rights?.snapshot, action, target, canOptions.scope)
+            ? judgeRows(
+                rights?.snapshot,
+                action,
+                target,
+                canOptions.scope,
+                inRootWindow
+              )
             : "server"
         // Виняток R (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня») — той самий реєстр, що й бар'єр; лише
         // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).

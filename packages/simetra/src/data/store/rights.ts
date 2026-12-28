@@ -256,17 +256,20 @@ export interface RowsTarget {
  * скоупі відкриває рядок цього скоупу (`actsInScope`) чи рядок контейнера без
  * скоупу: чий то контейнер, знімок не каже. Без скоупу в питанні досить
  * будь-якого рядка дії. Звіт формує числа за всіма скоупами людини, тож його
- * ціль виду скоупу не називає.
+ * ціль виду скоупу не називає. Щойно створений корінь (`inRootWindow`) чекає
+ * нового знімка, як в об'єкта: старий про нього не знає.
  */
 export function judgeRows(
   snapshot: RightsSnapshot | undefined,
   action: string,
   target: RowsTarget,
-  scope?: string | null
+  scope?: string | null,
+  inRootWindow?: (scope: string) => boolean
 ): false | "snapshot" | "server" {
   if (snapshot === undefined) return "snapshot"
   if (action === "read" && publicReadCovers(snapshot, target)) return "server"
   const asked = target.scopeKind === undefined ? null : (scope ?? null)
+  if (asked !== null && inRootWindow?.(asked) === true) return "snapshot"
   return snapshot.rights.some(
     (r) =>
       r.action === action &&
