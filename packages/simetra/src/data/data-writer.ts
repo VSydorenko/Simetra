@@ -256,15 +256,14 @@ export interface DataWriter {
   ): Mutation
   /**
    * Writes records of an independent information register: one call is one
-   * mutation, one `run` and one transaction. Several operations are for a
-   * change of the key — `replace` of the old key with empty `records`, then the
-   * write of the new one — so all of them are over one register. The modes and
-   * the fields of an operation: {@link RegisterWriteOperation}.
+   * mutation, one `run` and one transaction. The modes, the key and
+   * `expected` of an operation: {@link RegisterWriteOperation}.
    *
-   * `expected` is what the user saw when the edit began, not the row the view
-   * shows at the save: the server compares it and refuses a record somebody
-   * changed meanwhile, so nobody's change is lost silently. Pass the `values` of
-   * the shown row whole; `[]` states that there was nothing.
+   * - To add a record from a form, use `merge` with `expected: []`: an occupied
+   *   key settles `conflict`, while `keepExisting` passes over it silently.
+   * - To change the key, pass two operations over the register: `replace` of the
+   *   old key with empty `records`, then `merge` of the new one with
+   *   `expected: []`. The second creates a record, so it names every field to keep.
    *
    * A record has no id, so the write stands outside the journal and the key
    * queue: until the answer the views show the previous values, and two writes
@@ -286,9 +285,11 @@ export interface DataWriter {
    * of the register is read again, and by the moment `settled` resolves each is
    * `isUnconfirmed` (`useResult`) until a read that started later succeeds:
    * judge a view only when it is `ready` and not `isUnconfirmed`. After
-   * `conflict` and `unknown` take the new `expected` from the view re-read so;
-   * a repeat with the old one does no harm — if the first write reached the
-   * database, it settles `conflict`. The writer itself never repeats a `run`.
+   * `conflict` and `unknown` show the record re-read so next to what the user
+   * typed, and take the new `expected` from it only when the user saves again:
+   * an automatic repeat would erase the foreign change. A repeat with the old
+   * `expected` does no harm — if the first write reached the database, it
+   * settles `conflict`. The writer itself never repeats a `run`.
    *
    * Throws synchronously, before the transport, only for a caller error, as a
    * `DataError`: `data.unknown-object` for a name that is not a register of the

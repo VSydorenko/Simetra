@@ -1075,10 +1075,18 @@ export type SectionLines = Readonly<Record<string, readonly Values[]>>
  * One operation of `DataWriter.writeRecords`, by logical names. `filter` is a
  * part of the record key by equality (a scoped register always needs its scope
  * attribute); `records` name the rest of the key and the fields, never an
- * attribute of `filter` again. `replace` changes or inserts `records` and
- * deletes every other record under `filter`; `merge` leaves the others;
- * `keepExisting` only inserts the missing ones. A field a record leaves out
- * keeps its value, `null` clears it.
+ * attribute of `filter` again. A dimension named in neither is empty; the
+ * server refuses an empty required one.
+ *
+ * `replace` changes or inserts `records` and deletes every other record under
+ * `filter`; `merge` leaves the others; `keepExisting` only inserts the missing
+ * ones, and its `ok` does not tell whether a record was inserted. A field left
+ * out keeps its value in an existing record and takes the default of the column
+ * in a new one; `null` clears it.
+ *
+ * The server cuts the period to the periodicity of the register in the time
+ * zone of the project: take the period of an existing record from its shown
+ * row, and look for a new record by the cut period.
  *
  * `expected` holds the records the author saw **when the edit began**, each the
  * `values` of a shown row as they are — never the row shown at the moment of

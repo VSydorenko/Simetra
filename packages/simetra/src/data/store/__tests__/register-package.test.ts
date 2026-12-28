@@ -194,6 +194,16 @@ describe("the caller errors of a register write", () => {
     )
   })
 
+  it.each<[string, Partial<RegisterWriteOperation>]>([
+    ["filter", { filter: { ...FILTER, city: "x" } }],
+    ["records", { records: [{ ...change, city: "x" }] }],
+    ["expected", { expected: [{ ...seen, city: "x" }] }],
+  ])("an unknown attribute: the message names %s", (place, over) => {
+    expect(() =>
+      registerPackage(rates, [{ ...good, ...over } as never])
+    ).toThrow(`${place} of an operation names a field`)
+  })
+
   it("a value the catalog does not know is not a value the author saw", () => {
     const expected = [{ ...seen, rate: undefined }]
     expect(() =>

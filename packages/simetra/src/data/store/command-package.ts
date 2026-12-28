@@ -460,14 +460,14 @@ export function registerPackage(
   )
   return seal(
     operations.map(({ mode, filter, records, expected }): Operation => {
-      if (
-        [filter, ...records, ...(expected ?? [])].some((row) =>
-          Object.keys(row).some((field) => !known.has(field))
-        )
-      )
+      const inputs = { filter: [filter], records, expected: expected ?? [] }
+      const place = Object.entries(inputs).find(([, rows]) =>
+        rows.some((row) => Object.keys(row).some((field) => !known.has(field)))
+      )?.[0]
+      if (place !== undefined)
         throw new DataError(
           "data.unknown-attribute",
-          what`${on}: an operation names a field the register does not declare; attributes: ${namesOf(columns)}`
+          what`${on}: ${ident(place)} of an operation names a field the register does not declare; attributes: ${namesOf(columns)}`
         )
       const open = [...keyNames].filter((key) => !Object.hasOwn(filter, key))
       // Неназваний вимір порожній. Значення, невідоме каталогу, не порожнє й
