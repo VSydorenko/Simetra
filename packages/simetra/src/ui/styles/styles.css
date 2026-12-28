@@ -4994,8 +4994,8 @@
       flex-basis: 100%;
     }
 
-    .simetra-settings__title + :has(.simetra-select),
-    .simetra-settings__title + .simetra-select {
+    .simetra-settings__row > :has(.simetra-select),
+    .simetra-settings__row > .simetra-select {
       margin-inline-end: auto;
     }
 
