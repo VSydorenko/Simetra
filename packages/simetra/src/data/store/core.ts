@@ -3528,9 +3528,15 @@ export function createCore(options: {
       const judge = () => {
         if (report !== undefined)
           return judgeRows(rights?.snapshot, action, { kindLabel: report })
-        // Знімок судить лише `read` регістра: запис (`write`) — #1128.
-        if (target?.section === "registers")
-          return action === "read"
+        if (target?.section === "registers") {
+          // Без ядра запису дії немає ні в кого, хоч би що казали рядки.
+          if (
+            action === "write" &&
+            index.registerByRef.get(object)?.kernelHash === undefined
+          )
+            return false
+          // Решту дій, `append` теж, клієнт за рядками не судить.
+          return action === "read" || action === "write"
             ? judgeRows(
                 rights?.snapshot,
                 action,
@@ -3539,6 +3545,7 @@ export function createCore(options: {
                 inRootWindow
               )
             : "server"
+        }
         // Виняток R (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня») — той самий реєстр, що й бар'єр; лише
         // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
         return judgeCan(

@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { CommandFailure, type CommandError } from "simetra/model"
+import {
+  CommandFailure,
+  type CommandError,
+  type RightsRow,
+} from "simetra/model"
 import { mutationStatus, onMutationStatus } from "../mutation-status"
+import { answerOf } from "../rights"
 import type { ServerPort } from "../source"
 import type { FakeSource } from "../testing/fake-source"
 import type { Mutation, MutationStatus, RegisterWriteOperation } from "../types"
-import { registerReads, settle, setup } from "./core-support"
+import { S, registerReads, settle, setup } from "./core-support"
 import { watchResult } from "./result-support"
 import {
   DAY,
@@ -20,7 +25,7 @@ import {
   readOnly,
   setRates,
 } from "./register-write-support"
-import { grant, snapshotOf } from "./rights-support"
+import { T, USER, grant, readRow, snapshotOf } from "./rights-support"
 
 /*
  * Запис регістра з клієнта (`docs/superpowers/specs/2026-12-22-register-record-write-design.md`
@@ -503,6 +508,88 @@ describe("a register write over lost rights", () => {
     await settle()
     expect(shown(h.view)).toEqual(["ready"])
     expect(h.seen.flatMap(({ rows }) => rows)).toEqual([])
+  })
+})
+
+// Право на запис судять ті самі рядки знімка, що й читання: клієнт ховає дію
+// лише тоді, коли її напевно відхилить база.
+describe("the right to write a register", () => {
+  const ratesRow = (over: Partial<RightsRow> = {}) =>
+    readRow(S, { object: rates.kindLabel, action: "write", ...over })
+  const open = { ...rates, publicRead: "anon" as const }
+  const { scopeKind, ...plain } = rates
+  void scopeKind
+  /** Відповідь до знімка прав і після нього. */
+  async function asked(
+    rows: RightsRow[],
+    {
+      register = rates,
+      scope = S,
+      action = "write",
+    }: {
+      register?: typeof rates
+      scope?: string | undefined
+      action?: string
+    } = {}
+  ) {
+    const h = setup({ rightsSnapshot: true, registers: [register] })
+    grant(h.fake, snapshotOf(rows, [S, T], USER))
+    // Змонтований `useCan` — підписник: він і просить перший знімок.
+    h.core.onRightsChange(() => {})
+    const name = `${register.kind}.${register.name}`
+    const ask = () => answerOf(h.core.can(action, name, { scope }))
+    const before = ask()
+    await settle()
+    return [before, ask()]
+  }
+  const other = { object: "limits" }
+  const dimension = { extent: "dimension", dimensionId: T } as const
+  const container = { level: "container", container: T } as const
+
+  it.each<[string, RightsRow[], string, Parameters<typeof asked>[1]?]>([
+    ["a row of the scope", [ratesRow()], "server-decides"],
+    ["a row of another scope", [ratesRow({ scope: T })], "denied"],
+    ["a row of a container", [ratesRow(container)], "server-decides"],
+    // Чий це контейнер, знімок не каже.
+    [
+      "a row of a container without a scope",
+      [ratesRow({ ...container, scope: null })],
+      "server-decides",
+    ],
+    ["a row by a dimension", [ratesRow(dimension)], "server-decides"],
+    ["only `read`", [ratesRow({ action: "read" })], "denied"],
+    ["only `append`", [ratesRow({ action: "append" })], "denied"],
+    ["a row of another register", [ratesRow(other)], "denied"],
+    ["`publicRead` without a row", [], "denied", { register: open }],
+    [
+      "`publicRead` and a row",
+      [ratesRow()],
+      "server-decides",
+      { register: open },
+    ],
+    [
+      "an unscoped register with a global row",
+      [ratesRow({ level: "global", scope: null })],
+      "server-decides",
+      { register: plain },
+    ],
+    ["an unscoped register without a row", [], "denied", { register: plain }],
+    // Решту дій над регістром клієнт не судить, `append` теж.
+    ["`append` itself", [], "server-decides", { action: "append" }],
+  ])("%s", async (_name, rows, expected, options) => {
+    const [before, after] = await asked(rows, options)
+    expect(before).toBe(
+      options?.action === undefined ? "awaiting-snapshot" : "server-decides"
+    )
+    expect(after).toBe(expected)
+  })
+
+  it("a register without the operation: denied, whatever the rows and before them", async () => {
+    const register = { ...readOnly, kindLabel: rates.kindLabel }
+    expect(await asked([ratesRow()], { register })).toEqual([
+      "denied",
+      "denied",
+    ])
   })
 })
 
