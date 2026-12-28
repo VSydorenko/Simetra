@@ -4187,6 +4187,35 @@
     width: calc(var(--spacing) * 28);
   }
 
+  .simetra-settings__table + .simetra-settings__table {
+    margin-top: calc(var(--spacing) * 5);
+    padding-top: calc(var(--spacing) * 3);
+    border-top: 1px solid var(--color-line);
+  }
+
+  .simetra-settings__caption {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    min-height: var(--spacing-control-md);
+  }
+
+  .simetra-settings__caption > :first-child {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: inherit;
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .simetra-settings__tables {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--spacing) * 2);
+    margin-top: calc(var(--spacing) * 5);
+  }
+
   .simetra-settings__add {
     width: calc(var(--spacing) * 60);
     max-width: 100%;

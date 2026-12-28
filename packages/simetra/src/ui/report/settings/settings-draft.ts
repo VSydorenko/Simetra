@@ -1,6 +1,7 @@
 import {
+  GROUP_BY_MAX,
   reportGroupKey,
-  reportGroupSettings,
+  reportStandardFieldOf,
   type ReportDrillGroup,
   type ReportLook,
   type ReportSettings,
@@ -21,12 +22,6 @@ export interface SettingsDraft {
 
 type Order = NonNullable<ReportSettings["order"]>
 
-// Рушій бере одну частину з одним блоком рядків.
-export const groupsOf = ({
-  settings,
-}: SettingsDraft): readonly ReportDrillGroup[] =>
-  settings.parts[0]!.rows[0]!.groups
-
 /** Без порожнього переліку: варіант його теж не має, і текст був би іншим. */
 function withOrder(settings: ReportSettings, order: Order): ReportSettings {
   const next = { ...settings, order }
@@ -45,67 +40,155 @@ export const setOrder = (
   settings: withOrder(draft.settings, order),
 })
 
-export function setGroups(
+type Part = ReportSettings["parts"][number]
+type Block = Part["rows"][number]
+export type PartSide = "rows" | "cols"
+
+/** One block of one table: where a group stands. */
+export interface BlockPlace {
+  readonly part: number
+  readonly side: PartSide
+  readonly block: number
+}
+
+export const blocksOf = (part: Part, side: PartSide): readonly Block[] =>
+  part[side] ?? []
+
+export const groupsOf = (
+  { settings }: SettingsDraft,
+  { part, side, block }: BlockPlace
+): readonly ReportDrillGroup[] =>
+  blocksOf(settings.parts[part]!, side)[block]!.groups
+
+/** The fields of the groups of every table, each once: what can be ordered by. */
+export const groupedFields = ({ settings }: SettingsDraft): string[] => [
+  ...new Set(
+    settings.parts.flatMap(({ rows, cols = [] }) =>
+      [...rows, ...cols].flatMap(({ groups }) =>
+        groups.map(({ field }) => field)
+      )
+    )
+  ),
+]
+
+/** Порядок за полем, за яким уже не групує жодна таблиця, нічого не впорядковує. */
+export function setParts(
   draft: SettingsDraft,
-  groups: readonly ReportDrillGroup[]
+  parts: readonly Part[]
 ): SettingsDraft {
-  const { settings } = draft
-  const [part, ...parts] = settings.parts
-  const [block, ...blocks] = part!.rows
-  const gone = groupsOf(draft)
-    .map(({ field }) => field)
-    .filter((field) => groups.every((one) => one.field !== field))
   const next = {
     ...draft,
-    settings: {
-      ...settings,
-      parts: [
-        { ...part!, rows: [{ ...block!, groups: [...groups] }, ...blocks] },
-        ...parts,
-      ],
-    },
+    settings: { ...draft.settings, parts: [...parts] },
   }
-  // Порядок за групою, якої вже немає, нічого не впорядковує.
-  return setOrder(
-    next,
-    orderOf(next).filter(({ by }) => !gone.includes(by))
+  const left = groupedFields(next)
+  const gone = groupedFields(draft).filter((field) => !left.includes(field))
+  return gone.length === 0
+    ? next
+    : setOrder(
+        next,
+        orderOf(next).filter(({ by }) => !gone.includes(by))
+      )
+}
+
+function changePart(
+  draft: SettingsDraft,
+  at: number,
+  change: Partial<Record<PartSide, readonly Block[]>> & {
+    measures?: readonly string[] | undefined
+  }
+): SettingsDraft {
+  const { parts } = draft.settings
+  const { rows, cols, measures } = { ...parts[at]!, ...change }
+  // Прибраного немає разом із ключем, а ключі стоять, як у варіанта: налаштування
+  // рівняють текстом.
+  const part: Part = {
+    rows: [...rows],
+    ...(cols === undefined || cols.length === 0 ? {} : { cols: [...cols] }),
+    ...(measures === undefined ? {} : { measures: [...measures] }),
+  }
+  return setParts(
+    draft,
+    parts.map((one, i) => (i === at ? part : one))
   )
 }
 
-export const hasGroup = (draft: SettingsDraft, group: ReportDrillGroup) =>
-  groupsOf(draft).some((one) => reportGroupKey(one) === reportGroupKey(group))
+export const setBlocks = (
+  draft: SettingsDraft,
+  { part, side }: Omit<BlockPlace, "block">,
+  blocks: readonly Block[]
+): SettingsDraft => changePart(draft, part, { [side]: blocks })
 
-/** One more group under the rest, by the rule of the menu of a number. */
+export const setGroups = (
+  draft: SettingsDraft,
+  place: BlockPlace,
+  groups: readonly ReportDrillGroup[]
+): SettingsDraft =>
+  setBlocks(
+    draft,
+    place,
+    blocksOf(draft.settings.parts[place.part]!, place.side).map((block, i) =>
+      i === place.block ? { ...block, groups: [...groups] } : block
+    )
+  )
+
+/** One more group inside the last one of the block. */
 export function addGroup(
   draft: SettingsDraft,
+  place: BlockPlace,
   group: ReportDrillGroup
 ): SettingsDraft {
-  const result = reportGroupSettings(draft.settings, group, 0)
-  return "settings" in result ? { ...draft, settings: result.settings } : draft
+  const next = setGroups(draft, place, [...groupsOf(draft, place), group])
+  // Рядки періоду й документа стоять за часом: у ньому наростає залишок. Колонок
+  // показник не впорядковує, а порядок спільний для всіх таблиць.
+  return place.side === "rows" &&
+    reportStandardFieldOf(group.field) !== undefined
+    ? setOrder(next, [])
+    : next
 }
 
-/** The measures the report shows: those of the part, when it has its own. */
-export const measuresOf = ({ settings }: SettingsDraft): readonly string[] =>
-  settings.parts[0]!.measures ?? settings.measures
-
-/** Puts the measures where they stood: into the part or beside it. */
-export function setMeasures(
-  draft: SettingsDraft,
-  measures: readonly string[]
-): SettingsDraft {
-  const { settings } = draft
-  const [part, ...parts] = settings.parts
+/**
+ * The groups a block may still take. `isFull` — none, because a row and a column
+ * have together as many as a report can.
+ */
+export function freeGroups(
+  part: Part,
+  { side, block }: Pick<BlockPlace, "side" | "block">,
+  all: readonly ReportDrillGroup[]
+): { readonly free: readonly ReportDrillGroup[]; readonly isFull: boolean } {
+  const own = blocksOf(part, side)[block]?.groups ?? []
+  // Разом групують блок рядків і блок колонок, а сусідні блоки одного боку — ні.
+  const across = blocksOf(part, side === "rows" ? "cols" : "rows").map(
+    ({ groups }) => groups
+  )
+  const longest = Math.max(0, ...across.map(({ length }) => length))
+  if (own.length + longest >= GROUP_BY_MAX) return { free: [], isFull: true }
+  const taken = new Set([own, ...across].flat().map(reportGroupKey))
   return {
-    ...draft,
-    settings:
-      part!.measures === undefined
-        ? { ...settings, measures: [...measures] }
-        : {
-            ...settings,
-            parts: [{ ...part!, measures: [...measures] }, ...parts],
-          },
+    free: all.filter((one) => !taken.has(reportGroupKey(one))),
+    isFull: false,
   }
 }
+
+/** The measures a table shows: its own or the shared ones. */
+export const measuresOf = (
+  { settings }: SettingsDraft,
+  part: number
+): readonly string[] => settings.parts[part]!.measures ?? settings.measures
+
+export const setMeasures = (
+  draft: SettingsDraft,
+  measures: readonly string[]
+): SettingsDraft => ({
+  ...draft,
+  settings: { ...draft.settings, measures: [...measures] },
+})
+
+/** The measures of one table; `undefined` — the shared ones again. */
+export const setOwnMeasures = (
+  draft: SettingsDraft,
+  part: number,
+  measures: readonly string[] | undefined
+): SettingsDraft => changePart(draft, part, { measures })
 
 export const setView = (
   draft: SettingsDraft,

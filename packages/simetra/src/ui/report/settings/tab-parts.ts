@@ -6,10 +6,13 @@ import {
   type ReactNode,
 } from "react"
 import type { ReportDrillGroup } from "simetra/model"
-import { useTexts } from "../../messages"
+import { useTextOptions, useTexts } from "../../messages"
+import { useTimeZone } from "../../catalog"
 import { Select, type SelectProps } from "../../primitives/select"
 import { fieldTitle } from "../report-fields"
+import { partNames, partsOf } from "../sheet-part"
 import type { ReportScreen } from "../use-report-screen"
+import type { SettingsDraft } from "./settings-draft"
 import type { SettingsTabProps } from "./settings-tabs"
 
 /** Назви полів і груп звіту мовою інтерфейсу. */
@@ -17,6 +20,22 @@ export function useGroupTitles({ entry, titleOf }: ReportScreen) {
   const { message } = useTexts()
   return (group: ReportDrillGroup) =>
     fieldTitle(entry, group, { title: titleOf, message })
+}
+
+/**
+ * The names of the tables, the same as over the sheet; the only one may have none,
+ * and columns without a group yet are not in it.
+ */
+export function useTableNames(
+  { entry, titleOf }: ReportScreen,
+  { settings }: SettingsDraft
+): readonly (string | undefined)[] {
+  const options = { ...useTextOptions(), timezone: useTimeZone() }
+  const parts = partsOf(settings).map(({ cols = [], ...part }) => ({
+    ...part,
+    cols: cols.filter(({ groups }) => groups.length > 0),
+  }))
+  return partNames(parts, { report: entry, title: titleOf, options })
 }
 
 export const Note = (props: { children?: string }): ReactElement =>

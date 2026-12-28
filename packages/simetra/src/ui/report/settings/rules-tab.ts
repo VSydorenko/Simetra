@@ -64,7 +64,7 @@ export function RulesTab(
   const groupTitle = useGroupTitles(screen)
   const { format } = draft.look
   const [rule, setRule] = useState({
-    measure: start?.measure ?? measuresOf(draft)[0] ?? entry.measures[0]!.id,
+    measure: start?.measure ?? measuresOf(draft, 0)[0] ?? entry.measures[0]!.id,
     op: "lt" as Op,
     value: (start?.value ?? "0") as unknown,
     style: start?.style ?? ("red" as LookRule["style"]),

@@ -1,27 +1,13 @@
 import { createElement, Fragment, useId, type ReactElement } from "react"
-import {
-  REPORT_LAYOUTS,
-  REPORT_PALETTES,
-  REPORT_PERIOD_STEPS,
-  REPORT_TOTALS,
-  reportGroupKey,
-  reportStandardFieldOf,
-  type CatalogEntryReport,
-  type ReportDrillGroup,
-} from "simetra/model"
+import { REPORT_LAYOUTS, REPORT_PALETTES, REPORT_TOTALS } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
-import { useCatalogIndex } from "../../catalog"
 import { useTexts } from "../../messages"
 import { Select } from "../../primitives/select"
-import { actionColumns } from "../report-fields"
 import type { ReportScreen } from "../use-report-screen"
+import { MeasureRows } from "./measure-rows"
 import {
-  addGroup,
-  groupsOf,
-  hasGroup,
+  groupedFields,
   orderOf,
-  measuresOf,
-  setGroups,
   setMeasures,
   setOrder,
   setView,
@@ -29,11 +15,20 @@ import {
 } from "./settings-draft"
 import { moved } from "../../primitives/row-focus"
 import { SettingRows } from "./setting-rows"
-import { Add, NamedSelect, Note, Refusals, useGroupTitles } from "./tab-parts"
+import {
+  Add,
+  NamedSelect,
+  Note,
+  Refusals,
+  useGroupTitles,
+  useTableNames,
+} from "./tab-parts"
 
 export interface SettingsRefusal {
   readonly path: readonly PropertyKey[]
   readonly text: string
+  /** The words stand where the setting is missing: over the table they would repeat. */
+  readonly isInPlace?: boolean
 }
 
 export interface SettingsTabProps {
@@ -44,110 +39,36 @@ export interface SettingsTabProps {
   onChange(this: void, draft: SettingsDraft): void
 }
 
-/** Усі групи, які звіт може дати: поля, кроки періоду, документ. */
-function useAllGroups(entry: CatalogEntryReport): ReportDrillGroup[] {
-  const catalog = useCatalogIndex()
-  return [...actionColumns({ report: entry, catalog }).keys()].flatMap(
-    (field): ReportDrillGroup[] =>
-      reportStandardFieldOf(field) === "period"
-        ? [...REPORT_PERIOD_STEPS].reverse().map((step) => ({ field, step }))
-        : [{ field }]
-  )
-}
-
-/** The groups of the rows, one under another. */
-export function StructureTab(props: SettingsTabProps): ReactElement {
-  const { screen, draft, onChange } = props
-  const { message } = useTexts()
-  const titleOf = useGroupTitles(screen)
-  const groups = groupsOf(draft)
-  const free = useAllGroups(screen.entry).filter((one) => !hasGroup(draft, one))
-  const step = (at: number, by: -1 | 1) =>
-    at + by < 0 || at + by >= groups.length
-      ? undefined
-      : () => onChange(setGroups(draft, moved(groups, at, by)))
-  return createElement(
-    Fragment,
-    null,
-    createElement(Note, null, message("report.structureNote")),
-    createElement(Refusals, { ...props, of: "parts" }),
-    createElement(SettingRows, {
-      label: message("report.structure"),
-      empty: message("report.noGroups"),
-      rows: groups.map((group, at) => ({
-        ...{ key: reportGroupKey(group), title: titleOf(group), level: at },
-        ...{ onUp: step(at, -1), onDown: step(at, 1) },
-        onRemove: () =>
-          onChange(
-            setGroups(
-              draft,
-              groups.filter((_, i) => i !== at)
-            )
-          ),
-      })),
-      children: createElement(Add, {
-        label: message("report.addGroup"),
-        options: free.map((one) => ({
-          ...{ value: reportGroupKey(one), label: titleOf(one) },
-        })),
-        onAdd: (key) => {
-          const group = free.find((one) => reportGroupKey(one) === key)
-          if (group !== undefined) onChange(addGroup(draft, group))
-        },
-      }),
-    })
-  )
-}
-
-/** The measures: the shown ones first, in their order. */
+/** The measures of the tables that have none of their own. */
 export function MeasuresTab(props: SettingsTabProps): ReactElement {
   const { screen, draft, onChange } = props
-  const { entry, titleOf } = screen
+  const { settings } = draft
   const { message } = useTexts()
-  const id = useId()
-  const shown = measuresOf(draft)
-  const all = [
-    ...shown,
-    ...entry.measures.flatMap((one) => (shown.includes(one.id) ? [] : one.id)),
-  ]
-  const step = (at: number, by: -1 | 1) =>
-    at >= shown.length || at + by < 0 || at + by >= shown.length
-      ? undefined
-      : () => onChange(setMeasures(draft, moved(shown, at, by)))
-  const rows = createElement(SettingRows, {
-    label: message("report.measures"),
-    rows: all.map((measure, at) => {
-      const title = titleOf(entry.measures.find((one) => one.id === measure)!)
-      const isOn = at < shown.length
-      return {
-        ...{ key: measure, title },
-        face: createElement(
-          "label",
-          { className: "simetra-settings__check" },
-          createElement("input", {
-            ...{ type: "checkbox", id: `${id}-${measure}`, checked: isOn },
-            onChange: () =>
-              onChange(
-                setMeasures(
-                  draft,
-                  isOn
-                    ? shown.filter((one) => one !== measure)
-                    : [...shown, measure]
-                )
-              ),
-          }),
-          title
-        ),
-        ...{ onUp: step(at, -1), onDown: step(at, 1) },
-      }
-    }),
-  })
+  const names = useTableNames(screen, draft)
+  const own = settings.parts.flatMap(({ measures }, i) =>
+    measures === undefined ? [] : [i]
+  )
   return createElement(
     Fragment,
     null,
     createElement(Note, null, message("report.measuresNote")),
+    own.length === 0
+      ? null
+      : createElement(
+          Note,
+          null,
+          own.length === settings.parts.length
+            ? message("report.measuresAllOwn")
+            : `${message("report.measuresOwn")} ${own
+                .map((i) => `«${names[i] ?? ""}»`)
+                .join(", ")}.`
+        ),
     createElement(Refusals, { ...props, of: "measures" }),
-    rows
+    createElement(MeasureRows, {
+      ...{ screen, shown: settings.measures },
+      label: message("report.measures"),
+      onChange: (measures) => onChange(setMeasures(draft, measures)),
+    })
   )
 }
 
@@ -165,7 +86,7 @@ export function OrderTab(props: SettingsTabProps): ReactElement {
       : screen.titleOf(measure)
   }
   // Поле, за яким не групують, рядків не впорядкує.
-  const fields = groupsOf(draft).map(({ field }) => field)
+  const fields = groupedFields(draft)
   const free = [
     ...new Set([...entry.measures.map(({ id }) => id), ...fields]),
   ].filter((by) => order.every((one) => one.by !== by))

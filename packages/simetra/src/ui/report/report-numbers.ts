@@ -8,7 +8,6 @@ import {
   type Filter,
   type MetadataRef,
   type ReportApplied,
-  type ReportSettings,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useCatalogReport, useTimeZone } from "../catalog"
@@ -28,12 +27,7 @@ import {
 } from "./record-names"
 import { fieldTitle } from "./report-fields"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
-import {
-  partNames,
-  sheetParts,
-  type PartSettings,
-  type SheetContext,
-} from "./sheet-part"
+import { partNames, partsOf, sheetParts, type SheetContext } from "./sheet-part"
 import type { SheetPlace } from "./types"
 import { ReportNotes } from "./report-notes"
 import type { ReportScreen } from "./use-report-screen"
@@ -43,10 +37,6 @@ const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
   "command.forbidden": "report.forbidden",
 }
 const TOO_MUCH = new Set<unknown>(["too-many-groups", "response-too-large"])
-
-/** Частини з показниками, які вони показують, також коли ті спільні. */
-const partsOf = ({ parts, measures }: ReportSettings): PartSettings[] =>
-  parts.map((part) => ({ ...part, measures: part.measures ?? measures }))
 
 /** Що завелике, каже шлях відмови: `settings.parts.<i>`, `.rows` чи `.cols`. */
 const TOO_BIG = {

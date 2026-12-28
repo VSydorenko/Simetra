@@ -42,6 +42,10 @@ export interface PartSettings extends Settings {
   readonly measures: string[]
 }
 
+/** Частини з показниками, які вони показують, також коли ті спільні. */
+export const partsOf = ({ parts, measures }: ReportSettings): PartSettings[] =>
+  parts.map((part) => ({ ...part, measures: part.measures ?? measures }))
+
 type Path = readonly ReportKeyPart[]
 type Variant = CatalogEntryReport["variants"][number]
 
