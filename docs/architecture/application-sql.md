@@ -46,7 +46,7 @@
 | Відмова в тілі | Код |
 | --- | --- |
 | інший оператор (зокрема `CREATE POLICY`), мова поза `sql` і `plpgsql`, нерозбірна частина; тимчасова таблиця без `ON COMMIT DROP` чи з батьком; звертання до неї не як `pg_temp.<ім'я>`; `DROP` іншої таблиці | `sql.function-body-statement` |
-| довгий коментар, `$…$`, `E'…'` чи ім'я в лапках у тілі `plpgsql`: сканер компілятора його не читає. Простий рядок `'…'` може бути будь-якої довжини | `sql.function-body-statement` (`longText`) |
+| довгий коментар, `$…$`, `E'…'` чи ім'я в лапках у тілі `plpgsql`: сканер компілятора його не читає. Простий рядок `'…'` одним літералом, без продовження через перевід рядка, може бути будь-якої довжини | `sql.function-body-statement` (`longText`) |
 | тимчасова таблиця з іменем типу `pg_catalog`: затінила б тип | `sql.function-body-temp-type` |
 | `SET` без `LOCAL`, `RESET`, `set_config` без третього аргументу-літерала `true` — за будь-якого імені | `sql.function-body-session-setting` |
 | вбудована, чий стан переживає транзакцію: сесійні advisory-замки, `setseed`, `currval`, `lastval` (`outlivesTransaction`) | `sql.function-body-session-builtin` |

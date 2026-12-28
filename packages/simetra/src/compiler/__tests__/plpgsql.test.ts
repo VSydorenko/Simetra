@@ -440,6 +440,11 @@ describe("loadPlpgsqlParser", () => {
       "an apostrophe in a comment before it",
       `/* it's */ -- it's\n '${"x".repeat(9000)}'`,
     ],
+    [
+      "an apostrophe in a dollar-quoted text before it",
+      `$q$it's$q$ || '${"x".repeat(9000)}'`,
+    ],
+    ["an escaped apostrophe before it", `E'it\\'s' || '${"x".repeat(9000)}'`],
     ["text of an alias", `'${"x".repeat(9000)}; inner ALIAS FOR new; '`],
     [
       "text of the filler",

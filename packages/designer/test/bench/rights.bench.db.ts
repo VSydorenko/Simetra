@@ -11,6 +11,7 @@ import {
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
 import {
   ROLE_FILE,
+  asStackSuperuser,
   claimsFor,
   queryAs,
   uuid,
@@ -202,14 +203,14 @@ describe.each(MODELS)("rights: %s", (label, layers) => {
         first.push(await reader((client) => timed(() => read(client))))
       lines.push(shown("list, first on a connection", first))
       await reader(async (client) => {
-        const memory = async () =>
-          Number(
-            (
-              await client.query<{ b: string }>(
-                "SELECT sum(total_bytes) AS b FROM pg_backend_memory_contexts"
-              )
-            ).rows[0]!.b
-          )
+        // Подання контекстів пам'яті читає лише суперкористувач стека.
+        const memory = () =>
+          asStackSuperuser(client, async () => {
+            const { rows } = await client.query<{ b: string }>(
+              "SELECT sum(total_bytes) AS b FROM pg_backend_memory_contexts"
+            )
+            return Number(rows[0]!.b)
+          })
         const before = await memory()
         lines.push(shown("list", await series(() => read(client))))
         lines.push(
