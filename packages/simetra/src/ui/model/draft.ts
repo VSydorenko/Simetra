@@ -12,6 +12,7 @@ import type { Line } from "./lines"
 import {
   refusalPlaces,
   refusalReasons,
+  type RefusalPlace,
   type RefusalTarget,
 } from "./refusal-places"
 
@@ -37,6 +38,8 @@ export type CardWriteError = Extract<MutationResult, { ok: false }>["error"]
 export interface DraftField {
   readonly value: unknown
   readonly revision: number
+  /** The revision that last made the value another: the same value entered again is an edit, not a change. */
+  readonly changed: number
   readonly error?: CommandError
 }
 
@@ -50,6 +53,17 @@ export interface DraftLine {
   readonly values: Line
 }
 
+/** Lines by section name. */
+export type LinesBySection = Readonly<Record<string, readonly DraftLine[]>>
+
+/** When the lines of an edited section last became other ones. */
+export interface LineChanges {
+  /** Any change: of a value, of the set of lines or of their order. */
+  readonly any: number
+  /** By line key and attribute; a cell that is not here was not changed. */
+  readonly cells: Readonly<Record<string, Readonly<Record<string, number>>>>
+}
+
 /**
  * One edited tabular section: a single value of the draft with a single
  * revision. An empty array is an edit too: the user removed every line.
@@ -59,6 +73,7 @@ export interface DraftSection {
   readonly lines: readonly DraftLine[]
   /** The revision of the last edit of any of its lines or of their order. */
   readonly revision: number
+  readonly changed: LineChanges
   /** The codec refusals by line key and attribute; a line without one is absent. */
   readonly errors: Readonly<
     Record<string, Readonly<Record<string, CommandError>>>
@@ -303,12 +318,85 @@ function editLines(section: LinesOf, edit: LineEdit): LinesOf {
   }
 }
 
+interface Entered {
+  readonly value: unknown
+  readonly error?: CommandError | undefined
+}
+
+/** Одне значення й один вирок кодека. */
+// Тотожність, а не рівність за типом реквізиту: `fill` відсіює рівне ще до
+// чернетки, а незачеплені клітинки лишає тими самими.
+const sameEntry = (a: Entered, b: Entered): boolean =>
+  Object.is(a.value, b.value) &&
+  (a.error === undefined) === (b.error === undefined)
+
+/**
+ * The changes after the lines `before` became `after`. A line that left takes
+ * its cells along; a new one has none, because no refusal is about it.
+ */
+function changedLines(
+  before: LinesOf,
+  after: LinesOf,
+  { any, cells }: LineChanges,
+  revision: number
+): LineChanges {
+  const were = new Map(before.lines.map((line) => [line.key, line]))
+  let changed =
+    before.lines.length !== after.lines.length ||
+    after.lines.some(({ key }, i) => key !== before.lines[i]!.key)
+  const next = after.lines.flatMap((line) => {
+    const { key, values } = line
+    const was = were.get(key)
+    const kept = entryOf(cells, key)
+    if (was === undefined) return []
+    const errors = entryOf(after.errors, key)
+    const hadErrors = entryOf(before.errors, key)
+    const names =
+      was === line && errors === hadErrors
+        ? []
+        : [
+            ...new Set(
+              [values, was.values, errors ?? {}, hadErrors ?? {}].flatMap(
+                Object.keys
+              )
+            ),
+          ].filter((name) => {
+            const cellOf = (from: Line, refused: typeof errors) => ({
+              // Рядок без ключа реквізиту порожній, а `undefined` у ньому —
+              // значення, якого каталог не знає.
+              value: Object.hasOwn(from, name) ? from[name] : null,
+              error: entryOf(refused ?? {}, name),
+            })
+            return !sameEntry(
+              cellOf(values, errors),
+              cellOf(was.values, hadErrors)
+            )
+          })
+    if (names.length === 0) return kept === undefined ? [] : [[key, kept]]
+    changed = true
+    return [
+      [
+        key,
+        {
+          ...kept,
+          ...Object.fromEntries(names.map((name) => [name, revision])),
+        },
+      ],
+    ]
+  })
+  return {
+    any: changed ? revision : any,
+    cells: Object.fromEntries(next) as LineChanges["cells"],
+  }
+}
+
 /** The draft after `event`; the same object when the event changes nothing. */
 export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
   switch (event.type) {
     case "edit": {
       const revision = draft.revision + 1
       const { field, value, error } = event
+      const held = entryOf(draft.fields, field)
       return {
         ...draft,
         // База — версія, яку користувач бачив на початку чернетки (#227).
@@ -319,6 +407,10 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
           [field]: {
             value,
             revision,
+            changed:
+              held !== undefined && sameEntry(held, { value, error })
+                ? held.changed
+                : revision,
             ...(error === undefined ? {} : { error }),
           },
         },
@@ -341,6 +433,12 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
           [event.section]: {
             ...after,
             revision,
+            changed: changedLines(
+              before,
+              after,
+              held?.changed ?? { any: 0, cells: {} },
+              revision
+            ),
             began: held === undefined ? event.lines : held.began,
           },
         },
@@ -354,7 +452,13 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
         revision,
         sections: {
           ...draft.sections,
-          [section]: { lines, errors, revision, began: undefined },
+          [section]: {
+            lines,
+            errors,
+            revision,
+            changed: { any: revision, cells: {} },
+            began: undefined,
+          },
         },
       }
     }
@@ -435,6 +539,11 @@ export interface DraftFacts extends ShowFacts {
   /** The status of the draft's own mutation, while it holds one. */
   readonly own: MutationStatus | undefined
   /**
+   * The lines the server counted the numbers of {@link own} by. A section that
+   * is not here is not known: a reason of its line is about the whole section.
+   */
+  readonly ownLines?: LinesBySection | undefined
+  /**
    * The edits differ from a row that may or may not come from this draft: a
    * `conflict` no mutation of the journal stands for. Such a draft has no base
    * until the user accepts the row.
@@ -493,17 +602,34 @@ export interface DraftView {
    */
   readonly sections: Readonly<Record<string, DraftSection>>
   /**
-   * Refusals per field: a T0 codec refusal of the input, or `command.invalid`
-   * with a `path` from the server.
+   * Refusals per field: a T0 codec refusal of the input, or the refusal of the
+   * server about it; of several reasons the first open one of the field.
    */
   readonly fieldErrors: Readonly<Record<string, CommandError>>
-  /** The refusals of the server about a tabular section, by its name. */
+  /**
+   * The refusals of the server about a tabular section, by its name; of the
+   * {@link reasons} only the first open one about the whole section.
+   */
   readonly sectionErrors: Readonly<Record<string, CardWriteError>>
   /**
    * The refusal of the last save, when it has one; none once the field or the
-   * section it is about was edited after the refusal came.
+   * section it is about was edited after the refusal came. With reasons it is
+   * the whole refusal while any of {@link reasons} is open.
    */
   readonly error?: CardWriteError
+  /**
+   * The open reasons of the last refused write (`command.rejected`), also when
+   * there is one, in the order they came. A reason closes when the value of its
+   * place changes after the refusal came, whoever changes it, and stays closed
+   * when the old value returns; a removed line takes its reasons along. A reason
+   * without a place stays until the next write. Reasons do not block a save.
+   * The same reason is the same object from state to state.
+   */
+  readonly reasons: readonly OpenReason[]
+  /** How many reasons the refusal came with; `0` — none. */
+  readonly reasonsTotal: number
+  /** There were more reasons than a refusal carries: say that not all are shown. */
+  readonly reasonsCut: boolean
   /**
    * «Save» is allowed now.
    */
@@ -570,18 +696,126 @@ function mutationActions(mutation: ShownMutation | undefined): DraftActions {
   }
 }
 
-/** What to say about the values of `draft` after the refusal `failure`. */
-export function problemsOf(
-  draft: Draft,
+/**
+ * The place of a reason in the form. A line is named by its key, so an edit of
+ * the lines does not make it another line. Without `rowId` the reason is about
+ * the whole section, also when the refusal named a line this form cannot find;
+ * `field` is then the column it named. The line may be gone from the screen
+ * when someone else removed it.
+ */
+export type ReasonPlace =
+  | { readonly field: string; readonly section?: undefined }
+  | {
+      readonly section: string
+      readonly rowId?: string
+      readonly field?: string
+    }
+
+/** One reason a write was refused, while nobody answered it. */
+export interface OpenReason {
+  /** The number of the reason in `problems` of the refusal: its identity. */
+  readonly index: number
+  /** The refusal with this reason alone, as `refusalReasons` gives it. */
+  readonly refusal: CardWriteError
+  /** Absent — the reason is about the whole object. */
+  readonly place?: ReasonPlace
+}
+
+function reasonPlace(
+  place: RefusalPlace,
+  lines: LinesBySection | undefined
+): ReasonPlace {
+  if (place.section === undefined) return place
+  const { section, line, field } = place
+  const rowId =
+    line === undefined ? undefined : entryOf(lines ?? {}, section)?.[line]?.key
+  return {
+    section,
+    ...(rowId === undefined ? {} : { rowId }),
+    ...(field === undefined ? {} : { field }),
+  }
+}
+
+const NO_REASONS: readonly OpenReason[] = []
+
+/** За відмовою й рядками її спроби (без них — за об'єктом форми). */
+const knownReasons = new WeakMap<
+  object,
+  WeakMap<object, readonly OpenReason[]>
+>()
+
+/** Every reason of `failure` with its place; none for a refusal of another kind. */
+function reasonsOf(
   failure: CardWriteError | undefined,
-  entry: RefusalTarget
-): {
-  readonly fieldErrors: Readonly<Record<string, CommandError>>
-  readonly sectionErrors: Readonly<Record<string, CardWriteError>>
+  entry: RefusalTarget,
+  lines: LinesBySection | undefined
+): readonly OpenReason[] {
+  if (
+    failure?.code !== "command.rejected" ||
+    !("problems" in failure) ||
+    (failure.fate ?? "not_applied") !== "not_applied"
+  )
+    return NO_REASONS
+  const { problems = [] } = failure
+  if (problems.length === 0) return NO_REASONS
+  // Той самий об'єкт між станами: інакше кожна правка перемалювала б усі рядки.
+  const known = knownReasons.get(failure) ?? new WeakMap()
+  knownReasons.set(failure, known)
+  const before = known.get(lines ?? entry)
+  if (before !== undefined) return before
+  const all = refusalReasons(failure).map((refusal): OpenReason => {
+    const [place] = refusalPlaces(refusal, entry)
+    return {
+      index: problems.indexOf(refusal.problems![0]!),
+      refusal,
+      ...(place === undefined ? {} : { place: reasonPlace(place, lines) }),
+    }
+  })
+  known.set(lines ?? entry, all)
+  return all
+}
+
+/** Чи не змінилось місце причини після приходу відмови. */
+function isOpen(draft: Draft, { place }: OpenReason): boolean {
+  if (place === undefined) return true
+  // Набране, доки запис летів, на відмову не відповідає.
+  const { refused = Infinity } = draft
+  if (place.section === undefined)
+    return (entryOf(draft.fields, place.field)?.changed ?? 0) <= refused
+  const { section, rowId, field } = place
+  const held = entryOf(draft.sections, section)
+  if (held === undefined) return true
+  const { any, cells } = held.changed
+  if (rowId === undefined) return any <= refused
+  if (!held.lines.some(({ key }) => key === rowId)) return false
+  const ofLine = entryOf(cells, rowId) ?? {}
+  return field === undefined
+    ? Object.values(ofLine).every((revision) => revision <= refused)
+    : (entryOf(ofLine, field) ?? 0) <= refused
+}
+
+/** What a draft says about its values. */
+interface DraftProblems extends Required<
+  Pick<
+    DraftView,
+    "fieldErrors" | "sectionErrors" | "reasons" | "reasonsTotal" | "reasonsCut"
+  >
+> {
   readonly error: CardWriteError | undefined
   /** An entered value of a field or of a line the codec refused: nothing can be sent. */
   readonly codec: boolean
-} {
+}
+
+/**
+ * What to say about the values of `draft` after the refusal `failure`; `lines` —
+ * see {@link DraftFacts.ownLines}.
+ */
+export function problemsOf(
+  draft: Draft,
+  failure: CardWriteError | undefined,
+  entry: RefusalTarget,
+  lines?: LinesBySection
+): DraftProblems {
   const codecErrors: Record<string, CommandError> = {}
   for (const [name, { error }] of Object.entries(draft.fields))
     if (error !== undefined) codecErrors[name] = error
@@ -591,16 +825,50 @@ export function problemsOf(
       ({ errors }) => Object.keys(errors).length > 0
     )
   const { refused } = draft
-  const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
-  // Про кілька місць чи причин разом каже картка, а не котресь із них: друга
-  // причина може місця й не мати.
+  const none = {
+    fieldErrors: codecErrors,
+    sectionErrors: {},
+    codec,
+    reasons: NO_REASONS,
+    reasonsTotal: 0,
+    reasonsCut: false,
+  }
+  const came = reasonsOf(failure, entry, lines)
+  if (came.length > 0) {
+    const reasons = came.filter((reason) => isOpen(draft, reason))
+    // Навпаки: перша причина місця лягає останньою й лишається.
+    const last = [...reasons].reverse()
+    return {
+      codec,
+      reasons,
+      reasonsTotal: came.length,
+      reasonsCut:
+        failure !== undefined &&
+        "problemsTruncated" in failure &&
+        failure.problemsTruncated === true,
+      fieldErrors: {
+        ...Object.fromEntries(
+          last.flatMap(({ place, refusal }) =>
+            place === undefined || place.section !== undefined
+              ? []
+              : [[place.field, refusal as CommandError]]
+          )
+        ),
+        ...codecErrors,
+      },
+      sectionErrors: Object.fromEntries(
+        last.flatMap(({ place, refusal }) =>
+          place?.section === undefined || place.rowId !== undefined
+            ? []
+            : [[place.section, refusal]]
+        )
+      ),
+      error: reasons.length === 0 ? undefined : failure,
+    }
+  }
+  // Про кілька місць разом каже картка, а не котресь із них.
   const [place, second] = refusalPlaces(failure, entry)
-  if (
-    failure === undefined ||
-    place === undefined ||
-    second !== undefined ||
-    refusalReasons(failure).length > 1
-  )
+  if (failure === undefined || place === undefined || second !== undefined)
     return { ...none, error: failure }
   if (place.section !== undefined) {
     const { section } = place
@@ -636,7 +904,13 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const problems = problemsOf(draft, failure, facts.entry)
+  // Рядки знає лише власна спроба: мутація рядка могла піти деінде.
+  const problems = problemsOf(
+    draft,
+    failure,
+    facts.entry,
+    mutation === own ? facts.ownLines : undefined
+  )
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))
@@ -676,6 +950,9 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     ...(shown === undefined || problems.error === undefined
       ? {}
       : { error: problems.error }),
+    reasons: shown === undefined ? NO_REASONS : problems.reasons,
+    reasonsTotal: shown === undefined ? 0 : problems.reasonsTotal,
+    reasonsCut: shown !== undefined && problems.reasonsCut,
     canSave,
     // У `saving` версію міг підняти власний запис; `conflict` каже це сам.
     storeAhead: newer && state !== "conflict" && state !== "saving",

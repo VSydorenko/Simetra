@@ -124,6 +124,8 @@ export type {
   CardWriteError,
   DraftBase,
   DraftLine,
+  OpenReason,
+  ReasonPlace,
 } from "./draft"
 export { lineTotals, type LineTotal, type NoTotalReason } from "./line-totals"
 // Сама `compareLines` лишається внутрішньою: відмінності вже несе стан форми.

@@ -131,6 +131,9 @@ const NOTHING = {
   fieldErrors: {},
   sectionErrors: {},
   error: undefined,
+  reasons: [],
+  reasonsTotal: 0,
+  reasonsCut: false,
   canSave: false,
   storeAhead: false,
   serverRead: false,
@@ -802,6 +805,7 @@ describe("рядки ТЧ у чернетці", () => {
         lines: [{ key: named, values: { ref: named, qty: 1, [named]: "x" } }],
         errors: { [named]: { [named]: codec } },
         revision: 1,
+        changed: { any: 1, cells: { [named]: { [named]: 1 } } },
         began: [line(named)],
       })
     }
@@ -998,11 +1002,11 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
     }
   )
 
-  // Друга причина може місця не мати: біля поля вона зникла б мовчки.
+  // Друга причина може місця не мати: лише біля поля вона зникла б мовчки.
   it.each([
     ["обидві з місцем", { code: "b", path: "notes" }],
     ["друга без місця", { code: "b" }],
-  ])("кілька причин каже картка, а не поле: %s", (_, second) => {
+  ])("кілька причин: поле каже свою, картка — усі: %s", (_, second) => {
     const error = {
       code: "command.rejected",
       problems: [{ code: "a", path: "title" }, second],
@@ -1011,11 +1015,28 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
     edit(store, "title", "", 5)
     store.apply({ type: "sent" })
     store.apply({ type: "refused" })
+    const at = (problem: object) => ({
+      ...{ code: "command.rejected", problems: [problem] },
+      reason: "code" in problem ? problem.code : undefined,
+    })
+    const [first, last] = [{ code: "a", path: "title" }, second]
     expect(problemsOf(store.now(), error, catalogEntry())).toEqual({
-      fieldErrors: {},
+      fieldErrors: {
+        title: at(first),
+        ...("path" in last ? { notes: at(last) } : {}),
+      },
       sectionErrors: {},
       codec: false,
       error,
+      reasons: [
+        { index: 0, refusal: at(first), place: { field: "title" } },
+        {
+          ...{ index: 1, refusal: at(last) },
+          ...("path" in last ? { place: { field: "notes" } } : {}),
+        },
+      ],
+      reasonsTotal: 2,
+      reasonsCut: false,
     })
   })
 

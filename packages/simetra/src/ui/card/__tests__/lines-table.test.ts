@@ -1517,6 +1517,8 @@ describe("таблиця рядків — згорнутий рядок", () => 
     )
     expect(openRows(o)).toContain(1)
     o.enter(0, "qty", "9")
+    expect(o.at(1, "qty").getAttribute("aria-invalid")).toBe("true")
+    o.enter(1, "qty", "9")
     expect(o.at(1, "qty").getAttribute("aria-invalid")).toBeNull()
   })
 

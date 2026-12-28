@@ -46,6 +46,7 @@ import {
   exitAnswer,
   isTabularTooLarge,
   linesInOrder,
+  refusalPlaces,
   refusalReasons,
   type CardDraftState,
   type FormAction,
@@ -227,7 +228,12 @@ function fieldNeeds(
   catalog: CatalogIndex
 ): FieldNeeds {
   const { name, readOnly } = column
-  const refused = draft.fieldErrors[name]
+  const given = draft.fieldErrors[name]
+  // Кілька причин поки що каже смуга, усі разом.
+  const refused =
+    draft.reasonsTotal > 1 && draft.reasons.some((r) => r.refusal === given)
+      ? undefined
+      : given
   return {
     // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон. Він
     // не знає лише про значення коду форми, якого поле не бере.
@@ -245,7 +251,7 @@ function fieldNeeds(
 
 function sectionNeeds(
   section: CatalogEntrySection,
-  props: Pick<ItemProps, "draft" | "card" | "posting">
+  props: Pick<ItemProps, "draft" | "card" | "posting" | "entry">
 ): SectionNeeds {
   const lines = entryLines(section, props)
   const { error } = props.card
@@ -551,6 +557,27 @@ function Section(props: {
 const sectionOf = (draft: FormState, { name }: CatalogEntrySection) =>
   Object.hasOwn(draft.sections, name) ? draft.sections[name] : undefined
 
+/*
+ * Таблиця бере відмову клітинки з відмови ТЧ і шукає рядок за номером, а
+ * кілька причин каже смуга. Єдину причину віддаємо таблиці, доки номер веде до
+ * того самого рядка: інакше вона позначила б чужий.
+ */
+function withRefusedCell(
+  { draft, entry }: Pick<ItemProps, "draft" | "entry">,
+  { name }: CatalogEntrySection,
+  lines: FormSection
+): FormSection {
+  if (draft.reasonsTotal > 1) return { ...lines, error: undefined }
+  const [reason] = draft.reasons
+  if (reason?.place?.section !== name || reason.place.rowId === undefined)
+    return lines
+  const { rowId } = reason.place
+  const [at] = refusalPlaces(reason.refusal, entry)
+  return lines.lines[at?.line ?? -1]?.key === rowId
+    ? { ...lines, error: reason.refusal }
+    : lines
+}
+
 /**
  * The section as the table of entered lines shows it; `undefined` — the card
  * shows the lines of its reader without editors. What the user has entered
@@ -558,9 +585,11 @@ const sectionOf = (draft: FormState, { name }: CatalogEntrySection) =>
  */
 function entryLines(
   section: CatalogEntrySection,
-  { draft, card, posting }: Pick<ItemProps, "draft" | "card" | "posting">
+  props: Pick<ItemProps, "draft" | "card" | "posting" | "entry">
 ): FormSection | undefined {
-  const lines = sectionOf(draft, section)
+  const { draft, card, posting } = props
+  const held = sectionOf(draft, section)
+  const lines = held && withRefusedCell(props, section, held)
   if (lines === undefined || isNew(draft) || lines.edited) return lines
   return section.attributes.some(({ update }) => update) &&
     card.writable === "ok" &&
@@ -1302,7 +1331,7 @@ export function CardScreen(props: {
   })
   const sectionNamed = (section: string) =>
     entry.tabularSections.find(({ name }) => name === section)!
-  const waiting = { draft, card, posting }
+  const waiting = { draft, card, posting, entry }
   const needsOf = ({ type, name }: Pick<FormPlace, "type" | "name">) =>
     type === "field"
       ? fieldNeeds(columnOf(name), waiting, catalog)
@@ -1330,8 +1359,7 @@ export function CardScreen(props: {
     error === undefined
       ? []
       : shownSections.filter(
-          ({ section }) =>
-            entryLines(section, { draft, card, posting })?.error === error
+          ({ section }) => entryLines(section, waiting)?.error === error
         )
 
   // Чого людина на закритій вкладці не бачить, а без того далі не піде.
@@ -1522,7 +1550,7 @@ export function CardScreen(props: {
             }),
           table: ({ section: name, columns, readOnly }, alone) => {
             const section = sectionNamed(name)
-            const lines = entryLines(section, { draft, card, posting })
+            const lines = entryLines(section, waiting)
             if (lines !== undefined)
               // Місця сталі: таблиця введених рядків конфлікту не помічає й
               // фокуса не губить.
