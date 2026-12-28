@@ -20,6 +20,7 @@ export {
   type UseResultResult,
 } from "./use-result"
 export { useCloseReport, useReport, type UseReportResult } from "./use-report"
+export { readReportChoice } from "../store/report-store"
 export type {
   ReportChoice,
   ReportSnapshot,

@@ -1,9 +1,12 @@
 import {
   CommandFailure,
+  reportLookSchema,
   reportSettingsFit,
+  reportSettingsSchema,
   reportVariantSettings,
   type CatalogEntryReport,
   type CommandError,
+  type ReportLook,
   type ReportResult,
   type ReportSettings,
 } from "simetra/model"
@@ -48,6 +51,28 @@ export interface ReportChoice {
    * never sent. None of them stands in `settings` too.
    */
   readonly off?: ReportFilters | undefined
+  /** The parts of the look the person changed; never sent. */
+  readonly look?: ReportLook | undefined
+}
+
+/**
+ * A choice kept outside the runtime — on the device or in the state of a move;
+ * `undefined` — its settings are of no known form. What is only beside them is
+ * dropped alone. Whether the report still has what is named, the store judges.
+ */
+export function readReportChoice(value: unknown): ReportChoice | undefined {
+  const { settings, off, look } = (value ?? {}) as Record<string, unknown>
+  const own = reportSettingsSchema.safeParse(settings)
+  if (!own.success) return undefined
+  // Вимкнені відбори судить та сама схема: форма в них однакова.
+  const aside = reportSettingsSchema.safeParse({ ...own.data, filters: off })
+  const filters = aside.success ? aside.data.filters : undefined
+  const seen = look === undefined ? undefined : reportLookSchema.safeParse(look)
+  return {
+    settings: own.data,
+    ...(filters === undefined ? {} : { off: filters }),
+    ...(seen?.success ? { look: seen.data } : {}),
+  }
 }
 
 /** What a new open report starts with. */
@@ -65,6 +90,11 @@ export interface ReportStart {
 export interface ReportSnapshot extends ReportChoice {
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
+  /**
+   * What the person changed in the look of `result`. A look chosen together with
+   * other settings waits for the forming, a look alone is seen at once.
+   */
+  readonly resultLook: ReportLook | undefined
   /**
    * No forming has ended yet, with numbers or with a refusal: only such a report
    * may form itself. A cancelled one does not count.
@@ -153,6 +183,7 @@ interface Formed {
   /** З чим сформовано, текстом: стан `settings-changed` — це порівняння. */
   readonly settings: string
   readonly start: number
+  readonly look: ReportLook | undefined
 }
 
 export function createReportStore(deps: ReportStoreDeps): ReportStore {
@@ -202,11 +233,11 @@ function fitting(
 ): ReportChoice {
   if (initial === undefined || !reportSettingsFit(entry, initial.settings))
     return { settings: reportVariantSettings(entry.variants[0]!) }
-  const { settings } = initial
+  const { settings, look } = initial
   const off = initial.off?.filter((filter) =>
     reportSettingsFit(entry, { ...settings, filters: [filter] })
   )
-  return { settings, off }
+  return { settings, off, look }
 }
 
 const withFixed = (
@@ -232,7 +263,13 @@ function createInstance(
   let kept: unknown
   let closed = false
   let isNew = true
-  let run: { readonly abort: AbortController; start?: number } | undefined
+  let run:
+    | {
+        readonly abort: AbortController
+        start?: number
+        look: ReportLook | undefined
+      }
+    | undefined
   let last: "none" | "cleared" | "released" | CommandError = "none"
   let unsubscribe: (() => void) | undefined
   let snapshot: ReportSnapshot | undefined
@@ -287,7 +324,9 @@ function createInstance(
     // Закритий екземпляр ще може стояти на екрані, доки з нього йдуть.
     if (closed) return
     stop()
-    const current: NonNullable<typeof run> = { abort: new AbortController() }
+    const current: NonNullable<typeof run> = {
+      ...{ abort: new AbortController(), look: choice.look },
+    }
     const asked = choice.settings
     run = current
     changed()
@@ -319,7 +358,8 @@ function createInstance(
       const value = await port(entry, withFixed(asked, fixed), {
         signal: current.abort.signal,
       })
-      settle({ value, settings: JSON.stringify(asked), start })
+      const { look } = current
+      settle({ value, settings: JSON.stringify(asked), start, look })
     } catch (error) {
       settle(
         error instanceof CommandFailure
@@ -337,6 +377,7 @@ function createInstance(
         status: status(),
         ...{ ...choice, isNew },
         result: formed?.value,
+        resultLook: formed?.look,
         error: status() === "failed" ? (last as CommandError) : undefined,
       }),
     subscribe(listener) {
@@ -354,6 +395,11 @@ function createInstance(
       // Відмова була про попередні налаштування: з новими це просто старі числа.
       if (typeof last === "object" && next.settings !== choice.settings)
         last = "none"
+      // Змінився лише вигляд: чисел він не міняє, тож формування не чекає.
+      if (JSON.stringify(next.settings) === JSON.stringify(choice.settings)) {
+        if (formed !== undefined) formed = { ...formed, look: next.look }
+        if (run !== undefined) run.look = next.look
+      }
       choice = next
       changed()
     },

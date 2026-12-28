@@ -8,8 +8,12 @@ import {
   useSyncExternalStore,
   type ReactElement,
 } from "react"
-import { useCan, useDataRuntime, type ReportChoice } from "simetra/data/react"
-import { reportSettingsSchema } from "simetra/model"
+import {
+  readReportChoice,
+  useCan,
+  useDataRuntime,
+  type ReportChoice,
+} from "simetra/data/react"
 import { ReportHost, useDeviceSetting, useNavigation } from "simetra/ui"
 import { isSame, lastOf, opened, withChoice } from "./frame/record-lists"
 import { useVisit } from "./frame/visit"
@@ -46,21 +50,8 @@ function startOf(state: object, subject: string): Start | undefined {
   if (typeof start !== "object" || start === null) return undefined
   const { choice, form, derived, ...rest } = start as Record<string, unknown>
   if (rest.subject !== subject) return undefined
-  const { settings, off } = (choice ?? {}) as Record<string, unknown>
-  const own = reportSettingsSchema.safeParse(settings)
-  if (!own.success) return undefined
-  // Вимкнені відбори судить та сама схема: форма в них однакова.
-  const aside = reportSettingsSchema.safeParse({ ...own.data, filters: off })
-  return {
-    choice: {
-      settings: own.data,
-      ...(aside.success && aside.data.filters !== undefined
-        ? { off: aside.data.filters }
-        : {}),
-    },
-    form: form === true,
-    derived: derived === true,
-  }
+  const own = readReportChoice(choice)
+  return own && { choice: own, form: form === true, derived: derived === true }
 }
 
 export function ReportPage({ report }: { report: string }): ReactElement {
@@ -156,7 +147,9 @@ export function ReportPage({ report }: { report: string }): ReactElement {
     instance: isReady && view !== undefined ? view : null,
     initial:
       start?.choice ??
-      (saved?.settings && { settings: saved.settings, off: saved.off }),
+      (saved?.settings && {
+        ...{ settings: saved.settings, off: saved.off, look: saved.look },
+      }),
     auto: start?.form ?? false,
     onChoice: keep,
     ...(allowed && subject !== undefined ? { onOpenAgain: openAgain } : {}),

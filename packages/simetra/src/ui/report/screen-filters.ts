@@ -6,6 +6,7 @@ import {
   type CatalogEntryReport,
   type Filter,
   type FilterCondition,
+  type ReportLook,
   type ReportSettings,
 } from "simetra/model"
 import type { FieldColumn } from "../fields"
@@ -147,6 +148,16 @@ function without(
   return at < 0 ? filters : filters.filter((_, i) => i !== at)
 }
 
+/**
+ * The variant with the filters the person keeps on the screen: they alone say
+ * what stands there, once the person has chosen them.
+ */
+export const withScreen = (
+  variant: Variant,
+  { look }: ReportChoice
+): Variant =>
+  look?.screen === undefined ? variant : { ...variant, screen: look.screen }
+
 /** Чи рядок екрана цього поля показує відбір варіанта, і який. */
 const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
   // Поле, якого варіант на екран не виніс, має лише додане людиною: відбір
@@ -163,8 +174,10 @@ const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
  */
 function addedFields(
   variant: Variant,
-  { settings, off = [] }: ReportChoice
+  { settings, off = [], look }: ReportChoice
 ): string[] {
+  // Що стоїть на екрані, людина вже сказала сама.
+  if (look?.screen !== undefined) return []
   const added = [...(settings.filters ?? []), ...off].flatMap((filter) => {
     if (variant.filters?.some((own) => same(own, filter))) return []
     const fields = [...new Set(filterFields(filter.where as Filter))]
@@ -180,10 +193,11 @@ function addedFields(
  */
 export function shownRows(
   fieldOf: (id: string) => readonly ScreenField[],
-  variant: Variant,
+  declared: Variant,
   choice: ReportChoice,
   timezone: string
 ): ScreenRow[] {
+  const variant = withScreen(declared, choice)
   const added = addedFields(variant, choice)
   const fields = [...new Set([...variant.screen, ...added])].flatMap((id) =>
     fieldOf(id)
@@ -231,7 +245,7 @@ export function screenRows(
 export function withRow(
   rows: readonly ScreenRow[],
   variant: Variant,
-  { settings, off = [] }: ReportChoice,
+  { settings, off = [], look }: ReportChoice,
   timezone: string,
   field: string,
   { filter, isOn }: { readonly filter: ReportFilter; readonly isOn: boolean }
@@ -263,6 +277,7 @@ export function withRow(
       ...off.filter((one) => conditionOf(row, one, timezone) === undefined),
       ...(isOn ? [] : [filter]),
     ],
+    ...(look === undefined ? {} : { look }),
   }
 }
 
@@ -291,15 +306,41 @@ const canonical = (value: unknown): string =>
       : part
   )
 
+const LOOK_PARTS = ["screen", "view", "format"] as const
+
 /**
- * Whether the settings are not those of the variant. A period of one's own is not
- * a change: every variant is formed for any period.
+ * What of the whole look the person has changed; `undefined` — nothing. A part
+ * equal to that of the variant is not kept: it would freeze the variant of today.
  */
-export function isChanged(variant: Variant, settings: ReportSettings): boolean {
+export function ownLook(
+  variant: Variant,
+  look: ReportLook
+): ReportLook | undefined {
+  const own = Object.fromEntries(
+    LOOK_PARTS.filter(
+      (part) =>
+        look[part] !== undefined &&
+        canonical(look[part]) !== canonical(variant[part])
+    ).map((part) => [part, look[part]])
+  ) as ReportLook
+  return Object.keys(own).length === 0 ? undefined : own
+}
+
+/**
+ * Whether the settings or the look are not those of the variant. A period of
+ * one's own is not a change: every variant is formed for any period.
+ */
+export function isChanged(
+  variant: Variant,
+  { settings, look }: ReportChoice
+): boolean {
   const said = ({ parts, measures, filters = [], order = [] }: ReportBody) =>
     // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
     canonical([parts, measures, filters.map(canonical).sort(), order])
-  return said(variant) !== said(settings)
+  return (
+    said(variant) !== said(settings) ||
+    ownLook(variant, look ?? {}) !== undefined
+  )
 }
 type ReportBody = Pick<
   ReportSettings,

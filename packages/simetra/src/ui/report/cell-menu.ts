@@ -9,6 +9,7 @@ import { createElement, useMemo, useState, type ReactElement } from "react"
 import { useDataRuntime, useFormCodeLog } from "simetra/data/react"
 import {
   REPORT_PERIOD_STEPS,
+  filterFields,
   finestPeriodStep,
   reportCellSettings,
   reportDrillSettings,
@@ -16,10 +17,12 @@ import {
   reportHeldFields,
   reportName,
   reportStandardFieldOf,
+  type Filter,
   type ReportApplied,
   type ReportDrillGroup,
   type ReportDrillResult,
   type ReportKeyPart,
+  type ReportLook,
   type ReportSettings,
 } from "simetra/model"
 import { useReportItems, useTimeZone } from "../catalog"
@@ -80,7 +83,8 @@ export function useCellMenu(
   context: Pick<
     SheetContext,
     "report" | "catalog" | "options" | "title" | "recordName"
-  >
+  >,
+  look?: ReportLook
 ): {
   readonly menuOf: ReportSheetProps["menuOf"]
   readonly window: ReactElement | null
@@ -108,10 +112,22 @@ export function useCellMenu(
     const open = openReport(name)
     if (applied === undefined || open === undefined || subject === undefined)
       return undefined
-    const start = (settings: ReportSettings) =>
-      open({ subject, choice: { settings }, form: true, derived: true })
+    const start = (settings: ReportSettings) => {
+      // Новий звіт виглядає як ці числа. Що стоїть на екрані, каже людина, коли
+      // вже вибирала: відбір дії стає поруч, інакше його було б не зняти.
+      const had = (applied.settings.filters ?? []).map((one) =>
+        JSON.stringify(one)
+      )
+      const added = (settings.filters ?? [])
+        .filter((one) => !had.includes(JSON.stringify(one)))
+        .flatMap(({ where }) => filterFields(where as Filter))
+      const screen = look?.screen && [...new Set([...look.screen, ...added])]
+      const seen = screen === undefined ? look : { ...look, screen }
+      const choice = { settings, ...(seen === undefined ? {} : { look: seen }) }
+      open({ subject, choice, form: true, derived: true })
+    }
     return { columns, start }
-  }, [applied, columns, name, openReport, subject])
+  }, [applied, columns, look, name, openReport, subject])
 
   const fieldOf = useScreenField(report)
   /** Відбори, що їх показують рядки: їх умова клітинки замінює. */
@@ -124,10 +140,10 @@ export function useCellMenu(
       : shownRows(
           fieldOf,
           variant,
-          { settings: applied.settings },
+          { settings: applied.settings, look },
           timezone
         ).flatMap(({ isOn, chosen }) => (isOn && chosen ? [chosen.filter] : []))
-  }, [applied, report, timezone])
+  }, [applied, look, report, timezone])
 
   const { nameOf } = groupWords(context)
   const titleOf = (group: ReportDrillGroup) =>

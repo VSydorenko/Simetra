@@ -8,12 +8,16 @@ import {
 } from "simetra/data/react"
 import {
   reportName,
+  fittingReportLook,
+  reportLookOf,
   reportSettingsFit,
   reportVariantSettings,
   type CatalogEntryReport,
+  type ReportLook,
 } from "simetra/model"
-import { useCatalogReport } from "../catalog"
+import { useCatalogIndex, useCatalogReport } from "../catalog"
 import { useTexts } from "../messages"
+import { reportColumns } from "./report-fields"
 import { isChanged } from "./screen-filters"
 
 type Variant = CatalogEntryReport["variants"][number]
@@ -45,8 +49,10 @@ export interface ReportScreen {
   /** The title of the report in the interface language. */
   readonly name: string
   readonly report: UseReportResult
-  /** What is chosen: the settings and the filters switched off. */
+  /** What is chosen: the settings, the filters switched off and the own look. */
   readonly choice: ReportChoice
+  /** The whole look of the numbers on the screen. */
+  readonly resultLook: Required<ReportLook>
   readonly fixed: NonNullable<ReportStart["fixed"]>
   readonly fixedNote: string | undefined
   /** The report has not what `initial` named and shows its first variant. */
@@ -88,7 +94,21 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const { message, title } = useTexts()
   const report = useReport(entry, instance ?? undefined, { initial, fixed })
   const { settings, off, status, isNew, form: formNow } = report
-  const choice = useMemo(() => ({ settings, off }), [settings, off])
+  const catalog = useCatalogIndex()
+  // Збережене на пристрої пережило б поле чи показник, якого звіт уже не має.
+  const fit = useMemo(() => {
+    const columns = reportColumns({ report: entry, catalog })
+    return (look: ReportLook | undefined) =>
+      look && fittingReportLook(entry, columns, look)
+  }, [entry, catalog])
+  const look = useMemo(() => fit(report.look), [fit, report.look])
+  const choice = useMemo(
+    (): ReportChoice => ({
+      ...{ settings, off },
+      ...(look === undefined ? {} : { look }),
+    }),
+    [settings, off, look]
+  )
   const right = useCan("use", options.report)
   const canForm = right === "allowed" || right === "server-decides"
   // За першим кадром екземпляра: далі місце каже вже збережений перший варіант.
@@ -115,11 +135,21 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const titleOf: ReportScreen["titleOf"] = (one) =>
     title(`${path}.${one.name}`, one.title, one.name)
   const variant = entry.variants.find(({ id }) => id === settings.variant)!
-  const changed = isChanged(variant, settings)
+  const changed = isChanged(variant, choice)
+  // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
+  // інакше під старими числами стояла б чужа шапка.
+  const { result, resultLook } = report
+  const formed = entry.variants.find(
+    ({ id }) => id === result?.applied.settings.variant
+  )
+  const seen = useMemo(
+    () => reportLookOf(formed ?? variant, fit(resultLook)),
+    [formed, variant, fit, resultLook]
+  )
   const current = changed ? CHANGED : variant.id
   return {
     ...{ entry, report, choice, fixed, isOutdated, variant, current, choices },
-    ...{ form, titleOf, fixedNote },
+    ...{ form, titleOf, fixedNote, resultLook: seen },
     name: title(path, entry.title, entry.name),
     variants: [
       ...(changed

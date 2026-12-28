@@ -20,6 +20,7 @@ import {
   enteredFilter,
   shownRows,
   withRow,
+  withScreen,
   type ScreenField,
   type ScreenRow,
 } from "./screen-filters"
@@ -95,7 +96,14 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
         title: titleBy(row.column.name),
         onSwitch: (isOn) => change(row, { filter: row.chosen!.filter, isOn }),
         onCondition: (condition) => {
-          const filter = enteredFilter(row, variant, condition, timezone)
+          const filter = enteredFilter(
+            ...([
+              row,
+              withScreen(variant, choice),
+              condition,
+              timezone,
+            ] as const)
+          )
           if (filter !== undefined) change(row, { filter, isOn: true })
         },
       })

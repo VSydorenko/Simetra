@@ -4,7 +4,8 @@
  * (`docs/architecture/interface-settings.md` «Стан інтерфейсу на пристрої»).
  */
 
-import { reportSettingsSchema, type ReportSettings } from "simetra/model"
+import { readReportChoice } from "simetra/data/react"
+import type { ReportLook, ReportSettings } from "simetra/model"
 
 /** The values of the interface state kept on the device, by the key. */
 export interface DeviceSettings {
@@ -35,6 +36,8 @@ export interface OpenPage extends RecordRef {
   readonly settings?: ReportSettings
   /** Beside `settings`: the filters the person switched off, with their values. */
   readonly off?: NonNullable<ReportSettings["filters"]>
+  /** Beside `settings`: the parts of the look the person changed. */
+  readonly look?: ReportLook
   /** Of an open report: opened from a cell of another one. */
   readonly derived?: boolean
 }
@@ -132,7 +135,7 @@ const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
     format: 1,
     initial: NO_RECORDS,
     scoped: true,
-    judge: recordsBy((ref, { used, settings, off, derived }) => {
+    judge: recordsBy((ref, { used, settings, off, look, derived }) => {
       if (!Number.isSafeInteger(used) || (used as number) >= USED_MAX)
         return undefined
       const page = {
@@ -141,19 +144,7 @@ const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
       }
       // Хибні налаштування сторінки не забирають: звіт відкриється з першим
       // варіантом.
-      if (settings === undefined) return page
-      const own = reportSettingsSchema.safeParse(settings)
-      if (!own.success) return page
-      // Вимкнені відбори судить та сама схема: форма в них однакова.
-      const aside = reportSettingsSchema.safeParse({
-        ...own.data,
-        filters: off,
-      })
-      const filters = aside.success ? aside.data.filters : undefined
-      return {
-        ...{ ...page, settings: own.data },
-        ...(filters === undefined ? {} : { off: filters }),
-      }
+      return { ...page, ...readReportChoice({ settings, off, look }) }
     }),
   },
   recentRecords: {

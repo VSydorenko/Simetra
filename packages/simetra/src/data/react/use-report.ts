@@ -30,6 +30,7 @@ function withoutRuntime(report: CatalogEntryReport): ReportHandle {
     settings: reportVariantSettings(report.variants[0]!),
     isNew: true,
     result: undefined,
+    resultLook: undefined,
     error: undefined,
   }
   return {

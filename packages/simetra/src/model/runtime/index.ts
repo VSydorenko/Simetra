@@ -20,8 +20,11 @@ export * from "./catalog"
 export {
   catalogEntryReportSchema,
   filterFields,
+  fittingReportLook,
   formulaMeasures,
   reportFieldColumns,
+  reportLookOf,
+  reportLookSchema,
   reportRecorderAvailable,
   reportRecorderInCatalog,
   reportStandardColumns,
@@ -32,6 +35,7 @@ export {
   runtimeReportSchema,
   type CatalogEntryReport,
   type CatalogReportFormula,
+  type ReportLook,
   type RuntimeReport,
 } from "./catalog-report"
 export * from "./client-catalog"
