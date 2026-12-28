@@ -1229,11 +1229,7 @@ describe("the settings window", () => {
     await later()
   }
   const settle = async (o: Awaited<ReturnType<typeof formed>>) => {
-    fireEvent.click(
-      within(o.region).getByLabelText("More actions of the report")
-    )
-    await later()
-    fireEvent.click(document.querySelector('[data-do="settings"]')!)
+    fireEvent.click(o.region.querySelector('[data-action="settings"]')!)
     await later()
   }
   const styleNumber = async (o: Awaited<ReturnType<typeof formed>>) => {
@@ -1246,6 +1242,35 @@ describe("the settings window", () => {
   }
   const palette = (o: { region: HTMLElement }) =>
     o.region.querySelector("[data-palette]")!.getAttribute("data-palette")
+
+  // Мутація: пункт вернувся в «…» — кнопка «…» без власних варіантів ожила б.
+  it("opens from the button beside «Form», also before the first numbers; «…» does not offer it", async () => {
+    const o = open()
+    const bar = () =>
+      [...o.region.querySelectorAll("header button")].map(
+        (one) => one.getAttribute("aria-label") ?? one.textContent
+      )
+    expect(bar().slice(-2)).toEqual([en["report.form"], en["report.settings"]])
+    await o.show({ onOpenAgain: () => {} })
+    expect(bar().slice(-1)).toEqual([en["report.more"]])
+    fireEvent.click(within(o.region).getByLabelText(en["report.more"]))
+    await later()
+    expect(
+      [...document.querySelectorAll("[data-do]")].map((one) => one.textContent)
+    ).toEqual([en["report.openAgain"]])
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await later()
+    const button = o.region.querySelector<HTMLElement>(
+      '[data-action="settings"]'
+    )!
+    button.focus()
+    fireEvent.click(button)
+    await later()
+    expect(isOpen()).toBe(true)
+    await press(en["action.cancel"])
+    expect(isOpen()).toBe(false)
+    expect(document.activeElement).toBe(button)
+  })
 
   it("changes the groups, the measures and the look at once, with «Form»", async () => {
     const o = await formed()

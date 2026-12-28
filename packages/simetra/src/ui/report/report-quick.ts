@@ -7,7 +7,8 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
-import { periodDates } from "simetra/model"
+import { useCan } from "simetra/data/react"
+import { periodDates, reportName } from "simetra/model"
 import { useTimeZone } from "../catalog"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -66,7 +67,7 @@ export function ReportFrame(props: ReportFrameProps): ReactElement {
 export const ReportBody = (props: { children?: ReactNode }): ReactElement =>
   createElement("div", { className: "simetra-report__main" }, props.children)
 
-/** The variant in a list and «Form»; `children` stand after them. */
+/** The variant in a list, «Form» and «Settings…»; `children` stand after them. */
 export function ReportBar(props: {
   screen: ReportScreen
   /** What stands first, such as the heading of the page. */
@@ -103,7 +104,24 @@ export function ReportBar(props: {
       },
       message("report.form")
     ),
+    createElement(SettingsButton, { screen: props.screen }),
     props.children
+  )
+}
+
+/** Чинна й тоді, коли звіт стоїть: причину прибирають саме в налаштуваннях. */
+function SettingsButton({ screen }: { screen: ReportScreen }) {
+  const { message } = useTexts()
+  const right = useCan("use", reportName(screen.entry))
+  // Формувати не можна — то й налаштовувати нічого.
+  if (right === "denied" || right === "awaiting-snapshot") return null
+  return createElement(
+    Button,
+    {
+      "data-action": "settings",
+      onClick: () => screen.settings.open(),
+    },
+    message("report.settings")
   )
 }
 
