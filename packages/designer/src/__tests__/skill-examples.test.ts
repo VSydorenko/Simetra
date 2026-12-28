@@ -27,6 +27,7 @@ import {
   project as projectMeta,
   uuid,
 } from "../../../simetra/test/support"
+import { stockReportFiles } from "../../../simetra/src/compiler/__tests__/fixtures/stock-report"
 
 const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string, file = "SKILL.md") =>
@@ -108,6 +109,32 @@ describe("data-read examples of the simetra-metadata skill", () => {
       ).toBe(true)
     }
   )
+})
+
+// Варіант копіюють агенти: імена полів, колонки й межі судить компілятор.
+describe("report variant examples of the simetra-metadata skill", () => {
+  it("compile in a report over a register of balances", async () => {
+    const examples = [
+      ...read("simetra-metadata", "references/reports.md").matchAll(
+        /```json simetra:report-variant\n([\s\S]*?)```/g
+      ),
+    ]
+    expect(examples.length).toBeGreaterThan(0)
+    expectClean(
+      await compile(
+        stockReportFiles((report) => {
+          examples.forEach(([, body], i) =>
+            report.variants.push({
+              id: uuid(9000 + i),
+              ...(JSON.parse(body!) as object),
+            } as (typeof report.variants)[number])
+          )
+        })
+      ),
+      // Фікстура не має ролей: попередження про вид скоупу — не про варіант.
+      { allow: ["rights.scope-kind-unread"] }
+    )
+  })
 })
 
 describe("simetra-adoption skill", () => {

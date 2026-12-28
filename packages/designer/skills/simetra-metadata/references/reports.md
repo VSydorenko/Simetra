@@ -111,7 +111,9 @@ SQL, view or totals in application code for it.
   `condition.operator-unknown`. A filter does not name `period`: narrow the
   `period` of the variant (`report.filter-period`).
 - `order`: by a field or a measure, shown or not. A field that is not grouped
-  has no effect. The default is by the fields, ascending.
+  has no effect. The default is by the fields, ascending. A measure orders the
+  rows by their total column (of the first block of `cols`) and never the
+  columns: periods stand by date.
 - A measure, a grouped field and an `order` member do not repeat
   (`report.duplicate`). At most 4 parts, 4 blocks of rows and 4 of columns in a
   part, 4 groups in a block of rows together with a block of columns, 4 order members, 16 measures and,
@@ -138,7 +140,11 @@ movements) without declaring them, so no field or measure may take their names
   only periods with movements have rows. A day without a row had no movements,
   or they came to zero; its balance is the one of the row before it. With a
   filter by one document no period without movements has a row.
-- A row shows a balance only when the rows below it add up to it. A row of a
+- In `cols` a period without movements has a column while a balance is not
+  zero, whatever stands before it. A part that shows no balance, and a report
+  filtered to one document, have no such columns.
+- A row shows a balance only when the rows below it add up to it; groups of
+  `cols` count as groups below too. A row of a
   document with groups by other fields below it has none (`notApplicable`), and
   with a filter by one document neither has such a row of a period: read the
   lower rows or the grand total. Put `recorder` or `period` as the last group to
@@ -170,6 +176,23 @@ By month, then by document:
 
 The filter on `product` is there because `onlyBy` still applies: `opening` and
 `closing` of the file above have `"onlyBy": ["product"]`.
+
+Goods down, months across. `opening` and `closing` stand on the rows of a good;
+the grand total over all goods has none (`onlyBy`):
+
+```json simetra:report-variant
+{
+  "name": "monthsAcross",
+  "period": { "named": "thisYear" },
+  "parts": [
+    {
+      "rows": [{ "groups": [{ "field": "product" }] }],
+      "cols": [{ "groups": [{ "field": "period", "step": "month" }] }]
+    }
+  ],
+  "measures": ["opening", "closing"]
+}
+```
 
 - A filter on `recorder` in a request is `{ "attribute": "<id of recorder>",
   "op": "eq", "value": { "type": "Document.GoodsReceipt", "id": "<uuid>" } }`.
@@ -339,9 +362,16 @@ started from (required):
   the ready `settings` of every variant. Then the tool `report` with
   `{ "report": { "kind": "Report", "name": "StockFlow" }, "settings": { … } }`.
 - `parts` go as in the settings, each with `columns` and `rows`; `block` is the
-  number of the block in the part. `rows` is a tree laid flat: the grand total first, a parent before its
-  children. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
-  do not add or round it.
+  number of the block in the part, in a column that of `cols`. `rows` is a tree
+  laid flat: the grand total first, a parent before its children; each block of
+  rows has its own. `cells[i]` belongs to `columns[i]`. A number is final decimal
+  text: do not add or round it.
+- A column is `{ "id", "block", "measure", "path" }`. In a part without `cols`
+  there is one column per measure, `id` is the measure and `path` is empty. With
+  `cols` there is a column for every group of the columns and every measure, `id`
+  is `c0`, `c1`, …, and `path` is the key of the column, in the form of a row
+  `key`: an empty `path` is the total of the row. A cell is where the row `key`
+  meets the column `path`.
 - A row where every resource of the register, shown or not, has zero movements
   and, in a report that shows a balance, zero balance is left out. So a row of
   zeros can appear (received 5, spent 5), and a balance measure, also one used
@@ -358,10 +388,12 @@ started from (required):
   metadata. `hiddenRef` is a row the reader may not see. Its name
   is not given; its numbers and the totals are right, and every hidden row stays
   a row of its own.
-- `missing` instead of a value: `undefined` — division by zero;
+- `missing` instead of a value: `none` — a row and a column with no movements
+  and, for a balance, a balance of zero; `undefined` — division by zero;
   `notApplicable` — a level outside `onlyBy`: group by its fields, or filter
   each of them to one value; or a balance of a row whose lower rows do not add
-  up to it (see "Period and document"), or of a filtered document
+  up to it (see "Period and document"), also of a column beside a document that
+  did not touch it, or of a filtered document
   without movements in the period. Zero is always a real number.
 - A key part of `period` also has `"step"`; the value of `recorder` is a `ref`
   or a `hiddenRef`.
@@ -379,7 +411,7 @@ started from (required):
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
 | `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several blocks of columns: keep one block in `cols`, or remove the balance measures |
 | `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder` |
-| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: over 100 000 cells. Shorten the period, filter, remove a group, take a longer step, for cells also remove measures |
+| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter, remove a group, take a longer step, for cells also remove measures |
 | `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
 | `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
 | `command.timeout` | the time of a read ran out: the same fix |
