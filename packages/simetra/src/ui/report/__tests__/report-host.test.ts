@@ -602,15 +602,21 @@ describe("the menu of a cell", () => {
   async function withMenu(
     app: { reportItems?: ReportItems; log?: (entry: unknown) => void } = {},
     result: ReportResultPart | ReportResultPart[] = byClient(),
-    entry = ENTRY
+    entry = ENTRY,
+    initial?: ReportChoice
   ) {
     const started: OpenReportStart[] = []
     const cards: string[] = []
-    const o = open(entry, undefined, {
-      ...app,
-      openReport: () => (start) => void started.push(start),
-      openCard: (object, id) => void cards.push(`${object} ${id}`),
-    })
+    const o = open(
+      entry,
+      undefined,
+      {
+        ...app,
+        openReport: () => (start) => void started.push(start),
+        openCard: (object, id) => void cards.push(`${object} ${id}`),
+      },
+      initial
+    )
     await o.form()
     await sent[0]!.answer(answer(sent[0]!.settings, result))
     return { ...o, started, cards, cell: (t: string, i = 0) => cell(o, t, i) }
@@ -769,6 +775,95 @@ describe("the menu of a cell", () => {
       ["Client", "Store"],
       [parts[0], { ...parts[1], rows: nested(field(PRODUCT), field(CLIENT)) }],
     ])
+  })
+
+  // Мутації: місце рядка взято без вузла; поля інших гілок вважаються взятими.
+  it("under the second field of a group the menu is about its own branch", async () => {
+    const tree = {
+      field: CLIENT,
+      rows: [{ field: PRODUCT }, { field: STORE }],
+    }
+    const extra = {
+      title: "Mine",
+      off: [{ where: { attribute: STORE, op: "isNull" as const } }],
+      filters: [
+        { where: { attribute: PRODUCT, op: "ne" as const, value: id(9) } },
+      ],
+      order: [{ by: QUANTITY, direction: "desc" as const }],
+    }
+    const parts = [{ rows: [tree], ...extra }]
+    const { result } = part([tree], [], [QUANTITY])
+    const o = await withMenu({}, result, ENTRY, {
+      settings: { ...reportVariantSettings(BY_CLIENT), parts },
+    })
+    const last = () => o.started.at(-1)!.choice.settings
+    // Південь майстра: товар поруч, а не над ним.
+    const south = () => o.cell("140.000")
+    fireEvent.click(south(), { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    const window = document.querySelector('[data-region="report-drill"]')!
+    expect(window.textContent).toContain("Client: Master; Store: South")
+    fireEvent.click(
+      [...window.querySelectorAll("button")].find(
+        (one) => one.textContent === "Product"
+      )!
+    )
+    await later()
+    // Відбір частини стає відбором звіту, інакше число було б ширше.
+    expect(last()).toMatchObject({
+      parts: [{ rows: [{ field: PRODUCT }] }],
+      ...{ order: extra.order },
+      filters: [
+        ...extra.filters,
+        eq(master),
+        { where: { attribute: STORE, op: "eq", value: "South" } },
+      ],
+    })
+
+    fireEvent.click(south(), { detail: 1 })
+    await later()
+    await press('[data-do="group"]')
+    expect(document.querySelector('[data-do="group:0"]')!.textContent).toBe(
+      "Product"
+    )
+    await press('[data-do="group:0"]')
+    // Назва, вимкнене й порядок частини їдуть у новий звіт разом із деревом.
+    expect(last().parts).toEqual([
+      {
+        ...extra,
+        rows: [
+          {
+            field: CLIENT,
+            rows: [
+              { field: PRODUCT },
+              { field: STORE, rows: [{ field: PRODUCT }] },
+            ],
+          },
+        ],
+      },
+    ])
+
+    // Те, що вже стоїть під групою, вдруге поруч не стає.
+    fireEvent.contextMenu(o.cell("Master"))
+    await later()
+    await press('[data-do="group"]')
+    expect(
+      [...document.querySelectorAll('[data-do^="group:"]')].map(
+        (one) => one.textContent
+      )
+    ).toEqual(["Year", "Quarter", "Month", "Day", "Document"])
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await later()
+
+    // Спільного порядку частина зі своїм не чує.
+    fireEvent.click(south(), { detail: 1 })
+    await later()
+    await press('[data-do="order"]')
+    await press('[data-do="order:asc"]')
+    expect(last()).not.toHaveProperty("order")
+    expect(last().parts[0]!.order).toEqual([{ by: QUANTITY, direction: "asc" }])
   })
 
   it("with months in the columns only a finer step goes under the rows", async () => {
@@ -1339,7 +1434,7 @@ describe("a filter by a measure", () => {
     o.region.querySelector('[data-about="filter"]')!.textContent
   const start = async (
     filters: ReportSettings["filters"],
-    { parts } = reportVariantSettings(BY_CLIENT)
+    { parts }: Pick<ReportSettings, "parts"> = reportVariantSettings(BY_CLIENT)
   ) => {
     const settings = { ...reportVariantSettings(BY_CLIENT), filters, parts }
     const o = open(ENTRY, undefined, {}, { settings })
@@ -1362,6 +1457,30 @@ describe("a filter by a measure", () => {
     await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
     expect(about(o)).toContain("Store")
     expect(about(o)).not.toContain(en["report.totalsAll"])
+  })
+
+  it("a filter of a part stands by the title of its table, and not over the numbers", async () => {
+    const variant = reportVariantSettings(BY_CLIENT)
+    const [one] = variant.parts
+    const o = await start([FIELD], {
+      ...variant,
+      parts: [
+        { ...one!, title: "<b>Mine</b>", filters: [by(QUANTITY, "100")] },
+        { ...one!, filters: [FIELD] },
+        one!,
+      ],
+    })
+    const made = byClient()
+    await sent[0]!.answer(answer(sent[0]!.settings, [made, made, made]))
+    const [own, second, plain] = [
+      ...o.region.querySelectorAll<HTMLElement>("[data-part]"),
+    ].map((table) => table.querySelector("caption")!.textContent)
+    expect(own).toMatch(/^<b>Mine<\/b> · Quantity is greater than 100/)
+    expect(own).toContain(en["report.totalsAll"])
+    expect(second).toMatch(/ · Store .*N$/)
+    expect(plain).not.toContain("Store")
+    expect(about(o)).toMatch(/^FilterStore/)
+    expect(about(o)).not.toContain("Quantity")
   })
 
   it("that leaves only the total of a part says there is no data", async () => {
