@@ -5,26 +5,27 @@ import {
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { nested } from "../../../../model/__tests__/report-tree"
-import { moved } from "../../../primitives/row-focus"
 import {
-  addGroup,
-  blocksOf,
-  freeGroups,
   measuresOf,
   orderOf,
   removeFilter,
-  setBlocks,
-  setGroups,
   setMeasures,
   setOrder,
   setOwnMeasures,
   setParts,
   setScreen,
+  setStructure,
+  setTitle,
   withRule,
-  type BlockPlace,
   type LookRule,
   type SettingsDraft,
 } from "../settings-draft"
+import {
+  structureAfter,
+  structureOf,
+  structureWith,
+  withKeys,
+} from "../structure"
 
 const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
 const [CLIENT, PRODUCT, SUM] = [id(1), id(2), id(3)] as const
@@ -51,20 +52,6 @@ const draft: SettingsDraft = {
   },
 }
 
-const ROWS = { part: 0, side: "rows", block: 0 } as const
-const COLS = { ...ROWS, side: "cols" } as const
-const year = { field: PERIOD, step: "year" as const }
-const month = { field: PERIOD, step: "month" as const }
-/** Поля блока без того, що стоїть усередині них. */
-const groupsOf = (
-  { settings }: SettingsDraft,
-  { part, side, block }: BlockPlace
-) =>
-  blocksOf(settings.parts[part]!, side)[block]!.map((node) => {
-    const own = { ...node }
-    delete own.rows
-    return own
-  })
 /** Гілка дерева, поле в полі. */
 const branch = (...fields: string[]) =>
   nested(...fields.map((field) => ({ field })))
@@ -73,186 +60,118 @@ const two = setParts(draft, [
   { rows: branch(CLIENT), cols: branch(PRODUCT) },
   { rows: branch(PRODUCT) },
 ])
+const keyed = (one: SettingsDraft): SettingsDraft => ({
+  ...one,
+  settings: { ...one.settings, parts: withKeys(one.settings.parts) },
+})
+/** Ключ місця: `rows` чи `cols` таблиці або поле в ній. */
+const keyOf = (
+  { settings }: SettingsDraft,
+  at: number,
+  side: "rows" | "cols"
+) =>
+  [...structureOf(settings.parts).values()].find(
+    (item) =>
+      "at" in item &&
+      item.at === at &&
+      (item.kind === "side"
+        ? item.side === side
+        : item.kind === "part" && item.part.cols === undefined)
+  )!.key
+const added = (
+  from: SettingsDraft,
+  at: number,
+  side: "rows" | "cols",
+  step: "month" | "year"
+) =>
+  setStructure(
+    from,
+    structureWith(from.settings.parts, keyOf(from, at, side), "inside", {
+      ...{ field: PERIOD, step },
+    })!,
+    true
+  )
 
-describe("the groups", () => {
-  it("one taken away takes its member of the order with it, and only it", () => {
-    const next = setGroups(draft, ROWS, [{ field: CLIENT }])
-    expect(groupsOf(next, ROWS)).toEqual([{ field: CLIENT }])
-    expect(orderOf(next)).toEqual([{ by: SUM, direction: "asc" }])
-  })
-
-  it("the order by a field stays while any table still groups by it", () => {
+describe("the order after a change of the structure", () => {
+  it("a field gone from every table takes its member of the order with it, and only it", () => {
     expect(orderOf(two)).toHaveLength(2)
-    const one = setBlocks(two, COLS, [])
+    const one = setParts(two, two.settings.parts.slice(0, 1))
     expect(orderOf(one)).toHaveLength(2)
-    expect(orderOf(setParts(one, one.settings.parts.slice(0, 1)))).toEqual([
+    expect(orderOf(setParts(one, [{ rows: branch(CLIENT) }]))).toEqual([
       { by: SUM, direction: "asc" },
     ])
   })
 
   it("a period without one of its steps still has its order", () => {
-    const own = setOrder(setGroups(draft, ROWS, [year, month]), [
+    const rows = (...steps: ("year" | "month")[]) => [
+      { rows: nested(...steps.map((step) => ({ field: PERIOD, step }))) },
+    ]
+    const own = setOrder(setParts(draft, rows("year", "month")), [
       { by: PERIOD, direction: "desc" },
     ])
-    expect(orderOf(setGroups(own, ROWS, [month]))).toHaveLength(1)
-    expect(orderOf(setGroups(own, ROWS, []))).toEqual([])
+    expect(orderOf(setParts(own, rows("month")))).toHaveLength(1)
+    expect(orderOf(setParts(own, rows()))).toEqual([])
   })
 
-  it("a new group goes under the rest; the order does not outlive a time group of the rows", () => {
-    const one = setGroups(draft, ROWS, [{ field: CLIENT }])
-    const next = addGroup(one, ROWS, month)
-    expect(groupsOf(next, ROWS)).toEqual([{ field: CLIENT }, month])
-    expect(next.settings).not.toHaveProperty("order")
+  it("does not outlive a time field put into the rows; in the columns it stays", () => {
+    const from = keyed(two)
+    const rows = added(from, 1, "rows", "month")
+    expect(rows.settings.parts[1]!.rows).toHaveLength(2)
+    expect(rows.settings).not.toHaveProperty("order")
+    expect(orderOf(added(from, 0, "cols", "month"))).toEqual(settings.order)
+    // Поле лише переставили: порядку, який вибрала людина, воно не чіпає.
+    const moved = structureAfter(
+      rows.settings.parts,
+      structureOf(rows.settings.parts).get(keyOf(rows, 1, "rows"))!
+        .children[1]!,
+      "up"
+    )!
+    const again = setOrder(rows, settings.order!)
+    expect(orderOf(setStructure(again, moved, false))).toEqual(settings.order)
   })
 
-  it("a time group of the columns leaves the order of every table", () => {
-    const next = addGroup(two, COLS, month)
-    expect(groupsOf(next, COLS)).toEqual([{ field: PRODUCT }, month])
-    expect(orderOf(next)).toEqual(settings.order)
-  })
-
-  it("a change of one table leaves the others as they were", () => {
-    const next = setGroups(two, { ...ROWS, part: 1 }, [{ field: CLIENT }])
-    expect(next.settings.parts[0]).toEqual(two.settings.parts[0])
-    expect(setOwnMeasures(two, 1, [CLIENT]).settings.parts).toEqual([
-      two.settings.parts[0],
-      { ...two.settings.parts[1], measures: [CLIENT] },
-    ])
-  })
-
-  it("moves one place", () => {
-    expect(moved(["a", "b", "c"], 2, -1)).toEqual(["a", "c", "b"])
-    expect(moved(["a", "b", "c"], 0, 1)).toEqual(["b", "a", "c"])
-  })
-
-  // Копію рівняють текстом: слід прибраного був би «зміненим» звітом.
-  it("columns and own measures put in and taken away leave no trace", () => {
-    const cols = addGroup(
-      setBlocks(draft, COLS, [[]]),
-      ...([COLS, { field: id(4) }] as const)
-    )
-    const own = setOwnMeasures(cols, 0, [SUM])
-    const back = setBlocks(setOwnMeasures(own, 0, undefined), COLS, [])
-    expect(JSON.stringify(back)).toBe(JSON.stringify(draft))
-    // Ключі частини стоять, як у варіанта, хоч у якому порядку їх дано.
-    expect(Object.keys(own.settings.parts[0]!)).toEqual([
-      ...["rows", "cols", "measures"],
-    ])
+  it("a table with an order of its own does not take the shared one away", () => {
+    const [first, second] = two.settings.parts
+    const own = { ...second!, order: [{ by: SUM, direction: "asc" as const }] }
+    const from = keyed(setParts(two, [first!, own]))
+    expect(orderOf(added(from, 1, "rows", "month"))).toEqual(settings.order)
   })
 })
 
-describe("a tree with fields side by side", () => {
-  const [A, B, C] = [id(11), id(12), id(13)]
-  const rows = [
-    { field: A, rows: [{ field: B, rows: [{ field: C }] }, { field: C }] },
-    { field: A, rows: [{ field: C }] },
-  ]
+describe("what a table has of its own", () => {
   const own = {
     ...{ measures: [SUM], order: [{ by: SUM, direction: "asc" as const }] },
     ...{ filters: [by(CLIENT)], title: "Mine", off: [by(PRODUCT)] },
   }
-  const part = { rows, cols: [{ field: PRODUCT }], ...own }
-  const one = setParts(draft, [part])
-  const fields = (blocks: ReturnType<typeof blocksOf>) =>
-    blocks.map((block) => block.map(({ field }) => field))
 
-  it("is shown as branches, and they give the same tree back", () => {
-    const blocks = blocksOf(part, "rows")
-    expect(fields(blocks)).toEqual([
-      [A, B, C],
-      [A, C],
-      [A, C],
+  it("a change of one leaves the others and the rest of it as they were", () => {
+    const from = setParts(two, [
+      { ...two.settings.parts[0]!, ...own },
+      two.settings.parts[1]!,
     ])
-    expect(setBlocks(one, ROWS, blocks)).toEqual(one)
+    const next = setOwnMeasures(from, 0, [CLIENT]).settings.parts
+    expect(next).toEqual([
+      { ...two.settings.parts[0], ...own, measures: [CLIENT] },
+      two.settings.parts[1],
+    ])
   })
 
-  it("a branch is changed without the others, and an empty one is no field yet", () => {
-    const [, second, third] = rows[0]!.rows.concat(rows[1]!)
-    const next = addGroup(one, { ...ROWS, block: 1 }, month)
-    expect(next.settings.parts[0]!.rows).toEqual([
-      { field: A, rows: [rows[0]!.rows[0], { ...second, rows: [month] }] },
-      third,
-    ])
-    const blocks = [...blocksOf(part, "rows"), []]
-    expect(setBlocks(one, ROWS, blocks)).toEqual(one)
-    const grown = addGroup(one, { ...ROWS, block: 3 }, { field: B }, blocks)
-    expect(grown.settings.parts[0]!.rows).toEqual([...rows, { field: B }])
-  })
-
-  it("what the window does not show of a part outlives every change of it", () => {
-    const { measures, ...rest } = own
-    const place = { ...ROWS, block: 2 }
-    for (const next of [
-      addGroup(one, place, month),
-      setGroups(one, place, []),
-      setBlocks(one, ROWS, []),
-      setBlocks(one, COLS, []),
-      setBlocks(one, COLS, [[]]),
-    ])
-      expect(next.settings.parts[0]).toMatchObject({ measures, ...rest })
-    const shared = setOwnMeasures(one, 0, undefined).settings.parts[0]
-    expect(shared).toEqual({ rows, cols: part.cols, ...rest })
-    // Спільного порядку така частина не чує, тож через неї він не зникає.
-    expect(orderOf(addGroup(one, place, month))).toEqual(orderOf(one))
-  })
-
-  it("a table that waits for columns is not a list", () => {
-    expect(setBlocks(one, COLS, [[]]).settings.parts[0]!.cols).toEqual([])
-    expect(setBlocks(one, COLS, []).settings.parts[0]).not.toHaveProperty(
-      "cols"
+  // Копію рівняють текстом: слід прибраного був би «зміненим» звітом.
+  it("put in and taken away leaves no trace, whatever comes first", () => {
+    const text = (one: SettingsDraft) => JSON.stringify(one)
+    const whole = setParts(draft, [{ rows: branch(CLIENT), ...own }])
+    expect(text(setTitle(setOwnMeasures(draft, 0, [SUM]), 0, "Mine"))).toBe(
+      text(setOwnMeasures(setTitle(draft, 0, "Mine"), 0, [SUM]))
     )
-    expect(blocksOf({ rows: [], cols: [] }, "cols")).toEqual([[]])
-  })
-})
-
-describe("the groups a block may still take", () => {
-  const ALL = [
-    ...[CLIENT, PRODUCT, SUM, id(4)].map((field) => ({ field })),
-    ...[year, month],
-  ]
-  const form = (parts: SettingsDraft["settings"]["parts"]) =>
-    reportSettingsSchema.safeParse({ ...settings, parts, order: [] }).success
-  const parts = {
-    list: { rows: branch(CLIENT) },
-    table: { rows: branch(CLIENT), cols: branch(PRODUCT) },
-    blocks: {
-      rows: [...branch(CLIENT), ...branch(CLIENT, SUM)],
-      cols: [...branch(PRODUCT), month],
-    },
-    inside: {
-      rows: [{ field: CLIENT, rows: [{ field: SUM }, month] }],
-      cols: branch(PRODUCT),
-    },
-    full: { rows: branch(CLIENT, SUM), cols: branch(PRODUCT, id(4)) },
-  }
-
-  it.each(Object.entries(parts))(
-    "are the ones the settings would take, and no more: %s",
-    (_, part) => {
-      const one = setParts(draft, [part])
-      for (const side of ["rows", "cols"] as const)
-        blocksOf(part, side).forEach((_, block) => {
-          const place = { part: 0, side, block }
-          const { free } = freeGroups(part, place, ALL)
-          const taken = ALL.filter((each) =>
-            form(addGroup(one, place, each).settings.parts)
-          )
-          expect(free).toEqual(taken)
-        })
-    }
-  )
-
-  it("are none, and that is said, when a row and a column have four together", () => {
-    const at = { side: "rows", block: 0 } as const
-    expect(freeGroups(parts.full, at, ALL)).toEqual({ free: [], isFull: true })
-    expect(freeGroups(parts.table, at, ALL).isFull).toBe(false)
-    // Межу дає найдовший блок іншого боку.
-    const long = {
-      ...parts.blocks,
-      cols: [...branch(PRODUCT), ...branch(SUM, id(4))],
-    }
-    expect(freeGroups(long, { ...at, block: 1 }, ALL).isFull).toBe(true)
-    expect(freeGroups(long, at, ALL).isFull).toBe(false)
+    expect(text(setTitle(setTitle(whole, 0, ""), 0, "Mine"))).toBe(text(whole))
+    expect(text(setTitle(setTitle(draft, 0, "Mine"), 0, ""))).toBe(text(draft))
+    // Порядок ключів — той, у якому їх віддає схема збереженого варіанта.
+    expect(text(whole)).toBe(
+      JSON.stringify({
+        ...whole,
+        settings: reportSettingsSchema.parse(whole.settings),
+      })
+    )
   })
 })
 

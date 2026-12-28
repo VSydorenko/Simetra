@@ -14,6 +14,7 @@ import {
   reportRequestSettings,
   reportSettingsRefusals,
   reportSettingsSchema,
+  REPORT_DEPTH_MAX,
 } from "simetra/model"
 import { draftOwner, type MessageKey } from "simetra/ui/model"
 import { QuestionDialog } from "../../card/question-dialog"
@@ -26,17 +27,35 @@ import { Tabs } from "../../primitives/tabs"
 import { actionColumns, reportColumns } from "../report-fields"
 import { screenOf } from "../screen-filters"
 import type { ReportScreen } from "../use-report-screen"
-import { FiltersTab, MainTab } from "./filter-tabs"
+import { FiltersTab } from "./filter-tabs"
+import { FieldWindow } from "./field-window"
 import { RulesTab, type RuleStart } from "./rules-tab"
-import { addRule, type LookRule, type SettingsDraft } from "./settings-draft"
+import {
+  addRule,
+  setStructure,
+  type LookRule,
+  type SettingsDraft,
+} from "./settings-draft"
 import {
   LookTab,
   MeasuresTab,
   OrderTab,
   type SettingsRefusal,
 } from "./settings-tabs"
-import { StructureTab } from "./structure-tab"
-import { useTableNames } from "./tab-parts"
+import { PartPane, PlacePane } from "./selected-pane"
+import {
+  REPORT_KEY,
+  structureKeyAt,
+  structureOf,
+  structureRefusal,
+  structureWith,
+  withKeys,
+  withoutKeys,
+  type StructureInsert,
+} from "./structure"
+import { REFUSED_FIELD, StructureTree } from "./structure-tree"
+import { Note, useTableNames } from "./tab-parts"
+import { useFieldChoices, useStructureFaces } from "./use-structure"
 
 const REASONS: Readonly<Record<string, MessageKey>> = {
   [LIMIT_REASONS.reportBlocksBalance]: "report.blocksBalance",
@@ -44,13 +63,12 @@ const REASONS: Readonly<Record<string, MessageKey>> = {
   [LIMIT_REASONS.reportRecorderBalance]: "report.refusedBalance",
 }
 
-/** Вкладка, на якій стоїть частина налаштувань. */
+/** Вкладка, на якій стоїть частина налаштувань усього звіту. */
 const TAB_OF: Readonly<Record<string, string>> = {
-  ...{ period: "main", parts: "structure", measures: "measures" },
-  ...{ filters: "filters", order: "order" },
+  ...{ measures: "measures", order: "order" },
 }
-const tabOf = ({ path }: SettingsRefusal): string =>
-  TAB_OF[String(path[0])] ?? "main"
+const tabOf = ({ path }: SettingsRefusal): string | undefined =>
+  path[0] === "parts" ? undefined : (TAB_OF[String(path[0])] ?? "filters")
 
 /** Чого бракує формі, словами: решту вибір людини не дає зібрати. */
 function formText(
@@ -138,7 +156,10 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const { choice, variant, name, apply, own } = screen
   const { message } = useTexts()
   const [initial] = useState<SettingsDraft>(() => ({
-    settings: choice.settings,
+    settings: {
+      ...choice.settings,
+      parts: withKeys(choice.settings.parts),
+    },
     off: choice.off ?? [],
     look: {
       ...reportLookOf(variant, choice.look),
@@ -146,7 +167,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     },
   }))
   const [draft, setDraft] = useState(initial)
-  const [tab, setTab] = useState(start === undefined ? "main" : "rules")
+  const [tab, setTab] = useState(start === undefined ? "filters" : "rules")
   const all = useRefusals(screen, draft)
   // Щойно додане ще не помилка: чого йому бракує, сказано на місці, а відмовою це
   // стає, коли людина хоче сформувати.
@@ -155,8 +176,14 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     setAsked(false)
   const refusals = isAsked ? all : all.filter((one) => one.isInPlace !== true)
   const names = useTableNames(screen, draft)
-  /** Таблиця, до якої веде відмова: її бере вкладка структури. */
-  const [sought, setSought] = useState<number>()
+  const [chosen, setChosen] = useState(REPORT_KEY)
+  /** Куди людина зараз добирає поле. */
+  const [inserting, setInserting] = useState<StructureInsert>()
+  const { parts } = draft.settings
+  const items = useMemo(() => structureOf(parts), [parts])
+  const item = items.get(chosen) ?? items.get(REPORT_KEY)!
+  const choices = useFieldChoices(screen)
+  const faceOf = useStructureFaces(screen, choices, names, parts, refusals)
   // Недописана дата копії ще не дійшла: формувати з попередньою не можна.
   const periodReady = useRef(true)
   // Правило, набране й не додане: «Сформувати» бере і його; `null` — набране
@@ -174,23 +201,14 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const tabProps = { screen, draft, refusals, onChange: setDraft }
   const tabs: readonly (readonly [string, MessageKey, ReactElement])[] = [
     [
-      "main",
-      "report.mainTab",
-      createElement(MainTab, {
+      "filters",
+      "report.filter",
+      createElement(FiltersTab, {
         ...tabProps,
         onReady: (ready) => void (periodReady.current = ready),
       }),
     ],
-    [
-      "structure",
-      "report.structure",
-      createElement(StructureTab, {
-        ...{ ...tabProps, sought },
-        onSought: () => setSought(undefined),
-      }),
-    ],
     ["measures", "report.measures", createElement(MeasuresTab, tabProps)],
-    ["filters", "report.filter", createElement(FiltersTab, tabProps)],
     ["order", "report.order", createElement(OrderTab, tabProps)],
     [
       "rules",
@@ -203,19 +221,24 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   ]
   const refusalOf = (id: string) =>
     refusals.find((one) => tabOf(one) === id)?.text
+  const showWhole = (id: string) => {
+    setChosen(REPORT_KEY)
+    setTab(id)
+  }
   /** Застосоване вибране; `undefined` — вікно лишається й каже чому. */
   const form = () => {
     const [refused] = all
     if (refused !== undefined) {
       setAsked(true)
-      const [of, at] = refused.path
-      if (of === "parts" && typeof at === "number") setSought(at)
-      return void setTab(tabOf(refused))
+      const of = tabOf(refused)
+      if (of !== undefined) return void showWhole(of)
+      return void setChosen(structureKeyAt(parts, refused.path))
     }
-    if (!periodReady.current) return void setTab("main")
-    if (pending === null) return void setTab("rules")
+    if (!periodReady.current) return void showWhole("filters")
+    if (pending === null) return void showWhole("rules")
     onClose()
-    return apply(pending === undefined ? draft : addRule(draft, pending))
+    const plain = { ...draft, settings: withoutKeys(draft.settings) }
+    return apply(pending === undefined ? plain : addRule(plain, pending))
   }
   /** Перша відмова; коли таблиць кілька — і котрої вона. */
   const refusedText = () => {
@@ -226,6 +249,15 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     return table === undefined ? text : `«${table}»: ${text}`
   }
   const label = `${message("report.settingsTitle")}: ${name}`
+  const { name: chosenName, refusal: chosenRefusal } = faceOf(item)
+  /** Чому поле тут не стане; решту налаштувань судить «Сформувати». */
+  const refusedField = (field: Parameters<typeof structureWith>[3]) => {
+    const next = structureWith(parts, item.key, inserting!, field)
+    const why = next && structureRefusal(draft.settings, next.parts)
+    return why === undefined
+      ? undefined
+      : message(REFUSED_FIELD[why], { fields: String(REPORT_DEPTH_MAX) })
+  }
   return createElement(
     Fragment,
     null,
@@ -236,20 +268,61 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
         "div",
         { className: "simetra-settings", "data-region": "report-settings" },
         createElement("h2", { className: "simetra-settings__name" }, label),
-        createElement(Tabs, {
-          label: message("report.settingsTitle"),
-          value: tab,
-          onChange: setTab,
-          items: tabs.map(([id, title, content]) => ({
-            ...{ id, title: message(title), content, mark: refusalOf(id) },
-          })),
+        createElement(StructureTree, {
+          ...{ settings: draft.settings, selected: item.key, faceOf },
+          onSelect: setChosen,
+          onChange: (next) => {
+            setDraft(setStructure(draft, next, false))
+            setChosen(next.selected)
+          },
+          onInsert: setInserting,
         }),
+        createElement(
+          "div",
+          { className: "simetra-settings__pane", "data-region": "selected" },
+          // Лишається в DOM: недописані дата й правило живуть у своїх полях.
+          createElement(
+            "div",
+            { hidden: item.kind !== "report" },
+            createElement(
+              "div",
+              { className: "simetra-settings__head" },
+              createElement("h3", null, message("report.wholeReport")),
+              createElement(Note, null, message("report.wholeNote"))
+            ),
+            createElement(Tabs, {
+              label: message("report.settingsTitle"),
+              value: tab,
+              onChange: setTab,
+              items: tabs.map(([id, title, content]) => ({
+                ...{ id, title: message(title), content, mark: refusalOf(id) },
+              })),
+            })
+          ),
+          item.kind === "report"
+            ? null
+            : item.kind === "part"
+              ? createElement(PartPane, {
+                  ...{ ...tabProps, key: item.key, item },
+                  name: names[item.at]!.title,
+                  ...{ tab: "measures", onTab: () => {} },
+                })
+              : createElement(PlacePane, {
+                  ...{ key: item.key, item, name: chosenName },
+                  refusal: chosenRefusal,
+                  onInsert: () =>
+                    setInserting(item.kind === "field" ? "instead" : "inside"),
+                })
+        ),
         createElement(
           "footer",
           { className: "simetra-settings__actions" },
           createElement(
             "span",
-            { role: "status", className: "simetra-field__error" },
+            {
+              ...{ role: "status", "data-part": "refusal" },
+              className: "simetra-field__error",
+            },
             refusedText()
           ),
           createElement(Button, { onClick: close }, message("action.cancel")),
@@ -291,6 +364,26 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
         )
       )
     ),
+    inserting === undefined
+      ? null
+      : createElement(FieldWindow, {
+          title: message(
+            inserting === "above"
+              ? "report.addAbove"
+              : inserting === "instead"
+                ? "report.replaceField"
+                : "report.addField"
+          ),
+          choices,
+          refusalOf: ({ field }) => field && refusedField(field),
+          onTake: ({ field }) => {
+            const next = structureWith(parts, item.key, inserting, field!)!
+            setDraft(setStructure(draft, next, true))
+            setChosen(next.selected)
+            setInserting(undefined)
+          },
+          onClose: () => setInserting(undefined),
+        }),
     question.asking
       ? createElement(QuestionDialog, {
           ...{ about: "discard", text: ["report.unapplied"] },

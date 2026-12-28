@@ -53,7 +53,15 @@ const COLUMNS = [
 ]
 /** Регістр приклада з цими колонками. */
 export const registerOf = (columns: CatalogEntryAttribute[]) =>
-  withPeriods({ ...base, movements: { ...base.movements!, columns } })
+  withPeriods({
+    ...base,
+    movements: { ...base.movements!, columns },
+    // Виміри, з яких людина складає звіт; показники — ресурси.
+    fields: columns.map((one, i) => ({
+      ...{ ...one, id: one.id ?? id(51 + i) },
+      role: one.type === "Numeric" ? "resource" : "dimension",
+    })),
+  })
 const register = registerOf(COLUMNS)
 
 const field = (of: string, name: string, title: string) => ({

@@ -74,7 +74,8 @@ const WORDS = {
   newTable: "report.newTable",
 } as const satisfies Record<Press, MessageKey>
 
-const REASONS: Readonly<Record<StructureRefusal, MessageKey>> = {
+/** Why a field cannot stand in a place. */
+export const REFUSED_FIELD: Readonly<Record<StructureRefusal, MessageKey>> = {
   limit: "report.fieldsLimit",
   duplicate: "report.fieldTwice",
 }
@@ -167,7 +168,7 @@ export function StructureTree(props: {
       const why = next && structureRefusal(settings, next.parts)
       answers.set(press, {
         can: next !== undefined && why === undefined,
-        ...(why === undefined ? {} : { why: REASONS[why] }),
+        ...(why === undefined ? {} : { why: REFUSED_FIELD[why] }),
       })
       if (next !== undefined && why === undefined) after.set(press, next)
     }

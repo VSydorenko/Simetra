@@ -4081,8 +4081,8 @@
 
   /* Вікно налаштувань звіту: сталої висоти, щоб вкладки його не смикали */
   .simetra-dialog--window:has(.simetra-settings) {
-    width: min(calc(var(--spacing) * 205), calc(100% - var(--spacing) * 10));
-    height: min(calc(var(--spacing) * 155), calc(100% - var(--spacing) * 10));
+    width: min(calc(var(--spacing) * 235), calc(100% - var(--spacing) * 8));
+    height: min(calc(var(--spacing) * 185), calc(100% - var(--spacing) * 6));
   }
 
   .simetra-dialog:has(.simetra-settings) > .simetra-dialog__header {
@@ -4099,9 +4099,9 @@
   }
 
   .simetra-settings {
-    display: grid;
+    display: flex;
     flex: 1;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    flex-direction: column;
     min-width: 0;
   }
 
@@ -4113,23 +4113,47 @@
     font-weight: var(--font-weight-semibold);
   }
 
-  .simetra-settings
-    > :not(.simetra-settings__name, .simetra-settings__actions) {
-    display: contents;
+  /* Схований текст рядків лишається в прокрутці панелі: інакше він розсував би
+     вікно, і фокус зрізав би заголовок */
+  .simetra-settings__pane {
+    position: relative;
+    flex: 1 1 54%;
+    min-height: 0;
+    padding: calc(var(--spacing) * 3) var(--spacing-page-x);
+    overflow: auto;
   }
 
-  /* Схований текст рядків лишається в прокрутці панелі: інакше він розсував би
-     вікно, і фокус на таблиці зрізав би заголовок */
-  .simetra-settings .simetra-tabs__panel:not([hidden]) {
-    position: relative;
-    padding: calc(var(--spacing) * 3.5) var(--spacing-page-x);
-    overflow: auto;
+  .simetra-settings__pane .simetra-tabs__strip {
+    margin-inline: calc(var(--spacing) * -2.25);
+    padding-inline: 0;
+  }
+
+  .simetra-settings__head {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2.5);
+    min-height: var(--spacing-control-md);
+    margin-bottom: calc(var(--spacing) * 2);
+  }
+
+  .simetra-settings__head > h3 {
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .simetra-settings__head > .simetra-input {
+    flex: 1;
+  }
+
+  .simetra-settings__head > .simetra-settings__note {
+    margin: 0;
   }
 
   .simetra-settings__actions {
     display: flex;
     justify-content: flex-end;
-    grid-row: 4;
+    flex: none;
     flex-wrap: wrap;
     align-items: center;
     gap: calc(var(--spacing) * 2);
@@ -4194,62 +4218,10 @@
     width: calc(var(--spacing) * 28);
   }
 
-  .simetra-settings__table + .simetra-settings__table {
-    margin-top: calc(var(--spacing) * 5);
-    padding-top: calc(var(--spacing) * 3);
-    border-top: 1px solid var(--color-line);
-  }
-
-  .simetra-settings__caption {
-    display: flex;
-    align-items: center;
-    gap: calc(var(--spacing) * 2);
-    min-height: var(--spacing-control-md);
-  }
-
-  .simetra-settings__table > [data-side] + [data-side],
-  .simetra-settings__table [data-arranged] + [data-arranged],
-  .simetra-settings__own {
-    margin-top: calc(var(--spacing) * 3);
-  }
-
-  /* Показники — усередині своєї позначки, а не поруч із нею */
-  .simetra-settings__own > :not(.simetra-settings__check) {
-    padding-inline-start: calc(var(--spacing) * 6);
-  }
-
-  .simetra-settings__caption > :first-child {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-    overflow-wrap: anywhere;
-    font-size: inherit;
-    font-weight: var(--font-weight-semibold);
-  }
-
-  .simetra-settings__tables {
-    display: flex;
-    flex-wrap: wrap;
-    gap: calc(var(--spacing) * 2);
-    margin-top: calc(var(--spacing) * 5);
-  }
-
   .simetra-settings__add {
     width: calc(var(--spacing) * 60);
     max-width: 100%;
     margin-top: calc(var(--spacing) * 3);
-  }
-
-  .simetra-settings__adds {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: calc(var(--spacing) * 2);
-    margin-top: calc(var(--spacing) * 3);
-  }
-
-  .simetra-settings__adds > * {
-    margin: 0;
   }
 
   .simetra-settings__rule > .simetra-select {
@@ -5300,6 +5272,14 @@
       width: 100%;
       height: min(calc(var(--spacing) * 140), 90%);
       border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    }
+
+    .simetra-structure {
+      flex: none;
+    }
+
+    .simetra-structure > .simetra-tree {
+      max-height: 34dvh;
     }
 
     .simetra-structure__acts,
