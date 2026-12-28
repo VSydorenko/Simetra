@@ -17,7 +17,7 @@ import {
 } from "simetra/model"
 import { PageTitle, useCatalogIndex, useTimeZone } from "../catalog"
 import { refInclude, type FieldColumn } from "../fields"
-import { ListBar, useListAddress } from "../list/list-bar"
+import { ListBar, ListBars, useListAddress } from "../list/list-bar"
 import type { ListSearch } from "../list/list-address"
 import { ChoiceNotice } from "../list/columns-button"
 import { useListChoice, type ListChoice } from "../list/list-choice"
@@ -301,43 +301,47 @@ function RegisterScreen(
       onFocus,
     },
     createElement(
-      "div",
-      { className: "simetra-list__top" },
-      createElement(
-        part === undefined ? "h1" : "h2",
-        {
-          id: titleId,
-          className:
-            part?.titled === false
-              ? "simetra-hidden-text"
-              : "simetra-list__title",
-        },
-        name
-      ),
-      props.page ? createElement(PageTitle, null, name) : null,
+      ListBars,
+      { untitled: part?.titled === false },
       createElement(
         "div",
-        { "data-region": "panel", className: "simetra-list__panel" },
-        createElement(RegisterStatus, { view, hasFilter: true })
-      )
+        { className: "simetra-list__top" },
+        createElement(
+          part === undefined ? "h1" : "h2",
+          {
+            id: titleId,
+            className:
+              part?.titled === false
+                ? "simetra-hidden-text"
+                : "simetra-list__title",
+          },
+          name
+        ),
+        props.page ? createElement(PageTitle, null, name) : null,
+        createElement(
+          "div",
+          { "data-region": "panel", className: "simetra-list__panel" },
+          createElement(RegisterStatus, { view, hasFilter: true })
+        )
+      ),
+      createElement(ListBar, {
+        known,
+        available: known,
+        shown: props.columns ?? [],
+        titleOf,
+        address,
+        order,
+        change,
+        rowScope: scope ? { kind: scope.kind, value: scope.value } : null,
+        store: choice?.store,
+        edit: choice?.edit,
+        reasonId,
+        grid,
+        search: hasSlice(entry)
+          ? createElement(SliceSwitch, { date, onChange: onSlice })
+          : undefined,
+      })
     ),
-    createElement(ListBar, {
-      known,
-      available: known,
-      shown: props.columns ?? [],
-      titleOf,
-      address,
-      order,
-      change,
-      rowScope: scope ? { kind: scope.kind, value: scope.value } : null,
-      store: choice?.store,
-      edit: choice?.edit,
-      reasonId,
-      grid,
-      search: hasSlice(entry)
-        ? createElement(SliceSwitch, { date, onChange: onSlice })
-        : undefined,
-    }),
     choice === undefined
       ? null
       : createElement(ChoiceNotice, {

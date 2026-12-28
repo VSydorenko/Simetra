@@ -1609,6 +1609,7 @@
       grid-row: 1;
       grid-column: 4;
       padding-inline-start: calc(var(--spacing) * 2.5);
+      text-align: end;
     }
 
     .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *)

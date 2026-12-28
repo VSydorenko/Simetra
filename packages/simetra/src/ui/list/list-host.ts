@@ -68,7 +68,7 @@ import {
   type ListSearch,
 } from "./list-address"
 import { ChoiceNotice } from "./columns-button"
-import { ListBar, useListAddress } from "./list-bar"
+import { ListBar, ListBars, useListAddress } from "./list-bar"
 import { useListChoice } from "./list-choice"
 import { availableColumns, declaredOrder, usualColumns } from "./list-columns"
 import { ListTable, NothingFound, useTableFocus } from "./list-table"
@@ -127,16 +127,6 @@ export interface ListPick {
    * Judged at the press, and again while the text is shown.
    */
   refusal(this: void, row: RowView): string | undefined
-}
-
-/** The title with «Create» and the filter: one row when no title is on the screen. */
-function Bars(props: {
-  untitled: boolean
-  children?: ReactNode
-}): ReactElement {
-  return props.untitled
-    ? createElement("div", { className: "simetra-list__bars" }, props.children)
-    : createElement(Fragment, null, props.children)
 }
 
 /** «Create» that does not open the route of a new record; internal. */
@@ -771,7 +761,7 @@ function ListScreen(
       ...viewMarkers(view.status, rows),
     },
     createElement(
-      Bars,
+      ListBars,
       { untitled: part?.titled === false },
       createElement(
         "div",
