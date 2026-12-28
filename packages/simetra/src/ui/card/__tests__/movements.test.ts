@@ -209,8 +209,9 @@ it("«Показати ще» дочитує рухи і зникає, коли 
     document
       .querySelector(`[data-movements="${STOCK_NAME}"] [aria-rowcount]`)
       ?.getAttribute("aria-rowcount")
-  const first = Number(rows())
+  // Рядок шапки теж у лічбі.
+  expect(rows()).toBe("201")
   await card.press("result.more")
-  expect(Number(rows())).toBe(first + 50)
+  expect(rows()).toBe("251")
   expect(document.body.textContent).not.toContain(en["result.more"])
 })
