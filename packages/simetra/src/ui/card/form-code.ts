@@ -179,7 +179,7 @@ export function FormFillNotice(props: {
   /** The new record has a source: opens the form without it. */
   onWithoutSource?: (() => void) | undefined
 }): ReactElement {
-  const { error, opening, retry } = props.fill
+  const { error, opening, retry, dropped } = props.fill
   const { onWithoutSource } = props
   // Відмову про саму ціль сервер називає операцією, про джерело — ні.
   const lost =
@@ -224,6 +224,7 @@ export function FormFillNotice(props: {
               : [
                   `${message(opening ? "form.openingFailed" : "form.fillFailed")} `,
                   createElement(RefusalText, { key: "why", error }),
+                  dropped ? ` ${message("state.notSaved")}` : null,
                 ]
           )
         )

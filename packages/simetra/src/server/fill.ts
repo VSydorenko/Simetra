@@ -291,6 +291,9 @@ function prepareFill(state: RuntimeState, raw: unknown): PreparedFill {
     refuse(invalid("tabularSections"))
   const content = contentOf(object, op, op)
   if ("error" in content) return refuse(content.error)
+  // Інакше хук, що повернув рядки чернетки, дістав би дефект викликача за свій.
+  const repeated = repeatedKeyOf(object, content.tabularSections)
+  if (repeated !== undefined) refuse(invalid(repeated, "attribute"))
   const carrier = scopeAttributeOf(object)
   if (scope !== null && carrier !== undefined) {
     // Право судять за `target.scope`, тож чужий скоуп у значеннях показав би
@@ -369,6 +372,20 @@ const writtenLine = (section: RuntimeSection, line: LogicalRow): LogicalRow =>
 
 const rowKey = (section: RuntimeSection, line: LogicalRow) =>
   String(line[section.keyName]).toLowerCase()
+
+/** Шлях першого ключа, який у своїй ТЧ уже був. */
+function repeatedKeyOf(
+  object: RuntimeObject,
+  sections: Sections
+): string | undefined {
+  for (const section of object.tabularSections) {
+    const keys = (sections[section.name] ?? []).map((l) => rowKey(section, l))
+    const seen = new Set<string>()
+    const at = keys.findIndex((key) => seen.size === seen.add(key).size)
+    if (at !== -1) return `${section.name}.${at}.${section.keyName}`
+  }
+  return undefined
+}
 
 /** Рядок бази під правами людини, у знімку допуску. */
 async function storedRow(
@@ -576,7 +593,6 @@ async function runHook(
   candidate: Content,
   hook: NonNullable<ReturnType<typeof fillingOf>>
 ): Promise<Content> {
-  // До хука: чернетка — його власна, і він може її змінити.
   const known = new Map(
     object.tabularSections.map((section) => [
       section.name,
@@ -595,7 +611,8 @@ async function runHook(
       ...(source === undefined
         ? {}
         : { source: { object: refOf(source.target), id: source.id } }),
-      draft: candidate as FillDraft<object>,
+      // Власна копія: змінене на місці повз результат не потрапить у відповідь.
+      draft: structuredClone(candidate) as FillDraft<object>,
     })
   )
   const refuse = (error: unknown): never => {

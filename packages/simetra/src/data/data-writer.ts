@@ -333,16 +333,19 @@ export interface DataWriter {
    * repeated by itself, `command.busy` included.
    *
    * Pass every working value a write of the record takes: `create` for
-   * `{ new: true }`, `update` for `{ id }`; `null` is an erased value. An
-   * `autotime` date may be a day without a time, both ways. `cause.changed` is in
-   * the order of the last change. Aborting `options.signal` rejects with its
-   * reason. Rejects, before the transport, for a caller error, as a `DataError`:
-   * `data.unknown-object`, `data.unknown-attribute`, `data.unknown-section`,
-   * `data.fill-request-invalid` for a target that names no record or `values`
-   * that are not an object, `data.line-key-invalid`,
-   * `data.perform-payload-invalid` and
-   * `data.perform-root-tabular-sections` as in {@link perform},
-   * `data.value-not-copyable` as in {@link update}.
+   * `{ new: true }`, `update` for `{ id }`; `null` is an erased value. A header
+   * attribute of `content` the operation does not write is
+   * `data.field-not-writable`, and one of a line is `data.unknown-attribute`,
+   * both as in {@link perform}; an attribute only `cause.changed` names is not
+   * refused for it. An `autotime` date may be a day without a time, both ways.
+   * `cause.changed` is in the order of the last change. Aborting
+   * `options.signal` rejects with its reason. Rejects, before the transport, for
+   * a caller error, as a `DataError`: `data.unknown-object`,
+   * `data.unknown-attribute`, `data.unknown-section`,
+   * `data.field-not-writable`, `data.fill-request-invalid` for a target that
+   * names no record or `values` that are not an object, `data.line-key-invalid`,
+   * `data.perform-payload-invalid` and `data.perform-root-tabular-sections` as
+   * in {@link perform}, `data.value-not-copyable` as in {@link update}.
    */
   fill(request: FillRequest, options?: FillOptions): Promise<FillOutcome>
 }

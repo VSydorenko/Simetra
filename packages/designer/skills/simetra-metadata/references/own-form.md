@@ -221,8 +221,9 @@ const fill: FillPorts["fill"] = ({ key, cause, content }, options) =>
 | `state.fill` | What to do |
 | --- | --- |
 | `opening` | the new record is not filled yet: show the fields without inputs (`change` answers `"filling"`) and no save |
-| `status: "asking"` | with `opening` or `waits` say that the values are on the way (`state.filling`) |
+| `status: "asking"` | with `opening`, `waits` or `retrying` say that the values are on the way (`state.filling`) |
 | `waits` | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again. A failure, a new edit or a hidden row drops it, and nothing is saved: the person presses again |
+| `dropped` | a save that waited was dropped: say that nothing is saved yet (`state.notSaved`), until the next press |
 | `status: "failed"` | say `error` and offer `retry`; after `opening` it is the only way on, otherwise the next save writes at once |
 
 An answer never overwrites what the person changed after the request: the form

@@ -6,6 +6,7 @@
  */
 export const en = {
   "state.filling": "Filling in the values…",
+  "state.notSaved": "Nothing is saved yet. Press the button again.",
   "state.pending": "Saving…",
   "state.unknown": "Checking the result…",
   "state.failed": "Not saved",
@@ -191,6 +192,7 @@ export const en = {
   "filter.starts": "starts with",
   "filter.eq": "equals",
   "filter.in": "one of",
+  "filter.except": "except",
   "filter.range": "range",
   "filter.empty": "is empty",
   "filter.more": "and more:",
@@ -282,6 +284,7 @@ export const en = {
   "register.records": "Records",
   "register.all": "All records",
   "register.inForce": "In force on",
+  "register.acts": "In force",
   "register.date": "Date",
   "register.document": "Document",
   "register.empty": "There is nothing here yet",
@@ -463,6 +466,7 @@ export type MessageKey = keyof typeof en
 /** Platform UI texts in Ukrainian. */
 export const uk: Record<MessageKey, string> = {
   "state.filling": "Значення заповнюються…",
+  "state.notSaved": "Ще нічого не збережено. Натисніть кнопку ще раз.",
   "state.pending": "Зберігається…",
   "state.unknown": "Перевіряємо результат…",
   "state.failed": "Не збережено",
@@ -644,6 +648,7 @@ export const uk: Record<MessageKey, string> = {
   "filter.starts": "починається з",
   "filter.eq": "дорівнює",
   "filter.in": "одне з",
+  "filter.except": "крім",
   "filter.range": "діапазон",
   "filter.empty": "порожнє",
   "filter.more": "ще",
@@ -732,6 +737,7 @@ export const uk: Record<MessageKey, string> = {
   "register.records": "Записи",
   "register.all": "Усі записи",
   "register.inForce": "Чинні на дату",
+  "register.acts": "Діє",
   "register.date": "Дата",
   "register.document": "Документ",
   "register.empty": "Тут ще нічого немає",
