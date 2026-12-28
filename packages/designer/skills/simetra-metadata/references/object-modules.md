@@ -185,9 +185,7 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   the line (`rowId`).
 - `previous` of a change is what stood there at the last answer. It is a hint of the form,
   not a fact of the database: judge no right, refusal or write by it, and work
-  without it. Absent means unknown or a new line: then a new date
-  leaves a price that is not empty. If the price in the source changed since, the hook takes its own old price for a
-  typed one and leaves it.
+  without it. Absent means unknown or a new line.
 - `draft` is the whole record: for `new` the defaults under what the caller
   gave, for `change` the values of the form over the stored row. An erased value
   is `null`, also on a required attribute. `date` may be a day, a moment or absent.
