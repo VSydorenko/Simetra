@@ -31,6 +31,7 @@ import {
   usualOrder,
   type RegisterSearch,
 } from "./register-address"
+import { useOpenRecord, type RegisterRecordPlace } from "./open-record"
 import { registerColumns } from "./register-columns"
 import { RegisterStatus, RegisterTable } from "./register-table"
 import { SliceSwitch } from "./slice-switch"
@@ -56,6 +57,12 @@ export interface RegisterHostProps {
     change: (latest: RegisterSearch) => RegisterSearch,
     options: { replace: boolean }
   ): Promise<RegisterSearch> | void
+  /**
+   * The record open in its form and how to open and to close it. `registerRoute`
+   * gives it from the state of the history entry, so «Back» closes the form.
+   * Without it the host keeps the open record itself.
+   */
+  record?: RegisterRecordPlace
 }
 
 /** The register by its logical name; a `TypeError` outside the client catalog. */
@@ -92,6 +99,7 @@ export const preloadRegisterColumns = (
  */
 export function RegisterHost(props: RegisterHostProps): ReactElement {
   const register = registerOf(useCatalogIndex(), props.register)
+  const record = useOpenRecord(props.register, props.record)
   // Рядки читаються вже зараз, поруч із вибором: запит від нього не залежить.
   return createElement(ChosenDocument<"listVariant">, {
     kind: "listVariant",
@@ -102,6 +110,7 @@ export function RegisterHost(props: RegisterHostProps): ReactElement {
         // Інший регістр — інший екран: ні відбору, ні вибору старого.
         key: register.id,
         ...props,
+        record,
         entry: register,
         choice,
       }),
@@ -110,6 +119,7 @@ export function RegisterHost(props: RegisterHostProps): ReactElement {
 
 function RegisterScreen(
   props: RegisterHostProps & {
+    record: RegisterRecordPlace
     entry: CatalogEntryRegister
     choice: ChosenDocumentChoice<"listVariant">
   }

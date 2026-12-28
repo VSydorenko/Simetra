@@ -1,11 +1,13 @@
 import type { AnyRouter, RouterHistory } from "@tanstack/react-router"
 import { useRouterState } from "@tanstack/react-router"
 import { useEffect } from "react"
+import type { CatalogEntryRegister } from "simetra/model"
 import type {
   ExitBy,
   ExitGuard,
   NavigationAdapter,
   ProceedExit,
+  RegisterRecord,
 } from "simetra/ui"
 
 type RouteLike = {
@@ -68,7 +70,109 @@ interface ListBehind {
  * звідти показали б чужі дані.
  */
 export interface RecordOver {
-  simetraRecord?: { object: string; key: string; from?: string }
+  simetraRecord?: { object: string; from?: string } & (
+    | { key: string }
+    | {
+        record: RegisterRecord
+        /** Завантаження сторінки, яке запис відкрило ({@link pageLoadOf}). */
+        page: string
+      }
+  )
+}
+
+const pageLoads = new WeakMap<AnyRouter, string>()
+
+/**
+ * Мітка завантаження сторінки: роутер у нього один. Стан історії переживає F5, а
+ * форма запису регістра — ні: набране зникло, і відкрита сама вона вдавала б,
+ * що ні.
+ */
+export function pageLoadOf(router: AnyRouter): string {
+  const known = pageLoads.get(router)
+  if (known !== undefined) return known
+  // Не `crypto.randomUUID`: без https його в браузері немає.
+  const made = Math.random().toString(36).slice(2)
+  pageLoads.set(router, made)
+  return made
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** Просте значення JSON, а посилання на кілька об'єктів — тип і ключ. */
+function isKeyValue(value: unknown, isPair: boolean): boolean {
+  if (value === null) return true
+  if (isPair)
+    return (
+      isRecord(value) &&
+      Object.keys(value).length === 2 &&
+      typeof value.type === "string" &&
+      typeof value.id === "string"
+    )
+  return (
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  )
+}
+
+/**
+ * Запис, відкритий над сторінкою регістра, — текстом JSON `RegisterRecord`:
+ * той самий запис дає той самий текст. Стан судиться як чужий вхід: лише
+ * реквізити ключа цього регістра, лише прості значення.
+ */
+export function registerRecordOver(
+  state: object,
+  register: CatalogEntryRegister,
+  page: string
+): string | undefined {
+  const { simetraRecord: over } = state as { simetraRecord?: unknown }
+  if (
+    !isRecord(over) ||
+    over.object !== `${register.kind}.${register.name}` ||
+    over.page !== page ||
+    !isRecord(over.record) ||
+    register.records === undefined
+  )
+    return undefined
+  const [part, ...others] = Object.keys(over.record)
+  if (others.length > 0 || (part !== "key" && part !== "initial"))
+    return undefined
+  const values = over.record[part]
+  if (!isRecord(values)) return undefined
+  const { columns, key: physical } = register.records
+  const key = columns.filter(({ column, pair }) =>
+    [column, pair?.typeColumn].some(
+      (one) => one !== undefined && physical.includes(one)
+    )
+  )
+  const named = key.filter(({ name }) => Object.hasOwn(values, name))
+  if (
+    named.length !== Object.keys(values).length ||
+    !named.every(({ name, pair }) =>
+      isKeyValue(values[name], pair !== undefined)
+    )
+  )
+    return undefined
+  // Частина ключа — не запис, а набір: зміна чи видалення зачепили б їх усі.
+  // Носія скоупу людина не обирає, його знає й сам екран.
+  const isWhole = key.every(
+    (one) => one.service === true || named.includes(one)
+  )
+  if (part === "key" && !isWhole) return undefined
+  return JSON.stringify({
+    [part]: Object.fromEntries(
+      named.map(({ name, pair }) => {
+        const value = values[name]
+        return [
+          name,
+          pair !== undefined && isRecord(value)
+            ? { type: value.type, id: value.id }
+            : value,
+        ]
+      })
+    ),
+  })
 }
 
 /**
@@ -84,7 +188,7 @@ export function recordOver(state: object, object: string): string | undefined {
     : undefined
 }
 
-/** Адреса списку, над якою відкрито запис; її лише порівнюють. */
+/** Адреса сторінки, над якою відкрито запис; її лише порівнюють. */
 export const openedFrom = (state: object): unknown =>
   (state as { simetraRecord?: { from?: unknown } }).simetraRecord?.from
 

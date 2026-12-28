@@ -5,6 +5,7 @@ import {
   useParams,
   useRouter,
   useSearch,
+  type AnyRouter,
 } from "@tanstack/react-router"
 import { createElement, useCallback, type ReactElement } from "react"
 import { dayInZone, type Filter, type OrderBy } from "simetra/model"
@@ -29,8 +30,14 @@ import {
   type ReportDescriptor,
 } from "./app"
 import type { SimetraRouterContext } from "./context"
-import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
-import { RecordsOver } from "./record-window"
+import {
+  isSamePath,
+  pageLoadOf,
+  recordOver,
+  registerRecordOver,
+  type NewRecordSearch,
+} from "./navigation"
+import { RecordsOver, useRegisterRecordOver } from "./record-window"
 import { ReportPage as ReportPageHost } from "./report-page"
 
 declare module "@tanstack/react-router" {
@@ -103,7 +110,7 @@ const listSearch = ({ sort, filter, q }: ListSearch): ListSearch => ({
  */
 function usePageSearch<Search extends object>(
   pick: (search: Search) => Search,
-  isOver?: (state: object) => boolean
+  isOver: (state: object, router: AnyRouter) => boolean
 ) {
   const search = useSearch({ strict: false }) as Search
   const navigate = useNavigate()
@@ -118,7 +125,7 @@ function usePageSearch<Search extends object>(
       // Людина вже йде на іншу сторінку, а ця ще на екрані, доки та
       // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
       if (!isSamePath(router.latestLocation.pathname, here)) return settled()
-      const over = isOver?.(router.latestLocation.state) === true
+      const over = isOver(router.latestLocation.state, router)
       await navigate({
         to: ".",
         search: (all: Search) => {
@@ -127,11 +134,12 @@ function usePageSearch<Search extends object>(
           // Параметри застосунку лишаються; `undefined` з адреси зникає.
           return { ...all, ...Object.fromEntries(gone), ...change(own) }
         },
-        // Поруч із відкритим записом список живий: нова адреса без стану
+        // Поруч із відкритим записом сторінка жива: нова адреса без стану
         // закрила б його. Запис лишається, тож це не вихід, і сторож картки
         // не питає; а новий запис історії «Назад» проходив би, не
         // закриваючи запису.
-        ...(isOver === undefined ? {} : { state: true, ignoreBlocker: over }),
+        state: true,
+        ignoreBlocker: over,
         replace: replace || over,
       } as never)
       return settled()
@@ -351,6 +359,8 @@ const registerSearch = ({
 export function registerRoute(register: RegisterDescriptor) {
   // Дескриптор звіряється на рівні модуля: хибний маршрут падає на імпорті.
   const { entry, catalog, timezone } = registerOf(register)
+  const isOver = (state: object, router: AnyRouter) =>
+    registerRecordOver(state, entry, pageLoadOf(router)) !== undefined
   return {
     // Лише бере своє: хибне судить `RegisterHost`, бо людина має про нього дізнатись.
     validateSearch: (search: Record<string, unknown>): RegisterSearch =>
@@ -371,10 +381,18 @@ export function registerRoute(register: RegisterDescriptor) {
       staleReloadMode: "blocking" as const,
     },
     component: function RegisterPage(): ReactElement {
-      const { search, onSearch } = usePageSearch(registerSearch)
+      const { here, search, onSearch } = usePageSearch(registerSearch, isOver)
+      const record = useRegisterRecordOver(entry, here)
       const { today } = useLoaderData({ strict: false }) as { today: string }
       return createElement(RegisterHost, {
-        ...{ register: register.ref, page: true, today, search, onSearch },
+        ...{
+          register: register.ref,
+          page: true,
+          today,
+          search,
+          onSearch,
+          record,
+        },
       })
     },
     ssr: true as const,
