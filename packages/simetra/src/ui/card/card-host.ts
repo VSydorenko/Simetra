@@ -46,6 +46,7 @@ import {
   exitAnswer,
   isTabularTooLarge,
   linesInOrder,
+  refusalReasons,
   type CardDraftState,
   type FormAction,
   type FormChange,
@@ -104,7 +105,9 @@ import {
   PostingNote,
   canBePosted,
   closedByPosting,
+  RefusalReasons,
   refusalLead,
+  toldWithoutPlace,
   useRefusalPlace,
   useRecordKeyTaken,
   useShortage,
@@ -914,7 +917,15 @@ function Status(
   const place = useRefusalPlace(props.object, entry, refusal)
   const shortage = useShortage(refusal, props.rowScope)
   const taken = useRecordKeyTaken(refusal)
-  const reason = shortage ?? taken
+  const several = refusal !== undefined && refusalReasons(refusal).length > 1
+  const reason = several
+    ? {
+        detail: createElement(RefusalReasons, {
+          ...{ object: props.object, entry, refusal },
+        }),
+        alone: true,
+      }
+    : (shortage ?? taken)
   // Причину каже смуга відмови: назва стану поруч повторила б її.
   const told =
     refusal !== undefined &&
@@ -963,18 +974,16 @@ function Status(
       { "data-hint": name },
       createElement(Text, { messageKey })
     )
-  // «Заповніть це поле» без назви поля нічого не каже: лишається загальний текст.
   const said =
-    refusal?.code === "command.constraint" &&
-    refusalField === undefined &&
-    place === undefined
-      ? { ...refusal, kind: undefined }
+    refusal !== undefined && refusalField === undefined && place === undefined
+      ? toldWithoutPlace(refusal)
       : refusal
   return createElement(HostStatus, {
     view,
     refusal: said,
     refusalObject: entry,
-    refusalField: refusalField ?? place,
+    // Кожна з кількох причин називає своє місце сама.
+    refusalField: several ? undefined : (refusalField ?? place),
     refusalLead: refusalLead(refusal, draft),
     refusalDetail: reason?.detail,
     refusalDetailAlone: reason?.alone,

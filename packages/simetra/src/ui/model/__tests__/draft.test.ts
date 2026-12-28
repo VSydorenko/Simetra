@@ -960,7 +960,10 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
   // Для шапки сервер дає лише `attributes`, без шляху.
   it.each<CommandError>([
     { code: "command.constraint", kind: "notNull", attributes: ["title"] },
-    { code: "command.rejected", path: "title", pathKind: "attribute" },
+    {
+      code: "command.rejected",
+      problems: [{ code: "fill.required", path: "title" }],
+    },
   ])(
     "$code про поле шапки стоїть біля нього, доки поле не правлено",
     (named) => {
@@ -994,6 +997,26 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
       expect(store.view(facts).error).toBeUndefined()
     }
   )
+
+  // Друга причина може місця не мати: біля поля вона зникла б мовчки.
+  it.each([
+    ["обидві з місцем", { code: "b", path: "notes" }],
+    ["друга без місця", { code: "b" }],
+  ])("кілька причин каже картка, а не поле: %s", (_, second) => {
+    const error = {
+      code: "command.rejected",
+      problems: [{ code: "a", path: "title" }, second],
+    } as CommandError
+    const store = draftSteps()
+    edit(store, "title", "", 5)
+    store.apply({ type: "sent" })
+    store.apply({ type: "refused" })
+    expect(problemsOf(store.now(), error, catalogEntry())).toMatchObject({
+      fieldErrors: {},
+      sectionErrors: {},
+      error,
+    })
+  })
 
   it("правки рядків — власна робота: відмова рядка не показана, «Повторити» немає", () => {
     const facts = factsOver(rowRefused())
