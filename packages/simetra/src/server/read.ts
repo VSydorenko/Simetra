@@ -607,6 +607,12 @@ export type GroupValues = (
  */
 export interface GroupLevels {
   levels: readonly (readonly string[])[]
+  /**
+   * How many first groups are groups of rows; those after them are groups of
+   * columns, and a level is a start of the rows with a start of the columns.
+   * Absent — all of them are of rows.
+   */
+  rowGroups?: number
   max: number
   values?: GroupValues
   /**
@@ -721,6 +727,7 @@ function groupsPlan(
   { params, bind }: ReturnType<typeof binder>,
   {
     levels: names,
+    rowGroups = query.groupBy.length,
     max,
     values,
     recorder,
@@ -865,11 +872,19 @@ function groupsPlan(
   }
   if (rows?.reach !== undefined && planned.length > 0) {
     // Число груп рівня рядка; порожня вибірка підсумку не ховає.
-    const depth = [
-      planned.length,
-      ...planned.map((k) => `GROUPING(${k.columns[0]})`),
-    ].join(" - ")
-    shown = `, coalesce(pg_catalog.max(t.${ident(rows.reach)}), 0) >= ${depth} AS shown`
+    const reached = (name: string, groups: readonly GroupKey[]) =>
+      `coalesce(pg_catalog.max(t.${ident(name)}), 0) >= ${[
+        groups.length,
+        ...groups.map((k) => `GROUPING(${k.columns[0]})`),
+      ].join(" - ")}`
+    // Два окремі найбільші чесні: з двох глибин рядків згорнутого одна не
+    // менша за іншу в обох боках, тож обидва досягає той самий рядок.
+    shown = `, ${[
+      reached(rows.reach, planned.slice(0, rowGroups)),
+      ...(rows.across === undefined
+        ? []
+        : [reached(rows.across, planned.slice(rowGroups))]),
+    ].join(" AND ")} AS shown`
   }
   const text = `SELECT ${key} AS key, ${count} AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
   if (values === undefined) {

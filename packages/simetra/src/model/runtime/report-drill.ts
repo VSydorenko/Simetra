@@ -75,6 +75,8 @@ export interface ReportDrillGroup {
 /** What a cell of a report is drilled down with. */
 export interface ReportDrill extends ReportCellPlace {
   group: ReportDrillGroup
+  /** The place of the part of the cell in `parts`: each has its own measures. */
+  part: number
 }
 
 /** New settings, or why there are none. */
@@ -225,6 +227,7 @@ function grouped(
  */
 export function reportDrillSettings({
   group,
+  part,
   ...place
 }: ReportDrill): ReportDrillResult {
   if (!place.columns.has(group.field))
@@ -236,7 +239,7 @@ export function reportDrillSettings({
     {
       ...settings,
       parts: [{ rows: [{ groups: [group] }] }],
-      measures: settings.parts[0]!.measures ?? settings.measures,
+      measures: settings.parts[part]!.measures ?? settings.measures,
     },
     group
   )

@@ -8,7 +8,7 @@ import {
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
-import { prepareReport } from "../report"
+import { prepareReport, reportCrossing } from "../report"
 
 // Звірка запиту звіту (спека звітів §5.3, кейс 13 — частина до бази).
 // Фікстура — звіт повної фікстури (каталог регістрів буває лише з функціями
@@ -100,6 +100,13 @@ const resolved = (result: ReturnType<typeof prepareReport>) => {
   return result
 }
 
+/** Те, що читає оператор чисел: перетин першого блоку рядків і колонок. */
+const crossed = (result: ReturnType<typeof prepareReport>) => {
+  const whole = resolved(result)
+  const part = whole.parts[0]!
+  return reportCrossing(whole, part, part.rows[0]!, part.cols[0])
+}
+
 const refusal = (path: string, reason?: string) => ({
   error: {
     code: "command.invalid",
@@ -144,7 +151,7 @@ describe("prepareReport: the resolved form", () => {
   })
 
   it("names the source attributes and takes the components of derived measures", () => {
-    const result = resolved(
+    const result = crossed(
       run(
         settings({
           parts: [{ rows: groups(field("company"), field("item")) }],
@@ -469,7 +476,7 @@ describe("prepareReport: the period and the document", () => {
   }
 
   it("groups by a field with its step, over the turnovers by period", () => {
-    const result = resolved(
+    const result = crossed(
       run(settings(list(step("year"), { field: field("item") }, step("month"))))
     )
     expect(result.groups).toEqual([
@@ -488,7 +495,7 @@ describe("prepareReport: the period and the document", () => {
 
   it("the document in a group or a filter asks for the rows by document", () => {
     const of = (change: Partial<ReportSettings>) =>
-      resolved(run(settings(change), turnovers()))
+      crossed(run(settings(change), turnovers()))
     expect(of(list(recorder(), step("year"))).time).toMatchObject({
       periodicity: "recorder",
       step: "year",
@@ -576,6 +583,19 @@ describe("prepareReport: the period and the document", () => {
     )
   })
 
+  it("refuses a balance by periods of rows across two blocks of columns", () => {
+    const parts = [
+      {
+        rows: [{ groups: [step("month")] }],
+        cols: [...groups(field("item")), ...groups(field("company"))],
+      },
+    ]
+    expect(run(settings({ parts }))).toEqual(
+      refusal("settings.parts.0.cols.1", "report-blocks-balance")
+    )
+    expect(run(settings({ parts }), turnovers())).not.toHaveProperty("error")
+  })
+
   it("refuses the document that the catalog does not have", () => {
     const catalog = structuredClone(compiled)
     catalog.objects = catalog.objects.filter((o) => o.name !== "Sale")
@@ -591,35 +611,12 @@ describe("prepareReport: the period and the document", () => {
   })
 })
 
-describe("prepareReport: what the engine does not form yet", () => {
-  const list = () => ({ rows: groups(field("company")) })
-  const block = { groups: [] }
-
-  it.each<[string, () => Partial<ReportSettings>, string]>([
-    ["a second part", () => ({ parts: [list(), list()] }), "parts.1"],
-    [
-      "columns",
-      () => ({ parts: [{ rows: [block], cols: list().rows }] }),
-      "parts.0.cols",
-    ],
-    [
-      "a second block of rows",
-      () => ({ parts: [{ rows: [block, block] }] }),
-      "parts.0.rows.1",
-    ],
-  ])("%s", (_, change, path) => {
-    expect(run(settings(change()))).toEqual(
-      refusal(`settings.${path}`, "report-unsupported")
-    )
-  })
-})
-
 describe("prepareReport: own measures of the part", () => {
   const part = (measures: string[]) => ({
     parts: [{ rows: groups(field("company")), measures }],
   })
   it("replace the shared ones, and are judged like them", () => {
-    const { shown, measures } = resolved(
+    const { shown, measures } = crossed(
       run(settings(part([measure("closing")])))
     )
     expect(shown).toEqual([measure("closing")])
