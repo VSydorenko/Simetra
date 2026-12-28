@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "3b5f21311c4c4b69a3c67408dcbec6481d396c6b6fd4674ac3ae31ea7ee91254",
+  "snapshotHash": "4b175545b7dab316f589fe23276372ab64b768ac0e6834c1c625572e096969ff",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -262,6 +262,10 @@
             "schema": "app",
             "name": "stock_balance"
           },
+          "rows": {
+            "schema": "app",
+            "name": "stock_balance_rows"
+          },
           "parameters": [
             "at",
             "recorder",
@@ -414,6 +418,10 @@
           "function": {
             "schema": "app",
             "name": "stock_turnovers_by_period"
+          },
+          "rows": {
+            "schema": "app",
+            "name": "stock_turnovers_by_period_rows"
           },
           "parameters": [
             "from",
@@ -775,6 +783,10 @@
             "schema": "app",
             "name": "sales_turnovers"
           },
+          "rows": {
+            "schema": "app",
+            "name": "sales_turnovers_rows"
+          },
           "parameters": [
             "from",
             "to"
@@ -846,6 +858,10 @@
           "function": {
             "schema": "app",
             "name": "sales_turnovers_by_period"
+          },
+          "rows": {
+            "schema": "app",
+            "name": "sales_turnovers_by_period_rows"
           },
           "parameters": [
             "from",
@@ -1026,7 +1042,13 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "opening",
-          "column": "quantity_opening"
+          "column": "quantity_opening",
+          "time": {
+            "opening": "quantity_opening",
+            "balance": "quantity",
+            "receipt": "quantity_receipt",
+            "expense": "quantity_expense"
+          }
         },
         {
           "id": "8506bb7a-d01e-4bab-9bd3-669946f04b21",
@@ -1038,7 +1060,10 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "receipt",
-          "column": "quantity_receipt"
+          "column": "quantity_receipt",
+          "time": {
+            "turnover": "quantity_receipt"
+          }
         },
         {
           "id": "439f3f91-d7ae-444c-b86a-cd984469751c",
@@ -1050,7 +1075,10 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "expense",
-          "column": "quantity_expense"
+          "column": "quantity_expense",
+          "time": {
+            "turnover": "quantity_expense"
+          }
         },
         {
           "id": "1150b214-c419-4608-a8b5-05148f6320f5",
@@ -1062,7 +1090,13 @@
           "source": "0c079537-1e13-459e-8d29-996f11353ee7",
           "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
           "value": "closing",
-          "column": "quantity_closing"
+          "column": "quantity_closing",
+          "time": {
+            "opening": "quantity_opening",
+            "balance": "quantity",
+            "receipt": "quantity_receipt",
+            "expense": "quantity_expense"
+          }
         }
       ],
       "variants": [
@@ -1142,7 +1176,7 @@
           "format": []
         }
       ],
-      "readHash": "134e838621a5b7624ca8248a8a381863baacdeff0f345f27dea765e821bdbd0a"
+      "readHash": "09ed9b8999a3d66d53c4ee168cee779c2512c4224dc3c897d6288782628b8937"
     },
     {
       "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
@@ -1204,7 +1238,10 @@
           "source": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
           "resource": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
           "value": "turnover",
-          "column": "quantity"
+          "column": "quantity",
+          "time": {
+            "turnover": "quantity"
+          }
         }
       ],
       "variants": [
@@ -1323,7 +1360,7 @@
           "format": []
         }
       ],
-      "readHash": "b9e3694d366c16bbcedd06cd01b25ea6d128c006cf939b5e2e751f71cdea382f"
+      "readHash": "bccdc10aa1ad7353a74777720e4d30af93edbb414efe88f78a97f872797b9020"
     }
   ],
   "objects": [
