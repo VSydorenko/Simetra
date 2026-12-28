@@ -1,7 +1,11 @@
 import {
   formulaMeasures,
   keyColumnAttribute,
+  REPORT_PERIOD_STEPS,
+  REPORT_STANDARD_FIELDS,
+  reportRecorderAvailable,
   reportRef,
+  reportStandardColumns,
   reportVariantSettings,
   standardElementId,
   type LocalizedString,
@@ -13,6 +17,7 @@ import {
   type ReportSettings,
   type RuntimeRegister,
   type RuntimeReport,
+  type ReportPeriodStep,
   type SearchMode,
 } from "simetra/model"
 import { operationsOf, verbsOf, type AgentVerb } from "./verbs"
@@ -149,9 +154,15 @@ interface AgentReportElement {
   description?: LocalizedString
 }
 
-/** A field to group and to filter by, with the form of its values. */
+/**
+ * A field to group and to filter by, with the form of its values. Beside the
+ * declared fields a report has `period` and `recorder` (the document).
+ */
 export type AgentReportField = AgentReportElement &
-  Omit<AgentColumnDescription, "name">
+  Omit<AgentColumnDescription, "name"> & {
+    /** Of `period`: a group by it names one of these as its `step`. */
+    steps?: readonly ReportPeriodStep[]
+  }
 
 export interface AgentReportMeasure extends AgentReportElement {
   /** The resource it sums and which value of it: `opening`, `receipt`, … */
@@ -394,14 +405,33 @@ export function describeReport(
     name: e.name,
     ...labelsOf(e),
   })
+  // Стандартних полів в оголошенні звіту немає: `id` виводиться з `id` звіту,
+  // а форма — з колонки оборотів за періодом. `recorder`, який запит відхилив
+  // би, не названо.
+  const standard = reportStandardColumns(registers[0]!)
+  const available = reportRecorderAvailable(standard.recorder, (ref) =>
+    catalog.objects.some((o) => o.kind === ref.kind && o.name === ref.name)
+  )
+  const standardFields = REPORT_STANDARD_FIELDS.filter(
+    (name) => name !== "recorder" || available
+  ).map((name): AgentReportField => ({
+    ...columnOf(catalog, standard[name]),
+    id: standardElementId(r.id, { logicalName: name }),
+    name,
+    ...labelsOf(standard[name]),
+    ...(name === "period" ? { steps: REPORT_PERIOD_STEPS } : {}),
+  }))
   return {
     ...summarizeReport(r),
     registers: registers.map(refOf),
-    // Поле без колонки в джерелі запит відхиляє, тож його й не названо.
-    fields: r.fields.flatMap((field) => {
-      const form = columnForm(field)
-      return form === undefined ? [] : [{ ...form, ...element(field) }]
-    }),
+    fields: [
+      // Поле без колонки в джерелі запит відхиляє, тож його й не названо.
+      ...r.fields.flatMap((field) => {
+        const form = columnForm(field)
+        return form === undefined ? [] : [{ ...form, ...element(field) }]
+      }),
+      ...standardFields,
+    ],
     measures: r.measures.map((measure) => {
       if ("formula" in measure)
         return {
