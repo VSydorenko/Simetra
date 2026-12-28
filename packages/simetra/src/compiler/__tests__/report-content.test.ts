@@ -587,6 +587,10 @@ describe("replaces against the base state", () => {
       expect(await judged(was, replaced(was, "warehouse", [OLDER]))).toEqual(
         value("Ref Catalog.Organization", "Ref Document.Receipt")
       )
+      // Чужий наступник старого не переймає: порада назвати й OLDER була б хибна.
+      expect(await judged(was, replaced(was, "warehouse", [PRODUCT]))).toEqual(
+        value("Ref Catalog.Organization", "Ref Document.Receipt")
+      )
     })
 
     it("is not advised to a field that took another object", async () => {
