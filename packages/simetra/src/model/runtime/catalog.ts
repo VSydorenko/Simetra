@@ -987,6 +987,11 @@ export const runtimeObjectSchema = catalogEntrySchema
      */
     basedOn: z.array(z.guid()).min(1).optional(),
     /**
+     * The object has a module file (`<Name>.module.ts`): a host that is given
+     * no module for it does not start.
+     */
+    hasModule: z.literal(true).optional(),
+    /**
      * Роль умовного `publicRead`: відкрито лише рядки з `published = true`
      * (Р-D1-12). Поле поруч із `publicRead`, а не замість: клієнт, що читає
      * `publicRead`, не бачить умовного об'єкта відкритим. Лише в рантаймі:

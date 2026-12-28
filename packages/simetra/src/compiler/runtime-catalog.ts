@@ -895,6 +895,9 @@ function runtimeObject(
       object.data as { saveMode?: SaveMode }
     ),
     ...fillingOf(object),
+    ...(facts.model.moduleFiles.some((m) => m.ownerObjectId === object.id)
+      ? { hasModule: true as const }
+      : {}),
     ...basedOnOf(object, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}

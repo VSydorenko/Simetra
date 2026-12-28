@@ -1,7 +1,7 @@
 // Порожній варіант шаблону (`scripts/strip-demo.mjs`): копія без демо-об'єктів
 // з власним довідником проходить `generate`, `typecheck` і збірку. Код хоста
 // демо-об'єктів не знає, тож гейт ловить кожен новий вузол, що назвав
-// демо-об'єкт поза `src/demo-config.ts` і `src/server/object-modules.ts`.
+// демо-об'єкт поза `src/demo-config.ts`.
 import { execFile } from "node:child_process"
 import { createRequire } from "node:module"
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"

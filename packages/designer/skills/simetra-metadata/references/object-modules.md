@@ -18,7 +18,7 @@ An object module is a plain object typed by the generated entity type
 import { defineObjectModule } from "simetra/model"
 import type { Catalogs } from "./generated/entities" // the compile --out file
 
-export const client = defineObjectModule<Catalogs.Client>({
+export default defineObjectModule<Catalogs.Client>({
   beforeWrite({ ctx, draft }) {
     return draft
   },
@@ -47,8 +47,21 @@ export const client = defineObjectModule<Catalogs.Client>({
   `unpublish`; `delete` raises no module event. On `markDeletion`, `publish`
   and `unpublish` the draft is empty: a returned draft with values fails with
   `command.invalid`. The mark of `markDeletion` is `ctx.mark`.
-- The host passes modules to `createCommandRuntime` (`simetra/server`) as
-  `objectModules`, keyed `"<Kind>.<Name>"` (`"Catalog.Client"`). An unknown
+- Put the module into `<Name>.module.ts` beside the metadata file of the object, as the
+  default export. `compile --out` writes `object-modules.server.ts` with the map of all
+  modules; the host passes its `objectModules` to `createCommandRuntime`
+  (`simetra/server`). Do not write the map by hand. Run the generation after you add,
+  move or delete a module file: until then neither the catalog nor the map knows it.
+  The map imports `#metadata/….module.ts`: map `"#metadata/*"` in `imports` of
+  `package.json` and set `allowImportingTsExtensions` in `tsconfig.json`.
+- Keep modules out of the browser: form code never imports a module file. TanStack Start
+  denies only `*.server.*`, and only to importers in `src/`, so extend it in `vite.config.ts`:
+  `tanstackStart({ importProtection: { include: ["src/**", "metadata/**", "generated/**"], client: { files: ["**/*.server.*", "**/*.module.ts"] } } })`.
+- A module file beside an object without hooks (a register, an enumeration) is refused by the
+  compiler (`module.object-without-hooks`).
+- An object with a module file and no module in the map fails runtime creation
+  (`object-modules.module-missing`), a module file without a default export too
+  (`object-modules.no-default`). An unknown
   object or hook key fails runtime creation, not the first command. So does a
   `filling` declared without a function (`object-modules.filling-missing`) or a
   function without the declaration (`object-modules.filling-undeclared`). A tool that has no
@@ -126,7 +139,7 @@ person changes an attribute you name. It writes nothing.
 
    ```json
    "events": [
-     { "event": "filling", "whenChanged": ["date", "lines.product"] }
+     { "event": "filling", "whenChanged": ["lines.product"] }
    ]
    ```
 
@@ -136,7 +149,7 @@ person changes an attribute you name. It writes nothing.
    the value in `beforeWrite` there.
 2. Put the function into `<Name>.module.ts` beside the metadata file. Without the file the
    compiler refuses (`events.module-missing`).
-3. Regenerate the catalogs and pass the module in `objectModules`.
+3. Regenerate the catalogs: the generated map takes the module.
 
 ```ts
 import { defineObjectModule, multiplyDecimals, sumDecimals } from "simetra/model"
@@ -148,46 +161,25 @@ const amountOf = (quantity: unknown, price: string | null) =>
     ? null
     : (multiplyDecimals(String(quantity), price, 2) ?? null)
 
-export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
+export default defineObjectModule<Documents.GoodsIssue>({
   async filling({ ctx, cause, draft }) {
-    const lines = draft.tabularSections?.lines ?? []
-    if (cause.type === "new" || lines.length === 0) return {}
-    const { changed } = cause
-    const products = lines.map(({ product }) => product)
-    const now = await pricesOf(ctx, products, draft.values?.date)
-    const dated = changed.find(
-      (one) => one.section === undefined && one.attribute === "date"
+    if (cause.type === "new") return {}
+    const chosen = new Set(
+      cause.changed.flatMap(({ attribute, rowId }) =>
+        attribute === "product" ? [idOf(rowId)] : []
+      )
     )
-    const before =
-      dated?.previous === undefined
-        ? new Map<string, string>()
-        : await pricesOf(ctx, products, dated.previous)
-    const filled = lines.map(({ ref, product, quantity, price }) => {
-      const placeOf = (attribute: string) =>
-        changed.findIndex(
-          (one) =>
-            one.section !== undefined &&
-            one.rowId === ref &&
-            one.attribute === attribute
-        )
-      const chosen = placeOf("product")
-      // `changed` is in order: a price typed after the product is the person's
-      const another =
-        chosen !== -1 &&
-        idOf(changed[chosen]!.previous) !== idOf(product) &&
-        placeOf("price") < chosen
-      const old = before.get(idOf(product))
-      // The price of the old date follows the date, an agreed one stays
-      const own =
-        dated !== undefined &&
-        (price == null ? old === undefined : Number(price) === Number(old))
-      const next =
-        another || own
-          ? (now.get(idOf(product)) ?? null)
-          : price == null
-            ? null
-            : String(price)
-      return { ref, price: next, amount: amountOf(quantity, next) }
+    const lines = draft.tabularSections?.lines ?? []
+    const isChosen = (line: (typeof lines)[number]) => chosen.has(idOf(line.ref))
+    const prices = await pricesOf(
+      ctx,
+      lines.filter(isChosen).map(({ product }) => product),
+      draft.values?.date
+    )
+    const filled = lines.map((line) => {
+      if (!isChosen(line)) return line
+      const price = prices.get(idOf(line.product)) ?? null
+      return { ...line, price, amount: amountOf(line.quantity, price) }
     })
     return {
       values: {
@@ -199,17 +191,14 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
 })
 ```
 
-- The rule of the price in the example: another product takes its own price, also over a
-  price typed before the choice; a new date changes only a price equal to the price of the
-  old date.
+- The example prices only the lines whose product was chosen. Another date leaves the prices
+  as they are: whether it should price them again is a decision of the application.
 - `cause` is `{ type: "new" }` or `{ type: "change", changed }`. `changed` lists
   every value changed since the last answer, in the order of the last change, with the key of
   the line (`rowId`).
 - `previous` of a change is what stood there at the last answer. It is a hint of the form,
   not a fact of the database: judge no right, refusal or write by it, and work
-  without it. Absent means unknown or a new line: then a new date
-  leaves a price that is not empty. If the price in the source changed since, the hook takes its own old price for a
-  typed one and leaves it.
+  without it. Absent means unknown or a new line.
 - `draft` is the whole record: for `new` the defaults under what the caller
   gave, for `change` the values of the form over the stored row. An erased value
   is `null`, also on a required attribute. `date` may be a day, a moment or absent.
@@ -222,7 +211,8 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
   row or a value the write would refuse is an error of the hook
   (`command.internal`, `runtime.hook-error` with `filling-result`).
 - Return a consistent result: the price together with the amounts computed from it. Form code
-  (`<Name>.form.ts`) does not run after the answer. Keep the formula in one file for
+  (`<Name>.form.ts`) does not run after the answer. What the person entered later than
+  the change that asked is kept by the form; do not compare times in the hook. Keep the formula in one file for
   the form, `filling` and `beforeWrite`.
 - No price on that date: decide it in the hook. `null` clears the old price, an
   absent key leaves it.
@@ -252,7 +242,7 @@ new form opens filled. There is no code of the screen to write: the item needs t
 new record (`entityNewRoute`) and the right `create`.
 
 ```ts
-export const payment = defineObjectModule<Documents.Payment>({
+export default defineObjectModule<Documents.Payment>({
   async filling({ ctx, cause, source }) {
     if (cause.type !== "new" || source === undefined) return {}
     const { rows } = await ctx.read({ object: source.object, id: source.id })
@@ -403,7 +393,7 @@ transaction, and a failure rolls back everything, movements included.
   sections to the generated type:
 
   ```ts
-  export const sale = defineObjectModule<Documents.Sale>({
+  export default defineObjectModule<Documents.Sale>({
     async posting({ ctx }) {
       const { rows } = await ctx.read({
         object: ctx.object,

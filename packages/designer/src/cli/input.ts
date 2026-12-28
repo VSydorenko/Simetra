@@ -14,6 +14,7 @@ export interface CliArgs {
   yes?: boolean
   all?: boolean
   staged?: boolean
+  base?: string
   schemas?: string
   tables?: string
   "project-name"?: string

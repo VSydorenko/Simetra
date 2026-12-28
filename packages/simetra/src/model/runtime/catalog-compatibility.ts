@@ -233,6 +233,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   filling: "notJudged",
   // Старий хост відмовить новому джерелу, а в SQL оголошення не йде.
   basedOn: "notJudged",
+  // Факт про код хоста, а не про базу: звіряє його старт хоста.
+  hasModule: "notJudged",
   membership: "equal",
   numbering: "equal",
   documentBody: "equal",
