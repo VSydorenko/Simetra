@@ -456,6 +456,21 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
   return { common, valid, misuse, track }
 }
 
+/**
+ * Черга виклику `ctx.run`, не довша за строк команди. Хук вкладеної фази міг би
+ * чекати виклику, який сам стоїть за цією фазою: без межі не скінчилось би жодне.
+ */
+async function turnAfter(tx: TransactionHandle, previous: Promise<unknown>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(tx.close({ code: "command.timeout" })),
+      tx.deadline - performance.now()
+    )
+  })
+  await Promise.race([previous, late]).finally(() => clearTimeout(timer))
+}
+
 function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   const { object, op } = phase
   const { common, valid, misuse, track } = commonOf(tx, phase, scope)
@@ -504,7 +519,7 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
         // між собою не розділяє. Відмова попередньої закрила команду, тож
         // наступна не починається.
         const runs = frame.runs!
-        const turn = runs.tail.then(() =>
+        const turn = turnAfter(tx, runs.tail).then(() =>
           frames.run({ ...frame, depth }, nested)
         )
         runs.tail = turn

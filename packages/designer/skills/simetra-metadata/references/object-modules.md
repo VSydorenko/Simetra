@@ -101,7 +101,7 @@ Where to move a write:
 | a mail or a call after the commit | `ctx.afterCommit` in `onWrite` |
 
 ```ts
-export const client = defineObjectModule<Catalogs.Client>({
+export default defineObjectModule<Catalogs.Client>({
   async onWrite({ ctx }) {
     await ctx.run({
       action: "create",

@@ -1604,6 +1604,44 @@ describe("depth and queue", () => {
     ])
   })
 
+  it("ends with command.timeout when a nested hook awaits the outer call queued behind it", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout"] })
+    try {
+      let second: Promise<unknown> | undefined
+      const { db, runtime } = await withModules({
+        "Catalog.Client": {
+          async onWrite({ ctx }) {
+            const first = ctx.run(createTicket())
+            second = ctx.run(createTicket(THIRD))
+            await Promise.all([first, second])
+          },
+        },
+        "Catalog.Ticket": {
+          async onWrite() {
+            await second
+          },
+        },
+      })
+      // Без межі `run` не відповів би ніколи, тож тест його не чекає.
+      let failure: unknown
+      void failureOf(runtime.run(session, create)).then((error) => {
+        failure = error
+      })
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(failure).toEqual({
+        fate: "not_applied",
+        code: "command.timeout",
+      })
+      expect(db.calls.slice(-3)).toEqual([
+        ...ticketCreatePhase().slice(-1),
+        ROLLBACK,
+        { release: false },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("runs ctx.read in the command transaction and decodes its rows", async () => {
     const rows: unknown[] = []
     const { db, runtime } = await withModules(
