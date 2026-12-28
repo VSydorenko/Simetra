@@ -5,6 +5,10 @@ import { afterEach, expect, it } from "vitest"
 import type { CommandError } from "simetra/model"
 import { uk, type Translate } from "simetra/ui/model"
 import { testCatalog } from "../../../data/store/testing/test-runtime"
+import {
+  catalogEntryRegister,
+  registerColumn,
+} from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { HostStatus } from "../../primitives/host-status"
@@ -28,26 +32,20 @@ function said(over: object = {}, translate?: Translate) {
   const base = testCatalog()
   const catalog = {
     ...base,
-    objects: base.objects.map((o, i) =>
-      i > 0
-        ? o
-        : {
-            ...o,
-            recordKeys: [
-              {
-                register: {
-                  id: "00000000-0000-4000-8000-000000000301",
-                  ...RATES,
-                  title: { uk: "Ціни документа" },
-                },
-                fields: [
-                  { name: "item", title: { uk: "Товар" } },
-                  { name: "period", title: { uk: "Період" } },
-                ],
-              },
-            ],
-          }
-    ),
+    registers: [
+      catalogEntryRegister({
+        id: "00000000-0000-4000-8000-000000000301",
+        ...RATES,
+        title: { uk: "Ціни документа" },
+        movements: {
+          columns: [
+            registerColumn("period", "period", { title: { uk: "Період" } }),
+            registerColumn("item", "item_id", { title: { uk: "Товар" } }),
+          ],
+          key: [],
+        },
+      }),
+    ],
   }
   function Band() {
     const taken = useRecordKeyTaken(refusal)

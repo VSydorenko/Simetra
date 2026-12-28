@@ -142,6 +142,12 @@ without an `error` is refused as `command.invalid` at the cell.
 | `error` | the refusal of the server, above the section; `refusalPlaces(error, entry)` gives its line and attribute |
 | `server` | in `conflict`: the server lines beside the entered ones |
 
+`readOnly` of a `field` or a `column` in the declared form is for the view: your
+form shows the value without an input. `formLayout` from `simetra/ui/model` names
+them in `readOnly` beside `names` and `columns`; the controller does not refuse
+an input there. A value the form code wrote and the field does not take stays in
+`fieldErrors` or `lineErrors` and holds the save: show it beside the value.
+
 The refusal of a section or of a field is the same object as `state.error`: show
 `state.error` on its own only when neither a section nor `state.fieldErrors` has it.
 
@@ -168,8 +174,17 @@ application does not know, such as a new enumeration label: show `value.unknown`
 Resolve every text with `resolveText(key, { locale })` and a title with
 `resolveTitle`. For a refusal ask `applicationReason(error, { locale })` first: it
 is the reason the application gave in `ctx.reject`, ready to show. Without one
-resolve `consequenceText(error).key`. All are from `simetra/ui/model`; a React form
-may render `RefusalText` from `simetra/ui`, which does both.
+resolve `consequenceText(error, entry).key`. All are from `simetra/ui/model`; a
+React form may render `RefusalText` from `simetra/ui` with `object: entry`, which
+does both.
+
+A `command.conflict` whose `state.error.object` is another object or a register is
+not a conflict of this record: a hook of the save or of the posting wrote data
+that someone else had just changed. Nothing was saved, `state` is `"failed"`, not
+`"conflict"`, and the entered values stay, so the user presses "Save" or "Post"
+again. With `entry` the text says "related data"; without it, "someone else
+changed this". Tell the two apart by `state.state`, never by the code of the
+error.
 
 ## After a lost answer
 

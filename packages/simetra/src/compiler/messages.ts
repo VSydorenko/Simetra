@@ -1,4 +1,5 @@
 import {
+  BATCH_MAX,
   FILTER_OPERATORS,
   GROUP_BY_MAX,
   ORDER_BY_MAX,
@@ -135,7 +136,7 @@ function interfaceTargetOf(role: string | number | undefined): string {
     case "presentation.report":
       return "an object of kind Report"
     case "subsystem.object":
-      return "a catalog, a document or a report (a subsystem shows only what a person can open)"
+      return "a catalog, a document, a report or a register (a subsystem shows only what a person can open)"
     default:
       return "an object with storage (a table)"
   }
@@ -151,13 +152,23 @@ function interfaceTargetOfUk(role: string | number | undefined): string {
     case "presentation.report":
       return "об'єкт виду Report"
     case "subsystem.object":
-      return "довідник, документ або звіт (підсистема показує лише те, що людина може відкрити)"
+      return "довідник, документ, звіт або регістр (підсистема показує лише те, що людина може відкрити)"
     default:
       return "об'єкт зі сховищем (таблицею)"
   }
 }
 
 export type Locale = "en" | "uk"
+
+/**
+ * Другий шлях до SQL для записів незалежного регістра — операція `write` коду
+ * застосунку. SQL лишається завжди: операція йде під правами людини й лише в
+ * застосованій базі, яка вже має ядро запису.
+ */
+const REGISTER_WRITE_LIMITS = {
+  en: "The operation runs with the rights of its user, in each tenant separately, and only when the applied metadata already gives the register operations.write; otherwise use SQL.",
+  uk: "Операція йде під правами свого користувача, у кожному тенанті окремо, і лише коли застосовані метадані вже дають регістру operations.write; інакше — SQL.",
+}
 
 /** Вихід для рядків, які не пускає обмеження ключа запису регістра. */
 const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
@@ -172,8 +183,8 @@ const registerPeriodFix = (p: DiagnosticParams, locale: "en" | "uk") =>
           uk: `По порядку: 1) лишіть періодичність і пояс як є та скасуйте проведення документів, що записали ці рядки; 2) сплануйте й застосуйте зміну; 3) проведіть документи знову. Рядки: ${p.show}.`,
         }[locale]
       : {
-          en: `In this order: 1) before the change, as the owner of the database, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. If the time zone changes, also together with the periodicity, first apply periodicity "Second", then do step 1, then apply the time zone together with the periodicity you need.`,
-          uk: `По порядку: 1) до зміни, від власника бази, лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Якщо міняється пояс, також разом із періодичністю, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із потрібною періодичністю.`,
+          en: `In this order: 1) before the change, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. Do step 1 with SQL as the owner of the database, or with the operation write (runtime.run) in one batch: mode "replace" with the whole key in filter, period included, and empty records for each record to remove, then mode "merge" with the period at the start of the new period and with every field to keep. A batch holds up to ${BATCH_MAX} operations: send more records in several batches, name the whole key of each record and keep all operations on one key in one batch. ${REGISTER_WRITE_LIMITS.en} Records written before the table had this rule are changed only with SQL: the operation does not find a period that is not cut. If the time zone changes, also together with the periodicity, first apply periodicity "Second", then do step 1, then apply the time zone together with the periodicity you need.`,
+          uk: `По порядку: 1) до зміни лишіть на кожен ключ один запис у кожному новому періоді й поставте йому period — початок цього періоду; рядки, які треба змінити: ${p.show}; 2) сплануйте й застосуйте зміну. Крок 1 робіть SQL від власника бази або операцією write (runtime.run) одним пакетом: mode "replace" з усім ключем у filter, разом із period, і порожніми records на кожен запис, який треба прибрати, тоді mode "merge" з period на початку нового періоду й з усіма полями, які треба зберегти. Пакет вміщує до ${BATCH_MAX} операцій: більше записів надсилайте кількома пакетами, у кожного запису називайте весь ключ, а всі операції над одним ключем лишайте в одному пакеті. ${REGISTER_WRITE_LIMITS.uk} Записи, зроблені до того, як таблиця дістала це правило, змінює лише SQL: необрізаного періоду операція не знаходить. Якщо міняється пояс, також разом із періодичністю, спершу застосуйте periodicity "Second", тоді зробіть крок 1, тоді застосуйте пояс разом із потрібною періодичністю.`,
         }[locale]
 
 const registerKeyFix = (p: DiagnosticParams, locale: "en" | "uk") =>
@@ -188,8 +199,8 @@ const registerKeyFix = (p: DiagnosticParams, locale: "en" | "uk") =>
           uk: `Скасуйте проведення документів, доки на ключ лишиться один запис, або залиште поле в ключі. Повторені ключі: ${p.show}.`,
         }[locale]
       : {
-          en: `As the owner of the database, leave one record per key, or keep the field in the key. The repeated keys: ${p.show}.`,
-          uk: `Від власника бази лишіть на кожен ключ один запис або залиште поле в ключі. Повторені ключі: ${p.show}.`,
+          en: `Leave one record per key, or keep the field in the key. The repeated keys: ${p.show}. Remove the extra records with SQL as the owner of the database, or with the operation write (runtime.run): mode "replace" with empty records and the whole present key in filter, period included if the register has one; without the period the operation deletes the whole history of the key. ${REGISTER_WRITE_LIMITS.en}`,
+          uk: `Лишіть на кожен ключ один запис або залиште поле в ключі. Повторені ключі: ${p.show}. Зайві записи приберіть SQL від власника бази або операцією write (runtime.run): mode "replace" з порожніми records і всім теперішнім ключем у filter, разом із period, якщо регістр його має; без періоду операція видалить усю історію ключа. ${REGISTER_WRITE_LIMITS.uk}`,
         }[locale]
 
 /** Чому рядки знайшов лише раннер. */
@@ -1374,11 +1385,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "attribute.max-bytes-not-allowed": {
-    en: () => "A register attribute cannot set maxBytes",
-    uk: () => "Реквізит регістра не може задавати maxBytes",
+    en: () =>
+      "An attribute of a register that posting writes cannot set maxBytes",
+    uk: () =>
+      "Реквізит регістра, який пише проведення, не може задавати maxBytes",
     hint: {
-      en: "Remove maxBytes: no command input carries register rows, so the field would have no effect.",
-      uk: "Приберіть maxBytes: жоден вхід команди не несе рядків регістра, тож поле нічого б не робило.",
+      en: "Remove maxBytes: it limits a command input, and only posting writes the rows of an accumulation register or a register with writeMode RecorderSubordinate. An independent information register may set it.",
+      uk: "Приберіть maxBytes: він обмежує вхід команди, а рядки регістра накопичення й регістра з writeMode RecorderSubordinate пише лише проведення. Незалежний регістр відомостей може його задавати.",
     },
   },
   "attribute.choice-not-allowed": {
@@ -3163,6 +3176,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `${p.reason === "removed" ? `Приберіть запис standard з "removed" у presentation.commands об'єкта або приберіть пункт` : "Назвіть команду об'єкта або приберіть пункт"}. ${p.commands ? `Команди об'єкта: ${p.commands}.` : "В об'єкта немає команд: приберіть пункт."}`,
     },
   },
+  "interface.subsystem-register-unread": {
+    en: (p) =>
+      `${p.kind} "${p.name}" is not in the client catalog: no document of its recorderTypes is there, so the subsystem item would open nothing`,
+    uk: (p) =>
+      `${p.kind} "${p.name}" немає в каталозі клієнта: там немає жодного документа з його recorderTypes, тож пункт підсистеми нічого не відкрив би`,
+    hint: {
+      en: "A subsystem names only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the item.",
+      uk: "Підсистема називає лише регістр, який є в каталозі клієнта. Додайте в recorderTypes документ із каталогу клієнта (у проєкті без ролей їх там немає: оголосіть роль) або приберіть пункт.",
+    },
+  },
   "interface.code-name-undeclared": {
     en: (p) => `"${p.name}" is not declared in project.interface.${p.list}`,
     uk: (p) => `"${p.name}" не оголошено в project.interface.${p.list}`,
@@ -3310,9 +3333,29 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         : `${p.section === undefined ? `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}"` : `У таблиці табличної частини "${p.section}" форми ${p.kind} "${p.object}" немає колонки обов'язкового реквізиту "${p.attribute}"`} (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
     hint: {
       en: (p) =>
-        `Add ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } to the children of the table "${p.section}"`}${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,
+        `Add ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } to the children of the table "${p.section}"`}${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command, a hook or the form code fills it`}.`,
       uk: (p) =>
-        `Додайте ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } у children таблиці "${p.section}"`}${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда чи хук`}.`,
+        `Додайте ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } у children таблиці "${p.section}"`}${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда, хук чи код форми`}.`,
+    },
+  },
+  "form.read-only-unfilled": {
+    en: (p) =>
+      p.autotime === "yes"
+        ? `The field of the attribute "${p.attribute}" in the form of ${p.kind} "${p.object}" is read-only: the server fills only a date a command leaves out, and a person could not give or change the day`
+        : `The ${p.section === undefined ? "field" : `column of tabular section "${p.section}"`} for the required attribute "${p.attribute}" in the form of ${p.kind} "${p.object}" is read-only, and nothing fills the attribute (required ${p.requiredOn === "posting" ? "on posting" : "on create"}), so a person cannot ${p.requiredOn === "posting" ? "post" : "create"} a record`,
+    uk: (p) =>
+      p.autotime === "yes"
+        ? `Поле реквізиту "${p.attribute}" у формі ${p.kind} "${p.object}" — лише для читання: сервер заповнює лише дату, якої команда не дала, а людина не змогла б ні задати, ні змінити день`
+        : `${p.section === undefined ? "Поле" : `Колонка табличної частини "${p.section}"`} обов'язкового реквізиту "${p.attribute}" у формі ${p.kind} "${p.object}" — лише для читання, а реквізиту ніхто не заповнює (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
+    hint: {
+      en: (p) =>
+        p.builtIn === "yes"
+          ? 'Remove "readOnly" from this element.'
+          : `Set "filledByCode": true on the attribute if a command, a hook or the form code fills it${p.literal === "none" ? "" : ', or give the attribute a "defaultValue"'}; otherwise remove "readOnly" from this element.`,
+      uk: (p) =>
+        p.builtIn === "yes"
+          ? 'Приберіть "readOnly" у цього елемента.'
+          : `Поставте реквізиту "filledByCode": true, якщо його заповнює команда, хук чи код форми${p.literal === "none" ? "" : ', або дайте реквізиту "defaultValue"'}; інакше приберіть "readOnly" у цього елемента.`,
     },
   },
   "form.module-missing": {
@@ -4976,9 +5019,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `"${p.action}" на ${p.object} з обсягом ${p.extent} вимагає "${p.requires}", якої роль ${p.role} не дає з тим самим обсягом чи any`,
     hint: {
       en: (p) =>
-        `Grant the required action too, or deny the action that requires it. If the role itself denies the required action, a grant does not bring it back: remove that deny instead.${p.kernel === "recordSet" ? " A deny of read or write also removes append unless the role grants append itself in a grant that lists the objects. The platform has no operation that writes records of an independent information register yet: the grant is checked, but no command can use it." : ""}`,
+        `Grant the required action too, or deny the action that requires it. If the role itself denies the required action, a grant does not bring it back: remove that deny instead.${p.kernel === "recordSet" ? " A deny of read or write also removes append unless the role grants append itself in a grant that lists the objects." : ""}`,
       uk: (p) =>
-        `Дайте й потрібну дію або заберіть дію, яка її вимагає. Якщо потрібну дію забороняє сама роль, грант її не поверне: приберіть цю заборону.${p.kernel === "recordSet" ? " Заборона read чи write знімає й append, якщо роль не дає append сама в гранті з переліком об'єктів. Операції, яка пише записи незалежного регістра відомостей, платформа ще не має: грант перевіряється, але жодна команда ним не скористається." : ""}`,
+        `Дайте й потрібну дію або заберіть дію, яка її вимагає. Якщо потрібну дію забороняє сама роль, грант її не поверне: приберіть цю заборону.${p.kernel === "recordSet" ? " Заборона read чи write знімає й append, якщо роль не дає append сама в гранті з переліком об'єктів." : ""}`,
     },
   },
   "rights.custom-table-no-contract": {
@@ -5509,6 +5552,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
       uk: "Додайте до recorderTypes хоча б один документ: рухи регістра з реєстратором прив'язані до нього CHECK і зовнішнім ключем.",
+    },
+  },
+  "register.recorder-periodicity": {
+    en: (p) =>
+      `Independent register "${p.name}" has periodicity "Recorder": its records have no document to order them`,
+    uk: (p) =>
+      `Незалежний регістр "${p.name}" має periodicity "Recorder": документа, який упорядкував би його записи, немає`,
+    hint: {
+      en: 'Periodicity "Recorder" keeps one record per document at its moment, so documents must write the register. Set writeMode: "RecorderSubordinate" and list the documents in recorderTypes, or set periodicity: "Second" on a register that the application writes itself.',
+      uk: 'Періодичність "Recorder" тримає один запис на документ у його момент, тож регістр мусять писати документи. Задайте writeMode: "RecorderSubordinate" і перелічіть документи в recorderTypes, або поставте periodicity: "Second" регістрові, який застосунок пише сам.',
     },
   },
   "posting.fields-incomplete": {
@@ -7718,7 +7771,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : p.detail === "registerPeriodSubordinate"
             ? "No plan was written and no row was changed. In this order: 1) cancel the posting of the documents that write to the register; 2) plan and apply the change; 3) post the documents again."
             : p.detail === "registerPeriod"
-              ? `No plan was written and no row was changed. In this order: 1) as the owner of the database, save the records: SELECT * FROM ${p.table}, and delete them from the table; 2) plan and apply the change; 3) write them back with a period.`
+              ? `No plan was written and no row was changed. In this order: 1) as the owner of the database, save the records: SELECT * FROM ${p.table}, and delete them from the table; 2) plan and apply the change; 3) write them back with a period: with SQL as the owner of the database, or with the operation write (runtime.run), mode "merge". ${REGISTER_WRITE_LIMITS.en}`
               : p.detail === "generated"
                 ? "No plan was written. Change the expression so it gives a value for every row, drop notNull, or fix the data it reads before applying."
                 : p.detail === "formerFolders"
@@ -7730,7 +7783,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : p.detail === "registerPeriodSubordinate"
             ? "План не записано, жодного рядка не змінено. По порядку: 1) скасуйте проведення документів, що пишуть у регістр; 2) сплануйте й застосуйте зміну; 3) проведіть документи знову."
             : p.detail === "registerPeriod"
-              ? `План не записано, жодного рядка не змінено. По порядку: 1) від власника бази збережіть записи: SELECT * FROM ${p.table}, і видаліть їх із таблиці; 2) сплануйте й застосуйте зміну; 3) запишіть їх знову вже з періодом.`
+              ? `План не записано, жодного рядка не змінено. По порядку: 1) від власника бази збережіть записи: SELECT * FROM ${p.table}, і видаліть їх із таблиці; 2) сплануйте й застосуйте зміну; 3) запишіть їх знову вже з періодом: SQL від власника бази або операцією write (runtime.run), mode "merge". ${REGISTER_WRITE_LIMITS.uk}`
               : p.detail === "generated"
                 ? "План не записано. Змініть вираз так, щоб він давав значення для кожного рядка, зніміть notNull або виправте дані, які він читає, до застосування."
                 : p.detail === "formerFolders"

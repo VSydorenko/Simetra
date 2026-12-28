@@ -457,6 +457,7 @@ export function commandsCases(
       fate: "not_applied",
       code: "command.conflict",
       reason: "version",
+      object: ROLES,
       currentVersion: updatedVersion,
     })
 

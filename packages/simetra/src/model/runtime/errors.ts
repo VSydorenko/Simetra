@@ -61,7 +61,10 @@ export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number]
 export const LIMIT_REASONS = {
   /** A batch longer than `BATCH_MAX`. */
   batchTooLarge: "batch-too-large",
-  /** A tabular section array longer than `TABULAR_LINES_MAX`. */
+  /**
+   * A tabular section array, or `records` or `expected` of a `write`, longer
+   * than `TABULAR_LINES_MAX`.
+   */
   tabularTooLarge: "tabular-too-large",
   /** A read with `groupBy` over `READ_GROUPS_MAX` groups. */
   tooManyGroups: "too-many-groups",
@@ -124,6 +127,14 @@ export const REOPEN_WITHOUT_POST = "reopen-without-post"
  * has. `object` is the register and `attributes` are the fields of its key.
  */
 export const RECORD_KEY_TAKEN = "register.record-key-taken"
+
+/**
+ * The `reason` of `command.invalid` when the `source` of a register read names
+ * a parameter that this virtual table of this register does not take: a slice
+ * is bounded by a document only in a register with periodicity `Recorder`.
+ * Without the refusal the read would answer without the bound.
+ */
+export const SOURCE_PARAMETER_UNKNOWN = "register.source-parameter"
 
 /**
  * The `reason` of `command.invalid` when `ctx.run` sends an `update` of a
@@ -219,13 +230,19 @@ export const MODEL_MISMATCH_REASONS = {
  *   `<section>[.<i>][.<attribute | section keyName>[.<j>]]` of the error's
  *   `object`;
  * - `expectedValues`: `expectedValues.<header attribute>[.<i>]` (CAS base);
- * - `creatorMember`: `creatorMember.<attribute | keyName>` (membership record).
+ * - `creatorMember`: `creatorMember.<attribute | keyName>` (membership record);
+ * - `record`: a place in a `write` of the register `object`:
+ *   `filter.<attribute>`, `records.<i>[.<attribute>]` or
+ *   `expected.<i>[.<attribute>]`, `<i>` from zero in the order of the input. An
+ *   attribute the operation names in `filter` is refused at
+ *   `filter.<attribute>`, where its value is.
  */
 export const ERROR_PATH_KINDS = [
   "structural",
   "attribute",
   "expectedValues",
   "creatorMember",
+  "record",
 ] as const
 
 export type ErrorPathKind = (typeof ERROR_PATH_KINDS)[number]
@@ -271,6 +288,14 @@ interface CommandErrorFields {
    * and `ctx.reject` of a hook carry it.
    */
   operation?: ObjectOperation
+  /**
+   * The position (from zero) of the refused operation in the input of the
+   * command. Only a refusal of a top-level `write` carries it, a single one
+   * too: two operations over one register differ only by it. A refusal of the
+   * whole request, of a `write` through `ctx.run` and of any other action has
+   * none.
+   */
+  operationIndex?: number
   detail?: string
   currentVersion?: number
   kind?: "notNull" | "unique" | "check"
@@ -320,6 +345,22 @@ export type CommandError = CommandErrorFields &
         pathKind: ErrorPathKind
       }
   )
+
+/**
+ * Whether a refusal is about another object or register than `own`: a hook
+ * writes them in the same transaction. A refusal without `object` counts as
+ * one of `own`; without `own` there is nothing to compare.
+ */
+export function isAboutAnother(
+  about: MetadataRef | undefined,
+  own: MetadataRef | undefined
+): boolean {
+  return (
+    about !== undefined &&
+    own !== undefined &&
+    (about.kind !== own.kind || about.name !== own.name)
+  )
+}
 
 /**
  * Whether a refused write may be sent again as is: nothing was written

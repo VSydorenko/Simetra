@@ -46,8 +46,8 @@ encodeRow → бюджет відповіді → T4: decodeRow → сховищ
 рядок, на дроті — `WireRow`.
 
 Помилка несе `path` разом із `pathKind` (`structural`, `attribute`,
-`expectedValues`, `creatorMember`); мапер вирішує за видом, а не за рядком, тож
-зарезервованих імен реквізитів немає. Ключ запису в `path` — лише `keyName`, без
+`expectedValues`, `creatorMember`, `record` — місце в операції `write` регістра);
+мапер вирішує за видом, а не за рядком, тож зарезервованих імен реквізитів немає. Ключ запису в `path` — лише `keyName`, без
 структурного сегмента `id`; шлях операції не має сегмента `tabularSections`
 (перший сегмент шляху ТЧ — сама ТЧ) і індексу операції пакета, коли операцію
 називає `object`. Схеми — `packages/simetra/src/model/runtime/path.ts`,

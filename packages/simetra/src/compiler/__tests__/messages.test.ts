@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  BATCH_MAX,
   COMMAND_SETTING,
   SCHEMA_RULES,
   SESSION_CLAIMS_SETTING,
@@ -488,16 +489,16 @@ describe("messages catalog", () => {
         code: "interface.target-kind",
         params: {
           role: "subsystem.object",
-          kind: "InformationRegister",
-          name: "Rates",
+          kind: "Enumeration",
+          name: "Color",
         },
         en: {
           message: ["a subsystem shows only what a person can open"],
-          hint: ["a catalog, a document or a report"],
+          hint: ["a catalog, a document, a report or a register"],
         },
         uk: {
           message: ["підсистема показує лише те, що людина може відкрити"],
-          hint: ["довідник, документ або звіт"],
+          hint: ["довідник, документ, звіт або регістр"],
         },
       },
       {
@@ -561,6 +562,42 @@ describe("messages catalog", () => {
         uk: {
           message: ["при проведенні"],
           hint: ['"attribute": "reason"', '"filledByCode": true'],
+        },
+      },
+      {
+        code: "form.read-only-unfilled",
+        params: {
+          kind: "Document",
+          object: "Order",
+          section: "lines",
+          attribute: "amount",
+          requiredOn: "posting",
+        },
+        en: {
+          message: ['column of tabular section "lines"', "cannot post"],
+          hint: ['"filledByCode": true', '"defaultValue"', '"readOnly"'],
+        },
+        uk: {
+          message: ['табличної частини "lines"', "не проведе"],
+          hint: ['"filledByCode": true', '"defaultValue"', '"readOnly"'],
+        },
+      },
+      {
+        code: "form.read-only-unfilled",
+        params: {
+          kind: "Document",
+          object: "Order",
+          attribute: "date",
+          autotime: "yes",
+          builtIn: "yes",
+        },
+        en: {
+          message: ["could not give or change the day"],
+          hint: ['Remove "readOnly"'],
+        },
+        uk: {
+          message: ["ні задати, ні змінити день"],
+          hint: ['Приберіть "readOnly"'],
         },
       },
       {
@@ -820,6 +857,34 @@ describe("messages catalog", () => {
         uk: {
           message: ['"abc"', "прибрано", "нічого не показав би"],
           hint: ['"removed"', "приберіть пункт", "def"],
+        },
+      },
+      {
+        code: "interface.subsystem-register-unread",
+        params: { kind: "InformationRegister", name: "Rates" },
+        en: {
+          message: [
+            'InformationRegister "Rates"',
+            "not in the client catalog",
+            "recorderTypes",
+          ],
+          hint: [
+            "only a register the client catalog carries",
+            "the item",
+            "recorderTypes",
+          ],
+        },
+        uk: {
+          message: [
+            'InformationRegister "Rates"',
+            "немає в каталозі клієнта",
+            "recorderTypes",
+          ],
+          hint: [
+            "лише регістр, який є в каталозі клієнта",
+            "пункт",
+            "recorderTypes",
+          ],
         },
       },
       {
@@ -1134,24 +1199,12 @@ describe("messages catalog", () => {
     }
   })
 
-  // Документів платформи в пакеті немає, тож тимчасову межу запису
-  // регістра каже сама підказка; для решти видів вона хибна.
   it.each([
-    [
-      "en",
-      "has no operation that writes records",
-      "Grant the required action",
-      "also removes append",
-    ],
-    [
-      "uk",
-      "Операції, яка пише записи",
-      "Дайте й потрібну дію",
-      "знімає й append",
-    ],
+    ["en", "Grant the required action", "also removes append", "no operation"],
+    ["uk", "Дайте й потрібну дію", "знімає й append", "Операції, яка пише"],
   ] as const)(
-    "rights.requires-missing (%s) tells about the missing write operation and the denial of append only for a record-set kernel",
-    (locale, limit, fix, denial) => {
+    "rights.requires-missing (%s) tells about the denial of append only for a record-set kernel",
+    (locale, fix, denial, limit) => {
       const hintOf = (extra: Record<string, string>) =>
         localize(
           diagnostic("rights.requires-missing", "a.meta.json", "", {
@@ -1165,13 +1218,97 @@ describe("messages catalog", () => {
           locale
         ).hint
       expect(hintOf({ kernel: "recordSet" })).toContain(fix)
-      expect(hintOf({ kernel: "recordSet" })).toContain(limit)
       expect(hintOf({})).toContain(fix)
-      expect(hintOf({})).not.toContain(limit)
       expect(hintOf({ kernel: "recordSet" })).toContain(denial)
       expect(hintOf({})).not.toContain(denial)
+      // Операція `write` є: підказка не каже, що грантом ніхто не скористається.
+      expect(hintOf({ kernel: "recordSet" })).not.toContain(limit)
     }
   )
+
+  describe("records in the way of a new register key", () => {
+    const hintOf = (
+      code: RuleCode,
+      locale: "en" | "uk",
+      params: Record<string, string>
+    ) =>
+      localize(
+        diagnostic(code, "a.meta.json", "", {
+          table: "app.price",
+          rows: 2,
+          periodicity: "Month",
+          timezone: "UTC",
+          column: "",
+          step: 1,
+          ...params,
+        }),
+        locale
+      ).hint
+    const SHOW = { show: "SELECT 1" }
+    const SQL = { en: "SQL as the owner", uk: "SQL від власника бази" }
+    const OPERATION = "runtime.run"
+    const LIMIT = "operations.write"
+
+    // `period` у `filter`: без нього `replace` зітре всю історію ключа.
+    it.each([
+      ["plan.register-period-untruncated", '"merge"'],
+      ["apply.register-period-untruncated", '"merge"'],
+      ["plan.register-key-duplicates", "period"],
+      ["apply.register-key-duplicates", "period"],
+    ] as const)("%s names SQL and the operation", (code, detail) => {
+      for (const locale of ["en", "uk"] as const) {
+        const hint = hintOf(code, locale, SHOW)
+        for (const part of [
+          SHOW.show,
+          SQL[locale],
+          OPERATION,
+          '"replace"',
+          detail,
+          LIMIT,
+        ])
+          expect(hint, locale).toContain(part)
+      }
+    })
+
+    // Ключ, розірваний між пакетами, лишився б без запису, якби другий пакет упав.
+    it("names the limit of a batch and keeps one key in one batch", () => {
+      const code = "plan.register-period-untruncated"
+      const [en, uk] = [hintOf(code, "en", SHOW), hintOf(code, "uk", SHOW)]
+      expect(en).toContain(`up to ${BATCH_MAX} operations`)
+      expect(en).toContain("on one key in one batch")
+      expect(uk).toContain(`до ${BATCH_MAX} операцій`)
+      expect(uk).toContain("над одним ключем лишайте в одному пакеті")
+    })
+
+    it("a period that is not cut is left to SQL alone", () => {
+      const code = "plan.register-period-untruncated"
+      expect(hintOf(code, "en", SHOW)).toContain("changed only with SQL")
+      expect(hintOf(code, "uk", SHOW)).toContain("змінює лише SQL")
+    })
+
+    it("a register that becomes periodic takes its records back by either way", () => {
+      for (const locale of ["en", "uk"] as const) {
+        const hint = hintOf("plan.not-null-violation", locale, {
+          detail: "registerPeriod",
+        })
+        for (const part of [SQL[locale], OPERATION, '"merge"', LIMIT])
+          expect(hint, locale).toContain(part)
+      }
+    })
+
+    // Записи підлеглого регістра пише проведення, а значення, які дає сама
+    // зміна, ще не існують: операції `write` там нема що робити.
+    it.each<[RuleCode, Record<string, string>]>([
+      ["plan.register-period-untruncated", { ...SHOW, detail: "subordinate" }],
+      ["plan.register-key-duplicates", { ...SHOW, detail: "subordinate" }],
+      ["apply.register-period-untruncated", {}],
+      ["apply.register-key-duplicates", {}],
+      ["plan.not-null-violation", { detail: "registerPeriodSubordinate" }],
+    ])("%s with %j does not name the operation", (code, params) => {
+      for (const locale of ["en", "uk"] as const)
+        expect(hintOf(code, locale, params), locale).not.toContain(OPERATION)
+    })
+  })
 
   it("localize returns uk text", () => {
     const d = diagnostic("identity.id-missing", "a.meta.json", "/id")

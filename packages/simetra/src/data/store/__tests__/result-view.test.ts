@@ -317,7 +317,7 @@ describe("a closed core", () => {
       status: "purged",
       reason: "signed-out",
       rows: [],
-      ...{ hasMore: false, atLimit: false },
+      ...{ hasMore: false, atLimit: false, isUnconfirmed: false },
     })
   })
 })

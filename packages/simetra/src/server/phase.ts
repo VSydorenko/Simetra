@@ -4,7 +4,7 @@ import {
   DOCUMENT_DAY_SETTING,
   NUMBER_PREFIX_SETTING,
   LIMIT_REASONS,
-  OPERATION_EVENTS,
+  PHASE_STEPS,
   batchSchema,
   encodeAttributes,
   isPlainObject,
@@ -20,6 +20,8 @@ import {
   type MetadataRef,
   type ObjectModule,
   type ObjectOperation,
+  type PhaseOperation,
+  type PhaseSteps,
   type Operation,
   type RuntimeCatalog,
   type RuntimeObject,
@@ -27,12 +29,22 @@ import {
   type RuntimeSection,
   CommandFailure,
   INTEGER_TEXT,
+  REGISTER_WRITE_MODE_ACTIONS,
+  ZERO_UUID,
   PRINCIPAL_KEY_KINDS,
   POSTING_IN_PROGRESS,
   REOPEN_WITHOUT_POST,
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
-import { refOf, withObject, type ErrorPhase } from "./errors"
+import {
+  isRegister,
+  refOf,
+  withObject,
+  type ErrorPhase,
+  type ReadTarget,
+  type RecordSetPhase,
+  type RowPhase,
+} from "./errors"
 import {
   balanceCall,
   decodeBalanceRows,
@@ -59,9 +71,15 @@ import { MARK_TARGET_UNKNOWN, SAVE_SHAPE_MISMATCH } from "./call-scope"
 import type { TransactionHandle } from "./db-transaction"
 import type { Statement } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
-import { encodeItem } from "./values"
+import { encodeItem, type RowOperation } from "./values"
 import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"
 import { newPrincipalKey, principalKeyHash } from "./principal-key"
+import {
+  prepareWrite,
+  writableRegisterOf,
+  type PreparedWrite,
+  type WriteOperation,
+} from "./register-write"
 import {
   Chain,
   OpVersion,
@@ -94,8 +112,17 @@ export type PreparedOperation = PreparedFacts &
     | { action: Exclude<ObjectOperation, "update">; reposting?: never }
   )
 
+/** Будь-яка операція після {@link prepareInput}. */
+export type PreparedInput = PreparedOperation | PreparedWrite
+
+/** Операція, що пише рядок об'єкта: її веде {@link runObjectPhase}. */
+type ObjectPhaseOperation = Extract<
+  PreparedOperation,
+  { action: PhaseOperation }
+>
+
 /** Операція до фактів пакета, яких ще не видно з неї самої. */
-type PreparedFacts = Operation & {
+type PreparedFacts = RowOperation & {
   id: string
   memberId?: string
   /**
@@ -137,7 +164,7 @@ function invalid(path?: string, pathKind?: ErrorPathKind): CommandError {
 
 function targetOf(
   catalog: RuntimeCatalog,
-  op: Operation
+  op: RowOperation
 ): Target | { error: CommandError } {
   const object = catalog.objects.find(
     (o) => o.kind === op.object.kind && o.name === op.object.name
@@ -157,7 +184,7 @@ function targetOf(
 function rootCreateOf(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): RootCreate | undefined {
   const root =
     op.action === "create" ? object.operations?.create?.root : undefined
@@ -204,7 +231,7 @@ function encodeMember(membership: RuntimeObject, values: unknown) {
 function rootInput(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): { id: string; memberId?: string } | { error: CommandError } {
   const creation = rootCreateOf(catalog, object, op)
   if (op.action !== "create") return { id: op.id }
@@ -245,7 +272,7 @@ function rootInput(
  */
 function encodeExpected(
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): { columns: Record<string, unknown> | null } | { error: CommandError } {
   if (op.action !== "update" || op.expectedValues === undefined) {
     return { columns: null }
@@ -264,7 +291,7 @@ function encodeExpected(
 
 // Без ключів зі значенням `undefined`: чернетку, яку хук повернув як є,
 // перевірка не відкине.
-const draftOf = (op: Operation): Draft<object> =>
+const draftOf = (op: RowOperation): Draft<object> =>
   op.action === "create" || op.action === "update"
     ? {
         ...(op.values === undefined ? {} : { values: op.values }),
@@ -274,20 +301,31 @@ const draftOf = (op: Operation): Draft<object> =>
       }
     : {}
 
+/** Чи сирий вхід — операція `write`; геттер, що кидає, — ні. */
+function isRawWrite(op: unknown): boolean {
+  try {
+    return (op as { action?: unknown } | null | undefined)?.action === "write"
+  } catch {
+    return false
+  }
+}
+
 /**
- * Об'єкт операції, що відмовила, — лише відомий каталогу: сирий вхід не
- * проходив схеми, тож назовні не йде нічого, чого не знає модель. Читання —
- * у `try`: геттер чи `Proxy` у вході може кинути.
+ * Об'єкт операції, що відмовила, а для `write` — регістр: лише відомий
+ * каталогу. Сирий вхід не проходив схеми, тож назовні не йде нічого, чого не
+ * знає модель. Читання — у `try`: геттер чи `Proxy` у вході може кинути.
  */
 function rejectedObject(
   catalog: RuntimeCatalog,
-  op: unknown
-): RuntimeObject | undefined {
+  op: unknown,
+  write: boolean
+): ReadTarget | undefined {
   try {
     const ref = metadataRefSchema.safeParse(
       (op as { object?: unknown } | null | undefined)?.object
     )
     if (!ref.success) return undefined
+    if (write) return writableRegisterOf(catalog, ref.data)
     return catalog.objects.find(
       (o) => o.kind === ref.data.kind && o.name === ref.data.name
     )
@@ -300,12 +338,14 @@ function rejectedObject(
  * `command.invalid` відмови схеми з причиною межі. Шлях — від операції
  * (`operationRefusalPath`), без `tabularSections`; операцію пакета називає
  * `object`, а без нього — індекс на початку шляху. ТЧ понад межу — лише її
- * логічне ім'я, пакет понад межу — без шляху: це корінь.
+ * логічне ім'я, пакет понад межу — без шляху: це корінь. Операцію `write`
+ * верхнього рівня називає `operationIndex`, тож індексу в шляху вона не має.
  */
 function schemaRefusal(
   catalog: RuntimeCatalog,
   input: unknown,
-  error: z.ZodError
+  error: z.ZodError,
+  level: RunLevel
 ): CommandError {
   const reason = issueReason(error)
   const path = decidingIssue(error)?.path ?? []
@@ -320,28 +360,36 @@ function schemaRefusal(
       op = undefined
     }
   }
-  const object = rejectedObject(catalog, op)
+  const write = isRawWrite(op)
+  const object = rejectedObject(catalog, op, write)
+  const place = write
+    ? indexOf(level, typeof index === "number" ? index : 0)
+    : {}
   if (reason === LIMIT_REASONS.tabularTooLarge) {
     return {
       code: "command.invalid",
       reason,
       path: String(path.at(-1)),
-      pathKind: "attribute",
+      // `records` і `expected` — голови операції, а не ТЧ об'єкта.
+      pathKind: write ? "structural" : "attribute",
       ...(object === undefined ? {} : { object: refOf(object) }),
+      ...place,
     }
   }
   // Сегмент `id` операції — її ключ (читання даних «Дві форми»): за відомого
   // об'єкта шлях називає `keyName`, як і решта помилок цього об'єкта.
-  const indexed = batch && typeof index === "number" && path.length > 1
+  // Зайвий ключ — відмова самої операції: шлях `write` тоді порожній.
+  const indexed =
+    batch && typeof index === "number" && (path.length > 1 || write)
   const segments = operationRefusalPath(
     indexed ? path.slice(1) : path,
     decidingIssue(error)
   )
-  if (object !== undefined && segments[0] === "id") {
+  if (object !== undefined && !isRegister(object) && segments[0] === "id") {
     segments[0] = object.keyName
   }
   // Без `object` операцію пакета називає лише її індекс.
-  if (indexed && object === undefined) segments.unshift(String(index))
+  if (indexed && object === undefined && !write) segments.unshift(String(index))
   // Шлях Zod-відмови — голови конверта операції, навіть коли реквізит
   // об'єкта називається так само (`action`, `values`, …): структурний.
   const refusal: CommandError = {
@@ -349,6 +397,7 @@ function schemaRefusal(
       ? invalid()
       : invalid(segments.join("."), "structural")),
     ...(reason === undefined ? {} : { reason }),
+    ...place,
   }
   return object === undefined ? refusal : withObject(refusal, object)
 }
@@ -368,7 +417,7 @@ export interface InputLimits {
  */
 function tabularOverLimit(
   object: RuntimeObject,
-  op: Operation,
+  op: RowOperation,
   max: number
 ): CommandError | undefined {
   if (op.action !== "create" && op.action !== "update") return undefined
@@ -386,6 +435,40 @@ function tabularOverLimit(
   return undefined
 }
 
+/** Звідки вхід: `run` чи фаза `ctx.run`. */
+type RunLevel = "command" | "nested"
+
+/**
+ * Позиція операції `write` у відмові: зміна ключа — дві операції над одним
+ * регістром, `object` їх не розрізняє. Операція `ctx.run` позиції у вході
+ * команди не має.
+ */
+const indexOf = (
+  level: RunLevel,
+  index: number
+): Pick<CommandError, "operationIndex"> =>
+  level === "command" ? { operationIndex: index } : {}
+
+/** `write` пакета: ціль — лише регістр з ядром запису. */
+function preparedWriteOf(
+  catalog: RuntimeCatalog,
+  op: WriteOperation,
+  maxRecords: number,
+  place: Pick<CommandError, "operationIndex">
+): PreparedWrite {
+  const register = writableRegisterOf(catalog, op.object)
+  const prepared =
+    register === undefined
+      ? { error: invalid("object", "structural") }
+      : prepareWrite(register, op, maxRecords)
+  if (!("error" in prepared)) return prepared
+  const { error } = prepared
+  throw new CommandFailure({
+    ...(register === undefined ? error : withObject(error, register)),
+    ...place,
+  })
+}
+
 /**
  * Перевірка до транзакції (спека П4 §6.5): схема операції, об'єкт і операція
  * каталогу, значення за каталогом — без звернення до бази.
@@ -397,8 +480,9 @@ export function prepareInput(
   // `beforeWrite` об'єктом виду `fields` (пропуск звірки версії).
   limits: InputLimits & {
     objectModules: Readonly<Record<string, ObjectModule<object>>>
-  }
-): PreparedOperation[] {
+  },
+  level: RunLevel = "command"
+): PreparedInput[] {
   let parsed: ReturnType<typeof batchSchema.safeParse>
   try {
     parsed = Array.isArray(input)
@@ -409,7 +493,7 @@ export function prepareInput(
     throw new CommandFailure(invalid())
   }
   if (!parsed.success) {
-    throw new CommandFailure(schemaRefusal(catalog, input, parsed.error))
+    throw new CommandFailure(schemaRefusal(catalog, input, parsed.error, level))
   }
   // Пакет — лише вхід `run`: фаза `ctx.run` приходить однією операцією, тож
   // зменшений `maxBatch` хуків не обмежує (їх тримає `BATCH_MAX`,
@@ -423,8 +507,18 @@ export function prepareInput(
   const batch = Array.isArray(input)
   // Статична згортка версій: рання відмова до бази, ті самі факти, що й у фаз.
   const verified = new Map<string, boolean>()
-  const keys: string[] = []
-  const prepared = parsed.data.map((op, i) => {
+  // За позицією операції; `write` ключа рядка не має.
+  const keys: (string | undefined)[] = []
+  const prepared = parsed.data.map((op, i): PreparedFacts | PreparedWrite => {
+    if (op.action === "write") {
+      keys.push(undefined)
+      return preparedWriteOf(
+        catalog,
+        op,
+        limits.maxTabularLines,
+        indexOf(level, i)
+      )
+    }
     const found = targetOf(catalog, op)
     if ("error" in found) {
       // Невідомий об'єкт `object` не дає: операцію пакета називає індекс.
@@ -458,12 +552,13 @@ export function prepareInput(
           ? "fields"
           : "version",
     }
-    keys.push(keyOf(prepared))
+    const key = keyOf(prepared)
+    keys.push(key)
     if (inChain(prepared.action)) {
-      const step = chainStep(verified.get(keys[i]!), factsOf(prepared))
+      const step = chainStep(verified.get(key), factsOf(prepared))
       // Кожна відмова згортки — про версію: її бракує або її не перевірено
       if ("refusal" in step) fail(invalid("expectedVersion", "structural"))
-      verified.set(keys[i]!, step.verified)
+      verified.set(key, step.verified)
     }
     if (prepared.action === "create" || prepared.action === "update") {
       const encoded = encodeItem(found.object, prepared, draftOf(prepared))
@@ -475,9 +570,11 @@ export function prepareInput(
     }
     return prepared
   })
-  return prepared.map((op, i): PreparedOperation => {
+  return prepared.map((op, i): PreparedInput => {
     if (op.action !== "update") return op
-    const later = prepared.filter((_, j) => j > i && keys[j] === keys[i])
+    const later = prepared.flatMap((next, j) =>
+      j > i && next.action !== "write" && keys[j] === keys[i] ? [next] : []
+    )
     return { ...op, reposting: repostingOf(later) }
   })
 }
@@ -487,7 +584,7 @@ export function prepareInput(
  * змінює проведення; зняття позначки його не чіпає, тож іде нарівні з
  * відсутньою операцією.
  */
-function repostingOf(later: readonly Operation[]): Reposting {
+function repostingOf(later: readonly RowOperation[]): Reposting {
   const next = later.find(
     (op) =>
       op.action === "post" ||
@@ -545,7 +642,7 @@ const rowIdOf = (section: RuntimeSection, row: Record<string, unknown>) =>
  */
 function deleteOverlapOf(
   object: RuntimeObject,
-  op: Operation
+  op: RowOperation
 ): string | undefined {
   if (op.action !== "update" || op.deleteIds === undefined) return undefined
   for (const [name, ids] of Object.entries(op.deleteIds)) {
@@ -560,7 +657,7 @@ function deleteOverlapOf(
   return undefined
 }
 
-const fn = (target: RuntimeOperationTarget) =>
+const fn = (target: Pick<RuntimeOperationTarget, "function">) =>
   `${ident(target.function.schema)}.${ident(target.function.name)}`
 
 /** Виклик ядра й день документа, який іде з ним налаштуванням. */
@@ -577,7 +674,7 @@ type PhaseCall = Statement & Pick<PhaseSettings, "documentDay">
  */
 function callOf(
   { object, target }: Target,
-  op: PreparedOperation,
+  op: ObjectPhaseOperation,
   draft: Draft<object>,
   version: number | null
 ): PhaseCall | { error: CommandError } {
@@ -614,25 +711,49 @@ function callOf(
     case "delete":
     case "publish":
     case "unpublish":
+    case "post":
+    case "unpost":
       return {
         text: `SELECT ${fn(target)}($1::uuid, $2::bigint) AS r`,
         params: [op.id, String(version)],
       }
-    // Видачу виконує окрема фаза (`runIssuePhase`): сюди вона не
-    // доходить.
-    case "issueInvitation":
-      throw new Error("internal: issueInvitation outside its phase")
-    // Фази проведення — `runPostingPhase`.
-    case "post":
-    case "unpost":
-      throw new Error("internal: posting phases run in runPostingPhase")
-    // Провізію виконує окрема фаза (`runProvisionPhase`): сюди вона не доходить.
-    case "provisionPrincipal":
-      throw new Error("internal: provisionPrincipal outside its phase")
-    // Ключі виконують окремі фази (`runKeyIssuePhase`, `runKeyRevokePhase`).
-    case "issuePrincipalKey":
-    case "revokePrincipalKey":
-      throw new Error(`internal: ${op.action} outside its phase`)
+  }
+}
+
+/**
+ * Виклик ядра створення кореня скоупу (спека П4 §6.13): чернетки обох учасників
+ * — після їхніх хуків, тож перевіряються знову: хук міг повернути ТЧ. Відмова
+ * членства — теж шлях `creatorMember` операції кореня.
+ */
+function rootCallOf(
+  { object, target }: Target,
+  op: ObjectPhaseOperation,
+  draft: Draft<object>,
+  member: Participant | undefined
+): PhaseCall | { error: CommandError } {
+  const refuse = (error: CommandError) => ({ error: withObject(error, object) })
+  if (draft.tabularSections !== undefined)
+    return refuse(invalid("tabularSections", "structural"))
+  let memberColumns: Record<string, unknown> | undefined
+  if (member !== undefined) {
+    // Префікс учасника-творця `checkDraft` відмовляє ще в `beforeWrite`.
+    if (member.draft.tabularSections !== undefined)
+      return refuse(invalid(MEMBER, "structural"))
+    const encoded = encodeMember(member.phase.object, member.draft.values ?? {})
+    if ("error" in encoded) return refuse(encoded.error)
+    memberColumns = encoded.columns
+  }
+  const encoded = encodeItem(object, op, draft)
+  if ("error" in encoded) return refuse(encoded.error)
+  return {
+    text: `SELECT ${fn(target)}($1::jsonb, $2::jsonb, $3::uuid) AS r`,
+    params: [
+      JSON.stringify(encoded.item),
+      // Вид без творця: обидва аргументи членства — `NULL` (спека П4 §6.13).
+      memberColumns === undefined ? null : JSON.stringify(memberColumns),
+      op.memberId ?? null,
+    ],
+    documentDay: encoded.documentDay,
   }
 }
 
@@ -649,26 +770,28 @@ interface PhaseSettings {
 // пакета й дістався б документу наступної фази.
 const CONTEXT_TEXT = `SELECT pg_catalog.set_config(${literal(COMMAND_SETTING)}, $1, true), pg_catalog.set_config(${literal(NUMBER_PREFIX_SETTING)}, $2, true), pg_catalog.set_config(${literal(DOCUMENT_DAY_SETTING)}, $3, true)`
 
+const contextStatement = (
+  context: CommandContext,
+  { numberPrefix = "", documentDay = "" }: PhaseSettings = {}
+): Statement => ({
+  text: CONTEXT_TEXT,
+  params: [JSON.stringify(context), numberPrefix, documentDay],
+})
+
 /**
  * Оператор контексту команди фази (Рт5): той самий перед перевіркою ТЧ і
  * ядром. Налаштування — з чернетки фази після хука; де чернетки ще немає, вони
  * порожні.
  */
-function contextOf(
+const contextOf = (
   { object, target }: Target,
   op: PreparedOperation,
-  { numberPrefix = "", documentDay = "" }: PhaseSettings = {}
-): Statement {
-  const context: CommandContext = {
-    action: target.context,
-    object: object.kindLabel,
-    root: op.id,
-  }
-  return {
-    text: CONTEXT_TEXT,
-    params: [JSON.stringify(context), numberPrefix, documentDay],
-  }
-}
+  settings?: PhaseSettings
+): Statement =>
+  contextStatement(
+    { action: target.context, object: object.kindLabel, root: op.id },
+    settings
+  )
 
 const tableOf = ({ schema, name }: { schema: string; name: string }) =>
   `${ident(schema)}.${ident(name)}`
@@ -820,14 +943,20 @@ async function runNested(
   tx: TransactionHandle,
   operation: unknown
 ): Promise<Record<string, unknown> | null> {
-  let op: PreparedOperation
+  let op: PreparedInput
   try {
     // Пакет — не операція; копія — щоб хук не змінив входу після перевірки.
     if (Array.isArray(operation)) throw new CommandFailure(invalid())
-    ;[op] = prepareInput(tx.state.catalog, structuredClone(operation), tx.state)
+    ;[op] = prepareInput(
+      tx.state.catalog,
+      structuredClone(operation),
+      tx.state,
+      "nested"
+    )
   } catch (error) {
     tx.abort(error instanceof CommandFailure ? error.error : invalid())
   }
+  if (op.action === "write") return (await runRecordSetPhase(tx, op)).row
   // Ключі — лише верхній рівень `run` (спека ключів §5.3): ключ не йде в код
   // хука, а виняток хука платформа журналює.
   if (op.action === "issuePrincipalKey" || op.action === "revokePrincipalKey") {
@@ -843,16 +972,11 @@ async function runNested(
   return row
 }
 
-/** Модуль об'єкта, коли операція піднімає подію запису. */
-function moduleOf(
+const moduleOf = (
   tx: TransactionHandle,
-  object: RuntimeObject,
-  op: Operation
-): ObjectModule<object> | undefined {
-  return OPERATION_EVENTS[op.action] === "write"
-    ? tx.state.objectModules[`${object.kind}.${object.name}`]
-    : undefined
-}
+  object: RuntimeObject
+): ObjectModule<object> | undefined =>
+  tx.state.objectModules[`${object.kind}.${object.name}`]
 
 const phaseOf = (
   tx: TransactionHandle,
@@ -867,13 +991,61 @@ const phaseOf = (
   runNested: (operation) => runNested(tx, operation),
 })
 
-/** `beforeWrite` фази й перевірка повернутої чернетки. */
+/**
+ * Рядок, хуки якого виконує фаза: рядок операції, а у створенні кореня скоупу
+ * ще й членство творця.
+ */
+interface Participant {
+  module: ObjectModule<object> | undefined
+  /** Одна на обидва хуки: `additionalProperties` переходить від «до» до «після». */
+  phase: HookPhase
+  draft: Draft<object>
+  /** Лише в членства — корінь: відмова чернетки належить його операції. */
+  root?: RuntimeObject
+}
+
+/** Учасники фази в порядку їхніх хуків. */
+function participantsOf(
+  tx: TransactionHandle,
+  found: Target,
+  op: ObjectPhaseOperation,
+  event: PhaseSteps["event"],
+  creation: RootCreate | undefined,
+  ordinal: number
+): [Participant, ...Participant[]] {
+  const { object } = found
+  const phase = phaseOf(tx, object, op, ordinal)
+  if (event === "posting" || event === "undoPosting") {
+    phase.balances = balancesOf(tx, found, op)
+  }
+  const main = { module: moduleOf(tx, object), phase, draft: draftOf(op) }
+  const membership = creation?.membership
+  if (membership === undefined) return [main]
+  if (op.action !== "create" || op.memberId === undefined) {
+    throw new Error("internal: member id")
+  }
+  const memberOp: PreparedOperation = {
+    action: "create",
+    object: { kind: membership.kind, name: membership.name },
+    id: op.memberId,
+    values: op.creatorMember ?? {},
+    reconciliation: "version",
+  }
+  return [
+    main,
+    {
+      module: moduleOf(tx, membership),
+      phase: phaseOf(tx, membership, memberOp, ordinal),
+      draft: draftOf(memberOp),
+      root: object,
+    },
+  ]
+}
+
+/** `beforeWrite` учасника й перевірка повернутої чернетки. */
 async function beforeWrite(
   tx: TransactionHandle,
-  phase: HookPhase,
-  module: ObjectModule<object> | undefined,
-  draft: Draft<object>,
-  root?: RuntimeObject
+  { module, phase, draft, root }: Participant
 ): Promise<Draft<object>> {
   if (module?.beforeWrite === undefined) return draft
   const hook = module.beforeWrite.bind(module)
@@ -898,16 +1070,28 @@ async function beforeWrite(
   )
 }
 
-/** `onWrite` фази над копією рядка: зміна копії не змінює результату. */
-async function onWrite(
+/** Метод модуля об'єкта за подією після ядра. */
+const EVENT_HOOKS = {
+  write: "onWrite",
+  posting: "posting",
+  undoPosting: "undoPosting",
+} as const satisfies Record<
+  NonNullable<PhaseSteps["event"]>,
+  keyof ObjectModule
+>
+
+/** Подія після ядра над копією рядка: зміна копії не змінює результату. */
+async function raiseEvent(
   tx: TransactionHandle,
-  phase: HookPhase,
-  module: ObjectModule<object> | undefined,
+  { module, phase }: Participant,
+  event: NonNullable<PhaseSteps["event"]>,
   row: Record<string, unknown>
 ): Promise<void> {
-  if (module?.onWrite === undefined) return
-  const hook = module.onWrite.bind(module)
-  await callHook(tx, phase, (ctx) => hook({ ctx, row: structuredClone(row) }))
+  const hook = module?.[EVENT_HOOKS[event]]?.bind(module)
+  if (hook === undefined) return
+  const run = () =>
+    callHook(tx, phase, (ctx) => hook({ ctx, row: structuredClone(row) }))
+  await (event === "posting" ? inPosting(keyOf(phase.op), run) : run())
 }
 
 /** Підсумок фази операції: рядок за логічними іменами й версії «до» і «після». */
@@ -1050,9 +1234,8 @@ async function runTargetPhases(
 }
 
 /**
- * One phase: `beforeWrite`, the command context and the core call as one
- * queue unit, the row decoded before `COMMIT`, then `onWrite`. Повертає
- * рядок фази за логічними іменами й версії рядка до операції та після неї.
+ * Вхід фази: номер, ціль за каталогом і версія з носія. Фазу об'єкта веде
+ * {@link runObjectPhase}, платформну дію — її мала функція.
  */
 export async function runPhase(
   tx: TransactionHandle,
@@ -1091,72 +1274,146 @@ export async function runPhase(
   if (op.action === "revokePrincipalKey") {
     return versionless(await runKeyRevokePhase(tx, found, op))
   }
-  const { object } = found
   // `delete`, `publish`, `unpublish` поза згорткою: версія — власна.
   const chained = role === "operation" && inChain(op.action)
   const ov = chained ? OpVersion.begin(chain, op) : undefined
   if (chained && ov === undefined) {
-    tx.abort(withObject(invalid("expectedVersion", "structural"), object))
+    tx.abort(withObject(invalid("expectedVersion", "structural"), found.object))
   }
-  const creation = rootCreateOf(tx.state.catalog, object, op)
-  if (creation !== undefined) {
-    return runRootPhase(tx, found, op, creation, ov, ordinal)
-  }
-  if (op.action === "post" || op.action === "unpost") {
-    return runPostingPhase(tx, found, op, ov!, ordinal)
-  }
-  // До замка: `update` перепровів би документ зсередини його ж проведення.
+  return runObjectPhase(tx, found, op, {
+    chain,
+    ov,
+    ordinal,
+    role,
+    fullTabularArrays,
+  })
+}
+
+/** Обставини фази об'єкта, яких не видно з операції. */
+interface PhaseRun {
+  chain: Chain
+  /** Версії операції в згортці; кроки операції ділять один носій. */
+  ov: OpVersion | undefined
+  ordinal: number
+  /**
+   * `target` — фаза цілі позначки; `step` — фаза проведення всередині іншої
+   * операції: набір змін має один запис на операцію, і його додає її власна
+   * фаза.
+   */
+  role: "operation" | "target" | "step"
+  fullTabularArrays: boolean
+}
+
+/**
+ * Фаза запису об'єкта (`docs/architecture/server-command.md` «Кроки команди»):
+ * порядок кроків сталий, `PHASE_STEPS` їх вмикає. Створення кореня скоупу
+ * (спека П4 §6.13) — та сама фаза з учасниками, коренем і, коли вид має творця,
+ * його членством: хуки йдуть для кожного, а виклик ядра, запис набору змін і
+ * рядок результату — одні, кореня.
+ */
+async function runObjectPhase(
+  tx: TransactionHandle,
+  found: Target,
+  op: ObjectPhaseOperation,
+  run: PhaseRun
+): Promise<PhaseResult> {
+  const { object } = found
+  const { chain, ov, role } = run
+  const steps: PhaseSteps = PHASE_STEPS[op.action]
+  // До замка: операція перепровела б документ зсередини його ж проведення.
   // `object` — явно: відмова без шляху, `withObject` його не додав би.
-  if (op.action === "update" && isPosting(tx, keyOf(op))) {
+  if (steps.whenPosted === "reopen" && isPosting(tx, keyOf(op))) {
     tx.abort({
       code: "command.invalid",
       reason: POSTING_IN_PROGRESS,
       object: refOf(object),
     })
   }
-  const step = lockStepOf(object, op)
+  const lock = lockOf(object, op, steps)
   const locked =
-    step === undefined
+    lock === undefined
       ? undefined
-      : await runLockPhases(tx, found, step, op, ov!, ordinal)
+      : await runLockPhases(tx, object, lock, steps.whenPosted, op, run)
   const next = ov === undefined ? chain.own(op) : ov.next()
-  if (!fullTabularArrays) await checkTabularRows(tx, found, op, next)
+  if (steps.checkTabularRows && !run.fullTabularArrays) {
+    await checkTabularRows(tx, found, op, next)
+  }
   // `create` версії не має, навіть коли ключ уже є в носії пакета.
   const version = op.action === "create" || role === "target" ? null : next
   if (version === undefined) {
     throw new Error("internal: phase without an effective version")
   }
-  // Подію визначає операція: `delete` хуків не викликає.
-  const module = moduleOf(tx, object, op)
-  const phase = phaseOf(tx, object, op, ordinal)
+  const creation = rootCreateOf(tx.state.catalog, object, op)
+  const participants = participantsOf(
+    tx,
+    found,
+    op,
+    steps.event,
+    creation,
+    run.ordinal
+  )
+  const [main, member] = participants
   // Контекст фази ставиться після хука «до» (Рт5): фаза його `ctx.run`
   // ставить свій раніше.
-  const draft = await beforeWrite(tx, phase, module, draftOf(op))
-  const built = callOf(found, op, draft, version)
+  if (steps.beforeWrite) {
+    for (const participant of participants) {
+      participant.draft = await beforeWrite(tx, participant)
+    }
+  }
+  const built =
+    creation === undefined
+      ? callOf(found, op, main.draft, version)
+      : rootCallOf(found, op, main.draft, member)
   if ("error" in built) tx.abort(built.error)
   const { documentDay, ...call } = built
-  const { text, merged } = await callCore(tx, found, op, call, object.signal, {
-    numberPrefix: draft.numberPrefix,
-    documentDay,
-  })
+  const { text, merged } = await callCore(
+    tx,
+    found,
+    op,
+    call,
+    phaseSignals(object, creation),
+    { numberPrefix: main.draft.numberPrefix, documentDay },
+    creation?.membership
+  )
   // Форму відповіді визначають лише аргументи виклику (`callOf`): `save` —
   // `p_expected_values`, позначка — `NULL` у версії.
   const saved =
     op.reconciliation === "fields" || role === "target"
       ? unwrapPrevious(tx, found, text)
       : undefined
-  const row = decodeCoreRow(tx, object, () =>
-    saved === undefined ? (JSON.parse(text) as unknown) : saved.row
-  )
+  let memberAnswer: unknown
+  const row = await settleRow(tx, object, op, merged, () => {
+    if (saved !== undefined) return saved.row
+    const answer = JSON.parse(text) as unknown
+    if (creation === undefined) return answer
+    if (!isPlainObject(answer)) throw new Error("root core result")
+    memberAnswer = answer.member
+    return answer.root
+  })
   const written = row.row[object.versionName] as number
   ov?.record(written)
   if (role === "target") {
     chain.platformChanged(op, saved!.previousVersion, written)
   }
-  if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
-  const change = recordChange(tx, object, op, row)
-  await onWrite(tx, phase, module, row.row)
-  if (op.action === "markDeletion" && role === "operation") {
+  const change = role === "step" ? undefined : recordChange(tx, object, op, row)
+  const rows = [row.row]
+  if (member !== undefined) {
+    // Рядок членства, невидимий творцю після гранту, ядро віддає формою
+    // `{ключ, версія}` без скоупу (спека П4 §6.13); у набір змін він не йде,
+    // тож скоуп тут не потрібен — лише в цьому шляху.
+    rows.push(
+      decodeCoreRow(tx, member.phase.object, () => memberAnswer, false).row
+    )
+  } else if (creation !== undefined && memberAnswer !== null) {
+    coreAnomaly(tx, object)
+  }
+  if (steps.event !== undefined) {
+    for (const [i, participant] of participants.entries()) {
+      await raiseEvent(tx, participant, steps.event, rows[i]!)
+    }
+  }
+  // Вдруге позначка від цілі не поширюється (`runPhase`).
+  if (steps.spreadMark && role === "operation" && "mark" in op) {
     await runTargetPhases(tx, found, op, chain)
   }
   // «До» — версія під замком першої фази (`docs/architecture/posting.md`
@@ -1164,7 +1421,12 @@ export async function runPhase(
   // повторного відкриття.
   const previousVersion =
     locked ?? (saved === undefined ? version : saved.previousVersion)
-  if (op.reposting === "now" && ov!.takeOwedPosting()) {
+  if (
+    steps.postReopened &&
+    op.reposting === "now" &&
+    change !== undefined &&
+    ov!.takeOwedPosting()
+  ) {
     // Від замка до `COMMIT` рядок тримає ця транзакція, тож змінити його міг лише
     // її хук: проведення йде від останньої власної зміни, а не від `save`.
     const last = tx.changes.filter((c) => sameRow(c, change)).at(-1)!
@@ -1172,7 +1434,7 @@ export async function runPhase(
     // Після зміни хука рядки `save` могли застаріти, а версія відповіді свіжа:
     // повний масив, складений з них, мовчки перекрив би цю зміну.
     const { tabularSections } = last === change ? row.row : {}
-    const reposted = await repost(tx, found, op, ov!, ordinal)
+    const reposted = await runPostingStep(tx, object, op, "post", run)
     // Операція одна, тож і запис один: місце в порядку — від збереження, а
     // версія — та, яку лишило проведення.
     change.version = reposted.writtenVersion!
@@ -1195,109 +1457,141 @@ export async function runPhase(
   }
 }
 
+/**
+ * One `write` of a register: the command context and the kernel call as one
+ * queue unit. A register has no hooks, no row and no version, so the phase
+ * records no change; `operationIndex` — the position in the input of the
+ * command, none for `ctx.run`.
+ */
+// Поза `signalPhase`: сигнал регістра ядро шле саме, один на операцію, і злиття
+// сигналів об'єктів його не стосується.
+export async function runRecordSetPhase(
+  tx: TransactionHandle,
+  op: PreparedWrite,
+  operationIndex?: number
+): Promise<PhaseResult> {
+  // Номер фази — на вході, як у `runPhase`.
+  tx.phases++
+  const register = writableRegisterOf(tx.state.catalog, op.object)
+  if (register === undefined)
+    throw new Error("internal: a write without its register")
+  const phase: RecordSetPhase = {
+    kind: "write",
+    object: register,
+    operation: "write",
+    input: op.input,
+    ...(operationIndex === undefined ? {} : { operationIndex }),
+  }
+  const { filter, records, expected } = op.args
+  const { rows } = await tx.enqueue(
+    [
+      contextStatement({
+        action: REGISTER_WRITE_MODE_ACTIONS[op.mode],
+        object: register.kindLabel,
+        // Рядка-кореня регістр не має: ядро чекає на нульовий UUID.
+        root: ZERO_UUID,
+      }),
+      {
+        text: `SELECT ${fn(register.operations.write)}($1::jsonb, $2::jsonb, $3::jsonb, $4::text) AS r`,
+        params: [filter, records, expected, op.mode],
+      },
+    ],
+    phase
+  )
+  // Функція `void`: рівно один рядок відповіді, інше — аномалія.
+  if (rows.length !== 1) coreAnomaly(tx, register)
+  return { row: null, previousVersion: null, writtenVersion: null }
+}
+
 /** Чи зміни того самого рядка; обидва `id` — з рядка бази, регістр один. */
 const sameRow = (a: Change, b: Change): boolean =>
   a.id === b.id &&
   a.object.kind === b.object.kind &&
   a.object.name === b.object.name
 
-/** Ядро фази над одним ключем: `(p_id, p_expected_version)`, рядок результату. */
+/**
+ * Ядро замка чи повторного відкриття: крок фази без хуків і без запису в набір
+ * змін, `(p_id, p_expected_version)` → рядок.
+ */
 async function kernelPhase(
   tx: TransactionHandle,
   found: Target,
   op: PreparedOperation,
   version: number | null,
   signals: boolean
-): Promise<{ row: Record<string, unknown>; scope: unknown }> {
+): Promise<Record<string, unknown>> {
   const { object } = found
   const call: Statement = {
     text: `SELECT ${fn(found.target)}($1::uuid, $2::bigint) AS r`,
     params: [op.id, version === null ? null : String(version)],
   }
   const { text, merged } = await callCore(tx, found, op, call, signals)
-  const decoded = decodeCoreRow(tx, object, () => JSON.parse(text) as unknown)
-  if (merged) {
-    await tx.invalidate(object, decoded.scope, writePhase(object, op))
-  }
-  return decoded
-}
-
-/** Крок операції над проведеним рядком: після замка, до її власної фази. */
-type PostedStep = (
-  tx: TransactionHandle,
-  found: Target,
-  ov: OpVersion,
-  ordinal: number
-) => Promise<void>
-
-/** Крок замка операції: ядро й те, що йде далі, коли рядок проведений. */
-interface LockStep {
-  lock: RuntimeOperationTarget
-  whenPosted: PostedStep
+  const { row } = await settleRow(
+    tx,
+    object,
+    op,
+    merged,
+    () => JSON.parse(text) as unknown
+  )
+  return row
 }
 
 /**
- * Крок замка операції, якщо він у неї є. Зняття позначки його не має:
+ * Ядро замка операції, якщо він у неї є. Зняття позначки його не має:
  * проведення воно не чіпає (`docs/architecture/posting.md` «Операції й пакет»).
  */
-function lockStepOf(
+function lockOf(
   { operations }: RuntimeObject,
-  op: PreparedOperation
-): LockStep | undefined {
-  const step = (
-    lock: RuntimeOperationTarget | undefined,
-    whenPosted: PostedStep
-  ) => (lock === undefined ? undefined : { lock, whenPosted })
-  if (op.action === "update")
-    return step(operations?.update?.lock, (tx, found, ov) =>
-      reopenPosted(tx, found, op, ov)
-    )
-  if (op.action === "markDeletion" && op.mark)
-    return step(operations?.markDeletion?.lock, (tx, found, ov, ordinal) =>
-      unpostPosted(tx, found, op, ov, ordinal)
-    )
-  return undefined
+  op: ObjectPhaseOperation,
+  { whenPosted }: PhaseSteps
+): RuntimeOperationTarget | undefined {
+  if (whenPosted === undefined || ("mark" in op && !op.mark)) return undefined
+  const target = operations?.[op.action]
+  return target !== undefined && "lock" in target ? target.lock : undefined
 }
 
 /**
  * Фаза замка документа (проведення «Операції й пакет»): замок з контекстом
- * операції, а для проведеного рядка — її крок. Проведеність — з відповіді
- * замка: прочитана до нього, вона могла б уже змінитися. Версію кожної фази дає
- * носій: замок — власну чи ефективну (операція виду `fields` версії не
+ * операції, а для проведеного рядка — крок `whenPosted`. Проведеність — з
+ * відповіді замка: прочитана до нього, вона могла б уже змінитися. Версію кожної
+ * фази дає носій: замок — власну чи ефективну (операція виду `fields` версії не
  * звіряє), дальший крок — з результату замка. Повертає версію рядка під
  * замком — «до» операції.
  */
 async function runLockPhases(
   tx: TransactionHandle,
-  found: Target,
-  { lock, whenPosted }: LockStep,
-  op: PreparedOperation,
-  ov: OpVersion,
-  ordinal: number
+  object: RuntimeObject,
+  lock: RuntimeOperationTarget,
+  whenPosted: PhaseSteps["whenPosted"],
+  op: ObjectPhaseOperation,
+  run: PhaseRun
 ): Promise<number> {
-  const { object } = found
+  const ov = run.ov!
   const first = ov.next()
   if (first === undefined) tx.abort(withObject(invalid(), object))
-  const locked = await kernelPhase(
+  const row = await kernelPhase(
     tx,
     { object, target: lock },
     op,
     op.reconciliation === "fields" ? null : first,
     false
   )
-  const lockedVersion = locked.row[object.versionName] as number
+  const lockedVersion = row[object.versionName] as number
   ov.record(lockedVersion)
-  const posted = locked.row.posted
-  if (typeof posted !== "boolean") coreAnomaly(tx, object)
-  if (posted) await whenPosted(tx, found, ov, ordinal)
+  if (typeof row.posted !== "boolean") coreAnomaly(tx, object)
+  if (row.posted) {
+    if (whenPosted === "reopen") await reopenPosted(tx, object, op, ov)
+    // Зміну рядка записує лише позначка: операція одна.
+    else await runPostingStep(tx, object, op, "unpost", run)
+  }
   return lockedVersion
 }
 
 /** Фаза проведення як крок іншої операції над тим самим рядком. */
 const stepOf = (
-  op: PreparedOperation,
+  op: ObjectPhaseOperation,
   action: "post" | "unpost"
-): PreparedOperation => ({
+): ObjectPhaseOperation => ({
   action,
   object: op.object,
   id: op.id,
@@ -1312,8 +1606,8 @@ const stepOf = (
  */
 async function reopenPosted(
   tx: TransactionHandle,
-  { object }: Target,
-  op: Extract<PreparedOperation, { action: "update" }>,
+  object: RuntimeObject,
+  op: ObjectPhaseOperation,
   ov: OpVersion
 ): Promise<void> {
   if (op.reposting === "refused") {
@@ -1335,55 +1629,28 @@ async function reopenPosted(
     version,
     object.signal
   )
-  ov.record(reopened.row[object.versionName] as number)
+  ov.record(reopened[object.versionName] as number)
   if (op.reposting !== "client") ov.owePosting()
 }
 
 /**
- * Проведення після `update` проведеного документа: та сама фаза, що й в операції
- * `post`, — право, рухи, `posting`. Версію дає носій.
+ * Проведення після `update` проведеного документа чи скасування перед його
+ * позначкою: та сама фаза, що й в операції `post` чи `unpost`, — право, рухи,
+ * подія. Версію дає носій операції.
  */
-async function repost(
+async function runPostingStep(
   tx: TransactionHandle,
-  { object }: Target,
-  op: PreparedOperation,
-  ov: OpVersion,
-  ordinal: number
+  object: RuntimeObject,
+  op: ObjectPhaseOperation,
+  action: "post" | "unpost",
+  run: PhaseRun
 ): Promise<PhaseResult> {
-  const target = object.operations?.post
+  const target = object.operations?.[action]
   if (target === undefined) tx.abort(withObject(invalid(), object))
-  return runPostingPhase(
-    tx,
-    { object, target },
-    stepOf(op, "post"),
-    ov,
-    ordinal,
-    "step"
-  )
-}
-
-/**
- * Скасування проведення для позначки видалення: та сама фаза, що й в операції
- * `unpost`, — право, рухи, `undoPosting`. Зміну рядка записує лише позначка:
- * операція одна.
- */
-async function unpostPosted(
-  tx: TransactionHandle,
-  { object }: Target,
-  op: PreparedOperation,
-  ov: OpVersion,
-  ordinal: number
-): Promise<void> {
-  const target = object.operations?.unpost
-  if (target === undefined) tx.abort(withObject(invalid(), object))
-  await runPostingPhase(
-    tx,
-    { object, target },
-    stepOf(op, "unpost"),
-    ov,
-    ordinal,
-    "step"
-  )
+  return runObjectPhase(tx, { object, target }, stepOf(op, action), {
+    ...run,
+    role: "step",
+  })
 }
 
 /**
@@ -1419,176 +1686,6 @@ function balancesOf(
     if (decoded === undefined) coreAnomaly(tx, object)
     return decoded
   }
-}
-
-/**
- * Фази `post` і `unpost`: ядро з каталогу (`operations.post`/`unpost`, інакше
- * `targetOf` уже відмовив до бази), версія з носія, потім подія `posting` чи
- * `undoPosting` над копією рядка (ознаку проведеності ставить ядро до події).
- * `step` — фаза всередині іншої операції: набір змін має один запис на
- * операцію, і його додає її власна фаза.
- */
-async function runPostingPhase(
-  tx: TransactionHandle,
-  found: Target,
-  op: PreparedOperation,
-  ov: OpVersion,
-  ordinal: number,
-  role: "operation" | "step" = "operation"
-): Promise<PhaseResult> {
-  const { object } = found
-  const version = ov.next()
-  if (version === undefined) tx.abort(withObject(invalid(), object))
-  const decoded = await kernelPhase(tx, found, op, version, object.signal)
-  const written = decoded.row[object.versionName] as number
-  ov.record(written)
-  if (role === "operation") recordChange(tx, object, op, decoded)
-  const event = OPERATION_EVENTS[op.action]
-  const module = tx.state.objectModules[`${object.kind}.${object.name}`]
-  const hook =
-    event === "posting" || event === "undoPosting"
-      ? module?.[event]?.bind(module)
-      : undefined
-  if (hook !== undefined) {
-    const phase = {
-      ...phaseOf(tx, object, op, ordinal),
-      balances: balancesOf(tx, found, op),
-    }
-    const run = () =>
-      callHook(tx, phase, (ctx) =>
-        hook({ ctx, row: structuredClone(decoded.row) })
-      )
-    await (event === "posting" ? inPosting(keyOf(op), run) : run())
-  }
-  return {
-    row: decoded.row,
-    previousVersion: version,
-    writtenVersion: written,
-  }
-}
-
-/**
- * Створення тенанта (спека П4 §6.13): `beforeWrite` кореня →
- * `beforeWrite` довідника членства над `{ values: creatorMember }` → повторна
- * перевірка обох чернеток → контекст кореня й ядро `<корінь>_create_root`
- * однією одиницею черги → `onWrite` кореня → `onWrite` членства. Набір змін —
- * один запис фази кореня, результат — рядок кореня.
- */
-async function runRootPhase(
-  tx: TransactionHandle,
-  found: Target,
-  op: PreparedOperation,
-  { membership }: RootCreate,
-  ov: OpVersion | undefined,
-  ordinal: number
-): Promise<PhaseResult> {
-  const { object, target } = found
-  if (op.action !== "create") throw new Error("internal: root phase")
-  const module = moduleOf(tx, object, op)
-  const phase = phaseOf(tx, object, op, ordinal)
-  const draft = await beforeWrite(tx, phase, module, draftOf(op))
-  let member:
-    | {
-        object: RuntimeObject
-        module: ObjectModule<object> | undefined
-        phase: HookPhase
-        draft: Draft<object>
-      }
-    | undefined
-  if (membership !== undefined) {
-    if (op.memberId === undefined) throw new Error("internal: member id")
-    const memberOp: PreparedOperation = {
-      action: "create",
-      object: { kind: membership.kind, name: membership.name },
-      id: op.memberId,
-      values: op.creatorMember ?? {},
-      reconciliation: "version",
-    }
-    const memberModule = moduleOf(tx, membership, memberOp)
-    const memberPhase = phaseOf(tx, membership, memberOp, ordinal)
-    member = {
-      object: membership,
-      module: memberModule,
-      phase: memberPhase,
-      draft: await beforeWrite(
-        tx,
-        memberPhase,
-        memberModule,
-        draftOf(memberOp),
-        object
-      ),
-    }
-  }
-  // Повторна перевірка обох чернеток: хук міг повернути ТЧ. Відмова
-  // членства — теж шлях `creatorMember` операції кореня.
-  const abort: (error: CommandError) => never = (error) =>
-    tx.abort(withObject(error, object))
-  if (draft.tabularSections !== undefined)
-    abort(invalid("tabularSections", "structural"))
-  let memberColumns: Record<string, unknown> | undefined
-  if (member !== undefined) {
-    // Префікс учасника-творця `checkDraft` відмовляє ще в `beforeWrite`.
-    if (member.draft.tabularSections !== undefined)
-      abort(invalid(MEMBER, "structural"))
-    const encoded = encodeMember(member.object, member.draft.values ?? {})
-    if ("error" in encoded) abort(encoded.error)
-    memberColumns = encoded.columns
-  }
-  const encoded = encodeItem(object, op, draft)
-  if ("error" in encoded) abort(encoded.error)
-  const call: Statement = {
-    text: `SELECT ${fn(target)}($1::jsonb, $2::jsonb, $3::uuid) AS r`,
-    params: [
-      JSON.stringify(encoded.item),
-      // Вид без творця: обидва аргументи членства — `NULL` (спека П4 §6.13).
-      memberColumns === undefined ? null : JSON.stringify(memberColumns),
-      op.memberId ?? null,
-    ],
-  }
-  const { text, merged } = await callCore(
-    tx,
-    found,
-    op,
-    call,
-    phaseSignals(object, membership),
-    {
-      numberPrefix: draft.numberPrefix,
-      documentDay: encoded.documentDay,
-    },
-    membership
-  )
-  let result: unknown
-  const rootRow = decodeCoreRow(tx, object, () => {
-    result = JSON.parse(text)
-    if (!isPlainObject(result)) throw new Error("root core result")
-    return result.root
-  })
-  if (merged) {
-    await tx.invalidate(object, rootRow.scope, writePhase(object, op))
-  }
-  const written = rootRow.row[object.versionName] as number
-  ov?.record(written)
-  recordChange(tx, object, op, rootRow)
-  let memberRow: Record<string, unknown> | undefined
-  if (member !== undefined) {
-    const { object: memberObject } = member
-    // Рядок членства, невидимий творцю після гранту, ядро віддає формою
-    // `{ключ, версія}` без скоупу (спека П4 §6.13); у набір змін він не йде,
-    // тож скоуп тут не потрібен — лише в цьому шляху.
-    memberRow = decodeCoreRow(
-      tx,
-      memberObject,
-      () => (result as Record<string, unknown>).member,
-      false
-    ).row
-  } else if ((result as Record<string, unknown>).member !== null) {
-    coreAnomaly(tx, object)
-  }
-  await onWrite(tx, phase, module, rootRow.row)
-  if (member !== undefined) {
-    await onWrite(tx, member.phase, member.module, memberRow!)
-  }
-  return { row: rootRow.row, previousVersion: null, writtenVersion: written }
 }
 
 /** Рядок ядра видачі: строк дії запису, як його записала база. */
@@ -1734,8 +1831,7 @@ async function runProvisionPhase(
     }
     const { text, merged } = await callCore(tx, found, op, call, object.signal)
     const saved = unwrapPrevious(tx, found, text)
-    const row = decodeCoreRow(tx, object, () => saved.row)
-    if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
+    const row = await settleRow(tx, object, op, merged, () => saved.row)
     // Провізія версії не звіряє, але рухає її. «До» — з бази: версія носія
     // приховала б зміну рядка, яку між операціями зробив хук.
     chain.platformChanged(
@@ -1774,24 +1870,25 @@ export const actForbidden = (
 })
 
 /** Фаза відмови запису: оператори сигналу фази мапляться як її запис. */
-const writePhase = (object: RuntimeObject, op: Operation): ErrorPhase => ({
+const writePhase = (object: RuntimeObject, op: RowOperation): RowPhase => ({
   kind: "write",
   object,
   operation: op.action,
 })
 
 /**
- * Чи шле ядро фази створення кореня сигнал — одне правило з генератором ядра
- * (`docs/architecture/realtime.md` «Злиття»): лише сигнальний об'єкт і лише з
- * творцем. Творця дає той самий факт виду (`rootCreator`), що й функцію гранту
+ * Чи шле ядро фази сигнал — одне правило з генератором ядра
+ * (`docs/architecture/realtime.md` «Злиття»): лише сигнальний об'єкт, а
+ * створення кореня — лише з творцем. Творця дає той самий факт виду (`rootCreator`), що й функцію гранту
  * в ядрі: `operations.create.root.membership` каталогу рантайму. Без творця
  * актор нового скоупу не бачить, і `invalidate` такого кореня відхилила б
  * політика outbox — фаза сигнальною не є, не лічиться й `invalidate` не дає.
  */
 const phaseSignals = (
   object: RuntimeObject,
-  membership: RuntimeObject | undefined
-): boolean => object.signal && membership !== undefined
+  creation: RootCreate | undefined
+): boolean =>
+  object.signal && (creation === undefined || creation.membership !== undefined)
 
 /**
  * Контекст і виклик ядра — неподільна одиниця черги (Рт5): між
@@ -1825,10 +1922,25 @@ async function callCore(
   return { text, merged }
 }
 
+/** Рядок відповіді ядра: розбір за каталогом і, у режимі злиття, `invalidate`. */
+async function settleRow(
+  tx: TransactionHandle,
+  object: RuntimeObject,
+  op: RowOperation,
+  merged: boolean,
+  parse: () => unknown
+): Promise<{ row: Record<string, unknown>; scope: unknown }> {
+  const decoded = decodeCoreRow(tx, object, parse)
+  if (merged) {
+    await tx.invalidate(object, decoded.scope, writePhase(object, op))
+  }
+  return decoded
+}
+
 /** Відповідь бази не тієї форми — аномалія: назовні код, у журнал — подробиці. */
 function coreAnomaly(
   tx: TransactionHandle,
-  object: RuntimeObject,
+  object: ReadTarget,
   cause?: unknown
 ): never {
   tx.anomaly(
@@ -1876,7 +1988,7 @@ function decodeCoreRow(
 function recordChange(
   tx: TransactionHandle,
   object: RuntimeObject,
-  op: Operation,
+  op: RowOperation,
   { row, scope }: { row: Record<string, unknown>; scope: unknown },
   // Операція зміни, коли вона не дія фази: провізія змінює рядок як `update`.
   operation: ObjectOperation = op.action

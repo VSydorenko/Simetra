@@ -93,6 +93,7 @@ export function FilterText(props: {
             attribute: pair?.attribute ?? attribute,
             values: pair === undefined ? values : [pair.value],
             rowScope: null,
+            ofPair: pair !== undefined,
           })
     )
   }

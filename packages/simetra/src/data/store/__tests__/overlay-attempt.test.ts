@@ -612,6 +612,49 @@ describe("the one retry of the version path (client-write.md «Конфлікт�
     expect(h.fake.row(TASK, K)!.values.title).toBe("t1")
   })
 
+  // Хук пише й інші об'єкти тією самою транзакцією: їхня версія — не версія
+  // цього рядка, тож повтор стер би чуже, а питати людину нема про що.
+  it.each<[string, CommandError["object"], string, number]>([
+    ["this object", { kind: "Catalog", name: "Task" }, "conflict", 2],
+    ["no object", undefined, "conflict", 2],
+    ["another object", { kind: "Catalog", name: "Order" }, "failed", 1],
+    [
+      "a register of the same name",
+      { kind: "InformationRegister", name: "Task" },
+      "failed",
+      1,
+    ],
+  ])(
+    "a version refusal about %s: the row is read again",
+    async (_, object, state, runs) => {
+      const h = harness()
+      const { card, version } = await mounted(h)
+      h.fake.edit(TASK, K, { title: "theirs" })
+      expect(shown(rowOf(card)).values.title).toBe("t1")
+      const refusal: CommandError = {
+        code: "command.conflict",
+        reason: "version",
+        fate: "not_applied",
+        ...(object === undefined ? {} : { object }),
+      }
+      h.port.refuse = refusal
+      const m = h.core.update(
+        TASK,
+        K,
+        { notes: "mine" },
+        { expectedVersion: version, baseValues: { notes: "body 1" } }
+      )
+      expect(await m.settled).toEqual({ ok: false, error: refusal })
+      await settle()
+      expect(shown(rowOf(card))).toMatchObject({
+        state,
+        values: { title: "theirs" },
+        mutation: { id: m.id, state },
+      })
+      expect(h.port.runs).toBe(runs)
+    }
+  )
+
   it("a lazy cell the re-read could not confirm is not checked: conflict, no retry", async () => {
     const h = beforeWrite()
     seed(h.fake, 1, 1)

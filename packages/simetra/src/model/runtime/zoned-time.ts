@@ -244,6 +244,21 @@ export function zonedDayStart(
 }
 
 /**
+ * The last microsecond of a calendar day (`YYYY-MM-DD`) of an IANA zone, for a
+ * bound that includes the day; `undefined` when the next day starts outside
+ * years 1–9999. The same instant as `lastInstantOf` gives in SQL.
+ *
+ * @throws ZonedTimeError as {@link zonedDayStart}.
+ */
+export function zonedDayEnd(date: string, zone: string): string | undefined {
+  // Від початку наступного дня: доба переходу часу має 23 чи 25 годин.
+  const next = zonedDayStart(date, zone, 1)
+  return next === undefined
+    ? undefined
+    : `${clockText(Date.parse(next) - 1_000, "999999")}Z`
+}
+
+/**
  * The calendar day `YYYY-MM-DD` of a moment in a zone.
  * @throws ZonedTimeError as {@link momentToZonedTime}.
  */

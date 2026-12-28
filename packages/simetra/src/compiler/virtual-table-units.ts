@@ -4,6 +4,7 @@ import {
   qualifiedDayStartFrom,
   qualifiedPeriodFrom,
   quoteIdent,
+  recorderColumns,
   TURNOVER_PERIODICITIES,
   type AttributeCase,
   type PhysicalSnapshot,
@@ -28,7 +29,7 @@ import { executeGrants } from "./sql/execute-grants"
 import type { SqlParser } from "./sql/parse"
 import { generatedUnit, type SqlUnit } from "./sql/units"
 import { sqlLiteral } from "./stages/model"
-import { standardColumn } from "./standard-column"
+import { recorderPairOf, standardColumn } from "./standard-column"
 import { derivedParts, type MovementProjection } from "./totals-units"
 
 const q = quoteIdent
@@ -588,27 +589,65 @@ function parameters(table: VirtualTableContract) {
   }
 }
 
-/**
- * Межа хвоста `balance` — строге доповнення межі залишку (регістри «Віртуальні
- * таблиці»): без реєстратора (хоч один із пари `NULL`) — `period > p_at`; з ним
- * — кортеж `>=`, за `p_inclusive` — `>`. `CASE`, а не `OR`: `p_inclusive`
- * `NULL` діє як `false`, а не порожнить хвіст.
- */
-function balanceTail(
-  table: VirtualTableContract,
-  projection: MovementProjection
-): string {
-  const $ = parameters(table)
+/** Колонки моменту руху: ними впорядковано рухи одного ключа. */
+type MomentColumns = Pick<
+  MovementProjection,
+  "period" | "recorderType" | "recorderId"
+>
+
+/** Оператори сторони межі: без реєстратора, `p_inclusive`, строго до документа. */
+const BOUND_SIDES = {
+  /** Рухи після межі — хвіст `balance`. */
+  after: { moment: ">", inclusive: ">", exclusive: ">=" },
+  /** Записи до межі — зріз. */
+  until: { moment: "<=", inclusive: "<=", exclusive: "<" },
+} as const
+
+/** Мітка виду документа-межі під колляцією колонки, а не того, хто кличе. */
+function recorderLabel(table: VirtualTableContract): string {
   const collation = table.momentCollation
   if (collation === undefined)
     throw new Error(`internal: no moment collation on ${table.function.name}`)
-  const tuple = `ROW(${projection.period}, ${projection.recorderType}, ${projection.recorderId})`
-  const bound = `ROW(${$("p_at")}, ${$("p_recorder_type")} COLLATE pg_catalog.${q(collation)}, ${$("p_recorder_id")})`
+  return `${parameters(table)("p_recorder_type")} COLLATE pg_catalog.${q(collation)}`
+}
+
+/**
+ * Межа за моментом документа (регістри «Віртуальні таблиці»), одна для залишку
+ * й зрізу: без реєстратора (хоч один із пари `NULL`) межа — `p_at` включно, з
+ * ним — кортеж, за `p_inclusive` разом із самим документом. Сторони — точні
+ * доповнення; доповнює оператор, а не `NOT` над кортежем. `CASE`, а не `OR`:
+ * `p_inclusive` `NULL` діє як `false`, а не порожнить вибірку.
+ */
+function momentBound(
+  table: VirtualTableContract,
+  moment: MomentColumns,
+  side: keyof typeof BOUND_SIDES
+): string {
+  const $ = parameters(table)
+  const is = BOUND_SIDES[side]
+  const tuple = `ROW(${moment.period}, ${moment.recorderType}, ${moment.recorderId})`
+  const bound = `ROW(${$("p_at")}, ${recorderLabel(table)}, ${$("p_recorder_id")})`
   return (
     `CASE WHEN ${$("p_recorder_type")} IS NULL OR ${$("p_recorder_id")} IS NULL ` +
-    `THEN ${projection.period} ${op(">")} ${$("p_at")} ` +
-    `WHEN ${$("p_inclusive")} THEN ${tuple} ${op(">")} ${bound} ` +
-    `ELSE ${tuple} ${op(">=")} ${bound} END`
+    `THEN ${moment.period} ${op(is.moment)} ${$("p_at")} ` +
+    `WHEN ${$("p_inclusive")} THEN ${tuple} ${op(is.inclusive)} ${bound} ` +
+    `ELSE ${tuple} ${op(is.exclusive)} ${bound} END`
+  )
+}
+
+/**
+ * Межа «до документа» — стан без самого документа: його запис на старішому
+ * моменті (документу змінили дату, період був обрізаний) кортеж не виключає.
+ * `IS NOT TRUE`: неповна пара не порожнить вибірку.
+ */
+function withoutDocument(
+  table: VirtualTableContract,
+  moment: MomentColumns
+): string {
+  const $ = parameters(table)
+  return (
+    `(${$("p_inclusive")} IS TRUE OR ` +
+    `(${moment.recorderType} ${op("=")} ${recorderLabel(table)} AND ${moment.recorderId} ${op("=")} ${$("p_recorder_id")}) IS NOT TRUE)`
   )
 }
 
@@ -625,7 +664,10 @@ function armsFor(
   const $ = parameters(table)
   switch (kind) {
     case "balance":
-      return arms.balance($("p_at"), balanceTail(table, sources.projection))
+      return arms.balance(
+        $("p_at"),
+        momentBound(table, sources.projection, "after")
+      )
     case "balanceAndTurnovers":
       // Залишок на початок — з `period < p_from`: хвіст — увесь діапазон
       // `[p_from, …)`; без `p_from` залишок нульовий, тож і `totals` немає.
@@ -663,28 +705,54 @@ function armsFor(
   }
 }
 
+/** Чим зріз читає записи регістра. */
+interface SliceRecords {
+  table: QualifiedName
+  period: string
+  /** Лише в регістра з реєстратором. */
+  recorder?: { type: string; id: string; active: string }
+}
+
 /**
- * Тіло зрізу останніх (регістри «Віртуальні таблиці»): запис кожного ключа з
- * найбільшим періодом до `p_at` включно. Ключ — голі колонки таблиці: лише над
+ * Тіло зрізу останніх (регістри «Віртуальні таблиці»): активний запис кожного
+ * ключа з найбільшим періодом до межі. Ключ — голі колонки таблиці: лише над
  * такими планувальник переносить умову запиту під `DISTINCT ON`, до індексу
  * ключа запису. Порожній ключ — один запис на таблицю, а `DISTINCT ON ()`
- * Postgres не приймає, тож його дає `LIMIT 1`.
+ * Postgres не приймає, тож його дає `LIMIT 1`. Де ключ запису несе реєстратор,
+ * записи одного моменту впорядковує він, у порядку залишку.
  */
 function renderSlice(
   table: VirtualTableContract,
-  records: QualifiedName,
-  period: string
+  records: SliceRecords
 ): string {
   const column = (name: string) => `t.${q(name)}`
   const at = parameters(table)("p_at")
   const key = table.key.map(column)
   const single = key.length === 0
+  const { recorder } = records
+  const moment = {
+    period: column(records.period),
+    recorderType: recorder === undefined ? "" : column(recorder.type),
+    recorderId: recorder === undefined ? "" : column(recorder.id),
+  }
+  const byDocument = table.momentCollation !== undefined
+  const until = byDocument
+    ? momentBound(table, moment, "until")
+    : `${moment.period} ${op("<=")} ${at}`
+  const latest = byDocument
+    ? [moment.period, moment.recorderType, moment.recorderId]
+    : [moment.period]
+  const bound = `${at} IS NULL OR ${until}`
+  const own = [
+    ...(recorder === undefined ? [] : [column(recorder.active)]),
+    ...(byDocument ? [withoutDocument(table, moment)] : []),
+  ]
   return (
     `SELECT ${single ? "" : `DISTINCT ON (${key.join(", ")}) `}` +
     `${table.columns.map((c) => column(c.name)).join(", ")} ` +
-    `FROM ${qualified(records)} t ` +
-    `WHERE ${at} IS NULL OR ${column(period)} ${op("<=")} ${at} ` +
-    `ORDER BY ${[...key, `${column(period)} DESC`].join(", ")}` +
+    `FROM ${qualified(records.table)} t ` +
+    `WHERE ${own.length === 0 ? bound : [...own, `(${bound})`].join(" AND ")} ` +
+    `ORDER BY ${[...key, ...latest.map((c) => `${c} DESC`)].join(", ")}` +
     (single ? " LIMIT 1" : "")
   )
 }
@@ -741,8 +809,25 @@ function bodiesOf(
   if (kind === "sliceLast") {
     const records = tableOf(physical, register.movements)
     const period = standardColumn(records, periodColumn(), attributeCase).name
+    const [, , active] = recorderColumns()
+    const recorder =
+      register.source === "records"
+        ? undefined
+        : recorderPairOf(records, attributeCase)
     return {
-      grouped: renderSlice(table, register.movements, period),
+      grouped: renderSlice(table, {
+        table: register.movements,
+        period,
+        ...(recorder === undefined
+          ? {}
+          : {
+              recorder: {
+                type: recorder.type.name,
+                id: recorder.id.name,
+                active: standardColumn(records, active!, attributeCase).name,
+              },
+            }),
+      }),
       reads: [register.movements],
     }
   }

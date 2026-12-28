@@ -18,6 +18,11 @@ export type FormNode =
        */
       readonly id: string
       readonly names: readonly string[]
+      /**
+       * Those of `names` the form declares read-only; absent — none. Show the
+       * value without an input. Form code still writes the field.
+       */
+      readonly readOnly?: readonly string[]
     }
   | {
       readonly type: "group"
@@ -30,6 +35,8 @@ export type FormNode =
       readonly section: string
       /** The columns the form names; absent — every column of the section. */
       readonly columns?: readonly string[]
+      /** Those of `columns` the form declares read-only, as in `fields`. */
+      readonly readOnly?: readonly string[]
     }
   | {
       readonly type: "text"
@@ -84,6 +91,7 @@ export interface FormLayout {
 export type FormSource = Pick<CatalogEntry, "attributes" | "tabularSections">
 
 type Table = Extract<CatalogFormElement, { type: "table" }>
+type Field = Extract<CatalogFormElement, { type: "field" }>
 /** An element of the form about other objects. */
 export type RelatedElement = Extract<
   CatalogFormElement,
@@ -114,19 +122,22 @@ function isDrawn(element: CatalogFormElement): boolean {
 }
 
 /** The fields of the header the form names, however deep, in its order. */
-const fieldIds = (elements: readonly CatalogFormElement[]): string[] =>
+const fieldsIn = (elements: readonly CatalogFormElement[]): Field[] =>
   elements.flatMap((element) => {
     switch (element.type) {
       case "field":
-        return [element.attribute]
+        return [element]
       case "group":
-        return fieldIds(element.children)
+        return fieldsIn(element.children)
       case "tabs":
-        return element.children.flatMap(({ children }) => fieldIds(children))
+        return element.children.flatMap(({ children }) => fieldsIn(children))
       default:
         return []
     }
   })
+
+const readOnlyOf = (names: readonly string[]) =>
+  names.length === 0 ? {} : { readOnly: names }
 
 /** A section of the form (interface model spec §5.3 «Розміщення форми»). */
 // Пов'язаний список чи звіт — вкладка за будь-якого розміщення, тож про решту розділів
@@ -158,30 +169,43 @@ export function formLayout(
   folder = false
 ): FormLayout {
   if (folder) {
-    const names = (
-      form === undefined
-        ? attributes.map(({ id }) => id)
-        : fieldIds(form.elements)
-    ).flatMap((of) =>
-      attributes
-        .filter(
-          (one) => one.id === of && isStandardField(one) && shows(one.name)
-        )
-        .map(({ name }) => name)
+    const namesOf = (ids: readonly (string | undefined)[]) =>
+      ids.flatMap((of) =>
+        attributes
+          .filter(
+            (one) => one.id === of && isStandardField(one) && shows(one.name)
+          )
+          .map(({ name }) => name)
+      )
+    const declared = form && fieldsIn(form.elements)
+    const names = namesOf(
+      declared?.map(({ attribute }) => attribute) ??
+        attributes.map(({ id }) => id)
     )
-    return { main: [{ type: "fields", id: "0", names }], tabs: [] }
+    const closed = namesOf(
+      declared
+        ?.filter(({ readOnly }) => readOnly === true)
+        .map(({ attribute }) => attribute) ?? []
+    )
+    return {
+      main: [{ type: "fields", id: "0", names, ...readOnlyOf(closed) }],
+      tabs: [],
+    }
   }
   const table = ({ section: id, children }: Table): FormNode[] => {
     const section = tabularSections.find((s) => s.id === id)
     if (section === undefined) return []
-    const columns = children.flatMap(({ attribute }) =>
-      section.attributes.filter((a) => a.id === attribute).map((a) => a.name)
-    )
+    const namesOf = (columns: Table["children"]) =>
+      columns.flatMap(({ attribute }) =>
+        section.attributes.filter((a) => a.id === attribute).map((a) => a.name)
+      )
+    const closed = namesOf(children.filter((one) => one.readOnly === true))
     return [
       {
         type: "table",
         section: section.name,
-        ...(children.length === 0 ? {} : { columns }),
+        ...(children.length === 0 ? {} : { columns: namesOf(children) }),
+        ...readOnlyOf(closed),
       },
     ]
   }
@@ -226,10 +250,12 @@ export function formLayout(
     onTab: boolean
   ): FormNode[] => {
     const nodes: FormNode[] = []
-    let run: { id: string; names: string[] } | undefined
+    let run: { id: string; names: string[]; closed: string[] } | undefined
     const close = () => {
-      if (run !== undefined && run.names.length > 0)
-        nodes.push({ type: "fields", ...run })
+      if (run !== undefined && run.names.length > 0) {
+        const { id, names, closed } = run
+        nodes.push({ type: "fields", id, names, ...readOnlyOf(closed) })
+      }
       run = undefined
     }
     const drawn = elements.filter(
@@ -241,12 +267,12 @@ export function formLayout(
         nodes.push(...sectionOf(element, onTab))
         return
       }
-      run ??= { id: String(index), names: [] }
-      run.names.push(
-        ...attributes
-          .filter(({ id, name }) => id === element.attribute && shows(name))
-          .map(({ name }) => name)
-      )
+      run ??= { id: String(index), names: [], closed: [] }
+      const names = attributes
+        .filter(({ id, name }) => id === element.attribute && shows(name))
+        .map(({ name }) => name)
+      run.names.push(...names)
+      if (element.readOnly === true) run.closed.push(...names)
     })
     close()
     return nodes

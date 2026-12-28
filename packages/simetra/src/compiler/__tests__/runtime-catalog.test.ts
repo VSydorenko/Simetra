@@ -2312,7 +2312,7 @@ describe("buildRuntimeCatalog: agent guards", () => {
       reader
     )
 
-  it("lists every guarded table, also of a register the catalog does not read", async () => {
+  it("lists every guarded table, also of a register that documents write", async () => {
     const { model: m, diagnostics } = await compileRights(guardedFiles())
     expect(
       diagnostics.flatMap((d) => (d.severity === "error" ? [d.code] : []))
@@ -2332,7 +2332,6 @@ describe("buildRuntimeCatalog: agent guards", () => {
         object: { kind: "Catalog", name: "TaskComment" },
       },
     ])
-    expect(runtime.registers!.map((r) => r.name)).not.toContain("ReportNote")
     // Рівно ті таблиці, на яких стоїть тригер
     expect(
       m!.sqlUnits

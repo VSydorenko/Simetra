@@ -4,6 +4,7 @@ import {
   LIMIT_REASONS,
   POSTING_IN_PROGRESS,
   RECORD_KEY_TAKEN,
+  SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
   type CommandError,
@@ -95,7 +96,8 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
   "command.forbidden":
     "The current user may not do this. Ask the user to get the permission or to choose another action.",
   "command.conflict":
-    "The row changed since it was read. Read it again and resend with its current version.",
+    "The row changed since it was read. Read it again and resend with its current version. " +
+    "When `error.object` is not the object of your call, the code of the application changed that object: repeat your call as it is, and if it is refused again, tell the user.",
   "command.invalid":
     "The input is invalid. Check the field named in the error against describe and resend.",
   "command.constraint":
@@ -173,6 +175,10 @@ const EXACT_HINTS: readonly {
       "Do not retry: ask the user to make this change in the application, or to have the developer move the adopted table to a kind.",
   },
   {
+    where: { code: "command.invalid", reason: SOURCE_PARAMETER_UNKNOWN },
+    hint: 'This virtual table of this register does not take the parameter named in path (register.source-parameter); describe lists the ones it takes. A slice is bounded by a document only in a register with periodicity "Recorder": elsewhere remove recorder and inclusive and bound the slice by the moment `at`.',
+  },
+  {
     where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },
     hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields.",
   },
@@ -239,6 +245,28 @@ const EXACT_HINTS: readonly {
       "A register keeps one record per key. " +
       "Change in the document the values that give these fields (often its date or the attribute behind a dimension) and resend, or unpost the document that wrote the other record.",
   },
+  // `operation: "write"` має лише запис регістра: поради над об'єктами — за
+  // кодом. Без `operationIndex` записував не агент, а код застосунку.
+  {
+    where: { code: "command.conflict", operation: "write" },
+    hint:
+      "Nothing was saved: the records of the register named in `object` are not the ones `expected` states. " +
+      "Read them again by the attributes of `filter` (a period by a range: the stored value is its start) and send the write with the new `expected` ([] when there are none); keep the changes another user made unless your task replaces them. " +
+      "For `replace` read every record under `filter`: go on from `continuation.offset` after a `truncated` page, and with `offset` after a page of `limit` rows. An incomplete `expected` is refused every time. " +
+      "`error.operationIndex` is the position of the write in your batch. When it is absent, the code of the application wrote the register: repeat your call as it is, and if it is refused again, tell the user.",
+  },
+  {
+    where: {
+      code: "command.forbidden",
+      reason: COMMAND_CORE_ERRORS.forbidden.skipped,
+      operation: "write",
+    },
+    hint:
+      "Nothing was saved: the user may write to the register named in `object`, but the database left out one of the records (skipped). " +
+      "Another user has just replaced it, or a rule of the application drops it. " +
+      "Read the records again and send the write once more with the new `expected`; if it is refused again, ask the user. " +
+      "When `error.operationIndex` is absent, the code of the application wrote the register: repeat your call as it is.",
+  },
   {
     where: { code: "command.rejected", operation: "post" },
     hint: "Nothing was saved, because the document could not be posted: a rule of the application refused, its reason is in the error. Fix the input it names and resend. To save a posted document without posting it, send [unpost, update] in one call.",
@@ -282,16 +310,21 @@ const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент
 // бере з відповіді виклику.
+const READ_BACK =
+  "Read the affected objects by key (for a server-generated id, by distinguishing fields; records of a register have no id: by the attributes of their key)"
+
 const unknownHint = (code: string): string =>
   "The write may or may not have been saved: the connection was lost while the database was confirming it. " +
   "A blind retry may duplicate it. " +
-  "Read the affected objects by key (for a server-generated id, by distinguishing fields) and repeat only what is missing. " +
+  READ_BACK +
+  " and repeat only what is missing. " +
   `If it stays unclear, give the user the code ${code} and the requestId of this call for the operator.`
 
 const appliedHint = (code: string): string =>
   "The write is saved, but its result could not be returned. " +
   "Do not repeat the call: a repeat would write it again. " +
-  "Read the affected objects by key (for a server-generated id, by distinguishing fields) to see them. " +
+  READ_BACK +
+  " to see them. " +
   `If something looks wrong, give the user the code ${code} and the requestId of this call for the operator.`
 
 /**

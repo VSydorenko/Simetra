@@ -598,23 +598,66 @@ SELECT t.period, t.rate FROM public.course t WHERE $1 IS NULL OR t.period OPERAT
 $simetra$;`)
   })
 
-  it("only an independent periodic register has the function", async () => {
-    expect(
-      functions(slices)
-        .map((u) => u.name)
-        .sort()
-    ).toEqual(["course_slice_last", "rates_slice_last"])
-    // Підлеглий періодичний регістр: спершу доводимо, що він такий.
-    const { model } = await compile(kitchenSink())
-    const prices = model!.contracts.registers.find(
+  // Підлеглий регістр: зріз бере лише активні рухи й каже, який документ
+  // зробив запис.
+  const byDocument = async (over: object) => {
+    const files = kitchenSink()
+    const path = "information-registers/Prices/Prices.meta.json"
+    files.set(
+      path,
+      JSON.stringify({ ...JSON.parse(files.get(path)!), ...over })
+    )
+    const { model, diagnostics } = await compile(files)
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return model!
+  }
+  const sliceOf = (model: CompiledModel) =>
+    model.sqlUnits.find((u) =>
+      u.identity.startsWith("function:public.prices_slice_last(")
+    )!
+
+  it("a register written by documents: active movements, the document in the result", async () => {
+    const { identity, sql } = sliceOf(await byDocument({ periodicity: "Day" }))
+    expect(identity).toBe("function:public.prices_slice_last(timestamptz)")
+    expect(sql).toContain("recorder_type text, recorder_id uuid")
+    expect(sql).toMatch(
+      /WHERE t\.active AND \(\$1 IS NULL OR t\.period OPERATOR\(pg_catalog\.<=\) \$1\) ORDER BY .*t\.period DESC\n/
+    )
+  })
+
+  // Межа — той самий кортеж, що в хвоста `balance`, з іншого боку: доповнює
+  // оператор, а не `NOT`.
+  it("periodicity Recorder: one moment is ordered and bounded by the document", async () => {
+    const model = await byDocument({ periodicity: "Recorder" })
+    const { identity, sql } = sliceOf(model)
+    // Ключ запису закінчує документ, а момент зберігається без обрізання
+    const table = model.physical.tables.find((t) => t.name === "prices")!
+    const { recordKey } = model.contracts.registers.find(
       (r) => r.movements.name === "prices"
     )!
-    expect(prices.source).toBeUndefined()
-    expect(prices.recordKey!.at(-1)).toMatch(/period/)
-    expect(virtualTableUnits(model!, prices.registerId)).toEqual([])
-    expect(
-      model!.sqlUnits.filter((u) => u.identity.includes("slice_last"))
-    ).toEqual([])
+    expect(recordKey!.slice(-3)).toEqual([
+      "period",
+      "recorder_type",
+      "recorder_id",
+    ])
+    expect(table.uniques.map((u) => u.columns)).toContainEqual(recordKey)
+    expect(table.checks.map((c) => c.expression).join()).not.toContain(
+      "date_trunc"
+    )
+    expect(identity).toBe(
+      "function:public.prices_slice_last(timestamptz,text,uuid,bool)"
+    )
+    const tuple = "ROW(t.period, t.recorder_type, t.recorder_id)"
+    const bound = 'ROW($1, $2 COLLATE pg_catalog."C", $3)'
+    expect(sql).toContain(
+      `WHERE t.active AND ($4 IS TRUE OR (t.recorder_type OPERATOR(pg_catalog.=) $2 COLLATE pg_catalog."C" AND t.recorder_id OPERATOR(pg_catalog.=) $3) IS NOT TRUE) ` +
+        `AND ($1 IS NULL OR CASE WHEN $2 IS NULL OR $3 IS NULL THEN t.period OPERATOR(pg_catalog.<=) $1 ` +
+        `WHEN $4 THEN ${tuple} OPERATOR(pg_catalog.<=) ${bound} ` +
+        `ELSE ${tuple} OPERATOR(pg_catalog.<) ${bound} END) ORDER BY`
+    )
+    expect(sql).toMatch(
+      /t\.period DESC, t\.recorder_type DESC, t\.recorder_id DESC\n/
+    )
   })
 
   it("requires the register table only", () => {

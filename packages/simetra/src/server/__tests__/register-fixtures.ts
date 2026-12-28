@@ -6,6 +6,7 @@ import {
   type RuntimeObject,
   type RuntimeRegister,
 } from "simetra/model"
+import { kernelHashOf } from "simetra/compiler"
 import { catalog, commandObject } from "./fixtures"
 
 /**
@@ -177,4 +178,171 @@ export const registerCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
 export const recordsCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...registerCatalog,
   registers: [stock, rates, banner],
+})
+
+// --- запис набору (`operations.write`) ---------------------------------------
+
+export const PRICES_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c60"
+export const PRICES = { kind: "InformationRegister" as const, name: "Prices" }
+
+const key = { insert: true }
+const field = { insert: true, update: true }
+const SUBJECT = column("subject", "subject_id", "Ref", "uuid", {
+  ...key,
+  pair: {
+    typeColumn: "subject_type",
+    targets: [
+      { object: { kind: "Catalog", name: "Client" }, label: "client" },
+      { object: { kind: "Catalog", name: "Region" }, label: "region" },
+    ],
+  },
+})
+const CHANNEL = column("channel", "channel_code", "String", "text", {
+  ...key,
+  maxLength: 5,
+  required: true,
+  notNull: true,
+})
+const PRICE = column("price", "price_value", "Numeric", "numeric(18,2)", {
+  ...field,
+  precision: 18,
+  scale: 2,
+  required: true,
+  notNull: true,
+})
+const NOTE = column("note", "note_text", "String", "text", {
+  ...field,
+  maxLength: 5,
+})
+const SOURCE = column("source", "source_id", "Ref", "uuid", {
+  ...field,
+  pair: { typeColumn: "source_type", targets: SUBJECT.pair!.targets },
+})
+const BODY = column("body", "body_doc", "RichText", "jsonb", {
+  ...field,
+  maxBytes: 60,
+})
+const PERIOD = column(
+  "period",
+  "period_at",
+  "DateTime",
+  "timestamp with time zone",
+  {
+    ...key,
+    required: true,
+    notNull: true,
+  }
+)
+
+const writeOf = (table: string, columns: readonly string[]) => {
+  const operations = {
+    write: {
+      function: { schema: "public", name: `${table}_write` },
+      key: [...columns],
+    },
+  }
+  return { operations, kernelHash: kernelHashOf(operations) }
+}
+
+/**
+ * Незалежний регістр із записом: скоуп, вимір-пара, що буває порожнім,
+ * обов'язковий вимір, період; серед полів — обов'язкове, пара й документ. Жодне
+ * логічне ім'я не дорівнює колонці.
+ */
+export const prices: RuntimeRegister = {
+  id: PRICES_ID,
+  kind: "InformationRegister",
+  name: "Prices",
+  kindLabel: "prices",
+  periodicity: "Day",
+  scopeKind: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4cff",
+  fields: [
+    { ...SUBJECT, role: "dimension" },
+    { ...CHANNEL, role: "dimension" },
+    { ...PRICE, role: "resource" },
+    { ...NOTE, role: "attribute" },
+    { ...SOURCE, role: "attribute" },
+    { ...BODY, role: "attribute" },
+  ],
+  records: {
+    table: { schema: "public", name: "prices" },
+    columns: [
+      { ...ORG, ...key, required: true, notNull: true },
+      SUBJECT,
+      CHANNEL,
+      PERIOD,
+      PRICE,
+      NOTE,
+      SOURCE,
+      BODY,
+    ],
+    key: ["org_id", "subject_type", "subject_id", "channel_code", "period_at"],
+  },
+  virtualTables: [],
+  readHash: "3".repeat(64),
+  signal: true,
+  ...writeOf("prices", [
+    "org_id",
+    "subject_type",
+    "subject_id",
+    "channel_code",
+    "period_at",
+  ]),
+  constraints: [
+    { name: "prices_price_check", kind: "check", columns: ["price_value"] },
+    {
+      name: "prices_source_fkey",
+      kind: "foreignKey",
+      columns: ["source_type", "source_id"],
+      references: ["type", "id"],
+    },
+  ],
+}
+
+/** Одинак без скоупу: ключ порожній, тож заміна виміру назвати не може. */
+export const notice: RuntimeRegister = {
+  id: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c61",
+  kind: "InformationRegister",
+  name: "Notice",
+  kindLabel: "notice",
+  fields: [{ ...NOTE, role: "resource" }],
+  records: {
+    table: { schema: "public", name: "notice" },
+    columns: [NOTE],
+    key: [],
+  },
+  virtualTables: [],
+  readHash: "4".repeat(64),
+  signal: true,
+  ...writeOf("notice", []),
+  constraints: [],
+}
+
+export const TAGS_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c62"
+export const TAGS = { kind: "InformationRegister" as const, name: "Tags" }
+
+/** Лише ключ: ні ресурсів, ні реквізитів, тож запис з ключем у `filter` порожній. */
+export const tags: RuntimeRegister = {
+  id: TAGS_ID,
+  kind: "InformationRegister",
+  name: "Tags",
+  kindLabel: "tags",
+  scopeKind: prices.scopeKind,
+  fields: [{ ...CHANNEL, role: "dimension" }],
+  records: {
+    table: { schema: "public", name: "tags" },
+    columns: [{ ...ORG, ...key, required: true, notNull: true }, CHANNEL],
+    key: ["org_id", "channel_code"],
+  },
+  virtualTables: [],
+  readHash: "5".repeat(64),
+  signal: true,
+  ...writeOf("tags", ["org_id", "channel_code"]),
+  constraints: [],
+}
+
+/** Каталог команд із регістрами, які пише `write`, і одним без запису. */
+export const writeCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
+  ...registerCatalog,
+  registers: [stock, rates, prices, notice, tags],
 })

@@ -1,15 +1,20 @@
 import {
   isActRefused,
   OBJECT_OPERATIONS,
+  REGISTER_WRITE_MODES,
   type Batch,
   type ObjectOperation,
   type Operation,
+  type RegisterWriteMode,
 } from "simetra/model"
 
 /** The verb of an agent write tool. */
 export type AgentVerb = "write" | "remove"
 
-/** The verb of every runtime operation. */
+/**
+ * The verb of every runtime operation by its action; a `write` with the mode
+ * `replace` is the one exception ({@link operationVerb}).
+ */
 // Вичерпний запис за `OBJECT_OPERATIONS`: нова операція не компілюється без
 // рядка, тож не лишається поза дієсловами.
 export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
@@ -32,6 +37,8 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   // ключів §5.3); `describe` їх не показує.
   issuePrincipalKey: "write",
   revokePrincipalKey: "write",
+  // `replace` видаляє записи: його дієслово дає режим (`operationVerb`).
+  write: "write",
 }
 
 /** The actions of a verb an agent may run, in the order of `OBJECT_OPERATIONS`. */
@@ -41,11 +48,18 @@ export const actionsOf = (verb: AgentVerb): ObjectOperation[] =>
     (action) => OPERATION_VERBS[action] === verb && !isActRefused(action)
   )
 
-/** The verb of one operation. */
+/** `replace` видаляє записи, яких не назвав; решта режимів нічого не видаляє. */
+const writeModeVerb = (mode: RegisterWriteMode): AgentVerb =>
+  mode === "replace" ? "remove" : OPERATION_VERBS.write
+
+/**
+ * The verb of one operation: that of its action, but `remove` for a `write`
+ * with the mode `replace`, which deletes the records it does not name.
+ */
 // Бере операцію, а не назву дії: дієслово запису регістра залежить від режиму
 // операції, а не лише від її дії.
 export const operationVerb = (op: Operation): AgentVerb =>
-  OPERATION_VERBS[op.action]
+  op.action === "write" ? writeModeVerb(op.mode) : OPERATION_VERBS[op.action]
 
 /**
  * The verb of a batch, by its strongest operation: `remove` when any
@@ -82,3 +96,9 @@ export const verbsOf = (object: {
 }): AgentVerb[] => [
   ...new Set(operationsOf(object).map((op) => OPERATION_VERBS[op])),
 ]
+
+/** The verbs of a register with the operation `write`: those of its modes. */
+export const registerVerbs = (): AgentVerb[] =>
+  (["write", "remove"] as const).filter((verb) =>
+    REGISTER_WRITE_MODES.some((mode) => writeModeVerb(mode) === verb)
+  )

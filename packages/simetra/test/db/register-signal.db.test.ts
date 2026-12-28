@@ -44,6 +44,8 @@ import { assignmentRow, insert } from "./rights-seed"
 
 const HOURS_ID = uuid(6530)
 const TURNOVER_ID = uuid(9820)
+/** `ReportNote`: регістр відомостей, підлеглий реєстратору. */
+const NOTE_ID = uuid(9830)
 const HOURS_REGION_READER_ID = uuid(9897)
 const OUTBOX = `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
 
@@ -325,31 +327,42 @@ describe("only the privileged path writes a register channel", () => {
       ],
     })
 
-  it("the command role cannot insert invalidate into an allowed register channel; the post writes it", async () => {
-    await scenario(async () => {
-      // Канал відкритий оракулом для відправки — відмова саме правила форми
-      const topic = await commandAs<{ v: boolean }>(
-        tx,
-        claimsFor("user", key("w")),
-        undefined,
-        "SELECT simetra.signal_topic_allowed($1, true) AS v",
-        { params: [changes(ORG_KIND_ID, key("A"), HOURS_ID)] }
-      )
-      expect(topic).toEqual({ rows: [{ v: true }] })
-      expect(await insertAs("w", HOURS_ID)).toEqual(BY_POLICY)
-      // Контроль: той самий рядок у канал об'єкта політика пропускає
-      expect(await insertAs("w", TASK_ID)).toEqual({ rows: [] })
-      const id = await report(1)
-      const [before, , after] = await run("w", [
-        readOutbox,
-        postReport(id),
-        readOutbox,
-      ])
-      expect(registerRows(added(before, after))).toContainEqual(
-        invalidated(ORG_KIND_ID, key("A"), HOURS_ID)
-      )
-    })
-  })
+  it.each([
+    ["an accumulation register", HOURS_ID],
+    ["an information register that documents write", NOTE_ID],
+  ])(
+    "%s: the command role cannot insert invalidate into its allowed channel; the post writes it",
+    async (_, register) => {
+      await scenario(async () => {
+        // Канал відкритий оракулом для відправки — відмова саме правила форми
+        const topic = await commandAs<{ v: boolean }>(
+          tx,
+          claimsFor("user", key("w")),
+          undefined,
+          "SELECT simetra.signal_topic_allowed($1, true) AS v",
+          { params: [changes(ORG_KIND_ID, key("A"), register)] }
+        )
+        expect(topic).toEqual({ rows: [{ v: true }] })
+        expect(await insertAs("w", register)).toEqual(BY_POLICY)
+        // Контроль: той самий рядок у канал об'єкта політика пропускає
+        expect(await insertAs("w", TASK_ID)).toEqual({ rows: [] })
+        const id = await report(1)
+        // Рух у `ReportNote` дає лише текст шапки
+        await tx.query(
+          "UPDATE public.task_report SET text = $1 WHERE id = $2",
+          ["note", id]
+        )
+        const [before, , after] = await run("w", [
+          readOutbox,
+          postReport(id),
+          readOutbox,
+        ])
+        expect(registerRows(added(before, after))).toContainEqual(
+          invalidated(ORG_KIND_ID, key("A"), register)
+        )
+      })
+    }
+  )
 })
 
 describe("a document root of its scope kind as the recorder", () => {

@@ -10,7 +10,7 @@ Spec: [Команда сервера](../architecture/server-command.md) «Ху�
 
 ## Decision
 
-- Ключі модуля об'єкта — англійські назви подій запису 1С у camelCase, той самий словник, що й події `EventSubscription`: `beforeWrite` (`ПередЗаписью`) і `onWrite` (`ПриЗаписи`) на операціях `create`, `update`, `markDeletion`. Яку подію викликає операція — факт `OPERATION_EVENTS` T0, а не гілка за назвою виду. `delete` подій не викликає.
+- Ключі модуля об'єкта — англійські назви подій запису 1С у camelCase, той самий словник, що й події `EventSubscription`: `beforeWrite` (`ПередЗаписью`) і `onWrite` (`ПриЗаписи`) на операціях `create`, `update`, `markDeletion`. Яку подію викликає операція — факт `PHASE_STEPS` T0, а не гілка за назвою виду. `delete` подій не викликає.
 - Хук отримує один об'єкт-аргумент: нові поля додаються без зламу контракту. `ctx.action` — операція фази, `ctx.isNew` — ознака `create`, `ctx.additionalProperties` — дані хуків однієї фази.
 - Хук не робить зовнішнього I/O; зовнішня дія — лише `ctx.afterCommit`.
 - Прапорця «пропустити хуки» немає: імпорт і мігратор пишуть повз `runCommand` з `simetra.write_mode = 'import'` (ADR-0026), інваріанти бази діють завжди.

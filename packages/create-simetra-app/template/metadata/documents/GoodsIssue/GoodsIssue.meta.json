@@ -186,6 +186,58 @@
       "uk": "Видаткова накладна",
       "en": "Goods issue"
     },
+    "form": {
+      "elements": [
+        {
+          "type": "field",
+          "attribute": "number"
+        },
+        {
+          "type": "field",
+          "attribute": "date"
+        },
+        {
+          "type": "field",
+          "attribute": "client"
+        },
+        {
+          "type": "field",
+          "attribute": "contract"
+        },
+        {
+          "type": "field",
+          "attribute": "comment"
+        },
+        {
+          "type": "field",
+          "attribute": "amount",
+          "readOnly": true
+        },
+        {
+          "type": "table",
+          "section": "lines",
+          "children": [
+            {
+              "type": "column",
+              "attribute": "product"
+            },
+            {
+              "type": "column",
+              "attribute": "quantity"
+            },
+            {
+              "type": "column",
+              "attribute": "price"
+            },
+            {
+              "type": "column",
+              "attribute": "amount",
+              "readOnly": true
+            }
+          ]
+        }
+      ]
+    },
     "changeHandler": true
   }
 }

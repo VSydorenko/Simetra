@@ -28,6 +28,9 @@ export const OBJECT_OPERATIONS = [
   // кінець з тієї ж причини.
   "issuePrincipalKey",
   "revokePrincipalKey",
+  // Запис набору записів незалежного регістра (спека запису регістра §5.3):
+  // рядка й версії не має, а ціль шукають лише серед регістрів каталогу.
+  "write",
 ] as const
 
 export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
@@ -56,31 +59,71 @@ export const isActRefused = (
 ): action is ActRefusedAction =>
   (ACT_REFUSED_ACTIONS as readonly ObjectOperation[]).includes(action)
 
+/** The steps an operation turns on in the write phase of an object. */
+export interface PhaseSteps {
+  /**
+   * Lock the row first and, when the document is posted, do this: `reopen` —
+   * clear the posted mark without an event, `unpost` — a full `unpost` phase
+   * with its event. Only an object whose catalog entry of the operation has a
+   * `lock` runs it, and a `markDeletion` only with `mark: true`.
+   */
+  readonly whenPosted?: "reopen" | "unpost"
+  /** Refuse a tabular section array that leaves out an existing row. */
+  readonly checkTabularRows?: true
+  /** The module's `beforeWrite`, before the kernel. */
+  readonly beforeWrite?: true
+  /** The event of the object module after the kernel. */
+  readonly event?: "write" | "posting" | "undoPosting"
+  /** Spread the deletion mark to the subordinate rows. */
+  readonly spreadMark?: true
+  /** Post the document again when `whenPosted` reopened it. */
+  readonly postReopened?: true
+}
+
 /**
- * The object-module event an operation raises; `undefined` — none. Подію
- * визначає операція, а не дія контексту: на довідниках прав дія —
- * `administerRights` і для запису, і для видалення.
+ * The steps of the write phase each operation turns on; their order is fixed in
+ * the phase itself. `undefined` — the operation does not go through this phase:
+ * it has a small phase of its own.
  */
-export const OPERATION_EVENTS: Readonly<
-  Record<ObjectOperation, "write" | "posting" | "undoPosting" | undefined>
-> = {
-  create: "write",
-  update: "write",
-  markDeletion: "write",
-  delete: undefined,
-  publish: "write",
-  unpublish: "write",
+// Подію визначає операція, а не дія контексту: на довідниках прав дія —
+// `administerRights` і для запису, і для видалення. Нова операція без рядка не
+// компілюється, а не мовчки лишається без кроку.
+export const PHASE_STEPS = {
+  create: { beforeWrite: true, event: "write" },
+  update: {
+    whenPosted: "reopen",
+    checkTabularRows: true,
+    beforeWrite: true,
+    event: "write",
+    postReopened: true,
+  },
+  markDeletion: {
+    whenPosted: "unpost",
+    beforeWrite: true,
+    event: "write",
+    spreadMark: true,
+  },
+  delete: {},
+  publish: { beforeWrite: true, event: "write" },
+  unpublish: { beforeWrite: true, event: "write" },
   // Хуки довідника членства видача не виконує (спека запрошень §4).
   issueInvitation: undefined,
-  post: "posting",
-  unpost: "undoPosting",
+  post: { event: "posting" },
+  unpost: { event: "undoPosting" },
   // Хуків об'єкта провізія не виконує: вона не пише значень клієнта.
   provisionPrincipal: undefined,
   // Ключі живуть у `simetra.principal_keys`, а не в рядку об'єкта: хуків
   // «Користувачів» операції ключів не виконують.
   issuePrincipalKey: undefined,
   revokePrincipalKey: undefined,
-}
+  // Регістр модуля об'єкта не має.
+  write: undefined,
+} as const satisfies Readonly<Record<ObjectOperation, PhaseSteps | undefined>>
+
+/** An operation that writes a row of an object (`PHASE_STEPS`). */
+export type PhaseOperation = {
+  [O in ObjectOperation]: (typeof PHASE_STEPS)[O] extends PhaseSteps ? O : never
+}[ObjectOperation]
 
 /**
  * Whether an operation is a standard command of the object: the shared catalog
@@ -102,6 +145,8 @@ export const STANDARD_COMMAND_OPERATIONS = {
   provisionPrincipal: false,
   issuePrincipalKey: false,
   revokePrincipalKey: false,
+  // Кнопки регістр не має: клієнт читає `rights` його запису каталогу.
+  write: false,
 } as const satisfies Record<ObjectOperation, boolean>
 
 /** An operation that is a standard command (`STANDARD_COMMAND_OPERATIONS`). */
@@ -215,6 +260,116 @@ export const updateOperationObjectSchema = z.strictObject({
    * At most `TABULAR_LINES_MAX` ids per section.
    */
   deleteIds: deleteIdsSchema.optional(),
+})
+
+/** The modes of the `write` operation. */
+export const REGISTER_WRITE_MODES = [
+  "replace",
+  "merge",
+  "keepExisting",
+] as const
+
+export type RegisterWriteMode = (typeof REGISTER_WRITE_MODES)[number]
+
+/**
+ * The context action the kernel of a register judges for each mode of `write`:
+ * `keepExisting` never reads or changes a record, so the right `append` is
+ * enough for it.
+ */
+export const REGISTER_WRITE_MODE_ACTIONS = {
+  replace: "write",
+  merge: "write",
+  keepExisting: "append",
+} as const satisfies Record<RegisterWriteMode, "write" | "append">
+
+/**
+ * The `reason` of `command.invalid` when `expected` of a `write` does not fit
+ * its mode ({@link expectedRefusalOf}); `path` is `expected`.
+ */
+export const EXPECTED_REASONS = {
+  /** `merge` or `replace` from outside the process without `expected`. */
+  required: "expected-required",
+  /** `keepExisting` with `expected`. */
+  notAllowed: "expected-not-allowed",
+} as const
+
+/**
+ * Whether `expected` fits the mode of a `write` that comes from outside the
+ * process (the wire, the agent tools): `merge` and `replace` require it,
+ * `keepExisting` takes none. The code of the application (`runtime.run`,
+ * `ctx.run`) may omit it, then the last writer wins: `operationSchema` applies
+ * only the `notAllowed` half. An empty array is a statement, not an omission.
+ */
+export function expectedRefusalOf(op: {
+  mode: RegisterWriteMode
+  expected?: unknown
+}):
+  | {
+      reason: (typeof EXPECTED_REASONS)[keyof typeof EXPECTED_REASONS]
+      message: string
+    }
+  | undefined {
+  if (op.mode === "keepExisting") {
+    return op.expected === undefined
+      ? undefined
+      : {
+          reason: EXPECTED_REASONS.notAllowed,
+          message:
+            'expected-not-allowed: a write with mode "keepExisting" carries expected. This mode never changes an existing record, so there is nothing to compare. Remove expected, or use mode "merge" to change the records.',
+        }
+  }
+  return op.expected === undefined
+    ? {
+        reason: EXPECTED_REASONS.required,
+        message: `expected-required: a write with mode "${op.mode}" has no expected. A write that may change or delete records states what its author saw. Read the records first and send them in expected; send [] when there are none.`,
+      }
+    : undefined
+}
+
+/** Puts a refusal of {@link expectedRefusalOf} at `expected`. */
+export const refuseExpected = (
+  { reason, message }: NonNullable<ReturnType<typeof expectedRefusalOf>>,
+  ctx: z.RefinementCtx
+): void => {
+  ctx.addIssue({
+    code: "custom",
+    path: ["expected"],
+    message,
+    params: { reason },
+  })
+}
+
+const registerRecordsSchema = lengthLimited(
+  z.array(valuesSchema),
+  TABULAR_LINES_MAX,
+  LIMIT_REASONS.tabularTooLarge
+)
+
+/**
+ * The `write` operation without the rule of `expected`: the wire form derives
+ * its own `write` from it, as it does `update`.
+ */
+// Описи полів — тут, а не в інструментах агента: ті беруть форму входу з цієї
+// схеми, тож другого переліку режимів немає.
+export const writeOperationObjectSchema = z.strictObject({
+  action: z.literal("write"),
+  object: metadataRefSchema,
+  mode: z.enum(REGISTER_WRITE_MODES).meta({
+    description:
+      "For the records under `filter`: `replace` changes or inserts `records` and deletes the rest, `merge` keeps the rest, `keepExisting` only inserts missing ones.",
+  }),
+  filter: valuesSchema.meta({
+    description:
+      "A part of the record key by equality: dimensions, the period, the scope attribute (a scoped register always needs it); null is an empty dimension. `replace` names a dimension or the period.",
+  }),
+  records: registerRecordsSchema.meta({
+    description:
+      "The rest of the key and the fields. Never repeat an attribute of `filter`; an omitted field keeps its value, null clears it. Empty only in `replace`: it deletes all under `filter`.",
+  }),
+  expected: registerRecordsSchema.optional().meta({
+    description:
+      "The records as you read them, in the form of `records`; [] states that there are none. Needed by `merge` (the keys of `records`) and `replace` (all under `filter`, those it deletes with every field); `keepExisting` takes none. A difference is `command.conflict`: read again.",
+  }),
 })
 
 /** One operation of a command, by logical names. */
@@ -333,6 +488,18 @@ export const operationSchema = z.discriminatedUnion("action", [
     id: rowIdSchema,
     key: rowIdSchema.optional(),
   }),
+  // Запис регістра (спека запису регістра §5.3). `expected` тут необов'язковий:
+  // імпорт пише без нього; решту правила додає дріт.
+  writeOperationObjectSchema
+    .superRefine((op, ctx) => {
+      const refusal = expectedRefusalOf(op)
+      if (refusal?.reason === EXPECTED_REASONS.notAllowed)
+        refuseExpected(refusal, ctx)
+    })
+    .meta({
+      description:
+        "Writes records of an independent information register as one set. To change a key, send one batch: `replace` of the old key with empty `records`, then a write of the new one.",
+    }),
 ])
 
 export type Operation = z.infer<typeof operationSchema>
@@ -359,8 +526,8 @@ export const MARK_TARGETS_MAX = 50
 /**
  * A batch: a non-empty ordered list of at most `BATCH_MAX` operations run in
  * one transaction; a longer one fails with `reason: "batch-too-large"`, and a
- * tabular section over `TABULAR_LINES_MAX` lines with
- * `reason: "tabular-too-large"`.
+ * tabular section, or `records` or `expected` of a `write`, over
+ * `TABULAR_LINES_MAX` lines with `reason: "tabular-too-large"`.
  */
 export const batchSchema = lengthLimited(
   z.array(operationSchema).min(1),

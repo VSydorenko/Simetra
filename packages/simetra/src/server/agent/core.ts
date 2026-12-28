@@ -57,9 +57,11 @@ const agentObjects = (catalog: RuntimeCatalog): RuntimeObject[] =>
  */
 function namesClosed(catalog: RuntimeCatalog, input: unknown): boolean {
   try {
-    const ref = metadataRefSchema.safeParse(
-      (input as { object?: unknown } | null | undefined)?.object
-    )
+    const { object, action } = input as { object?: unknown; action?: unknown }
+    // `write` шукає ціль серед регістрів: ім'я закритого об'єкта рантайм
+    // відмовляє там так само, як невідоме, і своєю формою.
+    if (action === "write") return false
+    const ref = metadataRefSchema.safeParse(object)
     return (
       ref.success &&
       catalog.objects.some(
@@ -145,7 +147,7 @@ export interface AgentCore {
   /**
    * Without a name: every object, register and report of the catalog; with an
    * object: its description; with `{ register }`, the key of a register read:
-   * the description of that register; with `{ report }`: of that report.
+   * the description of that register, with `write` when it can be written; with `{ report }`: of that report.
    */
   describe(): AgentCatalogSummary
   describe(object: MetadataRef): AgentObjectDescription

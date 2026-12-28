@@ -182,7 +182,7 @@ export function reportSource(
       ...(periodicity === undefined ? {} : { periodicity }),
     } as RegisterLevelsQuery["source"],
     ...(balance
-      ? { closing: { virtualTable: "balance" as const, from, at: to } }
+      ? { closing: { virtualTable: "balance" as const, at: to, start: from } }
       : {}),
     ...(where === undefined ? {} : { where }),
     ...(narrow === undefined ? {} : { narrow }),

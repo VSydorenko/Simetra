@@ -25,11 +25,12 @@ import {
   useSections,
   type Section,
   type SectionObject,
+  type SectionRegister,
   type SectionReport,
 } from "./hooks"
 import { usePaletteRecords, type PaletteRecord } from "./records"
 
-type Link = SectionObject | SectionReport
+type Link = SectionObject | SectionRegister | SectionReport
 
 /** Пункти розділу разом із вкладеними; назва — найближчого розділу. */
 const placed = (

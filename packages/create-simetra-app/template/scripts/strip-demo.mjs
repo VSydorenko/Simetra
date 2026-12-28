@@ -24,6 +24,7 @@ const DEMO_PATHS = [
   "metadata/documents/GoodsIssue",
   "metadata/accumulation-registers/Stock",
   "metadata/accumulation-registers/Sales",
+  "metadata/information-registers/ProductPrices",
   "metadata/reports/Sales",
   "metadata/reports/Stock",
   "metadata/subsystems/Main",
@@ -41,12 +42,14 @@ const DEMO_PATHS = [
   "src/routes/goods-receipts",
   "src/routes/goods-issues",
   "src/routes/reports",
+  "src/routes/registers",
   "src/server/stock-shortage.ts",
   "scripts/seed.mjs",
 ]
 
 export const EMPTY_DEMO_CONFIG = `import { Book } from "lucide-react"
 import type { FrameOptions } from "simetra/shell"
+import type { ReportItems } from "simetra/ui"
 import type { InterfaceCodeNames } from "../generated/interface-names"
 
 // Демо-об'єктів немає (\`scripts/strip-demo.mjs\`): додайте власні маршрути й
@@ -65,6 +68,9 @@ export const HOME_PATH: string = "/"
 export const FRAME: FrameOptions<InterfaceCodeNames> = {
   icons: { book: Book },
 }
+
+/** Свої пункти меню числа у звітах, за назвою звіту. */
+export const REPORT_ITEMS: ReportItems = {}
 `
 
 export const EMPTY_OBJECT_MODULES = `import type { ObjectModule } from "simetra/model"

@@ -29,7 +29,11 @@ import {
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
-import { SALES, STOCK } from "../../result/__tests__/movements.support"
+import {
+  DOC_PRICES,
+  SALES,
+  STOCK,
+} from "../../register/__tests__/registers.support"
 import { CardHost } from "../card-host"
 
 const K = key(1)
@@ -62,7 +66,11 @@ const movement = (quantity: string) => ({
   quantity,
 })
 
-async function opened(posted: boolean) {
+/** Мітки видів регістрів: ними знімок прав називає регістр. */
+const REGISTERS = [STOCK, SALES, DOC_PRICES]
+const LABELS = REGISTERS.map((r) => r.kindLabel)
+
+async function opened(posted: boolean, readable = LABELS) {
   const objects = POSTING_OBJECTS.map((o) => ({
     ...o,
     rights: catalogRights({
@@ -72,11 +80,17 @@ async function opened(posted: boolean) {
       })),
     }),
   }))
-  const registers = [STOCK, SALES]
+  const registers = REGISTERS
   const fake = createFakeSource({ objects, registers, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted, deletionMark: false }))
   fake.setRegisterRows(STOCK_NAME, "movements", [movement("5")])
-  const rights = ACTIONS.map((action) => readRow(S, { action }))
+  fake.setRegisterRows("InformationRegister.DocPrices", "movements", [
+    movement("42"),
+  ])
+  const rights = [
+    ...ACTIONS.map((action) => readRow(S, { action })),
+    ...readable.map((object) => readRow(S, { object })),
+  ]
   grant(fake, snapshotOf([...rights, readRow(S, { object: "organization" })]))
   const catalog = { ...testCatalog(objects), registers }
   const { runtime } = createTestRuntime({ fake, catalog })
@@ -85,6 +99,7 @@ async function opened(posted: boolean) {
     openCard: () => {},
     list: () => undefined,
     newCard: () => undefined,
+    openReport: () => undefined,
     useExitGuard: () => {},
     leave: (proceed: () => void) => proceed(),
     useLeaving: () => false,
@@ -145,14 +160,44 @@ it("читає лише після натиску; порожній регіст
   expect(card.table("Stock")).not.toContain(en["movements.empty"])
   expect(card.table("Sales")).toContain(en["movements.empty"])
   // Телефон показує товар і кількість першою лінією.
-  const places = (place: string) =>
+  const line = (place: string) =>
     [
       ...document.querySelectorAll(
-        `[data-movements="${STOCK_NAME}"] [data-row-key] [data-narrow="${place}"]`
+        `[data-movements="${STOCK_NAME}"] [data-row-key] [data-line="${place}"]`
       ),
     ].map((cell) => cell.textContent)
-  expect(places("lead")).toHaveLength(1)
-  expect(places("value")[0]).toContain("5")
+  expect(line("1")).toHaveLength(1)
+  expect(line("value")).toEqual(["5.000"])
+  // Рядок нічого не відкриває, а гортати клавішами можна.
+  const row = document.querySelector(
+    `[data-movements="${STOCK_NAME}"] [data-row-key] [role="row"]`
+  )!
+  expect(row.hasAttribute("tabindex")).toBe(false)
+  expect(row.closest("[data-scroll]")?.getAttribute("tabindex")).toBe("0")
+})
+
+it("показує й записи регістра відомостей, який пише документ", async () => {
+  const card = await opened(true)
+  await card.press("movements.title")
+  const prices = document.querySelector(
+    '[data-movements="InformationRegister.DocPrices"]'
+  )?.textContent
+  expect(prices).toContain("42.000")
+  expect(prices).not.toContain(en["movements.receipt"])
+})
+
+it("регістр без права читати розділу не має й не читається; без жодного вкладка каже це", async () => {
+  const card = await opened(true, [DOC_PRICES.kindLabel])
+  await card.press("movements.title")
+  expect(card.table("Stock")).toBeUndefined()
+  expect(card.reads()).toBe(0)
+  expect(card.text()).toContain("42.000")
+  expect(card.text()).not.toContain(en["movements.denied"])
+  cleanup()
+  const blind = await opened(true, [])
+  await blind.press("movements.title")
+  expect(blind.text()).toContain(en["movements.denied"])
+  expect(document.querySelectorAll("[data-movements]")).toHaveLength(0)
 })
 
 // Сигналу регістра тут немає: застосунок може не мати сервісу сигналів.
@@ -192,67 +237,4 @@ it("зміна прав прибирає рухи з екрана, доки їх
   expect(card.fake.pending).not.toHaveLength(0)
   expect(card.table("Stock")).toContain("Stock of goods")
   expect(card.table("Stock")).not.toContain("5.000")
-})
-
-const manyMovements = (count: number) =>
-  Array.from({ length: count }, (_, i) => ({
-    ...movement("5"),
-    lineNumber: i + 1,
-  }))
-
-/** Живий регіон під таблицею рухів. */
-const said = () =>
-  document.querySelector(`[data-movements="${STOCK_NAME}"] > [role="status"]`)
-
-it("«Показати ще» лишає фокус на кнопці, а нову кількість каже живий регіон", async () => {
-  const card = await opened(true)
-  card.fake.setRegisterRows(STOCK_NAME, "movements", manyMovements(450))
-  await card.press("movements.title")
-  // Регіон стоїть ще порожнім: інакше диктор зміни не скаже.
-  const region = said()
-  expect(region?.textContent).toBe("")
-  const button = card.button("result.more")!
-  button.focus()
-  card.fake.hold = ({ register }) => register !== undefined
-  await act(async () => void fireEvent.click(button))
-  expect(document.activeElement).toBe(button)
-  card.fake.hold = undefined
-  await act(async () => card.fake.take().answer())
-  await flush()
-  expect(document.activeElement).toBe(button)
-  expect(said()).toBe(region)
-  expect(region!.textContent).toBe("Rows shown: 400")
-})
-
-it("межу називає з числом показаних, а кнопки тоді немає", async () => {
-  const card = await opened(true)
-  card.fake.setRegisterRows(STOCK_NAME, "movements", manyMovements(250))
-  card.fake.responseRows = 150
-  await card.press("movements.title")
-  expect(said()?.textContent).toBe(
-    "150 records are shown, which is the limit. Narrow the filter."
-  )
-  expect(card.button("result.more")).toBeUndefined()
-})
-
-it("«Показати ще» дочитує рухи і зникає, коли показано всі", async () => {
-  const card = await opened(true)
-  card.fake.setRegisterRows(
-    STOCK_NAME,
-    "movements",
-    Array.from({ length: 250 }, (_, i) => ({
-      ...movement("5"),
-      lineNumber: i + 1,
-    }))
-  )
-  await card.press("movements.title")
-  const rows = () =>
-    document
-      .querySelector(`[data-movements="${STOCK_NAME}"] [aria-rowcount]`)
-      ?.getAttribute("aria-rowcount")
-  // Рядок шапки теж у лічбі.
-  expect(rows()).toBe("201")
-  await card.press("result.more")
-  expect(rows()).toBe("251")
-  expect(document.body.textContent).not.toContain(en["result.more"])
 })

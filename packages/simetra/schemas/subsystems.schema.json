@@ -90,7 +90,7 @@
                   "name"
                 ],
                 "additionalProperties": false,
-                "description": "Object shown."
+                "description": "Object shown: a catalog, a document, a report or a register. An information register that documents write is not in the client catalog, so it is refused."
               }
             },
             "required": [

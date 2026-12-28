@@ -21,6 +21,7 @@ import {
   readQuerySchema,
   registerSource,
   reportGroupKey,
+  SOURCE_PARAMETER_UNKNOWN,
   decodeGroup,
   decodeValues,
   fieldOrderRefusal,
@@ -1219,6 +1220,15 @@ function sourceArguments(
 ): string[] | { error: CommandError } {
   // Межі моменту — лише в формі своєї віртуальної таблиці; схема їх перевірила.
   const moments = source as Partial<Record<"at" | "from" | "to", string | null>>
+  // Схема джерела одна на всі регістри, а перелік параметрів у кожного свій:
+  // пропущений параметр мовчки дав би вибірку без межі.
+  for (const [name, value] of Object.entries(source)) {
+    // `start` має лише залишок звіту: він поправляє `at`, а не йде у функцію.
+    if (name === "virtualTable" || name === "start" || value === undefined)
+      continue
+    if (!(table.parameters as readonly string[]).includes(name))
+      return invalid(`source.${name}`, "structural", SOURCE_PARAMETER_UNKNOWN)
+  }
   const args: string[] = []
   for (const parameter of table.parameters) {
     switch (parameter) {
@@ -1227,7 +1237,7 @@ function sourceArguments(
         // Початок має лише кінець відрізка звіту: коли він пізніший за кінець,
         // залишок — перед ним. Вираз, а не `greatest`: порожній `to` лишається
         // порожнім.
-        const from = moments.from ?? null
+        const from = "start" in source ? source.start : null
         const start = from === null ? "" : bind(from, MOMENT_CAST)
         args.push(
           `p_at => ${

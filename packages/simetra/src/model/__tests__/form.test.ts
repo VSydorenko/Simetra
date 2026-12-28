@@ -223,6 +223,21 @@ describe("form elements", () => {
     expect(r.elements[0]).toMatchObject({ movable: false, pinned: true })
   })
 
+  it("takes readOnly on a field and a column alone", () => {
+    const inside = (type: string, child: unknown) =>
+      type === "column"
+        ? make("table", [child])
+        : type === "tab"
+          ? make("tabs", [child])
+          : child
+    const taking = FORM_ELEMENT_TYPES.filter(
+      (type) =>
+        issues([inside(type, { ...(make(type) as object), readOnly: true })])
+          .length === 0
+    )
+    expect(taking).toEqual(["field", "column"])
+  })
+
   it("rejects a bad arrangement and a non-positive threshold", () => {
     expect(issues([], { arrangement: "grid" })).not.toEqual([])
     expect(issues([], { threshold: 0 })).not.toEqual([])

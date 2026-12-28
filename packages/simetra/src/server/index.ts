@@ -85,6 +85,7 @@ export {
   type AgentRegisterField,
   type AgentRegisterSource,
   type AgentRegisterSummary,
+  type AgentRegisterWrite,
   AGENT_ERROR_CODES,
   AGENT_OUTCOMES,
   agentError,

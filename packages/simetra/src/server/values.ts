@@ -93,6 +93,9 @@ export interface EncodedItem {
   documentDay: string | undefined
 }
 
+/** Операція над рядком об'єкта: усі, крім запису набору регістра. */
+export type RowOperation = Exclude<Operation, { action: "write" }>
+
 /**
  * The `p_item` of a save: the table key from `op.id`, physical columns,
  * `tabular` by section table. Перша помилка: реквізити — за
@@ -106,7 +109,7 @@ export interface EncodedItem {
  */
 export function encodeItem(
   object: RuntimeObject,
-  op: Operation,
+  op: RowOperation,
   draft: Draft<object>,
   bodySchemas?: DocumentBodySchemas
 ): EncodedItem | { error: CommandError } {
@@ -128,7 +131,7 @@ export function encodeItem(
 
 function itemOf(
   object: RuntimeObject,
-  op: Operation,
+  op: RowOperation,
   draft: Draft<object>,
   bodySchemas: DocumentBodySchemas | undefined
 ): EncodedItem {

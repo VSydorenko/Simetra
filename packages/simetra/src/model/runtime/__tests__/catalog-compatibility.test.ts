@@ -24,6 +24,7 @@ import {
   type NestedFieldRule,
 } from "../catalog-compatibility"
 import {
+  KERNEL_HASH,
   OBJECT_ID,
   REGISTER_ID,
   RIGHTS_SET_ID,
@@ -1035,6 +1036,28 @@ const ATTRIBUTE_CHANGES: {
 
 type VirtualTable = RuntimeRegister["virtualTables"][number]
 
+// Регістр із записом: три поля йдуть разом (`runtimeCatalogSchema`), тож кожне
+// судиться поверх повного запису.
+const FUNCTION = { schema: "public", name: "stock_write" }
+const WRITE = {
+  operations: {
+    write: { function: FUNCTION, key: registers[0]!.movements!.key },
+  },
+  kernelHash: KERNEL_HASH,
+  constraints: [
+    { name: "stock_key", kind: "unique", columns: ["recorder_id"] },
+  ],
+} satisfies Partial<RuntimeRegister>
+const asRecords = ({ movements, ...r }: RuntimeRegister): RuntimeRegister => ({
+  ...r,
+  records: movements!,
+  virtualTables: [],
+})
+const asWritable = (r: RuntimeRegister): RuntimeRegister => ({
+  ...asRecords(r),
+  ...WRITE,
+})
+
 const REGISTER_CHANGES: {
   [
     K in EqualKeys<typeof REGISTER_COMPATIBILITY_RULES>
@@ -1048,7 +1071,17 @@ const REGISTER_CHANGES: {
   scopeKind: { scopeKind: OTHER_ID },
   readHash: { readHash: "1".repeat(64) },
   signal: { signal: false },
+  publicRead: { publicRead: "anon" },
   rights: { rights: catalogRights() },
+  operations: {
+    operations: {
+      write: {
+        ...WRITE.operations.write,
+        function: { ...FUNCTION, name: "w2" },
+      },
+    },
+  },
+  kernelHash: { kernelHash: "1".repeat(64) },
 }
 
 const MOVEMENTS_CHANGES: {
@@ -1266,10 +1299,40 @@ describe("every equal rule judges its field", () => {
   it.each(keysOf(REGISTER_CHANGES))("register %s", (key) => {
     expect(
       judgeCatalogCompatibility(
-        base,
-        withRegister((r) => ({ ...r, ...REGISTER_CHANGES[key] }))
+        withRegister(asWritable),
+        withRegister((r) => ({ ...asWritable(r), ...REGISTER_CHANGES[key] }))
       )
     ).toEqual(incompatible("registers", REGISTER_ID))
+  })
+
+  // Обмеження — як в об'єкта: хост потребує своїх, нове йому не заважає.
+  it("register constraints: the host's are needed, a new one is allowed", () => {
+    const own = withRegister(asWritable)
+    const more = withRegister((r) => ({
+      ...asWritable(r),
+      constraints: [
+        ...WRITE.constraints,
+        { name: "stock_rate_check", kind: "check", columns: ["hours"] },
+      ],
+    }))
+    expect(judgeCatalogCompatibility(own, more)).toEqual({
+      status: "compatible",
+    })
+    expect(judgeCatalogCompatibility(more, own)).toEqual(
+      incompatible("registers", REGISTER_ID)
+    )
+  })
+
+  it("a register that gained or lost its write is incompatible", () => {
+    const written = withRegister(asWritable)
+    const read = withRegister(asRecords)
+    for (const [host, applied] of [
+      [written, read],
+      [read, written],
+    ] as const)
+      expect(judgeCatalogCompatibility(host, applied)).toEqual(
+        incompatible("registers", REGISTER_ID)
+      )
   })
 
   it.each(keysOf(MOVEMENTS_CHANGES))("movements %s", (key) => {
@@ -1286,14 +1349,6 @@ describe("every equal rule judges its field", () => {
 
   // Записи й рухи судить одне правило: решта запису тут рівна, тож різницю
   // бачить лише воно.
-  const asRecords = ({
-    movements,
-    ...r
-  }: RuntimeRegister): RuntimeRegister => ({
-    ...r,
-    records: movements!,
-    virtualTables: [],
-  })
   const asMovements = (r: RuntimeRegister): RuntimeRegister => ({
     ...r,
     virtualTables: [],

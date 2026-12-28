@@ -82,6 +82,7 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
               openCard: vi.fn(),
               list: vi.fn(),
               newCard: () => undefined,
+              openReport: () => undefined,
               useExitGuard: () => {},
               leave: (proceed: () => void) => proceed(),
               useLeaving: () => false,

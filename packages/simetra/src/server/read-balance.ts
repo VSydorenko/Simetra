@@ -35,12 +35,13 @@ export interface LevelsResource {
 
 /**
  * The read of the balance at the end of a period: the moment `at`, or the last
- * microsecond before `from` when the period is empty because `from` is later.
+ * microsecond before `start` when the period is empty because `start` is later.
  */
 export interface LevelsClosing {
   virtualTable: "balance"
   at: string | null
-  from: string | null
+  /** The start of the period of the report: no parameter of the function. */
+  start: string | null
 }
 
 /**

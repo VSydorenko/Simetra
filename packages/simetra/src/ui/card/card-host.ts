@@ -168,24 +168,32 @@ const hasNewEditor = (
   (attribute.update || (draft.stage === "new" && draft.state !== "saving")) &&
   isEditableType(attribute, catalog)
 
+/** A field of the header as the form of this card declares it. */
+interface HeaderColumn extends FieldColumn {
+  /** The form shows it without an editor. */
+  readonly readOnly: boolean
+}
+
 // Поле має редактор лише за правом атрибута й відповіддю ядра на це поле
 // (§5.2); поле, яке чернетка вже тримає, лишається редагованим. Тип, якого
 // зріз не редагує, — показ.
 const hasEditor = (
-  column: FieldColumn,
+  column: HeaderColumn,
   card: UseRowResult,
   draft: FormState,
   catalog: CatalogIndex,
   posting: PostingRights | undefined
 ) =>
-  isNew(draft)
+  // Перед чернеткою: код форми пише й у таке поле, а редактора воно не дістає.
+  !column.readOnly &&
+  (isNew(draft)
     ? hasNewEditor(column, draft, catalog)
     : column.attribute.update &&
       !closedByPosting(draft, posting, draft.edited.has(column.name)) &&
       (card.fieldWritable(column.name) === "ok" ||
         draft.edited.has(column.name)) &&
       isEditableType(column.attribute, catalog) &&
-      !isUnread(column, draft)
+      !isUnread(column, draft))
 
 /** What waits for the person at a field of the header. */
 interface FieldNeeds {
@@ -209,16 +217,20 @@ interface SectionNeeds {
 // Єдиний перелік причин: поле й таблиця показують саме їх, і з них же
 // складається позначка закритої вкладки. Нову причину додають сюди.
 function fieldNeeds(
-  column: FieldColumn,
+  column: HeaderColumn,
   { draft, card, posting }: Pick<ItemProps, "draft" | "card" | "posting">,
   catalog: CatalogIndex
 ): FieldNeeds {
-  const { name } = column
+  const { name, readOnly } = column
+  const refused = draft.fieldErrors[name]
   return {
-    // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
-    refused: hasEditor(column, card, draft, catalog, posting)
-      ? draft.fieldErrors[name]
-      : undefined,
+    // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон. Він
+    // не знає лише про значення коду форми, якого поле не бере.
+    refused:
+      hasEditor(column, card, draft, catalog, posting) ||
+      (readOnly && refused !== draft.error)
+        ? refused
+        : undefined,
     // Лише перечитаний: до того сховище показує базу користувача.
     server:
       draft.serverRead && draft.edited.has(name) ? draft.shown : undefined,
@@ -271,7 +283,7 @@ function Field(props: {
   object: string
   /** The key of the record; none — a new one. */
   id: string | undefined
-  column: FieldColumn
+  column: HeaderColumn
   /** The row under the draft; a new record has none until it is read. */
   shown: ShownRow | undefined
   card: UseRowResult
@@ -940,6 +952,7 @@ function Status(
   return createElement(HostStatus, {
     view,
     refusal: said,
+    refusalObject: entry,
     refusalField: refusalField ?? place,
     refusalLead: refusalLead(refusal, draft),
     refusalDetail: reason?.detail,
@@ -1256,7 +1269,13 @@ export function CardScreen(props: {
     change([{ field, value, ...(error === undefined ? {} : { error }) }], done)
   const onCommit = () => form.commit()
   const { error, fieldErrors } = draft
-  const columnOf = (field: string) => fields.find(({ name }) => name === field)!
+  const columnOf = (field: string): HeaderColumn => ({
+    ...fields.find(({ name }) => name === field)!,
+    readOnly: places.some(
+      ({ type, name, readOnly }) =>
+        type === "field" && name === field && readOnly === true
+    ),
+  })
   const sectionNamed = (section: string) =>
     entry.tabularSections.find(({ name }) => name === section)!
   const waiting = { draft, card, posting }
@@ -1266,8 +1285,9 @@ export function CardScreen(props: {
       : sectionNeeds(sectionNamed(name), waiting)
   // У порядку форми: на першому стане фокус.
   const refusedFields = places.filter(
-    ({ type, name }) =>
+    ({ type, name, readOnly }) =>
       type === "field" &&
+      readOnly !== true &&
       fieldNeeds(columnOf(name), waiting, catalog).refused !== undefined
   )
   const atField =
@@ -1448,7 +1468,9 @@ export function CardScreen(props: {
           marks,
           onOpen: choose,
           movements: withMovements
-            ? createElement(Movements, { registers, object, id, draft })
+            ? createElement(Movements, {
+                ...{ registers, object, id, draft, rowScope },
+              })
             : null,
           related: related.draw,
           field: (name) =>
@@ -1467,7 +1489,7 @@ export function CardScreen(props: {
               posting,
               needs: fieldNeeds(columnOf(name), waiting, catalog),
             }),
-          table: (name, columns, alone) => {
+          table: ({ section: name, columns, readOnly }, alone) => {
             const section = sectionNamed(name)
             const lines = entryLines(section, { draft, card, posting })
             if (lines !== undefined)
@@ -1480,6 +1502,7 @@ export function CardScreen(props: {
                   object,
                   section,
                   columns,
+                  readOnly,
                   alone,
                   shown: lines,
                   decision:

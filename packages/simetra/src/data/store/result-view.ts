@@ -123,6 +123,18 @@ export interface ResultSnapshot {
    * answer. Never together with `hasMore`; neither — every row is shown.
    */
   readonly atLimit: boolean
+  /**
+   * The rows may have changed since they were read, and no newer read has
+   * succeeded yet: a write or a signal of the register came, or the rows are
+   * due by age. Only a successful read that started later lifts it; a failed
+   * one does not. It is about the rows, while `isStale` is about the catalog:
+   * an incompatible client. Look at `status` first: `loading` and `purged`
+   * show nothing to judge. After `writeRecords` take a view as the answer of
+   * the server only when it is `ready` and not `isUnconfirmed`: on a hidden
+   * tab, or when an older read lands, it is `ready` with the rows from before
+   * the write.
+   */
+  readonly isUnconfirmed: boolean
   /** As `ViewSnapshot.isStale`, for the register. */
   readonly isStale?: true
 }
@@ -355,7 +367,8 @@ export function readResult(
 const NOTHING_MORE = { hasMore: false, atLimit: false } as const
 
 /**
- * The snapshot of a held view; `stale` — the register is marked stale-client.
+ * The snapshot of a held view; `stale` — the register is marked stale-client,
+ * `unconfirmed` — the view has the requirement «composition not confirmed».
  * Equal to `prev` in everything — `prev` itself: a change of a target row no
  * row of the view shows is no change of the view.
  */
@@ -366,7 +379,7 @@ export function resultSnapshot(
     readonly held: HeldResult | undefined
     readonly result: ResultForm
   },
-  stale: boolean,
+  { stale, unconfirmed }: { stale: boolean; unconfirmed: boolean },
   viewOf: (object: ObjectName, key: Key) => RowView | undefined,
   prev: ResultSnapshot | undefined
 ): ResultSnapshot {
@@ -391,6 +404,7 @@ export function resultSnapshot(
     rows: sameRows ? prev.rows : Object.freeze(rows),
     hasMore: held?.hasMore ?? false,
     atLimit: held?.atLimit ?? false,
+    isUnconfirmed: unconfirmed,
     ...(stale ? { isStale: true as const } : {}),
   }
   const names = Object.keys({ ...prev, ...next }) as (keyof ResultSnapshot)[]
@@ -403,6 +417,7 @@ export const RESULT_LOADING: ResultSnapshot = Object.freeze({
   status: "loading",
   rows: NO_ROWS,
   ...NOTHING_MORE,
+  isUnconfirmed: false,
 })
 
 /** The snapshot after the close, with its reason. */
@@ -414,4 +429,5 @@ export const closedResult = (
     ...(reason === undefined ? {} : { reason }),
     rows: NO_ROWS,
     ...NOTHING_MORE,
+    isUnconfirmed: false,
   })

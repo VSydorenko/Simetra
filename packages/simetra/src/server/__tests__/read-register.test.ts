@@ -1,4 +1,4 @@
-import { READ_COUNT_CAP } from "simetra/model"
+import { READ_COUNT_CAP, SOURCE_PARAMETER_UNKNOWN } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
   executeLevels,
@@ -388,6 +388,42 @@ describe("prepareRead: register sources", () => {
       ),
       params: [at, ID, OTHER, "10"],
     })
+  })
+
+  // Схема джерела приймає документ для кожного зрізу, а бере його лише регістр
+  // з періодом `Recorder`: мовчки пропущений, він дав би зріз без межі.
+  it("a slice whose register does not take a document refuses it", () => {
+    const catalog = {
+      ...recordsCatalog,
+      registers: [
+        {
+          ...rates,
+          virtualTables: [
+            {
+              kind: "sliceLast" as const,
+              function: { schema: "public", name: "rates_slice_last" },
+              parameters: ["at" as const],
+              columns: rates.records!.columns,
+              key: ["org_id", "region_id"],
+            },
+          ],
+        },
+      ],
+    }
+    const recorder = { object: { kind: "Document", name: "Receipt" }, id: ID }
+    for (const inclusive of [{}, { inclusive: true }])
+      expect(
+        prepareRead(catalog, {
+          register: RATES,
+          source: { virtualTable: "sliceLast", at: AT, recorder, ...inclusive },
+          limit: 10,
+        })
+      ).toEqual({
+        error: {
+          ...invalid("source.recorder", SOURCE_PARAMETER_UNKNOWN).error,
+          object: RATES,
+        },
+      })
   })
 
   it("a records page is ordered by the record key; an empty key adds no order", () => {

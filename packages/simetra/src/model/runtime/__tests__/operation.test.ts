@@ -3,9 +3,15 @@ import { z } from "zod"
 import {
   BATCH_MAX,
   OBJECT_OPERATIONS,
-  OPERATION_EVENTS,
+  PHASE_STEPS,
+  REGISTER_WRITE_MODE_ACTIONS,
+  REGISTER_WRITE_MODES,
   batchSchema,
+  expectedRefusalOf,
+  isStandardCommandOperation,
   operationSchema,
+  type ObjectOperation,
+  type PhaseSteps,
 } from "../operation"
 import { TABULAR_LINES_MAX } from "../read"
 
@@ -18,7 +24,7 @@ const OBJECT = { kind: "Catalog", name: "Organization" }
  */
 describe("operationSchema", () => {
   // `envelope.ts` розбирає варіанти за позицією: нові — лише в кінці.
-  it("appends publish, unpublish, issueInvitation, post, unpost, provisionPrincipal, issuePrincipalKey and revokePrincipalKey: earlier variants keep their positions", () => {
+  it("appends publish, unpublish, issueInvitation, post, unpost, provisionPrincipal, issuePrincipalKey, revokePrincipalKey and write: earlier variants keep their positions", () => {
     expect(OBJECT_OPERATIONS).toEqual([
       "create",
       "update",
@@ -32,6 +38,7 @@ describe("operationSchema", () => {
       "provisionPrincipal",
       "issuePrincipalKey",
       "revokePrincipalKey",
+      "write",
     ])
     expect(operationSchema.options.map((o) => o.shape.action.value)).toEqual([
       "create",
@@ -46,18 +53,37 @@ describe("operationSchema", () => {
       "provisionPrincipal",
       "issuePrincipalKey",
       "revokePrincipalKey",
+      "write",
     ])
-    expect(OPERATION_EVENTS.publish).toBe("write")
-    expect(OPERATION_EVENTS.unpublish).toBe("write")
-    // Видача не змінює рядка: подія запису довідника членства не піднімається.
-    expect(OPERATION_EVENTS.issueInvitation).toBeUndefined()
-    expect(OPERATION_EVENTS.post).toBe("posting")
-    expect(OPERATION_EVENTS.unpost).toBe("undoPosting")
-    // Провізія значень клієнта не пише: хуків об'єкта не піднімає.
-    expect(OPERATION_EVENTS.provisionPrincipal).toBeUndefined()
-    // Ключі живуть поза рядком «Користувачів»: хуків немає.
-    expect(OPERATION_EVENTS.issuePrincipalKey).toBeUndefined()
-    expect(OPERATION_EVENTS.revokePrincipalKey).toBeUndefined()
+    // Стандартної кнопки регістр не має.
+    expect(isStandardCommandOperation("write")).toBe(false)
+  })
+
+  it("PHASE_STEPS names every operation and the event it raises", () => {
+    const steps: Record<ObjectOperation, PhaseSteps | undefined> = PHASE_STEPS
+    const events = Object.entries(steps).map(([action, cells]) => [
+      action,
+      cells === undefined ? "no phase" : (cells.event ?? "no event"),
+    ])
+    expect(Object.fromEntries(events)).toEqual({
+      create: "write",
+      update: "write",
+      markDeletion: "write",
+      delete: "no event",
+      publish: "write",
+      unpublish: "write",
+      // Видача не змінює рядка: подія довідника членства не піднімається.
+      issueInvitation: "no phase",
+      post: "posting",
+      unpost: "undoPosting",
+      // Провізія значень клієнта не пише: хуків об'єкта не піднімає.
+      provisionPrincipal: "no phase",
+      // Ключі живуть поза рядком «Користувачів»: хуків немає.
+      issuePrincipalKey: "no phase",
+      revokePrincipalKey: "no phase",
+      // Регістр модуля об'єкта не має.
+      write: "no phase",
+    })
   })
 
   // Спека ключів §5.3: принципал за `id`, `key` — лише у відкликанні.
@@ -426,6 +452,120 @@ const reasonsOf = (result: { error?: { issues: unknown[] } }) =>
     }
     return { path, reason: params?.reason }
   })
+
+// Запис регістра (спека запису регістра §5.3).
+describe("write", () => {
+  const RATES = { kind: "InformationRegister", name: "Rates" }
+  const op = {
+    action: "write",
+    object: RATES,
+    mode: "merge",
+    filter: { currency: null },
+    records: [{ rate: "1" }],
+  }
+
+  it("takes the object, mode, filter, records and an optional expected", () => {
+    const { mode, ...withoutMode } = op
+    const { filter, ...withoutFilter } = op
+    const { records, ...withoutRecords } = op
+    expect([mode, filter, records]).not.toContain(undefined)
+    const accepted = (value: unknown) =>
+      operationSchema.safeParse(value).success
+    expect(
+      [
+        op,
+        { ...op, expected: [] },
+        { ...op, mode: "replace", records: [] },
+        { ...op, mode: "keepExisting" },
+      ].map(accepted)
+    ).toEqual([true, true, true, true])
+    expect(
+      [
+        withoutMode,
+        withoutFilter,
+        withoutRecords,
+        { ...op, mode: "upsert" },
+        { ...op, records: [1] },
+        { ...op, filter: [] },
+        { ...op, id: ID },
+        { ...op, expectedVersion: 1 },
+      ].map(accepted)
+    ).toEqual(Array(8).fill(false))
+  })
+
+  it.each(["records", "expected"])(
+    "%s takes TABULAR_LINES_MAX records and no more, also of a wrong form",
+    (field) => {
+      const reasons = (value: unknown[]) =>
+        reasonsOf(batchSchema.safeParse([op, { ...op, [field]: value }]))
+      expect(reasons(Array(TABULAR_LINES_MAX).fill({}))).toEqual([])
+      for (const item of [{}, 1])
+        expect(reasons(Array(TABULAR_LINES_MAX + 1).fill(item))).toEqual([
+          { path: [1, field], reason: "tabular-too-large" },
+        ])
+    }
+  )
+
+  it("refuses expected with keepExisting and lets the others omit it", () => {
+    const issues = (value: object) =>
+      reasonsOf(operationSchema.safeParse({ ...op, ...value }))
+    for (const expected of [[], [{ rate: "1" }]])
+      expect(issues({ mode: "keepExisting", expected })).toEqual([
+        { path: ["expected"], reason: "expected-not-allowed" },
+      ])
+    expect(issues({ mode: "replace" })).toEqual([])
+  })
+
+  // Порожній масив — твердження «тут нічого немає», а не пропуск.
+  it.each([
+    ["merge", undefined, "expected-required"],
+    ["merge", [], undefined],
+    ["replace", undefined, "expected-required"],
+    ["replace", [], undefined],
+    ["keepExisting", undefined, undefined],
+    ["keepExisting", [], "expected-not-allowed"],
+  ] as const)(
+    "expectedRefusalOf: %s with expected %j: %s",
+    (mode, expected, reason) => {
+      const refusal = expectedRefusalOf({ mode, expected })
+      expect(refusal?.reason).toBe(reason)
+      // Код — у тексті: за ним відмову шукають.
+      if (reason !== undefined) expect(refusal!.message).toContain(reason)
+    }
+  )
+
+  it("names the context action of every mode", () => {
+    expect(REGISTER_WRITE_MODES).toEqual(["replace", "merge", "keepExisting"])
+    expect(REGISTER_WRITE_MODE_ACTIONS).toEqual({
+      replace: "write",
+      merge: "write",
+      keepExisting: "append",
+    })
+  })
+
+  // Форму входу агент бере лише звідси: схема пакета мусить нести пояснення
+  // операції й кожного її поля.
+  it("explains itself in the JSON Schema of the batch", () => {
+    const schema = z.toJSONSchema(batchSchema, { io: "input" }) as unknown as {
+      items: {
+        oneOf: {
+          description?: string
+          properties: Record<string, { const?: string; description?: string }>
+        }[]
+      }
+    }
+    const write = schema.items.oneOf.find(
+      (o) => o.properties.action!.const === "write"
+    )!
+    expect(write.description).toMatch(/information register/)
+    for (const field of ["mode", "filter", "records", "expected"])
+      expect(write.properties[field]!.description, field).toMatch(/\w{4}/)
+    expect(write.properties.records).toMatchObject({
+      type: "array",
+      items: { type: "object" },
+    })
+  })
+})
 
 /**
  * Межі довжини перевіряються до розбору елементів: Zod 4 не виконує `.max`
