@@ -590,7 +590,9 @@ const SCALAR_VALUE_MESSAGES = {
 export type ScalarValueRule = keyof typeof SCALAR_VALUE_MESSAGES
 
 /** Whether metadata can state a value of the type as a JSON scalar. */
-export function takesScalarLiteral(value: ValueType): boolean {
+export function takesScalarLiteral(
+  value: Pick<ValueType, "array" | "allowedTypes"> & { readonly type: string }
+): boolean {
   // Масив, поліморфна пара, байти й JSON не мають скалярного літерала, який
   // дав би коректний `DEFAULT` (спека П2 §5).
   return !(

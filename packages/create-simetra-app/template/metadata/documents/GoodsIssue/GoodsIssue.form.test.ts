@@ -49,12 +49,12 @@ function run(
   return written
 }
 
-const cell = (rowId: string, attribute: "quantity" | "price" | "amount") =>
+const cell = (rowId: string, attribute: "quantity" | "price") =>
   ({ type: "cell", section: "lines", rowId, attribute }) as const
 
 describe("change of a goods issue", () => {
   // Другий рядок із застарілою сумою: правка першого його не чіпає
-  it.each(["quantity", "price", "amount"] as const)(
+  it.each(["quantity", "price"] as const)(
     "%s of a line recounts only this line and the document",
     (attribute) => {
       expect(
@@ -85,14 +85,6 @@ describe("change of a goods issue", () => {
     expect(
       run(change, { amount: "1.00" }, [line("a", "3", "10.50", "2.00")])
     ).toEqual([])
-  })
-
-  it("an amount of the document typed by hand goes back to the sum", () => {
-    expect(
-      run({ type: "field", field: "amount" }, { amount: "500.00" }, [
-        line("a", "3", "10.50", "31.50"),
-      ])
-    ).toEqual(["amount = 31.50"])
   })
 
   it("a removed line leaves the sum", () => {

@@ -142,7 +142,7 @@ export function choiceConditions(
 const filledByCodeShape = {
   filledByCode: z.boolean().optional().meta({
     description:
-      "Whether a command or hook fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
+      "Whether a command, a hook or the form code fills a required attribute (default false); true lifts the demand to have a field in the form, or a column in the table of its tabular section.",
   }),
 }
 
