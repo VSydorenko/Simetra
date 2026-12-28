@@ -158,8 +158,9 @@ that client's contracts.
    movements back. "Save" keeps the document without posting it.
 4. Create and post a goods issue the same way. Ask for more than there is: the
    card names the product, the resource and the register that fall short. A
-   line of an issue also has a price, which posting requires. The amounts
-   fill in when you leave the quantity or the price.
+   line of an issue also has a price, which posting requires: it comes from
+   `ProductPrices` on the date of the document. The amounts fill in when you
+   leave the quantity or the price.
 5. Set a price of 0, or choose a client without a contract, and post: the reason
    stands at the price or at the contract. `GoodsIssue.module.ts` refuses with its
    own words, and the draft can still be saved.

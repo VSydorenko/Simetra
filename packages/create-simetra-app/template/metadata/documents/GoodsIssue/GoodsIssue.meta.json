@@ -55,7 +55,7 @@
   "events": [
     {
       "event": "filling",
-      "whenChanged": ["lines.product"]
+      "whenChanged": ["lines.product", "date"]
     }
   ],
   "attributes": [

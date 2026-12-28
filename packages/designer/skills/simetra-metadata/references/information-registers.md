@@ -168,6 +168,31 @@ await runtime.run(session, [
   `source: { virtualTable: "sliceLast", at }` and name the products in `where`
   with `in`. It gives the last record up to `at`, and no row when there is none.
 
+## A document takes the price on its date
+
+The price in a document is its own attribute. A later change of the register does
+not change it.
+
+- One function serves the `filling` hook and `beforeWrite`, so an agent or an
+  import that names no price gets the same one as a person. It reads `sliceLast`
+  with `at: ctx.at(date)` and the products in `where` with `in`, at most 200 at
+  a time.
+- Name both the product and the date in `whenChanged`:
+  `["lines.product", "date"]`. Without the date the prices of the old date stay.
+- After another date tell a price of the register from a typed one: read the
+  prices on `ctx.at(previous)`, where `previous` comes from the change of the date
+  in `cause.changed`. A line with the same price gets the new one; another price is
+  typed by a person, keep it. No `previous`: change nothing. Compare numbers, not
+  texts: the form gives `10.5`, the register `10.50`.
+- Return a line without the key `price` with its `ref` and still without `price`:
+  the person is typing there. Return every line: one you leave out is removed.
+- In `beforeWrite` a line without `price` gets it only when the line is new or
+  names another product; otherwise a change of the quantity would change the price.
+- Give the changed amounts in the same answer: form code does not run after it.
+- An empty price means there is no record up to that date, or the person has no
+  `read` on the register: the read gives no rows, not an error. Give the role of
+  the document `read` on the register, and let posting require the price.
+
 ## Show a register in the card of a record
 
 The form of an object shows the records of a register that name the record: the
