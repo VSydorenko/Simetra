@@ -169,12 +169,12 @@ function flowLayer(): Layer {
       dimensions: [
         refAttribute(52_052, "region", "region_id", ref("Catalog", "Region")),
         // Фізичне ім'я виміру дає застосунок: воно може бути й таким, яким
-        // рушій колись звав свою колонку.
-        refAttribute(52_053, "good", "simetra_next", ref("Catalog", "Good")),
+        // рушій зве свою колонку.
+        refAttribute(52_053, "good", "opening_0", ref("Catalog", "Good")),
         {
           id: uuid(52_054),
           name: "batch",
-          physicalName: "simetra_own",
+          physicalName: "reach",
           type: "Integer",
         },
       ],
@@ -301,7 +301,7 @@ export async function seedMovements(
       return
     }
     await owner.query(
-      `INSERT INTO public.flow (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, simetra_next, simetra_own, amount, units)
+      `INSERT INTO public.flow (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, opening_0, reach, amount, units)
        SELECT r.org, r.at, r.label, r.document, r.line, r.active, r.type, r.region, r.good, r.batch, r.cents / 100.0, r.units
          FROM jsonb_to_recordset($1::jsonb) r(org uuid, at timestamptz, label text, document uuid, line int, active bool, type text, region uuid, good uuid, batch int, cents numeric, units int)`,
       [JSON.stringify(rows)]

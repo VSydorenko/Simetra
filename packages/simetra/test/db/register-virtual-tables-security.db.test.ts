@@ -948,6 +948,35 @@ describe("register virtual tables: a reader under RLS narrows by dimensions", ()
           expect(conditions, where).toMatch(/region_id = \$6/)
           expect(conditions, where).toMatch(/region_id = ANY \(\(InitPlan/)
         }
+      // Обороти за періодом: краї, цілі місяці, день і документ — теж кожна.
+      const periodTwin = await asUser(client, readers.narrow, () =>
+        genericPlan(
+          client,
+          ["timestamptz", "timestamptz", "text", "uuid", "uuid"],
+          `SELECT * FROM public.${HOURS_TABLES.movements}_turnovers_by_period_rows($1, $2, $3) b WHERE b.org_id = $4 AND b.region_id = $5`,
+          [
+            literal(client, "2026-03-12T00:00:00Z"),
+            literal(client, "2026-08-20T00:00:00Z"),
+            literal(client, "month"),
+            literal(client, org),
+            literal(client, readers.r1),
+          ]
+        )
+      )
+      expect(aggregates(periodTwin)).toBe(0)
+      for (const [relation, count] of [
+        [HOURS_TABLES.turnoversMonth, 1],
+        [HOURS_TABLES.movements, 4],
+      ] as const)
+        for (const scan of scans(periodTwin, relation, count, "period twin")) {
+          const where = `period twin: ${relation} ${scan.type}`
+          const conditions = [
+            ...scan.arms.map((arm) => arm.condition),
+            scan.filter ?? "",
+          ].join("\n")
+          expect(conditions, where).toMatch(/region_id = \$5/)
+          expect(conditions, where).toMatch(/region_id = ANY \(\(InitPlan/)
+        }
       // Хвіст — у custom-плані: загальний план хвоста бере `(носій, period)`,
       // вимір лише у `Filter` (бенч і рішення — #669).
       const custom = await asUser(client, readers.narrow, async () => {

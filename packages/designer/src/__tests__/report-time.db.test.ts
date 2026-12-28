@@ -41,6 +41,8 @@ import {
   seedUnderMaintenance,
   sessionOf,
 } from "./support/db"
+import { asRole } from "../../../simetra/test/db/connection"
+import { planNodes, scansOf } from "../../../simetra/test/db/explain-plan"
 import { heldLogin, runtime, type Env } from "./tenant-creation.support"
 
 /**
@@ -1050,7 +1052,7 @@ describe("the bound of rows", () => {
         posted: "true",
       })
       await env.owner.query(
-        `INSERT INTO public.flow (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, simetra_own, amount, units)
+        `INSERT INTO public.flow (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, reach, amount, units)
          SELECT $1::uuid, '2024-12-10T10:00:00Z', $3, $2::uuid, n, true, 'Receipt', n, 1, 0
            FROM generate_series(1, $4::int) n`,
         [of, document, KINDS.Intake, count]
@@ -1151,5 +1153,497 @@ describe("the bound of rows", () => {
     })
     // Решта таких вузлів — функції прав у політиках, по рядку чи два.
     expect(Math.max(...unfolded)).toBe(10_001)
+  })
+
+  // Мутації: межа й на рядках сусідніх документів; межа на рядках початку, з
+  // яких у відповідь іде лише підсумок.
+  it("one document among more than 10 000 neighbour rows is a result", async () => {
+    const { org: own, session, movement } = await tenant()
+    await batches(own, 10_005)
+    const held = movement({
+      at: "2025-01-05T10:00:00.000Z",
+      batch: 1,
+      cents: 300,
+    })
+    await seedMovements(env.owner, [held])
+    // Сусід — і у відрізку, і до нього.
+    for (const from of ["2024-12-01", "2025-01-01"])
+      expect(
+        await table(session, {
+          period: { from, to: "2025-01-31" },
+          groups: ["good", "month", "batch"],
+          measures: ["opening", "receipt", "closing"],
+          where: documentFilter("Intake", held.document),
+        })
+      ).toEqual([
+        ["", "10005.00", "3.00", "10008.00"],
+        ["∅", "10005.00", "3.00", "10008.00"],
+        ["∅/2025-01-01", "?notApplicable", "3.00", "?notApplicable"],
+        ["∅/2025-01-01/1", "1.00", "3.00", "4.00"],
+      ])
+  })
+})
+
+describe("the rows are folded once, the balance is counted from the end", () => {
+  const DIMENSIONS = {
+    region: "region_id",
+    good: "opening_0",
+    batch: "reach",
+  } as const
+  const AMOUNTS = [
+    ["opening", "amount_opening"],
+    ["receipt", "amount_receipt"],
+    ["expense", "amount_expense"],
+    ["closing", "amount_closing"],
+    ["unitsIn", "units_receipt"],
+    ["unitsClosing", "units_closing"],
+  ] as const
+  const BOUNDS: [string, Dates][] = [
+    ["closed", MIDDLE],
+    ["open", OPEN],
+    ["no start", { from: null, to: MIDDLE.to }],
+    ["no end", { from: MIDDLE.from, to: null }],
+    ["the start after the end", { from: "2025-04-15", to: "2025-01-10" }],
+  ]
+
+  /**
+   * Рядки звіту з функції зі згортанням, прочитаної під роллю читача: `month`
+   * першою групою — та сама функція на відрізок кожного місяця.
+   */
+  async function functionRows(
+    session: SessionClaims,
+    groups: readonly string[],
+    { from, to }: { from: string | null; to: string | null }
+  ): Promise<string[][]> {
+    const byMonth = groups[0] === "month"
+    const keys = groups.map((name) =>
+      name === "month"
+        ? "s.month::text"
+        : `coalesce(t.${DIMENSIONS[name as keyof typeof DIMENSIONS]}::text, '∅')`
+    )
+    const spans = byMonth
+      ? `(SELECT d::date AS month,
+                 greatest($1::timestamptz, d AT TIME ZONE 'Europe/Kyiv') AS a,
+                 least($2::timestamptz, (d + interval '1 month') AT TIME ZONE 'Europe/Kyiv' - interval '1 microsecond') AS b
+            FROM generate_series(
+                   date_trunc('month', $1::timestamptz AT TIME ZONE 'Europe/Kyiv'),
+                   $2::timestamptz AT TIME ZONE 'Europe/Kyiv', interval '1 month') d)`
+      : "(SELECT $1::timestamptz AS a, $2::timestamptz AS b)"
+    const list = [...keys, ...AMOUNTS.map(([, c]) => `sum(t.${c})::text`)]
+    await env.owner.query("BEGIN")
+    try {
+      await asRole(env.owner, "user", session)
+      const { rows } = await env.owner.query<{ row: string[] }>(
+        `SELECT ARRAY[${list.join(", ")}] AS row
+           FROM ${spans} s, LATERAL public.flow_balance_and_turnovers(s.a, s.b) t
+          WHERE t.org_id = $3
+          ${keys.length === 0 ? "" : `GROUP BY ${keys.join(", ")}`}`,
+        [from, to, org]
+      )
+      return rows.map(({ row }) => [
+        row.slice(0, keys.length).join("/"),
+        ...row.slice(keys.length),
+      ])
+    } finally {
+      await env.owner.query("ROLLBACK")
+    }
+  }
+
+  // Еталон — чинні функції зі згортанням за повним ключем: рядки з самих нулів,
+  // які вони дають на групах грубших за ключ, — єдина різниця.
+  it.each(BOUNDS)(
+    "%s bounds: every level equals the functions, but for the rows of zeros",
+    async (name, period) => {
+      const reports = [
+        ["good"],
+        ["region", "good"],
+        ["good", "batch"],
+        ["batch", "region", "good"],
+        ...(name === "closed"
+          ? [
+              ["month", "good"],
+              ["month", "good", "batch"],
+            ]
+          : []),
+      ]
+      const measures = AMOUNTS.map(([measure]) => measure)
+      for (const reader of READERS)
+        for (const groups of reports) {
+          const result = await run(
+            sessions[reader],
+            settingsOf({ period, groups, measures })
+          )
+          const moments = result.applied.period
+          const isZero = (row: readonly string[]) =>
+            row.slice(1).every((cell) => Number(cell) === 0)
+          const expected: string[][] = []
+          for (let length = 0; length <= groups.length; length++)
+            expected.push(
+              ...(await functionRows(
+                sessions[reader],
+                groups.slice(0, length),
+                moments
+              ))
+            )
+          const kept = expected.filter(
+            (row) =>
+              row[0] === "" ||
+              expected.some(
+                (other) =>
+                  !isZero(other) &&
+                  (other[0] === row[0] || other[0]!.startsWith(`${row[0]}/`))
+              )
+          )
+          const sorted = (rows: string[][]) =>
+            [...rows].sort((a, b) => (a[0]! < b[0]! ? -1 : 1))
+          expect(kept.length).toBeGreaterThan(groups.length)
+          expect(sorted(plain(result)), groups.join()).toEqual(sorted(kept))
+        }
+    }
+  )
+
+  // Еталон відбору за документом — ті самі рухи, де документи перед ним стоять
+  // до відрізка, а пізніших немає.
+  it("a report held to one document equals the movements on every level", async () => {
+    const reports = [
+      ["good"],
+      ["region", "good"],
+      ["good", "region", "batch"],
+      ["good", "month", "region"],
+      ["good", "recorder"],
+    ]
+    for (const reader of READERS) {
+      const inside = seen(reader).filter(
+        (m) =>
+          m.active && dayOf(m.at) >= MIDDLE.from! && dayOf(m.at) <= MIDDLE.to!
+      )
+      const placeOf = (document: string) => {
+        const own = inside.filter((m) => m.document === document)
+        const [first] = own.map(({ at }) => at).sort()
+        return `${first} ${KINDS[own[0]!.kind]} ${document}`
+      }
+      const documents = [...new Set(inside.map((m) => m.document))]
+      expect(documents.length).toBeGreaterThan(10)
+      const before = seen(reader).filter((m) => dayOf(m.at) < MIDDLE.from!)
+      const work = documents.slice(0, 12).map((document) => async () => {
+        const own = inside.find((m) => m.document === document)!
+        const moved = [
+          ...before,
+          ...inside.flatMap((m) =>
+            m.document === document
+              ? [m]
+              : placeOf(m.document) < placeOf(document)
+                ? [{ ...m, at: "2024-01-01T10:00:00.000Z" }]
+                : []
+          ),
+        ]
+        for (const groups of reports)
+          expect(
+            await table(sessions[reader], {
+              period: MIDDLE,
+              groups,
+              where: documentFilter(own.kind, document),
+            }),
+            `${reader}: ${groups.join()}`
+          ).toEqual(
+            expectedTable(
+              expectedRows(moved, groups.map(groupOf), MIDDLE, true, true)
+            )
+          )
+      })
+      await Promise.all(work.map((check) => check()))
+    }
+  })
+
+  // Загальний план — найгірший: межі й відбори в ньому лише параметри.
+  // Мутації: двійник замінено функцією зі згортанням; згортання за повним
+  // ключем регістра.
+  it("under a generic plan every branch of the twins has the condition of the report and of the reader, and nothing is folded by the whole key", async () => {
+    const plans: string[] = []
+    const inner = fromPgPool(env.direct)
+    const explained = await runtime(env, {
+      connect: async () => {
+        const client = await inner.connect()
+        return {
+          release: (destroy) => client.release(destroy),
+          query: async (text, params) => {
+            if (text.includes("GROUPING SETS")) {
+              const values = (params ?? []).map((value) =>
+                value === null
+                  ? "NULL"
+                  : `'${String(value).replaceAll("'", "''")}'`
+              )
+              await client.query(
+                "SET LOCAL plan_cache_mode = force_generic_plan",
+                []
+              )
+              await client.query(`PREPARE report_plan AS ${text}`, [])
+              const { rows } = await client.query(
+                `EXPLAIN (FORMAT JSON) EXECUTE report_plan(${values.join(", ")})`,
+                []
+              )
+              await client.query("DEALLOCATE report_plan", [])
+              plans.push(String(rows[0]!["QUERY PLAN"]))
+            }
+            return client.query(text, params)
+          },
+        }
+      },
+    })
+    const judge = (tables: string[], reader: RegExp, key: string) => {
+      const plan: unknown = JSON.parse(plans.pop()!)
+      const nodes = planNodes(plan)
+      expect(nodes.map(({ type }) => type)).not.toContain("Function Scan")
+      for (const table of tables) {
+        const scans = scansOf(plan, table)
+        expect(scans.length, table).toBeGreaterThan(0)
+        for (const { conditions, filter } of scans) {
+          const all = [...conditions, filter ?? ""].join("\n")
+          expect(all, table).toMatch(/org_id = ANY \(\$\d+\)/)
+          expect(all, table).toMatch(reader)
+        }
+      }
+      const folded: string[] = []
+      JSON.parse(JSON.stringify(plan), (name, value: unknown) => {
+        if (name === "Group Key") folded.push(String(value))
+        return value
+      })
+      expect(folded.length).toBeGreaterThan(0)
+      expect(folded.filter((of) => of.includes(key))).toEqual([])
+    }
+
+    for (const groups of [["good"], ["month", "good"]]) {
+      await run(
+        sessions.narrow,
+        settingsOf({ period: MIDDLE, groups }),
+        REPORT_ID,
+        explained
+      )
+      judge(
+        ["flow", "flow_totals", "flow_turnovers_month"],
+        /region_id = ANY \(\(InitPlan/,
+        "reach"
+      )
+    }
+    // Оборотний регістр без часу читає двійника `turnovers`.
+    await run(
+      sessions.full,
+      {
+        variant: report(ISSUED_REPORT_ID).variants[0]!.id,
+        period: MIDDLE,
+        parts: [
+          {
+            rows: [{ groups: [{ field: fieldId("good", ISSUED_REPORT_ID) }] }],
+          },
+        ],
+        measures: [measureId("turnover", ISSUED_REPORT_ID)],
+      },
+      ISSUED_REPORT_ID,
+      explained
+    )
+    judge(
+      ["issued", "issued_turnovers_month"],
+      /org_id = ANY \(\(InitPlan/,
+      "org_id"
+    )
+  })
+})
+
+describe("which rows a report has", () => {
+  const FEBRUARY: Dates = { from: "2025-02-01", to: "2025-02-28" }
+  const BEFORE = "2025-01-10T10:00:00.000Z"
+  const at = (day: string) => `2025-02-${day}T10:00:00.000Z`
+  const keysOf = (rows: string[][]) => new Set(rows.map(([key]) => key))
+
+  it("a row is gone only when every measure of every resource is zero, shown or not", async () => {
+    const { org: own, session, movement } = await tenant()
+    const regions = [await newRegion(own), await newRegion(own)] as const
+    const [apart, turned, hidden, moved] = [
+      await newGood(),
+      await newGood(),
+      await newGood(),
+      await newGood(),
+    ]
+    const [plus, minus] = regions
+    const expense = { type: "Expense" as const }
+    await seedMovements(env.owner, [
+      // Залишок +5 і −5 у двох регіонах, рухів у відрізку немає.
+      movement({ at: BEFORE, good: apart, region: plus, cents: 500 }),
+      movement({
+        at: BEFORE,
+        good: apart,
+        region: minus,
+        cents: 500,
+        ...expense,
+      }),
+      // Прихід 5 і витрата 5.
+      movement({ at: at("03"), good: turned, cents: 500 }),
+      movement({ at: at("04"), good: turned, cents: 500, ...expense }),
+      // Не нуль лише ресурс, якого звіт не показує.
+      movement({ at: BEFORE, good: hidden, cents: 0, units: 3 }),
+      movement({ at: at("05"), good: moved, cents: 700 }),
+    ])
+    const closing = { period: FEBRUARY, measures: ["closing"] as const }
+    const goods = await table(session, { ...closing, groups: ["good"] })
+    expect(new Map(goods.map(([key, cell]) => [key, cell]))).toEqual(
+      new Map([
+        ["", "7.00"],
+        [turned, "0.00"],
+        [hidden, "0.00"],
+        [moved, "7.00"],
+      ])
+    )
+    // Батько над показаними дітьми лишається, хоч у ньому самому нуль.
+    const split = await table(session, {
+      ...closing,
+      groups: ["good", "region"],
+    })
+    expect(split.filter(([key]) => key!.startsWith(apart))).toEqual([
+      [apart, "0.00"],
+      ...[`${apart}/${plus}`, `${apart}/${minus}`]
+        .sort()
+        .map((key) => [key, key.endsWith(plus) ? "5.00" : "-5.00"]),
+    ])
+  })
+
+  it("turnovers alone have the rows with movements, and the same totals as beside a balance", async () => {
+    const { session, movement } = await tenant()
+    const [still, moved] = [await newGood(), await newGood()]
+    await seedMovements(env.owner, [
+      movement({ at: BEFORE, good: still, cents: 500 }),
+      movement({ at: at("03"), good: moved, cents: 700 }),
+      movement({ at: at("04"), good: moved, cents: 200, type: "Expense" }),
+    ])
+    for (const groups of [["good"], ["good", "day"]]) {
+      const query = { period: FEBRUARY, groups }
+      const turnovers = await table(session, {
+        ...query,
+        measures: ["receipt", "expense"],
+      })
+      const balances = await table(session, {
+        ...query,
+        measures: ["receipt", "expense", "closing"],
+      })
+      expect(keysOf(turnovers)).not.toContain(still)
+      expect(keysOf(turnovers)).toContain(moved)
+      expect(keysOf(balances)).toContain(still)
+      expect(turnovers[0]).toEqual(["", "7.00", "2.00"])
+      expect(balances[0]).toEqual(["", "7.00", "2.00", "10.00"])
+    }
+  })
+
+  it("a register of turnovers has no row where the turnover is zero", async () => {
+    const { session, movement } = await tenant()
+    const goods = [await newGood(), await newGood()]
+    const [zero, own] = [randomUUID(), randomUUID()]
+    await seedMovements(
+      env.owner,
+      [
+        movement({ at: at("03"), document: zero, good: goods[0]!, cents: 500 }),
+        movement({
+          at: at("03"),
+          document: zero,
+          good: goods[1]!,
+          cents: -500,
+        }),
+        movement({ at: at("04"), document: own, good: goods[0]!, cents: 300 }),
+      ],
+      "issued"
+    )
+    const rows = async (field: Field) =>
+      plain(
+        await run(
+          session,
+          {
+            variant: report(ISSUED_REPORT_ID).variants[0]!.id,
+            period: FEBRUARY,
+            parts: [
+              {
+                rows: [
+                  { groups: [{ field: fieldId(field, ISSUED_REPORT_ID) }] },
+                ],
+              },
+            ],
+            measures: [measureId("turnover", ISSUED_REPORT_ID)],
+          },
+          ISSUED_REPORT_ID
+        )
+      )
+    expect(await rows("recorder")).toEqual([
+      ["", "3.00"],
+      [own, "3.00"],
+    ])
+    // Без часу — таблиця `turnovers`.
+    expect(new Map((await rows("good")) as [string, string][])).toEqual(
+      new Map([
+        ["", "3.00"],
+        [goods[0]!, "8.00"],
+        [goods[1]!, "-5.00"],
+      ])
+    )
+  })
+
+  it("held to a document: goods it did not touch have a row only with a balance of their own", async () => {
+    const { org: own, session, movement } = await tenant()
+    const regions = [await newRegion(own), await newRegion(own)]
+    const [apart, touched] = [await newGood(), await newGood()]
+    const held = movement({
+      at: at("10"),
+      good: touched,
+      region: regions[0]!,
+      cents: 700,
+    })
+    await seedMovements(env.owner, [
+      movement({ at: at("01"), good: apart, region: regions[0]!, cents: 500 }),
+      movement({
+        at: at("01"),
+        good: apart,
+        region: regions[1]!,
+        cents: 500,
+        type: "Expense",
+      }),
+      held,
+    ])
+    const query = {
+      period: FEBRUARY,
+      measures: ["closing"] as const,
+      where: documentFilter("Intake", held.document),
+    }
+    expect(
+      await table(session, { ...query, groups: ["good", "month", "region"] })
+    ).toEqual([
+      ["", "7.00"],
+      [touched, "7.00"],
+      [`${touched}/2025-02-01`, "?notApplicable"],
+      [`${touched}/2025-02-01/${regions[0]}`, "7.00"],
+    ])
+    // Регіони мають залишок, тож товар над ними є.
+    expect(
+      keysOf(await table(session, { ...query, groups: ["good", "region"] }))
+    ).toContain(apart)
+  })
+
+  it("a document whose movements come to zero stands in the period: its balance is a number", async () => {
+    const { session, movement } = await tenant()
+    const good = await newGood()
+    const document = randomUUID()
+    await seedMovements(env.owner, [
+      movement({ at: at("01"), good, cents: 500 }),
+      movement({ at: at("02"), good, document, cents: 300 }),
+      movement({ at: at("02"), good, document, cents: -300, units: -1 }),
+      movement({ at: at("03"), good, cents: 900 }),
+    ])
+    const row = ["5.00", "0.00", "5.00"]
+    expect(
+      await table(session, {
+        period: FEBRUARY,
+        groups: ["good"],
+        measures: ["opening", "receipt", "closing"],
+        where: documentFilter("Intake", document),
+      })
+    ).toEqual([
+      ["", ...row],
+      [good, ...row],
+    ])
   })
 })
