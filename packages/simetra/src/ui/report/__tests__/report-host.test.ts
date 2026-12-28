@@ -758,28 +758,26 @@ describe("the menu of a cell", () => {
       }
     )
   }
-  const north = {
-    where: { attribute: STORE, op: "eq" as const, value: "North" },
-  }
   const row = (o: ReturnType<typeof open>, field: string) =>
     o.region.querySelector(`[data-field-id="${field}"]`)
   const switchOff = (o: ReturnType<typeof open>, field: string) =>
     fireEvent.click(row(o, field)!.querySelector('input[type="checkbox"]')!)
 
+  // Саме посилання: перелік за ним форма каже, тож рядок міг би взяти його собі.
   it("a filter an action added has a row; without it the variant's own stays in force", async () => {
-    const both = {
+    const own = {
       where: {
-        ...{ attribute: STORE, op: "in" as const },
-        value: ["North", "South"],
+        ...{ attribute: CLIENT, op: "in" as const },
+        value: [id(900), id(901)],
       },
     }
-    // Поля на екрані варіант не має, а власний відбір за ним — має.
-    const o = opened({ screen: [], filters: [both] }, north)
-    expect(row(o, STORE)!.textContent).toContain("North")
-    expect(row(o, STORE)!.textContent).not.toContain("South")
-    switchOff(o, STORE)
+    const added = {
+      where: { attribute: CLIENT, op: "eq" as const, value: id(900) },
+    }
+    const o = opened({ screen: [], filters: [own] }, added)
+    switchOff(o, CLIENT)
     await o.form()
-    expect(sent[0]!.settings.filters).toEqual([both])
+    expect(sent[0]!.settings.filters).toEqual([own])
   })
 
   it("a filter by a document has no row that would say «not selected»", () => {
