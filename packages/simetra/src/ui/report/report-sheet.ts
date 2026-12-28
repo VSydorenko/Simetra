@@ -709,6 +709,17 @@ function PartTable(props: PartTableProps): ReactElement {
             })
       }),
       spacer(after, "@after"),
+      part.isFiltered
+        ? createElement(
+            "tr",
+            null,
+            createElement(
+              "td",
+              { colSpan: width, className: "simetra-sheet__none" },
+              message("report.noRowPasses")
+            )
+          )
+        : null,
       createElement(Sizer, { part, names, gutter })
     )
   )
