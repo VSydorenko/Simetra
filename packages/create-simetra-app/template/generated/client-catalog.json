@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "a727162d0b1de95aae1bd4a5217b2739b6c52a9bffc01b74a323ecb55112692b",
+  "snapshotHash": "602b195cb250372953ba4dd525bb77003f7e8d271b1ceda7347844f6c201e9a2",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -4508,7 +4508,6 @@
               "column": "amount",
               "type": "Numeric",
               "required": false,
-              "requiredOnPost": true,
               "total": true,
               "precision": 15,
               "scale": 2,

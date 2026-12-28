@@ -185,12 +185,22 @@ for (const width of [1280, 390]) {
         fullPage: true,
       })
 
-      // Порожній рядок проведення не проходить, а причина називає рядок і поле
+      // Порожній рядок проведення не проходить: кожна його клітинка каже, що її
+      // не заповнено, крім суми, яку рахує код
       const lines = page.locator("tr[data-line-key]")
+      const band = page.locator("[data-reasons]")
       await button(page, "Save and post").click()
-      await expect(
-        page.getByText("Lines, line 2, Product: Fill in this field.")
-      ).toBeVisible()
+      await expect(band).toHaveText("Not saved and not posted. Reasons: 3")
+      const empty = page.getByRole("combobox", { name: "Product 2" })
+      await expect(empty).toBeFocused()
+      for (const field of [
+        empty,
+        cell(page, "Quantity", 2),
+        cell(page, "Price", 2),
+      ])
+        await expect(field).toHaveAccessibleDescription(/Fill in this field\./)
+      await expect(lines.nth(1).locator("[data-field-error]")).toHaveCount(3)
+      await expect(lines.nth(0).locator("[data-field-error]")).toHaveCount(0)
       expect(await o.linesOf()).toEqual([])
       await page.screenshot({
         path: testInfo.outputPath(`form-fill-empty-line-${width}.png`),
@@ -199,6 +209,8 @@ for (const width of [1280, 390]) {
       await lines.nth(1).locator('[data-action="more"]').click()
       await page.locator('[role="menuitem"][data-do="removeLine"]').click()
       await expect(lines).toHaveCount(1)
+      // Прибраний рядок забрав свої причини
+      await expect(band).toHaveCount(0)
       await button(page, "Save and post").click()
       await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
       expect(await o.linesOf()).toMatchObject([

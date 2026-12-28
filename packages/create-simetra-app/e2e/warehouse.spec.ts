@@ -761,7 +761,7 @@ test("a phone: a line folds into a summary, and what is half-typed stays open", 
 })
 
 for (const width of [1280, 390])
-  test(`an incomplete issue says what is missing where it is missing, ${width} px wide`, async ({
+  test(`an incomplete issue says everything it lacks at once, ${width} px wide`, async ({
     app,
     browser,
   }, testInfo) => {
@@ -781,14 +781,16 @@ for (const width of [1280, 390])
     const deal = `Deal ${tag}`
     await create("Contract", { description: deal, owner: client })
     const product = await create("Product", { description: `Rivet ${tag}` })
-    const issue = randomUUID()
+    const date = "2026-12-25T09:00:00Z"
+    const [issue, receipt] = [randomUUID(), randomUUID()]
+    // Бракує договору й ціни двох рядків: перший рядок — цілий
     await runtime.run(claims, {
       action: "create",
       object: { kind: "Document", name: "GoodsIssue" },
       id: issue,
-      values: { date: "2026-12-25T09:00:00Z", client },
+      values: { date, client },
       tabularSections: {
-        lines: ["10", "0"].map((price) => ({
+        lines: ["10", "0", "0"].map((price) => ({
           ref: randomUUID(),
           product,
           quantity: "1",
@@ -796,6 +798,13 @@ for (const width of [1280, 390])
         })),
       },
     })
+    const isPosted = async () =>
+      (
+        await app.query<{ posted: boolean }>(
+          "SELECT posted FROM app.goods_issue WHERE id = $1",
+          [issue]
+        )
+      )[0]!.posted
     const context = await contextWithCookie(browser, app, app.users.b.cookie)
     try {
       const page = await context.newPage()
@@ -807,35 +816,55 @@ for (const width of [1280, 390])
           path: testInfo.outputPath(`${name}-${width}.png`),
           fullPage: true,
         })
-
-      // Договір — біля поля шапки
-      await press(page, "Post")
-      const atContract = page.locator(
-        '[data-field-slot="contract"] .simetra-field__error'
-      )
-      await expect(atContract).toHaveText(
-        "Choose a contract: an issue to this client is not posted without one"
-      )
-      await picture("contract")
-      await page.getByRole("combobox", { name: "Contract" }).fill(deal)
-      await page.getByRole("option", { name: deal, exact: true }).click()
-
-      // Ціна — у клітинці другого рядка, а перший лишається чистий
+      const band = page.locator("[data-reasons]")
+      const next = page.getByRole("button", { name: "Go to the next reason" })
+      const contract = page.getByRole("combobox", { name: "Contract" })
+      const price = (line: number) =>
+        page.getByRole("textbox", { name: `Price ${line}`, exact: true })
       const cells = page.locator(
         'tr[data-line-key] td:has(input[data-field="price"])'
       )
+      const words = "Enter a price: goods are not sold without one"
       const wide = isNarrow
         ? undefined
         : (await cells.nth(1).boundingBox())!.width
-      await press(page, "Save and post")
-      const words = "Enter a price: goods are not sold without one"
-      const price = page.getByRole("textbox", { name: "Price 2", exact: true })
-      if (isNarrow && !(await price.isVisible()))
-        await summaryOf(page, 2).click()
+
+      // Один натиск — усі причини, кожна біля свого місця; фокус на першій
+      await press(page, "Post")
+      await expect(band).toHaveText("Not posted. Reasons: 3")
+      await expect(contract).toBeFocused()
+      await expect(contract).toHaveAccessibleDescription(
+        /Choose a contract: an issue to this client is not posted without one/
+      )
+      const lines = page.locator("tr[data-line-key]")
       await expect(cells.nth(1)).toContainText(words)
-      await expect(price).toHaveAccessibleDescription(new RegExp(words))
+      await expect(cells.nth(2)).toContainText(words)
       await expect(cells.nth(0)).not.toContainText(words)
-      await picture("price")
+      // На телефоні перший рядок із причиною розгорнуто, решта каже число
+      await expect(price(2)).toBeVisible()
+      if (isNarrow) {
+        await expect(price(3)).toBeHidden()
+        await expect(lines.nth(2).locator("[data-line-reasons]")).toHaveText(
+          "Reasons: 1"
+        )
+        await expect(lines.nth(2).locator("[data-line-reasons]")).toBeVisible()
+      }
+      await picture("reasons")
+
+      // Далі за порядком форми, на телефоні рядок розгортається сам; потім по колу
+      for (const line of [2, 3]) {
+        await next.click()
+        await expect(price(line)).toBeFocused()
+        await expect(price(line)).toBeInViewport({ ratio: 1 })
+        await expect(price(line)).toHaveAccessibleDescription(new RegExp(words))
+        await expect(cells.nth(line - 1)).toContainText(words)
+        await expect(
+          cells.nth(line - 1).getByText(words, { exact: true })
+        ).toBeVisible()
+      }
+      await picture("next")
+      await next.click()
+      await expect(contract).toBeFocused()
       // Довгі слова переносяться: ні колонка, ні сторінка ширшою не стає
       if (wide !== undefined)
         expect((await cells.nth(1).boundingBox())!.width).toBeCloseTo(wide, 0)
@@ -846,9 +875,26 @@ for (const width of [1280, 390])
             document.documentElement.clientWidth
         )
       ).toBe(0)
+      expect(await isPosted()).toBe(false)
+
+      // Виправлене зникає одразу, з останнім — і смуга
+      await contract.fill(deal)
+      await page.getByRole("option", { name: deal, exact: true }).click()
+      await expect(band).toHaveText("Not posted. Reasons: 2")
+      await next.click()
+      await expect(price(2)).toBeFocused()
+      await price(2).fill("5")
+      await price(2).press("Tab")
+      await expect(band).toHaveText("Not posted. Reasons: 1")
+      await next.click()
+      await expect(price(3)).toBeFocused()
+      await price(3).fill("5")
+      await price(3).press("Tab")
+      await expect(band).toHaveCount(0)
+      await expect(next).toHaveCount(0)
+      await expect(cells.getByText(words)).toHaveCount(0)
 
       // Залишок не належить жодному полю: слова застосунку над формою
-      await price.fill("5")
       await press(page, "Save and post")
       await expect(page.locator("[data-shortage]")).toContainText(
         `Rivet ${tag}`
@@ -857,16 +903,46 @@ for (const width of [1280, 390])
         page.getByText("There will not be enough goods in stock.")
       ).toBeVisible()
       await picture("stock")
-      expect(
-        await app.query("SELECT posted FROM app.goods_issue WHERE id = $1", [
-          issue,
-        ])
-      ).toEqual([{ posted: false }])
+      expect(await isPosted()).toBe(false)
+
+      const object = { kind: "Document", name: "GoodsReceipt" } as const
+      await runtime.run(claims, [
+        {
+          action: "create",
+          object,
+          id: receipt,
+          values: { date },
+          tabularSections: {
+            lines: [{ ref: randomUUID(), product, quantity: "3" }],
+          },
+        },
+        { action: "post", object, id: receipt },
+      ])
+      await press(page, "Save and post")
+      await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
+      expect(await isPosted()).toBe(true)
     } finally {
       await context.close()
+      // Спершу видаткова: приходу, з якого вже видано, не скасувати
+      for (const [name, table, id] of [
+        ["GoodsIssue", "goods_issue", issue],
+        ["GoodsReceipt", "goods_receipt", receipt],
+      ] as const)
+        for (const { version } of await app.query<{ version: number }>(
+          `SELECT version::int AS version FROM app.${table} WHERE posted AND id = $1`,
+          [id]
+        ))
+          await runtime.run(claims, {
+            action: "unpost",
+            object: { kind: "Document", name },
+            id,
+            expectedVersion: version,
+          })
       for (const [table, key, id] of [
         ["goods_issue_lines", "parent_id", issue],
         ["goods_issue", "id", issue],
+        ["goods_receipt_lines", "parent_id", receipt],
+        ["goods_receipt", "id", receipt],
         ["contract", "owner_id", client],
         ["client", "id", client],
         ["product", "id", product],
