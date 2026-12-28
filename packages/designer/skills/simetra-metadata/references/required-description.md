@@ -1,7 +1,8 @@
 # The description a catalog requires
 
-A command that creates a row of a catalog must give `description`: an empty one
-or one of whitespace only is refused with `command.rejected`, problem
+While a catalog requires a description, a command that creates a row must give
+`description`: an empty one or one of whitespace only is refused with
+`command.rejected`, problem
 `fill.required` at `description`. The form shows the asterisk and puts the
 refusal at the field. The rule is the same for a form, an agent (`data-command`)
 and your code, for an item and for a folder.

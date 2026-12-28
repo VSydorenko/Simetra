@@ -16,4 +16,4 @@ from the index without sorting the visible set.
   index builds.
 - A catalog's standard `description` is `NOT NULL DEFAULT ''` and indexed
   whenever the catalog has it (`descriptionLength` above 0). A command must
-  give it, unless the catalog sets `"descriptionRequired": false`.
+  give it while the catalog requires it (`descriptionRequired`).

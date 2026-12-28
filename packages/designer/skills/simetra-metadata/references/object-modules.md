@@ -177,8 +177,8 @@ itself (`fill.required`, and `fill.required-on-post` for `requiredOnPost` of a d
 post); `fillCheck` adds the rules of the application. A `create` answers for every
 attribute. An `update` answers in the header only for what it names or what `beforeWrite`
 empties: a stored empty value does not stop a change of another attribute. A write that is to
-be posted is judged whole for `requiredOnPost`. `description` of a catalog is required too,
-unless the catalog sets `"descriptionRequired": false`.
+be posted is judged whole for `requiredOnPost`. `description` of a catalog counts
+as required while the catalog asks for it (`descriptionRequired`).
 
 ```ts
 async fillCheck({ candidate, forPosting }) {

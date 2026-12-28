@@ -253,7 +253,7 @@ Attribute properties (an element of `attributes`):
 Object properties:
 
 - `indexes` on a Catalog, a Document and their tabular sections: a list of composite indexes, each `{ "attributes": [name | { "name": …, "order": "desc" }] }`; like `indexed`, a list-order index: `references/list-order-indexes.md`.
-- `descriptionRequired` on a Catalog (default `true`): a command must give a non-blank `description`; when to set `false`: `references/required-description.md`.
+- `descriptionRequired` on a Catalog: whether a command must give a non-blank `description`; the default and when to set `false`: `references/required-description.md`.
 - `search`: fields and mode of the object's search: `references/search-fields.md`.
 - `publicRead`: `"authenticated"` or `"anon"` on kinds with row-level security, or the conditional form `{ "role": …, "published": true }` that opens only published rows: `references/people-and-rights.md` § "Who reads what".
 
