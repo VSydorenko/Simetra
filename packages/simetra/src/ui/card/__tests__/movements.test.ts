@@ -194,21 +194,65 @@ it("зміна прав прибирає рухи з екрана, доки їх
   expect(card.table("Stock")).not.toContain("5.000")
 })
 
-it("сторінка, що спорожніла, вертає до наявних рухів, а не каже, що їх немає", async () => {
-  const lines = (count: number) =>
-    Array.from({ length: count }, (_, i) => ({
+const manyMovements = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    ...movement("5"),
+    lineNumber: i + 1,
+  }))
+
+/** Живий регіон під таблицею рухів. */
+const said = () =>
+  document.querySelector(`[data-movements="${STOCK_NAME}"] > [role="status"]`)
+
+it("«Показати ще» лишає фокус на кнопці, а нову кількість каже живий регіон", async () => {
+  const card = await opened(true)
+  card.fake.setRegisterRows(STOCK_NAME, "movements", manyMovements(450))
+  await card.press("movements.title")
+  // Регіон стоїть ще порожнім: інакше диктор зміни не скаже.
+  const region = said()
+  expect(region?.textContent).toBe("")
+  const button = card.button("result.more")!
+  button.focus()
+  card.fake.hold = ({ register }) => register !== undefined
+  await act(async () => void fireEvent.click(button))
+  expect(document.activeElement).toBe(button)
+  card.fake.hold = undefined
+  await act(async () => card.fake.take().answer())
+  await flush()
+  expect(document.activeElement).toBe(button)
+  expect(said()).toBe(region)
+  expect(region!.textContent).toBe("Rows shown: 400")
+})
+
+it("межу називає з числом показаних, а кнопки тоді немає", async () => {
+  const card = await opened(true)
+  card.fake.setRegisterRows(STOCK_NAME, "movements", manyMovements(250))
+  card.fake.responseRows = 150
+  await card.press("movements.title")
+  expect(said()?.textContent).toBe(
+    "150 records are shown, which is the limit. Narrow the filter."
+  )
+  expect(card.button("result.more")).toBeUndefined()
+})
+
+it("«Показати ще» дочитує рухи і зникає, коли показано всі", async () => {
+  const card = await opened(true)
+  card.fake.setRegisterRows(
+    STOCK_NAME,
+    "movements",
+    Array.from({ length: 250 }, (_, i) => ({
       ...movement("5"),
       lineNumber: i + 1,
     }))
-  const card = await opened(true)
-  card.fake.setRegisterRows(STOCK_NAME, "movements", lines(60))
-  await card.press("movements.title")
-  await card.press("result.next")
-  card.fake.setRegisterRows(STOCK_NAME, "movements", lines(40))
-  await act(() =>
-    serverEvents(card.runtime).foreignChange(TASK, K, { title: "other" })
   )
-  await flush()
-  expect(card.table("Stock")).toContain("5.000")
-  expect(card.table("Stock")).not.toContain(en["movements.empty"])
+  await card.press("movements.title")
+  const rows = () =>
+    document
+      .querySelector(`[data-movements="${STOCK_NAME}"] [aria-rowcount]`)
+      ?.getAttribute("aria-rowcount")
+  // Рядок шапки теж у лічбі.
+  expect(rows()).toBe("201")
+  await card.press("result.more")
+  expect(rows()).toBe("251")
+  expect(document.body.textContent).not.toContain(en["result.more"])
 })

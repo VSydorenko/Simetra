@@ -245,7 +245,11 @@ describe("when a result is read", () => {
     watchResult(core.result(movements()))
     await settle()
     expect(reads(h)).toBe(1)
-    watchResult(core.result(movements({ limit: 5 })))
+    watchResult(
+      core.result(
+        movements({ orderBy: [{ attribute: "hours", direction: "asc" }] })
+      )
+    )
     await settle()
     expect(reads(h)).toBe(2)
   })
@@ -313,8 +317,7 @@ describe("a closed core", () => {
       status: "purged",
       reason: "signed-out",
       rows: [],
-      ...{ offset: 0, hasNext: false, hasPrevious: false },
-      atOffsetLimit: false,
+      ...{ hasMore: false, atLimit: false },
     })
   })
 })
@@ -345,11 +348,6 @@ describe("a wrong request is refused before a read", () => {
       "an unknown field of orderBy",
       { orderBy: [{ attribute: "nothing", direction: "asc" }] },
       { error: { code: "command.invalid", path: "orderBy.0.attribute" } },
-    ],
-    [
-      "a limit without room for the row of the next page",
-      { limit: 1_000_000 },
-      { error: { code: "command.invalid", path: "limit" } },
     ],
   ])("%s", async (_name, over, refusal) => {
     const h = harness()

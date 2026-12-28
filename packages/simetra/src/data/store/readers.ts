@@ -382,7 +382,9 @@ function missed(
 
 /**
  * Writes the read targets of `include` and moves the view's target ownership
- * to them; `keep` only adds (the page of a window joins the held ones).
+ * to them. `keep` — the held targets that stay though the read did not ask for
+ * them: `true` — all (the page of a window joins the held ones), a map — these
+ * keys of an object.
  */
 export function applyIncluded(
   ctx: ReaderContext,
@@ -390,9 +392,15 @@ export function applyIncluded(
   s: IncludeOwner,
   included: Included,
   readEpoch: number,
-  keep = false
+  keep: boolean | ReadonlyMap<ObjectName, ReadonlySet<Key>> = false
 ) {
   const { ops } = ctx
+  const stays = (name: ObjectName, held: ReadonlySet<Key>): Key[] =>
+    typeof keep === "boolean"
+      ? keep
+        ? [...held]
+        : []
+      : [...held].filter((key) => keep.get(name)?.has(key))
   const next = new Map<ObjectName, Set<Key>>()
   for (const [name, { keys, rows }] of included) {
     // Несумісна ціль (ядро даних «Звірка сумісності й контракт сесії») — на
@@ -420,12 +428,12 @@ export function applyIncluded(
     const prev = s.included.get(name) ?? new Set<Key>()
     next.set(
       name,
-      diffOwn(ops, scope, target, prev, keep ? [...prev, ...keys] : keys)
+      diffOwn(ops, scope, target, prev, [...stays(name, prev), ...keys])
     )
   }
   for (const [name, keys] of s.included) {
     if (next.has(name)) continue
-    if (keep) {
+    if (keep === true) {
       next.set(name, keys)
       continue
     }

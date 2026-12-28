@@ -6,7 +6,8 @@ import {
   type FocusEvent,
   type ReactElement,
 } from "react"
-import { useTexts } from "../messages"
+import { numberText } from "simetra/ui/model"
+import { useTextOptions, useTexts } from "../messages"
 import { areaHeight } from "../list/geometry"
 import { VirtualList } from "../list/virtual-list"
 import { Button } from "../primitives/button"
@@ -161,8 +162,9 @@ function StateBand(props: { state: ResultTableState; hasRows: boolean }) {
   )
 }
 
-function Pages({ paging }: { paging: ResultPaging }) {
+function Pages({ paging, count }: { paging: ResultPaging; count: number }) {
   const { message } = useTexts()
+  const options = useTextOptions()
   return createElement(
     "div",
     { className: "simetra-result__pages" },
@@ -179,7 +181,11 @@ function Pages({ paging }: { paging: ResultPaging }) {
     createElement(
       "span",
       { role: "status", className: "simetra-result__limit" },
-      paging.atLimit ? message("result.atLimit") : null
+      paging.atLimit
+        ? message("result.atLimit", {
+            count: numberText({ type: "Integer" }, count, options),
+          })
+        : null
     )
   )
 }
@@ -292,6 +298,8 @@ export function ResultTable(props: ResultTableProps): ReactElement {
       },
       body
     ),
-    paging === undefined ? null : createElement(Pages, { paging })
+    paging === undefined
+      ? null
+      : createElement(Pages, { paging, count: rows.length })
   )
 }
