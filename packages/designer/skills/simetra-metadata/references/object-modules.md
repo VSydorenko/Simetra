@@ -5,7 +5,8 @@ commands of an object; the router is `SKILL.md`. The typed contract is
 `ObjectModule`, `HookContext` and `PostingContext`, exported by
 `simetra/model`.
 
-Contents: shape; the context; posting documents; no external I/O in a hook.
+Contents: shape; the context; filling a form (`filling`); the price on the date of
+the document (`ctx.at`); posting documents; no external I/O in a hook.
 
 ## Shape
 
@@ -47,7 +48,12 @@ export const client = defineObjectModule<Catalogs.Client>({
   `command.invalid`. The mark of `markDeletion` is `ctx.mark`.
 - The host passes modules to `createCommandRuntime` (`simetra/server`) as
   `objectModules`, keyed `"<Kind>.<Name>"` (`"Catalog.Client"`). An unknown
-  object or hook key fails runtime creation, not the first command.
+  object or hook key fails runtime creation, not the first command. So does a
+  `filling` declared without a function (`object-modules.filling-missing`) or a
+  function without the declaration (`object-modules.filling-undeclared`). A tool that has no
+  application code passes `objectModules: "none"`: it reads and writes as
+  before, and only `fill` of an object with `filling` refuses
+  (`command.invalid`, `reason: "filling-without-modules"`).
 
 ## The context
 
@@ -107,6 +113,161 @@ export const client = defineObjectModule<Catalogs.Client>({
   - A refusal inside a phase of `ctx.run` carries no `path`: it stands above the
     form. In a phase of a subordinate row that a deletion mark spreads to, only
     `code` reaches the caller, as `reason`.
+
+## Filling a form: `filling`
+
+`filling` computes on the server what the form cannot: a price, the terms of a
+contract. It runs when a new record opens and after a person changes an
+attribute you name; an agent and your own form reach it through `fill`. It
+writes nothing.
+
+1. Declare the event in the object's `.meta.json`:
+
+   ```json
+   "events": [
+     { "event": "filling", "whenChanged": ["date", "lines.product"] }
+   ]
+   ```
+
+   `whenChanged` takes header attributes, also a written standard one such as `date`,
+   and `<section>.<attribute>`; leave it out to fill only a new record. It is not
+   allowed with `saveMode: "autosave"` (`events.when-changed-autosave`): count
+   the value in `beforeWrite` there.
+2. Put the function into `<Name>.module.ts` beside the metadata file. Without the file the
+   compiler refuses (`events.module-missing`).
+3. Regenerate the catalogs and pass the module in `objectModules`.
+
+```ts
+import { defineObjectModule, multiplyDecimals, sumDecimals } from "simetra/model"
+import type { Documents } from "./generated/entities"
+import { priceOf } from "./price-of.ts" // reads the price at a moment, below
+
+const amountOf = (quantity: unknown, price: string | null) =>
+  price === null || quantity == null
+    ? null
+    : (multiplyDecimals(String(quantity), price, 2) ?? null)
+
+export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
+  async filling({ ctx, cause, draft }) {
+    const lines = draft.tabularSections?.lines ?? []
+    if (cause.type === "new" || lines.length === 0) return {}
+    const before = (attribute: string, rowId: string, now: unknown) => {
+      const change = cause.changed.find(
+        (one) =>
+          one.attribute === attribute &&
+          (one.section === undefined || one.rowId === rowId)
+      )
+      return change === undefined ? now : change.previous
+    }
+    const { date } = draft.values ?? {}
+    const filled = []
+    for (const { ref, product, quantity, price } of lines) {
+      const given = await priceOf(
+        ctx,
+        before("product", ref!, product),
+        before("date", ref!, date)
+      )
+      // The price this hook gave itself follows the change, a typed one stays.
+      const own = price == null || (given !== null && Number(price) === Number(given))
+      const next = own ? await priceOf(ctx, product, date) : String(price)
+      filled.push({ ref, price: next, amount: amountOf(quantity, next) })
+    }
+    return {
+      values: {
+        amount: sumDecimals(filled.flatMap(({ amount }) => amount ?? [])) ?? null,
+      },
+      tabularSections: { lines: filled },
+    }
+  },
+})
+```
+
+- `cause` is `{ type: "new" }` or `{ type: "change", changed }`. `changed` lists
+  every value changed since the last answer, in the order of the last change, with the key of
+  the line (`rowId`).
+- `previous` of a change is what stood there at the last answer. It is a hint of the form,
+  not a fact of the database: judge no right, refusal or write by it, and work
+  without it. Absent means unknown or a new line: then keep a price that is not
+  empty. If the price in the source changed since, the hook takes its own old price for a
+  typed one and leaves it.
+- `draft` is the whole record: for `new` the defaults under what the caller
+  gave, for `change` the values of the form over the stored row. An erased value
+  is `null`, also on a required attribute. `date` may be a day, a moment or absent.
+- Return only what changes. An absent key leaves the value, `null` erases it. A
+  returned section is its whole array: a line you leave out is removed, a line
+  may leave out cells and keep its `ref`; a line without `ref` is new and the
+  server gives it a key. The scope attribute, `numberPrefix`, a key of another
+  row or a value the write would refuse is an error of the hook
+  (`command.internal`, `runtime.hook-error` with `filling-result`).
+- Return a consistent result: the price together with the amounts computed from it. Form code
+  (`<Name>.form.ts`) does not run after the answer. Keep the formula in one file for
+  the form, `filling` and `beforeWrite`.
+- No price on that date: decide it in the hook. `null` clears the old price, an
+  absent key leaves it.
+- The save does not call `filling`. A value that must be right in the database is counted
+  in `beforeWrite` too: an agent and an import may never ask for `fill`.
+- `source` is the row the new record is filled from. Read it with `ctx.read`.
+  Do not copy its `date`: the new document has its own.
+- `ctx` has only `object`, `user`, `act`, `read`, `at` and `diagnose`. The call
+  runs in a transaction that reads one snapshot and always rolls back; a write or
+  a call of the runtime from the hook refuses. The right is checked before the hook: `create`
+  for a new record, `update` for a stored one, `read` of the source.
+- Keep it short: the call has its own budget (`trialBudgetMs`, 5 s), and one user runs
+  at most `maxConcurrentTrials` (4) of them at once; the next one gets `command.busy`.
+- A folder of a catalog is never filled.
+
+## The price on the date of the document: `ctx.at`
+
+`ctx.at(value)` turns a document date into the moment to read registers at. It is
+synchronous and works in `filling` and `beforeWrite`:
+
+| `value` | The moment |
+| --- | --- |
+| a full moment | the same |
+| today, or nothing | now, one value for the whole attempt, from the database clock |
+| another day | the last instant of that day in the project time zone |
+
+A value that is no date is an error of the hook (`command.internal`).
+
+```ts
+// price-of.ts
+import type { HookContext } from "simetra/model"
+
+export async function priceOf(
+  ctx: Pick<HookContext, "read" | "at">,
+  product: unknown,
+  date: unknown
+): Promise<string | null> {
+  if (product == null) return null
+  const { rows } = await ctx.read({
+    register: { kind: "InformationRegister", name: "Prices" },
+    source: {
+      virtualTable: "sliceLast",
+      at: ctx.at(date as string | null | undefined),
+    },
+    where: { attribute: "product", op: "eq", value: product as string },
+    limit: 1,
+  })
+  return (rows[0]?.price as string | undefined) ?? null
+}
+```
+
+In `beforeWrite` of an `update` the date may be absent, and `ctx.at()` would then give
+today's price to an old document. Read the stored date first:
+
+```ts
+async function dateOf(ctx: HookContext, draft: { values?: { date?: string } }) {
+  if (draft.values?.date !== undefined || ctx.isNew) return draft.values?.date
+  const { rows } = await ctx.read({ object: ctx.object, id: ctx.id })
+  return rows[0]?.date as string
+}
+```
+
+- Do not recount the prices on every write: price only a line that names no price. After
+  the save the date has a full moment, and a price recounted at it may differ from the one
+  the person saw.
+- For another day the form asks at the last instant, and the saved document stands earlier in
+  that day. When a price changes within the day, the two may differ.
 
 ## Posting documents
 
