@@ -313,6 +313,13 @@ const measureTitles = ({ report, title }: Words) => {
 }
 
 /**
+ * Власна назва частини. Розробник міг не дати її мовою людини: тоді частину
+ * називають її групи.
+ */
+const ownTitle = ({ title }: PartSettings, context: Words) =>
+  typeof title === "string" ? title : localizedText(title, context.options)
+
+/**
  * Назви частин звіту: своя, а без неї частину називають її групи. Це й ім'я
  * таблиці для диктора, тож двох однакових не буває: різнять їх показники, а коли
  * й вони ті самі — номер. Єдину частину без своєї назви називає сам звіт.
@@ -323,9 +330,7 @@ export function partNames(
 ): (string | undefined)[] {
   const titleOf = groupTitles(context)
   const measureOf = measureTitles(context)
-  // Назви розробника мовою людини може не бути: тоді частину називають її групи.
-  const titled = ({ title }: PartSettings) =>
-    typeof title === "string" ? title : localizedText(title, context.options)
+  const titled = (part: PartSettings) => ownTitle(part, context)
   // Вкладені групи — через «/», сусідні гілки — через «і»: це різні таблиці.
   const side = (nodes: readonly ReportNode[]) =>
     nodes.length === 0
@@ -373,6 +378,7 @@ export function sheetParts(
   return results.map((result, i) => ({
     ...sheetPart(String(i), parts[i]!, result, context),
     caption: names[i],
+    isTitled: Boolean(ownTitle(parts[i]!, context)),
   }))
 }
 
@@ -382,7 +388,7 @@ function sheetPart(
   settings: PartSettings,
   result: ReportResultPart,
   context: SheetContext
-): Omit<SheetPart, "caption"> {
+): Omit<SheetPart, "caption" | "isTitled"> {
   const { report, options, view } = context
   const { measures } = settings
   const total = resolveText("result.total", options)
