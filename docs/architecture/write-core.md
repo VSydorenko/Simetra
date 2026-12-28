@@ -74,8 +74,8 @@
   полями пропустила б чужу зміну.
 - Опція `SET` відновлює значення на виході, тож і `SET LOCAL` тригера, який
   спрацював у ядрі, за ядро не виходить.
-- Імена `save`, `admit`, `lock`, `mark_deletion`, `mark_targets`, `create_root`, `delete` «Призначень ролей» і ядер
-  проведення зарезервовано
+- Імена `save`, `admit`, `lock`, `mark_deletion`, `mark_targets`, `create_root`,
+  `delete` «Призначень ролей» і ядер проведення зарезервовано
   (`derivedFunctionLabels`): функція застосунку з таким іменем —
   `physical.function-duplicate`.
 
