@@ -937,6 +937,7 @@ function runtimeObject(
     operationFacts: operationFactsOf(operations),
     kernelHash: kernelHashOf(operations),
     operations,
+    admit: contract.functions.admit,
     constraints: constraints(table, facts, numbering),
   }
 }

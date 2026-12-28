@@ -111,6 +111,7 @@ import {
 import { buildAuthorUnits } from "./author-units"
 import { checkObjectEvents } from "./event-declarations"
 import { catalogCommandContracts } from "./catalog-command/contracts"
+import { buildAdmitUnits } from "./catalog-command/admit"
 import { buildMarkTargetsUnits } from "./catalog-command/mark-targets"
 import { buildCatalogCommandUnits } from "./catalog-command/units"
 import { buildSignalUnits } from "./signal/units"
@@ -1391,6 +1392,25 @@ export async function runStages(
       module,
       physical,
       units: [...baseUnits, ...signalUnits],
+      parse,
+      plpgsql,
+    }),
+    // Допуск — теж лише разом з ядрами: каталог рантайму несе його в записі
+    // об'єкта, який має контракт ядра.
+    ...buildAdmitUnits({
+      catalogCommands,
+      contracts: {
+        access,
+        rights,
+        roles,
+        users,
+        membership,
+        membershipSources: sources.membershipSources,
+      },
+      physical,
+      pinReader: hasPinReader(stage1.project),
+      module,
+      units: baseUnits,
       parse,
       plpgsql,
     }),

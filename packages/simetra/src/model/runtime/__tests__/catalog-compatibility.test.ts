@@ -957,6 +957,7 @@ const OBJECT_CHANGES: {
   numbering: { numbering: { attribute: "title" } },
   role: { role: "users" },
   documentBody: { documentBody: { attribute: "title" } },
+  admit: { admit: { schema: "public", name: "other_admit" } },
   operations: { operations: {} },
 }
 

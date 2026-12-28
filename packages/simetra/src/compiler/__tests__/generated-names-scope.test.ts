@@ -196,6 +196,7 @@ describe("generated functions do not depend on field names", () => {
           "simetra.org_id_root_creator",
           "public.ticket_save",
           "public.ticket_mark_targets",
+          "public.ticket_admit",
           "public.subject_price_write",
           "public.task_report_post_movements",
           "public.task_hours_simetra_totals",
