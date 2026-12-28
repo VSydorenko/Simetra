@@ -47,6 +47,38 @@ with your first catalog.
 
 The files in `test/` name the demo objects: delete or adapt them in your copy.
 
+## Check the metadata in CI
+
+`pnpm metadata:check` compiles `metadata/`. Alone it compares with `HEAD`, so it
+does not see a forbidden change that is already committed. In CI name the main
+branch: the command compares with the common ancestor of the two.
+
+```bash
+pnpm metadata:check --base origin/main
+```
+
+The template ships no CI file: the choice of CI is yours. The step for GitHub
+Actions, on `pull_request` and on `push` to the main branch:
+
+```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0 # the common ancestor needs the history
+# … install Node, pnpm and the dependencies …
+- env:
+    BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+  run: |
+    # All zeros: the first push of a branch, there is no base yet
+    if [[ $BASE =~ ^0+$ ]]; then
+      pnpm metadata:check
+    else
+      pnpm metadata:check --base "$BASE"
+    fi
+```
+
+What the comparison refuses, and other CI systems:
+`node_modules/@simetrajs/designer/skills/simetra-metadata/references/project-setup.md`.
+
 ## Interface language
 
 `defaultLocale` (`"uk"` or `"en"`) in `metadata/project.meta.json` sets one

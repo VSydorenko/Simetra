@@ -189,7 +189,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Уся історія — для спільного предка в «Metadata check»
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       # Версію pnpm бере з поля packageManager у package.json
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -218,7 +221,16 @@ jobs:
         run: pnpm test:docs
       - name: Metadata check
         if: needs.changes.outputs.code != 'false'
-        run: pnpm metadata:check
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        # Самі нулі — перший пуш гілки: бази ще немає. Порожнє значення
+        # відхиляє сама команда
+        run: |
+          if [[ $BASE =~ ^0+$ ]]; then
+            pnpm metadata:check
+          else
+            pnpm metadata:check --base "$BASE"
+          fi
 
   # Повний набір unit-тестів — найдовший крок, тож окремо від швидких перевірок:
   # чернетка PR його не чекає

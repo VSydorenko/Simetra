@@ -217,7 +217,7 @@ offending field (for example `target.kind`); nothing is written.
   `physicalName` or `kindLabel` of existing elements by hand: they are assigned
   once (by `fix`, `create`, `add`), and in a Git repository `compile` checks
   them, together with an object's PG schema, against `HEAD`
-  (`identity.assigned-once-changed`). Outside Git that check is skipped with a warning.
+  or the common ancestor of `--base` (`identity.assigned-once-changed`). Outside Git that check is skipped with a warning.
 - Never pass an `id` to `create` or `add`: ids are assigned by the operation, and
   an input carrying one gets `operation.input-invalid` (exit 1, nothing written).
 
@@ -487,11 +487,11 @@ What each flag allows, and the data tools over the development database:
 
 Check every metadata directory under the current directory with
 `simetra compile --all`; add `--staged` to compile the Git **index** instead of
-the working tree (what a pre-commit hook wants). Fields assigned once are
-compared with `HEAD` in both modes:
+the working tree (what a pre-commit hook wants). Fields assigned once and reports are
+compared with `HEAD`. In CI the directory equals `HEAD`, so add `--base origin/main`: the
+common ancestor of that commit and `HEAD`.
 
 ```sh
-pnpm exec simetra compile --all
 pnpm exec simetra compile --all --staged
 ```
 
