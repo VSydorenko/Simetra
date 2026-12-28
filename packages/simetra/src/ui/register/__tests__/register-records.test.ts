@@ -169,6 +169,19 @@ describe("«Додати»", () => {
     expect(document.activeElement).toBe(o.add())
   })
 
+  it("рядки перечитано пізніше за закриття: фокус переходить із «Додати» на запис", async () => {
+    const o = await opened(searched({ filter: { goods: { in: [key(1)] } } }))
+    await o.tap(o.add()!)
+    o.type("price", "43")
+    o.fake.hold = ({ register }) => register !== undefined
+    await o.save()
+    expect(document.activeElement).toBe(o.add())
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) act(() => o.fake.take().answer())
+    await o.settleAll()
+    expect(document.activeElement).toBe(o.row("43.00"))
+  })
+
   it.each([
     ["лише читання", ["read"]],
     ["лише `append`", ["read", "append"]],

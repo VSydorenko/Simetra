@@ -352,9 +352,10 @@ function RecordForm(
         // Порожнє в наявному записі, якого не чіпали, правці не заважає.
         (state.seen === undefined || state.edited.has(column.name))
     )
-    // Той самий текст, що дав би сервер, але без спроби запису.
+    // Той самий текст, що дав би сервер, але без спроби запису: з відмовою поля
+    // форма не пише.
     for (const { name } of missing) form.change(name, null, emptyRefusal(name))
-    if (missing.length === 0) form.save()
+    form.save()
   }
   const run = (act: (() => boolean) | undefined) =>
     act && (() => void (leaving || act()))
