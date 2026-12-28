@@ -9,6 +9,7 @@ import { assignedOnceDiagnostics } from "./assigned-once"
 import { sortDiagnostics, type Diagnostic } from "./diagnostics"
 import { withRanges } from "./locate"
 import type { CatalogCommandContract } from "./catalog-command/contracts"
+import type { RegisterWriteContract } from "./register-write-units"
 import type { Contracts } from "./contracts"
 import type { FolderContract } from "./folders"
 import type { Presentation } from "./presentation"
@@ -108,6 +109,12 @@ export interface CompiledModel {
    * його не читає і хеш від нього не залежить.
    */
   catalogCommands: CatalogCommandContract[]
+  /**
+   * Контракти ядер запису незалежних регістрів — той самий набір, з якого
+   * згенеровано SQL ядер; за таблицею. Похідне від решти моделі, тож
+   * канонічний знімок його не читає і хеш від нього не залежить.
+   */
+  registerWrites: RegisterWriteContract[]
   /**
    * Довідники з групами: чим тримається порожнеча реквізитів групи. Похідне від
    * знімка, тож канонічний знімок його не читає і хеш від нього не залежить.

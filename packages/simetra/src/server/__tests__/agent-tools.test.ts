@@ -30,6 +30,7 @@ import {
 } from "../agent"
 import { createAgentToolCatalog } from "../agent-catalog"
 import { failureError } from "../agent/errors"
+import { batchVerb, operationVerb } from "../agent/verbs"
 import type { CommandRuntime } from "../runtime"
 import { expectWriteFate, WRITE_TOOLS } from "./agent-write-fate-support"
 import { fullSink, recordsOf } from "./diagnostics-support"
@@ -85,8 +86,10 @@ const claims = session as SessionClaims
 // Опис `remove` без прикладу з двох операцій (#1409): -38 символи → бюджет
 // 49 256 − 38 = 49218. Інструмент `report` зі схемою налаштувань і звіти в
 // `describe` (#1413): до — 47494, після — 53228 символів → бюджет 55 890
-// (53228 × 1,05).
-const AGENT_TOOLS_BUDGET = 55_890
+// (53228 × 1,05). Операція `write` регістра (варіант схеми з поясненнями у
+// входах `write` і `remove`, #1127): до — 55198, після — 59644 символи →
+// бюджет 62 627 (59644 × 1,05).
+const AGENT_TOOLS_BUDGET = 62_627
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -226,7 +229,7 @@ describe("descriptors", () => {
     const textOf = (name: string) =>
       tools.find((t) => t.name === name)!.description
     expect(textOf("write")).toContain(
-      "{ action: 'create' | 'update' | 'publish' | 'unpublish' | 'post' | 'unpost', object, ... }"
+      "{ action: 'create' | 'update' | 'publish' | 'unpublish' | 'post' | 'unpost' | 'write', object, ... }"
     )
     expect(textOf("remove")).toContain("{ action: 'markDeletion' | 'delete', ")
     for (const name of ["write", "remove"])
@@ -327,6 +330,25 @@ describe("input narrowing (І-F3-5)", () => {
       expect(f.runs).toEqual([])
     }
   )
+
+  // `replace` видаляє записи, яких не назвав: дієслово дає режим, а не дія. Зміна
+  // ключа — `replace` старого й запис нового — теж цілим пакетом у `remove`.
+  it("запис регістра: replace — remove, решта режимів — write", () => {
+    const write = (mode: "replace" | "merge" | "keepExisting") => ({
+      action: "write" as const,
+      object: { kind: "InformationRegister" as const, name: "Rates" },
+      mode,
+      filter: {},
+      records: [],
+    })
+    expect(
+      (["replace", "merge", "keepExisting"] as const).map((mode) =>
+        operationVerb(write(mode))
+      )
+    ).toEqual(["remove", "write", "write"])
+    expect(batchVerb([write("merge"), write("keepExisting")])).toBe("write")
+    expect(batchVerb([write("merge"), write("replace")])).toBe("remove")
+  })
 
   // Текст веде до наступного кроку: без нього агент розбив би пакет на два
   // виклики й лишив би документ непроведеним без позначки.

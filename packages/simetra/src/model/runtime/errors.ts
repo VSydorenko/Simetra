@@ -61,7 +61,10 @@ export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number]
 export const LIMIT_REASONS = {
   /** A batch longer than `BATCH_MAX`. */
   batchTooLarge: "batch-too-large",
-  /** A tabular section array longer than `TABULAR_LINES_MAX`. */
+  /**
+   * A tabular section array, or `records` or `expected` of a `write`, longer
+   * than `TABULAR_LINES_MAX`.
+   */
   tabularTooLarge: "tabular-too-large",
   /** A read with `groupBy` over `READ_GROUPS_MAX` groups. */
   tooManyGroups: "too-many-groups",
@@ -208,13 +211,19 @@ export const MODEL_MISMATCH_REASONS = {
  *   `<section>[.<i>][.<attribute | section keyName>[.<j>]]` of the error's
  *   `object`;
  * - `expectedValues`: `expectedValues.<header attribute>[.<i>]` (CAS base);
- * - `creatorMember`: `creatorMember.<attribute | keyName>` (membership record).
+ * - `creatorMember`: `creatorMember.<attribute | keyName>` (membership record);
+ * - `record`: a place in a `write` of the register `object`:
+ *   `filter.<attribute>`, `records.<i>[.<attribute>]` or
+ *   `expected.<i>[.<attribute>]`, `<i>` from zero in the order of the input. An
+ *   attribute the operation names in `filter` is refused at
+ *   `filter.<attribute>`, where its value is.
  */
 export const ERROR_PATH_KINDS = [
   "structural",
   "attribute",
   "expectedValues",
   "creatorMember",
+  "record",
 ] as const
 
 export type ErrorPathKind = (typeof ERROR_PATH_KINDS)[number]
@@ -260,6 +269,14 @@ interface CommandErrorFields {
    * and `ctx.reject` of a hook carry it.
    */
   operation?: ObjectOperation
+  /**
+   * The position (from zero) of the refused operation in the input of the
+   * command. Only a refusal of a top-level `write` carries it, a single one
+   * too: two operations over one register differ only by it. A refusal of the
+   * whole request, of a `write` through `ctx.run` and of any other action has
+   * none.
+   */
+  operationIndex?: number
   detail?: string
   currentVersion?: number
   kind?: "notNull" | "unique" | "check"

@@ -80,7 +80,7 @@ const create = (
   id: string,
   date?: string | null,
   object: MetadataRef = ENTRY
-): Operation => ({
+): Extract<Operation, { action: "create" }> => ({
   action: "create",
   object,
   id,
