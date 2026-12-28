@@ -322,6 +322,32 @@ describe("warehouse sample", () => {
       60_000
     )
 
+    // Без форми: агент чи імпорт ціни не назвав
+    it("take the price in force on the date of the document", async () => {
+      const item = await product()
+      await query(
+        `INSERT INTO app.product_prices (product_id, period, price)
+         SELECT $1, date_trunc('day', day::timestamp AT TIME ZONE $2, $2), price
+         FROM (VALUES ('2026-01-10 12:00', 10), ('2026-02-10 12:00', 20)) p (day, price)`,
+        [item, runtimeCatalog.timezone]
+      )
+      const pricesOn = async (date: string) => {
+        const id = randomUUID()
+        await keeper.run({
+          action: "create",
+          object: ISSUE,
+          id,
+          values: { date },
+          tabularSections: { lines: [line(item, { quantity: "3" })] },
+        })
+        return (await amountsOf(id)).lines
+      }
+      expect(await pricesOn("2026-01-20T09:00:00Z")).toEqual(["30.00"])
+      // День без часу бере й ціну, що діє від цього дня
+      expect(await pricesOn("2026-02-10")).toEqual(["60.00"])
+      expect(await pricesOn("2026-01-01T09:00:00Z")).toEqual([null])
+    }, 60_000)
+
     // Обов'язкове документа судить проведення: чернетку без ціни зберегти можна
     it("without a price the posting is refused and names the price", async () => {
       const id = await issue([line(await product(), { quantity: "3" })])

@@ -281,8 +281,6 @@ export declare namespace Catalogs {
     createdAt: string
     /** Updated at */
     updatedAt: string
-    /** Price */
-    price: string | null
   }
 
   /** Users */

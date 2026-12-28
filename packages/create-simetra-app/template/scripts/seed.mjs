@@ -92,14 +92,12 @@ export async function seed(client, { count, owner, root = TEMPLATE_ROOT }) {
   for (let i = 1; i <= PRODUCTS; i++) {
     const product = randomUUID()
     await client.query(
-      "INSERT INTO app.product (id, code, description, parent_id, price) VALUES ($1, $2, $3, $4, $5)",
+      "INSERT INTO app.product (id, code, description, parent_id) VALUES ($1, $2, $3, $4)",
       [
         product,
         `P${String(i).padStart(8, "0")}`,
         `Product ${i}`,
         folders[(i - 1) % folders.length],
-        // Накладна бере ціну з товару: без неї заповнення не видно
-        i * 10,
       ]
     )
     // Прямий INSERT від власника, як решта рядків: засів іде повз команди
