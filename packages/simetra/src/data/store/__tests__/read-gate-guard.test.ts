@@ -830,6 +830,13 @@ const PLACES: readonly Group[] = [
       "subsets.ts::createRegistry.loseResults staleObjects via RegistryContext.isStale",
       "overlay.ts::createOverlay.judge staleObjects via createOverlay.isStale",
       "overlay.ts::createOverlay.judge token",
+      // Запис регістра: ті самі факти для тієї самої таблиці `admitWrite`.
+      "core.ts::createCore.registerWrites.closed token",
+      "core.ts::createCore.registerWrites.closed closed",
+      "core.ts::createCore.registerWrites.isStale staleObjects",
+      "register-write.ts::createRegisterWrites.write token via createRegisterWrites.closed",
+      "register-write.ts::createRegisterWrites.write closed via createRegisterWrites.closed",
+      "register-write.ts::createRegisterWrites.write staleObjects via createRegisterWrites.isStale",
       "subsets.ts::createRegistry.view isClosed",
       "subsets.ts::createRegistry.makeHandle.subscribe isClosed",
       "subsets.ts::createRegistry.makeResultHandle.subscribe isClosed",

@@ -118,6 +118,11 @@ const ALLOWED: Record<string, string> = {
     "a local noop wrote nothing",
   "overlay.ts save epoch-property settledMutation().versionEpoch":
     "a local noop wrote nothing",
+  // Запис регістра не має ні рядка, ні версії: у відповіді хосту епохи немає.
+  "register-write.ts settle row-value attempt.result":
+    "the result of a mutation, not state",
+  "register-write.ts onAnswer epoch-property settle().versionEpoch":
+    "a register write leaves no version",
   "mutation-status.ts build row-value return.result":
     "the result of a mutation, not state",
   // `RowView` — заморожений показ рядка хосту, а не стан: епоху він бере з

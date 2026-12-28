@@ -1,21 +1,33 @@
 import {
+  REGISTER_WRITE_MODES,
   STANDARD_ACTIONS,
   TOPIC_UUID_PATTERN,
+  expectedRefusalOf,
   isPlainObject,
+  keyColumnAttribute,
   markDeletionAction,
   sectionLineFields,
   type CatalogEntry,
+  type CatalogEntryRegister,
   type CatalogEntrySection,
   type MetadataRef,
   type Operation,
   type StandardAction,
 } from "simetra/model"
-import { DataError, ident, namesOf, what, type What } from "../errors"
+import {
+  DataError,
+  ident,
+  knownField,
+  namesOf,
+  what,
+  type What,
+} from "../errors"
 import { isVersionEpoch } from "./epoch"
-import type { SectionLines, Values } from "./types"
+import { canonical } from "./forms"
+import type { RegisterWriteOperation, SectionLines, Values } from "./types"
 
-// Приватний для модуля символ бренду: пакет команди може зробити лише
-// `commandPackage` нижче. Джерело ядра бере лише `CommandPackage`, тож шляху до
+// Приватний для модуля символ бренду: пакет команди можуть зробити лише
+// `commandPackage` і `registerPackage` нижче. Джерело ядра бере лише `CommandPackage`, тож шляху до
 // транспорту повз таблицю складу немає (`client-write.md` «Пакет команди»,
 // «Правило форми»).
 declare const packageBrand: unique symbol
@@ -23,7 +35,7 @@ declare const packageBrand: unique symbol
 /**
  * The operations one user command sends in one `run`
  * (`docs/architecture/client-write.md` «Пакет команди»). Never empty. Only
- * {@link commandPackage} makes one.
+ * {@link commandPackage} and {@link registerPackage} make one.
  */
 export type CommandPackage = readonly Operation[] & {
   readonly [packageBrand]: true
@@ -414,6 +426,115 @@ function keyProblem(
     return what`a line whose key ${name} is not a lowercase UUID`
   if (keys.has(key)) return what`two lines with one key ${name}`
   keys.add(key)
+  return undefined
+}
+
+/**
+ * The package of `writeRecords`: its caller errors, then one `write` per
+ * operation, in order. `expected` goes out without the attributes of `filter`,
+ * and for a key of `records` only with the fields that record names: a foreign
+ * change of another field does not refuse the write. A key no record has goes
+ * with every field seen, because `replace` deletes that record whole.
+ */
+export function registerPackage(
+  register: CatalogEntryRegister,
+  operations: readonly RegisterWriteOperation[]
+): CommandPackage {
+  const { kind, name, records: table } = register
+  const on = what`writeRecords on ${ident(`${kind}.${name}`)}`
+  if (register.kernelHash === undefined || table === undefined)
+    throw new DataError(
+      "data.perform-not-performable",
+      what`${on}, a register without the operation write`
+    )
+  const problem = operationsProblem(operations)
+  if (problem !== undefined)
+    throw new DataError("data.perform-payload-invalid", what`${on} ${problem}`)
+  const { columns } = table
+  const known = new Set(columns.map((c) => c.name))
+  const keyNames = new Set(
+    table.key.flatMap(
+      (column) => keyColumnAttribute(columns, column)?.name ?? []
+    )
+  )
+  return seal(
+    operations.map(({ mode, filter, records, expected }): Operation => {
+      if (
+        [filter, ...records, ...(expected ?? [])].some((row) =>
+          Object.keys(row).some((field) => !known.has(field))
+        )
+      )
+        throw new DataError(
+          "data.unknown-attribute",
+          what`${on}: an operation names a field the register does not declare; attributes: ${namesOf(columns)}`
+        )
+      const open = [...keyNames].filter((key) => !Object.hasOwn(filter, key))
+      // Неназваний вимір порожній. Значення, невідоме каталогу, не порожнє й
+      // ні з чим не збігається. Період рівняється як є: обрізає його база, а
+      // хибне «не той ключ» лише посилює звірку.
+      const keyOf = (row: Values): string | undefined => {
+        const key = open.map((field) =>
+          Object.hasOwn(row, field) ? row[field] : null
+        )
+        return key.includes(undefined) ? undefined : canonical(key)
+      }
+      const changes = new Map(records.map((row) => [keyOf(row), row]))
+      const seen = expected?.map((row) => {
+        const rest = Object.entries(row).filter(
+          ([field]) => !Object.hasOwn(filter, field)
+        )
+        const key = keyOf(row)
+        const change = key === undefined ? undefined : changes.get(key)
+        if (change === undefined) return Object.fromEntries(rest)
+        const unseen = Object.keys(change).find(
+          (field) =>
+            !keyNames.has(field) &&
+            !Object.hasOwn(filter, field) &&
+            row[field] === undefined
+        )
+        if (unseen !== undefined)
+          throw new DataError(
+            "data.base-values-incomplete",
+            what`${on}: a record changes ${knownField(columns, unseen)}, which expected of the same key does not name`
+          )
+        return Object.fromEntries(
+          rest.filter(
+            ([field]) => keyNames.has(field) || Object.hasOwn(change, field)
+          )
+        )
+      })
+      return {
+        action: "write",
+        object: { kind, name },
+        mode,
+        filter,
+        records: [...records],
+        ...(seen === undefined ? {} : { expected: seen }),
+      }
+    })
+  )
+}
+
+/** What is wrong with the form of `operations`; a JS caller gets past the type. */
+function operationsProblem(operations: unknown): What | undefined {
+  if (!Array.isArray(operations) || operations.length === 0)
+    return what`got no array of operations, or an empty one`
+  for (const op of operations as readonly unknown[]) {
+    if (!isPlainObject(op)) return what`got an operation that is not an object`
+    const mode = REGISTER_WRITE_MODES.find((m) => m === op.mode)
+    if (mode === undefined)
+      return what`got an operation whose mode is none of replace, merge and keepExisting`
+    if (!isPlainObject(op.filter))
+      return what`got an operation whose filter is not an object of fields`
+    // Забуте `expected` мовчки стерло б чужу правку: те саме правило судить дріт.
+    if (expectedRefusalOf({ mode, expected: op.expected }) !== undefined)
+      return mode === "keepExisting"
+        ? what`got a keepExisting operation with expected`
+        : what`got a ${ident(mode)} operation without expected`
+    for (const rows of [op.records, op.expected ?? []])
+      if (!Array.isArray(rows) || !Array.from(rows).every(isPlainObject))
+        return what`got records or expected that is not an array of records, each a plain object`
+  }
   return undefined
 }
 
