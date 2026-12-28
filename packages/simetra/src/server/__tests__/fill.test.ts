@@ -823,6 +823,19 @@ describe("fill: the answer", () => {
     expect(new Set(lines.map((l) => l.ref)).size).toBe(4)
   })
 
+  it("undefined for a part of the result or the key of a new row is no defect", async () => {
+    const { runtime } = await start(() => ({
+      values: undefined,
+      tabularSections: { lines: [{ ref: undefined, qty: 1 }] },
+    }))
+    const { values, tabularSections } = await runtime.fill(
+      session,
+      changedOrder
+    )
+    expect(values).toBeUndefined()
+    expect(tabularSections!.lines).toHaveLength(1)
+  })
+
   it("rows: an empty array removes every row", async () => {
     const { runtime } = await start(() => ({ tabularSections: { lines: [] } }))
     expect(await runtime.fill(session, changedOrder)).toEqual({
@@ -904,6 +917,18 @@ describe("fill: the answer", () => {
       "at isFolder",
     ],
     ["a wrong type", newOrder, { values: { price: 5 } }, "at price"],
+    [
+      "undefined for an attribute",
+      newOrder,
+      { values: { price: undefined } },
+      "undefined at price. undefined is no value: a price that was not found must not leave the old one in place. Return null to empty price,",
+    ],
+    [
+      "undefined in a cell of the second row",
+      newOrder,
+      { tabularSections: { lines: [{ qty: 1 }, { qty: undefined }] } },
+      "undefined at lines.1.qty. undefined is no value: a price that was not found must not leave the old one in place. Return null to empty lines.1.qty,",
+    ],
     [
       "a value over maxBytes",
       newOrder,
