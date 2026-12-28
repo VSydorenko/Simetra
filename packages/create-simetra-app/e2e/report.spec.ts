@@ -373,7 +373,8 @@ for (const width of [1280, 390])
       await expect
         .poll(async () => (await lines(page))[0])
         .toContain("Покупець")
-      // Довгий аркуш гортається сам, а картка лишається довшою за нього
+      // Аркуш, довший за межу, гортається сам, а сторінку є за що гортати
+      await page.setViewportSize({ width, height: 480 })
       const box = await area.evaluate((node) => [
         node.clientHeight,
         node.scrollHeight,
