@@ -34,6 +34,7 @@ function files(element: Json, file = ITEM, found = kitchenSink()) {
     attributes?: { name: string; required?: boolean }[]
   }
   const elements = [
+    { type: "field", attribute: "description" },
     ...(object.attributes ?? [])
       .filter(({ required }) => required === true)
       .map(({ name }) => ({ type: "field", attribute: name })),

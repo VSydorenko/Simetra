@@ -52,7 +52,7 @@ describe("signal merge threshold", () => {
         action: "create",
         object: TICKET,
         id: randomUUID(),
-        values: { org: org.id },
+        values: { description: "Ticket", org: org.id },
       }))
     const outboxRows = async () =>
       Number(

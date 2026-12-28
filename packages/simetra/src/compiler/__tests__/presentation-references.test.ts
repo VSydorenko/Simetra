@@ -888,7 +888,7 @@ describe("rename cascades into the presentation and the interface kinds", () => 
       presentationOf(after, COUNTERPARTY) as {
         form: { elements: { attribute: string }[] }
       }
-    ).form.elements[1]!
+    ).form.elements[2]!
     expect(related.attribute).toBe("customer")
     // Запит читання компонента називає той самий реквізит.
     expect(
@@ -1064,7 +1064,7 @@ describe("rename cascades into the presentation and the interface kinds", () => 
       presentationOf(after, COUNTERPARTY) as {
         form: { elements: { object?: { name: string } }[] }
       }
-    ).form.elements[1]!
+    ).form.elements[2]!
     expect(related.object!.name).toBe("Accrual")
     const items = json(after, SERVICE).items as {
       object: { name: string }

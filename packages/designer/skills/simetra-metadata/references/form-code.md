@@ -125,7 +125,9 @@ from an agent, an import or a form of your own. Count it again in `beforeWrite`.
 
 A required attribute that nothing fills cannot be read-only
 (`form.read-only-unfilled`): set `filledByCode`, give it a `defaultValue`, or
-leave the input. The date of a document is always an input.
+leave the input. The date of a document is always an input. For `description`
+of a catalog that `beforeWrite` or a SQL handler composes, set `"descriptionRequired": false`
+on the catalog.
 
 ## One formula for the form and the server
 

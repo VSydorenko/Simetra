@@ -252,7 +252,12 @@ async function register(
   const member = randomUUID()
   const principal = randomUUID()
   const batch: Operation[] = [
-    { action: "create", object: MEMBER, id: member, values: { org } },
+    {
+      action: "create",
+      object: MEMBER,
+      id: member,
+      values: { description: "Member", org },
+    },
     {
       action: "provisionPrincipal",
       object: MEMBER,

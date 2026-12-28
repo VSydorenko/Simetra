@@ -96,6 +96,9 @@ function standardColumns(
       // nullability з факту своєї колонки, а не з цього реєстру.
       notNull: true,
       default: "''",
+      ...(descriptionRequired(catalog)
+        ? { requiredBy: "descriptionRequired" }
+        : {}),
       // Список довідника впорядковують і шукають за найменуванням, тож
       // індекс походить від виду, а не від налаштувань кожного довідника. З
       // групами порядок починають вони, і його дає `standardIndexes`.
@@ -171,6 +174,20 @@ function standardColumns(
       : [])
   )
   return columns
+}
+
+/**
+ * Чи порожнє найменування — нестача. Без налаштування — так, доки запис не
+ * називає вже інше поле його ролі: файл — ім'я файлу, учасника — користувач,
+ * призначення — суб'єкт і роль. Порожня назва там нічого не ховає.
+ */
+function descriptionRequired(catalog: Catalog): boolean {
+  return (
+    catalog.descriptionRequired ??
+    (catalog.storage === undefined &&
+      catalog.membership === undefined &&
+      roleOf(catalog).unnamed !== true)
+  )
 }
 
 /**
@@ -594,6 +611,8 @@ interface CatalogRoleDefinition {
    * тож нормалізована колонка й індекс над назвою нікому не потрібні.
    */
   noSearch?: true
+  /** Запис називають поля ролі, а не найменування: типово його не вимагають. */
+  unnamed?: true
   /** Колонки авторства є, хай що каже `trackAuthor` файлу. */
   authorship?: true
   /** Носії власності замість `ownership` файлу: імена стандартних колонок. */
@@ -649,6 +668,7 @@ const CATALOG_ROLES: Record<
     columns: roleAssignmentsColumns,
     actions: "rights",
     rightsSystem: "roleAssignments",
+    unnamed: true,
     extents: RIGHTS_SYSTEM_EXTENTS,
   },
   languages: {

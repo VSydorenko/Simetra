@@ -469,6 +469,51 @@ test.describe("a new record", () => {
     }
   })
 
+  // Порожнє найменування база прийняла б: відмовляє лише сервер
+  test("a name typed and erased: the refusal at the field, then the name saves", async ({
+    app,
+    browser,
+  }) => {
+    const NAME = "B-new named"
+    const ids = async () =>
+      (await app.query<{ id: string }>("SELECT id FROM app.client")).map(
+        ({ id }) => id
+      )
+    const before = await ids()
+    const { context, page } = await openNew(app, browser)
+    const log = watchDataFn(page, app)
+    try {
+      const name = editor(page, "description")
+      const save = page.getByRole("button", { name: "Save", exact: true })
+      const band = page.locator("[data-reasons]")
+      await expect(
+        page.locator('[data-field-slot="description"] [data-required="save"]')
+      ).toBeVisible()
+      await name.fill(NAME)
+      await name.fill("")
+      await save.click()
+      await expect(band).toHaveText("Not saved. Reasons: 1")
+      await expect(name).toBeFocused()
+      await expect(name).toHaveAccessibleDescription(/Fill in this field\./)
+      await expect(page.locator("[data-field-error]")).toHaveCount(1)
+      await expect(page).toHaveURL(`${app.origin}/clients/new`)
+      await log.flush()
+      expect(log.calls.at(-1)?.text).toContain("fill.required")
+      expect(await ids()).toHaveLength(before.length)
+
+      await name.fill(NAME)
+      await expect(band).toHaveCount(0)
+      await save.click()
+      await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
+      await expect(name).toHaveValue(NAME)
+      expect(await countOf(app, NAME)).toBe(1)
+    } finally {
+      await context.close()
+      // Не за назвою: зламане правило лишило б рядок без неї
+      await app.query("DELETE FROM app.client WHERE NOT id = ANY($1)", [before])
+    }
+  })
+
   test("the answer is lost after the write: one record, and its card opens", async ({
     app,
     browser,

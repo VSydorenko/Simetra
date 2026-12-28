@@ -130,6 +130,7 @@ describe("clientCatalogSchema is closed", () => {
     expect(names).toContain("requiredOnPost")
     expect(names).not.toContain("filledByHandler")
     expect(names).not.toContain("filledByDefault")
+    expect(names).not.toContain("blankIsEmpty")
     expect(names).not.toContain("lockActions")
   })
 })
