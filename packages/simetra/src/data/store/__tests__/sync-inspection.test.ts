@@ -735,6 +735,25 @@ describe("sync(): each condition of kernel spec §5.3 main holds", () => {
     expect(state.deferral).toBeUndefined()
   })
 
+  it("service-in-flight: the rejoin wave waits for the service part, without a due of its own until it settles", async () => {
+    const h = await withSignals()
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    const joined = Date.now()
+    h.transport.join(channel, false)
+    const held = stateOf(h, viewTarget(h.spec))!
+    expect(held.requirements).toEqual([{ kind: "channel-rejoin" }])
+    expect(held.deferral).toBe("service-in-flight")
+    // Лишається тільки інтервал вигляду: хвиля таймера ще не має.
+    expect(held.due).toBeGreaterThan(Date.now() + REJOIN_JITTER_MS)
+    h.fake.releaseRights()
+    await settle()
+    const released = stateOf(h, viewTarget(h.spec))!
+    expect(released.deferral).toBeUndefined()
+    expect(released.due).toBe(joined + REJOIN_JITTER_MS / 2)
+  })
+
   // Планувальник на прихованій вкладці не спрацьовує: його строки нічого не
   // читають, а вимога, яку читає лише він, відкладена вкладкою.
   it("tab-hidden: no due of a scheduler timer on a hidden tab", async () => {
