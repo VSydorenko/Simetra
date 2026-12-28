@@ -8,6 +8,7 @@ import {
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import type { CommandRuntimeOptions } from "../runtime"
+import { fullSink } from "./diagnostics-support"
 import { failureOf, type Answer } from "./fake-database"
 import { prepareInput } from "../phase"
 import { COMPANY, ID, OTHER, PREPARE } from "./fixtures"
@@ -653,6 +654,20 @@ describe("write: refusals of the database", () => {
       operationIndex: 1,
     })
     expect(db.calls.at(-2)).toEqual({ text: "ROLLBACK", params: [] })
+  })
+
+  it("the call event names the register", async () => {
+    const log = fullSink()
+    const { runtime } = await open(nthWrite(0, CONFLICT), { diagnostics: log })
+    log.mockClear()
+    await failureOf(runtime.run(session, write({ expected: [] })))
+    const events = log.mock.calls.flatMap(([records]) =>
+      records.map(({ event }) => event)
+    )
+    expect(events.find(({ name }) => name === "runtime.call")).toMatchObject({
+      code: "command.conflict",
+      object: writeCatalog.registers!.find((r) => r.name === PRICES.name)!.id,
+    })
   })
 })
 
