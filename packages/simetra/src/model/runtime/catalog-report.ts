@@ -14,6 +14,7 @@ import {
   conditionTreeSchema,
   type Filter,
 } from "./read"
+import { sameValue } from "./same-value"
 import {
   REPORT_NAMING_BY_ID,
   REPORT_PATH_MAX,
@@ -22,6 +23,7 @@ import {
   filterFields,
   reportBodyShape,
   reportLookShape,
+  reportPathNames,
   reportRequestSettings,
   type ReportRequestSettings,
   type ReportSettings,
@@ -398,9 +400,6 @@ export type ReportColumns<A = CatalogEntryAttribute> = Pick<
   "get" | "has"
 >
 
-/** Розділювач імен шляху: в `id` його немає. */
-const PATH_SEPARATOR = "/"
-
 type DeclaredFrom = CatalogEntryReport["fields"][number]["from"][number]
 
 // Джерело одне до Р4б.
@@ -419,13 +418,15 @@ export function reportFieldRef(
   report: Pick<CatalogEntryReport, "sources" | "fields">,
   path: string
 ): string {
+  const names = reportPathNames(path)
   const same = report.fields.find((field) => {
     const { dimension, through = [] } = fromOf(report, field) ?? {}
     return (
       dimension !== undefined &&
-      [dimension, ...through.map(({ attribute }) => attribute)].join(
-        PATH_SEPARATOR
-      ) === path
+      sameValue(
+        [dimension, ...through.map(({ attribute }) => attribute)],
+        names
+      )
     )
   })
   return same?.id ?? path
@@ -475,7 +476,7 @@ export function reportFields<A extends CatalogEntryAttribute>(
         )
   }
   const freePath = (ref: string): Found => {
-    const [dimension, ...names] = ref.split(PATH_SEPARATOR)
+    const [dimension, ...names] = reportPathNames(ref)
     if (names.length >= REPORT_PATH_MAX) return { refused: "length" }
     const root = columns.find(({ id }) => id === dimension)
     if (root === undefined) return { refused: "unknown" }

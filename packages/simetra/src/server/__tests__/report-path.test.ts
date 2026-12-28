@@ -110,6 +110,60 @@ async function formed(
   return { text: sent[0]!.text, result }
 }
 
+// Поки рушій знає один крок (завдання 2 #1716): число з довшого шляху було б
+// хибним. Мутація: запит бере `reportFields` без звуження.
+describe("a path the engine cannot follow yet", () => {
+  const LONG = uuid(791_012)
+  it.each(["a path of the person", "a path of one step", "a declared field"])(
+    "%s is refused at its place",
+    (what) => {
+      const of = structuredClone(catalog)
+      const own = report(of)
+      const path = own.fields.find(({ id }) => id === PATH_FIELD)!
+      const [from] = path.from
+      const [sku] = from!.through!
+      const parent = own.fields.find(({ id }) => id === PARENT)!.from[0]!
+        .through![0]!
+      own.fields.push({
+        ...{ ...path, id: LONG, name: "long" },
+        from: [{ ...from!, through: [parent, sku!] }],
+      })
+      const ref = {
+        "a declared field": LONG,
+        "a path of one step": `${from!.dimension}/${sku!.attribute}`,
+        "a path of the person": [
+          ...[from!.dimension, parent.attribute, sku!.attribute],
+        ].join("/"),
+      }[what]!
+      const [SUM] = own.measures.map((m) => m.id)
+      const refusal = (part: object) => {
+        const got = prepareReport(of, "user", {
+          report: own.id,
+          settings: {
+            variant: own.variants[0]!.id,
+            period: { from: null, to: null },
+            ...{ parts: [{ rows: [] }], measures: [SUM], ...part },
+          },
+        })
+        return "error" in got ? [got.error.code, got.error.path] : undefined
+      }
+      expect([
+        refusal({ parts: [{ rows: [{ field: ref }] }] }),
+        refusal({ parts: [{ rows: [], cols: [{ field: ref }] }] }),
+        refusal({ filters: [{ where: { not: isNull(ref) } }] }),
+        refusal({ order: [{ by: ref, direction: "asc" }] }),
+      ]).toEqual(
+        [
+          "parts.0.rows.0.field",
+          "parts.0.cols.0.field",
+          "filters.0.where.not.attribute",
+          "order.0.by",
+        ].map((path) => ["command.invalid", `settings.${path}`])
+      )
+    }
+  )
+})
+
 describe("the statement", () => {
   it("joins a dimension once, after both reads are folded, and folds again by the key with the flag", async () => {
     const { text } = await formed(resolvedOf([SKU, PARENT]))

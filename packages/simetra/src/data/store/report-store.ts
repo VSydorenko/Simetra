@@ -1,5 +1,7 @@
 import {
   CommandFailure,
+  canonicalReportChoice,
+  canonicalReportSettings,
   fittingReportChoice,
   reportRequestSettings,
   reportStartSettings,
@@ -272,7 +274,10 @@ function createInstance(
   const { rightsLosses } = core
   const registers = registersOf(entry)
   const listeners = new Set<{ readonly hear: () => void }>()
-  const { fixed = [] } = start
+  // Відбори місця — теж налаштування: поле в них зветься так само.
+  const { filters: fixed = [] } = canonicalReportSettings(entry, {
+    ...{ filters: start.fixed, parts: [] },
+  })
   const columns = columnsOf(entry)
   // Збережене на пристрої переживає оголошення, з яким його вибрали.
   const opened =
@@ -428,7 +433,8 @@ function createInstance(
         changed()
       }
     },
-    choose(next) {
+    choose(chosen) {
+      const next = canonicalReportChoice(entry, chosen)
       // Відмова була про попередні налаштування: з новими це просто старі числа.
       const text = textOf(next.settings)
       const isSame = text === textOf(choice.settings)

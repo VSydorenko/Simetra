@@ -1,6 +1,7 @@
 import { z } from "zod"
 import {
   fittingReportLook,
+  reportFieldRef,
   reportFilterHolds,
   reportLookSchema,
   reportMemberType,
@@ -9,7 +10,9 @@ import {
   type ReportLook,
 } from "./catalog-report"
 import type { Filter } from "./read"
+import { choiceNamed } from "./report-canonical"
 import {
+  REPORT_FIELD_CHARS,
   filterFields,
   reportGroupKey,
   reportSettingsSchema,
@@ -39,7 +42,9 @@ export const reportVariantBodySchema = z.strictObject({
   off: reportSettingsSchema.shape.filters,
   look: reportLookSchema.required(),
   /** The titles at the moment of saving: a gone field has no other name. */
-  names: z.record(z.string().max(200), z.string().max(400)).optional(),
+  names: z
+    .record(z.string().max(REPORT_FIELD_CHARS), z.string().max(400))
+    .optional(),
 })
 export type ReportVariantBody = z.infer<typeof reportVariantBodySchema>
 
@@ -99,15 +104,6 @@ function successors({
   )
 }
 
-const renamed = (node: Filter, nameOf: (id: string) => string): Filter =>
-  "and" in node
-    ? { and: node.and.map((one) => renamed(one, nameOf)) }
-    : "or" in node
-      ? { or: node.or.map((one) => renamed(one, nameOf)) }
-      : "not" in node
-        ? { not: renamed(node.not, nameOf) }
-        : { ...node, attribute: nameOf(node.attribute) }
-
 /** Перше з однакових: наступник міг уже стояти поруч зі своїм попередником. */
 const once = <T>(list: readonly T[], keyOf: (one: T) => string): T[] => {
   const seen = new Set<string>()
@@ -118,45 +114,43 @@ const once = <T>(list: readonly T[], keyOf: (one: T) => string): T[] => {
 }
 
 /**
- * The choice without what the report no longer has. `columns` — of
- * `reportFields`.
+ * The choice without what the report no longer has, its fields in the one form
+ * (`canonicalReportSettings`). `columns` — of `reportFields`.
  */
 export function fittingReportChoice(
-  report: Pick<CatalogEntryReport, "fields" | "measures" | "variants">,
+  report: Pick<
+    CatalogEntryReport,
+    "sources" | "fields" | "measures" | "variants"
+  >,
   columns: ReportColumns,
-  kept: KeptReportChoice
+  choice: KeptReportChoice
 ): FittingReportChoice {
   const next = successors(report)
   const moved = new Map<string, string>()
   const nameOf = (id: string) => {
     const now = next.get(id)
-    if (now === undefined) return id
+    if (now === undefined) return reportFieldRef(report, id)
     moved.set(id, now)
     return now
   }
+  const kept = choiceNamed(choice, nameOf)
   const gone = new Set<string>()
   const isMeasure = (id: string) => report.measures.some((one) => one.id === id)
   const stays = (id: string, is: boolean) => {
     if (!is) gone.add(id)
     return is
   }
-  const filtersOf = (list: ReportFilters): ReportFilters =>
-    list.map((one) => ({
-      ...one,
-      where: renamed(one.where as Filter, nameOf),
-    })) as ReportFilters
   const typeOf = reportMemberType(report, columns)
   const holds = ({ where }: ReportFilters[number]) =>
     reportFilterHolds(where as Filter, typeOf)
 
   const measuresOf = (list: readonly string[]) =>
-    once(list.map(nameOf), (id) => id).filter((id) => stays(id, isMeasure(id)))
+    once(list, (id) => id).filter((id) => stays(id, isMeasure(id)))
   type Order = NonNullable<ReportSettings["order"]>
   const orderOf = (order: Order): Order =>
-    once(
-      order.map((one) => ({ ...one, by: nameOf(one.by) })),
-      ({ by }) => by
-    ).filter(({ by }) => stays(by, columns.has(by) || isMeasure(by)))
+    once(order, ({ by }) => by).filter(({ by }) =>
+      stays(by, columns.has(by) || isMeasure(by))
+    )
   /**
    * Дерево без зниклих вузлів: діти стають на місце вузла, а вузол, під яким
    * нікого не лишилось, — листок. Те саме з повтором предка: наступник міг уже
@@ -166,8 +160,7 @@ export function fittingReportChoice(
     nodes: readonly ReportNode[],
     above: readonly string[] = []
   ): ReportNode[] =>
-    nodes.flatMap(({ rows = [], ...node }) => {
-      const own = { ...node, field: nameOf(node.field) }
+    nodes.flatMap(({ rows = [], ...own }) => {
       const key = reportGroupKey(own)
       const isHere =
         stays(own.field, columns.has(own.field)) && !above.includes(key)
@@ -177,7 +170,7 @@ export function fittingReportChoice(
     })
   /** Вимкнені відбори без тих, що вже не діють: чисел вони не міняли. */
   const asideOf = (list: ReportFilters): ReportFilters =>
-    filtersOf(list).filter((one) => {
+    list.filter((one) => {
       if (holds(one)) return true
       for (const id of filterFields(one.where as Filter)) gone.add(id)
       return false
@@ -203,21 +196,18 @@ export function fittingReportChoice(
         ...(part.measures === undefined
           ? {}
           : { measures: measuresOf(part.measures) }),
-        ...(part.filters === undefined
-          ? {}
-          : { filters: filtersOf(part.filters) }),
         ...(part.order === undefined ? {} : { order: orderOf(part.order) }),
         ...(part.off === undefined ? {} : { off: asideOf(part.off) }),
       }
     }),
     measures: measuresOf(measures),
-    ...(filters === undefined ? {} : { filters: filtersOf(filters) }),
+    ...(filters === undefined ? {} : { filters }),
     ...(order === undefined ? {} : { order: orderOf(order) }),
   }
   const judged = reportSettingsSchema.safeParse(filled)
   const settings = judged.success
     ? judged.data
-    : { ...kept.settings, variant: filled.variant }
+    : { ...choice.settings, variant: filled.variant }
 
   const inForce = reportWritten(settings).flatMap(
     ({ filters: list = [] }) => list
@@ -227,20 +217,10 @@ export function fittingReportChoice(
       stays(id, typeOf(id) !== undefined)
   const off = asideOf(kept.off ?? [])
 
-  const { screen, view, format } = kept.look ?? {}
+  const { screen } = kept.look ?? {}
   const whole: ReportLook = {
-    ...(screen === undefined
-      ? {}
-      : { screen: once(screen.map(nameOf), (id) => id) }),
-    ...(view === undefined ? {} : { view }),
-    ...(format === undefined
-      ? {}
-      : {
-          format: format.map((rule) => ({
-            ...rule,
-            when: { ...rule.when, attribute: nameOf(rule.when.attribute) },
-          })),
-        }),
+    ...kept.look,
+    ...(screen === undefined ? {} : { screen: once(screen, (id) => id) }),
   }
   const look = fittingReportLook(report, columns, whole)
   for (const id of whole.screen ?? []) stays(id, look.screen!.includes(id))

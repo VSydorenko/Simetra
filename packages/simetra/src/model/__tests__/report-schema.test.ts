@@ -588,6 +588,7 @@ it("a change of the form of settings or result asks for the version", () => {
     2: "d830b57d25dc35d8d6452f077a1b75bd659560c5011655d42d514e607635839c",
     3: "91dbcc8556bbb4c83f77ebe35b6196d04d6ee648bd1425f691c4e0fafb20dc71",
     4: "422a684af1d3427c9b3fb65ec260d998ac5415456613ded607938e05272a7162",
+    5: "89307e96544cdbfd0ae9c8d0fd4a18c0d77d2231957135458602b6d3a8d9ba34",
   }
   const form = [reportRequestSettingsSchema, reportResultSchema].map((schema) =>
     z.toJSONSchema(schema, { io: "input", unrepresentable: "any" })

@@ -53,6 +53,10 @@ export {
   type RuntimeReport,
 } from "./catalog-report"
 export {
+  canonicalReportChoice,
+  canonicalReportSettings,
+} from "./report-canonical"
+export {
   fittingReportChoice,
   reportOwnVariantSchema,
   reportVariantBodySchema,
