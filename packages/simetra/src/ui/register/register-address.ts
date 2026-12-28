@@ -49,6 +49,7 @@ export function usualOrder(register: CatalogEntryRegister): OrderBy {
     : [{ attribute: period.name, direction: "desc" }]
 }
 
+/** What {@link registerQuery} narrows and orders the read by. */
 export interface RegisterQueryOptions {
   /** The part of the page address the register owns. */
   search: RegisterSearch
@@ -140,8 +141,10 @@ export function resolveRegister(
 }
 
 /**
- * The read of the screen of a register, for a route loader: `runtime.preload`
- * of it is the view `RegisterHost` subscribes to with the same options.
+ * The read of the screen of a register, for a route loader of your own: with the
+ * options `RegisterHost` has, `runtime.preload` of it is the view the host
+ * subscribes to, as `listQuery` for a list. `registerRoute` does it itself.
+ * `at` makes a read that may take seconds: leave it to the browser.
  */
 export const registerQuery = (
   register: CatalogEntryRegister,
