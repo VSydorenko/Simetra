@@ -1530,6 +1530,28 @@ describe("version check and the stale mark (client-data «Звірка сумі�
     expect(onStaleClient.mock.calls).toEqual([[TASK]])
   })
 
+  it.each([
+    ["with", { object: task.id }],
+    ["without", {}],
+  ])(
+    "a fill refused stale-client marks its object, %s it in the refusal",
+    async (_case, named) => {
+      const onStaleClient = vi.fn<(object: string) => void>()
+      const t = controlled({ onStaleClient })
+      const fill = failureOf(
+        t.send({
+          ...{ type: "fill", object: task.id, target: { id: ID } },
+          cause: { type: "new" },
+        })
+      )
+      t.respond(failed({ code: "command.stale-client", ...named }))
+      // Долі запису немає: заповнення нічого не пише.
+      expect(await fill).not.toHaveProperty("fate")
+      await settle()
+      expect(onStaleClient.mock.calls).toEqual([[TASK]])
+    }
+  )
+
   it("a whole read refused stale-client without an object names each object of its items", async () => {
     const onStaleClient = vi.fn<(object: string) => void>()
     const t = controlled({ onStaleClient })

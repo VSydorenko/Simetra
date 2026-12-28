@@ -244,6 +244,17 @@ export interface CoreSession {
    * default. A host picks `full` or `window` forms by it.
    */
   residencyOf(object: ObjectName): "full" | "window"
+  /**
+   * Whether the store learned after `start` that the row of `key` — or, without
+   * a key, the scope — may not be shown any more: it was removed, hidden or
+   * purged. For an answer the store does not keep (`fill`); a denied right alone
+   * is not a change since `start`, see {@link rightsLosses}.
+   */
+  movedSince(
+    object: ObjectName,
+    at: { readonly key: Key } | { readonly scope: Key | null },
+    start: number
+  ): boolean
   /** The session token: invalid after `close`. */
   token(): GenerationToken
   /** The current session epoch: a read started now carries it. */
@@ -3208,6 +3219,19 @@ export function createCore(options: {
     residencyOf: (object) =>
       options.residency?.get(objectOf(object).entry.id) ?? "window",
     token: () => session.token(),
+    movedSince(object, at, start) {
+      const isRow = "key" in at
+      return session.verdict
+        .marks(
+          object,
+          // Ключа нового запису ще ніхто не знає: судить лише його пара.
+          isRow ? at.key : "",
+          isRow ? objects.get(object)?.rows.get(at.key) : undefined,
+          isRow ? undefined : at.scope,
+          start
+        )
+        .some(({ kind }) => kind !== "denied")
+    },
     readEpoch: () => session.epochs.now(),
     commit(fn, token) {
       return session.commit(

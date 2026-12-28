@@ -43,6 +43,7 @@ import {
   org,
   orgMember,
   readsOf,
+  noFill,
   seed,
   settle,
   setup,
@@ -933,7 +934,7 @@ describe("create with the caller's key (client-write.md «create»)", () => {
   it("perform takes the key in the target", async () => {
     const h = harness()
     await opened(h, [full()])
-    const made = createWriter(h.core, h.fake.index).perform(
+    const made = createWriter(h.core, h.fake.index, noFill).perform(
       TASK,
       "create",
       { new: true, key: K },
@@ -1175,7 +1176,7 @@ describe("defaults (client-write.md «create»)", () => {
     const h = withCatalog()
     h.core.requestRights()
     await settle()
-    const writer = createWriter(h.core, h.fake.index)
+    const writer = createWriter(h.core, h.fake.index, noFill)
     expect(writer.defaults(TASK)).toEqual({
       title: "untitled",
       count: 3,
@@ -1221,7 +1222,7 @@ describe("defaults (client-write.md «create»)", () => {
     h.core.requestRights()
     await settle()
     // Другий носій доводить, що знімок прав уже є.
-    expect(createWriter(h.core, h.fake.index).defaults(TASK)).toEqual({
+    expect(createWriter(h.core, h.fake.index, noFill).defaults(TASK)).toEqual({
       author: USER,
     })
   })
@@ -1229,7 +1230,7 @@ describe("defaults (client-write.md «create»)", () => {
   it("leaves the user carrier empty without a rights snapshot", () => {
     const h = withCatalog()
     expect(
-      createWriter(h.core, h.fake.index).defaults(TASK)
+      createWriter(h.core, h.fake.index, noFill).defaults(TASK)
     ).not.toHaveProperty("author")
   })
 
