@@ -573,17 +573,20 @@ describe("власник підпорядкованого довідника —
 
 describe("замок ієрархії від обробника beforeWrite (спека П4 §6.6)", () => {
   it.each([
-    ["присвоює parent_id", "NEW.parent_id := NULL;", true],
-    ["не присвоює", "NEW.description := 'x';", false],
-  ])("обробник %s → lockAlways %s", async (_, body, lockAlways) => {
+    ["присвоює parent_id", "NEW.parent_id := NULL;", true, ["parent_id"]],
+    ["не присвоює", "NEW.description := 'x';", false, ["description"]],
+    ["нічого не присвоює", "NULL;", false, undefined],
+  ])("обробник %s → lockAlways %s", async (_, body, lockAlways, assigned) => {
     const handler = ticketParentHandler(body)
     const model = await compiled(
       compiledPolicyDomain(handler.sql, [commandCoreLayer(), handler.layer])
     )
-    expect(contractOf(contractsOf(model), "ticket").hierarchy).toEqual({
-      parent: "parent_id",
-      lockAlways,
-    })
+    const { hierarchy, handlerColumns } = contractOf(
+      contractsOf(model),
+      "ticket"
+    )
+    expect(hierarchy).toEqual({ parent: "parent_id", lockAlways })
+    expect(handlerColumns).toEqual(assigned)
   })
 
   // Через `compile` нерозбірний обробник недосяжний

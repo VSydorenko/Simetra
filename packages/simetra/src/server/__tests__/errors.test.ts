@@ -1415,8 +1415,8 @@ describe("mapDatabaseError of posting", () => {
     ).toEqual({
       code: "command.rejected",
       reason: "choice.mismatch",
-      path,
-      pathKind: "attribute",
+      problems: [{ code: "choice.mismatch", path }],
+      operation: "update",
       object: DOC,
     })
   })

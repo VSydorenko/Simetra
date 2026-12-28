@@ -3,7 +3,6 @@ import type { UseReportResult } from "simetra/data/react"
 import {
   LIMIT_REASONS,
   momentToZonedTime,
-  reportFilterSides,
   reportName,
   reportRef,
   type CommandError,
@@ -28,7 +27,13 @@ import {
   useReportRecordName,
 } from "./record-names"
 import { ReportSheet, type ReportSheetProps } from "./report-sheet"
-import { partNames, partsOf, sheetParts, type SheetContext } from "./sheet-part"
+import {
+  isByMeasure,
+  partNames,
+  partsOf,
+  sheetParts,
+  type SheetContext,
+} from "./sheet-part"
 import type { SheetPart, SheetPlace } from "./types"
 import { ReportNotes } from "./report-notes"
 import type { ReportScreen } from "./use-report-screen"
@@ -74,7 +79,7 @@ const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
 /** Чому звіт не сформовано й що зробити. */
 function Refusal(props: {
   screen: ReportScreen
-  context: Omit<SheetContext, "format" | "view">
+  context: Omit<SheetContext, "format" | "view" | "filters">
 }): ReactElement {
   const { report, entry, name } = props.screen
   const { error, result } = report
@@ -167,7 +172,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const { format, view } = resultLook
   const recordName = useReportRecordName()
   const context = useMemo(
-    (): Omit<SheetContext, "format" | "view"> => ({
+    (): Omit<SheetContext, "format" | "view" | "filters"> => ({
       ...{ report: entry, catalog, collator, recordName },
       options: { ...options, timezone },
       title: (one) =>
@@ -243,10 +248,6 @@ function Filters(props: {
   const { filters, context } = props
   const { message } = useTexts()
   const trees = filters.map(({ where }) => where as Filter)
-  const isByMeasure =
-    reportFilterSides(filters, (id) =>
-      context.report.measures.some((one) => one.id === id)
-    ).measures.length > 0
   return createElement(
     Fragment,
     null,
@@ -256,7 +257,9 @@ function Filters(props: {
         filterMember(context, id, { title: context.title, message }),
     }),
     // Рядків менше, а підсумок сталий: без цього він читався б як їх сума.
-    isByMeasure ? `. ${message("report.totalsAll")}` : null
+    isByMeasure(context.report, filters)
+      ? `. ${message("report.totalsAll")}`
+      : null
   )
 }
 

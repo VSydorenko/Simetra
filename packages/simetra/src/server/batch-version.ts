@@ -120,6 +120,28 @@ export class Chain {
     return this.owed.delete(key)
   }
 
+  /** Чи винен запуск проведення документа; борг лишається. */
+  owesPosting(key: string): boolean {
+    return this.owed.has(key)
+  }
+
+  /**
+   * Документи, які `create` чи `update` цього запуску вже перевірив для
+   * проведення: `post` далі в пакеті не питає вдруге. Чужа зміна між ними й
+   * так дає `conflict`.
+   */
+  private readonly checked = new Set<string>()
+
+  /** Документ перевірено для проведення. */
+  recordChecked(key: string): void {
+    this.checked.add(key)
+  }
+
+  /** Чи перевірено документ; діє на одне проведення. */
+  takeChecked(key: string): boolean {
+    return this.checked.delete(key)
+  }
+
   /** Остання версія ключа в цьому запуску. */
   get(key: string): Readonly<ChainEntry> | undefined {
     return this.entries.get(key)

@@ -373,6 +373,26 @@ describe("a cell", () => {
   })
 })
 
+it("columns of groups are data too, when every total is zero", () => {
+  const made = part(
+    [[CLIENT]],
+    [[STORE]],
+    [QUANTITY],
+    [
+      ["Master", "Anchor", "North", 5],
+      ["Vector", "Anchor", "North", -5],
+    ]
+  )
+  const rows = made.result.rows.filter(({ node }) => node.length === 0)
+  const where = { attribute: QUANTITY, op: "gt" as const, value: "9" }
+  const total = { ...made, result: { ...made.result, rows } }
+  const settings = { ...made.settings, acting: [{ where }] }
+  expect(make({ ...total, settings })).toMatchObject({
+    ...{ isFiltered: true, isEmpty: false, rows: [{ level: 0 }] },
+  })
+  expect(make(total)).toMatchObject({ isFiltered: false, isEmpty: true })
+})
+
 describe("the rules of the format", () => {
   const styles = (format: SheetRule[], made = part([[CLIENT, PRODUCT]])) =>
     make(made, { format }).rows.map(({ groups, cells }) =>

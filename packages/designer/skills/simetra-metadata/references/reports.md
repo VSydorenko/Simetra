@@ -301,7 +301,8 @@ Put the report on the form of the object it is about, in `presentation.form`:
 - It is a tab of a saved record, for a person who may `use` the report. The numbers
   are of this record only: the filter by `field` goes with every request and cannot
   be taken off. The report forms itself when the tab is first opened.
-- `field` takes a single `Ref` to the object of the form (`form.report-field-target`).
+- The value of `field` is a single `Ref` to the object of the form (`form.report-field-target`): of a
+  field through a reference it is the attribute that counts, so `["product", "parent"]` fits the card of a product.
   `variant` is the one it opens with; without it, the default variant of the person,
   then the first; `title` names the tab.
 
@@ -333,13 +334,14 @@ return (
 - `fixed` narrows what is shown; it is not a boundary of rights.
 - Without `part` the frame needs a column of a known height around it.
 - `fixedNote` says beside a fixed filter where it comes from.
-- `ReportMore` is the «…» with the settings window: a person changes the period, groups,
+- `ReportBar` has the variant, «Form» and «Settings…», which opens the settings window: a person changes the period, groups,
   measures, filters, order, rules of look and palette. `ReportFrame` draws the window. What
   the person changes stays with the open report and never touches your declaration; `view`,
   `format` and `screen` of the variant are only where the person starts. A button of your
   own opens the same window with `screen.settings.open()`. `settingsPlace` of
   `useReportScreen` lets your route keep it open, so that «Back» closes the window; without
   it «Back» leaves the page.
+- `ReportMore` is the «…» with the saved variants of the person.
 
 ## The menu of a number, and opening a report from code
 

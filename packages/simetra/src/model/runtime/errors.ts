@@ -1,9 +1,9 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { RuntimeCatalog } from "./catalog"
 import { COMMAND_CORE_ERRORS } from "./core"
-import type { LocalizedString } from "../schemas/localized-string"
 import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
+import type { Problem } from "./problem"
 
 /**
  * Error codes a command or the runtime factory reports
@@ -337,11 +337,15 @@ interface CommandErrorFields {
    */
   shortage?: Shortage
   /**
-   * The text of the application for the refusal: only `ctx.reject` gives it,
-   * never a database error. It may hold values of the row, so it goes to the
-   * person and the agent, but not to the events of the technical journal.
+   * All reasons of a write refused with `command.rejected`, found at once, up to
+   * `PROBLEMS_MAX`; `reason` is the code of the first one. Every `path` is of the
+   * kind `attribute` and names a place of `object`. A `message` is the text of the
+   * application, never of the database: it may hold values of the row, so it goes
+   * to the person and the agent, but not to the events of the technical journal.
    */
-  message?: LocalizedString
+  problems?: Problem[]
+  /** There were more problems than `problems` carries. */
+  problemsTruncated?: true
   /**
    * What became of the write (the diagnostic journal spec §5.3): set on every
    * error of a write and only there; it crosses the wire (`wireWriteErrorSchema`).

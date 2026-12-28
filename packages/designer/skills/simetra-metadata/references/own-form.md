@@ -178,11 +178,18 @@ empty cell. `true` means that the server sent a value this version of the
 application does not know, such as a new enumeration label: show `value.unknown`.
 
 Resolve every text with `resolveText(key, { locale })` and a title with
-`resolveTitle`. For a refusal ask `applicationReason(error, { locale })` first: it
-is the reason the application gave in `ctx.reject`, ready to show. Without one
-resolve `consequenceText(error, entry).key`. All are from `simetra/ui/model`; a
-React form may render `RefusalText` from `simetra/ui` with `object: entry`, which
-does both.
+`resolveTitle`. A refusal may give many reasons at once: the empty attributes and what
+`fillCheck` found. Go over `refusalReasons(error)` and show each one, otherwise the user
+learns only the first. For one `reason`:
+
+- its place is `refusalPlaces(reason, entry)`: a field, or a section with a line and a
+  field; none means the whole record;
+- its text is `applicationReason(reason, { locale })`, the words of the application from
+  `ctx.reject` or `fillCheck`, ready to show; without them resolve
+  `consequenceText(reason, entry).key`.
+
+All are from `simetra/ui/model`. A React form may render `RefusalText` from
+`simetra/ui` with `error: reason` and `object: entry` for the text of one reason.
 
 A `command.conflict` whose `state.error.object` is another object or a register is
 not a conflict of this record: a hook of the save or of the posting wrote data

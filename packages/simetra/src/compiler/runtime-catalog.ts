@@ -47,7 +47,7 @@ import type {
   CommandReference,
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
-import { referenceResolver } from "./catalog-command/contracts"
+import { lockActionsOf, referenceResolver } from "./catalog-command/contracts"
 import {
   tableRights,
   type PeriodPart,
@@ -851,6 +851,7 @@ function runtimeObject(
       update: new Set(contract.updateKeys),
       references: contract.references,
       header: true,
+      handler: new Set(contract.handlerColumns),
       requiredOnPost: new Set(onPost?.header.flatMap((h) => h.columns)),
       notNullForItem: new Set(
         facts.model.folders
@@ -992,6 +993,7 @@ function runtimeObject(
     operations,
     admit: contract.functions.admit,
     lock: contract.functions.lock,
+    lockActions: lockActionsOf(contract),
     constraints: constraints(table, facts, numbering),
   }
 }
@@ -1410,6 +1412,8 @@ function attributes(
     requiredOnPost: ReadonlySet<string>
     /** Колонки реквізитів, обов'язкових для елемента довідника з групами. */
     notNullForItem?: ReadonlySet<string>
+    /** Колонки, які може присвоїти обробник `beforeWrite`: лише шапка. */
+    handler?: ReadonlySet<string>
     /**
      * Підказки вводу (межі числа, автонумерація) — реквізитам об'єкта й полям
      * регістра з операцією запису: їх вводить людина. Рухи пише проведення, а
@@ -1500,6 +1504,19 @@ function attributes(
     const choice = choiceConditions(field.element?.choice, row)
     const autotime =
       keys.hints?.timed !== undefined && field.columns[0] === keys.hints.timed
+    // Обов'язковість — лише для того, що команда сама вставляє: решту
+    // заповнює база чи платформа. Дату документа — теж база: колонка без
+    // типового значення, але порожню заповнює тригер моменту.
+    const required =
+      insert &&
+      field.notNull &&
+      !field.hasDefault &&
+      !field.generated &&
+      !autotime
+    const requiredOnPost = field.columns.some((c) => keys.requiredOnPost.has(c))
+    // Те саме правило, що `required`: реквізит з типовим значенням команда
+    // може не давати.
+    const requiredForItem = notNullForItem && insert && !field.hasDefault
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
@@ -1509,24 +1526,18 @@ function attributes(
       // Без FK (`refOf` цілі не знайшов) стандартне посилання лишається `UUID`.
       type: standardRef && ref !== undefined ? "Ref" : (value?.type ?? "Raw"),
       ...(value?.array === true ? { array: true as const } : {}),
-      // Обов'язковість — лише для того, що команда сама вставляє: решту
-      // заповнює база чи платформа. Дату документа — теж база: колонка без
-      // типового значення, але порожню заповнює тригер моменту.
-      required:
-        insert &&
-        field.notNull &&
-        !field.hasDefault &&
-        !field.generated &&
-        !autotime,
+      required,
       ...(field.notNull ? { notNull: true as const } : {}),
-      ...(field.columns.some((c) => keys.requiredOnPost.has(c))
-        ? { requiredOnPost: true as const }
-        : {}),
+      ...(requiredOnPost ? { requiredOnPost: true as const } : {}),
       ...(notNullForItem ? { notNullForItem: true as const } : {}),
-      // Те саме правило, що `required`: реквізит з типовим значенням команда
-      // може не давати.
-      ...(notNullForItem && insert && !field.hasDefault
-        ? { requiredForItem: true as const }
+      ...(requiredForItem ? { requiredForItem: true as const } : {}),
+      // Пара — істина вже з однією колонкою: зайвий факт лише лишає суд ядру.
+      ...((required || requiredOnPost || requiredForItem) &&
+      field.columns.some((c) => keys.handler?.has(c) === true)
+        ? { filledByHandler: true as const }
+        : {}),
+      ...(insert && field.hasDefault && defaultValue === undefined
+        ? { filledByDefault: true as const }
         : {}),
       ...(keys.hints === undefined
         ? {}

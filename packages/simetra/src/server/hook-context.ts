@@ -3,7 +3,6 @@ import {
   CommandFailure,
   FILTER_IN_MAX,
   HOOK_READ_LIMITS,
-  REJECT_MESSAGE_MAX,
   WireEncodeError,
   dayInZone,
   encodeColumns,
@@ -12,7 +11,6 @@ import {
   metadataRefSchema,
   normalDateTime,
   readQuerySchemaOf,
-  rejectMessageSchema,
   shortageKeyAttributes,
   zonedDayEnd,
 } from "simetra/model"
@@ -20,6 +18,7 @@ import type {
   BeforeWriteContext,
   Candidate,
   CommandError,
+  FillCheckContext,
   FillingContext,
   HookContext,
   LogicalRow,
@@ -33,8 +32,8 @@ import type {
   Shortage,
 } from "simetra/model"
 import type { ObjectState } from "./candidate"
-import { refOf, withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
+import { problemOf, rejection } from "./problems"
 import { executeRead, prepareRead } from "./read"
 import type { TransactionHandle } from "./db-transaction"
 import type { AttemptDetail } from "./call-scope"
@@ -71,13 +70,16 @@ export interface Frame {
    * — в кадрі, а не в `ctx`: інакше спільний код записав би через збережений
    * `ctx` зовнішнього хука.
    */
-  readonly reading?: HookPlace
+  readonly reading?: HookPlace & { readonly hook: ReadingHook }
   /**
    * Черга `ctx.run` хука. Своя на кожен хук, а не на `ctx`: вкладений хук, що
    * кличе збережений зовнішній `ctx`, інакше чекав би на фазу, у якій стоїть сам.
    */
   readonly runs?: { tail: Promise<unknown> }
 }
+
+/** Хуки до ядра: обидва лише читають. */
+type ReadingHook = "beforeWrite" | "fillCheck"
 
 /** Фаза цілі позначки в журналі: UUID об'єкта цілі й номер фази. */
 export interface MarkTarget {
@@ -134,6 +136,12 @@ export function inTarget<T>(
 export function currentTarget(tx: Frame["tx"]): MarkTarget | undefined {
   const frame = frames.getStore()
   return frame?.tx === tx ? frame.target : undefined
+}
+
+/** Whether the caller runs inside a phase `ctx.run` of `tx` started. */
+export function isNested(tx: Frame["tx"]): boolean {
+  const frame = frames.getStore()
+  return frame?.tx === tx && frame.depth > 0
 }
 
 /** Runs `work` as the `posting` event of the document `key` ({@link Frame.posting}). */
@@ -225,14 +233,46 @@ export function callBeforeWrite<T>(
     phase,
     (scope) => {
       const { track } = commonOf(tx, phase, scope)
-      const shown = (state: ObjectState) => shownState(phase, state, track)
+      const shown = (state: ObjectState) =>
+        shownState(phase, "beforeWrite", state, track)
       return hook({
         ctx: contextOf(tx, phase, scope),
         candidate: shown(candidate),
         ...(stored === undefined ? {} : { stored: shown(stored) }),
       })
     },
-    phase
+    "beforeWrite"
+  )
+}
+
+/**
+ * {@link callHook} for `fillCheck`: its `ctx` only reads, and while it runs no
+ * other `ctx` of the command writes either.
+ */
+export function callFillCheck<T>(
+  tx: TransactionHandle,
+  phase: HookPhase,
+  { candidate, stored }: { candidate: ObjectState; stored?: ObjectState },
+  hook: (args: {
+    ctx: FillCheckContext
+    candidate: Candidate<object>
+    stored?: Candidate<object>
+  }) => T | Promise<T>
+): Promise<T> {
+  return settleHook(
+    tx,
+    phase,
+    (scope) => {
+      const { common, track } = commonOf(tx, phase, scope)
+      const shown = (state: ObjectState) =>
+        shownState(phase, "fillCheck", state, track)
+      return hook({
+        ctx: Object.freeze(common),
+        candidate: shown(candidate),
+        ...(stored === undefined ? {} : { stored: shown(stored) }),
+      })
+    },
+    "fillCheck"
   )
 }
 
@@ -242,6 +282,7 @@ export function callBeforeWrite<T>(
  */
 const shownState = (
   { object }: HookPhase,
+  hook: ReadingHook,
   state: ObjectState,
   track: <R>(work: () => Promise<R>) => Promise<R>
 ): Candidate<object> => ({
@@ -251,7 +292,7 @@ const shownState = (
       const section = object.tabularSections.find((s) => s.name === name)
       if (section === undefined)
         throw new Error(
-          `candidate-section-unknown: beforeWrite of ${object.kind}.${object.name} asked for the rows of ${name}. ` +
+          `candidate-section-unknown: ${hook} of ${object.kind}.${object.name} asked for the rows of ${name}. ` +
             "rows takes the name of a tabular section of the object. " +
             (object.tabularSections.length === 0
               ? "This object has none: remove the call."
@@ -318,14 +359,17 @@ async function settleHook<T>(
   tx: TransactionHandle,
   phase: HookPlace,
   hook: (scope: Scope) => T | Promise<T>,
-  reading?: HookPlace
+  reading?: ReadingHook
 ): Promise<T> {
   const scope: Scope = { live: true, pending: new Set() }
   const outer = frames.getStore()
   if (outer === undefined) throw new Error("internal: hook outside a command")
   const frame: Frame = {
     ...outer,
-    reading,
+    reading:
+      reading === undefined
+        ? undefined
+        : { object: phase.object, ordinal: phase.ordinal, hook: reading },
     runs: { tail: Promise.resolve() },
   }
   let outcome: { value: T } | undefined
@@ -479,10 +523,11 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
   const mayWrite = (method: "run" | "afterCommit", fix: string) => {
     const reading = frames.getStore()?.reading
     if (reading === undefined) return
+    const { hook } = reading
     const { kind, name } = reading.object
     throw misuse(
-      `before-write-reads: ctx.${method} was called while beforeWrite of ${kind}.${name} runs. ` +
-        "beforeWrite only reads and returns the draft: the row is not stored yet. " +
+      `${hook === "beforeWrite" ? "before-write-reads" : "fill-check-reads"}: ctx.${method} was called while ${hook} of ${kind}.${name} runs. ` +
+        `${hook} only reads and returns ${hook === "beforeWrite" ? "the draft" : "the problems"}: the row is not stored yet. ` +
         fix,
       reading
     )
@@ -537,7 +582,7 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
       }),
     reject(code, options) {
       if (!valid()) throw misuse()
-      const { path, shortage: raw, message: text } = options ?? {}
+      const { path, shortage: raw, message } = options ?? {}
       const shortage =
         raw === undefined
           ? undefined
@@ -545,40 +590,11 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
       if (raw !== undefined && shortage === undefined) {
         throw misuse("ctx.reject with a shortage the catalog does not know")
       }
-      const message =
-        text === undefined
-          ? undefined
-          : rejectMessageSchema.safeParse(copy(text))
-      if (message?.success === false) {
-        throw misuse(
-          "reject-message: ctx.reject got a message it cannot send. " +
-            `The message is { uk?, en? } with at least one language, each not blank and at most ${REJECT_MESSAGE_MAX} characters. ` +
-            "Shorten the text to one sentence, or omit message."
-        )
-      }
-      // Шлях застосунку — відносно об'єкта фази хука, тож його простір імен —
-      // реквізити й ТЧ цього об'єкта.
-      const base: CommandError = {
-        code: "command.rejected",
-        reason: code,
-        // Дія фази хука, а не команди: `undoPosting` позначки — це `unpost`.
-        operation: op.action,
-        ...(shortage === undefined ? {} : { shortage }),
-        ...(message === undefined ? {} : { message: message.data }),
-      }
-      // Фаза `ctx.run` — не команда людини: за її шляхом форма зовнішнього
-      // документа того самого виду поставила б чужу причину біля свого поля.
-      // Ознака — глибина кадру: `update` проведеного документа веде свої
-      // `unpost` і `post` теж окремими фазами, але на глибині команди.
-      if (frames.getStore()!.depth > 0) {
-        tx.abort({ ...base, object: refOf(object) })
-      }
-      tx.abort(
-        withObject(
-          path === undefined ? base : { ...base, path, pathKind: "attribute" },
-          object
-        )
-      )
+      const problem = problemOf({ code, path, message })
+      if ("defect" in problem)
+        throw misuse(`reject-${problem.defect}: ctx.reject ${problem.text}`)
+      // Дія фази хука, а не команди: `undoPosting` позначки — це `unpost`.
+      tx.abort(rejection(object, op.action, [problem], shortage))
     },
     afterCommit(fn) {
       if (!valid()) throw misuse()
@@ -625,10 +641,6 @@ function momentAt(
       "Pass the date as the draft holds it: ctx.at(draft.values?.date).",
   }
 }
-
-// Перевіряється і йде далі одна копія: геттер хука прочитано один раз.
-const copy = (value: unknown): unknown =>
-  isPlainObject(value) ? { ...value } : value
 
 /**
  * `shortage` of `ctx.reject` checked against the catalog

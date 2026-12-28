@@ -29,7 +29,9 @@ export function isFormField(attribute: CatalogEntryAttribute): boolean {
 }
 
 /** Whether the kind gives the attribute: the application has not declared it. */
-export const isStandardField = ({ id }: CatalogEntryAttribute): boolean =>
+export const isStandardField = ({
+  id,
+}: Pick<CatalogEntryAttribute, "id">): boolean =>
   id === undefined || parseStandardElementId(id) !== undefined
 
 /**

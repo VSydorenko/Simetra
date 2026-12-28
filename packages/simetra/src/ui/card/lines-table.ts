@@ -53,7 +53,7 @@ import {
 import { NoticeBand, stateTone } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
-import { useRefusalPlace } from "./posting"
+import { toldWithoutPlace, useRefusalPlace } from "./posting"
 import { MarkText, lineMarks, type LineMark } from "./line-marks"
 import {
   NoLines,
@@ -679,7 +679,9 @@ export function LinesTable(props: {
                 ? null
                 : `${message(props.refusalLead)} `,
               inside ? `${place}: ` : null,
-              createElement(RefusalText, { error })
+              createElement(RefusalText, {
+                error: inside ? error : toldWithoutPlace(error),
+              })
             )
       ),
     }),

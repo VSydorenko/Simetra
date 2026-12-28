@@ -25,6 +25,7 @@ import {
   SCOPE_KIND_ID,
   catalogEntry,
   catalogEntryRegister,
+  catalogEntrySection,
   catalogRights,
 } from "../../model/runtime/__tests__/entries"
 import { runtimeHandleOf } from "../runtime/handle"
@@ -1597,6 +1598,45 @@ describe("version check and the stale mark (client-data «Звірка сумі�
     await settle()
     expect(onStaleClient).not.toHaveBeenCalled()
     expect(versionCalls(t.calls)).toBe(0)
+  })
+
+  // На дроті місця — колонки: застосунок дістає логічні імена, а текст цілим.
+  it("a write refused with a list of problems gives them whole, by logical names", async () => {
+    const section = catalogEntrySection()
+    const withLines = catalogEntry({ tabularSections: [section] })
+    const { core, replies } = runtimeOver(
+      createFakeSource({ objects: [withLines] }),
+      { catalog: catalogOf([withLines]) }
+    )
+    const problems = [
+      { code: "fill.required", path: "org_id" },
+      {
+        code: "price-missing",
+        path: `${section.id}.2.id`,
+        message: { uk: "Ціна" },
+      },
+      { code: "client-closed", message: { en: "Closed" } },
+    ]
+    const refusal = {
+      code: "command.rejected",
+      reason: "fill.required",
+      fate: "not_applied",
+      problemsTruncated: true,
+    } as const
+    replies.push(failedWrite({ ...refusal, object: OBJECT_ID, problems }))
+    const m = core.update(TASK, key(1), { title: "x" }, { expectedVersion: 1 })
+    expect(await m.settled).toEqual({
+      ok: false,
+      error: {
+        ...refusal,
+        object: { kind: "Catalog", name: "Task" },
+        problems: [
+          { ...problems[0], path: "org" },
+          { ...problems[1], path: "lines.2.ref" },
+          problems[2],
+        ],
+      },
+    })
   })
 
   it("a write answered session-changed closes the runtime: onSessionChanged once, the card is purged", async () => {

@@ -489,6 +489,7 @@ export const en = {
   "report.gte": "is at least",
   "report.forming": "Forming the report",
   "report.empty": "No movements",
+  "report.noRowPasses": "No row passes the filter.",
   "report.emptyHint":
     "Nothing was found for this period and these filters. Widen the period or remove a filter.",
   "report.levels": "Show levels",
@@ -1085,6 +1086,7 @@ export const uk: Record<MessageKey, string> = {
   "report.gte": "не менше за",
   "report.forming": "Звіт формується",
   "report.empty": "Рухів немає",
+  "report.noRowPasses": "Жоден рядок не проходить відбір.",
   "report.emptyHint":
     "За цей період і з цими відборами даних не знайдено. Розширте період або зніміть відбір.",
   "report.levels": "Показати рівнів",

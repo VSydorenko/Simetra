@@ -1243,11 +1243,16 @@ describe("картка — запис", () => {
 
   // Текст — значення: він стоїть на місці відмови й зникає разом із рядком.
   it.each([
-    ["біля поля", { path: "title", pathKind: "attribute" }],
-    ["над формою", {}],
+    ["біля поля", ["title"], (text: string) => text],
+    ["над формою", [undefined], (text: string) => text],
+    [
+      "кілька над формою",
+      ["title", "lines.1.qty", undefined],
+      (text: string) => `title: ${text}lines, line 2, qty: ${text}${text}`,
+    ],
   ] as const)(
     "причина словами застосунку — %s; з утратою доступу її немає в жодному кадрі",
-    async (name, at) => {
+    async (name, paths, words) => {
       const TEXT = "Client Daisy is closed"
       const o = await opened()
       type(o.c, "title", "bad")
@@ -1256,8 +1261,11 @@ describe("картка — запис", () => {
           code: "command.rejected",
           reason: "client-closed",
           fate: "not_applied",
-          message: { en: TEXT },
-          ...at,
+          problems: paths.map((path) => ({
+            code: "client-closed",
+            message: { en: TEXT },
+            ...(path === undefined ? {} : { path }),
+          })),
         })
       )
       click(o.c, "action.save")
@@ -1266,7 +1274,7 @@ describe("картка — запис", () => {
       const band = o.c.querySelector("[data-save-error]")
       const [said, silent] =
         name === "біля поля" ? [field, band] : [band, field]
-      expect(said?.textContent).toBe(TEXT)
+      expect(said?.textContent).toBe(words(TEXT))
       expect(silent).toBeNull()
       const before = o.frames.length
       await act(async () => void (await o.events.accessLost()))
@@ -1276,6 +1284,51 @@ describe("картка — запис", () => {
       expect(later.every((frame) => !frame.includes(TEXT))).toBe(true)
     }
   )
+
+  // «Заповніть це поле» каже щось лише поруч із назвою місця.
+  it.each<[string, (string | undefined)[], string, string]>([
+    ["поле", ["title"], "[data-field-error]", en["outcome.fillIn"]],
+    [
+      "фаза без місця",
+      [undefined],
+      "[data-save-error]",
+      en["outcome.rejected"],
+    ],
+    ["ТЧ цілком", ["lines"], "[data-section-error]", en["outcome.rejected"]],
+    [
+      "клітинка",
+      ["lines.0.qty"],
+      "[data-section-error]",
+      `lines, line 1, qty: ${en["outcome.fillIn"]}`,
+    ],
+    [
+      "поле й невідоме місце",
+      ["title", undefined],
+      "[data-save-error]",
+      `title: ${en["outcome.fillIn"]}${en["outcome.rejected"]}`,
+    ],
+  ])("чого бракує, без слів застосунку: %s", async (_, paths, at, words) => {
+    const o = await opened({ lines: [{ ref: key(11), lineNumber: 1, qty: 1 }] })
+    type(o.c, "title", "bad")
+    o.wire.replies.push(
+      failedWrite({
+        code: "command.rejected",
+        reason: "fill.required",
+        fate: "not_applied",
+        problems: paths.map((path) => ({
+          code: "fill.required",
+          ...(path === undefined ? {} : { path }),
+        })),
+      })
+    )
+    click(o.c, "action.save")
+    await flush()
+    const said = o.c.querySelectorAll(
+      "[data-field-error], [data-save-error], [data-section-error]"
+    )
+    expect([...said].map(({ textContent }) => textContent)).toEqual([words])
+    expect(said[0]!.matches(at)).toBe(true)
+  })
 
   // Структурний шлях може збігатися з іменем поля (`action`, `values`, …):
   // біля поля його показувати не можна (#349).

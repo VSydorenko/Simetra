@@ -1416,9 +1416,7 @@ it("a field through a reference is said by its title everywhere, never by its id
   fireEvent.keyDown(document.activeElement!, { key: "Escape" })
   await later()
 
-  fireEvent.click(within(o.region).getByLabelText("More actions of the report"))
-  await later()
-  fireEvent.click(document.querySelector('[data-do="settings"]')!)
+  fireEvent.click(o.region.querySelector('[data-action="settings"]')!)
   await later()
   const window = document.querySelector<HTMLElement>(
     '[data-region="report-settings"]'
@@ -1491,25 +1489,69 @@ describe("a filter by a measure", () => {
     expect(about(o)).not.toContain("Quantity")
   })
 
-  it("that leaves only the total of a part says there is no data", async () => {
-    // Поруч повна частина: порожня стоїть своєю таблицею.
-    const variant = reportVariantSettings(BY_CLIENT)
-    const [one] = variant.parts
-    const o = await start([by(QUANTITY, "1000000")], {
-      ...{ ...variant, parts: [one!, one!] },
-    })
-    const full = byClient()
-    const total = {
-      ...full,
-      rows: full.rows.filter(({ node }) => node.length === 0),
-    }
-    expect(total.rows).toHaveLength(1)
-    await sent[0]!.answer(answer(sent[0]!.settings, [total, full]))
-    const [empty, other] = [...o.region.querySelectorAll("tbody")]
-    expect(empty!.textContent).toContain(en["report.empty"])
-    expect(empty!.querySelectorAll("[data-row-key]")).toHaveLength(0)
-    expect(other!.textContent).not.toContain(en["report.empty"])
+  /** Відповідь, у якій від частини лишився підсумок. */
+  const onlyTotal = (sales?: Parameters<typeof part>[3]) => {
+    const { result } = part([[CLIENT, PRODUCT]], [], [QUANTITY], sales)
+    const rows = result.rows.filter(({ node }) => node.length === 0)
+    expect(rows).toHaveLength(1)
+    return { ...result, rows }
+  }
+  const NONE = en["report.noRowPasses"]
+  const OLD = en["report.empty"]
+
+  it("that no row passes leaves the total and says so, in a single part too", async () => {
+    const o = await start([by(QUANTITY, "1000000")])
+    await sent[0]!.answer(answer(sent[0]!.settings, onlyTotal()))
+    const body = o.region.querySelector("tbody")!
+    expect(o.rows()).toBe(1)
+    expect(body.querySelector("[data-row-key]")!.textContent).toBe(
+      "Total1,435.000"
+    )
+    // Слова — під підсумком.
+    expect(body.textContent).toContain(`Total1,435.000${NONE}`)
+    expect(o.text()).not.toContain(OLD)
   })
+
+  // Мутація: судять лише спільні відбори.
+  it.each(["the report", "the part"])(
+    "says it of the part alone when another one has rows, by a filter of %s",
+    async (place) => {
+      const variant = reportVariantSettings(BY_CLIENT)
+      const [one] = variant.parts
+      const filters = [by(QUANTITY, "1000000")]
+      const isShared = place === "the report"
+      const o = await start(isShared ? filters : [], {
+        parts: [one!, isShared ? one! : { ...one!, filters }],
+      })
+      await sent[0]!.answer(
+        answer(sent[0]!.settings, [byClient(), onlyTotal()])
+      )
+      const [full, empty] = [...o.region.querySelectorAll("tbody")]
+      expect(full!.textContent).not.toContain(NONE)
+      expect(empty!.textContent).toContain(`Total1,435.000${NONE}`)
+      expect(o.text()).not.toContain(OLD)
+    }
+  )
+
+  it.each<[string, () => typeof FIELD, () => ReportResultPart]>([
+    ["by a field alone", () => FIELD, () => onlyTotal([])],
+    // Поле не лишає самого підсумку з числами; слова однаково старі.
+    ["by a field with a number in the total", () => FIELD, () => onlyTotal()],
+    [
+      "by a measure over no movements",
+      () => by(QUANTITY, "1000000") as never,
+      () => onlyTotal([]),
+    ],
+  ])(
+    "%s without rows keeps the words of an empty report",
+    async (_, filter, result) => {
+      const o = await start([filter()])
+      await sent[0]!.answer(answer(sent[0]!.settings, result()))
+      expect(o.text()).toContain(OLD)
+      expect(o.text()).not.toContain(NONE)
+      expect(o.rows()).toBe(0)
+    }
+  )
 })
 
 describe("the settings window", () => {
@@ -1530,11 +1572,7 @@ describe("the settings window", () => {
     await later()
   }
   const settle = async (o: Awaited<ReturnType<typeof formed>>) => {
-    fireEvent.click(
-      within(o.region).getByLabelText("More actions of the report")
-    )
-    await later()
-    fireEvent.click(document.querySelector('[data-do="settings"]')!)
+    fireEvent.click(o.region.querySelector('[data-action="settings"]')!)
     await later()
   }
   const styleNumber = async (o: Awaited<ReturnType<typeof formed>>) => {
@@ -1547,6 +1585,35 @@ describe("the settings window", () => {
   }
   const palette = (o: { region: HTMLElement }) =>
     o.region.querySelector("[data-palette]")!.getAttribute("data-palette")
+
+  // Мутація: пункт вернувся в «…» — кнопка «…» без власних варіантів ожила б.
+  it("opens from the button beside «Form», also before the first numbers; «…» does not offer it", async () => {
+    const o = open()
+    const bar = () =>
+      [...o.region.querySelectorAll("header button")].map(
+        (one) => one.getAttribute("aria-label") ?? one.textContent
+      )
+    expect(bar().slice(-2)).toEqual([en["report.form"], en["report.settings"]])
+    await o.show({ onOpenAgain: () => {} })
+    expect(bar().slice(-1)).toEqual([en["report.more"]])
+    fireEvent.click(within(o.region).getByLabelText(en["report.more"]))
+    await later()
+    expect(
+      [...document.querySelectorAll("[data-do]")].map((one) => one.textContent)
+    ).toEqual([en["report.openAgain"]])
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await later()
+    const button = o.region.querySelector<HTMLElement>(
+      '[data-action="settings"]'
+    )!
+    button.focus()
+    fireEvent.click(button)
+    await later()
+    expect(isOpen()).toBe(true)
+    await press(en["action.cancel"])
+    expect(isOpen()).toBe(false)
+    expect(document.activeElement).toBe(button)
+  })
 
   it("changes the groups, the measures and the look at once, with «Form»", async () => {
     const o = await formed()

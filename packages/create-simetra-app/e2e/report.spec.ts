@@ -825,8 +825,7 @@ for (const width of [1280, 390])
       await choosePeriod(page, "01.03.2025", "31.12.2025")
       const window = page.getByRole("dialog", { name: "Налаштування: Продажі" })
       const open = async () => {
-        await page.getByRole("button", { name: "Інші дії зі звітом" }).click()
-        await page.getByRole("menuitem", { name: "Налаштування…" }).click()
+        await page.getByRole("button", { name: "Налаштування…" }).click()
         await expect(window).toBeVisible()
       }
       const tab = (name: string) => window.getByRole("tab", { name }).click()
@@ -945,7 +944,7 @@ for (const width of [1280, 390])
     try {
       const first = await device()
       await choosePeriod(first, "01.03.2025", "31.12.2025")
-      await more(first, "Налаштування…")
+      await first.getByRole("button", { name: "Налаштування…" }).click()
       const window = first.getByRole("dialog", {
         name: "Налаштування: Продажі",
       })
@@ -1039,7 +1038,7 @@ for (const width of [1280, 390])
         await expect(page.getByRole("option")).toHaveCount(0)
       }
 
-      await more("Налаштування…")
+      await page.getByRole("button", { name: "Налаштування…" }).click()
       await window.getByRole("tab", { name: "Структура" }).click()
       await window.getByRole("button", { name: "Прибрати: Клієнт" }).click()
       await window.getByRole("button", { name: "+ Таблиця" }).click()

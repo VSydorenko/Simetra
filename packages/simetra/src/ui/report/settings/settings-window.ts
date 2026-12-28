@@ -142,7 +142,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     off: choice.off ?? [],
     look: {
       ...reportLookOf(variant, choice.look),
-      screen: screenOf(variant, choice),
+      screen: screenOf(screen.entry, variant, choice),
     },
   }))
   const [draft, setDraft] = useState(initial)

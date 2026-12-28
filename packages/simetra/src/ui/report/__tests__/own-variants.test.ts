@@ -116,9 +116,11 @@ async function mount(
   seeds: readonly (readonly [n: number, name: string, body: object])[] = [],
   {
     entry = ENTRY,
+    mayUse = true,
     ...over
   }: Partial<ReportHostProps> & {
     entry?: CatalogEntryReport
+    mayUse?: boolean
     late?: true
   } = {}
 ) {
@@ -143,7 +145,7 @@ async function mount(
     rights: [
       ...grant.rights,
       { ...row!, action: "create" },
-      { ...row!, object: ENTRY.kindLabel, action: "use" },
+      ...(mayUse ? [{ ...row!, object: ENTRY.kindLabel, action: "use" }] : []),
     ],
   }
   fake.rightsVersion = "1".repeat(64)
@@ -261,6 +263,10 @@ async function mount(
         name,
         region().querySelector<HTMLElement>(".simetra-report__variants")!
       ),
+    settle: async () => {
+      fireEvent.click(region().querySelector('[data-action="settings"]')!)
+      await flush()
+    },
     /** Пункт «…». */
     act: async (item: string) => {
       fireEvent.click(
@@ -459,7 +465,7 @@ describe("saving", () => {
     expect([title, off]).toEqual([own.title, own.off])
     expect(lastRequest(o).parts).toStrictEqual([asked])
     // «Структуру» відкрито, а змінено інше.
-    await o.act("settings")
+    await o.settle()
     fireEvent.click(within(o.window()).getByRole("tab", { name: "Structure" }))
     await o.flush()
     expect(
@@ -527,7 +533,7 @@ describe("saving", () => {
   it("the window applies its copy first, then saves what it applied", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
-    await o.act("settings")
+    await o.settle()
     const inWindow = document.querySelector<HTMLElement>(
       '[data-region="report-settings"]'
     )!
@@ -578,7 +584,7 @@ describe("an opened variant", () => {
     expect(o.variants()[0]).toBe("Changed*")
     await changePeriod(o)
     expect(own()).toBe(key(1))
-    await o.act("settings")
+    await o.settle()
     await o.press(
       "Form",
       document.querySelector<HTMLElement>('[data-region="report-settings"]')!
@@ -720,7 +726,7 @@ describe("one thing after another", () => {
   it("the variant opened again during its own save is read after it", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
-    await o.act("settings")
+    await o.settle()
     await o.tick("Look", /^Green/)
     await o.press("Form", o.window())
     const go = o.slow()
@@ -802,7 +808,7 @@ describe("another person in the same tab", () => {
   it("gets no copy of the settings left open in the window", async () => {
     const o = await mount([[1, "Secret", bodyOf({ filters: [FILTER(STORE)] })]])
     await o.choose("Secret")
-    await o.act("settings")
+    await o.settle()
     o.choices.length = 0
     await o.swap(true)
     await o.press("Form", o.window())
@@ -914,7 +920,7 @@ describe("the variant the report stands on", () => {
     await o.choose("Mine")
     await changePeriod(o)
     const { period } = o.choice().settings
-    await o.act("settings")
+    await o.settle()
     await o.tick("Measures", /sum/i)
     await o.press("Form", o.window())
     expect(o.variants()[0]).toBe("Changed*")
@@ -1105,6 +1111,27 @@ describe("what the report no longer has", () => {
     expect(lastRequest(lost).filters).toEqual([FILTER(THROUGH)])
   })
 
+  // Мутація: показник доданого відбору стає полем екрана.
+  it("a saved filter by a measure the person added is no field of the screen", async () => {
+    const more = {
+      where: { attribute: SUM, op: "gt" as const, value: "10" },
+    }
+    const own = bodyOf()
+    const settings = {
+      ...own.settings,
+      filters: [more, FILTER(STORE)],
+    }
+    const o = await mount([], { initial: { settings } })
+    await o.act("saveAs")
+    await o.name("Mine")
+    const { body } = o.fake.row(OBJECT, o.choice().own!.id)!
+      .values as unknown as { body: ReportVariantBody }
+    expect(body.settings.filters).toEqual(settings.filters)
+    expect(body.look.screen).toEqual([STORE])
+    await o.reload()
+    expect(o.region().querySelectorAll("[data-note]")).toHaveLength(0)
+  })
+
   it("while it is stopped, nothing offers to form it, and its field is named once", async () => {
     const body = bodyOf({
       ...{ measures: [QUANTITY, SUM], filters: [FILTER(STORE)] },
@@ -1225,4 +1252,18 @@ describe("the default variant", () => {
     expect(o.variants()[0]).toBe("By client*")
     expect(o.text()).toContain("is gone; the first variant is shown")
   })
+})
+
+// Мутація: кнопка налаштувань не питає права.
+it("without the right to the report there is nothing to set up and no «…»", async () => {
+  const buttons = async (mayUse: boolean) => {
+    const o = await mount([], { mayUse })
+    const found = ["settings", "more"].map(
+      (one) => o.region().querySelector(`[data-action="${one}"]`) !== null
+    )
+    cleanup()
+    return found
+  }
+  expect(await buttons(true)).toEqual([true, true])
+  expect(await buttons(false)).toEqual([false, false])
 })

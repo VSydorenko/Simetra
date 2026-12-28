@@ -3,13 +3,15 @@ import { PLATFORM_VERSION, runtimeCatalogSchema } from "simetra/model"
 import type { CompiledModel } from "simetra/compiler"
 import { buildRuntimeCatalog } from "../runtime-catalog"
 import {
+  catalog,
   commandCoreLayer,
   compileRights,
   policyDomain,
+  withSql,
   writeRoles,
   TASK_REPORT_FILE,
 } from "./fixtures/rights"
-import { uuid } from "./helpers"
+import { attribute, uuid } from "./helpers"
 import { postingK3Layer } from "./fixtures/posting-k3"
 
 // `platformVersion` і `requiredOnPost` каталогу рантайму (М2p Б1): суддя
@@ -76,6 +78,158 @@ describe("requiredOnPost", () => {
         .filter((a) => a.requiredOnPost)
         .map((a) => a.column)
     ).toEqual(rows)
+  })
+})
+
+// Хто заповнить порожнє замість людини: за цими фактами T3 не називає його
+// незаповненим (`isFilledByDatabase`).
+describe("filledByHandler and filledByDefault", () => {
+  let facts: Record<string, string[]>
+  beforeAll(async () => {
+    const layer = postingK3Layer()
+    const report = layer[TASK_REPORT_FILE]! as {
+      attributes: Record<string, unknown>[]
+      tabularSections: { attributes: Record<string, unknown>[] }[]
+    }
+    const required = true
+    report.attributes = [
+      attribute("text", { type: "String", length: 300, required }),
+      attribute("title", { type: "String", length: 50, required }),
+      attribute("memo", { type: "Text" }),
+      attribute("about", {
+        type: "Ref",
+        required,
+        allowedTypes: [
+          { kind: "Catalog", name: "Region" },
+          { kind: "Catalog", name: "Project" },
+        ],
+      }),
+      attribute("day", {
+        type: "Date",
+        required,
+        defaultValue: { fill: "today" },
+      }),
+      attribute("stage", { type: "Integer", required, defaultValue: 1 }),
+      attribute("tags", {
+        type: "Text",
+        array: true,
+        required,
+        defaultValue: { empty: true },
+      }),
+      // `task` потрібен носіям прав домену.
+      ...report.attributes.filter((a) => a.name === "task"),
+    ]
+    report.tabularSections[0]!.attributes.push(
+      attribute("mark", {
+        type: "UUID",
+        required,
+        defaultValue: { fill: "newUuid" },
+      })
+    )
+    const { model: compiled, diagnostics } = await compileRights(
+      withSql(
+        policyDomain(writeRoles(), commandCoreLayer(), layer, {
+          "event-subscriptions/ReportFill/ReportFill.meta.json": {
+            id: uuid(9910),
+            kind: "EventSubscription",
+            name: "ReportFill",
+            physicalName: "report_fill",
+            sources: [{ kind: "Document", name: "TaskReport" }],
+            event: "beforeWrite",
+            handler: { schema: "public", name: "report_fill" },
+          },
+        }),
+        {
+          layer: {},
+          sql: {
+            "sql/public/report-fill.sql":
+              "CREATE FUNCTION public.report_fill() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN NEW.text := 'x'; NEW.memo := 'x'; NEW.about_id := NULL; RETURN NEW; END $$;",
+          },
+        }
+      )
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const entry = buildRuntimeCatalog(compiled!).objects.find(
+      (o) => o.name === "TaskReport"
+    )!
+    const named = (key: "filledByHandler" | "filledByDefault") =>
+      [entry, ...entry.tabularSections].flatMap((o) =>
+        o.attributes.filter((a) => a[key]).map((a) => a.name)
+      )
+    facts = {
+      handler: named("filledByHandler"),
+      byDefault: named("filledByDefault"),
+    }
+  })
+
+  // `memo` обробник теж присвоює, але її ніхто не вимагає; у пари досить однієї
+  // колонки з двох.
+  it("names the obligatory attributes a handler of the header assigns", () => {
+    expect(facts.handler).toEqual(["text", "about"])
+  })
+
+  // Поза проведенням: той самий реквізит у довіднику без груп має `required`, а з
+  // групами — `requiredForItem`; обох разом власний реквізит не має.
+  it.each([
+    ["required", {}],
+    ["requiredForItem", { hierarchyType: "FoldersAndItems" }],
+  ] as const)("names the %s attributes of a catalog", async (key, folders) => {
+    const { model: compiled, diagnostics } = await compileRights(
+      withSql(
+        policyDomain(writeRoles(), commandCoreLayer(), {
+          "catalogs/Ware/Ware.meta.json": catalog(uuid(9920), "Ware", "ware", {
+            numbering: { autonumber: false },
+            ...folders,
+            attributes: [
+              attribute("sku", { type: "String", length: 20, required: true }),
+              attribute("label", {
+                type: "String",
+                length: 20,
+                required: true,
+              }),
+              attribute("memo", { type: "Text" }),
+            ],
+          }),
+          "event-subscriptions/WareFill/WareFill.meta.json": {
+            id: uuid(9921),
+            kind: "EventSubscription",
+            name: "WareFill",
+            physicalName: "ware_fill",
+            sources: [{ kind: "Catalog", name: "Ware" }],
+            event: "beforeWrite",
+            handler: { schema: "public", name: "ware_fill" },
+          },
+        }),
+        {
+          layer: {},
+          sql: {
+            "sql/public/ware-fill.sql":
+              "CREATE FUNCTION public.ware_fill() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN NEW.sku := 'x'; NEW.memo := 'x'; RETURN NEW; END $$;",
+          },
+        }
+      )
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const { attributes } = buildRuntimeCatalog(compiled!).objects.find(
+      (o) => o.name === "Ware"
+    )!
+    const names = (flag: "required" | "requiredForItem" | "filledByHandler") =>
+      attributes.filter((a) => a[flag] && a.name !== "org").map((a) => a.name)
+    expect({
+      required: names("required"),
+      requiredForItem: names("requiredForItem"),
+      filled: names("filledByHandler"),
+    }).toEqual({
+      required: [],
+      requiredForItem: [],
+      [key]: ["sku", "label"],
+      filled: ["sku"],
+    })
+  })
+
+  // Літерал і порожній масив каталог несе сам (`defaultValue`).
+  it("names the attributes with a default only the database computes, also in a row", () => {
+    expect(facts.byDefault).toEqual(["day", "mark"])
   })
 })
 

@@ -158,22 +158,24 @@ export function asVariant(
 
 /** The look with nothing left to take from the variant. */
 const wholeLook = (
+  report: Pick<CatalogEntryReport, "fields">,
   variant: Variant,
   choice: ReportChoice
 ): Required<ReportLook> => ({
   ...reportLookOf(variant, choice.look),
-  screen: screenOf(variant, choice),
+  screen: screenOf(report, variant, choice),
 })
 
 /** What is saved: a whole copy, whatever the variant it was made from says later. */
 export function ownVariantBody(
+  report: Pick<CatalogEntryReport, "fields">,
   variant: Variant,
   { settings, off = [], look }: ReportChoice,
   nameOf: (id: string) => string | undefined
 ): ReportVariantBody {
   const { parts } = settings
   const written = reportWritten(settings)
-  const whole = wholeLook(variant, { settings, off, look })
+  const whole = wholeLook(report, variant, { settings, off, look })
   const ids = new Set([
     ...written.flatMap(({ measures = [], order = [] }) => [
       ...measures,
@@ -372,7 +374,7 @@ export function useOwnVariants(input: OwnVariantsInput): {
       {
         ...{ settings: of.settings, off: of.off },
         // Вигляд поруч зі своїм варіантом завжди повний.
-        look: wholeLook(from, of),
+        look: wholeLook(entry, from, of),
         own: { id, name, base },
       },
       "kept"
@@ -432,7 +434,11 @@ export function useOwnVariants(input: OwnVariantsInput): {
     void (running.current = perform(...of))
   // Назву зниклого знає лише прочитане тіло.
   const bodyOf = (of: ReportChoice) =>
-    ownVariantBody(variant, of, (id) => nameOf(id) ?? body?.names?.[id])
+    ownVariantBody(
+      ...([entry, variant] as const),
+      of,
+      (id) => nameOf(id) ?? body?.names?.[id]
+    )
   const isOn = (id: string) => latest.current.choice.own?.id === id
 
   const isAbsent = own !== undefined && opened.state === "absent"

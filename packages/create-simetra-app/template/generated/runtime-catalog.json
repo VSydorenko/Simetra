@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "113f2d9944fe459198d2bba986df94c6df817ca66ca1a4c7301d1e237e55a98c",
+  "snapshotHash": "65c0ea1ebaf8b1129ef9002d2a9109627fafaedd07c5d8870620f08c119595f7",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2007,11 +2007,7 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
-                    }
-                  ]
+                  "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
                 }
               ]
             }
@@ -2046,11 +2042,7 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
-                    }
-                  ]
+                  "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
                 }
               ]
             }
@@ -2082,10 +2074,8 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b"
-                    },
+                  "field": "72eb9dc1-9b7b-4ed6-a956-2c07d913031b",
+                  "rows": [
                     {
                       "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
                     }
@@ -2111,7 +2101,7 @@
           "format": []
         }
       ],
-      "readHash": "0251a84935316ec5b6aca6ed3012506843b26521b342671ac8086e98e3be7f45"
+      "readHash": "eea0f5295c412cafeec903bf88cd90ad084cef0752c6284b937d4090ceff48d5"
     },
     {
       "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
@@ -2197,10 +2187,8 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
-                    },
+                  "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+                  "rows": [
                     {
                       "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
                     }
@@ -2237,11 +2225,7 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
-                    }
-                  ]
+                  "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
                 }
               ]
             }
@@ -2274,11 +2258,7 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
-                    }
-                  ]
+                  "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
                 }
               ]
             }
@@ -2311,21 +2291,13 @@
             {
               "rows": [
                 {
-                  "groups": [
-                    {
-                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
-                    }
-                  ]
+                  "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
                 }
               ],
               "cols": [
                 {
-                  "groups": [
-                    {
-                      "field": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35#period",
-                      "step": "month"
-                    }
-                  ]
+                  "field": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35#period",
+                  "step": "month"
                 }
               ]
             }
@@ -2345,7 +2317,7 @@
           "format": []
         }
       ],
-      "readHash": "d6359872fea3ea2763e4f824eb91e456735a1455f558764e45026786dbd7fa1a"
+      "readHash": "9894fe3ca93a1dcc70a96bf788383d825a3a6b279baf1e864ec6ab82226cb043"
     }
   ],
   "objects": [
@@ -2480,6 +2452,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -2787,6 +2760,10 @@
         "schema": "app",
         "name": "client_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "client_pkey",
@@ -2952,6 +2929,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -3118,6 +3096,10 @@
         "schema": "app",
         "name": "client_file_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "client_file_pkey",
@@ -3248,6 +3230,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -3385,6 +3368,10 @@
         "schema": "app",
         "name": "contract_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "contract_pkey",
@@ -3526,6 +3513,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -3644,6 +3632,10 @@
         "schema": "app",
         "name": "country_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "country_pkey",
@@ -3750,6 +3742,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -3947,6 +3940,10 @@
         "schema": "app",
         "name": "global_role_assignments_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "global_role_assignments_pkey",
@@ -4080,6 +4077,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -4369,6 +4367,10 @@
         "schema": "app",
         "name": "global_roles_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "global_roles_pkey",
@@ -4486,6 +4488,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -4720,6 +4723,10 @@
         "schema": "app",
         "name": "personal_variants_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "personal_variants_pkey",
@@ -4878,6 +4885,7 @@
           "type": "String",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "maxLength": 150,
           "insert": true,
           "update": true,
@@ -4931,6 +4939,7 @@
           "type": "Boolean",
           "required": false,
           "notNull": true,
+          "filledByDefault": true,
           "insert": true,
           "update": false,
           "title": {
@@ -5036,6 +5045,10 @@
         "schema": "app",
         "name": "product_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion"
+      ],
       "constraints": [
         {
           "name": "product_pkey",
@@ -5308,6 +5321,9 @@
         "schema": "app",
         "name": "users_lock"
       },
+      "lockActions": [
+        "update"
+      ],
       "constraints": [
         {
           "name": "users_pkey",
@@ -5910,6 +5926,11 @@
         "schema": "app",
         "name": "goods_issue_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "goods_issue_pkey",
@@ -6418,6 +6439,11 @@
         "schema": "app",
         "name": "goods_receipt_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "goods_receipt_pkey",
@@ -6868,6 +6894,11 @@
         "schema": "app",
         "name": "payment_lock"
       },
+      "lockActions": [
+        "update",
+        "markDeletion",
+        "post"
+      ],
       "constraints": [
         {
           "name": "payment_pkey",

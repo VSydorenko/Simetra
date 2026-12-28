@@ -254,7 +254,12 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       if (how === "again") form()
     },
     release: () => {
-      const left = ownLook(declared, reportLookOf(declared, look), choice)
+      const left = ownLook(
+        entry,
+        declared,
+        reportLookOf(declared, look),
+        choice
+      )
       return { settings, off, ...(left && { look: left }) }
     },
   })
@@ -264,9 +269,9 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     of: Pick<ReportChoice, "settings" | "off">
   ) =>
     ownVariant === undefined
-      ? ownLook(variant, whole, of)
+      ? ownLook(entry, variant, whole, of)
       : reportLookOf(variant, whole)
-  const changed = isChanged(variant, choice)
+  const changed = isChanged(entry, variant, choice)
   // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
   // інакше під старими числами стояла б чужа шапка.
   const { result, resultLook, resultOwn } = report
@@ -337,6 +342,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       report.restyle(
         resultOwn === undefined
           ? ownLook(
+              entry,
               formed ?? variant,
               { ...fit(resultLook), format },
               { settings: result?.applied.settings ?? settings }

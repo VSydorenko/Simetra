@@ -257,7 +257,8 @@ T3 стають подіями подробиць:
 таблиця T3 `Record<ключ методу, …>`, що не компілюється без рядка. Подія
 несе лічильники виклику: `run` — `operations` (операції входу),
 `phases` (`changes.length` результату), `rows` (ненульові рядки результату),
-лише на успіху; `readParts` — `parts`, `partsFailed`.
+лише на успіху; `readParts` — `parts`, `partsFailed`. Відмова з `problems` несе
+`count` — їх кількість, без кодів, місць і текстів.
 
 **Контекст запиту.** `runtime.withRequest(context: CallContext):
 CommandRuntime` повертає вид того самого рантайму, виклики якого несуть

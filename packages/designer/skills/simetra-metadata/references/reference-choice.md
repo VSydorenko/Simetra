@@ -25,8 +25,8 @@ attribute `contract` offers the contracts of that client:
   record changes; clear it in the `beforeWrite` hook of the object module or in the form if it
   must not stay. An SQL handler of the event runs after the check, too late for it.
 - The server checks it on every write command: a target that does not match is
-  refused with `command.rejected`, `reason` `choice.mismatch` and `path` of the
-  attribute (`contract`, `lines.2.contract`). Send a matching target, change the
+  refused with `command.rejected`, `reason` `choice.mismatch` and one item in
+  `problems` whose `path` is the attribute (`contract`, `lines.2.contract`). Send a matching target, change the
   paired attribute, or send `null`.
 - The check runs when the reference or its paired attribute changes. A record
   that already breaks the rule can still be edited in its other fields. A target

@@ -685,8 +685,7 @@ describe("update of a posted document posts it again itself (#1449)", () => {
       code: "command.rejected",
       reason: "period-closed",
       operation: "post",
-      path: "period",
-      pathKind: "attribute",
+      problems: [{ code: "period-closed", path: "period" }],
       object: DOC,
     })
   })
