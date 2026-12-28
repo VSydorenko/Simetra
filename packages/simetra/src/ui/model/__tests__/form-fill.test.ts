@@ -417,10 +417,13 @@ describe("відповідь", () => {
 
   it("повернене після відповіді старе значення знову рахує обробник", async () => {
     const o = opened({ body: () => undefined })
-    o.enter(field("title", "bad", REFUSED))
     o.enter(field("client", "c2"), true)
+    // Відкриту правку обробник тут уже не чіпає: він своє порахував.
+    o.enter(field("title", "bad", REFUSED), true)
     const { length } = o.calls
     await o.answer({ status: "filled", values: { total: 1 } })
+    await o.answer({ status: "filled", values: { total: 1 } })
+    expect(o.state().values.total).toBe(1)
     o.enter(field("title", "t"), true)
     expect(o.calls).toHaveLength(length + 1)
   })
