@@ -842,6 +842,8 @@ export function createCore(options: {
   log?: (e: CoreLogEntry) => void
   /** The `sortLanguage` of the client catalog: the order of the database. */
   sortLanguage: string
+  /** The `timezone` of the client catalog: the days of the project. */
+  timezone: string
   /** The `snapshotHash` of the client catalog: the first hash to compare with. */
   snapshotHash?: string
   /** Host callback: once per object or register, on its transition to stale-client. */
@@ -1926,6 +1928,8 @@ export function createCore(options: {
       // клієнті не впорядковує серверних знімків (П15), тож відсутній рядок
       // ховає завжди; рядки повертає наступне читання ТЧ.
       const e = o.rows.get(key)
+      // Слот міг піти ще видимим: тоді відсутність знає лише це читання
+      if (e === undefined) overlay.absent(o.name, key)
       if (defects.has("removed-keeps-sections")) return
       if (e === undefined || e.removed !== undefined) {
         o.sections.clearOwner(scope, key)
@@ -1940,8 +1944,12 @@ export function createCore(options: {
       // рухається, лише коли запис справді зник чи змінився. Звільнення одного
       // з кількох власників значень не міняє, і без цієї умови друге
       // утримання бачило б хибну зміну шапки (рядок 20).
-      if (before !== undefined && o.rows.get(key) !== before)
+      if (before !== undefined && o.rows.get(key) !== before) {
+        // Слот пішов разом з ознакою, що доступ ще перевіряється: далі її
+        // тримає журнал.
+        overlay.slotDropped(o.name, key, before.stale.hidden !== undefined)
         rowViews.touch(o.name, key)
+      }
     },
     putSection(
       scope,
@@ -3564,6 +3572,7 @@ export function createCore(options: {
   }
 
   const overlay = createOverlay({
+    timezone: options.timezone,
     session,
     source,
     index,

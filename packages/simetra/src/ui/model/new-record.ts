@@ -5,7 +5,13 @@ import {
   type CardSnapshot,
   type Mutation,
 } from "simetra/data"
-import { sameFieldValue, scopeFieldOf, type CatalogEntry } from "simetra/model"
+import {
+  dayWithoutTime,
+  isMomentOfSentDay,
+  sameFieldValue,
+  scopeFieldOf,
+  type CatalogEntry,
+} from "simetra/model"
 import {
   draftBase,
   draftValues,
@@ -41,6 +47,11 @@ import {
   type LinesBlock,
   type LinesBySection,
 } from "./form-controller"
+import {
+  handlerRunner,
+  type FormCodePorts,
+  type HandlerHost,
+} from "./form-handler"
 import type { MarkingColumns, PostingColumns } from "./posting"
 import { checkSections, lineEdit, sentLines } from "./line-changes"
 import { compareLines, linesInOrder } from "./lines"
@@ -52,6 +63,11 @@ export interface NewRecordTarget {
   readonly new: true
   /** The object, as the client catalog describes it. */
   readonly entry: CatalogEntry
+  /**
+   * The time zone of the project: `timezone` of the client catalog. A date sent
+   * as a day comes back as a moment of that day.
+   */
+  readonly timezone: string
   /**
    * The key of the scope the record is created in. The form keeps it whatever
    * the user selects later, shows it in `values` and sends exactly it. Required
@@ -131,7 +147,7 @@ export function rowWriter(
 }
 
 /** The ports of a new record. */
-export interface NewRecordPorts {
+export interface NewRecordPorts extends FormCodePorts {
   readonly target: NewRecordTarget
   /**
    * A `cardReader` of `simetra/data` for the row of `key`, with every tabular
@@ -170,7 +186,7 @@ type Phase =
 /** The form of a new record; once the row is read it is the form of that row. */
 export function newRecord(ports: NewRecordPorts): FormController {
   const { target, open, writer } = ports
-  const { entry, scope } = target
+  const { entry, scope, timezone } = target
   const scopeField = scopeFieldOf(entry)
   const root = scopeField !== undefined && scopeField === entry.keyName
   const carrier = root ? undefined : scopeField
@@ -195,6 +211,9 @@ export function newRecord(ports: NewRecordPorts): FormController {
 
   const attributes = new Map(entry.attributes.map((a) => [a.name, a]))
   const sections = entry.tabularSections
+  const blank: Values = Object.fromEntries(
+    entry.attributes.map(({ name }) => [name, null])
+  )
 
   let phase: Phase = { stage: "new" }
   let draft = freshDraft(0)
@@ -214,11 +233,26 @@ export function newRecord(ports: NewRecordPorts): FormController {
   let attempts = 0
   /** The fields any attempt carried. */
   const everSent = new Set<string>()
+  /** The day without a time every attempt gave a field; `undefined` — not every one. */
+  const sentDays = new Map<string, string | undefined>()
   /** The sections any attempt carried lines of. */
   const everSentSections = new Set<string>()
   /** The version the own create left; the base of the edits made after it. */
   let created: DraftBase | undefined
   const listeners = new Set<() => void>()
+  /** Збої коду форми, про які скажемо після переходу. */
+  const untold: unknown[] = []
+  // Один на все життя: з ним відкриті правки й черга йдуть у форму рядка. Її
+  // перехід буває всередині цього, тож про збій каже лише зовнішній.
+  const runner = handlerRunner(entry, {
+    ...(ports.handler === undefined
+      ? {}
+      : { handler: () => ports.handler?.() }),
+    onHandlerError: (error) => {
+      if (depth > 0) untold.push(error)
+      else ports.onHandlerError?.(error)
+    },
+  })
 
   const statusNow = () => own && mutationStatus(own)
   const apply = (event: DraftEvent) => {
@@ -239,6 +273,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
       statusNow(),
       card?.row?.state,
       card?.status === "purged",
+      // Після відкату чернетка та сама: без цього збою не видно.
+      runner?.failed,
     ]
     if (last === undefined || by.some((fact, i) => fact !== last!.by[i]))
       last = { by, state: stateOf(phase) }
@@ -250,11 +286,22 @@ export function newRecord(ports: NewRecordPorts): FormController {
   function transition<T>(run: () => T): T {
     depth++
     try {
-      return run()
+      const result = run()
+      // Перехід міг відпустити рядки: черга обробника чекала саме їх.
+      if (depth === 1) runWaiting()
+      return result
     } finally {
       depth--
       emit()
+      if (depth === 0) {
+        runner?.report()
+        for (const error of untold.splice(0)) ports.onHandlerError?.(error)
+      }
     }
+  }
+  /** Runs the queue of the form code; a row that is read runs it itself. */
+  function runWaiting() {
+    if (phase.stage !== "existing") runner?.drain(hostNow())
   }
   function emit() {
     if (depth > 0 || listeners.size === 0) return
@@ -290,10 +337,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
     if (next === held) return
     let after: (() => void) | undefined
     try {
-      after = next?.subscribe(() => {
-        look()
-        emit()
-      })
+      // Схований рядок міг відкритись: перехід виконає й те, що чекало показу.
+      after = next?.subscribe(() => transition(look))
     } catch (error) {
       // Місця для вигляду картки немає: читання не вдалось, і людина може
       // просити його ще раз. Помилку наявного рядка дістає викликач.
@@ -332,6 +377,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
 
   function purge() {
     apply({ type: "reset" })
+    runner?.clear()
     under = NOTHING
     hold(undefined)
     enterPhase({ stage: "final", created: false, purged: true })
@@ -424,6 +470,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
             entry,
             reader,
             writer: rowWriter(writer, key),
+            runner,
           },
           start
         ),
@@ -465,11 +512,23 @@ export function newRecord(ports: NewRecordPorts): FormController {
       if (field === carrier) continue
       // Поле не прочитане чи невідоме каталогу (`undefined`) — не порожнє: різне.
       const attribute = attributes.get(field)
+      // Порожню дату з `autotime` жоден запис не ніс: її вибрав сервер.
+      if (
+        value === null &&
+        attribute?.autotime === true &&
+        !everSent.has(field)
+      )
+        continue
       if (
         attribute !== undefined &&
         Object.hasOwn(row, field) &&
         row[field] !== undefined &&
-        sameFieldValue(attribute, row[field], value)
+        (sameFieldValue(attribute, row[field], value) ||
+          // Час поставив сервер, лише коли момента не ніс жоден запис: стертий
+          // час — правка, хоч день той самий.
+          ((entryOf(draft.fields, field)?.revision ?? 0) <= draft.sent &&
+            sentDays.get(field) === value &&
+            isMomentOfSentDay(attribute, value, row[field], timezone)))
       )
         continue
 
@@ -526,7 +585,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
     else hold(undefined)
     apply({ type: "sent" })
     const { generation, sent } = draft
-    const values = { ...initial, ...draftValues(draft) }
+    // Порожню дату з `autotime` сервер заповнює, лише коли її в записі немає:
+    // явний `null` він відхиляє.
+    const values: Values = Object.fromEntries(
+      Object.entries({ ...initial, ...draftValues(draft) }).filter(
+        ([field, value]) =>
+          value !== null || attributes.get(field)?.autotime !== true
+      )
+    )
     const lines = draftLines(draft)
     // Порожньої ТЧ у нового запису сервер і так не має.
     const carried = sections.flatMap((section) => {
@@ -542,7 +608,13 @@ export function newRecord(ports: NewRecordPorts): FormController {
         : { tabularSections: Object.fromEntries(carried) }),
     })
     attempts++
-    for (const field of Object.keys(values)) everSent.add(field)
+    for (const [field, value] of Object.entries(values)) {
+      const attribute = attributes.get(field)
+      const day = attribute && dayWithoutTime(attribute, value)
+      const always = !everSent.has(field) || sentDays.get(field) === day
+      sentDays.set(field, always ? day : undefined)
+      everSent.add(field)
+    }
     for (const [name] of carried) everSentSections.add(name)
     judged = false
     hold(mutation)
@@ -658,37 +730,78 @@ export function newRecord(ports: NewRecordPorts): FormController {
     return "ok"
   }
 
-  function change(changes: readonly FormChange[]): readonly FormAnswer[] {
+  function enterOne(one: FormChange): FormAnswer {
+    if (phase.stage === "final") return "stale-row"
+    if (
+      phase.stage === "checking" &&
+      phase.reader.getSnapshot().row?.state === "hidden"
+    )
+      return "hidden"
+    if (one.section !== undefined) return changeLines(one)
+    const { field, value, error } = one
+    if (
+      field === carrier ||
+      ((phase.stage === "checking" || sending()) && fixed.has(field))
+    )
+      return "fixed"
+    apply({
+      type: "edit",
+      field,
+      value,
+      ...(error === undefined ? {} : { error }),
+      base: created,
+    })
+    return "ok"
+  }
+
+  function change(
+    changes: readonly FormChange[],
+    commit = false
+  ): readonly FormAnswer[] {
     checkSections(entry, changes)
     return transition(() => {
-      if (phase.stage === "existing") return phase.form.enter(created, changes)
+      if (phase.stage === "existing")
+        return phase.form.enter(created, changes, commit)
       const blocked = linesBlock()
       if (blocked !== undefined && !isFieldChanges(changes))
         return changes.map(() => blocked)
-      return changes.map((one): FormAnswer => {
-        if (phase.stage === "final") return "stale-row"
-        if (
-          phase.stage === "checking" &&
-          phase.reader.getSnapshot().row?.state === "hidden"
-        )
-          return "hidden"
-        if (one.section !== undefined) return changeLines(one)
-        const { field, value, error } = one
-        if (
-          field === carrier ||
-          ((phase.stage === "checking" || sending()) && fixed.has(field))
-        )
-          return "fixed"
-        apply({
-          type: "edit",
-          field,
-          value,
-          ...(error === undefined ? {} : { error }),
-          base: created,
-        })
-        return "ok"
-      })
+      return runner === undefined
+        ? changes.map(enterOne)
+        : runner.change(hostNow(), changes, commit, enterOne)
     })
+  }
+
+  /** The draft as the form code sees it, while the row is not read. */
+  function hostNow(): HandlerHost {
+    const card =
+      phase.stage === "checking" ? phase.reader.getSnapshot() : undefined
+    return {
+      shown:
+        phase.stage !== "final" &&
+        card?.status !== "purged" &&
+        card?.row?.state !== "hidden",
+      // `root` не мине ніколи, тож чекати його — не кликати.
+      linesReady: () => sections.length === 0 || linesBlock() !== "saving",
+      draft: () => draft,
+      // Порожнє поле нового запису — відоме порожнє, а не «не прочитано».
+      header: () => ({ ...blank, ...under.values, ...draftValues(draft) }),
+      lines: (name) =>
+        entryOf(draft.sections, name)?.lines ??
+        entryOf(under.lines, name) ??
+        [],
+      write: (change) => {
+        if (change.section !== undefined)
+          return linesBlock() ?? changeLines(change)
+        // Поле, якого не пише створення, людині закриває екран, а коду — ніхто:
+        // запис відмовив би цілій чернетці.
+        const attribute = attributes.get(change.field)
+        return attribute?.insert === false ? "fixed" : enterOne(change)
+      },
+      checkpoint: () => {
+        const before = draft
+        return () => void (draft = before)
+      },
+    }
   }
 
   function stateOf(now: Exclude<Phase, { stage: "existing" }>): FormState {
@@ -768,10 +881,12 @@ export function newRecord(ports: NewRecordPorts): FormController {
       storeAhead: false,
       serverRead: false,
       change,
+      handlerFailed: runner?.failed ?? false,
       cancel: canCancel
         ? consent(() => {
             forget()
             apply({ type: "reset" })
+            runner?.clear()
             return true
           })
         : undefined,
@@ -788,9 +903,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
       postBlocked: undefined,
       post:
         canSave && posting !== undefined && key !== undefined
-          ? consent(() =>
-              send("post", (content) => posting.create(key, content))
-            )
+          ? consent(() => {
+              runner?.complete(hostNow())
+              // Запис обробника міг не пройти кодек: судить уже новий стан.
+              return (
+                getState().post !== undefined &&
+                send("post", (content) => posting.create(key, content))
+              )
+            })
           : undefined,
       unpost: undefined,
       marked: undefined,
@@ -834,10 +954,22 @@ export function newRecord(ports: NewRecordPorts): FormController {
     },
     save() {
       if (phase.stage === "existing") return phase.form.save()
-      if (!getState().canSave) return false
-      return transition(() =>
-        send("save", (content) => writer.create(key, content))
-      )
+      return transition(() => {
+        runner?.complete(hostNow())
+        return (
+          getState().canSave &&
+          send("save", (content) => writer.create(key, content))
+        )
+      })
+    },
+    commit() {
+      if (phase.stage === "existing") return phase.form.commit()
+      if (runner !== undefined) transition(() => runner.complete(hostNow()))
+    },
+    handlerReady() {
+      if (phase.stage === "existing") return phase.form.handlerReady()
+      // Чергу виконує сам перехід.
+      if (runner !== undefined) transition(() => {})
     },
     atRisk() {
       if (phase.stage === "existing") return phase.form.atRisk()

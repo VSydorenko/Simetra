@@ -144,7 +144,7 @@ export function resolveTarget(
 }
 
 /**
- * Усі файли об'єкта в мапі: `.meta.json`, `.sql`, `.module.ts` — усе під
+ * Усі файли об'єкта в мапі: `.meta.json`, `.sql`, код — усе під
  * текою `<тека виду>/<Name>/`. Перейменування переносить їх, видалення стирає.
  */
 export function objectFiles(

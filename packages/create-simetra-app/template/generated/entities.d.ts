@@ -337,6 +337,8 @@ export declare namespace Documents {
     contract: string | null
     /** Comment */
     comment: string | null
+    /** Amount */
+    amount: string | null
     tabularSections: {
       /** Lines */
       lines: Documents_GoodsIssue_Lines[]
@@ -356,6 +358,10 @@ export declare namespace Documents {
       product: string | null
       /** Quantity */
       quantity: string | null
+      /** Price */
+      price: string | null
+      /** Amount */
+      amount: string | null
     }
   }
 

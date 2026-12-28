@@ -1557,6 +1557,7 @@ describe("a code of the caller never settles into a state", () => {
       const core = createCore({
         subject: "u1",
         sortLanguage: "en-US",
+        timezone: "UTC",
         source: rejecting(callerError(code)),
         index: fake.index,
         log: () => {},

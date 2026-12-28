@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve, sep } from "node:path"
-import type { FileChange } from "simetra/compiler"
+import { OBJECT_CODE_SUFFIXES, type FileChange } from "simetra/compiler"
 import { FUNCTIONS_FILE_SUFFIX, SQL_DEBT_FILE } from "simetra/model"
 import { UsageError } from "./usage-error"
 
@@ -12,7 +12,7 @@ import { UsageError } from "./usage-error"
 const METADATA_SUFFIXES = [
   ".meta.json",
   ".sql",
-  ".module.ts",
+  ...OBJECT_CODE_SUFFIXES,
   FUNCTIONS_FILE_SUFFIX,
 ]
 export const isMetadataFile = (key: string): boolean =>

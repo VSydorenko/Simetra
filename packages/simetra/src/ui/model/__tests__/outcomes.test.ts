@@ -1,8 +1,35 @@
 import { describe, expect, it } from "vitest"
-import { consequenceText, errorCodeOf, offersReadRetry } from "simetra/ui/model"
+import {
+  applicationReason,
+  consequenceText,
+  errorCodeOf,
+  offersReadRetry,
+} from "simetra/ui/model"
 
 const key = (code: Parameters<typeof consequenceText>[0]["code"]) =>
   consequenceText({ code }).key
+
+describe("причина словами застосунку", () => {
+  const both = { uk: "Клієнт закритий", en: "The client is closed" }
+  const code = "command.rejected"
+  const fate = "not_applied"
+  it.each<[string, object, string, string | undefined]>([
+    ["мовою людини", { code, fate, message: both }, "uk", both.uk],
+    ["запасною англійською", { code, fate, message: both }, "de", both.en],
+    ["єдиною мовою", { code, fate, message: { uk: both.uk } }, "en", both.uk],
+    ["без тексту", { code, fate }, "uk", undefined],
+    ["доля старша", { code, fate: "unknown", message: both }, "uk", undefined],
+    // `message` помилки рантайму даних — рядок для розробника.
+    [
+      "помилка рантайму даних",
+      Object.assign(new Error("dev"), { code: "data.key-busy", fate }),
+      "uk",
+      undefined,
+    ],
+  ])("%s", (_, error, locale, expected) => {
+    expect(applicationReason(error as never, { locale })).toBe(expected)
+  })
+})
 
 describe("таблиця наслідків", () => {
   it.each([

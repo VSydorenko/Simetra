@@ -17,12 +17,12 @@ import { fieldKind, type MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import {
   HostFieldEditor,
-  RefView,
   isObjectRef,
   labelBy,
   type FieldColumn,
 } from "../fields"
 import { inputRefusalText } from "../fields/input-refusal"
+import { RecordWords } from "../fields/record-words"
 import { pickableTarget, type RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -358,7 +358,11 @@ function ConditionValue(props: {
                 createElement(
                   "span",
                   { className: "simetra-chip__text" },
-                  createElement(RefView, { attribute, value: item, rowScope })
+                  createElement(RecordWords, {
+                    attribute,
+                    value: item,
+                    rowScope,
+                  })
                 ),
                 createElement(
                   "button",

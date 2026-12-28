@@ -1037,6 +1037,7 @@ describe("a confirmed row is the only stored base (client-write.md «update: б�
     const core = createCore({
       subject: "u1",
       sortLanguage: "en-US",
+      timezone: "UTC",
       source,
       index: fake.index,
       log: () => {},

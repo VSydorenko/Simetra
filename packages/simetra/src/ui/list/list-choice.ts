@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { CatalogEntry, CatalogInterfaceObject } from "simetra/model"
 import type { FieldColumn } from "../fields"
 import type { ChosenDocumentChoice } from "../settings/chosen-document"
 import type { SettingsError } from "../settings/documents"
-import { chosenColumns, usualColumns } from "./list-columns"
+import { chosenColumns, type OfferedColumns } from "./list-columns"
 
 /** Why the choice cannot be changed now, and what a person can do about it. */
 export type ChoiceProblem =
@@ -39,11 +38,11 @@ export interface ListChoice {
 
 /**
  * The columns of a list by the choice of the person. What the person has just
- * chosen stays on the screen whatever happens to the write.
+ * chosen stays on the screen whatever happens to the write. `offered` is a
+ * stable value: the columns are computed again with another one.
  */
 export function useListChoice(
-  entry: CatalogEntry,
-  presentation: CatalogInterfaceObject | undefined,
+  offered: OfferedColumns,
   choice: ChosenDocumentChoice<"listVariant">
 ): ListChoice {
   // Перечитування не скидає показаного: доки воно йде, діє прочитане раніше.
@@ -65,9 +64,9 @@ export function useListChoice(
       own === undefined && current.state === "reading"
         ? undefined
         : ids === undefined
-          ? usualColumns(entry, presentation)
-          : chosenColumns(entry, presentation, ids).shown,
-    [entry, presentation, own, current.state, ids]
+          ? offered.usual
+          : chosenColumns(offered, ids).shown,
+    [offered, own, current.state, ids]
   )
 
   const { available } = choice
@@ -126,12 +125,12 @@ export function useListChoice(
     (next: readonly FieldColumn[]) => {
       const shown = next.flatMap(({ attribute }) => attribute.id ?? [])
       // Колонку, якої ця збірка не знає, зберігаємо: її може знати новіша.
-      const { unknown } = chosenColumns(entry, presentation, stored ?? [])
+      const { unknown } = chosenColumns(offered, stored ?? [])
       turn.current++
       unsaved.current = [...shown, ...unknown]
       setOwn(unsaved.current)
     },
-    [entry, presentation, stored]
+    [offered, stored]
   )
 
   const problem = ((): ChoiceProblem | undefined => {

@@ -4,7 +4,7 @@
 // який нічого не знаходить, нічого й не довів би.
 import { join } from "node:path"
 import { randomBytes } from "node:crypto"
-import { appendFile, mkdir, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, readdir, writeFile } from "node:fs/promises"
 import { afterAll, describe, expect, it } from "vitest"
 import {
   copyTemplate,
@@ -106,6 +106,12 @@ describe("production build content", () => {
       centrifugeInServer: {},
       serverInClient: {},
     })
+    // Код форми накладної — власний файл браузера, який вантажать за потребою:
+    // генерований `#metadata/…` розв'язано, а `serverInClient` вище судить і його
+    const assets = await readdir(join(dir, ".output/public/assets"))
+    expect(
+      assets.filter((name) => /^GoodsIssue\.form-.+\.js$/.test(name))
+    ).toHaveLength(1)
     // Кожен серверний маркер справді є в серверному бандлі: інакше «відсутній
     // у клієнтському» нічого б не довело (маркер, якого немає ніде, не бачить витоку)
     const server = await findNeedles(

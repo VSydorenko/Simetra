@@ -4,6 +4,7 @@ import {
   opened,
   shownPages,
   visited,
+  withChoice,
   without,
   type OpenPage,
   type RecordRef,
@@ -74,4 +75,22 @@ it("the recent records: the last visited first, once, at most 20", () => {
   expect(keys(all).slice(0, 3)).toEqual(["p5", "p20", "p19"])
   expect(keys(all)).not.toContain("p0")
   expect(visited(all, ref("p5"))).toBe(all)
+})
+
+describe("what is chosen in an open report", () => {
+  const settings = { variant: "v" } as unknown as NonNullable<
+    OpenPage["settings"]
+  >
+  const off = [{ where: { attribute: "f", op: "isNull" as const } }]
+  const report = ref("r", "Report.Sales")
+
+  it("a filter switched off is kept, also when the settings did not change", () => {
+    const pages = opened([], report, { settings })
+    const kept = withChoice(pages, report, { settings, off })
+    expect(kept).toEqual([{ ...report, used: 1, settings, off }])
+    expect(withChoice(kept, report, { settings, off })).toBe(kept)
+    // Наступне відвідування сторінки його не губить.
+    expect(opened([...kept, ...open("a")], report)[0]).toMatchObject({ off })
+    expect(withChoice(kept, report, { settings, off: [] })).toEqual(pages)
+  })
 })

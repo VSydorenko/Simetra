@@ -36,6 +36,11 @@ async function seedSales(app: App) {
     description: "ТОВ «Гранд-Буд»",
     owner: app.users.b.id,
   })
+  // Видаткову з контрагентом проводять лише з договором
+  const deal = async (owner: string) => ({
+    client: owner,
+    contract: await make("Contract", { description: "Договір", owner }),
+  })
   const post = async (
     name: string,
     values: Record<string, unknown>,
@@ -49,6 +54,8 @@ async function seedSales(app: App) {
         tabularSections: {
           lines: lines.map(([product, quantity]) => ({
             ...{ ref: randomUUID(), product, quantity },
+            // Без ціни проведення видаткової відмовить
+            ...(name === "GoodsIssue" ? { price: "10" } : {}),
           })),
         },
       },
@@ -65,13 +72,15 @@ async function seedSales(app: App) {
       description: `Покупець ${String(i + 10)}`,
       owner: app.users.b.id,
     })
-    await post("GoodsIssue", { date: "2025-05-05T09:00:00Z", client: buyer }, [
+    const sold = { date: "2025-05-05T09:00:00Z", ...(await deal(buyer)) }
+    await post("GoodsIssue", sold, [
       [bolt, "2"],
       [nut, "1"],
     ])
   }
   // Перша година березня в Києві — ще лютий за Гринвічем
-  await post("GoodsIssue", { date: "2025-02-28T22:30:00Z", client }, [
+  const winter = { date: "2025-02-28T22:30:00Z", ...(await deal(client)) }
+  await post("GoodsIssue", winter, [
     [bolt, "7"],
     [nut, "5"],
   ])
@@ -236,6 +245,77 @@ for (const width of [1280, 390])
         .click()
       await expect(page).toHaveURL(/\/products\/|\/reports\/sales/)
       await expect(menu.locator('[data-object="Report.Sales"]')).toHaveCount(1)
+    } finally {
+      await context.close()
+    }
+  })
+
+for (const width of [1280, 390])
+  test(`a client on the screen: only its numbers, off and on, after a reload (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    try {
+      const page = await context.newPage()
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await expect(page).toHaveURL(REPORT_URL)
+      await choosePeriod(page, "01.01.2025", "31.12.2025")
+      // Аркуш малює лише видиме, тож свідчить перший рядок, а не «Разом»
+      const first = async () => (await lines(page))[0]
+      const OTHER = "Покупець 10|3,000"
+      const mark = page.getByRole("checkbox", { name: "Клієнт" })
+      const value = page.getByRole("button", { name: /^Клієнт: / })
+      await expect(mark).toBeDisabled()
+
+      await value.click()
+      await page.getByRole("combobox", { name: "Клієнт" }).fill("ТОВ «Гранд")
+      await page.getByRole("option", { name: "ТОВ «Гранд-Буд»" }).click()
+      await page.getByRole("button", { name: "Застосувати" }).click()
+      await expect(value).toHaveText("Клієнт: ТОВ «Гранд-Буд»")
+      await expect(mark).toBeChecked()
+      await form(page)
+      await expect.poll(() => lines(page)).toEqual(SALES)
+      await expect(page.locator(".simetra-sheet__about")).toContainText(
+        "ВідбірКлієнт одне з ТОВ «Гранд-Буд»"
+      )
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth
+        )
+      ).toBe(0)
+
+      // Вимкнений нічого не формує сам, а значення тримає й після F5
+      await mark.uncheck()
+      await expect(page.getByText("Налаштування змінено")).toBeVisible()
+      expect(await lines(page)).toEqual(SALES)
+      await page.reload()
+      await page.waitForSelector("html[data-hydrated]")
+      await expect(mark).not.toBeChecked()
+      await expect(value).toHaveText("Клієнт: ТОВ «Гранд-Буд»")
+      await form(page)
+      await expect.poll(first).toBe(OTHER)
+      await mark.check()
+      await form(page)
+      await expect.poll(() => lines(page)).toEqual(SALES)
+
+      // «Змінений» — перший; сам варіант вертає його відбори, а період лишає
+      const own = "За клієнтами й товарами"
+      if (width < 760) {
+        const variant = page.getByRole("combobox", { name: "Варіант звіту" })
+        await expect(variant).toContainText("Змінений")
+        await variant.click()
+        await page.getByRole("option", { name: own }).click()
+      } else {
+        const group = page.getByRole("group", { name: "Варіант звіту" })
+        await expect(group.getByRole("button").first()).toHaveText("Змінений")
+        await group.getByRole("button", { name: own }).click()
+      }
+      await expect.poll(first).toBe(OTHER)
+      await expect(value).toHaveText("Клієнт: Не вибрано")
+      await expect(page.getByText("Змінений")).toHaveCount(0)
     } finally {
       await context.close()
     }

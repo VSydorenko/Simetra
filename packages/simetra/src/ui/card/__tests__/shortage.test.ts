@@ -108,6 +108,17 @@ it("текст застосунку й доля запису лишаються 
   )
 })
 
+it("причина застосунку стоїть перед реченням, старша за translate, а доля — за неї", () => {
+  const message = { uk: "Замовте товар на складі.", en: "Order more." }
+  const own: Translate = (key) =>
+    key === "outcome.rejected" ? "Склад порожній." : undefined
+  expect(said([product], { message })).toBe(`${message.uk} ${BOLT}`)
+  expect(said([product], { message }, own)).toBe(`${message.uk} ${BOLT}`)
+  expect(said([product], { message, fate: "unknown" } as never)).toBe(
+    `${uk["outcome.fateUnknown"]} ${BOLT}`
+  )
+})
+
 it("невідомий регістр: лишається загальний текст", () => {
   const shortage = {
     register: { kind: "AccumulationRegister", name: "Cash" },

@@ -1,3 +1,4 @@
+import type { LocalizedString } from "../schemas/localized-string"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { ObjectOperation, Operation } from "./operation"
 import type { ReadResultOf, ServerReadQuery } from "./read"
@@ -25,7 +26,14 @@ export type WrittenRow<E> = EntityHeader<E> & {
  * `ctx.mark`.
  */
 export interface Draft<E> {
-  /** Attributes only: a tabular section goes to `tabularSections`. */
+  /**
+   * Attributes only: a tabular section goes to `tabularSections`. They are the
+   * input of the command, not the row: the `date` of a document is absent when
+   * the caller omitted it, or a day `YYYY-MM-DD` without a time, because the
+   * database gives the moment later, on the write. The hook may set a moment or
+   * a day, or remove the date: on create that is the current time, on update
+   * the date stays as it was.
+   */
   values?: Partial<EntityHeader<E>>
   /** Whole section arrays of the operation; `deleteIds` is not part of the draft. */
   tabularSections?: Record<string, Record<string, unknown>[]>
@@ -90,6 +98,16 @@ export interface HookContext {
    * virtual table, a resource of that register, and exactly the key columns of
    * the table, with values of their types. Any other `shortage` is a hook
    * anomaly (`command.internal`).
+   *
+   * `message` is the reason in the words of the application: the form shows it
+   * at the place `path` names, an agent gets it too. One short sentence, at
+   * most 500 characters in each given language; a longer or a blank one is a
+   * hook anomaly. It must hold no data that the author of the request may not
+   * see. `code` is a constant without values: it goes to the journal.
+   *
+   * In a phase started by `ctx.run` the refusal carries no `path`: the form of
+   * the outer command would put it at its own field. In a phase of a row a
+   * deletion mark spreads to, only `code` reaches the caller, as `reason`.
    */
   reject(code: string, options?: RejectOptions): never
   afterCommit(fn: () => unknown): void
@@ -127,6 +145,8 @@ export interface RejectOptions {
   /** Path of an attribute or section of the object of the phase. */
   path?: string
   shortage?: Shortage
+  /** The reason in the words of the application, shown as it is. */
+  message?: LocalizedString
 }
 
 /**

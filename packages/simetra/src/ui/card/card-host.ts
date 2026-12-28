@@ -76,6 +76,7 @@ import { useCardForm } from "./use-card-form"
 import { CardMenu } from "./mark-deletion"
 import { QuestionDialog } from "./question-dialog"
 import { takeFocus } from "./focus-handover"
+import { FormCodeNotice, useFormCode } from "./form-code"
 import { useOpenTab } from "./open-tab"
 import {
   FormBody,
@@ -275,15 +276,22 @@ function Field(props: {
   card: UseRowResult
   draft: FormState
   /** Takes the input of the field, or says on the card that it was not taken. */
-  onInput(field: string, value: unknown, error?: CommandError): void
+  onInput(
+    field: string,
+    value: unknown,
+    error?: CommandError,
+    done?: boolean
+  ): void
+  /** The person completed what they typed. */
+  onCommit(this: void): void
   rowScope: RowScope | null | undefined
   /** The targets of the card are not read yet: see `useRefsReading`. */
   refsReading: boolean
   posting: PostingRights | undefined
   needs: FieldNeeds
 }): ReactElement {
-  const { object, column, shown, card, draft, onInput, rowScope, refsReading } =
-    props
+  const { object, column, shown, card, draft, onInput, rowScope } = props
+  const { onCommit, refsReading } = props
   const { attribute, name } = column
   const { title } = useTexts()
   const unread = isUnread(column, draft)
@@ -312,7 +320,12 @@ function Field(props: {
     createElement(FieldFrame, {
       label: title(`catalog.${object}.${name}`, attribute.title, name),
       labelBy: labelBy(attribute),
-      required: requiredFor(attribute),
+      // Дату з `autotime` у новому записі поставить сервер, а в збереженому
+      // порожньою вона не лишається.
+      required:
+        attribute.autotime === true && props.id !== undefined
+          ? "save"
+          : requiredFor(attribute),
       // Біля поля — його відмова: кодек T0, `command.invalid` з `path` чи обмеження бази.
       error:
         error === undefined
@@ -334,7 +347,9 @@ function Field(props: {
                   rowScope,
                   record: { key: props.id, values: draft.values },
                   target,
-                  onChange: (next, codec) => onInput(name, next, codec),
+                  onChange: (next, codec, done) =>
+                    onInput(name, next, codec, done),
+                  onCommit,
                 })
               )
           : box(
@@ -1011,9 +1026,9 @@ function useRefusalFocus(
 }
 
 /**
- * While the pointer is down a new refusal takes no place: the field left by the
- * press says it at once, and the button under the pointer would move away
- * before the click.
+ * While the pointer is down a new refusal takes no place, nor does the notice of
+ * the form code: the field left by the press says it at once, and the button
+ * under the pointer would move away before the click.
  */
 function useHeldLayout(root: RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -1023,7 +1038,7 @@ function useHeldLayout(root: RefObject<HTMLElement | null>) {
         return
       // Ті, що вже стоять, місце тримають: без них форма зсунулась би вгору.
       for (const shown of card.querySelectorAll<HTMLElement>(
-        ".simetra-field__error"
+        ".simetra-field__error, .simetra-card__form-code"
       ))
         shown.dataset.settled = ""
       card.dataset.pressing = ""
@@ -1222,15 +1237,21 @@ export function CardScreen(props: {
   // Відмову вводу людина мусить побачити: поле на той час уже показує інше.
   const [inputLost, setInputLost] = useState(false)
   const leaving = useNavigation().useLeaving()
-  const change = (changes: readonly FormChange[]) => {
+  const change = (changes: readonly FormChange[], done?: boolean) => {
     // Відкритий перелік вибору — портал `body`: `inert` картки його не дістає.
     if (leaving) return false
-    const taken = draft.change(changes).every((answer) => answer === "ok")
+    const taken = draft.change(changes, done).every((answer) => answer === "ok")
     setInputLost(!taken)
     return taken
   }
-  const onInput = (field: string, value: unknown, error?: CommandError) =>
-    change([{ field, value, ...(error === undefined ? {} : { error }) }])
+  const onInput = (
+    field: string,
+    value: unknown,
+    error?: CommandError,
+    done?: boolean
+  ) =>
+    change([{ field, value, ...(error === undefined ? {} : { error }) }], done)
+  const onCommit = () => form.commit()
   const { error, fieldErrors } = draft
   const columnOf = (field: string) => fields.find(({ name }) => name === field)!
   const sectionNamed = (section: string) =>
@@ -1293,6 +1314,7 @@ export function CardScreen(props: {
     // Картка стала на місце форми свого запису: фокус — туди, де він був.
     if (id !== undefined && !creating) takeFocus(object, id, root.current)
   }, [object, id, creating, root])
+  const loadFailure = useFormCode(object, form)
   const actions = useRef<HTMLDivElement | null>(null)
   // Дія чи відкритий вибір зникли — фокус лишається в картці.
   const onFocus = useReturnFocus(() => () => [root.current])
@@ -1403,6 +1425,12 @@ export function CardScreen(props: {
           createElement(Skeleton, { lines: 6 })
         )
       : null,
+    withFields
+      ? createElement(FormCodeNotice, {
+          load: loadFailure,
+          handlerFailed: draft.handlerFailed,
+        })
+      : null,
     !withFields
       ? null
       : createElement(FormBody, {
@@ -1426,6 +1454,7 @@ export function CardScreen(props: {
               card,
               draft,
               onInput,
+              onCommit,
               rowScope,
               refsReading,
               posting,
@@ -1460,6 +1489,7 @@ export function CardScreen(props: {
                   rowScope,
                   header: draft.values,
                   change,
+                  commit: onCommit,
                 }),
                 lines.server === undefined
                   ? null
