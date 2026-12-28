@@ -2458,7 +2458,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             ? `Function ${p.function} at line ${p.line} is written in a language other than sql and plpgsql`
             : p.statement === "unread"
               ? `Function ${p.function} at line ${p.line} has a part the compiler could not read`
-              : `Function ${p.function} at line ${p.line} runs ${p.statement}, which a function body may not run`,
+              : p.statement === "longText"
+                ? `Function ${p.function} at line ${p.line} has a string, comment or quoted text too long for the compiler to read; the function itself may be correct`
+                : `Function ${p.function} at line ${p.line} runs ${p.statement}, which a function body may not run`,
     uk: (p) =>
       p.statement === "nonLiteralExecute"
         ? `Функція ${p.function} у рядку ${p.line} виконує EXECUTE нелітерального тексту`
@@ -2468,10 +2470,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             ? `Функція ${p.function} у рядку ${p.line} написана мовою, іншою за sql і plpgsql`
             : p.statement === "unread"
               ? `Функція ${p.function} у рядку ${p.line} має частину, яку компілятор не прочитав`
-              : `Функція ${p.function} у рядку ${p.line} виконує ${p.statement}, якого тілу функції виконувати не можна`,
+              : p.statement === "longText"
+                ? `Функція ${p.function} у рядку ${p.line} має рядок, коментар чи текст у лапках, задовгий для читання компілятором; сама функція може бути справною`
+                : `Функція ${p.function} у рядку ${p.line} виконує ${p.statement}, якого тілу функції виконувати не можна`,
     hint: {
-      en: "The body of a function or procedure, in any .sql file and in SQL debt too, runs only allowlisted statements: SELECT, INSERT, UPDATE, DELETE, MERGE, LOCK, SET LOCAL, CALL, NOTIFY, REFRESH MATERIALIZED VIEW of a view of the model, DO, and temporary tables of the body itself (CREATE TEMP TABLE … ON COMMIT DROP and their DROP). The text of a literal EXECUTE and a DO block follow the same list. A non-literal EXECUTE, a call of a function that executes SQL text (query_to_xml, ts_stat, dblink, cron.schedule and the like), another language or a part the compiler cannot read cannot be judged, so they are refused too. Rewrite the function without the statement or move the change into metadata or a migration.",
-      uk: "Тіло функції чи процедури, у будь-якому файлі .sql і в боргу теж, виконує лише оператори з дозвільного переліку: SELECT, INSERT, UPDATE, DELETE, MERGE, LOCK, SET LOCAL, CALL, NOTIFY, REFRESH MATERIALIZED VIEW подання моделі, DO і тимчасові таблиці самого тіла (CREATE TEMP TABLE … ON COMMIT DROP та їхній DROP). Текст літерального EXECUTE і блок DO — за тим самим переліком. Нелітеральний EXECUTE, виклик функції, що виконує текст SQL (query_to_xml, ts_stat, dblink, cron.schedule тощо), іншу мову чи частину, яку компілятор не прочитав, судити неможливо, тож вони теж заборонені. Перепишіть функцію без цього оператора або перенесіть зміну в метадані чи міграцію.",
+      en: "The body of a function or procedure, in any .sql file and in SQL debt too, runs only allowlisted statements: SELECT, INSERT, UPDATE, DELETE, MERGE, LOCK, SET LOCAL, CALL, NOTIFY, REFRESH MATERIALIZED VIEW of a view of the model, DO, and temporary tables of the body itself (CREATE TEMP TABLE … ON COMMIT DROP and their DROP). The text of a literal EXECUTE and a DO block follow the same list. A non-literal EXECUTE, a call of a function that executes SQL text (query_to_xml, ts_stat, dblink, cron.schedule and the like), another language or a part the compiler cannot read cannot be judged, so they are refused too. A plain '…' string may have any length; split any other text longer than about 300 characters (a comment, $…$, E'…', a quoted name) into shorter parts. Otherwise rewrite the function without the statement or move the change into metadata or a migration.",
+      uk: "Тіло функції чи процедури, у будь-якому файлі .sql і в боргу теж, виконує лише оператори з дозвільного переліку: SELECT, INSERT, UPDATE, DELETE, MERGE, LOCK, SET LOCAL, CALL, NOTIFY, REFRESH MATERIALIZED VIEW подання моделі, DO і тимчасові таблиці самого тіла (CREATE TEMP TABLE … ON COMMIT DROP та їхній DROP). Текст літерального EXECUTE і блок DO — за тим самим переліком. Нелітеральний EXECUTE, виклик функції, що виконує текст SQL (query_to_xml, ts_stat, dblink, cron.schedule тощо), іншу мову чи частину, яку компілятор не прочитав, судити неможливо, тож вони теж заборонені. Простий рядок '…' може мати будь-яку довжину; інший текст, довший за приблизно 300 знаків (коментар, $…$, E'…', ім'я в лапках), поділіть на коротші частини. Інакше перепишіть функцію без цього оператора або перенесіть зміну в метадані чи міграцію.",
     },
   },
   "sql.function-body-session-setting": {

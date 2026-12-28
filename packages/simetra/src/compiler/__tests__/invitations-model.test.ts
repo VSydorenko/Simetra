@@ -498,7 +498,7 @@ describe("rights.invitation-issuer-dimension", () => {
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "04c9a78eb2f0d027ef17a989bc96f28fb9822ffac04760499c1aa73aafb1e258"
+    "9b71419fd30ab02f2a1462d7d8d10c7c7e3915a73c128cf78d81276b74bceefe"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"

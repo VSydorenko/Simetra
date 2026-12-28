@@ -423,6 +423,49 @@ describe("loadPlpgsqlParser", () => {
     ).toBe(true)
   })
 
+  // Сканер бібліотеки обриває відповідь на лексемі понад ~2 КБ. Псевдонім і
+  // ініціалізатор запису беруться лише з лексем і їхніх зсувів у байтах.
+  const afterLiteral = (literal: string) =>
+    fn(
+      `DECLARE\n  a text := ${literal};\n  Shadow ALIAS FOR NEW;\n  r record := ROW('ї', 1);\nBEGIN RETURN NEW; END`
+    )
+  it.each([
+    ["1 000 characters", `'${"x".repeat(1000)}'`],
+    ["10 000 characters", `'${"x".repeat(10_000)}'`],
+    ["Cyrillic", `'${"ґ".repeat(10_000)}'`],
+    ["doubled quotes", `'${"it''s ".repeat(2000)}'`],
+    ["backslashes", `'${'\\"'.repeat(3000)}\\'`],
+    ["two literals", `'${"x".repeat(9000)}' || '${"ї".repeat(9000)}'`],
+    [
+      "an apostrophe in a comment before it",
+      `/* it's */ -- it's\n '${"x".repeat(9000)}'`,
+    ],
+    ["text of an alias", `'${"x".repeat(9000)}; inner ALIAS FOR new; '`],
+    ["text of the filler", `'simetra_long_literal0${"x".repeat(9000)}'`],
+  ])("reads what follows a long literal: %s", (_, literal) => {
+    const r = parsed(afterLiteral(literal))
+    expect(r.aliases).toEqual(["shadow"])
+    expect(r.unreadLines).toEqual([])
+    expect(
+      r.statements.flatMap((s) => s.expressions.map((e) => e.query))
+    ).toContain("ROW('ї', 1)")
+  })
+
+  // Замінити довгий рядок можна лише там, де сканер доводить простий рядок.
+  it.each([
+    ["a block comment", `/* '${"x".repeat(9000)}' */ ''`],
+    ["a nested comment", `/* /* */ '${"x".repeat(9000)}' */ ''`],
+    ["a dollar-quoted text", `$q$ '${"x".repeat(9000)}' $q$`],
+    ["an escape string", `E'${"x".repeat(9000)}'`],
+    ["a quoted name", `(SELECT 1 AS "'${"x".repeat(9000)}'")`],
+    ["a continued string", `'${"x".repeat(9000)}'\n'${"x".repeat(9000)}'`],
+  ])("refuses a long text it cannot prove to be a literal: %s", (_, text) => {
+    expect(parse(afterLiteral(text))).toMatchObject({
+      ok: false,
+      unscanned: true,
+    })
+  })
+
   it("caches results by text", () => {
     const sql = fn("BEGIN RETURN NEW; END")
     expect(parse(sql)).toBe(parse(sql))

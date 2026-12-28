@@ -107,7 +107,12 @@ export interface PlpgsqlExpression {
  */
 export type PlpgsqlParse =
   | { readonly ok: true; readonly fn: PlpgsqlFunction }
-  | { readonly ok: false; readonly message: string }
+  | {
+      readonly ok: false
+      readonly message: string
+      /** Postgres тіло прочитав, а сканер — ні: функція справна, не прочитали її ми. */
+      readonly unscanned?: true
+    }
   /** Мова не plpgsql: тіла немає, нічого розбирати. */
   | { readonly ok: true; readonly fn: undefined }
 
@@ -173,10 +178,15 @@ function parseFunction(sql: string): PlpgsqlParse {
   }
   const source = bodySource(sql)
   // Тіло, яке Postgres уже розібрав, сканер теж прочитає; якщо ж ні, —
-  // нерозбірне тіло чесніше за порожній список псевдонімів чи пропущений
+  // непрочитане тіло чесніше за порожній список псевдонімів чи пропущений
   // ініціалізатор запису.
   if (source === undefined) {
-    return { ok: false, message: "PL/pgSQL body does not compile" }
+    return {
+      ok: false,
+      message:
+        "PL/pgSQL body has a string, comment or quoted text too long to scan",
+      unscanned: true,
+    }
   }
   return {
     ok: true,
@@ -185,6 +195,73 @@ function parseFunction(sql: string): PlpgsqlParse {
       aliases: aliasesOf(source.tokens),
     },
   }
+}
+
+const utf8 = new TextEncoder()
+
+/**
+ * Коментар, квотоване ім'я чи простий рядок. Вираз лише шукає кандидатів на
+ * заміну: чи кандидат справді рядок, доводить сканер Postgres.
+ */
+const QUOTED = /--[^\n]*|\/\*[\s\S]*?\*\/|"[^"]*"|'(?:[^']|'')*'/g
+
+/**
+ * Рядок від цієї довжини замінюється: обгортка обриває відповідь на лексемі,
+ * довшій за ~2 КБ в екранованому вигляді, а знак дає до шести байтів.
+ */
+const LONG_LITERAL = 256
+
+/**
+ * Лексеми тексту без коментарів. Сканер обгортки не читає довгої лексеми, тож
+ * після його збою довгі рядки замінює короткий заповнювач. Заміна чинна, лише
+ * коли сканер віддав заповнювач окремою рядковою лексемою на його місці: тоді
+ * там справді був простий рядок, а не коментар, `$…$`, ім'я чи `E'…'`.
+ * Без такого доказу текст непрочитаний — `undefined`.
+ */
+function scan(source: string): BodyToken[] | undefined {
+  const tokensOf = (text: string) =>
+    scanSync(text).tokens.filter(
+      (t) => t.tokenName !== "SQL_COMMENT" && t.tokenName !== "C_COMMENT"
+    )
+  try {
+    return tokensOf(source)
+  } catch {
+    // Далі — той самий текст без довгих рядків.
+  }
+  let filler = "simetra_long_literal"
+  while (source.includes(filler)) filler += "_"
+  const literals: { start: number; text: string; short: string }[] = []
+  let length = 0
+  let from = 0
+  let shortened = ""
+  for (const { 0: text, index } of source.matchAll(QUOTED)) {
+    if (!text.startsWith("'") || text.length < LONG_LITERAL) continue
+    const before = source.slice(from, index)
+    length += utf8.encode(before).length
+    const short = `'${filler}${literals.length}'`
+    literals.push({ start: length, text, short })
+    shortened += before + short
+    length += short.length
+    from = index + text.length
+  }
+  if (literals.length === 0) return undefined
+  let shift = 0
+  let next = 0
+  const tokens = tokensOf(shortened + source.slice(from)).map((token) => {
+    const literal = literals[next]
+    const start = token.start + shift
+    if (
+      literal === undefined ||
+      token.tokenName !== "SCONST" ||
+      token.start !== literal.start ||
+      token.text !== literal.short
+    )
+      return { text: token.text, start, end: token.end + shift }
+    next++
+    shift += utf8.encode(literal.text).length - literal.short.length
+    return { text: literal.text, start, end: token.end + shift }
+  })
+  return next === literals.length ? tokens : undefined
 }
 
 /** Лексема рядкового тіла: зсуви — у байтах UTF-8, як їх дає сканер. */
@@ -206,10 +283,8 @@ function bodySource(
   try {
     const source = functionBodyText(sql)
     if (source === undefined) return { tokens: [], bytes: new Uint8Array() }
-    const tokens = scanSync(source).tokens.filter(
-      (t) => t.tokenName !== "SQL_COMMENT" && t.tokenName !== "C_COMMENT"
-    )
-    return { tokens, bytes: new TextEncoder().encode(source) }
+    const tokens = scan(source)
+    return tokens && { tokens, bytes: utf8.encode(source) }
   } catch {
     return undefined
   }
