@@ -3,16 +3,18 @@ import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
 import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
 import { Skeleton } from "../primitives/skeleton"
-import { READS, titleOf } from "../record-title"
+import { READS, titleOf, useRecordTitle } from "../record-title"
+import { useSingularTitles } from "../card/record-heading"
 import { FieldView, RefView } from "./field"
 import { useRefLabel } from "./ref-field"
-import { refPresentation } from "./ref-presentation"
 import type { RowScope } from "./ref-search"
 
 export interface RecordWordsProps {
   attribute: CatalogEntryAttribute
   value: unknown
   rowScope: RowScope | null
+  /** The field takes several kinds: the words start with the kind of the record. */
+  ofPair?: boolean
 }
 
 /**
@@ -35,6 +37,8 @@ function RecordName(
 ): ReactElement {
   const { attribute, value, rowScope, entry } = props
   const { message } = useTexts()
+  const recordTitle = useRecordTitle()
+  const singular = useSingularTitles()
   const { right, card } = useRefLabel(
     ...([entry, attribute, value, rowScope, undefined] as const)
   )
@@ -45,18 +49,15 @@ function RecordName(
       ? ({ state: "denied" } as const)
       : right === "awaiting-snapshot"
         ? ({ state: "reading" } as const)
-        : titleOf({ row, read: READS[status], isStale }, entry, (of) => {
-            if (of === undefined || of.state === "hidden") return undefined
-            if (of.state === "removed") return undefined
-            const text = refPresentation(of, entry)
-            return text === of.key ? message("card.unnamed") : text
-          })
+        : titleOf({ row, read: READS[status], isStale }, entry, recordTitle)
   if (title.state === "reading") return createElement(Skeleton, { lines: 1 })
   return createElement(FieldView, {
     attribute,
     value:
       title.state === "named"
-        ? title.text
+        ? props.ofPair === true
+          ? `${singular(entry)} ${title.text}`
+          : title.text
         : message(
             title.state === "unreadable"
               ? "record.unreadable"

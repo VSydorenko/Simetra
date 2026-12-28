@@ -8,6 +8,7 @@ import {
 } from "simetra/data/react"
 import {
   reportName,
+  reportSettingsFit,
   reportVariantSettings,
   type CatalogEntryReport,
 } from "simetra/model"
@@ -27,10 +28,13 @@ export interface ReportScreenOptions extends ReportStart {
    * know it yet: the report shows its first variant and cannot be formed.
    */
   instance?: string | null
+  /** Beside each fixed filter: where it comes from, such as «from the card». */
+  fixedNote?: string | undefined
   /**
    * The report forms itself once, when it is shown for the first time and the
    * person may use it. Numbers removed with a right or to free the memory do not
-   * come back by themselves.
+   * come back by themselves. A report that has not what `initial` names does not
+   * form itself: its first variant is not what was asked for.
    */
   auto?: boolean
 }
@@ -44,6 +48,9 @@ export interface ReportScreen {
   /** What is chosen: the settings and the filters switched off. */
   readonly choice: ReportChoice
   readonly fixed: NonNullable<ReportStart["fixed"]>
+  readonly fixedNote: string | undefined
+  /** The report has not what `initial` named and shows its first variant. */
+  readonly isOutdated: boolean
   /** The variant the settings started from. */
   readonly variant: Variant
   /** The rows of the list of variants; «Changed» stands first when there is one. */
@@ -76,6 +83,7 @@ const NONE: ReportScreen["fixed"] = []
  */
 export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const { instance = ONLY_ONE, initial, fixed = NONE, auto = false } = options
+  const { fixedNote } = options
   const { entry } = useCatalogReport(options.report)
   const { message, title } = useTexts()
   const report = useReport(entry, instance ?? undefined, { initial, fixed })
@@ -83,10 +91,19 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const choice = useMemo(() => ({ settings, off }), [settings, off])
   const right = useCan("use", options.report)
   const canForm = right === "allowed" || right === "server-decides"
+  // За першим кадром екземпляра: далі місце каже вже збережений перший варіант.
+  const judged = useRef<{ of: string; isOutdated: boolean }>(undefined)
+  if (instance !== null && judged.current?.of !== instance)
+    judged.current = {
+      of: instance,
+      isOutdated:
+        initial !== undefined && !reportSettingsFit(entry, initial.settings),
+    }
+  const isOutdated = judged.current?.isOutdated === true
+  const mayForm = auto && !isOutdated && instance !== null && canForm
   useEffect(() => {
-    if (auto && isNew && instance !== null && canForm && status === "idle")
-      formNow()
-  }, [auto, isNew, instance, canForm, status, formNow])
+    if (mayForm && isNew && status === "idle") formNow()
+  }, [mayForm, isNew, status, formNow])
 
   // Набрана, а ще не віддана дата: звіт пішов би зі старим періодом.
   const ready = useRef(true)
@@ -101,8 +118,8 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const changed = isChanged(variant, settings)
   const current = changed ? CHANGED : variant.id
   return {
-    ...{ entry, report, choice, fixed, variant, current, choices },
-    ...{ form, titleOf },
+    ...{ entry, report, choice, fixed, isOutdated, variant, current, choices },
+    ...{ form, titleOf, fixedNote },
     name: title(path, entry.title, entry.name),
     variants: [
       ...(changed

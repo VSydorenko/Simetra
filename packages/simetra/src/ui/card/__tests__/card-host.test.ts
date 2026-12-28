@@ -159,6 +159,7 @@ async function opened(
     openCard: vi.fn(),
     list: (object) => () => toList(object),
     newCard: () => undefined,
+    openReport: () => undefined,
     useExitGuard: (guard) => {
       const asks = guard.unload()
       blocks.push(asks)
