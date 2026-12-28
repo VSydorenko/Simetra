@@ -128,6 +128,16 @@ describe("a whole tree", () => {
     expect(seen).toHaveBeenLastCalledWith("a2")
   })
 
+  it("another item is brought into sight before the selected one", async () => {
+    const seen: (string | null)[] = []
+    Element.prototype.scrollIntoView = function () {
+      seen.push(this.getAttribute("data-key"))
+    }
+    open(WHOLE, { isWhole: true, alsoShown: "b" }, "a1")
+    await wait()
+    expect(seen.slice(-2)).toEqual(["b", "a1"])
+  })
+
   it("Delete takes the item away and the focus stays in the tree", async () => {
     const o = open(
       WHOLE,

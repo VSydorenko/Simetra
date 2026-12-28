@@ -102,9 +102,12 @@ describe("the structure", () => {
     await wait()
     await o.press("in")
     expect(o.parts()).toEqual([{ rows: [node(1, node(2, node(3)))] }])
-    expect(o.status()).toBe("Product: level 3, 1 of 1")
-    expect(o.hint()).toBe("Product: level 3, 1 of 1")
+    expect(o.status()).toBe("“Product” is now in “Client”: 1 of 1")
+    expect(o.hint()).toBe("“Product” is now in “Client”: 1 of 1")
     expect(document.activeElement).toBe(o.button("in"))
+    expect(o.button("up").getAttribute("aria-label")).toBe(
+      en["report.noNeighbour"]
+    )
     // Далі нікуди: кнопка вимкнена, а фокус на ній.
     expect(o.button("in").getAttribute("aria-disabled")).toBe("true")
     await o.press("swapUp")

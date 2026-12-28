@@ -52,6 +52,7 @@ import {
   withKeys,
   withoutKeys,
   type StructureInsert,
+  type StructureItem,
 } from "./structure"
 import { StructureTree } from "./structure-tree"
 import { Note, useTableNames } from "./tab-parts"
@@ -126,6 +127,18 @@ function useRefusals(
     }))
     return [...issues, ...judged]
   }, [entry, catalog, settings, fixed, message])
+}
+
+/** Як зветься вибір поля: він каже, куди поле стане. */
+function insertTitle(insert: StructureInsert, item: StructureItem): MessageKey {
+  if (insert === "above") return "report.addAbove"
+  if (insert === "instead") return "report.replaceField"
+  if (insert === "newTable") return "report.newTableField"
+  if (insert === "newList" || item.kind === "report")
+    return "report.newListField"
+  if (item.kind === "side")
+    return item.side === "cols" ? "report.addToCols" : "report.addToRows"
+  return "report.addField"
 }
 
 /** What the window opens with, when an action on a cell opened it. */
@@ -379,13 +392,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     inserting === undefined
       ? null
       : createElement(FieldWindow, {
-          title: message(
-            inserting === "above"
-              ? "report.addAbove"
-              : inserting === "instead"
-                ? "report.replaceField"
-                : "report.addField"
-          ),
+          title: message(insertTitle(inserting, item)),
           choices,
           refusalOf: ({ field }) => field && refusedField(field),
           onTake: ({ field }) => {

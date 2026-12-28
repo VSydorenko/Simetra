@@ -192,6 +192,11 @@ export function StructureTree(props: {
     const siblings = items.get(item.parent ?? "")?.children ?? []
     const before = siblings[siblings.indexOf(item.key) - 1]
     switch (press) {
+      case "up":
+      case "down":
+        return siblings.length === 1
+          ? message("report.noNeighbour")
+          : message(WORDS[press])
       case "add":
         return item.kind === "report"
           ? message("report.hintAddReport")
@@ -266,13 +271,11 @@ export function StructureTree(props: {
     const place = now.get(next.selected)!
     if (one === "remove")
       return setDone(message("report.doneRemoved", { name: nameOf(item.key) }))
+    // Назви — ті, які людина бачила, коли натискала.
     const siblings = now.get(place.parent!)!.children
-    let level = 0
-    for (let up = place.parent; up !== undefined; up = now.get(up)!.parent)
-      if (now.get(up)!.kind !== "side") level += 1
     setDone(
       message("report.doneMoved", {
-        ...{ name: nameOf(item.key), level: String(level) },
+        ...{ name: nameOf(item.key), parent: nameOf(place.parent) },
         place: String(siblings.indexOf(next.selected) + 1),
         count: String(siblings.length),
       })
@@ -353,6 +356,16 @@ export function StructureTree(props: {
       ),
     }
   }
+  const table = "at" in item ? parts[item.at] : undefined
+  const emptyCols =
+    table?.cols?.length === 0
+      ? [...items.values()].find(
+          (one) =>
+            one.kind === "side" &&
+            one.side === "cols" &&
+            parts[one.at] === table
+        )?.key
+      : undefined
   const childrenOf = useMemo(
     () => (key: string) => items.get(key)?.children ?? [],
     [items]
@@ -458,6 +471,8 @@ export function StructureTree(props: {
     createElement(Tree, {
       ...{ label: message("report.structureOf"), isWhole: true },
       ...{ roots: ROOTS, childrenOf, itemOf, selected: item.key },
+      // Нова таблиця ще чекає колонок: їх видно, хоч вибрано поле рядків.
+      alsoShown: emptyCols,
       onSelect: choose,
       onDelete: () => press("remove"),
     })

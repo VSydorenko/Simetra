@@ -808,7 +808,7 @@ test("all but one client: the sale without a client stays, in the report and in 
 /** Дерево структури у вікні налаштувань; на телефоні дії стоять у меню словами. */
 function structureOf(page: Page) {
   const window = page.getByRole("dialog", { name: "Налаштування: Продажі" })
-  const choice = page.getByRole("dialog", { name: /^(Додати|Замінити)/ })
+  const choice = page.locator('[data-region="report-fields"]')
   const item = (name: string) =>
     window.getByRole("treeitem", { name, exact: true })
   const press = async (act: string, item: RegExp) => {

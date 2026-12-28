@@ -38,6 +38,8 @@ export interface TreeProps {
   /** The choice follows the focus. */
   selected: string | undefined
   onSelect(this: void, key: string): void
+  /** Another item to keep in sight with the selected one, when both fit. */
+  alsoShown?: string | undefined
   /** Everything is open and stays so: without it a person opens the items. */
   isWhole?: boolean | undefined
   /** What is open at the start; a person opens the rest. */
@@ -149,7 +151,13 @@ export function Tree(props: TreeProps): ReactElement {
       '[aria-selected="true"]'
     )
     if (row == null) return
-    row.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+    const near = { block: "nearest", inline: "nearest" } as const
+    // Вибраний — останнім: коли обидва не вміщаються, видно його.
+    if (props.alsoShown !== undefined)
+      box.current
+        ?.querySelector(`[data-key="${CSS.escape(props.alsoShown)}"]`)
+        ?.scrollIntoView?.(near)
+    row.scrollIntoView?.(near)
     if (!isFocusDue.current) return
     isFocusDue.current = false
     row.focus()

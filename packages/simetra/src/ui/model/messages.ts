@@ -411,7 +411,13 @@ export const en = {
   "report.hintRemoveAll": "Take away “{name}” and the fields inside: {count}",
   "report.hintIn": "Put inside its neighbour",
   "report.hintSwap": "Swap with",
-  "report.doneMoved": "{name}: level {level}, {place} of {count}",
+  "report.doneMoved": "“{name}” is now in “{parent}”: {place} of {count}",
+  "report.noNeighbour":
+    "Nothing to change places with: no other field beside it",
+  "report.newListField": "New list: a field",
+  "report.newTableField": "New table: a field for the rows",
+  "report.addToRows": "Add a field to the rows",
+  "report.addToCols": "Add a field to the columns",
   "report.doneRemoved": "Taken away: {name}",
   "report.fieldsLimit":
     "Rows and columns take up to {fields} fields one inside another.",
@@ -1055,7 +1061,12 @@ export const uk: Record<MessageKey, string> = {
   "report.hintRemoveAll": "Вилучити «{name}» разом із полями в ньому: {count}",
   "report.hintIn": "Підпорядкувати сусідові",
   "report.hintSwap": "Поміняти місцями з",
-  "report.doneMoved": "{name}: рівень {level}, {place} з {count}",
+  "report.doneMoved": "«{name}» тепер у «{parent}»: {place} з {count}",
+  "report.noNeighbour": "Переставити нема з чим: поруч немає іншого поля",
+  "report.newListField": "Новий список: поле",
+  "report.newTableField": "Нова таблиця: поле для рядків",
+  "report.addToRows": "Додати поле в рядки",
+  "report.addToCols": "Додати поле в колонки",
   "report.doneRemoved": "Вилучено: {name}",
   "report.fieldsLimit":
     "Рядки й колонки разом беруть до {fields} полів одне в одному.",
