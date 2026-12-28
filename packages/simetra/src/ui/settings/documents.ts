@@ -161,6 +161,12 @@ export const nameOf = (row: ValueRow, fields: DocumentFields): string => {
 /** The error of a read or of an action, as `RefusalText` takes it. */
 export type SettingsError = CommandError | DataError
 
+/** Читання не дало відповіді, тож дія нічого не писала. */
+export const NOT_READ = {
+  code: "command.unavailable",
+  fate: "not_applied",
+} as const
+
 /** Ця збірка вже не сумісна із сервером: читати й писати нічого. */
 export const STALE_CLIENT: CommandError = { code: "command.stale-client" }
 

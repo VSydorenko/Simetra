@@ -54,7 +54,7 @@ const placed = (path: readonly PropertyKey[]): readonly PropertyKey[] =>
 
 /** Чому звіт копії не візьме: спершу форма, тоді той самий суд, що в запиті. */
 function useRefusals(
-  { entry }: ReportScreen,
+  { entry, fixed }: ReportScreen,
   { settings }: SettingsDraft
 ): readonly SettingsRefusal[] {
   const { message } = useTexts()
@@ -69,7 +69,15 @@ function useRefusals(
       }))
     const of = { report: entry, catalog }
     const columns = reportColumns(of)
-    return reportSettingsRefusals(entry, settings, {
+    // Закріплений відбір іде в кожен запит, тож судиться з рештою; його місце —
+    // після вибраних, і шлях відмови вказує на вкладку відборів.
+    const asked = {
+      ...settings,
+      ...(fixed.length === 0
+        ? {}
+        : { filters: [...(settings.filters ?? []), ...fixed] }),
+    }
+    return reportSettingsRefusals(entry, asked, {
       columns,
       recorderAvailable: actionColumns(of).size === columns.size,
       // Мова не впливає на те, чи прийме умову обчислювач.
@@ -78,7 +86,7 @@ function useRefusals(
       path: placed(path),
       text: message(REASONS[reason ?? ""] ?? "report.refused"),
     }))
-  }, [entry, catalog, settings, message])
+  }, [entry, catalog, settings, fixed, message])
 }
 
 /** What the window opens with, when an action on a cell opened it. */
@@ -96,7 +104,7 @@ export function SettingsWindow(props: {
   onClose(this: void): void
 }): ReactElement {
   const { screen, start, onClose } = props
-  const { choice, variant, name, apply } = screen
+  const { choice, variant, name, apply, own } = screen
   const { message } = useTexts()
   const [initial] = useState<SettingsDraft>(() => ({
     settings: choice.settings,
@@ -148,13 +156,14 @@ export function SettingsWindow(props: {
   ]
   const refusalOf = (id: string) =>
     refusals.find((one) => tabOf(one) === id)?.text
+  /** Застосоване вибране; `undefined` — вікно лишається й каже чому. */
   const form = () => {
     const [refused] = refusals
-    if (refused !== undefined) return setTab(tabOf(refused))
-    if (!periodReady.current) return setTab("main")
-    if (pending === null) return setTab("rules")
+    if (refused !== undefined) return void setTab(tabOf(refused))
+    if (!periodReady.current) return void setTab("main")
+    if (pending === null) return void setTab("rules")
     onClose()
-    apply(pending === undefined ? draft : addRule(draft, pending))
+    return apply(pending === undefined ? draft : addRule(draft, pending))
   }
   const label = `${message("report.settingsTitle")}: ${name}`
   return createElement(
@@ -184,9 +193,37 @@ export function SettingsWindow(props: {
             refusals[0]?.text
           ),
           createElement(Button, { onClick: close }, message("action.cancel")),
+          // Шлях один: спершу застосувати, тоді зберегти застосоване.
+          own.canCreate
+            ? createElement(
+                Button,
+                {
+                  "data-action": "save-as",
+                  onClick: () => form() && own.ask("create"),
+                },
+                message("report.saveAsMore")
+              )
+            : null,
+          own.current !== undefined && (isChanged || own.isUnsaved)
+            ? createElement(
+                Button,
+                {
+                  "data-action": "save",
+                  onClick() {
+                    const applied = form()
+                    if (applied !== undefined) own.save(applied)
+                  },
+                },
+                message("action.save")
+              )
+            : null,
           createElement(
             Button,
-            { variant: "primary", "data-action": "apply", onClick: form },
+            {
+              variant: "primary",
+              "data-action": "apply",
+              onClick: () => void form(),
+            },
             message("report.form")
           )
         )

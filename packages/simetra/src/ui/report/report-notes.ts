@@ -1,0 +1,140 @@
+import { createElement, type ReactElement, type ReactNode } from "react"
+import { filterFields, type Filter } from "simetra/model"
+import { useTexts } from "../messages"
+import { Button } from "../primitives/button"
+import { Notice } from "../primitives/notice"
+import { RefusalText } from "../refusal"
+import { UnreadableText } from "../settings/unreadable-text"
+import type { OwnVariantLoss } from "./own-variants"
+import type { ReportScreen } from "./use-report-screen"
+
+const LOSSES = {
+  deleted: "report.ownDeleted",
+  "default-gone": "report.defaultGone",
+  "default-unread": "report.defaultUnread",
+} as const satisfies Record<OwnVariantLoss, string>
+
+/**
+ * What the person should know of the chosen variant before the numbers: what fell
+ * away since it was saved, what waits for their decision, what could not be read.
+ */
+export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
+  const { report, own, nameOf, openingLoss, dropFilter, settings, choice } =
+    props.screen
+  const { message } = useTexts()
+  const { opening, error, reading } = own
+  const band = (
+    key: string,
+    text: ReactNode,
+    actions?: ReactNode,
+    code?: string
+  ) =>
+    createElement(
+      Notice,
+      {
+        ...{ key, tone: "warning", actions },
+        ...(code === undefined ? {} : { code }),
+      },
+      createElement("span", { "data-note": key }, text)
+    )
+  const quoted = (ids: readonly string[]) => {
+    const known = [...new Set(ids)].flatMap((id) => nameOf(id) ?? [])
+    return known.length === 0
+      ? undefined
+      : known.map((name) => `«${name}»`).join(", ")
+  }
+  const openSettings = createElement(
+    Button,
+    { onClick: () => settings.open() },
+    message("report.openSettings")
+  )
+  // Збережене каже про втрату щоразу, доки варіант не збережено наново.
+  const gone = choice.own === undefined ? report.gone : (reading?.gone ?? [])
+  const moved =
+    choice.own === undefined ? [] : [...(reading?.moved ?? new Map())]
+  const loss = own.loss ?? openingLoss
+  return createElement(
+    "div",
+    // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
+    { className: "simetra-report__refusal", role: "status" },
+    report.stuck.map((filter, i) =>
+      band(
+        `stuck ${i}`,
+        `${message("report.stuck")} ${
+          quoted(filterFields(filter.where as Filter)) ??
+          message("report.goneField")
+        }. ${message("report.stuckWhy")}`,
+        createElement(
+          "span",
+          { className: "simetra-report__acts" },
+          createElement(
+            Button,
+            { "data-action": "drop-filter", onClick: () => dropFilter(filter) },
+            message("report.dropFilter")
+          ),
+          openSettings
+        )
+      )
+    ),
+    report.isEmpty
+      ? band("empty", message("report.nothingLeft"), openSettings)
+      : null,
+    gone.length === 0
+      ? null
+      : band(
+          "gone",
+          `${message("report.gone")} ${quoted(gone) ?? message("report.goneField")}.`
+        ),
+    moved.length === 0
+      ? null
+      : band(
+          "moved",
+          `${message("report.moved")} ${moved
+            .map(
+              ([old, now]) =>
+                `«${own.names[old as string] ?? ""}» → «${nameOf(now as string) ?? ""}»`
+            )
+            .join(", ")}.`
+        ),
+    loss === undefined ? null : band(loss, message(LOSSES[loss])),
+    opening === undefined
+      ? null
+      : opening.failed === undefined
+        ? createElement(
+            "p",
+            { key: "opening", className: "simetra-report__opening" },
+            `${message("report.opening")} «${opening.name}»…`
+          )
+        : band(
+            "failed",
+            [
+              `«${opening.name}»: `,
+              opening.failed.state === "unreadable"
+                ? createElement(UnreadableText, {
+                    ...{ key: "why", reason: opening.failed.reason },
+                  })
+                : opening.failed.state === "absent"
+                  ? message("report.ownDeleted")
+                  : createElement(RefusalText, {
+                      ...{ key: "why", error: opening.failed.error },
+                    }),
+            ],
+            opening.failed.state === "failed"
+              ? createElement(
+                  Button,
+                  { onClick: () => own.open(opening.id, opening.name) },
+                  message("action.retry")
+                )
+              : undefined
+          ),
+    // Відмова дії без вікна: у вікні її каже саме вікно.
+    error === undefined || own.question !== undefined
+      ? null
+      : band(
+          "refused",
+          createElement(RefusalText, { error }),
+          undefined,
+          error.code
+        )
+  )
+}

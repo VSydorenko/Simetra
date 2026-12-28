@@ -35,6 +35,7 @@ import {
   type SheetContext,
 } from "./sheet-part"
 import type { SheetPlace } from "./types"
+import { ReportNotes } from "./report-notes"
 import type { ReportScreen } from "./use-report-screen"
 
 const REFUSALS: Readonly<Record<string, MessageKey | undefined>> = {
@@ -195,11 +196,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   const about = useAbout(applied, context)
 
   const hasSheet = parts !== undefined
-  const [heading, hint] = hasSheet
-    ? []
-    : status === "idle" && props.screen.isOutdated
-      ? (["report.idle", "report.outdated"] as const)
-      : (WORDS[status] ?? [])
+  const [heading, hint] = hasSheet ? [] : (WORDS[status] ?? [])
   const { menuOf, window } = useCellMenu(
     ...([applied, context, report.resultLook, props.screen.fixed] as const),
     {
@@ -210,6 +207,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   return createElement(
     "div",
     { className: "simetra-report__out" },
+    createElement(ReportNotes, { screen: props.screen }),
     createElement(Refusal, { screen: props.screen, context }),
     // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
     createElement(

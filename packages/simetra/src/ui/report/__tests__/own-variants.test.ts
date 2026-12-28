@@ -1,0 +1,548 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
+import { createElement } from "react"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+import { createDataRuntime } from "simetra/data"
+import { DataRuntimeProvider, type ReportChoice } from "simetra/data/react"
+import {
+  reportLookOf,
+  reportVariantSettings,
+  type CatalogEntry,
+  type CatalogEntryReport,
+  type DataResponse,
+  type ReportSettings,
+  type ReportVariantBody,
+  type WireReportRequest,
+} from "simetra/model"
+import { ok } from "../../../data/__tests__/support"
+import { createRuntimeHolder } from "../../../data/runtime/holder"
+import { isCard, key, settle } from "../../../data/store/__tests__/core-support"
+import { createFakeSource } from "../../../data/store/testing/fake-source"
+import {
+  createTestRuntime,
+  readGrant,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
+import { CatalogProvider } from "../../catalog"
+import { MessagesProvider } from "../../messages"
+import { NavigationProvider } from "../../navigation"
+import {
+  OBJECT,
+  documentsCatalog,
+  documentsEntry,
+} from "../../settings/__tests__/documents.support"
+import { EPOCH, at, fillColumns } from "../../settings/__tests__/port.support"
+import { ReportHost, type ReportHostProps } from "../report-host"
+import {
+  CLIENT,
+  PRODUCT,
+  QUANTITY,
+  REPORT,
+  RUNTIME_OBJECTS,
+  STORE,
+  SUM,
+  catalog as sheet,
+  part,
+  runtimeRegister,
+} from "./sheet-examples"
+
+/*
+ * Збережений варіант людини у відкритому звіті, над справжнім портом документів і
+ * фейковим сервером: що пишеться, що читається й коли звіт стоїть.
+ */
+
+const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
+const VIEW = { palette: "blue", layout: "steps", total: "bottom" } as const
+type Declared = CatalogEntryReport["variants"][number]
+const declared = (n: number, name: string, groups: string[]): Declared => ({
+  ...{ id: id(n), name, title: { en: name } },
+  period: { from: "2026-12-01", to: "2026-12-31" },
+  parts: [{ rows: [{ groups: groups.map((field) => ({ field })) }] }],
+  ...{ measures: [QUANTITY], screen: [], format: [], view: VIEW },
+})
+const ENTRY: CatalogEntryReport = {
+  ...REPORT,
+  variants: [
+    declared(101, "By client", [CLIENT, PRODUCT]),
+    declared(102, "By product", [PRODUCT]),
+  ],
+}
+const bodyOf = (
+  over: Partial<ReportSettings> = {},
+  look: Partial<ReportVariantBody["look"]> = {}
+): ReportVariantBody => ({
+  ...{ kind: "reportVariant", format: 1 },
+  settings: { ...reportVariantSettings(ENTRY.variants[1]!), ...over },
+  look: { ...reportLookOf(ENTRY.variants[1]!), ...look },
+  names: { [QUANTITY]: "Quantity", [STORE]: "Store", [SUM]: "Old sum" },
+})
+
+let documents: CatalogEntry
+beforeAll(async () => {
+  const { rights, ...rest } = documentsEntry(await documentsCatalog())
+  expect(rights).toBeDefined()
+  documents = rest
+})
+const cleanups: (() => void)[] = []
+beforeEach(() => {
+  for (const name of ["clientHeight", "offsetHeight"])
+    vi.spyOn(
+      HTMLElement.prototype,
+      name as "clientHeight",
+      "get"
+    ).mockReturnValue(540)
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+  for (const undo of cleanups.splice(0)) undo()
+})
+const flush = () => act(async () => void (await settle(2_000)))
+
+/** Відкритий звіт застосунку, що тримає особисті документи. */
+async function mount(
+  seeds: readonly (readonly [n: number, name: string, body: object])[] = [],
+  {
+    entry = ENTRY,
+    ...over
+  }: Partial<ReportHostProps> & {
+    entry?: CatalogEntryReport
+    late?: true
+  } = {}
+) {
+  const { late, ...props } = over
+  const objects = [documents]
+  const fake = createFakeSource({ objects, epoch: EPOCH })
+  fillColumns(fake)
+  const seed = (n: number, name: string, body: object) =>
+    fake.insert(OBJECT, {
+      ref: key(n),
+      description: name,
+      documentKind: (body as { kind: string }).kind,
+      target: ENTRY.id,
+      ...{ sharing: "personal", deletionMark: false },
+      ...{ createdAt: at(n), updatedAt: at(n), body },
+    })
+  for (const one of seeds) seed(...one)
+  const grant = readGrant(objects)
+  const [row] = grant.rights
+  fake.rightsSnapshot = {
+    ...grant,
+    rights: [
+      ...grant.rights,
+      { ...row!, action: "create" },
+      { ...row!, object: ENTRY.kindLabel, action: "use" },
+    ],
+  }
+  fake.rightsVersion = "1".repeat(64)
+  const catalog = {
+    ...testCatalog([documents, ...RUNTIME_OBJECTS]),
+    registers: [...sheet.registerById.values()].map(runtimeRegister),
+    reports: [entry],
+  }
+  const sent: { settings: ReportSettings; answer(r: DataResponse): void }[] = []
+  const { runtime } = createTestRuntime({
+    ...{ fake, catalog },
+    create: (options) =>
+      createDataRuntime({
+        ...options,
+        catalog,
+        transport: (call) =>
+          call.request.type === "report"
+            ? new Promise((resolve) => {
+                const { settings } = call.request as WireReportRequest
+                sent.push({ settings, answer: resolve })
+              })
+            : options.transport(call),
+      }),
+  })
+  cleanups.push(() => runtime.dispose())
+  const holder = createRuntimeHolder(runtime)
+  const choices: ReportChoice[] = []
+  if (late === true) fake.hold = isCard
+  const adapter = {
+    openCard: () => {},
+    list: () => undefined,
+    newCard: () => undefined,
+    openReport: () => undefined,
+    useExitGuard: () => {},
+    leave: (go: () => void) => go(),
+    useLeaving: () => false,
+  }
+  const ui = (now: Partial<ReportHostProps>) =>
+    createElement(
+      MessagesProvider,
+      { locale: "en" },
+      createElement(
+        DataRuntimeProvider,
+        { holder },
+        createElement(
+          CatalogProvider,
+          { catalog },
+          createElement(
+            NavigationProvider,
+            { adapter },
+            createElement(ReportHost, {
+              report: "Report.Sales",
+              onChoice: (choice) => void choices.push(choice),
+              ...now,
+            })
+          )
+        )
+      )
+    )
+  const view = render(ui(props))
+  await flush()
+  const region = () =>
+    view.container.querySelector<HTMLElement>('[data-region="report"]')!
+  const press = async (
+    name: string | RegExp,
+    within_: HTMLElement = document.body
+  ) => {
+    fireEvent.click(within(within_).getByRole("button", { name, hidden: true }))
+    await flush()
+  }
+  return {
+    ...{ fake, sent, seed, region, press, flush },
+    choice: () => choices.at(-1)!,
+    text: () => region().textContent,
+    /** Рядки переліку варіантів у панелі; чинний — із зірочкою. */
+    variants: () =>
+      [...region().querySelectorAll("[data-variant-id]")].map(
+        (one) =>
+          `${one.textContent}${one.getAttribute("aria-pressed") === "true" ? "*" : ""}`
+      ),
+    choose: (name: string) =>
+      press(
+        name,
+        region().querySelector<HTMLElement>(".simetra-report__variants")!
+      ),
+    /** Пункт «…». */
+    act: async (item: string) => {
+      fireEvent.click(
+        within(region()).getByLabelText("More actions of the report")
+      )
+      await flush()
+      const found = document.querySelector(`[data-do="${item}"]`)
+      expect(found, item).not.toBeNull()
+      fireEvent.click(found!)
+      await flush()
+    },
+    items: async () => {
+      const button = within(region()).getByLabelText(
+        "More actions of the report"
+      )
+      fireEvent.click(button)
+      await flush()
+      const items = [...document.querySelectorAll("[data-do]")].map((one) =>
+        one.getAttribute("data-do")
+      )
+      fireEvent.click(button)
+      await flush()
+      return items
+    },
+    name: async (name: string) => {
+      const form = document.querySelector<HTMLElement>(
+        '[data-region="own-variant-name"]'
+      )!
+      fireEvent.change(within(form).getByLabelText("Name"), {
+        target: { value: name },
+      })
+      fireEvent.submit(form)
+      await flush()
+    },
+    answer: async () => {
+      const last = sent.at(-1)!
+      last.answer(
+        ok({
+          applied: {
+            ...{ report: ENTRY.id, readHash: ENTRY.readHash, scopes: [] },
+            settings: last.settings,
+            period: { from: null, to: null },
+            formedAt: "2026-12-27T10:00:00Z",
+          },
+          parts: [part([[PRODUCT]], [], [QUANTITY]).result],
+        })
+      )
+      await flush()
+    },
+    /** Та сама людина відкриває сторінку ще раз, з тим, що лишилось на пристрої. */
+    again: async () => {
+      const kept = JSON.parse(JSON.stringify(choices.at(-1))) as ReportChoice
+      view.rerender(ui({ instance: `again ${choices.length}`, initial: kept }))
+      await flush()
+    },
+    /** Новий екземпляр без збереженого: що він показує. */
+    reopen: async () => {
+      view.rerender(ui({ instance: `fresh ${choices.length}` }))
+      await flush()
+      return () =>
+        [...region().querySelectorAll("[data-variant-id]")].map(
+          (one) =>
+            `${one.textContent}${one.getAttribute("aria-pressed") === "true" ? "*" : ""}`
+        )
+    },
+    stored: (n: number) => fake.row(OBJECT, key(n))!.values,
+  }
+}
+
+const MINE = [1, "Mine", bodyOf()] as const
+const FILTER = (field: string) => ({
+  where: { attribute: field, op: "eq" as const, value: "North" },
+})
+type Opened = Awaited<ReturnType<typeof mount>>
+/** Період 2027 року полем «from»: зміна, яку видно в налаштуваннях. */
+const changePeriod = async (o: Opened) => {
+  const from = within(o.region()).getByLabelText<HTMLInputElement>("From")
+  fireEvent.change(from, { target: { value: "2026-11-01" } })
+  fireEvent.blur(from)
+  await o.flush()
+}
+const lastRequest = (o: Opened) => o.sent.at(-1)!.settings
+
+describe("saving", () => {
+  it("gives a variant of one's own that stands in the list and holds the whole look", async () => {
+    const o = await mount()
+    expect(o.variants()).toEqual(["By client*", "By product"])
+    await o.act("saveAs")
+    await o.name("  Mine ")
+    expect(o.variants()).toEqual(["By client", "By product", "Mine*"])
+    const { own } = o.choice()
+    expect(own).toMatchObject({ name: "Mine", base: { bodySeen: true } })
+    const { body } = o.fake.row(OBJECT, own!.id)!.values as {
+      body: ReportVariantBody
+    }
+    // Повна копія: варіант розробника може змінитись чи зникнути.
+    expect(body.settings).toEqual(reportVariantSettings(ENTRY.variants[0]!))
+    expect(body.look).toEqual({ screen: [], view: VIEW, format: [] })
+    expect(body.names).toEqual({
+      ...{ [CLIENT]: "Client", [PRODUCT]: "Product", [QUANTITY]: "Quantity" },
+    })
+    expect(await o.items()).not.toContain("save")
+  })
+
+  it("a changed variant is saved over the base it was opened with", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await changePeriod(o)
+    // Період варіанта не «змінює», але зберегти його можна.
+    expect(o.variants().at(-1)).toBe("Mine*")
+    await o.act("save")
+    expect(o.stored(1).body).toMatchObject({
+      settings: { period: { from: "2026-11-01", to: "2026-12-31" } },
+    })
+    expect(await o.items()).not.toContain("save")
+    // Наступне збереження бере базу, яку лишило попереднє.
+    await o.press("By product", o.region())
+    await o.choose("Mine")
+    expect(o.choice().settings.period).toMatchObject({ from: "2026-11-01" })
+  })
+
+  it("a change made elsewhere is a conflict, also after a reload in between", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await changePeriod(o)
+    await o.again()
+    const theirs = bodyOf({ measures: [SUM] })
+    o.fake.edit(OBJECT, key(1), { updatedAt: at(500), body: theirs })
+    await o.again()
+    await o.act("save")
+    expect(o.stored(1).body).toEqual(theirs)
+    await o.press("Open the newer one")
+    expect(o.choice().settings.measures).toEqual([SUM])
+    expect(o.variants().at(-1)).toBe("Mine*")
+  })
+
+  it("after a conflict the change can be kept as a new variant", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await changePeriod(o)
+    const theirs = bodyOf({ measures: [SUM] })
+    o.fake.edit(OBJECT, key(1), { updatedAt: at(500), body: theirs })
+    await o.act("save")
+    await o.press("Save as a new one")
+    await o.name("Mine, November")
+    expect(o.stored(1).body).toEqual(theirs)
+    expect(o.choice()).toMatchObject({
+      own: { name: "Mine, November" },
+      settings: { period: { from: "2026-11-01" } },
+    })
+  })
+
+  it("the window applies its copy first, then saves what it applied", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await o.act("settings")
+    const inWindow = document.querySelector<HTMLElement>(
+      '[data-region="report-settings"]'
+    )!
+    fireEvent.click(within(inWindow).getByRole("tab", { name: "Measures" }))
+    await o.flush()
+    fireEvent.click(within(inWindow).getByLabelText("Sum"))
+    await o.flush()
+    const before = o.sent.length
+    await o.press("Save", inWindow)
+    expect(o.sent).toHaveLength(before + 1)
+    expect(lastRequest(o).measures).toEqual([QUANTITY, SUM])
+    expect(o.stored(1).body).toMatchObject({
+      settings: { measures: [QUANTITY, SUM] },
+    })
+    expect(o.variants().at(-1)).toBe("Mine*")
+  })
+})
+
+describe("an opened variant", () => {
+  it("is formed as it was saved and names nothing of itself in the request", async () => {
+    const body = bodyOf(
+      { measures: [SUM] },
+      { view: { ...VIEW, palette: "green" } }
+    )
+    const o = await mount([[1, "Mine", body]])
+    await o.choose("Mine")
+    expect(lastRequest(o)).toEqual(body.settings)
+    await o.answer()
+    expect(
+      o.region().querySelector("[data-palette]")!.getAttribute("data-palette")
+    ).toBe("green")
+  })
+
+  it("stays the one the report stands on through what the person changes in it", async () => {
+    const body = bodyOf({}, { screen: [STORE] })
+    const o = await mount([[1, "Mine", { ...body, off: [FILTER(STORE)] }]])
+    await o.choose("Mine")
+    const own = () => o.choice().own?.id
+    const box = o
+      .region()
+      .querySelector(`[data-field-id="${STORE}"] input[type="checkbox"]`)!
+    fireEvent.click(box)
+    await o.flush()
+    expect([own(), o.choice().settings.filters]).toEqual([
+      key(1),
+      [FILTER(STORE)],
+    ])
+    expect(o.variants()[0]).toBe("Changed*")
+    await changePeriod(o)
+    expect(own()).toBe(key(1))
+    await o.act("settings")
+    await o.press(
+      "Form",
+      document.querySelector<HTMLElement>('[data-region="report-settings"]')!
+    )
+    expect(own()).toBe(key(1))
+    await o.again()
+    expect(own()).toBe(key(1))
+    await o.choose("By client")
+    expect(own()).toBeUndefined()
+  })
+
+  it("its name is changed, and the body stays", async () => {
+    const o = await mount([MINE])
+    await o.choose("Mine")
+    await o.act("rename")
+    await o.name("Ours")
+    expect(o.stored(1)).toMatchObject({ description: "Ours", body: MINE[2] })
+    expect(o.variants().at(-1)).toBe("Ours*")
+  })
+
+  it("deleted, it leaves its settings on the screen and is not the default one", async () => {
+    const body = bodyOf({ measures: [SUM] })
+    const o = await mount([[1, "Mine", body]])
+    await o.choose("Mine")
+    await o.act("default")
+    expect(await o.items()).toContain("default")
+    await o.act("remove")
+    await o.press("Delete")
+    expect(o.stored(1).deletionMark).toBe(true)
+    expect(o.variants()).toEqual(["Changed*", "By client", "By product"])
+    expect(o.choice()).toMatchObject({ settings: { measures: [SUM] } })
+    expect(o.choice().own).toBeUndefined()
+    const fresh = await o.reopen()
+    expect(fresh()).toEqual(["By client*", "By product"])
+  })
+
+  it("a refusal of the server keeps what stands and offers a repeat", async () => {
+    const o = await mount([MINE])
+    o.fake.server.failNext = "command.unavailable"
+    await o.choose("Mine")
+    expect(o.variants()[0]).toBe("By client*")
+  })
+})
+
+describe("what the report no longer has", () => {
+  const without = (gone: string): CatalogEntryReport => ({
+    ...ENTRY,
+    fields: ENTRY.fields.filter(({ id }) => id !== gone),
+    measures: ENTRY.measures.filter(({ id }) => id !== gone),
+  })
+  const note = (o: Opened, name: string) =>
+    o.region().querySelector(`[data-note="${name}"]`)?.textContent
+
+  it("a measure falls away, is named, and the rest is formed; saving settles it", async () => {
+    const body = bodyOf({ measures: [QUANTITY, SUM] })
+    const o = await mount([[1, "Mine", body]], { entry: without(SUM) })
+    await o.choose("Mine")
+    expect(lastRequest(o).measures).toEqual([QUANTITY])
+    expect(note(o, "gone")).toBe("The report no longer has: «Old sum».")
+    expect(o.stored(1).body).toEqual(body)
+    await o.act("save")
+    expect(note(o, "gone")).toBeUndefined()
+    expect(o.stored(1).body).toMatchObject({
+      settings: { measures: [QUANTITY] },
+    })
+  })
+
+  it("a filter in force stops the report until the person takes it away, also after a reload", async () => {
+    const body = bodyOf({ filters: [FILTER(STORE)] })
+    const o = await mount([[1, "Mine", body]], { entry: without(STORE) })
+    await o.choose("Mine")
+    expect(o.sent).toHaveLength(0)
+    expect(note(o, "stuck 0")).toContain("«Store»")
+    expect(o.choice().settings.filters).toEqual([FILTER(STORE)])
+    await o.again()
+    await o.press("Form", o.region())
+    expect(o.sent).toHaveLength(0)
+    await o.press("Take the filter away")
+    expect(o.sent).toHaveLength(1)
+    expect(lastRequest(o)).not.toHaveProperty("filters")
+    expect(o.choice().own?.id).toBe(key(1))
+  })
+})
+
+describe("the default variant", () => {
+  const byDefault = (variant: string) =>
+    [9, "", { kind: "defaultVariant", format: 1, variant }] as const
+
+  it("opens a new report, and an explicit start does not take it", async () => {
+    const o = await mount([MINE, byDefault(key(1))])
+    expect(o.variants().at(-1)).toBe("Mine*")
+    const given = await mount([MINE, byDefault(key(1))], {
+      initial: { settings: reportVariantSettings(ENTRY.variants[0]!) },
+    })
+    expect(given.variants()[0]).toBe("By client*")
+  })
+
+  it("is awaited by a report that forms itself", async () => {
+    const o = await mount(
+      [[1, "Mine", bodyOf({ measures: [SUM] })], byDefault(key(1))],
+      {
+        auto: true,
+      }
+    )
+    expect(o.sent.map(({ settings }) => settings.measures)).toEqual([[SUM]])
+  })
+
+  it("gone, it gives the first variant and says so", async () => {
+    const o = await mount([byDefault(key(5))])
+    expect(o.variants()[0]).toBe("By client*")
+    expect(o.text()).toContain("is gone; the first variant is shown")
+  })
+})

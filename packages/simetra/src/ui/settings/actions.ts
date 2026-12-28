@@ -7,14 +7,21 @@ import {
   type Mutation,
   type MutationResult,
 } from "simetra/data"
-import type { DocumentBody, DocumentBodySchemas } from "simetra/model"
+import type {
+  DocumentBody,
+  DocumentBodySchemas,
+  DocumentKind,
+} from "simetra/model"
 import {
+  NOT_READ,
   bodyIsRead,
   foundDocument,
   judgeBody,
+  openedDocument,
   versionPairOf,
   type DocumentFields,
   type SettingsBodyBase,
+  type SettingsDocument,
   type SettingsDocumentBase,
   type SettingsError,
   type VersionPair,
@@ -261,6 +268,20 @@ export async function readCard(
   } finally {
     release()
   }
+}
+
+/** The document as the server has it now, not as the page still holds it. */
+export async function readDocument<K extends DocumentKind>(
+  open: OpenCard | undefined,
+  fields: DocumentFields,
+  kind: K,
+  schemas: DocumentBodySchemas,
+  id: string
+): Promise<SettingsDocument<K>> {
+  const { read, card } = await readCard(open, { object: fields.object, id })
+  return read && card !== undefined
+    ? openedDocument(card, fields, kind, schemas, noop)
+    : { state: "failed", error: card?.error ?? NOT_READ, retry: undefined }
 }
 
 /** Awaits the mutation and takes its refusal out of the journal. */

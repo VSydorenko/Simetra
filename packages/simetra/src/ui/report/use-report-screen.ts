@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import {
+  createElement,
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react"
 import {
   useCan,
   useReport,
@@ -10,14 +18,19 @@ import {
   reportName,
   fittingReportLook,
   reportLookOf,
-  reportSettingsFit,
   reportVariantSettings,
   type CatalogEntryReport,
   type ReportLook,
 } from "simetra/model"
 import { useCatalogIndex, useCatalogReport } from "../catalog"
 import { useTexts } from "../messages"
-import { reportColumns } from "./report-fields"
+import { fieldTitle, reportColumns } from "./report-fields"
+import {
+  useOpeningVariant,
+  useOwnVariants,
+  type OwnVariantLoss,
+  type OwnVariants,
+} from "./own-variants"
 import { isChanged, ownLook } from "./screen-filters"
 import {
   sameRule,
@@ -29,6 +42,7 @@ import {
 import type { SettingsStart } from "./settings/settings-window"
 
 type Variant = CatalogEntryReport["variants"][number]
+type ReportFilter = NonNullable<ReportStart["fixed"]>[number]
 
 export interface ReportScreenOptions extends ReportStart {
   /** The logical name of the report, `"Report.<name>"`. */
@@ -45,8 +59,8 @@ export interface ReportScreenOptions extends ReportStart {
   /**
    * The report forms itself once, when it is shown for the first time and the
    * person may use it. Numbers removed with a right or to free the memory do not
-   * come back by themselves. A report that has not what `initial` names does not
-   * form itself: its first variant is not what was asked for.
+   * come back by themselves. A report waiting for the person
+   * (`stuck`, `isEmpty` of `useReport`) does not form itself.
    */
   auto?: boolean
   /** Where the settings window stands; without it the screen keeps that itself. */
@@ -76,19 +90,27 @@ export interface ReportScreen {
   readonly resultLook: Required<ReportLook>
   readonly fixed: NonNullable<ReportStart["fixed"]>
   readonly fixedNote: string | undefined
-  /** The report has not what `initial` named and shows its first variant. */
-  readonly isOutdated: boolean
-  /** The variant the settings started from. */
+  /** The place told which report it is, and what it starts with is known. */
+  readonly isReady: boolean
+  /** The variant the settings started from; a saved one in the same shape. */
   readonly variant: Variant
   /** The rows of the list of variants; «Changed» stands first when there is one. */
   readonly variants: readonly {
     readonly value: string
     readonly label: string
+    /** The title of the group: the saved variants of the person stand apart. */
+    readonly group?: string | undefined
   }[]
   /** The `value` of the chosen row. */
   readonly current: string
   /** Chooses a variant by its row and forms the report. */
   chooseVariant(value: string | null): void
+  /** The saved variants of the person: `ReportMore` offers what they can do. */
+  readonly own: OwnVariants
+  /** Why the default variant of the person did not open. */
+  readonly openingLoss: OwnVariantLoss | undefined
+  /** Reads the saved variants while it is drawn; `ReportFrame` draws it. */
+  readonly probe: ReactElement
   /** Forms the report; an unfinished date of the period holds it back. */
   form(): void
   /**
@@ -106,7 +128,11 @@ export interface ReportScreen {
     close(this: void): void
   }
   /** Takes what the settings window has made and forms the report. */
-  apply(draft: SettingsDraft): void
+  apply(draft: SettingsDraft): ReportChoice
+  /** Takes away a filter the report cannot take any more and forms the report. */
+  dropFilter(filter: ReportFilter): void
+  /** The title of a field or a measure by its id, also of one that is gone. */
+  nameOf(id: string): string | undefined
   /** Tells whether the period on the screen can be used. */
   periodReady(is: boolean): void
   /** Another variant was chosen this many times: an unfinished date is dropped. */
@@ -129,35 +155,46 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const { fixedNote } = options
   const { entry } = useCatalogReport(options.report)
   const { message, title } = useTexts()
-  const report = useReport(entry, instance ?? undefined, { initial, fixed })
-  const { settings, off, status, isNew, form: formNow } = report
   const catalog = useCatalogIndex()
+  const columns = useMemo(
+    () => reportColumns({ report: entry, catalog }),
+    [entry, catalog]
+  )
+  const opening = useOpeningVariant(
+    { entry, columns },
+    instance,
+    initial === undefined
+  )
+  const report = useReport(entry, opening.isReady ? instance! : undefined, {
+    initial: opening.initial ?? initial,
+    fixed,
+  })
+  const {
+    settings,
+    off,
+    own: ownVariant,
+    status,
+    isNew,
+    form: formNow,
+  } = report
   // Збережене на пристрої пережило б поле чи показник, якого звіт уже не має.
-  const fit = useMemo(() => {
-    const columns = reportColumns({ report: entry, catalog })
-    return (look: ReportLook | undefined) =>
-      look && fittingReportLook(entry, columns, look)
-  }, [entry, catalog])
+  const fit = useMemo(
+    () => (look: ReportLook | undefined) =>
+      look && fittingReportLook(entry, columns, look),
+    [entry, columns]
+  )
   const look = useMemo(() => fit(report.look), [fit, report.look])
   const choice = useMemo(
     (): ReportChoice => ({
       ...{ settings, off },
       ...(look === undefined ? {} : { look }),
+      ...(ownVariant === undefined ? {} : { own: ownVariant }),
     }),
-    [settings, off, look]
+    [settings, off, look, ownVariant]
   )
   const right = useCan("use", options.report)
   const canForm = right === "allowed" || right === "server-decides"
-  // За першим кадром екземпляра: далі місце каже вже збережений перший варіант.
-  const judged = useRef<{ of: string; isOutdated: boolean }>(undefined)
-  if (instance !== null && judged.current?.of !== instance)
-    judged.current = {
-      of: instance,
-      isOutdated:
-        initial !== undefined && !reportSettingsFit(entry, initial.settings),
-    }
-  const isOutdated = judged.current?.isOutdated === true
-  const mayForm = auto && !isOutdated && instance !== null && canForm
+  const mayForm = auto && opening.isReady && canForm
   useEffect(() => {
     if (mayForm && isNew && status === "idle") formNow()
   }, [mayForm, isNew, status, formNow])
@@ -188,7 +225,36 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const path = `catalog.${reportName(entry)}`
   const titleOf: ReportScreen["titleOf"] = (one) =>
     title(`${path}.${one.name}`, one.title, one.name)
-  const variant = entry.variants.find(({ id }) => id === settings.variant)!
+  const declared = entry.variants.find(({ id }) => id === settings.variant)!
+  const nameNow = (id: string): string | undefined => {
+    const measure = entry.measures.find((one) => one.id === id)
+    if (measure !== undefined) return titleOf(measure)
+    return columns.has(id)
+      ? fieldTitle(entry, { field: id }, { title: titleOf, message })
+      : undefined
+  }
+  const { own, variant, probe } = useOwnVariants({
+    ...{ entry, columns, choice, declared },
+    nameOf: (id) => nameNow(id) ?? id,
+    take(next, form) {
+      // Дата, набрана для попереднього варіанта, у полі не лишається.
+      setChoices((times) => times + 1)
+      report.choose(next)
+      if (form) formNow()
+    },
+    release: () => {
+      const left = ownLook(declared, reportLookOf(declared, look), choice)
+      return { settings, off, ...(left && { look: left }) }
+    },
+  })
+  /** Вигляд, який лишити: у свого варіанта — повний, інакше лише змінене. */
+  const lookOf = (
+    whole: ReportLook,
+    of: Pick<ReportChoice, "settings" | "off">
+  ) =>
+    ownVariant === undefined
+      ? ownLook(variant, whole, of)
+      : reportLookOf(variant, whole)
   const changed = isChanged(variant, choice)
   // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
   // інакше під старими числами стояла б чужа шапка.
@@ -200,9 +266,12 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     () => reportLookOf(formed ?? variant, fit(resultLook)),
     [formed, variant, fit, resultLook]
   )
-  const current = changed ? CHANGED : variant.id
+  const current = changed ? CHANGED : (ownVariant?.id ?? variant.id)
   return {
-    ...{ entry, report, choice, fixed, isOutdated, variant, current, choices },
+    ...{ entry, report, choice, fixed, variant, current, choices, own },
+    ...{ isReady: opening.isReady, openingLoss: opening.loss },
+    probe: createElement(Fragment, null, opening.probe, probe),
+    nameOf: (id) => nameNow(id) ?? own.names[id],
     ...{ form, titleOf, fixedNote, resultLook: seen },
     name: title(path, entry.title, entry.name),
     variants: [
@@ -210,23 +279,29 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
         ? [{ value: CHANGED, label: message("report.changedVariant") }]
         : []),
       ...entry.variants.map((one) => ({ value: one.id, label: titleOf(one) })),
+      ...own.items.map(({ id, name }) => ({
+        ...{ value: id, label: name, group: message("report.ownVariants") },
+      })),
     ],
     chooseVariant(value) {
       if (value === current) return
+      const saved = own.items.find(({ id }) => id === value)
+      if (saved !== undefined) return own.open(saved.id, saved.name)
       const found = entry.variants.find(({ id }) => id === value)
       if (found === undefined) return
-      const own = reportVariantSettings(found)
+      own.cancelOpening()
+      const settled = reportVariantSettings(found)
       if (found === variant) {
         // Той самий варіант лишає змінений період: це вибір людини, і варіанта
         // він не змінював.
-        report.choose({ settings: { ...own, period: settings.period } })
+        report.choose({ settings: { ...settled, period: settings.period } })
         form()
         return
       }
       // Дата, набрана для попереднього варіанта, у полі не лишається: з рівним
       // періодом пікер сам її не скинув би.
       setChoices((times) => times + 1)
-      report.choose({ settings: own })
+      report.choose({ settings: settled })
       formNow()
     },
     settings: {
@@ -243,32 +318,44 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       const format = withRule(seen.format, rule)
       const isOn = format.some((one) => sameRule(one, rule))
       report.restyle(
-        ownLook(
-          formed ?? variant,
-          { ...fit(resultLook), format },
-          { settings: result?.applied.settings ?? settings }
-        )
+        ownVariant === undefined
+          ? ownLook(
+              formed ?? variant,
+              { ...fit(resultLook), format },
+              { settings: result?.applied.settings ?? settings }
+            )
+          : { ...seen, format }
       )
       if (formed !== variant) return
       const { format: chosen } = reportLookOf(variant, look)
-      const own = ownLook(
-        variant,
+      const next = lookOf(
         { ...look, format: setRule(chosen, rule, isOn) },
-        { settings, off }
+        choice
       )
       // `restyle` уже показав його: вибране лише не розходиться з показаним.
-      report.choose({ settings, off, ...(own && { look: own }) })
+      report.choose({ settings, off, look: next, own: ownVariant })
     },
     apply({ settings: next, off: aside, look: whole }) {
       // Чого людина на екрані не міняла, те й далі каже варіант.
-      const own = ownLook(variant, whole, { settings: next, off: aside })
+      const kept = lookOf(whole, { settings: next, off: aside })
       // Дата, недописана на екрані, вже не чинна: період каже вікно.
       setChoices((times) => times + 1)
-      report.choose({
-        ...{ settings: next, off: aside },
-        ...(own === undefined ? {} : { look: own }),
-      })
+      const applied: ReportChoice = {
+        ...{ settings: next, off: aside, own: ownVariant },
+        ...(kept === undefined ? {} : { look: kept }),
+      }
+      report.choose(applied)
       formNow()
+      return applied
+    },
+    dropFilter(filter) {
+      const { filters = [], ...rest } = settings
+      const left = filters.filter((one) => one !== filter)
+      report.choose({
+        ...choice,
+        settings: { ...rest, ...(left.length === 0 ? {} : { filters: left }) },
+      })
+      form()
     },
     periodReady(is) {
       ready.current = is

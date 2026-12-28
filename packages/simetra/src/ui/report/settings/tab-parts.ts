@@ -22,7 +22,10 @@ export function useGroupTitles({ entry, titleOf }: ReportScreen) {
 export const Note = (props: { children?: string }): ReactElement =>
   createElement("p", { className: "simetra-settings__note" }, props.children)
 
-/** Why the report would not take a part of the copy, over that part. */
+/**
+ * Why the report would not take a part of the copy, over that part. A reader hears
+ * the first refusal once, from the bottom of the window, whatever tab is open.
+ */
 export function Refusals(props: {
   refusals: SettingsTabProps["refusals"]
   /** The part of the settings: the first step of the path. */
@@ -34,7 +37,7 @@ export function Refusals(props: {
   if (texts.length === 0) return null
   return createElement(
     "ul",
-    { role: "alert", className: "simetra-settings__refusals" },
+    { className: "simetra-settings__refusals" },
     [...new Set(texts)].map((text) => createElement("li", { key: text }, text))
   )
 }

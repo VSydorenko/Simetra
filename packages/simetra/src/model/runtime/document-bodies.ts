@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { reportVariantBodySchema } from "./report-variant"
 
 /**
  * Реєстр схем тіла особистого документа: «вид документа → версія формату →
@@ -48,6 +49,7 @@ export type DocumentBodySchemas = Readonly<
 export const DOCUMENT_BODY_SCHEMAS = {
   defaultVariant: { 1: defaultVariantBodySchema },
   listVariant: { 1: listVariantBodySchema },
+  reportVariant: { 1: reportVariantBodySchema },
 } satisfies DocumentBodySchemas
 
 /** A document kind the platform has a body schema for. */
