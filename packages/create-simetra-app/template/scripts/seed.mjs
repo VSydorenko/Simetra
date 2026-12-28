@@ -6,19 +6,19 @@
 // Запуск: `node scripts/seed.mjs [кількість] [owner-uuid]`; без власника рядки
 // `Client` без `owner`, і роль з обсягом `own` їх не бачить.
 import { randomUUID } from "node:crypto"
-import { realpathSync } from "node:fs"
+import { readFileSync, realpathSync } from "node:fs"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import pg from "pg"
 import { runSimetra } from "./run-process.mjs"
 
 const PRODUCTS = 5
 
-// Дати цін — початок доби в поясі проєкту (типовий UTC): таблиця вимагає
-// обрізаного періоду. Обидві в минулому, тож «чинні на сьогодні» бере пізнішу,
-// а на дату між ними — ранішу
-const PRICE_DATES = ["2025-01-01T00:00:00Z", "2025-03-01T00:00:00Z"]
+// Дні цін. Обидва в минулому, тож «чинні на сьогодні» бере пізнішу, а на дату
+// між ними — ранішу
+const PRICE_DATES = ["2025-01-01", "2025-03-01"]
 // Перші товари мають і третю ціну: історія в переліку різної довжини
-const THIRD_PRICE_DATE = "2025-06-01T00:00:00Z"
+const THIRD_PRICE_DATE = "2025-06-01"
 const PRODUCTS_WITH_THIRD_PRICE = 2
 
 // Групи товарів: товари лягають у них по черзі
@@ -30,11 +30,21 @@ const CLIENT_STATUSES = ["active", "lead", "archived"]
 // По два: вибір договору за клієнтом видно лише там, де є з чого вибирати
 const CONTRACTS_PER_CLIENT = 2
 
+const TEMPLATE_ROOT = fileURLToPath(new URL("..", import.meta.url))
+
+/** Пояс проєкту з метаданих: у ньому база визначає день. */
+function projectTimezone(root) {
+  const file = join(root, "metadata/project.meta.json")
+  return JSON.parse(readFileSync(file, "utf8")).timezone ?? "UTC"
+}
+
 /**
  * Рядки `Country`, `Client`, `Contract`, `Product 1…5` і їхні ціни; `code` —
- * унікальний `varchar(9)`.
+ * унікальний `varchar(9)`. `root` — застосунок, чиї метадані застосовано до
+ * бази.
  */
-export async function seed(client, { count, owner }) {
+export async function seed(client, { count, owner, root = TEMPLATE_ROOT }) {
+  const timezone = projectTimezone(root)
   const countries = []
   for (let i = 0; i < count; i++) {
     const id = randomUUID()
@@ -98,8 +108,10 @@ export async function seed(client, { count, owner }) {
         : PRICE_DATES
     for (const [n, period] of dates.entries())
       await client.query(
-        "INSERT INTO app.product_prices (period, product_id, price) VALUES ($1, $2, $3)",
-        [period, product, i * 100 + n * 10]
+        // Період — початок доби в поясі проєкту, тим самим виразом, що
+        // `CHECK` таблиці
+        "INSERT INTO app.product_prices (period, product_id, price) VALUES (date_trunc('day', $1::timestamp AT TIME ZONE $4, $4), $2, $3)",
+        [`${period} 12:00`, product, i * 100 + n * 10, timezone]
       )
   }
 }

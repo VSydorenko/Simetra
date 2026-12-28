@@ -214,7 +214,9 @@ export function databasePorts(o: {
     },
     grantRole: (admin, user, role) => grantRole(o.runtime, admin, user, role),
     sharedRows: (owner, count) =>
-      withClient(ownerUrl, (client) => seed(client, { count, owner })),
+      withClient(ownerUrl, (client) =>
+        seed(client, { count, owner, root: o.root })
+      ),
     ownRows: (owner, rows) => insertOwnClients(ownerUrl, { owner, ...rows }),
   }
 }
