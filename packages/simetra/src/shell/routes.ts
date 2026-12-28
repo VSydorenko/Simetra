@@ -324,7 +324,7 @@ export function reportRoute(report: ReportDescriptor) {
 }
 
 /**
- * Скільки сторінка чекає рядків регістра. Відбір за колонкою без індексу база
+ * Скільки сторінка чекає читань регістра. Відбір за колонкою без індексу база
  * рахує й секунди: далі екран стає без рядків, а хост бере те саме читання.
  */
 const ROWS_WAIT_MS = 1_000
@@ -353,9 +353,9 @@ const registerSearch = ({
  * the router context) and the columns the person chose and reads the day of the
  * project, the `RegisterHost` component and the `staticData` by which the menu
  * and the bar find the route. The records in force on a date (`at`) are read by
- * the browser: that read may take seconds, and the page would wait for it. Any
- * other slow read holds the page for a second at most; the rows then come into the
- * open screen. Use it as
+ * the browser: that read may take seconds, and the page would wait for it. The
+ * server HTML waits for the rows, a second at most; in the browser the screen
+ * opens at once and takes the read that is already on its way. Use it as
  * `createFileRoute("/registers/stock")(registerRoute(Stock))`.
  */
 export function registerRoute(register: RegisterDescriptor) {
@@ -384,10 +384,14 @@ export function registerRoute(register: RegisterDescriptor) {
         const rows = registerQuery(entry, catalog, {
           ...{ search: deps, timezone, today, selectedScope },
         })
+        // Зріз буває повільним, а пакет один: чекали б і вибір колонок, і
+        // права, тобто вся сторінка.
+        const first =
+          typeof rows.source === "string" ? runtime.preload(rows) : undefined
         const page = Promise.all([
-          // Зріз буває повільним, а пакет один: чекали б і вибір колонок, і
-          // права, тобто вся сторінка.
-          typeof rows.source === "string" ? runtime.preload(rows) : undefined,
+          // У браузері перехід рядків не чекає: екран стає одразу, а хост бере
+          // читання, що вже летить. Розмітка сервера без них була б порожня.
+          typeof window === "undefined" ? first : undefined,
           preloadRegisterColumns(runtime, entry, catalog),
         ])
         await noLongerThan(page, ROWS_WAIT_MS)

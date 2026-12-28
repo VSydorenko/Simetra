@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react"
 import { StrictMode, createElement } from "react"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MetadataRef } from "simetra/model"
 import type { SelectedScope } from "simetra/ui"
 import { en } from "simetra/ui/model"
@@ -95,9 +95,8 @@ it.each<
     })
     expect(reads()).toHaveLength(1)
     const { container } = render(createElement(StrictMode, null, element))
-    // Перший кадр: до будь-якого ефекту, що чекав би відповіді.
-    expect(state(container)).toBe("ready")
     await flush()
+    expect(state(container)).toBe("ready")
     expect(reads()).toHaveLength(1)
     // Форма несе й скоуп: читання одне, тож і хост питав ним.
     const where = JSON.stringify(reads()[0]!.register!.where ?? null)
@@ -116,7 +115,42 @@ it("зріз на дату завантажувач не читає: сторі�
   })
 })
 
-it("повільне читання сторінки не тримає, і хост бере саме його", async () => {
+describe("розмітка сервера", () => {
+  const loaded = (h: ReturnType<typeof harness>) =>
+    registerRoute(h.app.register(prices)).loader.handler({
+      ...{ context: { data: h.holder }, deps: {} },
+    })
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ["має рядки", undefined, 1],
+    ["у браузері перехід їх не чекає", window, 0],
+  ])("%s", async (_, browser, results) => {
+    const h = harness({ registers: [PRICES] })
+    vi.stubGlobal("window", browser)
+    await loaded(h)
+    expect(h.runtime.dehydrate().core.results).toHaveLength(results)
+  })
+
+  it("повільного читання чекає не довше за секунду", async () => {
+    const h = harness({ registers: [PRICES] })
+    vi.stubGlobal("window", undefined)
+    h.fake.hold = (read) => read.register !== undefined
+    let done = false
+    const page = loaded(h).then(() => (done = true))
+    await vi.advanceTimersByTimeAsync(999)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await page
+    expect(h.runtime.dehydrate().core.results).toEqual([])
+  })
+})
+
+it("перехід не чекає повільного читання, і хост бере саме його", async () => {
   const { router, element, reads, fake } = await opened(prices)
   const { container } = render(element)
   await flush()
