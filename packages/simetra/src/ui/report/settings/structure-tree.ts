@@ -74,12 +74,6 @@ const WORDS = {
   newTable: "report.newTable",
 } as const satisfies Record<Press, MessageKey>
 
-/** Why a field cannot stand in a place. */
-export const REFUSED_FIELD: Readonly<Record<StructureRefusal, MessageKey>> = {
-  limit: "report.fieldsLimit",
-  duplicate: "report.fieldTwice",
-}
-
 type Glyph = ComponentType<{ size?: number | string }>
 /** Кнопки за парами макета: між парами — риска. */
 const GROUPS: readonly (readonly (readonly [Press, Glyph])[])[] = [
@@ -157,7 +151,10 @@ export function StructureTree(props: {
   const judged = useMemo(() => {
     const isFull = parts.length >= REPORT_PARTS_MAX
     const field = item.kind === "field"
-    const answers = new Map<Press, { can: boolean; why?: MessageKey }>()
+    const answers = new Map<
+      Press,
+      { can: boolean; why?: StructureRefusal | "tables" }
+    >()
     const after = new Map<Press, StructureChange>()
     for (const [press] of GROUPS.flat()) {
       if (isInsert(press)) {
@@ -168,28 +165,30 @@ export function StructureTree(props: {
       const why = next && structureRefusal(settings, next.parts)
       answers.set(press, {
         can: next !== undefined && why === undefined,
-        ...(why === undefined ? {} : { why: REFUSED_FIELD[why] }),
+        ...(why === undefined ? {} : { why }),
       })
       if (next !== undefined && why === undefined) after.set(press, next)
     }
     const table = {
       can: !isFull,
-      ...(isFull && { why: "report.tablesLimit" as const }),
+      ...(isFull && { why: "tables" as const }),
     }
     answers.set("newList", table).set("newTable", table)
     answers.set("add", item.kind === "report" ? table : { can: true })
     return { answers, after }
   }, [settings, parts, item])
 
-  const params = {
-    tables: String(REPORT_PARTS_MAX),
-    fields: String(REPORT_DEPTH_MAX),
-  }
+  const whyOf = (why: StructureRefusal | "tables") =>
+    why === "tables"
+      ? message("report.tablesLimit", { tables: String(REPORT_PARTS_MAX) })
+      : why.by === "limit"
+        ? message("report.fieldsLimit", { fields: String(REPORT_DEPTH_MAX) })
+        : message("report.moveTwice", { name: nameOf(why.key) })
   const quoted = (key: string | undefined) => `«${nameOf(key)}»`
   /** Що зробить натиск: із назвами, кого він зачепить. */
   const hintOf = (press: Press): string => {
     const { why } = judged.answers.get(press)!
-    if (why !== undefined) return message(why, params)
+    if (why !== undefined) return whyOf(why)
     const siblings = items.get(item.parent ?? "")?.children ?? []
     const before = siblings[siblings.indexOf(item.key) - 1]
     switch (press) {

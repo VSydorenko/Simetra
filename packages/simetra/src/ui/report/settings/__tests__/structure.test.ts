@@ -215,16 +215,16 @@ describe("what the report would not take", () => {
     ...{ variant: id(80), period: { named: "thisMonth" }, parts },
     measures: [id(70)],
   })
-  const refused = (from: string, to: string) =>
-    structureRefusal(settings(make(from)), make(to))
+  const refused = (from: string, to: string) => {
+    const next = make(to)
+    const why = structureRefusal(settings(make(from)), next)
+    return why?.by === "duplicate"
+      ? `${why.across ? "across" : "inside"} ${nameAt(next, why.key)}`
+      : why?.by
+  }
   it.each([
-    ["a field twice on one way", "a(b)", "a(b(a))", "duplicate"],
-    [
-      "a field in the rows and in the columns",
-      "a × b",
-      "a × b(a)",
-      "duplicate",
-    ],
+    ["a field twice on one way", "a(b)", "a(b(a))", "inside a"],
+    ["a field in the rows and in the columns", "a × b", "a × b(a)", "across a"],
     ["the same field in neighbour branches", "a(c) b", "a(c) b(c)", undefined],
     ["deeper than a report takes", "a(b(c))", "a(b(c(d(e(f(a))))))", "limit"],
     ["a table without columns yet", "a", "a | b × ", undefined],

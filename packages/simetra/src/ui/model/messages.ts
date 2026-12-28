@@ -415,8 +415,11 @@ export const en = {
   "report.doneRemoved": "Taken away: {name}",
   "report.fieldsLimit":
     "Rows and columns take up to {fields} fields one inside another.",
-  "report.fieldTwice":
-    "The same field stands higher on this way or on the other side of the table.",
+  "report.twiceAbove": "This field already stands above.",
+  "report.twiceBelow": "This field already stands below.",
+  "report.twiceRows": "This field is already in the rows of this table.",
+  "report.twiceCols": "This field is already in the columns of this table.",
+  "report.moveTwice": "“{name}” would then stand inside itself.",
   "report.asReport": "Now as in the whole report:",
   "report.wholeNote": "acts on every list and table",
   "report.fieldOf": "Field",
@@ -1056,8 +1059,11 @@ export const uk: Record<MessageKey, string> = {
   "report.doneRemoved": "Вилучено: {name}",
   "report.fieldsLimit":
     "Рядки й колонки разом беруть до {fields} полів одне в одному.",
-  "report.fieldTwice":
-    "Це саме поле вже стоїть вище на цьому шляху або з другого боку таблиці.",
+  "report.twiceAbove": "Це поле вже є вище.",
+  "report.twiceBelow": "Це поле вже є нижче.",
+  "report.twiceRows": "Це поле вже є в рядках цієї таблиці.",
+  "report.twiceCols": "Це поле вже є в колонках цієї таблиці.",
+  "report.moveTwice": "Тоді «{name}» стояло б саме в собі.",
   "report.asReport": "Зараз як у всього звіту:",
   "report.wholeNote": "діє на всі списки й таблиці",
   "report.fieldOf": "Поле",

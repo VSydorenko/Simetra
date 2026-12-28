@@ -117,6 +117,27 @@ describe("the tree of fields", () => {
     expect(childrenOf(department[0]!)).toEqual([])
   })
 
+  it("starts with what names a record and ends with what the system keeps", () => {
+    const standard = (name: string) =>
+      attribute(name, { id: standardElementId(REPORT, { logicalName: name }) })
+    const names = [
+      ...["deletionMark", "description", "predefinedName"],
+      ...["updatedAt", "code", "createdAt"],
+    ].map(standard)
+    const objects = { thing: [...names, attribute("Weight")] }
+    const { roots, childrenOf, find } = choices({}, [], objects, [
+      { ...ref("Thing", "thing"), role: "dimension" },
+    ])
+    expect(titles(childrenOf(roots[1]!))).toEqual([
+      ...["code", "description", "Weight"],
+      ...["deletionMark", "createdAt", "updatedAt"],
+    ])
+    // Збережене з ним поле не названо недоступним: його лише не пропонують.
+    expect(find({ field: `Thing/${REPORT}#predefinedName` })?.title).toBe(
+      "predefinedName"
+    )
+  })
+
   it("a field of the developer stands in its place under its own name and id", () => {
     const from = { source: "source", attribute: "Client" }
     const { roots, childrenOf } = choices({}, [

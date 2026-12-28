@@ -1,5 +1,6 @@
 import {
   attributeGroupable,
+  parseStandardElementId,
   standardElementId,
   type CatalogEntry,
   type CatalogEntryAttribute,
@@ -64,6 +65,9 @@ export interface FieldChoices {
 // Місяць — найчастіший, день — найрідший: порядок макета.
 const STEPS: readonly ReportPeriodStep[] = ["month", "quarter", "year", "day"]
 const WAY = "/"
+// Чим запис називають — спершу, що про нього веде система, — наприкінці.
+const FIRST: readonly string[] = ["code", "number", "date", "description"]
+const LAST: readonly string[] = ["deletionMark", "createdAt", "updatedAt"]
 
 type Declared = CatalogEntryReport["fields"][number]
 
@@ -150,9 +154,10 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
     ),
     ...(hasRecorder ? [recorder] : []),
   ]
-  const childrenOf = (parent: FieldChoice): readonly FieldChoice[] => {
+  /** Кроки періоду чи реквізити за посиланням, і ті, яких вибір не пропонує. */
+  const insideOf = (parent: FieldChoice): readonly FieldChoice[] => {
     if (!parent.isOpenable) return []
-    if (parent === period || parent.key === period.key)
+    if (parent.key === period.key)
       return STEPS.map((step) => {
         const title = wordOf("period", step)
         return {
@@ -169,19 +174,33 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
           : []
     )
   }
+  const childrenOf = (parent: FieldChoice): readonly FieldChoice[] => {
+    const inside = insideOf(parent)
+    if (parent.key === period.key) return inside
+    const placed = inside.flatMap((one) => {
+      const name = parseStandardElementId(one.attribute!.id!)?.name ?? ""
+      // Ім'я наперед визначеного — слово розробника; назване ним поле лишається.
+      return name === "predefinedName" && !declared.has(one.key)
+        ? []
+        : [{ one, at: FIRST.indexOf(name), last: LAST.indexOf(name) }]
+    })
+    const rank = ({ at, last }: (typeof placed)[number]) =>
+      at >= 0 ? at : FIRST.length + 1 + last
+    return placed.sort((a, b) => rank(a) - rank(b)).map(({ one }) => one)
+  }
   const ways = new Map([...declared].map(([way, { id }]) => [id, way] as const))
   return {
     roots,
     childrenOf,
     find({ field, step }) {
       if (step !== undefined)
-        return childrenOf(period).find((one) => one.field?.step === step)
+        return insideOf(period).find((one) => one.field?.step === step)
       const way = ways.get(field) ?? field
       const ids = way.split(WAY)
       let found = roots.find(({ key }) => key === ids[0])
       for (let i = 2; found !== undefined && i <= ids.length; i++) {
         const key = ids.slice(0, i).join(WAY)
-        found = childrenOf(found).find((one) => one.key === key)
+        found = insideOf(found).find((one) => one.key === key)
       }
       return found
     },

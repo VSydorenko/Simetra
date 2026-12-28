@@ -53,7 +53,7 @@ import {
   withoutKeys,
   type StructureInsert,
 } from "./structure"
-import { REFUSED_FIELD, StructureTree } from "./structure-tree"
+import { StructureTree } from "./structure-tree"
 import { Note, useTableNames } from "./tab-parts"
 import { useFieldChoices, useStructureFaces } from "./use-structure"
 
@@ -245,8 +245,10 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     const [refused] = refusals
     if (refused === undefined) return undefined
     const { path, text } = refused
-    const table = path[0] === "parts" ? names[Number(path[1])]?.name : undefined
-    return table === undefined ? text : `«${table}»: ${text}`
+    // Так само, як у дереві: «Клієнт» без «Таблиця» — ще й поле.
+    return path[0] !== "parts" || names.length < 2
+      ? text
+      : `«${names[Number(path[1])]!.title}»: ${text}`
   }
   const label = `${message("report.settingsTitle")}: ${name}`
   const { name: chosenName, refusal: chosenRefusal } = faceOf(item)
@@ -254,9 +256,19 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const refusedField = (field: Parameters<typeof structureWith>[3]) => {
     const next = structureWith(parts, item.key, inserting!, field)
     const why = next && structureRefusal(draft.settings, next.parts)
-    return why === undefined
-      ? undefined
-      : message(REFUSED_FIELD[why], { fields: String(REPORT_DEPTH_MAX) })
+    if (why === undefined) return undefined
+    if (why.by === "limit")
+      return message("report.fieldsLimit", { fields: String(REPORT_DEPTH_MAX) })
+    // Нове поле нижче — такого вже досить над ним, вище — воно стоїть під ним.
+    if (!why.across)
+      return message(
+        why.key === next!.selected ? "report.twiceAbove" : "report.twiceBelow"
+      )
+    return message(
+      "side" in item && item.side === "cols"
+        ? "report.twiceRows"
+        : "report.twiceCols"
+    )
   }
   return createElement(
     Fragment,

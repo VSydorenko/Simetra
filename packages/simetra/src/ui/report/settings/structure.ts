@@ -1,5 +1,4 @@
 import {
-  reportGroupKey,
   reportSettingsSchema,
   type ReportNode,
   type ReportPeriodStep,
@@ -377,12 +376,15 @@ export function structureWith(
 }
 
 /** Why the report would not take a change. */
-export type StructureRefusal = "limit" | "duplicate"
-
-const RULES: Readonly<Record<string, StructureRefusal>> = {
-  "report.limits": "limit",
-  "report.duplicate": "duplicate",
-}
+export type StructureRefusal =
+  | { readonly by: "limit" }
+  | {
+      /** The same field would stand twice: on one way, or in both sides of a table. */
+      readonly by: "duplicate"
+      readonly across: boolean
+      /** The key of the lower one, in columns when it is `across`. */
+      readonly key: string
+    }
 
 /** Відмови самої структури: решту налаштувань судить вікно, а не кнопка. */
 function refusedStructure(
@@ -399,12 +401,13 @@ function refusedStructure(
       })),
     })
   )
-  return (error?.issues ?? []).flatMap((issue) => {
-    const rule =
-      issue.code === "custom"
-        ? RULES[String(issue.params?.["rule"])]
-        : undefined
-    return issue.path[0] !== "parts" || rule === undefined ? [] : [rule]
+  return (error?.issues ?? []).flatMap((issue): StructureRefusal[] => {
+    if (issue.code !== "custom" || issue.path[0] !== "parts") return []
+    const { rule, with: other } = issue.params ?? {}
+    if (rule === "report.limits") return [{ by: "limit" }]
+    if (rule !== "report.duplicate") return []
+    const key = structureKeyAt(parts, issue.path)
+    return [{ by: "duplicate", across: other !== undefined, key }]
   })
 }
 
@@ -426,7 +429,3 @@ export function structureRefusal(
 /** How many fields go away with the item, itself not counted. */
 export const fieldsInside = ({ rows = [] }: ReportNode): number =>
   rows.reduce((sum, one) => sum + 1 + fieldsInside(one), 0)
-
-/** The same field with the same step: what cannot stand twice on one way. */
-export const sameField = (a: StructureField, b: StructureField) =>
-  reportGroupKey(a) === reportGroupKey(b)

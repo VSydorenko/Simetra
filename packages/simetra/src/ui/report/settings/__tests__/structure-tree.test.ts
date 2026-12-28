@@ -137,7 +137,7 @@ describe("the structure", () => {
     await wait()
     expect(o.button("in").getAttribute("aria-disabled")).toBe("true")
     expect(o.button("in").getAttribute("aria-label")).toBe(
-      en["report.fieldTwice"]
+      "“Client” would then stand inside itself."
     )
     expect(o.button("up").getAttribute("aria-disabled")).not.toBe("true")
   })

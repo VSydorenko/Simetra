@@ -1729,7 +1729,7 @@ describe("the settings window", () => {
       await choose("Whole report")
       await press("Form")
       expect(sent).toHaveLength(1)
-      expect(reason()).toBe("«Product»: Add a field to the columns.")
+      expect(reason()).toBe("«Table: Product»: Add a field to the columns.")
       // «Form» веде до самого місця.
       expect(refused()).toHaveLength(1)
       expect(item("Columns").getAttribute("aria-selected")).toBe("true")
@@ -1820,7 +1820,7 @@ describe("the settings window", () => {
             one.querySelector(".simetra-tree__name")!.textContent === "Client"
         )!
       expect(row().getAttribute("aria-label")).toBe(
-        `Client. ${en["report.fieldTwice"]}`
+        `Client. ${en["report.twiceAbove"]}`
       )
       await take("Client")
       expect(
@@ -1834,6 +1834,39 @@ describe("the settings window", () => {
       expect(tree().slice(2)).toEqual([
         ...["    Client", "      Product", "    Client"],
       ])
+    })
+
+    it("the reason names the place: below, in the rows, in the columns", async () => {
+      await opened()
+      const why = async (press_: string, field: string) => {
+        await act_(press_)
+        const row = [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-region="report-fields"] [role="treeitem"]'
+          ),
+        ].find(
+          (one) =>
+            one.querySelector(".simetra-tree__name")!.textContent === field
+        )!
+        const text = row.getAttribute("aria-label")
+        fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+        await later()
+        return text
+      }
+      await choose("Client")
+      expect(await why("above", "Product")).toBe(
+        `Product. ${en["report.twiceBelow"]}`
+      )
+      await act_("newTable")
+      await take("Store")
+      await choose("Columns")
+      expect(await why("add", "Store")).toBe(`Store. ${en["report.twiceRows"]}`)
+      await act_("add")
+      await take("Client")
+      await choose("Rows")
+      expect(await why("add", "Client")).toBe(
+        `Client. ${en["report.twiceCols"]}`
+      )
     })
 
     it("another field in the place of one keeps what stands inside it", async () => {
@@ -1874,7 +1907,7 @@ describe("the settings window", () => {
       ).toBeDefined()
       await press("Form")
       expect(item("List: Store").getAttribute("aria-selected")).toBe("true")
-      expect(reason()).toBe("«Store»: Choose at least one measure.")
+      expect(reason()).toBe("«List: Store»: Choose at least one measure.")
       expect(sent).toHaveLength(1)
       fireEvent.click(own())
       await later()
