@@ -117,8 +117,8 @@ function attributes(
       type: "UUID",
       defaultValue: { fill: "newUuid" },
     },
-    // `maxBytes` реквізиту регістра схема відхиляє, як і `load`
-    // (`attribute.max-bytes-not-allowed`).
+    // Обидва регістри фікстури пише проведення, тож `maxBytes` їхнього
+    // реквізиту схема відхиляє (`attribute.max-bytes-not-allowed`).
     {
       ...common(`${prefix}Payload`, `${prefix}_payload`),
       type: "Json",
