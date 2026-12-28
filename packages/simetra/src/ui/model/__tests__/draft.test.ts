@@ -1078,10 +1078,11 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
       state: "settled",
       result: { ok: false, error: refused },
     } as const
-    const row = {
+    const row: ShownRow = {
       ...rowAt(5),
+      state: "failed",
       mutation: { ...own, id: "m2", action: "update", carries: true },
-    } as const
+    }
     const placeOf = (facts: Partial<DraftFacts>) =>
       draftSteps()
         .view(factsOver(row, { ownLines: { lines: SHOWN }, ...facts }))
