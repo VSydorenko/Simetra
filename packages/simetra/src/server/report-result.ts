@@ -52,7 +52,7 @@ import {
  */
 interface Line extends Pick<NumbersPair, "raw" | "place"> {
   key: ReportKeyPart[]
-  /** Клітинка показника, за яким упорядковано; у колонок її немає. */
+  /** Клітинка показника, що впорядковує чи відбирає; у колонок її немає. */
   cell?: (measure: string) => ReportCell
 }
 
@@ -364,6 +364,33 @@ function inOrder(
   return out
 }
 
+/**
+ * Рядки, які лишає відбір за показниками: підсумок завжди, решта — коли умова
+ * діє над підсумковою колонкою рядка або під ним стоїть показаний рядок. Чисел
+ * він не міняє: підсумок дорівнює своїй розшифровці, а не сумі показаного.
+ */
+function passing({ having }: ResolvedReport, lines: Line[]): Line[] {
+  if (having === undefined) return lines
+  const kept: Line[] = []
+  const holds = ({ cell: cellOf }: Line) =>
+    having.holds(
+      Object.fromEntries(
+        having.measures.map((id) => {
+          const cell = cellOf!(id)
+          return [id, "value" in cell ? cell.value : null]
+        })
+      )
+    )
+  // Знизу вгору: батько стоїть перед дітьми, тож останній показаний, коли він
+  // глибший, — під цим рядком.
+  for (const line of [...lines].reverse()) {
+    const level = line.key.length
+    if (level === 0 || level < (kept.at(-1)?.key.length ?? 0) || holds(line))
+      kept.push(line)
+  }
+  return kept.reverse()
+}
+
 /** Рядки чи колонки одного блоку, ще без назв і порядку. */
 type Lines = ReadonlyMap<string, NumbersPair>
 
@@ -470,13 +497,13 @@ function partOf(
             ])
           )
       )
-      return inOrder(
+      const ordered = inOrder(
         resolved,
         part.rows[block]!,
         [...lines.values()].map((pair) => ({
           ...pair,
           key: naming(pair.row),
-          // Порядок — за підсумковою колонкою першого блоку.
+          // Порядок і відбір — за підсумковою колонкою першого блоку.
           cell: (id) =>
             across[0]!.cellOf(
               { row: pair.row.length, col: 0 },
@@ -486,7 +513,8 @@ function partOf(
         })),
         targets,
         collator
-      ).map(({ key }) => {
+      )
+      return passing(resolved, ordered).map(({ key }) => {
         const own = pathOf(resolved, key)
         return {
           block,

@@ -181,6 +181,42 @@ describe("prepareReport: the resolved form", () => {
     expect(result.register.name).toBe("Stock")
   })
 
+  // Мутації: читачі беруть усі відбори; показник відбору не рахується.
+  it("a filter by a measure is not a condition of the numbers, and its measure is counted", () => {
+    const over = eq(measure("growth"), "1.5")
+    const where = eq(field("company"))
+    const result = resolved(
+      run(settings({ filters: [{ where: over }, { where }] }))
+    )
+    expect(result.where).toStrictEqual(eq("org"))
+    expect(result.filters).toEqual([{ where }])
+    expect(result.settings.filters).toEqual([{ where: over }, { where }])
+    expect(result.parts[0]!.shown).toEqual([measure("opening")])
+    expect(result.parts[0]!.measures.map((m) => m.name)).toEqual([
+      "opening",
+      "closing",
+      "growth",
+    ])
+    const { having } = result
+    expect(having!.measures).toEqual([measure("growth")])
+    const holds = (value: string | null) =>
+      having!.holds({ [measure("growth")]: value })
+    // Десяткове значення, а не текст.
+    expect([holds("1.50"), holds("1"), holds(null)]).toEqual([
+      true,
+      false,
+      false,
+    ])
+    expect(resolved(run(settings()))).not.toHaveProperty("having")
+  })
+
+  it("refuses a filter that names a field and a measure", () => {
+    const where = { or: [eq(field("company")), eq(measure("closing"), "1")] }
+    expect(run(settings({ filters: [{ where }] }))).toEqual(
+      refusal("settings.filters.0.where", "report-filter-mixed")
+    )
+  })
+
   it("one filter stays itself, no filters leave no condition", () => {
     const one = settings({ filters: [{ where: eq(field("company")) }] })
     expect(resolved(run(one)).where).toStrictEqual(eq("org"))
@@ -308,7 +344,7 @@ describe("prepareReport: refusals before the database", () => {
       () => ({
         filters: [
           { where: eq(field("company")) },
-          { where: { not: eq(measure("opening")) } },
+          { where: { not: eq(UNKNOWN) } },
         ],
       }),
       "settings.filters.1.where.not.attribute",
@@ -681,6 +717,18 @@ describe("prepareReport: limits", () => {
       "16 aggregates with the measures of order",
       () => ({ measures: sums(15), order: orderBy([extraSum(15)]) }),
       () => ({ measures: sums(16), order: orderBy([extraSum(16)]) }),
+      "settings.measures",
+    ],
+    [
+      "16 aggregates with the measures of filters",
+      () => ({
+        measures: sums(15),
+        filters: [{ where: eq(extraSum(15), "1") }],
+      }),
+      () => ({
+        measures: sums(16),
+        filters: [{ where: eq(extraSum(16), "1") }],
+      }),
       "settings.measures",
     ],
     [

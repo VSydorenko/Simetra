@@ -87,6 +87,11 @@ export const LIMIT_REASONS = {
    * from them from `measures` and `order`.
    */
   reportBlocksBalance: "report-blocks-balance",
+  /**
+   * One filter of a report names both fields and measures: a filter by fields
+   * holds before the numbers are counted, one by measures after.
+   */
+  reportFilterMixed: "report-filter-mixed",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

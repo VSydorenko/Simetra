@@ -130,6 +130,13 @@ function cellsOf({ columns, rows }: Part): Record<string, string> {
   return out
 }
 
+const columnsOf = () =>
+  reportFieldColumns(
+    report(),
+    env.catalog.registers!.find((r) => r.id === report().sources[0]!.register)!,
+    env.catalog.objects
+  )
+
 /** Рухи, де товар — значення `of`, яке бачить читач. */
 const through = (
   of: "family" | "grade",
@@ -379,6 +386,148 @@ describe("groups by an attribute of the target", () => {
   })
 })
 
+// DB, бо показник відбору, якого частина не показує, рахує той самий оператор: з
+// ним у частині самих оборотів з'являються залишок і рядки без рухів.
+describe("filters by a measure", () => {
+  const over = (name: string, bound: number) => ({
+    where: {
+      attribute: measure(name),
+      op: "gt" as const,
+      value: String(bound),
+    },
+  })
+  const rowAt = (at: string) => at.slice(0, at.indexOf(" / "))
+  const nameAt = (at: string) => at.slice(at.lastIndexOf(" ") + 1)
+  /** Клітинки еталона в рядках, які лишає «показник > межа» за підсумком рядка. */
+  const shownOf = (
+    cells: Record<string, string>,
+    name: string,
+    bound: number,
+    measures: readonly string[] = NAMES
+  ) => {
+    const passed = Object.entries(cells)
+      .filter(([at, value]) => at.endsWith(` /  ${name}`) && +value > bound)
+      .map(([at]) => rowAt(at))
+    return Object.fromEntries(
+      Object.entries(cells).filter(
+        ([at]) =>
+          measures.includes(nameAt(at)) &&
+          (rowAt(at) === "" ||
+            passed.some(
+              (row) => row === rowAt(at) || row.startsWith(`${rowAt(at)}|`)
+            ))
+      )
+    )
+  }
+  const rowsOf = (cells: Record<string, string>) =>
+    new Set(Object.keys(cells).map(rowAt))
+
+  // Мутації: батька судить лише його число; підсумок рахується з показаних.
+  it("a parent stands over a shown child, the totals stay, a filter by the group holds before", async () => {
+    const query: Query = { rows: ["family", "month"] }
+    const groups = {
+      attribute: field("family"),
+      op: "in" as const,
+      value: families,
+    }
+    const all = expected(
+      through("family", "full").filter((m) => families.includes(m.good ?? "")),
+      query
+    )
+    const closing = (row: string) => Number(all[`${row} /  closing`])
+    // Межа — число батька, під яким є більший місяць.
+    const parent = families.find((family) =>
+      [...rowsOf(all)].some(
+        (row) => row.startsWith(`${family}|`) && closing(row) > closing(family)
+      )
+    )!
+    expect(parent).toBeDefined()
+    const wanted = shownOf(all, "closing", closing(parent))
+    expect(rowsOf(wanted)).toContain(parent)
+    expect(rowsOf(wanted).size).toBeLessThan(rowsOf(all).size)
+
+    const result = await run(sessions.full, {
+      ...settingsOf(query),
+      filters: [over("closing", closing(parent)), { where: groups }],
+    })
+    expect(cellsOf(result.parts[0]!)).toEqual(wanted)
+
+    // Розшифровка батька — усі його рухи, а не лише показані місяці.
+    const row = result.parts[0]!.rows.find(
+      ({ key }) => textOf(key).join("|") === parent
+    )!
+    const drill = reportDrillSettings({
+      applied: result.applied,
+      timezone: env.catalog.timezone,
+      columns: columnsOf(),
+      ...{ key: row.key, part: 0, group: { field: field("good") } },
+      measures: report().measures,
+    })
+    if ("refused" in drill) throw new Error(drill.refused.message)
+    const [total] = (await run(sessions.full, drill.settings)).parts[0]!.rows
+    expect(total!.cells).toEqual(row.cells)
+  })
+
+  // Мутації: показника відбору оператор не рахує; відбір діє лише в першій
+  // частині; колонки — лише з показаних рядків.
+  it("a balance no column shows filters a part of turnovers, and every part of the report", async () => {
+    const table: Query = { rows: ["family"], cols: ["month"] }
+    const list: Query = { rows: ["region", "family"] }
+    const sheets = [table, list].map((query) =>
+      expected(through("family", "full"), query)
+    )
+    const totals = Object.entries(sheets[0]!)
+      .filter(([at]) => at.endsWith(" /  closing") && rowAt(at) !== "")
+      .map(([, value]) => Number(value))
+      .sort((a, b) => a - b)
+    const bound = totals[Math.floor(totals.length / 2) - 1]!
+    const { parts } = await run(sessions.full, {
+      ...settingsOf(table),
+      parts: [
+        { ...settingsOf(table).parts[0]!, measures: [measure("receipt")] },
+        settingsOf(list).parts[0]!,
+      ],
+      filters: [over("closing", bound)],
+    })
+    const wanted = [
+      shownOf(sheets[0]!, "closing", bound, ["receipt"]),
+      shownOf(sheets[1]!, "closing", bound),
+    ]
+    wanted.forEach((cells, i) => {
+      expect(rowsOf(cells).size).toBeGreaterThan(1)
+      expect(rowsOf(cells).size).toBeLessThan(rowsOf(sheets[i]!).size)
+      expect(cellsOf(parts[i]!), `part ${i}`).toEqual(cells)
+    })
+  })
+
+  it("a row whose total column has no balance passes no condition on it", async () => {
+    const query: Query = {
+      rows: ["recorder"],
+      cols: ["family"],
+      measures: ["receipt", "closing"],
+    }
+    const rows = async (...filters: ReturnType<typeof over>[]) =>
+      cellsOf(
+        (
+          await run(sessions.full, {
+            ...settingsOf(query),
+            ...(filters.length === 0 ? {} : { filters }),
+          })
+        ).parts[0]!
+      )
+    const all = await rows()
+    const documents = [...rowsOf(all)].filter((row) => row !== "")
+    expect(documents.length).toBeGreaterThan(1)
+    for (const row of documents)
+      expect(all[`${row} /  closing`]).toBe("?notApplicable")
+    // Межа нижча за будь-яке число.
+    expect(rowsOf(await rows(over("closing", -1e9)))).toEqual(new Set([""]))
+    expect(await rows(over("receipt", 0))).toEqual(
+      shownOf(all, "receipt", 0, ["receipt", "closing"])
+    )
+  })
+})
+
 describe("filters by an attribute of the target", () => {
   /** Умова над рухом; `null` — рядка товару читач не бачить. */
   type Judge = (family: string | null) => boolean
@@ -540,11 +689,7 @@ describe("filters by an attribute of the target", () => {
 })
 
 it("the total of a drill down of a visible or an empty group is the cell", async () => {
-  const columns = reportFieldColumns(
-    report(),
-    env.catalog.registers!.find((r) => r.id === report().sources[0]!.register)!,
-    env.catalog.objects
-  )
+  const columns = columnsOf()
   for (const reader of ["full", "narrow"] as const) {
     const result = await run(
       sessions[reader],
@@ -559,6 +704,7 @@ it("the total of a drill down of a visible or an empty group is the cell", async
         applied: result.applied,
         timezone: env.catalog.timezone,
         ...{ columns, key, part: 0, group: { field: field("good") } },
+        measures: report().measures,
       })
       if ("refused" in drill) throw new Error(drill.refused.message)
       const [total] = (await run(sessions[reader], drill.settings)).parts[0]!

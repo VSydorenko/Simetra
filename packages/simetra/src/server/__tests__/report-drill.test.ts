@@ -109,6 +109,7 @@ const placeOf = (
   timezone: "Europe/Kyiv",
   columns,
   key,
+  measures: report().measures,
 })
 const drill = (
   key: ReportKeyPart[],
@@ -339,6 +340,23 @@ describe("reportDrillSettings: the rest of the settings", () => {
       order: order(),
     })
     expect(prepared(result)).not.toHaveProperty("error")
+  })
+
+  // Мутації: відбір за показником іде в розшифровку; відбір за полем, якого
+  // немає в колонках, зникає мовчки.
+  it("a filter by measures does not go along, one by a field of no column does", () => {
+    const over = (attribute: string) => ({
+      where: { attribute, op: "gt" as const, value: 1 },
+    })
+    const byMeasure = over(measure("closing"))
+    expect(drill([], { filters: [byMeasure] })).not.toHaveProperty("filters")
+    const left = [over(field("count")), over(uuid(999_999))]
+    expect(
+      drill([], { filters: [left[0]!, byMeasure, left[1]!] })
+    ).toMatchObject({ filters: left })
+    // Решта дій лишає той самий звіт.
+    const cell = reportCellSettings(placeOf([], { filters: [byMeasure] }))
+    expect(cell).toMatchObject({ settings: { filters: [byMeasure] } })
   })
 
   it("does not repeat a condition the report has already", () => {

@@ -254,13 +254,10 @@ function cellSql(
   return `pg_catalog.round((${over} + ${zero}) / ${under}, ${scale})`
 }
 
-/** Показники рядка: показані й ті, що лише впорядковують. */
-function measuresOf({ settings, shown, measures }: ReportCrossing): string[] {
-  const ordering = (settings.order ?? [])
-    .map(({ by }) => by)
-    .filter((by) => measures.some((measure) => measure.id === by))
-  return [...new Set([...shown, ...ordering])]
-}
+/** Показники рядка: показані й ті, що лише впорядковують чи відбирають. */
+const measuresOf = ({ shown, acting }: ReportCrossing): string[] => [
+  ...new Set([...shown, ...acting]),
+]
 
 const valuesOf =
   (resolved: ReportCrossing): GroupValues =>
@@ -479,7 +476,7 @@ function cellsOf(
   // Документа, за яким звужено залишок, у відрізку немає.
   absent: boolean
 ): CrossingNumbers["cellOf"] {
-  const held = reportHeldFields(resolved.settings.filters)
+  const held = reportHeldFields(resolved.filters)
   const { groups, rowGroups } = resolved
   const none: ReportCell = { missing: "none" }
   const notApplicable: ReportCell = { missing: "notApplicable" }

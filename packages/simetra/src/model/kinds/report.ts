@@ -166,12 +166,7 @@ function elementReferences(obj: unknown): FoundElementReference[] {
         where,
         `${at}/filters/${i}/where`
       )) {
-        add(
-          `${pointer}/attribute`,
-          leaf.attribute,
-          "report.filter",
-          USED_FIELDS
-        )
+        add(`${pointer}/attribute`, leaf.attribute, "report.filter", MEMBERS)
       }
     })
     variant.order?.forEach(({ by }, i) => {

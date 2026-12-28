@@ -307,7 +307,7 @@ describe("unknown names in a report", () => {
       },
       "report.name-unknown",
       "/variants/0/filters/0/where/and/1/or/0/not/attribute",
-      { name: "nope", expected: "fields" },
+      { name: "nope", expected: "fields, measures" },
     ],
     [
       "order: a source is neither a field nor a measure",

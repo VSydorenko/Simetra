@@ -190,6 +190,7 @@ export function useCellMenu(
         reportDrillSettings({
           ...place(press.path),
           part: partAt(press),
+          measures: report.measures,
           group,
         })
     )
@@ -454,6 +455,7 @@ export function useCellMenu(
               const result = reportDrillSettings({
                 ...place(drilled.path),
                 part: partAt(drilled),
+                measures: report.measures,
                 group,
               })
               setAsked(undefined)

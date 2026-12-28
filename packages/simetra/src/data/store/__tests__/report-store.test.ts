@@ -302,6 +302,15 @@ describe("the instances of a report", () => {
       { order: [{ by: gone, direction: "asc" as const }] },
     ].entries())
       expect(started(`bad ${i}`, { ...mine, ...part })).toEqual(settings)
+    // Відбір за показником звіту — чинний: людина його не втрачає.
+    const [measure] = settings.measures
+    const byMeasure = {
+      ...mine,
+      filters: [
+        { where: { attribute: measure!, op: "gt" as const, value: "1" } },
+      ],
+    }
+    expect(started("by a measure", byMeasure)).toEqual(byMeasure)
   })
 })
 

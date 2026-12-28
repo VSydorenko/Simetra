@@ -3,6 +3,7 @@ import {
   KIND_REGISTRY,
   REPORT_FORMULA_FORMS,
   REPORT_STANDARD_FIELDS,
+  actingMeasures,
   attributeGroupable,
   conditionLeaves,
   filterCollator,
@@ -174,9 +175,10 @@ const REFUSAL_CODES: Record<ReportRefusalReason, Diagnostic["code"]> = {
   "report-recorder-unavailable": "report.recorder-unavailable",
   "report-recorder-balance": "report.recorder-balance",
   "report-blocks-balance": "report.blocks-balance",
+  "report-filter-mixed": "report.filter-mixed",
 }
 
-/** Документ чи залишок там, де звіт їх не дасть: та сама відмова, що в запиті. */
+/** Чого звіт не дасть за налаштуваннями вірної форми: та сама відмова, що в запиті. */
 function refusedDiagnostics(
   file: string,
   report: Report,
@@ -187,6 +189,7 @@ function refusedDiagnostics(
   const names = new Map(report.measures.map((m) => [m.id!, m.name]))
   return report.variants.flatMap((variant, v) => {
     return refusedReportSettings(variant, reportStandardFieldNamed, available, {
+      isMeasure: (name) => byName.has(name),
       componentsOf: (name) =>
         (components.get(byName.get(name)?.id ?? "") ?? []).map((id) =>
           names.get(id)!
@@ -286,11 +289,12 @@ function aggregateLimitDiagnostics(
   components: ReadonlyMap<string, readonly string[]>
 ): Diagnostic[] {
   const byId = new Map(report.measures.map((m) => [m.id!, m]))
+  const byName = new Map(report.measures.map((m) => [m.name, m.id!]))
   return report.variants.flatMap((variant, v) => {
     const at = `/variants/${v}`
-    // Порядок за показником поза `measures` теж вимагає його агрегата.
-    const ordered = (variant.order ?? []).flatMap((_, i) =>
-      targets(`${at}/order/${i}/by`, "report.order")
+    // Порядок і відбір за показником поза `measures` теж вимагають його агрегата.
+    const acting = actingMeasures(variant, (name) => byName.has(name)).map(
+      (name) => byName.get(name)!
     )
     // Частину рахує власний оператор, тож межа — на частину; частини зі
     // спільними показниками мають одну відмову.
@@ -306,7 +310,7 @@ function aggregateLimitDiagnostics(
         ...Array.from({ length }, (_, i) =>
           targets(`${list}/${i}`, "report.variantMeasure")
         ).flat(),
-        ...ordered,
+        ...acting,
       ]
       const within = withinAggregateLimit(
         named,

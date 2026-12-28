@@ -2002,6 +2002,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Рядок періоду є там, де був рух, а рухи в кожного блоку колонок свої: лишіть у "cols" цієї частини один блок, або приберіть показники з "opening" і "closing" та формули й порядок над ними, або перенесіть групу за "period" до "cols".',
     },
   },
+  "report.filter-mixed": {
+    en: () => "One filter names both fields and measures",
+    uk: () => "Один відбір називає і поля, і показники",
+    hint: {
+      en: "A filter by fields holds before the numbers are counted, a filter by measures after: write two members of filters, one with the conditions on fields and one with those on measures. The members are joined by and; an or between a field and a measure is not possible.",
+      uk: "Відбір за полями діє до підрахунку чисел, а за показниками — після: пишіть два члени filters, один з умовами на поля, другий — на показники. Члени з'єднує «і»; «або» між полем і показником неможливе.",
+    },
+  },
   "report.variant-empty": {
     en: (p) =>
       p.field === "measures"

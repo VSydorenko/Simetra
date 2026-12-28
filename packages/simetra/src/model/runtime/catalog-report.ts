@@ -17,6 +17,7 @@ import {
   REPORT_NAMING_BY_ID,
   REPORT_QUICK_SETTINGS,
   REPORT_STANDARD_FIELDS,
+  filterFields,
   reportBodyShape,
   reportLookShape,
   type ReportSettings,
@@ -428,16 +429,6 @@ export function reportVariantSettings({
   }
 }
 
-/** The fields of the conditions of a filter, each as many times as it stands there. */
-export const filterFields = (node: Filter): string[] =>
-  "and" in node
-    ? node.and.flatMap(filterFields)
-    : "or" in node
-      ? node.or.flatMap(filterFields)
-      : "not" in node
-        ? filterFields(node.not)
-        : [node.attribute]
-
 /**
  * Whether the report still has everything the settings name. Settings kept on a
  * device outlive the declaration they were made with.
@@ -467,7 +458,7 @@ export function reportSettingsFit(
         )
     ) &&
     filters.every(({ where }) =>
-      filterFields(where as Filter).every(isField)
+      filterFields(where as Filter).every((id) => isField(id) || isMeasure(id))
     ) &&
     order.every(({ by }) => isField(by) || isMeasure(by))
   )

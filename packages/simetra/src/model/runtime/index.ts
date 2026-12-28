@@ -25,7 +25,6 @@ export * from "./module"
 export * from "./catalog"
 export {
   catalogEntryReportSchema,
-  filterFields,
   fittingReportLook,
   formulaMeasures,
   reportFieldColumns,

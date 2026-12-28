@@ -1,6 +1,5 @@
 import { isDate } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
-import { filterFields } from "./catalog-report"
 import { encodeFilterValue } from "./filter-evaluator"
 import {
   periodDates,
@@ -9,6 +8,8 @@ import {
 } from "./period-selection"
 import { filterWithinLimits, type Filter, type FilterCondition } from "./read"
 import {
+  filterFields,
+  reportFilterSides,
   reportSettingsSchema,
   reportStandardFieldOf,
   type ReportApplied,
@@ -79,6 +80,8 @@ export interface ReportDrill extends ReportCellPlace {
   group: ReportDrillGroup
   /** The place of the part of the cell in `parts`: each has its own measures. */
   part: number
+  /** The measures of the report: a filter by them does not go along. */
+  measures: readonly { id: string }[]
 }
 
 /** New settings, or why there are none. */
@@ -229,16 +232,31 @@ function grouped(
 /**
  * The settings that break one cell of a report down by another field: those of
  * {@link reportCellSettings} with this field as the only group and the measures
- * of the part. The total of the formed report is the cell.
+ * of the part. A filter by measures chose the rows of the report and said nothing
+ * of the movements under them, so the new report does not have it. The total of
+ * the formed report is the cell.
  */
 export function reportDrillSettings({
   group,
   part,
+  measures,
   ...place
 }: ReportDrill): ReportDrillResult {
   if (!place.columns.has(group.field))
     return refuse("report.drill-field", group.field)
-  const cell = reportCellSettings(place)
+  const { filters, ...rest } = place.applied.settings
+  // За переліком показників, а не за колонками: поле, якого в колонках немає,
+  // мовчки зникло б, і числа стали б ширші за клітинку.
+  const { fields } = reportFilterSides(filters, (id) =>
+    measures.some((one) => one.id === id)
+  )
+  const cell = reportCellSettings({
+    ...place,
+    applied: {
+      ...place.applied,
+      settings: fields.length === 0 ? rest : { ...rest, filters: fields },
+    },
+  })
   if ("refused" in cell) return cell
   const { settings } = cell
   return grouped(
