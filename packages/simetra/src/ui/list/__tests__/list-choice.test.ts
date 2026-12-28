@@ -48,6 +48,7 @@ import { ListHost, listQuery, type ListHostProps } from "../list-host"
 
 /** Вибір колонок людиною: від документа в базі до екрана й назад. */
 
+const NO_ACCESS = en["value.missing.unavailable"]
 const idOf = (name: string) => standardElementId(task.id, { logicalName: name })
 const listed: CatalogEntry = {
   ...task,
@@ -353,7 +354,7 @@ describe("an author column", () => {
         [1, key(11)],
         [2, key(12)],
         [3, key(11)],
-        // Автора, якого читати не можна, відповідь не несе: у клітинці ключ.
+        // Автора, якого читати не можна, відповідь не несе: у клітинці слова.
         [4, key(13)],
       ] as const)
         fake.insert(TASK, taskValues(n, { client: key(301), createdBy }))
@@ -394,7 +395,7 @@ describe("an author column", () => {
     o.fake.mode = "auto"
     act(() => o.fake.deliverAll())
     await flush()
-    expect(cells(o, "createdBy")).toEqual(["Ann", "Bob", "Ann", key(13)])
+    expect(cells(o, "createdBy")).toEqual(["Ann", "Bob", "Ann", NO_ACCESS])
     expect(readsOf(o.fake, PEOPLE)).toHaveLength(1)
     expect(readsOf(o.fake, TASK)).toHaveLength(before)
   })
@@ -402,19 +403,19 @@ describe("an author column", () => {
   it("chosen earlier — the list is read by the query of the loader", async () => {
     const o = await mount(chosen(id("title"), authorId), options)
     expect(o.headers()).toEqual(["title", "createdBy"])
-    expect(cells(o, "createdBy")).toEqual(["Ann", "Bob", "Ann", key(13)])
+    expect(cells(o, "createdBy")).toEqual(["Ann", "Bob", "Ann", NO_ACCESS])
     const { include } = listQuery(authored, catalogIndex(o.catalog.objects))
     expect(include).toEqual(["client"])
     expect(includes(o)).toEqual([include])
     expect(readsOf(o.fake, PEOPLE)).toHaveLength(1)
   })
 
-  it("with the include of the application — the key, nothing is read apart", async () => {
+  it("with the include of the application — no name and no key, nothing is read apart", async () => {
     const o = await mount(chosen(id("title"), authorId), {
       ...options,
       list: { include: ["client"] },
     })
-    expect(cells(o, "createdBy")).toEqual([key(11), key(12), key(11), key(13)])
+    expect(cells(o, "createdBy")).toEqual(Array(4).fill("Untitled"))
     expect(readsOf(o.fake, PEOPLE)).toHaveLength(0)
   })
 

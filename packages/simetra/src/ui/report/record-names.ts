@@ -26,7 +26,7 @@ export function useReportRecordName(): SheetContext["recordName"] {
   const title = useValuesTitle()
   const singular = useSingularTitles()
   return useCallback(
-    ({ entry, key, presentation, date, ofPair }) => {
+    ({ entry, presentation, date, ofPair }) => {
       const main = entry.presentation?.attribute
       const dated = standardAttribute(entry, "date")?.name
       const text = title(
@@ -36,7 +36,6 @@ export function useReportRecordName(): SheetContext["recordName"] {
             ? {}
             : { [dated]: date }),
         },
-        key,
         entry
       )
       return ofPair ? `${singular(entry)} ${text}` : text

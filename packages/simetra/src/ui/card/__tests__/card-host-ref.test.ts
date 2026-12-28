@@ -32,6 +32,7 @@ import {
   client,
   reference,
   target,
+  readIn,
 } from "../../__tests__/ref-targets"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
@@ -42,6 +43,7 @@ import { CardHost } from "../card-host"
  * представлення, а не ключ, і пошук цілі звужено скоупом рядка.
  */
 
+const NO_ACCESS = en["value.missing.unavailable"]
 const CONTRACT = "Document.Contract"
 const INVOICE = "Document.Invoice"
 const CONTRACT_ID = "00000000-0000-4000-8000-000000000302"
@@ -164,7 +166,7 @@ async function opened(options: Options = {}) {
         ...document.body.querySelectorAll<HTMLInputElement>(
           'input[role="combobox"]'
         ),
-      ].map((i) => i.value),
+      ].map(readIn),
     ].join("\n")
   render(
     createElement(
@@ -212,7 +214,7 @@ const lineTexts = () =>
     ...document.querySelectorAll<HTMLInputElement>(
       '[data-section="lines"] tbody input[role="combobox"]'
     ),
-  ].map((field) => field.value)
+  ].map(readIn)
 const open = async (name: string) => {
   const input = combobox(name)
   act(() => input.focus())
@@ -258,14 +260,16 @@ describe("CardHost — ціль посилання разом із рядком"
   it.each([
     ["editable", true],
     ["read-only", false],
-  ])("%s: a target that is not there shows the key", async (_, update) => {
+  ])("%s: a target that is not there is «no access»", async (_, update) => {
     await opened({ update, values: { client: key(19) } })
-    expect(update ? combobox("client").value : shown("client")).toBe(key(19))
+    expect(update ? readIn(combobox("client")) : shown("client")).toBe(
+      NO_ACCESS
+    )
   })
 
-  it("a line shows the presentation of its target, and the key when there is none", async () => {
+  it("a line shows the presentation of its target, and «no access» when there is none", async () => {
     await opened({ lines: [11, 19, 12] })
-    expect(lineTexts()).toEqual(["Alpha", key(19), "Beta"])
+    expect(lineTexts()).toEqual(["Alpha", NO_ACCESS, "Beta"])
   })
 
   it("300 lines with 300 targets are shown: the view limit of the core is not reached", async () => {
@@ -309,7 +313,7 @@ describe("CardHost — ціль посилання разом із рядком"
     expect(combobox("client").value).toBe("Beta")
   })
 
-  it("a target that is not there keeps its key through a save", async () => {
+  it("a target that is not there keeps its words through a save", async () => {
     const o = await opened({ values: { client: key(19) } })
     const before = o.frames.length
     await act(
@@ -326,7 +330,7 @@ describe("CardHost — ціль посилання разом із рядком"
     await flush()
     const frames = [...o.frames.slice(before), o.snapshot()]
     expect(o.fake.row(TASK, key(1))!.values.title).toBe("other")
-    for (const frame of frames) expect(frame).toContain(key(19))
+    for (const frame of frames) expect(frame).toContain(NO_ACCESS)
   })
 
   it("a chosen and saved target never shows its key", async () => {
@@ -502,8 +506,8 @@ describe("CardHost — межі include", () => {
       values: { assignee: key(19) },
     })
     expect(combobox("client").value).toBe("Alpha")
-    // Ціль без контракту: показ ключа, як і раніше.
-    expect(shown("assignee")).toBe(key(19))
+    // Ціль без контракту: назви не дізнатись, ключа не видно.
+    expect(shown("assignee")).toBe(NO_ACCESS)
   })
 
   it.each([

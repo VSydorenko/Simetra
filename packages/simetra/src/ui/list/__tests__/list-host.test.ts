@@ -1278,7 +1278,7 @@ describe("межі include списку", () => {
     (_, i) => `r${String(i + 1).padStart(2, "0")}`
   )
 
-  it("17 посилань і ціль поза каталогом: список читається, решта — ключ, вигляду цілей немає", async () => {
+  it("17 посилань і ціль поза каталогом: список читається, решта — слова, вигляду цілей немає", async () => {
     const entry = {
       ...task,
       attributes: [
@@ -1329,8 +1329,8 @@ describe("межі include списку", () => {
     const cell = (name: string) => cells[columns.indexOf(name)]!.textContent
     expect(cell("r01")).toBe("Alpha")
     expect(cell("r16")).toBe("Alpha")
-    expect(cell("r17")).toBe(key(7))
-    expect(cell("assignee")).toBe(key(8))
+    expect(cell("r17")).toBe("Untitled")
+    expect(cell("assignee")).toBe("no access")
     // Список цілей сам не читає.
     expect(harness.events.viewRequests(CLIENT)).toHaveLength(0)
   })
@@ -1436,11 +1436,34 @@ describe("колонка-посилання без рядка цілі", () => {
     expect(o.seen).not.toContain(key(12))
   })
 
-  it("рядка цілі немає — ключ, і перечитування списку його не гасить", async () => {
+  it("перше читання не вдалося — «назву не прочитано», а не «немає доступу»", async () => {
+    const o = opened(key(11), 500)
+    const off = cardReader(o.runtime, { object: TASK, id: key(1) }).subscribe(
+      () => {}
+    )
+    await flush()
+    o.fake.hold = (read) => read.query !== undefined
+    const { container } = render(o.list())
+    await flush()
+    await createOwn(o)
+    expect(cell(container, 500)).toBe("")
+    let failed = 0
+    await act(async () => {
+      for (; o.fake.pending.length > 0; failed++) {
+        o.fake.take().fail("command.unavailable")
+        await settle()
+      }
+    })
+    expect(failed).toBeGreaterThan(0)
+    expect(cell(container, 500)).toBe("The name could not be read")
+    off()
+  })
+
+  it("рядка цілі немає — «немає доступу», і перечитування списку його не гасить", async () => {
     const o = opened(key(19))
     const { container } = render(o.list())
     await flush()
-    expect(cell(container, 1)).toBe(key(19))
+    expect(cell(container, 1)).toBe("no access")
     await act(() => o.events.refreshNeeded(TASK, key(1)))
     const before = o.seen.length
     o.fake.hold = () => true
@@ -1451,10 +1474,10 @@ describe("колонка-посилання без рядка цілі", () => {
     await flush()
     const frames = o.seen.slice(before)
     expect(frames.length).toBeGreaterThan(0)
-    expect(new Set(frames)).toEqual(new Set([key(19)]))
+    expect(new Set(frames)).toEqual(new Set(["no access"]))
   })
 
-  it("ціль видалено — ключ", async () => {
+  it("ціль видалено — «немає доступу»", async () => {
     const o = opened(key(11))
     const { container } = render(o.list())
     await flush()
@@ -1465,10 +1488,10 @@ describe("колонка-посилання без рядка цілі", () => {
     })
     fireEvent.click(button(panel(container), text("action.refreshList"))!)
     await flush()
-    expect(cell(container, 1)).toBe(key(11))
+    expect(cell(container, 1)).toBe("no access")
   })
 
-  it("ціль схована — ключ", () => {
+  it("ціль схована — порожньо, поки ядро її перечитує", () => {
     const row = {
       key: key(1),
       version: 1,
@@ -1491,7 +1514,7 @@ describe("колонка-посилання без рядка цілі", () => {
       })
     )
     expect(container.querySelector('[data-field="client"]')!.textContent).toBe(
-      key(11)
+      ""
     )
   })
 })

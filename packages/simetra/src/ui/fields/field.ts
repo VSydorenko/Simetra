@@ -22,10 +22,11 @@ import {
   type FieldKind,
   type TextOptions,
 } from "simetra/ui/model"
-import { useCatalogIndex, useTimeZone } from "../catalog"
+import { useCatalogIndex, useKnownCatalog, useTimeZone } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
 import type { FieldControl, RequiredFor } from "../primitives/field"
 import { Mark } from "../primitives/mark"
+import { useRefTitle, useTitleWords } from "../record-title"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
@@ -34,7 +35,7 @@ import { INPUT_REASONS, inputRefusal, type InputReason } from "./input-refusal"
 import { NumberInput } from "./number"
 import { RefField, useRefLabel } from "./ref-field"
 import { neverEmpty } from "../folder"
-import { refLabel, type HostTarget } from "./ref-label"
+import { givenTarget, useTargetTitle, type HostTarget } from "./ref-label"
 import { pickableTarget, type EditedRecord, type RowScope } from "./ref-search"
 import { TextEditor } from "./text"
 
@@ -92,13 +93,16 @@ export interface FieldViewProps {
   unknown?: boolean
   /**
    * The target of a `Ref` to an object: its row (from `refs`) and catalog entry.
-   * A missing, hidden or removed row (`null` or its state) shows the key.
+   * A row without a name shows «Untitled», a missing or removed one (`null` or
+   * its state) «no access», a hidden one nothing. The key is never shown: without
+   * `target` the view says «Untitled», or «no access» for an object out of the
+   * client catalog.
    */
   target?: { row: RowView | null; entry: CatalogEntry }
 }
 
-// Стан «ціль ще читається» знає лише хост цього шару: публічний контракт
-// `FieldView` його не несе.
+// Стан цілі, яку читає хост, знає лише він: публічний контракт `FieldView` його
+// не несе.
 type HostViewProps = Omit<FieldViewProps, "target"> & {
   target?: { row: HostTarget; entry: CatalogEntry }
 }
@@ -110,7 +114,8 @@ type HostViewProps = Omit<FieldViewProps, "target"> & {
  */
 export const FieldView: (props: FieldViewProps) => ReactElement = HostFieldView
 
-const isFilled = (value: unknown) => value !== null && value !== undefined
+const isFilled = (value: unknown) =>
+  value !== null && value !== undefined && value !== ""
 
 type ValueProps = Pick<FieldViewProps, "attribute" | "value" | "unknown">
 
@@ -118,6 +123,7 @@ type ValueProps = Pick<FieldViewProps, "attribute" | "value" | "unknown">
 function ValueText(props: ValueProps & { timezone?: string }): string {
   const { attribute, value, unknown, timezone = "UTC" } = props
   const options = useTextOptions()
+  const catalog = useKnownCatalog()
   const shown = valueText(attribute, value, { ...options, timezone, unknown })
   switch (shown.type) {
     case "text":
@@ -125,7 +131,14 @@ function ValueText(props: ValueProps & { timezone?: string }): string {
     case "empty":
       return ""
     case "object":
-      return shown.key
+      if (shown.key === "") return ""
+      // Ключ людині нічого не каже, а назви цілі тут ніхто не прочитав.
+      return resolveText(
+        catalog?.byId.has(attribute.ref?.object ?? "") === true
+          ? "card.unnamed"
+          : "value.missing.unavailable",
+        options
+      )
     case "unknown":
     case "notInSlice":
       return resolveText(`value.${shown.type}`, options)
@@ -156,9 +169,11 @@ export function HostFieldView({
   target,
 }: HostViewProps): ReactElement {
   const kind = fieldKind(attribute)
+  const titleOf = useTargetTitle()
+  const words = useTitleWords()
   const text: ReactNode =
     kind === "object" && target !== undefined && isFilled(value) && !unknown
-      ? refLabel(String(value), target.row, target.entry)
+      ? words(titleOf(target.row, target.entry))
       : createElement(
           kind === "enum"
             ? EnumText
@@ -193,8 +208,8 @@ type HostEditorProps = Omit<FieldEditorProps, "target"> & {
 
 /**
  * {@link FieldView} inside a host with `CatalogProvider` and
- * `DataRuntimeProvider`: a reference to one object shows the presentation of
- * its target, not the key.
+ * `DataRuntimeProvider`: a reference to one object reads its target and shows the
+ * presentation.
  */
 export function RefView(props: RefViewProps): ReactElement {
   const { attribute, value, unknown } = props
@@ -209,15 +224,12 @@ export function RefView(props: RefViewProps): ReactElement {
     value === ""
   )
     return createElement(FieldView, { attribute, value, unknown })
-  // Рядок цілі вже дав хост: підпис той самий, а підписок на право й на рядок
+  // Ціль уже дав хост: підпис той самий, а підписок на право й на рядок
   // не треба. У документі на сотні рядків їх було б стільки ж.
-  const { target } = props
-  return typeof target === "object" && target?.key === value
-    ? createElement(HostFieldView, {
-        ...{ attribute, value },
-        target: { row: target, entry },
-      })
-    : createElement(RefLabel, { ...props, entry })
+  const target = givenTarget(props.target, value)
+  return target === undefined
+    ? createElement(RefLabel, { ...props, entry })
+    : createElement(TargetView, { ...{ attribute, value, entry }, row: target })
 }
 
 function RefLabel({
@@ -227,10 +239,25 @@ function RefLabel({
   rowScope,
   target,
 }: RefViewProps & { entry: CatalogEntry }): ReactElement {
-  const { label } = useRefLabel(entry, attribute, value, rowScope, target)
-  return label === ""
+  const title = useRefTitle()
+  const read = useRefLabel(entry, attribute, value, rowScope, target, title)
+  return createElement(TargetView, {
+    ...{ attribute, value, entry },
+    row: read.title ?? null,
+  })
+}
+
+/** A target with its title known, or a place for it while it is being read. */
+export function TargetView(
+  props: Pick<FieldViewProps, "attribute" | "value"> & {
+    entry: CatalogEntry
+    row: HostTarget
+  }
+): ReactElement {
+  const { attribute, value, entry, row } = props
+  return row?.state === "reading" || row?.state === "hidden"
     ? createElement(Skeleton, { lines: 1 })
-    : createElement(FieldView, { attribute, value: label })
+    : createElement(HostFieldView, { attribute, value, target: { row, entry } })
 }
 
 /**
@@ -433,7 +460,11 @@ export function HostFieldEditor({
         rowScope,
         record,
         target,
-        shown: createElement(FieldView, { attribute, value }),
+        // Сама ціль тут не читається: назву знає лише хост, який її дав.
+        shown:
+          target === undefined || target === null
+            ? createElement(FieldView, { attribute, value })
+            : createElement(RefView, { attribute, value, rowScope, target }),
       })
     case "boolean":
       return createElement(Switch, {

@@ -108,6 +108,8 @@ interface Options {
   limits?: Partial<CoreLimits>
   mode?: "manual"
   refused?: boolean
+  /** Every row has a code: `C-1`, … */
+  codes?: true
   /** The field stands in a window; called when the window is asked to close. */
   onClose?: () => void
 }
@@ -130,6 +132,7 @@ async function mount(options: Options = {}) {
       ref: key(n),
       org: row?.org ?? S,
       title,
+      ...(options.codes === true ? { code: `C-${n}` } : {}),
       deletion_mark: row?.marked === true,
     })
   }
@@ -347,16 +350,18 @@ describe("RefField — the chosen value", () => {
   it.each([
     ["a row that does not exist", { value: key(9) }],
     ["no row for the host", { value: key(9), row: null }],
-  ])("%s shows the key", async (_, options) => {
+  ])("%s is «no access»", async (_, options) => {
     const o = await mount({ ...options, target: client(UNSCOPED) })
-    expect(o.input.value).toBe(key(9))
+    expect(o.input.value).toBe("")
+    expect(o.input.placeholder).toBe("no access")
   })
 
-  it("a removed row shows the key", async () => {
+  it("a removed row is «no access»", async () => {
     const o = await mount({ value: key(3) })
     expect(o.input.value).toBe("Beta")
     await act(() => o.events.rowRemoved(CLIENT, key(3)))
-    expect(o.input.value).toBe(key(3))
+    expect(o.input.value).toBe("")
+    expect(o.input.placeholder).toBe("no access")
   })
 
   it("a marked choice is still shown by its presentation", async () => {
@@ -377,8 +382,83 @@ describe("RefField — the chosen value", () => {
     expect(o.input.value).toBe("Beta")
     await act(() => o.events.accessLost())
     await flush()
-    expect(o.input.value).toBe(key(3))
+    expect(o.input.value).toBe("")
+    expect(o.input.placeholder).toBe("no access")
     expect(document.body.innerHTML).not.toContain("Beta")
+  })
+})
+
+describe("RefField — a record without a name", () => {
+  const seed: Seed[] = [
+    [1, "Alpha"],
+    [5, "  "],
+  ]
+  const unnamed = () => mount({ value: key(5), seed, target: client(UNSCOPED) })
+
+  it("the words are a hint, never a text of the input; the match has them too", async () => {
+    const o = await unnamed()
+    expect([o.input.value, o.input.placeholder]).toEqual(["", "Untitled"])
+    await open(o)
+    expect(offered()).toEqual(["Untitled", "Alpha"])
+    await leave(o)
+    expect(o.changes).toEqual([])
+    expect(o.input.placeholder).toBe("Untitled")
+  })
+
+  it("a failed read is not «no access»", async () => {
+    const o = await mount({
+      value: key(5),
+      seed,
+      target: client(UNSCOPED),
+      mode: "manual",
+    })
+    expect([o.input.value, o.input.placeholder]).toEqual(["", ""])
+    await act(async () => o.fake.take().fail("command.unavailable"))
+    await flush()
+    expect(o.input.placeholder).toBe("The name could not be read")
+  })
+
+  it("only the typed text is searched, and the same words typed are no choice", async () => {
+    vi.useFakeTimers()
+    const o = await unnamed()
+    await type(o, "Untitled")
+    await pause()
+    expect(JSON.stringify(o.reads().at(-1))).toContain("Untitled")
+    expect(o.input.placeholder).toBe("")
+    const next = document.body.appendChild(document.createElement("button"))
+    await act(async () => next.focus())
+    await flush()
+    next.remove()
+    // Набране — не назва обраного: без вибору це відмова.
+    expect(o.input.value).toBe("Untitled")
+    expect(o.completed).toEqual([false])
+    expect(o.changes).toEqual([key(5)])
+  })
+
+  it.each(["Backspace", "Delete"])("%s erases the choice", async (name) => {
+    const o = await unnamed()
+    await press(o, name)
+    expect(o.changes).toEqual([null])
+    expect([o.input.value, o.input.placeholder]).toEqual(["", ""])
+  })
+
+  it("a match without a name is told by its code", async () => {
+    const o = await mount({
+      seed,
+      target: client({
+        ...UNSCOPED,
+        attributes: [
+          ...client().attributes,
+          catalogEntryAttribute({
+            id: standardElementId(CLIENT_ID, { logicalName: "code" }),
+            ...{ name: "code", column: "code" },
+          }),
+        ],
+      }),
+      codes: true,
+    })
+    await open(o)
+    expect(offered()).toEqual(["Untitledcode: C-5", "Alpha"])
   })
 })
 
@@ -603,7 +683,7 @@ describe("RefField — choosing", () => {
     })
     expect(o.input).toBeNull()
     expect(document.querySelector('[data-field="client"]')!.textContent).toBe(
-      key(3)
+      "Untitled"
     )
   })
 
@@ -627,7 +707,7 @@ describe("RefField — choosing", () => {
     })
     expect(o.input).toBeNull()
     expect(document.querySelector('[data-field="client"]')!.textContent).toBe(
-      key(3)
+      "Untitled"
     )
     expect(o.reads()).toEqual([])
   })
@@ -1138,7 +1218,8 @@ describe("RefField — states of the list", () => {
     })
     await open(o)
     expect(status()).toBe("No right to read the list of choices")
-    expect(o.input.value).toBe(key(1))
+    expect(o.input.value).toBe("")
+    expect(o.input.placeholder).toBe("no access")
     expect(o.reads()).toEqual([])
   })
 })

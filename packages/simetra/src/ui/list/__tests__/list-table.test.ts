@@ -104,8 +104,8 @@ describe("таблиця над рядками без стану", () => {
       "2",
     ])
     expect(cells[0]!.textContent).toBe("t")
-    // Ціль не прийшла: посилання показує ключ.
-    expect(cells[1]!.textContent).toBe(S)
+    // Ціль не прийшла: ключа не видно.
+    expect(cells[1]!.textContent).toBe("no access")
     expect(cells[2]!.textContent).toBe("Won")
     container.querySelector<HTMLElement>('[data-row-key] [role="row"]')!.click()
     expect(onOpen).toHaveBeenCalledWith(key(1), false)

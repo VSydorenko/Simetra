@@ -25,6 +25,11 @@ export interface ComboboxProps extends FieldControl {
   value: string | null
   /** What the input shows: the typed text or the label of the choice. */
   text: string
+  /**
+   * Words that stand for a choice without a text: they are never typed over.
+   * `Backspace` and `Delete` then erase the choice, as no text is there to erase.
+   */
+  placeholder?: string | undefined
   open: boolean
   /**
    * `by` — how the list closed: `"leave"` — the user went elsewhere, and what
@@ -78,6 +83,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
     id,
     value,
     text,
+    placeholder,
     open,
     onOpenChange,
     onType,
@@ -165,6 +171,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
         ...input,
         ref: inputRef,
         id,
+        placeholder,
         className: "simetra-input",
         // Стирання тексту переліку не відкриває, тож без цих двох відхилене
         // очищення лишило б поле порожнім і після виходу з нього.
@@ -172,6 +179,12 @@ export function Combobox(props: ComboboxProps): ReactElement {
           if (!open) onOpenChange(false, "leave")
         },
         onKeyDown: (event) => {
+          if (
+            placeholder !== undefined &&
+            text === "" &&
+            (event.key === "Backspace" || event.key === "Delete")
+          )
+            onChoose(null)
           if (open || event.key !== "Escape") return
           if (revertible === true) event.stopPropagation()
           onOpenChange(false, "done")
