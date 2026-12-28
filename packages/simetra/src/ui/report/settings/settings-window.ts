@@ -42,7 +42,7 @@ import {
   OrderTab,
   type SettingsRefusal,
 } from "./settings-tabs"
-import { PartPane, PlacePane } from "./selected-pane"
+import { PartPane, PlacePane, type PartAside } from "./selected-pane"
 import {
   REPORT_KEY,
   structureKeyAt,
@@ -64,6 +64,7 @@ const REASONS: Readonly<Record<string, MessageKey>> = {
   [LIMIT_REASONS.reportRecorderBalance]: "report.refusedBalance",
 }
 
+const PART_TABS = ["filters", "measures", "order"]
 /** Вкладка, на якій стоїть частина налаштувань усього звіту. */
 const TAB_OF: Readonly<Record<string, string>> = {
   ...{ measures: "measures", order: "order" },
@@ -190,6 +191,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const refusals = isAsked ? all : all.filter((one) => one.isInPlace !== true)
   const names = useTableNames(screen, draft)
   const [chosen, setChosen] = useState(REPORT_KEY)
+  const [partTab, setPartTab] = useState("measures")
   /** Куди людина зараз добирає поле. */
   const [inserting, setInserting] = useState<StructureInsert>()
   const region = useRef<HTMLDivElement>(null)
@@ -208,7 +210,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     })
     return () => clearTimeout(after)
   }, [inserting])
-  const aside = useRef(new Map<string, readonly string[]>())
+  const aside = useRef(new Map<string, PartAside>())
   const { parts } = draft.settings
   const items = useMemo(() => structureOf(parts), [parts])
   const item = items.get(chosen) ?? items.get(REPORT_KEY)!
@@ -234,7 +236,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       "filters",
       "report.filter",
       createElement(FiltersTab, {
-        ...tabProps,
+        ...{ ...tabProps, choices },
         onReady: (ready) => void (periodReady.current = ready),
       }),
     ],
@@ -262,6 +264,9 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       setAsked(true)
       const of = tabOf(refused)
       if (of !== undefined) return void showWhole(of)
+      // Третій крок шляху частини — її вкладка; поля й колонки вкладки не мають.
+      if (PART_TABS.includes(String(refused.path[2])))
+        setPartTab(String(refused.path[2]))
       return void setChosen(structureKeyAt(parts, refused.path))
     }
     if (!periodReady.current) return void showWhole("filters")
@@ -352,7 +357,8 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
               ? createElement(PartPane, {
                   ...{ ...tabProps, key: item.key, item },
                   name: names[item.at]!.title,
-                  ...{ tab: "measures", onTab: () => {}, aside: aside.current },
+                  ...{ tab: partTab, onTab: setPartTab, choices },
+                  aside: aside.current,
                 })
               : createElement(PlacePane, {
                   ...{ key: item.key, item, name: chosenName },

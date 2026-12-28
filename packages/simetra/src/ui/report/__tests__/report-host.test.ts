@@ -1854,7 +1854,7 @@ describe("the settings window", () => {
     await tab("Filter")
     const row = () =>
       inWindow().getByText(/Quantity is greater than/, {
-        selector: ".simetra-settings__title",
+        selector: ".simetra-lines__title",
       }).textContent
     expect(row()).toContain("100")
     expect(document.body.textContent).not.toContain(QUANTITY)
@@ -2071,6 +2071,171 @@ describe("the settings window", () => {
       // Наступна чужа зміна старих слів не лишає.
       await choose("Table: Product × Store · Quantity")
       expect(said()).toBe("")
+    })
+
+    describe("the filters", () => {
+      /** Видимі рядки відборів: назва, умова, значення. */
+      const lines = () =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-region="selected"] [data-field-id]'
+          ),
+        ].filter((one) => one.closest("[hidden]") === null)
+      const boxOf = (line: HTMLElement) =>
+        line.querySelector<HTMLElement>('[role="combobox"]')!
+      const kindTo = async (line: HTMLElement, name: string) => {
+        fireEvent.click(boxOf(line), { detail: 0 })
+        await later()
+        const list = document.getElementById(
+          boxOf(line).getAttribute("aria-controls")!
+        )!
+        fireEvent.keyDown(
+          [...list.querySelectorAll('[role="option"]')].find(
+            (one) => one.textContent === name
+          )!,
+          { key: "Enter" }
+        )
+        await later()
+      }
+      const enter = async (line: HTMLElement, value: string) => {
+        fireEvent.click(line.querySelector('button[aria-haspopup="dialog"]')!)
+        await later()
+        const form = document.querySelector<HTMLElement>(".simetra-condition")!
+        const input = form.querySelector("input")!
+        fireEvent.change(input, { target: { value } })
+        fireEvent.blur(input)
+        fireEvent.submit(form)
+        await later()
+      }
+      const addFilter = async (name: string) => {
+        const button = [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-action="add-filter"]'
+          ),
+        ].find((one) => one.closest("[hidden]") === null)!
+        fireEvent.click(button)
+        await later()
+        await take(name)
+      }
+
+      it("of a table: a field, a condition and a value; switched off it stays and is not asked", async () => {
+        await opened()
+        await choose("List: Client / Product")
+        await tab("Filter")
+        await addFilter("Store")
+        // Без значення рядок ще нічого не звужує.
+        expect(
+          lines()[0]!.querySelector<HTMLInputElement>("input")!.disabled
+        ).toBe(true)
+        await kindTo(lines()[0]!, "equals")
+        await enter(lines()[0]!, "North")
+        expect(item("List: Client / Product").getAttribute("aria-label")).toBe(
+          "List: Client / Product, filters of its own"
+        )
+        // Інша умова починає своє, а вернута приносить набране.
+        await kindTo(lines()[0]!, "contains")
+        expect(lines()[0]!.textContent).toContain(en["value.notSelected"])
+        await kindTo(lines()[0]!, "equals")
+        expect(lines()[0]!.textContent).toContain("North")
+        await press("Form")
+        const north = [
+          { where: { attribute: STORE, op: "eq", value: "North" } },
+        ]
+        expect(sent[1]!.settings.parts[0]).toEqual({
+          ...BY_CLIENT.parts[0],
+          filters: north,
+        })
+        expect(sent[1]!.settings.filters).toEqual(sent[0]!.settings.filters)
+      })
+
+      it("by a measure too, but never by the period", async () => {
+        await opened()
+        await tab("Filter")
+        const button = [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-action="add-filter"]'
+          ),
+        ].find((one) => one.closest("[hidden]") === null)!
+        fireEvent.click(button)
+        await later()
+        const offered = [
+          ...document.querySelectorAll(
+            '[data-region="report-fields"] .simetra-tree__name'
+          ),
+        ].map((one) => one.textContent)
+        expect(offered).toEqual(
+          expect.arrayContaining(["Client", "Store", "Quantity", "Sum"])
+        )
+        expect(offered).not.toContain("Period")
+        await take("Quantity")
+        await enter(lines().at(-1)!, "5")
+        await press("Form")
+        expect(sent[1]!.settings.filters?.at(-1)).toMatchObject({
+          where: { attribute: QUANTITY },
+        })
+      })
+
+      it("one the report cannot take any more is said and taken away here", async () => {
+        const gone = { where: { attribute: id(999), op: "isNull" as const } }
+        const parts = [
+          { ...reportVariantSettings(BY_CLIENT).parts[0]!, filters: [gone] },
+        ]
+        const o = open(
+          ENTRY,
+          undefined,
+          {},
+          {
+            settings: { ...reportVariantSettings(BY_CLIENT), parts },
+          }
+        )
+        await settle(o)
+        await choose("List: Client / Product")
+        await tab("Filter")
+        const pane = document.querySelector<HTMLElement>(
+          '[data-region="selected"]'
+        )!
+        fireEvent.click(
+          [...pane.querySelectorAll<HTMLElement>('[data-part="remove"]')].find(
+            (one) => one.closest("[hidden]") === null
+          )!
+        )
+        await later()
+        await press("Form")
+        expect(sent[0]!.settings.parts[0]).toEqual(BY_CLIENT.parts[0])
+      })
+    })
+
+    it("an order of a table is its own, and the shared one stays", async () => {
+      await opened()
+      await choose("List: Client / Product")
+      await tab("Order")
+      expect(
+        inWindow().getByText("Now as in the whole report: by name.")
+      ).toBeDefined()
+      fireEvent.click(inWindow().getByLabelText(en["report.ownOrder"]))
+      await later()
+      const box = [
+        ...document.querySelectorAll<HTMLElement>('[role="combobox"]'),
+      ].find(
+        (one) =>
+          one.textContent === "+ Field or measure…" &&
+          one.closest("[hidden]") === null
+      )!
+      fireEvent.click(box, { detail: 0 })
+      await later()
+      const list = document.getElementById(box.getAttribute("aria-controls")!)!
+      fireEvent.keyDown(
+        [...list.querySelectorAll('[role="option"]')].find(
+          (one) => one.textContent === "Quantity"
+        )!,
+        { key: "Enter" }
+      )
+      await later()
+      await press("Form")
+      expect(sent[1]!.settings.parts[0]).toMatchObject({
+        order: [{ by: QUANTITY, direction: "asc" }],
+      })
+      expect(sent[1]!.settings).not.toHaveProperty("order")
     })
 
     it("own measures switched off come back as they were while the window is open", async () => {

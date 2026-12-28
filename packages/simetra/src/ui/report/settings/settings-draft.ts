@@ -20,7 +20,7 @@ export interface SettingsDraft {
   readonly look: Required<ReportLook>
 }
 
-type Order = NonNullable<ReportSettings["order"]>
+export type Order = NonNullable<ReportSettings["order"]>
 
 /** Без порожнього переліку: варіант його теж не має, і текст був би іншим. */
 function withOrder(settings: ReportSettings, order: Order): ReportSettings {
@@ -41,15 +41,18 @@ export const setOrder = (
 })
 
 type Part = ReportSettings["parts"][number]
-/** The fields of every table, each once: what can be ordered by. */
-export const groupedFields = ({ settings }: SettingsDraft): string[] => [
+/** The fields of one table, each once. */
+export const fieldsOf = ({ rows, cols }: Pick<Part, "rows" | "cols">) => [
   ...new Set(
-    settings.parts.flatMap(({ rows, cols }) =>
-      [...reportNodes(rows), ...reportNodes(cols)].map(
-        ({ chain }) => chain.at(-1)!.field
-      )
+    [...reportNodes(rows), ...reportNodes(cols)].map(
+      ({ chain }) => chain.at(-1)!.field
     )
   ),
+]
+
+/** The fields of every table, each once: what can be ordered by. */
+export const groupedFields = ({ settings }: SettingsDraft): string[] => [
+  ...new Set(settings.parts.flatMap(fieldsOf)),
 ]
 
 /** Порядок за полем, за яким уже не групує жодна таблиця, нічого не впорядковує. */
@@ -118,6 +121,47 @@ export function setStructure(
     : next
 }
 
+type Filters = readonly SettingsDraft["off"][number][]
+
+const some = <T>(list: readonly T[]): T[] | undefined =>
+  list.length === 0 ? undefined : [...list]
+
+/** The filters of the whole report, in force and switched off. */
+export function setFilters(
+  draft: SettingsDraft,
+  filters: Filters,
+  off: Filters
+): SettingsDraft {
+  const { filters: before, order, ...settings } = draft.settings
+  void before
+  return {
+    ...draft,
+    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
+    settings: {
+      ...settings,
+      ...(filters.length === 0 ? {} : { filters: [...filters] }),
+      ...(order === undefined ? {} : { order }),
+    },
+    off: [...off],
+  }
+}
+
+/** The filters of one table, added to those of the whole report. */
+export const setPartFilters = (
+  draft: SettingsDraft,
+  part: number,
+  filters: Filters,
+  off: Filters
+): SettingsDraft =>
+  changePart(draft, part, { filters: some(filters), off: some(off) })
+
+/** The order of one table; `undefined` — the shared one again. */
+export const setPartOrder = (
+  draft: SettingsDraft,
+  part: number,
+  order: Order | undefined
+): SettingsDraft => changePart(draft, part, { order: order && [...order] })
+
 /** The title of one table; an empty one gives the name of its fields back. */
 export const setTitle = (
   draft: SettingsDraft,
@@ -158,31 +202,7 @@ export const setView = (
   look: { ...draft.look, view: { ...draft.look.view, ...view } },
 })
 
-type Filters = SettingsDraft["off"]
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-
-/** The settings without one filter, in force or switched off. */
-export function removeFilter(
-  draft: SettingsDraft,
-  filter: Filters[number]
-): SettingsDraft {
-  const { filters = [], order, ...settings } = draft.settings
-  const without = (list: Filters) => {
-    const at = list.findIndex((one) => same(one, filter))
-    return at < 0 ? list : list.filter((_, i) => i !== at)
-  }
-  const kept = without(filters)
-  return {
-    ...draft,
-    // Порядок ключів — як у `reportVariantSettings`: налаштування рівняють текстом.
-    settings: {
-      ...settings,
-      ...(kept.length === 0 ? {} : { filters: kept }),
-      ...(order === undefined ? {} : { order }),
-    },
-    off: kept === filters ? without(draft.off) : draft.off,
-  }
-}
 
 /** `usual` — the order of the screen without a change: a field comes back to it. */
 export const setScreen = (

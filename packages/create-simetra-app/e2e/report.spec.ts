@@ -880,9 +880,9 @@ for (const width of [1280, 390])
       await tab("Порядок")
       await choose("+ Поле чи показник…", "Кількість")
       await tab("Відбір")
-      await window.getByRole("button", { name: /^Товар: / }).click()
-      await page.getByRole("combobox", { name: "Умова" }).click()
+      await window.getByRole("combobox", { name: /^Умова: Товар/ }).click()
       await page.getByRole("option", { name: "крім" }).click()
+      await window.getByRole("button", { name: /^Товар: / }).click()
       await page.getByRole("combobox", { name: "Товар" }).fill("Гайка")
       await page.getByRole("option", { name: "Гайка" }).click()
       await page.getByRole("button", { name: "Застосувати" }).click()
@@ -911,7 +911,7 @@ for (const width of [1280, 390])
       await open()
       await tab("Відбір")
       await expect(window.getByRole("button", { name: /^Товар: / })).toHaveText(
-        "Товар: крім Гайка"
+        "Товар: Гайка"
       )
       // «Назад» закриває вікно, а не звіт; зі зміною — спершу питає.
       const address = page.url()

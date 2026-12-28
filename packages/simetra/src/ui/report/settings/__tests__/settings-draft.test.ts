@@ -8,10 +8,12 @@ import { nested } from "../../../../model/__tests__/report-tree"
 import {
   measuresOf,
   orderOf,
-  removeFilter,
+  setFilters,
   setMeasures,
   setOrder,
   setOwnMeasures,
+  setPartFilters,
+  setPartOrder,
   setParts,
   setScreen,
   setStructure,
@@ -176,19 +178,33 @@ describe("what a table has of its own", () => {
 })
 
 describe("the filters", () => {
-  it("one taken away leaves the rest, in force and switched off", () => {
-    const next = removeFilter({ ...draft, off: [by(SUM)] }, by(CLIENT))
-    expect(next.settings.filters).toEqual([by(PRODUCT)])
-    expect(next.off).toEqual([by(SUM)])
-    expect(removeFilter(next, by(SUM)).off).toEqual([])
+  // Налаштування рівняють текстом: порожній перелік був би «зміненим» звітом.
+  it("without the last one there are no filters at all, of the report and of a table", () => {
+    const none = setFilters(draft, [], [by(SUM)])
+    expect(none.settings).not.toHaveProperty("filters")
+    expect(none.off).toEqual([by(SUM)])
+    expect(JSON.stringify(setFilters(none, settings.filters!, []))).toBe(
+      JSON.stringify(draft)
+    )
+    const own = setPartFilters(two, 1, [by(CLIENT)], [by(SUM)])
+    expect(own.settings.parts[1]).toEqual({
+      ...two.settings.parts[1],
+      ...{ filters: [by(CLIENT)], off: [by(SUM)] },
+    })
+    expect(JSON.stringify(setPartFilters(own, 1, [], []))).toBe(
+      JSON.stringify(two)
+    )
   })
 
-  // Налаштування рівняють текстом: порожній перелік був би «зміненим» звітом.
-  it("without the last one the settings have no filters at all", () => {
-    const one = removeFilter(draft, by(CLIENT))
-    const none = removeFilter(one, by(PRODUCT)).settings
-    expect(none).not.toHaveProperty("filters")
-    expect(Object.keys(none).at(-1)).toBe("order")
+  it("an order of a table is its own; without it the shared one acts again", () => {
+    const own = setPartOrder(two, 0, [{ by: SUM, direction: "desc" }])
+    expect(own.settings.parts[0]!.order).toEqual([
+      { by: SUM, direction: "desc" },
+    ])
+    expect(own.settings.order).toEqual(settings.order)
+    expect(JSON.stringify(setPartOrder(own, 0, undefined))).toBe(
+      JSON.stringify(two)
+    )
   })
 
   it("the screen keeps its order; a field comes last", () => {

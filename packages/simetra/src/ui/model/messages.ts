@@ -440,6 +440,14 @@ export const en = {
     "The fields the table lays the numbers out by in its columns stand here.",
   "report.unavailable":
     "The field is not in the program any more or is closed to you.",
+  "report.filterByField": "Filter by a field",
+  "report.noFilterBy": "Nothing can be filtered by this field.",
+  "report.listFilters":
+    "The period and the filters of the whole report act here too. Those below are added, for this list only.",
+  "report.tableFilters":
+    "The period and the filters of the whole report act here too. Those below are added, for this table only.",
+  "report.ownOrder": "An order of its own, not that of the whole report",
+  "report.byName": "by name",
   "report.noFields": "no fields yet",
   "report.structureOf": "Structure of the report",
   "report.markMeasures": "measures of its own",
@@ -490,14 +498,12 @@ export const en = {
   "report.totalBottom": "at the bottom",
   "report.totalTop": "at the top",
   "report.rules": "Formatting",
-  "report.filtersNote":
-    "A filter narrows the numbers. One marked “on the screen” stands beside the report.",
   "report.measuresNote":
     "Mark the measures to show; the arrows set the order of their columns.",
   "report.rulesNote":
     "A rule colours the numbers its condition holds for. The last such rule wins.",
   "report.onScreen": "on the screen",
-  "report.addFilter": "+ Filter by a field…",
+  "report.addFilter": "Filter by a field…",
   "report.measure": "Measure",
   "report.bound": "Value",
   "report.style": "Style",
@@ -1089,6 +1095,14 @@ export const uk: Record<MessageKey, string> = {
   "report.colsNote":
     "Тут стоять поля, за якими таблиця розкладає числа по колонках.",
   "report.unavailable": "Поля вже немає в програмі або воно вам закрите.",
+  "report.filterByField": "Відбір за полем",
+  "report.noFilterBy": "За цим полем відібрати не можна.",
+  "report.listFilters":
+    "Період і відбори всього звіту діють і тут. Нижче — додаткові, лише для цього списку.",
+  "report.tableFilters":
+    "Період і відбори всього звіту діють і тут. Нижче — додаткові, лише для цієї таблиці.",
+  "report.ownOrder": "Свій порядок, а не як у всього звіту",
+  "report.byName": "за назвою",
   "report.noFields": "полів ще немає",
   "report.structureOf": "Структура звіту",
   "report.markMeasures": "свої показники",
@@ -1139,14 +1153,12 @@ export const uk: Record<MessageKey, string> = {
   "report.totalBottom": "знизу",
   "report.totalTop": "згори",
   "report.rules": "Оформлення",
-  "report.filtersNote":
-    "Відбір звужує числа. Позначений «на екрані» стоїть поруч зі звітом.",
   "report.measuresNote":
     "Позначте показники, які показувати; стрілки задають порядок колонок.",
   "report.rulesNote":
     "Правило фарбує числа, для яких виконано умову. З кількох діє останнє.",
   "report.onScreen": "на екрані",
-  "report.addFilter": "+ Відбір за полем…",
+  "report.addFilter": "Відбір за полем…",
   "report.measure": "Показник",
   "report.bound": "Значення",
   "report.style": "Стиль",
