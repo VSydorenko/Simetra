@@ -76,8 +76,12 @@ SQL, view or totals in application code for it.
     `report.field-unknown`; a type that cannot be grouped by (`Json`, an array, a
     lazy attribute, the key, the version) is `report.field-type`.
   - A row the reader may not see keeps its numbers, in one group `noAccess` for
-    all such rows. No condition by this field is true for it, not even under
-    `not`. So give the readers of the report `read` of the object.
+    all such rows, on whatever step of the path it stands. No condition by this
+    field is true for it, not even under `not`. So give the readers of the report
+    `read` of every object on the path.
+  - A person and an agent may take any such path without a declaration (see "The
+    request and the answer"), so declare a field for a name, a description or a
+    variant, not to allow it. Rights decide what they see.
 - An aggregate names `source`, `resource` and `value`. A register of balances
   has `opening`, `receipt`, `expense` and `closing`; a register of turnovers
   has `turnover` (`report.measure-value`).
@@ -449,15 +453,26 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 }
 ```
 
+- `field`, `attribute` and `by` take the `id` of a declared field, `<report id>#period`,
+  `<report id>#recorder` or a path `<dimension id>/<attribute id>/…` of up to 6 ids;
+  a standard attribute is `<object id>#<name>`, for example `#parent`. Every id but
+  the last names a reference to one kind of object, and the first is a dimension of
+  the register, not the scope. A metadata file takes no such path: declare a field
+  with `from`.
+- The path of a declared field is that field: `applied` and the keys name it by its
+  `id`, and both names in one branch are a repeat.
 - Server code: `runtime.report(session, { report, variant })` for a declared
   variant as it is, or `{ report, settings }`; `report` and `variant` are ids.
 - The browser sends the data request
   `{ "type": "report", "report": "<id>", "readHash": "…", "settings": { … } }`,
   always with full settings. `readHash` is that of the report in the client
-  catalog; another hash is `command.stale-client`.
+  catalog; another hash is `command.stale-client`, and so is a path with a step the
+  server catalog does not know.
 - An agent of the application calls the tool `describe` with
   `{ "report": { "kind": "Report", "name": "StockFlow" } }`: it lists the ids and
-  the ready `settings` of every variant. Then the tool `report` with
+  the ready `settings` of every variant, the dimensions a path begins with (`roots`)
+  and the rule of a path (`path`); `describe` of an object gives the `id` of its
+  attributes for the next steps. Then the tool `report` with
   `{ "report": { "kind": "Report", "name": "StockFlow" }, "settings": { … } }`.
 - `parts` go as in the settings, each with `columns` and `rows`. A row is
   `{ "node", "key", "cells" }`. `node` is the place of its field in the tree of
@@ -512,6 +527,8 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 | `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
 | `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
+| `command.invalid`, `report-path` | a path leads to no field: an unknown id, a start that is no dimension, a step from an attribute that does not refer to one kind of object, or an end that cannot be grouped by. Build it again from the ids |
+| `command.invalid`, `report-same-field` | a declared field stands beside its own path: remove one of the two |
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
 | `command.invalid`, `report-filter-mixed` | one filter names a field and a measure: split it into two members of `filters` |
 | `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several branches of columns: keep one branch in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |
