@@ -153,6 +153,7 @@ const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
     id: f.id,
     name: f.name,
     ...present("title", f.title),
+    ...present("replaces", f.replaces),
     from: f.from.map((x) => ({ source: x.source, attribute: x.attribute })),
   })),
   measures: r.measures.map((m) =>
@@ -161,6 +162,7 @@ const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
           id: m.id,
           name: m.name,
           ...present("title", m.title),
+          ...present("replaces", m.replaces),
           formula: m.formula,
           ...present("scale", m.scale),
         }
@@ -168,6 +170,7 @@ const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
           id: m.id,
           name: m.name,
           ...present("title", m.title),
+          ...present("replaces", m.replaces),
           source: m.source,
           resource: m.resource,
           value: m.value,

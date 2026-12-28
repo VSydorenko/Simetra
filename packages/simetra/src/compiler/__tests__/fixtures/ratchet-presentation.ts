@@ -304,8 +304,15 @@ export function graftPresentation(stage1: FilesStageResult): void {
     ...{ id: id(), name: "stockSale", physicalName: "stock_sale_id" },
     ref: ref("Document", "Sale"),
   })
-  const { fields } = find("Report", "StockFlow") as { fields: Json[] }
-  fields.push({ id: id(), name: "sale", from: { stock: "stockSale" } })
+  const { fields, measures } = find("Report", "StockFlow") as {
+    fields: Json[]
+    measures: Json[]
+  }
+  fields.push({
+    ...{ id: id(), name: "sale", from: { stock: "stockSale" } },
+    replaces: [id()],
+  })
+  for (const measure of measures) measure.replaces = [id()]
   sale.presentation = unshared(
     presentationFor(
       "sale",

@@ -84,6 +84,11 @@ const sourceShape = {
   register: z.guid(),
 }
 
+/** Ids of the removed elements whose place this one takes. */
+const replacesShape = { replaces: z.array(z.guid()).optional() }
+
+const fieldShape = { ...elementShape, ...replacesShape }
+
 const fromShape = {
   source: z.guid(),
   /** Logical name of the column of the source the field takes. */
@@ -92,6 +97,7 @@ const fromShape = {
 
 const aggregateShape = {
   ...elementShape,
+  ...replacesShape,
   source: z.guid(),
   resource: z.guid(),
   value: z.string(),
@@ -100,6 +106,7 @@ const aggregateShape = {
 
 const derivedShape = {
   ...elementShape,
+  ...replacesShape,
   formula: formulaSchema,
   scale: z.int().nonnegative().optional(),
 }
@@ -156,7 +163,7 @@ export const catalogEntryReportSchema = z.strictObject({
   sources: z.array(z.strictObject(sourceShape)),
   fields: z.array(
     z.strictObject({
-      ...elementShape,
+      ...fieldShape,
       from: z.array(z.strictObject(fromShape)),
     })
   ),
@@ -188,7 +195,7 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
   ),
   fields: z.array(
     z.strictObject({
-      ...elementShape,
+      ...fieldShape,
       description,
       from: z.array(z.strictObject({ ...fromShape, column: z.string() })),
     })

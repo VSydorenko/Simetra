@@ -19,6 +19,7 @@ import type { CreationNode } from "./sql/dependencies"
 import type { SqlUnit, VerbatimUnit } from "./sql/units"
 import type { PolicyFunctions } from "./sql/policy-functions"
 import { readFiles, runStages, sqlStage } from "./pipeline"
+import { reportContentDiagnostics } from "./reports/content"
 import { debtUnits } from "./sql/debt"
 import type { ExecuteEntry } from "./function-execute"
 import type { DeclaredFunctionState } from "./sql/guard-of"
@@ -187,7 +188,7 @@ export interface CompileResult {
 export interface CompileOptions {
   /**
    * Мапа файлів попереднього стану (у designer — `HEAD` git-репо). Є — поля,
-   * призначені раз, звіряються з нею; немає — перевірки немає.
+   * призначені раз, і зміст звітів звіряються з нею; немає — перевірки немає.
    */
   baseline?: ReadonlyMap<string, string>
   /**
@@ -209,24 +210,29 @@ export async function compile(
   files: ReadonlyMap<string, string>,
   options: CompileOptions = {}
 ): Promise<CompileResult> {
+  const stage1 = readFiles(files)
   const result = await runStages(
-    readFiles(files),
+    stage1,
     options.repair === true ? { repair: true } : {}
   )
   // Звірка з базовим станом — крок поза стадіями 1–5: вона порівнює два
   // стани файлів, а не читає модель, тож біжить і над зламаною моделлю.
-  const assigned =
+  const againstBase =
     options.baseline === undefined
       ? []
-      : assignedOnceDiagnostics(options.baseline, files)
+      : [
+          ...assignedOnceDiagnostics(options.baseline, files),
+          ...reportContentDiagnostics(options.baseline, stage1),
+        ]
   // Діапазони дописуються в одному місці, а не стадіями: стадії знають лише
   // pointer, а текст файлу їм не потрібен.
   const diagnostics = withRanges(
-    sortDiagnostics([...result.diagnostics, ...assigned]),
+    sortDiagnostics([...result.diagnostics, ...againstBase]),
     files
   )
-  // Модель, що змінила призначене раз, наступним шарам не віддається.
-  return assigned.some((d) => d.severity === "error")
+  // Модель, що змінила призначене раз чи зміст під тим самим `id`, наступним
+  // шарам не віддається.
+  return againstBase.some((d) => d.severity === "error")
     ? { ok: false, diagnostics }
     : { ...result, diagnostics }
 }

@@ -1,0 +1,401 @@
+import {
+  KIND_REGISTRY,
+  REPORT_FORMULA_FORMS,
+  parseExpression,
+  type Report,
+  type ReportMeasure,
+} from "simetra/model"
+import {
+  canonicalExpr,
+  canonicalize,
+  referenceAt,
+  referencesByFile,
+  targetAt,
+  type FileReferences,
+} from "../canonical"
+import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
+import { readFiles, type FilesStageResult } from "../stages/files"
+import { checkIdentity } from "../stages/identity"
+
+// Незмінність змісту під `id` (спека звітів §5.8, ADR-0213): збережений варіант
+// людини називає поля й показники за `id`, тож інше число під тим самим `id`
+// показалося б під старою назвою. Обидва стани читають стадії 1–2, а не готова
+// модель: зламаний сусідній файл не вимикає суду решти звітів.
+
+type Path = (string | number)[]
+type Collection = "sources" | "fields" | "measures" | "variants"
+
+/** Елемент звіту на своєму місці; `id` ще немає в щойно доданого. */
+interface Item {
+  collection: Collection
+  at: Path
+  id?: string
+  name: string
+  replaces: readonly string[]
+}
+
+interface ReportState {
+  id: string
+  file: string
+  report: Report
+  references: FileReferences
+  items: Item[]
+}
+
+function itemsOf(report: Report): Item[] {
+  const at = (
+    collection: Collection,
+    list: readonly { id?: string; name: string; replaces?: string[] }[]
+  ) =>
+    list.map(({ id, name, replaces }, i): Item => ({
+      collection,
+      at: [collection, i],
+      ...(id === undefined ? {} : { id }),
+      name,
+      replaces: replaces ?? [],
+    }))
+  return [
+    ...at("sources", report.sources),
+    ...at("fields", report.fields),
+    ...at("measures", report.measures),
+    ...at("variants", report.variants),
+  ]
+}
+
+const reportsIn = ({ objects }: FilesStageResult) =>
+  objects.filter((object) => KIND_REGISTRY[object.kind].report === true)
+
+function statesOf(stage1: FilesStageResult): ReportState[] {
+  const references = referencesByFile(
+    checkIdentity(
+      stage1.objects,
+      stage1.brokenNames,
+      stage1.project,
+      stage1.functionsFiles
+    )
+  )
+  return reportsIn(stage1).flatMap(({ id, file, data }) => {
+    if (id === undefined) return []
+    const report = data as Report
+    return [
+      {
+        id,
+        file,
+        report,
+        references: references.get(file) ?? new Map(),
+        items: itemsOf(report),
+      },
+    ]
+  })
+}
+
+/** Одна складова змісту: ключ порівняння й текст, який автор бачить у файлі. */
+interface Part {
+  property: string
+  at: Path
+  /** `undefined` — посилання не розв'язалось: порівнювати нема з чим. */
+  key?: string
+  text: string
+}
+
+type Refs = Pick<ReportState, "references">
+
+/** Ціль посилання цілком: вимір і носій скоупу розрізняє й рід. */
+function targetKey(
+  { references }: Refs,
+  at: Path,
+  role: Parameters<typeof referenceAt>[2]
+): Pick<Part, "key"> {
+  const to = referenceAt(references, toPointer(at), role)?.to
+  return to === undefined ? {} : { key: `${to.kind}:${to.id}` }
+}
+
+/** Показники формули за порядком і її дерево; `undefined` — не розв'язалась. */
+function formulaOf({ references }: Refs, at: Path, text: string) {
+  const parsed = parseExpression(text, REPORT_FORMULA_FORMS)
+  if (!parsed.ok) return undefined
+  const names: string[] = []
+  let known = true
+  const tree = (withIds: boolean) =>
+    canonicalize(
+      canonicalExpr(parsed.expr, (role, token) => {
+        const id = targetAt(references, toPointer(at), role, token)
+        if (id === undefined) known = false
+        else if (withIds) names.push(id)
+        return withIds ? (id ?? "") : ""
+      })
+    )
+  const key = tree(true)
+  return known ? { key, shape: tree(false), names } : undefined
+}
+
+function partsOf(state: ReportState, { collection, at }: Item): Part[] {
+  const { report } = state
+  const index = at[1] as number
+  const part = (
+    property: string,
+    text: string,
+    role: Parameters<typeof referenceAt>[2]
+  ): Part => ({
+    property,
+    at: [...at, property],
+    text,
+    ...targetKey(state, [...at, property], role),
+  })
+  if (collection === "sources") {
+    const { object } = report.sources[index]!
+    return [part("object", `${object.kind}.${object.name}`, "report.source")]
+  }
+  if (collection !== "measures") return []
+  const measure = report.measures[index]!
+  if ("formula" in measure) {
+    const place = [...at, "formula"]
+    const key = formulaOf(state, place, measure.formula)?.key
+    return [
+      {
+        property: "formula",
+        at: place,
+        text: measure.formula,
+        ...(key === undefined ? {} : { key }),
+      },
+    ]
+  }
+  return [
+    part("source", measure.source, "report.measureSource"),
+    part("resource", measure.resource, "report.resource"),
+    {
+      property: "value",
+      at: [...at, "value"],
+      text: measure.value,
+      key: measure.value,
+    },
+  ]
+}
+
+/** Що поле бере з кожного джерела, за `id` джерела. */
+function fromOf(state: ReportState, { at }: Item) {
+  const bySource = new Map<string, Part>()
+  let known = true
+  const { from } = state.report.fields[at[1] as number]!
+  for (const [source, name] of Object.entries(from)) {
+    const place = [...at, "from", source]
+    const id = targetAt(
+      state.references,
+      toPointer(place),
+      "report.fieldSource"
+    )
+    if (id === undefined) {
+      known = false
+      continue
+    }
+    bySource.set(id, {
+      property: "from",
+      at: place,
+      text: String(name),
+      ...targetKey(state, place, "report.dimension"),
+    })
+  }
+  return { bySource, known }
+}
+
+const measureKind = (measure: ReportMeasure) =>
+  "formula" in measure ? "computed" : "aggregate"
+
+/** Зміни змісту одного елемента, що живе в обох станах. */
+function contentChanges(
+  was: ReportState,
+  before: Item,
+  now: ReportState,
+  after: Item
+): Diagnostic[] {
+  const changed = (
+    at: Path,
+    params: {
+      property: string
+      before: string
+      after?: string
+      component?: string
+    }
+  ) =>
+    diagnostic("report.content-changed", now.file, toPointer(at), {
+      name: after.name,
+      ...params,
+      // Готовий рядок поради: новий елемент переймає й те, що замінив старий.
+      // Джерела збережений варіант не називає, тож `replaces` воно не має.
+      ...(after.collection === "fields" || after.collection === "measures"
+        ? {
+            replaces: JSON.stringify([
+              ...new Set([after.id!, ...before.replaces, ...after.replaces]),
+            ]),
+          }
+        : {}),
+    })
+  if (before.collection !== after.collection) {
+    return [
+      changed(after.at, {
+        property: "collection",
+        before: before.collection,
+        after: after.collection,
+      }),
+    ]
+  }
+  if (after.collection === "fields") {
+    const old = fromOf(was, before)
+    const current = fromOf(now, after)
+    return [...old.bySource].flatMap(([source, part]) => {
+      const next = current.bySource.get(source)
+      if (next === undefined) {
+        return current.known
+          ? [
+              changed([...after.at, "from"], {
+                property: "from",
+                before: part.text,
+              }),
+            ]
+          : []
+      }
+      return differs(part, next)
+        ? [
+            changed(next.at, {
+              property: "from",
+              before: part.text,
+              after: next.text,
+            }),
+          ]
+        : []
+    })
+  }
+  if (after.collection === "measures") {
+    const kinds = [
+      measureKind(was.report.measures[before.at[1] as number]!),
+      measureKind(now.report.measures[after.at[1] as number]!),
+    ] as const
+    if (kinds[0] !== kinds[1]) {
+      return [
+        changed(after.at, {
+          property: "kind",
+          before: kinds[0],
+          after: kinds[1],
+        }),
+      ]
+    }
+  }
+  // Рід той самий, тож складові йдуть в однаковому порядку.
+  const next = partsOf(now, after)
+  return partsOf(was, before).flatMap((part, i) => {
+    const current = next[i]!
+    if (!differs(part, current)) return []
+    const component =
+      part.property === "formula"
+        ? renewedComponent(was, part, now, current)
+        : undefined
+    return [
+      changed(current.at, {
+        property: part.property,
+        before: part.text,
+        after: current.text,
+        ...(component === undefined ? {} : { component }),
+      }),
+    ]
+  })
+}
+
+const differs = (was: Part, now: Part) =>
+  was.key !== undefined && now.key !== undefined && was.key !== now.key
+
+/**
+ * Складник, що дістав новий `id`: формула та сама, а число вже інше. Інші
+ * відмінності дерева — зміна самої формули, і складника тоді не названо.
+ */
+function renewedComponent(
+  was: ReportState,
+  before: Part,
+  now: ReportState,
+  after: Part
+): string | undefined {
+  const old = formulaOf(was, before.at, before.text)!
+  const current = formulaOf(now, after.at, after.text)!
+  if (old.shape !== current.shape) return undefined
+  const has = (state: ReportState, id: string) =>
+    state.items.some((item) => item.id === id)
+  const renewed = current.names.filter((id, i) => id !== old.names[i])
+  const replaced = old.names.filter((id, i) => id !== current.names[i])
+  return renewed.every((id) => !has(was, id)) &&
+    replaced.every((id) => !has(now, id))
+    ? now.items.find((item) => item.id === renewed[0])?.name
+    : undefined
+}
+
+/**
+ * `replaces` проти базового стану: заміна того самого роду, а раз названий
+ * старий `id` не губиться, доки живе елемент, що його замінив, чи наступник
+ * цього елемента. Інакше варіант, збережений двома змінами раніше, втратив би
+ * показник. `id`, якого в базі немає, прибрано ще раніше — це не помилка.
+ */
+function replacesChanges(was: ReportState, now: ReportState): Diagnostic[] {
+  const refused = (at: Path, params: Record<string, string>) =>
+    diagnostic("report.replaces", now.file, toPointer(at), params)
+  const kinds = now.items.flatMap((item) =>
+    item.replaces.flatMap((id, n) => {
+      const old = was.items.find((i) => i.id === id)
+      return old === undefined || old.collection === item.collection
+        ? []
+        : [
+            refused([...item.at, "replaces", n], {
+              reason: "collection",
+              id,
+              name: old.name,
+              was: old.collection,
+              now: item.collection,
+            }),
+          ]
+    })
+  )
+  const lost = was.items.flatMap((old) => {
+    const heir =
+      now.items.find((item) => item.id === old.id) ??
+      now.items.find((item) => item.replaces.includes(old.id!))
+    if (heir === undefined) return []
+    return old.replaces
+      .filter(
+        (id) =>
+          !now.items.some(
+            (item) =>
+              item.collection === old.collection &&
+              (item.id === id || item.replaces.includes(id))
+          )
+      )
+      .map((id) =>
+        refused(
+          heir.replaces.length === 0 ? heir.at : [...heir.at, "replaces"],
+          {
+            reason: "lost",
+            id,
+            name: heir.name,
+          }
+        )
+      )
+  })
+  return [...kinds, ...lost]
+}
+
+/**
+ * Зміст джерел, полів і показників та їхні `replaces` проти базового стану.
+ * Звіт і елемент знаходить `id`: перейменування файлу їх не ховає.
+ */
+export function reportContentDiagnostics(
+  baseline: ReadonlyMap<string, string>,
+  current: FilesStageResult
+): Diagnostic[] {
+  if (reportsIn(current).length === 0) return []
+  const before = new Map(statesOf(readFiles(baseline)).map((s) => [s.id, s]))
+  return statesOf(current).flatMap((now) => {
+    const was = before.get(now.id)
+    if (was === undefined) return []
+    const changes = now.items.flatMap((after) => {
+      const old = was.items.find((item) => item.id === after.id)
+      return old?.id === undefined ? [] : contentChanges(was, old, now, after)
+    })
+    return [...changes, ...replacesChanges(was, now)]
+  })
+}

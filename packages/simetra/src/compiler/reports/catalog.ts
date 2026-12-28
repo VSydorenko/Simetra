@@ -209,7 +209,8 @@ export interface CatalogFacts {
  * Хеш форми результату: джерела, колонки полів і показників, ресурси регістра
  * під показниками, дерева формул, `onlyBy` і масштаб формули. Ресурс входить
  * окремо від колонки: колонка підсумку не має `precision` і `scale`, а за
- * масштабом ресурсу типово округлюється формула. Період і документ входять, бо
+ * масштабом ресурсу типово округлюється формула. `replaces` не входить: форми
+ * результату він не міняє. Період і документ входять, бо
  * звіт має їх без оголошення: документ — лише коли його можна взяти. Версія
  * форми входить, бо за тим самим оголошенням стара вкладка складає налаштування
  * старої форми. Назви, підписи, розміщення швидких налаштувань і варіанти з
@@ -323,6 +324,7 @@ function reportOf(
         field.title ?? from.find((f) => f.attribute.title)?.attribute.title
       ),
       ...present("description", field.description),
+      ...present("replaces", field.replaces),
       from: from.map((f) => ({
         source: f.source,
         attribute: f.attribute.name,
@@ -340,6 +342,7 @@ function reportOf(
       name: measure.name,
       ...present("title", measure.title),
       ...present("description", measure.description),
+      ...present("replaces", measure.replaces),
     }
     const at = ["measures", i]
     if ("formula" in measure) {
