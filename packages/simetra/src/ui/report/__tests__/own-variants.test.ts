@@ -115,9 +115,11 @@ async function mount(
   seeds: readonly (readonly [n: number, name: string, body: object])[] = [],
   {
     entry = ENTRY,
+    mayUse = true,
     ...over
   }: Partial<ReportHostProps> & {
     entry?: CatalogEntryReport
+    mayUse?: boolean
     late?: true
   } = {}
 ) {
@@ -142,7 +144,7 @@ async function mount(
     rights: [
       ...grant.rights,
       { ...row!, action: "create" },
-      { ...row!, object: ENTRY.kindLabel, action: "use" },
+      ...(mayUse ? [{ ...row!, object: ENTRY.kindLabel, action: "use" }] : []),
     ],
   }
   fake.rightsVersion = "1".repeat(64)
@@ -1076,4 +1078,18 @@ describe("the default variant", () => {
     expect(o.variants()[0]).toBe("By client*")
     expect(o.text()).toContain("is gone; the first variant is shown")
   })
+})
+
+// Мутація: кнопка налаштувань не питає права.
+it("without the right to the report there is nothing to set up and no «…»", async () => {
+  const buttons = async (mayUse: boolean) => {
+    const o = await mount([], { mayUse })
+    const found = ["settings", "more"].map(
+      (one) => o.region().querySelector(`[data-action="${one}"]`) !== null
+    )
+    cleanup()
+    return found
+  }
+  expect(await buttons(true)).toEqual([true, true])
+  expect(await buttons(false)).toEqual([false, false])
 })
