@@ -54,9 +54,10 @@ of the key and the fields, `mode` what happens to the records that exist:
 - `replace` does the same and deletes every other record under `filter`;
 - `keepExisting` only inserts keys that do not exist yet (a journal).
 
-A field you omit keeps its value, `null` clears it. A record never repeats an
-attribute of `filter`. The examples write prices: the scope `company`, the
-dimension `product`, a period and the resource `price`.
+A field you omit keeps its value in an existing record and gets the default in a
+new one; `null` clears it. A record never repeats an attribute of `filter`. The
+examples write prices: the scope `company`, the dimension `product`, a period
+and the resource `price`.
 
 ```ts
 const object = { kind: "InformationRegister", name: "Prices" } as const
@@ -147,7 +148,8 @@ one in `expected` throws `data.perform-payload-invalid`.
 
 The records of `expected`: in `merge` the shown records with the keys of
 `records`, in `replace` every shown record under `filter`. A dimension named
-neither in `filter` nor in a record is empty (`null`), not "any".
+neither in `filter` nor in a record is empty (`null`), not "any"; a required one
+is refused.
 
 ```tsx
 import { useState } from "react"
@@ -198,6 +200,9 @@ function PriceEditor({
 
   const refused =
     status?.state === "conflict" || status?.state === "unknown"
+  // Someone deleted the record while it was edited: say so and write nothing.
+  // `merge` with `expected: []` would create it again with the price alone.
+  const removed = refused && confirmed && !row
 
   // Only the person calls this, from the Save button, never an effect: a repeat
   // on its own would erase the change of someone else.
@@ -206,9 +211,9 @@ function PriceEditor({
     let { expected } = edit
     if (refused) {
       // The screen already shows the re-read value next to the typed one, and
-      // the person saves again. No row means the record was removed.
-      if (!confirmed) return
-      expected = row ? [row.values] : []
+      // the person saves again.
+      if (!confirmed || !row) return
+      expected = [row.values]
       if (status.state === "conflict") status.cancel()
       else status.dismiss()
       setEdit({ ...edit, expected })
@@ -224,7 +229,8 @@ function PriceEditor({
       ])
     )
   }
-  // …render the input, the buttons and, when `confirmed`, the current value.
+  // …render the input, the buttons and, when `confirmed`, the current value;
+  // when `removed`, "The record was deleted" instead of Save.
 }
 ```
 
@@ -242,10 +248,13 @@ record do not wait for each other, so disable Save while `status?.state` is
 | `state` | Meaning | What the screen does |
 | --- | --- | --- |
 | `settled` | written | close the editor |
-| `conflict` | the record differs from `expected`, nothing is written | wait for `confirmed`, show that value next to the typed one; only when the person saves again, `cancel()` and write with the shown row as `expected` |
-| `unknown` | the answer is lost, the write may stand | wait for `confirmed` and compare; if the typed value is not there, the person saves again as after `conflict` (`dismiss()`) |
+| `conflict` | the record differs from `expected`, nothing is written | wait for `confirmed`, show that value next to the typed one; only when the person saves again, `cancel()` and write with the shown row as `expected`. No row: the record was deleted; say so and do not write |
+| `unknown` | the answer is lost, the write may stand | wait for `confirmed` and compare; if the typed value is not there, the person saves again as after `conflict` (`dismiss()`); no row means the same as there |
 | `failed` | refused, nothing is written; the views are not read again | show `status.error`, `cancel()` |
 | `dropped` | the runtime closed before the answer | nothing to repeat on this runtime |
+
+To bring a deleted record back, add a new one: `merge` with `expected: []`
+and every field in `records`, not only the edited one.
 
 There is no `retry` and no `overwrite`: a repeat is a new call. A repeat with the
 old `expected` does no harm: if the first write reached the database, it ends in
