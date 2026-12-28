@@ -231,12 +231,15 @@ export const OBJECT_COMPATIBILITY_RULES = {
   saveMode: "notJudged",
   // Лише назва регістра у відмові: старий хост дасть `command.internal`.
   recordKeys: "notJudged",
+  // Хост виконує власний код, тож зміна складу хуків не потребує `apply`.
+  filling: "notJudged",
   membership: "equal",
   numbering: "equal",
   documentBody: "equal",
   title: "notJudged",
   description: "notJudged",
   operations: "equal",
+  admit: "equal",
   attributes: "attributes",
   tabularSections: "tabularSections",
   constraints: "constraints",

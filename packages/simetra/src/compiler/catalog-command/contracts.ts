@@ -65,6 +65,7 @@ export const CATALOG_COMMAND_LABELS = {
   createRoot: "create_root",
   publish: "publish",
   unpublish: "unpublish",
+  admit: "admit",
 } as const
 
 /** Мітки імен функцій ядра набору записів (незалежний регістр відомостей). */
@@ -110,6 +111,11 @@ export interface CatalogCommandContract {
     unpublish?: QualifiedName
     /** Ядро `create` кореня виду скоупу (спека П4 §6.13) — лише на корені. */
     createRoot?: QualifiedName
+    /**
+     * Допуск до коду застосунку (`admit.ts`): нічого не пише й контексту команди
+     * не читає, тож не входить до операцій.
+     */
+    admit: QualifiedName
   }
   /** Дія контексту кожної функції чи гілки (спека П4 §6.6); немає — немає й гілки. */
   actions: {
@@ -381,6 +387,7 @@ export function catalogCommandContracts(input: {
               : {
                   createRoot: derived(table, CATALOG_COMMAND_LABELS.createRoot),
                 }),
+            admit: derived(table, CATALOG_COMMAND_LABELS.admit),
           },
           actions,
           createKeys,

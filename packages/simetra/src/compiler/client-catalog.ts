@@ -103,6 +103,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
     "recordKeys",
     o.recordKeys?.map(({ register, fields }) => ({ register, fields }))
   ),
+  ...present("filling", o.filling),
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
 })

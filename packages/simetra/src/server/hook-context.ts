@@ -228,6 +228,10 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
     additionalProperties: phase.additionalProperties,
     user: tx.user,
     ...(tx.act === undefined ? {} : { act: { sub: tx.act.sub } }),
+    // Моменту ще немає з чого рахувати: відмова, а не чужий годинник.
+    at() {
+      throw misuse("ctx.at is not available")
+    },
     // Одна реалізація під обома перевантаженнями `HookContext.run`: `null`
     // дає лише операція без рядка (`isRowlessOperation`), і це тримає фаза.
     run: ((operation: Operation) =>
