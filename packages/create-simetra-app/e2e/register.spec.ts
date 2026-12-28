@@ -165,20 +165,18 @@ test("the server HTML carries the movements of this person only; then one read a
     values: { description: `Moved ${tag}` },
   })
   const document = { kind: "Document", name: "GoodsReceipt" } as const
-  await runtime.run(claims, {
-    batch: [
-      {
-        action: "create",
-        object: document,
-        id: receipt,
-        values: { date: "2026-12-21T09:00:00Z", comment: tag },
-        tabularSections: {
-          lines: [{ ref: randomUUID(), product, quantity: "7.125" }],
-        },
+  await runtime.run(claims, [
+    {
+      action: "create",
+      object: document,
+      id: receipt,
+      values: { date: "2026-12-21T09:00:00Z", comment: tag },
+      tabularSections: {
+        lines: [{ ref: randomUUID(), product, quantity: "7.125" }],
       },
-      { action: "post", object: document, id: receipt },
-    ],
-  })
+    },
+    { action: "post", object: document, id: receipt },
+  ])
   const filter = encodeURIComponent(
     JSON.stringify({ product: { in: [product] } })
   )
@@ -218,9 +216,6 @@ test("the server HTML carries the movements of this person only; then one read a
     expect(frames[0]!.rows).toEqual(own.rows)
     // Рядки регістра їдуть звіркою, поруч із `version` і `rights`.
     const read = log.calls.filter(({ text }) => text.includes("7.125"))
-    console.log(
-      JSON.stringify(log.calls.map((c) => [c.items, c.objects, c.ids]))
-    )
     expect(read).toHaveLength(1)
     expect(read[0]!.items.slice(0, 2)).toEqual(["rights", "version"])
   } finally {

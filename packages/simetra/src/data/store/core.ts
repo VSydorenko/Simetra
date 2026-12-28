@@ -3422,8 +3422,8 @@ export function createCore(options: {
         [...registry.subsets()].filter((s) => s.hydrated)
       )
       // Результат зі знімка не читало ще жодне завантаження: рядка в сховищі
-      // він не має, тож довіру міряє його вимога. Читає її такт, якого просить
-      // цей `commit`; він до звірки, тож рядки їдуть її пакетом.
+      // він не має, тож довіру міряє його вимога. Читає її звірка, як і решту
+      // виглядів знімка: екран на межі Suspense підписується вже після неї.
       const results = resultViews(registry).filter(
         ({ settled, targetState }) => settled && targetState.gen === 0
       )
@@ -3453,6 +3453,7 @@ export function createCore(options: {
       )
         reconcile(HYDRATION_TRUST)
       else reconcile(HYDRATION_TRUST, {}, fromSnapshot)
+      for (const s of results) registry.load(s, HYDRATION_TRUST)
       // Кінець гідратації знімає «читання заплановане гідратацією»: далі
       // відповідь судить власний політ звірки (його старт уже сповістив) чи
       // вимога знімка; без них — суд бази.

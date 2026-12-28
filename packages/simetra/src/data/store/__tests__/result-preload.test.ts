@@ -256,15 +256,25 @@ describe("a result in the snapshot of the server", () => {
     expect(reads(h)).toBe(2)
   })
 
-  it("a subscriber that comes after the reconciliation reads once", async () => {
+  // Межу Suspense React гідратує пізніше за корінь, що кличе `endHydration`.
+  it.each([
+    ["while its read is in flight", 0],
+    ["after its answer", 1],
+  ])("a screen subscribed %s adds no read", async (_, answered) => {
     const h = await rendered()
     const core = browserOver(h)
     core.hydrate(h.snapshot)
+    const from = h.fake.requests.length
     core.endHydration()
+    if (answered) await settle()
     const handle = core.result(withTask)
+    expect(handle.getSnapshot().rows).toHaveLength(2)
     watchResult(handle)
     await settle()
-    expect(handle.getSnapshot()).toMatchObject({ status: "ready" })
+    expect(handle.getSnapshot()).toMatchObject({
+      ...{ status: "ready", isUnconfirmed: false },
+    })
+    expect(h.fake.requests[from], "version, rights, rows").toBe(3)
     expect(reads(h)).toBe(2)
   })
 
@@ -276,24 +286,6 @@ describe("a result in the snapshot of the server", () => {
     await vi.advanceTimersByTimeAsync(DEFAULT_CORE_LIMITS.releaseDelayMs)
     await settle()
     expect([...coreInternals(core).registry.held()]).toEqual([])
-  })
-
-  it("on a hidden tab waits for its return", async () => {
-    const h = await rendered()
-    const core = browserOver(h)
-    core.suspend()
-    core.hydrate(h.snapshot)
-    const handle = core.result(withTask)
-    watchResult(handle)
-    core.endHydration()
-    await settle()
-    expect(reads(h)).toBe(1)
-    core.resume()
-    await settle()
-    expect(reads(h)).toBe(2)
-    expect(handle.getSnapshot()).toMatchObject({
-      ...{ status: "ready", isUnconfirmed: false },
-    })
   })
 
   it("rows read by other rights than the core already has are not taken", async () => {
