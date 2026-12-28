@@ -6,11 +6,12 @@ import {
   useRef,
   type ReactElement,
 } from "react"
-import { useResult } from "simetra/data/react"
+import { useCanEach, useResult } from "simetra/data/react"
 import type { CatalogEntryRegister } from "simetra/model"
 import type { FormState } from "simetra/ui/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, refInclude } from "../fields"
+import type { RowScope } from "../fields/ref-search"
 import { useTableFocus } from "../list/list-table"
 import { useTexts } from "../messages"
 import { EmptyState } from "../primitives/empty-state"
@@ -123,16 +124,28 @@ export function useMovementRegisters(
 /**
  * What a posted document wrote to the registers: read once the tab is open. A
  * document that is not posted has no movements, so nothing is read; the tab
- * says it, and shows the new ones after the next posting.
+ * says it, and shows the new ones after the next posting. A register the user
+ * may not read has no section; when none is left, the tab says that.
  */
 export function Movements(props: {
   registers: readonly CatalogEntryRegister[]
   object: string
   id: string
   draft: FormState
+  /** The scope of the document: its movements are in the same one. */
+  rowScope: RowScope | null | undefined
 }): ReactElement | null {
-  const { registers, object, id, draft } = props
+  const { object, id, draft, rowScope } = props
   const { message } = useTexts()
+  // Питаємо в скоупі документа, а не вибраному: рухи лежать у ньому.
+  const answers = useCanEach(
+    "read",
+    props.registers.map(({ kind, name }) => ({
+      object: `${kind}.${name}`,
+      scope: rowScope?.value,
+    }))
+  )
+  const registers = props.registers.filter((_, n) => answers[n] !== "denied")
   const { at } = postingColumns(useCatalogEntry(object))
   const { shown } = draft
   // Непрочитане чи приховане «не проведено» не кажемо: цього ще ніхто не знає.
@@ -167,6 +180,9 @@ export function Movements(props: {
           !draft.unsent
             ? null
             : note("movements-of-saved", message("movements.ofSaved")),
+          registers.length === 0
+            ? note("movements-denied", message("movements.denied"))
+            : null,
           registers.map((register) =>
             createElement(RegisterMovements, {
               key: register.id,

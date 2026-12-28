@@ -66,7 +66,11 @@ const movement = (quantity: string) => ({
   quantity,
 })
 
-async function opened(posted: boolean) {
+/** Мітки видів регістрів: ними знімок прав називає регістр. */
+const REGISTERS = [STOCK, SALES, DOC_PRICES]
+const LABELS = REGISTERS.map((r) => r.kindLabel)
+
+async function opened(posted: boolean, readable = LABELS) {
   const objects = POSTING_OBJECTS.map((o) => ({
     ...o,
     rights: catalogRights({
@@ -76,14 +80,17 @@ async function opened(posted: boolean) {
       })),
     }),
   }))
-  const registers = [STOCK, SALES, DOC_PRICES]
+  const registers = REGISTERS
   const fake = createFakeSource({ objects, registers, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted, deletionMark: false }))
   fake.setRegisterRows(STOCK_NAME, "movements", [movement("5")])
   fake.setRegisterRows("InformationRegister.DocPrices", "movements", [
     movement("42"),
   ])
-  const rights = ACTIONS.map((action) => readRow(S, { action }))
+  const rights = [
+    ...ACTIONS.map((action) => readRow(S, { action })),
+    ...readable.map((object) => readRow(S, { object })),
+  ]
   grant(fake, snapshotOf([...rights, readRow(S, { object: "organization" })]))
   const catalog = { ...testCatalog(objects), registers }
   const { runtime } = createTestRuntime({ fake, catalog })
@@ -177,6 +184,20 @@ it("показує й записи регістра відомостей, яки
   )?.textContent
   expect(prices).toContain("42.000")
   expect(prices).not.toContain(en["movements.receipt"])
+})
+
+it("регістр без права читати розділу не має й не читається; без жодного вкладка каже це", async () => {
+  const card = await opened(true, [DOC_PRICES.kindLabel])
+  await card.press("movements.title")
+  expect(card.table("Stock")).toBeUndefined()
+  expect(card.reads()).toBe(0)
+  expect(card.text()).toContain("42.000")
+  expect(card.text()).not.toContain(en["movements.denied"])
+  cleanup()
+  const blind = await opened(true, [])
+  await blind.press("movements.title")
+  expect(blind.text()).toContain(en["movements.denied"])
+  expect(document.querySelectorAll("[data-movements]")).toHaveLength(0)
 })
 
 // Сигналу регістра тут немає: застосунок може не мати сервісу сигналів.
