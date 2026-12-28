@@ -1,4 +1,6 @@
 import {
+  FILL_REQUIRED,
+  FILL_REQUIRED_ON_POST,
   isAboutAnother,
   type CatalogEntry,
   type CatalogEntryRegister,
@@ -41,10 +43,30 @@ export type RefusalPlace =
 const NUMBER = /^\d+$/
 
 /**
+ * The reasons without the «required» of the platform where the application
+ * says in its own words what is wrong with the same place.
+ */
+function toldReasons(problems: readonly Problem[]): readonly Problem[] {
+  const told = new Set(
+    problems.flatMap(({ path, message }) =>
+      path === undefined || message === undefined ? [] : [path]
+    )
+  )
+  return problems.filter(
+    ({ code, path, message }) =>
+      message !== undefined ||
+      path === undefined ||
+      !told.has(path) ||
+      (code !== FILL_REQUIRED && code !== FILL_REQUIRED_ON_POST)
+  )
+}
+
+/**
  * The reasons of a refusal, each as a refusal of its own with one problem: so a
  * place and a text are read alike for one reason and for many. A refusal with
  * at most one problem is its own only reason, as is one whose fate matters more
- * than its reasons.
+ * than its reasons. A place the application gave its own words for has no
+ * «required» of the platform beside them.
  */
 export function refusalReasons<
   E extends { readonly code: string; readonly fate?: WriteFate },
@@ -54,7 +76,7 @@ export function refusalReasons<
   return problems.length < 2 ||
     (refusal.fate ?? "not_applied") !== "not_applied"
     ? [refusal]
-    : problems.map((problem) => ({
+    : toldReasons(problems).map((problem) => ({
         ...refusal,
         reason: problem.code,
         problems: [problem],
