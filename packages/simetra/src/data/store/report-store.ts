@@ -1,6 +1,7 @@
 import {
   CommandFailure,
   fittingReportChoice,
+  reportRequestSettings,
   reportVariantSettings,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
@@ -8,6 +9,7 @@ import {
   type FittingReportChoice,
   type ReportLook,
   type ReportOwnVariant,
+  type ReportRequestSettings,
   type ReportResult,
   type ReportSettings,
 } from "simetra/model"
@@ -90,6 +92,12 @@ export interface ReportSnapshot
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
   /**
+   * What `result` was formed with, the fixed filters among them: as in its
+   * `applied.settings`, and with what no request carries — `title` and `off` of
+   * the parts. A report made from these numbers starts with it.
+   */
+  readonly resultSettings: ReportSettings | undefined
+  /**
    * What the person changed in the look of `result`. A look chosen for the
    * settings of `result` is seen at once, one for other settings waits for them.
    */
@@ -130,7 +138,7 @@ export interface ReportHandle {
 /** Sends one request; rejects with a `CommandFailure`. */
 export type ReportPort = (
   report: CatalogEntryReport,
-  settings: ReportSettings,
+  settings: ReportRequestSettings,
   options: { readonly signal: AbortSignal }
 ) => Promise<ReportResult>
 
@@ -196,6 +204,8 @@ interface Formed {
   readonly value: ReportResult
   /** З чим сформовано, текстом: стан `settings-changed` — це порівняння. */
   readonly settings: string
+  /** З чим сформовано, разом із тим, що в запит не йде. */
+  readonly asked: ReportSettings
   readonly start: number
   readonly look: ReportLook | undefined
   readonly own: string | undefined
@@ -348,7 +358,7 @@ function createInstance(
       own: choice.own?.id,
       settings: JSON.stringify(choice.settings),
     }
-    const asked = choice.settings
+    const asked = withFixed(choice.settings, fixed)
     run = current
     changed()
     const settle = (outcome: Formed | CommandError) => {
@@ -376,11 +386,11 @@ function createInstance(
       await core.preloadRights()
       if (run !== current) return
       const start = (current.start = core.readEpoch())
-      const value = await port(entry, withFixed(asked, fixed), {
+      const value = await port(entry, reportRequestSettings(asked), {
         signal: current.abort.signal,
       })
       const { look, own, settings } = current
-      settle({ value, settings, start, look, own })
+      settle({ value, settings, asked, start, look, own })
     } catch (error) {
       settle(
         error instanceof CommandFailure
@@ -399,7 +409,7 @@ function createInstance(
       return (snapshot = {
         status: status(),
         ...{ ...choice, isNew, stuck, isEmpty, gone: opened?.gone ?? NOTHING },
-        result: formed?.value,
+        ...{ result: formed?.value, resultSettings: formed?.asked },
         ...{ resultLook: formed?.look, resultOwn: formed?.own },
         error: status() === "failed" ? (last as CommandError) : undefined,
       })
