@@ -724,6 +724,15 @@ describe("another person in the same tab", () => {
     expect(JSON.stringify(o.choices)).not.toContain("North")
   })
 
+  it("does not see the name of the variant being opened", async () => {
+    const o = await mount([[1, "Secret", bodyOf()]])
+    o.fake.hold = isCard
+    await o.choose("Secret")
+    expect(o.text()).toContain("Opening «Secret»")
+    await o.swap(true)
+    expect(o.text()).not.toContain("Secret")
+  })
+
   it("gets no copy of the settings left open in the window", async () => {
     const o = await mount([[1, "Secret", bodyOf({ filters: [FILTER(STORE)] })]])
     await o.choose("Secret")
