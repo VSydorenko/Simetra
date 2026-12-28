@@ -1280,7 +1280,7 @@ export function rowsBody(columns: readonly Column[], rows: Value[][]): string {
     "BEGIN",
     "  RETURN QUERY SELECT * FROM unnest(",
     arrays.join(",\n"),
-    `  ) AS v(${columns.map(([name]) => name).join(", ")});`,
+    "  );",
     "END",
   ].join("\n")
 }
