@@ -522,7 +522,8 @@ export function createToolCaller(
           write ? thrownFate(error) : undefined
         )
         return tool.name === "report" && error.error.code === "command.timeout"
-          ? { ...failed, hint: REPORT_TIMEOUT_HINT }
+          ? // Той самий виклик знову не встигне: міняти треба звіт.
+            { ...failed, outcome: "fix_input", hint: REPORT_TIMEOUT_HINT }
           : failed
       }
       // Невідомий об'єкт на записі — відмова до `run`: нічого не надіслано.

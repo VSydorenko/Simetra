@@ -379,6 +379,7 @@ describe("refusals", () => {
       await refused(call("report", { report: FLOW, settings }))
     ).toMatchObject({
       code: "command.timeout",
+      outcome: "fix_input",
       hint: expect.stringMatching(
         /shorter period.*a part, a branch of `cols` or a field that stands beside others/
       ),
