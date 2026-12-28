@@ -6,7 +6,7 @@ import {
   type TreeInstance,
 } from "@headless-tree/core"
 import { useTree } from "@headless-tree/react"
-import { ChevronRight } from "lucide-react"
+import { Minus, Plus } from "lucide-react"
 import {
   createElement,
   useLayoutEffect,
@@ -40,6 +40,8 @@ export interface TreeProps {
   onSelect(this: void, key: string): void
   /** Everything is open and stays so: without it a person opens the items. */
   isWhole?: boolean | undefined
+  /** What is open at the start; a person opens the rest. */
+  opened?: readonly string[] | undefined
   /** `Enter` and a double press. */
   onTake?: ((this: void, key: string) => void) | undefined
   onDelete?: ((this: void, key: string) => void) | undefined
@@ -67,7 +69,7 @@ function openKeys(
  */
 export function Tree(props: TreeProps): ReactElement {
   const { roots, childrenOf, itemOf, selected, isWhole = false } = props
-  const [opened, setOpened] = useState<readonly string[]>(EMPTY)
+  const [opened, setOpened] = useState(props.opened ?? EMPTY)
   const whole = useMemo(
     () => (isWhole ? openKeys(roots, childrenOf) : undefined),
     [isWhole, roots, childrenOf]
@@ -197,7 +199,9 @@ export function Tree(props: TreeProps): ReactElement {
                 onDoubleClick: (event: { stopPropagation(): void }) =>
                   event.stopPropagation(),
               },
-              one.isFolder() ? createElement(ChevronRight, { size: 14 }) : null
+              one.isFolder()
+                ? createElement(isOpen ? Minus : Plus, { size: 11 })
+                : null
             ),
         content
       )

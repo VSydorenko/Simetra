@@ -246,7 +246,7 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, the calendar library, centrifuge, the MCP SDK, oidc-provider, srvx and eslint as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-router, Base UI, headless-tree, Lucide, the calendar library, centrifuge, the MCP SDK, oidc-provider, srvx and eslint as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
@@ -256,6 +256,8 @@ describe("simetra", () => {
       "oidc-provider": "9.12.2",
       srvx: "1.0.8",
       "@base-ui/react": "^1.10.0",
+      "@headless-tree/core": "^1.8.1",
+      "@headless-tree/react": "^1.8.1",
       "@internationalized/date": "^3.12.4",
       "react-aria-components": "^1.23.0",
       "lucide-react": "^1.94.0",
@@ -271,7 +273,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual(Array(13).fill(true))
+    ).toEqual(Array(15).fill(true))
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )
@@ -615,6 +617,7 @@ describe("simetra/data", () => {
       ...Object.keys(m.peerDependencies as object).filter(
         (p) =>
           !p.startsWith("@tanstack/") &&
+          !p.startsWith("@headless-tree/") &&
           p !== "eslint" &&
           p !== "@base-ui/react" &&
           p !== "lucide-react" &&

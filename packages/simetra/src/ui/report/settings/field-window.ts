@@ -177,6 +177,10 @@ export function FieldWindow(props: {
           // Перелік знайденого — інше дерево: розгорнуте в першому не переходить.
           key: isSearch ? "found" : "all",
           ...{ label: title, roots, childrenOf, itemOf, selected },
+          // Кроки періоду беруть найчастіше: вони видні одразу.
+          opened: choices.roots.flatMap(({ key, standard }) =>
+            standard === "period" ? key : []
+          ),
           onSelect: setSelected,
           onTake: (key) => take(at.get(key)),
         }),
