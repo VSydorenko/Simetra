@@ -5,6 +5,7 @@ import {
   emitEntityTypes,
   emitInterfaceNames,
   emitObjectForms,
+  emitObjectModules,
   type CompiledModel,
   type FileChange,
 } from "simetra/compiler"
@@ -25,6 +26,7 @@ export function compileArtifacts(model: CompiledModel): FileChange[] {
     { path: "entities.d.ts", content: emitEntityTypes(model) },
     { path: "interface-names.d.ts", content: emitInterfaceNames(model) },
     { path: "object-forms.ts", content: emitObjectForms(model) },
+    { path: "object-modules.server.ts", content: emitObjectModules(model) },
     {
       path: "runtime-catalog.json",
       content: `${JSON.stringify(runtime, null, 2)}\n`,

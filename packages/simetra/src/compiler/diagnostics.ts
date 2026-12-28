@@ -308,6 +308,7 @@ export const COMPILER_RULES = [
   "based-on.duplicate",
   "based-on.filling-missing",
   "events.module-missing",
+  "module.object-without-hooks",
   "events.duplicate",
   "events.when-changed",
   "events.when-changed-autosave",

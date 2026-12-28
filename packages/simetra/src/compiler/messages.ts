@@ -1559,6 +1559,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Оголошену подію обробляє модуль об'єкта: без нього нічого не виконається. Додайте ${p.file} з defineObjectModule чи приберіть events.`,
     },
   },
+  "module.object-without-hooks": {
+    en: (p) =>
+      `${p.kind} "${p.object}" has a module file, but the server runs no commands on this object`,
+    uk: (p) =>
+      `${p.kind} "${p.object}" має файл модуля, а сервер команд над цим об'єктом не виконує`,
+    hint: {
+      en: "The hooks of a module run in the commands of a catalog or a document that the roles may write, so this module would never run. Move the rule to the module of such an object, or delete the file.",
+      uk: "Хуки модуля виконуються в командах довідника чи документа, який ролі можуть писати, тож цей модуль не виконався б ніколи. Перенесіть правило в модуль такого об'єкта або видаліть файл.",
+    },
+  },
   "based-on.source-kind": {
     en: (p) =>
       `basedOn of ${p.kind} "${p.object}" names ${p.sourceKind} "${p.source}", which has no card to create from`,
