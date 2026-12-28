@@ -48,8 +48,8 @@ import {
   keyColumnAttribute,
   registerSource,
   type RegisterTableSource,
+  sameFieldValue,
 } from "simetra/model"
-import { canonical } from "../forms"
 import { scopeOf } from "../object-store"
 import type { ServerFunctionAdapter } from "../../adapter"
 import type {
@@ -210,9 +210,10 @@ export interface FakeSource {
    * unposts it, in the same operation, and with `mark: false` is refused
    * `posted`; its movements are not modelled. A `write` changes the `records`
    * of its register by the modes and the rules of `expected` of the server;
-   * the period is not truncated to the periodicity; rights, the obligatory
-   * scope of `filter` and an empty required dimension are not modelled. A package mixes no `write`
-   * with an operation on an object.
+   * keys and values compare by the type of the column, and a new value is kept
+   * as the write spells it. The period is not truncated to the periodicity;
+   * rights, the obligatory scope of `filter` and an empty required dimension
+   * are not modelled. A package mixes no `write` with an operation on an object.
    */
   readonly server: Omit<ServerPort, "run"> & {
     run(request: RunRequest): Promise<unknown>
@@ -1012,13 +1013,23 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const narrowing = [...keyNames].filter(
       (name) => dimensions.has(name) || name === period
     )
-    const keyOf = (row: Values) =>
-      canonical([...keyNames].map((name) => row[name] ?? null))
-    const same = (a: unknown, b: unknown) =>
-      canonical(a ?? null) === canonical(b ?? null)
+    // Як у бази, рівність — за типом колонки: той самий момент чи id в іншому
+    // записі — той самий ключ.
+    const agree = (names: Iterable<string>, a: Values, b: Values) =>
+      [...names].every((name) =>
+        sameFieldValue(
+          columns.find((c) => c.name === name)!,
+          a[name],
+          b[name]
+        )
+      )
+    const byKey = <T extends { row: Values }>(
+      rows: readonly T[],
+      row: Values
+    ) => rows.find((one) => agree(keyNames, one.row, row))
     /** Повні записи за ключем; повтор ключа й поля `filter` — відмова. */
     const keyed = (input: "records" | "expected", rows: readonly Values[]) => {
-      const out = new Map<string, { at: number; row: Values }>()
+      const out: { at: number; row: Values }[] = []
       rows.forEach((row, at) => {
         for (const name of Object.keys(row))
           if (Object.hasOwn(op.filter, name))
@@ -1026,13 +1037,15 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         const full: Values = { ...op.filter, ...row }
         if (period !== undefined && (full[period] ?? null) === null)
           throw refuse(`${input}.${at}.${period}`)
-        if (out.has(keyOf(full))) throw refuse(`${input}.${at}`)
-        out.set(keyOf(full), { at, row: full })
+        if (byKey(out, full)) throw refuse(`${input}.${at}`)
+        out.push({ at, row: full })
       })
       return out
     }
     if (op.mode !== "replace" && op.records.length === 0)
       throw refuse("records")
+    const outside = Object.keys(op.filter).find((name) => !keyNames.has(name))
+    if (outside !== undefined) throw refuse(`filter.${outside}`)
     if (
       period !== undefined &&
       Object.hasOwn(op.filter, period) &&
@@ -1048,15 +1061,15 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       throw refuse("filter")
     const records = keyed("records", op.records)
     const covered = (row: Values) =>
-      Object.entries(op.filter).every(([name, value]) => same(row[name], value))
+      agree(Object.keys(op.filter), row, op.filter)
     // Межі звірки: `merge` — ключі `records`, `replace` — усе за `filter`.
     const touched = (row: Values) =>
-      op.mode === "replace" ? covered(row) : records.has(keyOf(row))
+      op.mode === "replace" ? covered(row) : byKey(records, row) !== undefined
     if (op.expected !== undefined) {
       const expected = keyed("expected", op.expected)
-      for (const [id, { at, row }] of expected) {
+      for (const { at, row } of expected) {
         if (!touched(row)) throw refuse(`expected.${at}`)
-        const changed = records.get(id)?.row
+        const changed = byKey(records, row)?.row
         for (const name of fields)
           if (
             (changed === undefined || Object.hasOwn(changed, name)) &&
@@ -1066,33 +1079,31 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       }
       const seen = stored.filter(touched)
       const agrees =
-        seen.length === expected.size &&
+        seen.length === expected.length &&
         seen.every((row) => {
-          const base = expected.get(keyOf(row))?.row
-          return (
-            base !== undefined &&
-            Object.entries(base).every(([name, value]) =>
-              same(row[name], value)
-            )
-          )
+          const base = byKey(expected, row)?.row
+          return base !== undefined && agree(Object.keys(base), row, base)
         })
       if (!agrees)
         throw new CommandFailure({
-          ...{ code: "command.conflict", object, operationIndex },
+          ...{ code: "command.conflict", reason: "fields" },
+          ...{ object, operationIndex },
         })
     }
-    const present = new Set(stored.map(keyOf))
     const empty = Object.fromEntries(columns.map((c) => [c.name, null]))
     return [
       ...stored.flatMap((row) => {
-        const change = records.get(keyOf(row))?.row
+        const change = byKey(records, row)?.row
         if (change === undefined)
           return op.mode === "replace" && covered(row) ? [] : [row]
-        return [op.mode === "keepExisting" ? row : { ...row, ...change }]
+        if (op.mode === "keepExisting") return [row]
+        // Ключ лишається таким, як збережений: його запис не міняє.
+        const key = Object.fromEntries([...keyNames].map((n) => [n, row[n]]))
+        return [{ ...row, ...change, ...key }]
       }),
-      ...[...records]
-        .filter(([id]) => !present.has(id))
-        .map(([, { row }]) => ({ ...empty, ...row })),
+      ...records
+        .filter(({ row }) => !stored.some((one) => agree(keyNames, one, row)))
+        .map(({ row }) => ({ ...empty, ...row })),
     ]
   }
 

@@ -47,12 +47,15 @@ const setupWith = (
   return { fake, run, stored: () => fake.registerRows(RATES, "records") }
 }
 
+/** `DAY`, як його пише `toISOString()`. */
+const SAME_DAY = "2026-12-22T00:00:00.000Z"
 const A = rateRow("41")
 const B = rateRow("42", { period: NEXT_DAY })
 const OTHER = rateRow("50", { currency: "EUR" })
 const conflict = (operationIndex: number) => ({
   error: {
     code: "command.conflict",
+    reason: "fields",
     fate: "not_applied",
     object: { kind: "InformationRegister", name: "Rates" },
     operationIndex,
@@ -119,6 +122,51 @@ describe("fake server: the modes of a register write", () => {
       },
     ])
     expect(stored()).toEqual([])
+  })
+})
+
+// `toISOString()` дає інший запис моменту, ніж вигляд: порівняння текстом
+// показало б формі вільний ключ там, де сервер бачить зайнятий.
+describe("fake server: a key and a value compare by the type of the column", () => {
+  const ORG = S.toUpperCase()
+
+  it("merge that expects nothing meets the stored key in another notation", async () => {
+    const { run, stored } = setup(A)
+    const records = [{ period: SAME_DAY, rate: "43" }]
+    await expect(
+      run([{ mode: "merge", filter: FILTER, records, expected: [] }])
+    ).rejects.toMatchObject(conflict(0))
+    expect(stored()).toEqual([A])
+  })
+
+  it("merge changes the stored record and keeps its key as it was", async () => {
+    const { run, stored } = setup(A, B)
+    await run([
+      {
+        mode: "merge",
+        filter: { org: ORG, currency: "USD" },
+        records: [{ period: SAME_DAY, rate: "43" }],
+        expected: [{ period: "2026-12-22T02:00:00+02:00", rate: "41.0" }],
+      },
+    ])
+    expect(stored()).toEqual([rateRow("43"), B])
+  })
+
+  it("keepExisting leaves the stored record alone", async () => {
+    const { run, stored } = setup(A)
+    const records = [{ period: SAME_DAY, rate: "43" }]
+    await run([{ mode: "keepExisting", filter: FILTER, records }])
+    expect(stored()).toEqual([A])
+  })
+
+  it.each([
+    ["the moment", { ...FILTER, period: "2026-12-22T02:00:00+02:00" }],
+    ["the id", { org: ORG, currency: "USD", period: DAY }],
+  ])("replace finds the record by %s of the filter", async (_, filter) => {
+    const { run, stored } = setup(A, B)
+    const expected = [{ rate: "41", note: "bank" }]
+    await run([{ mode: "replace", filter, records: [], expected }])
+    expect(stored()).toEqual([B])
   })
 })
 
@@ -204,6 +252,23 @@ describe("fake server: `expected` of a register write", () => {
   })
 
   it.each<[string, Write, string]>([
+    // Звуження за реквізитом поза ключем видалило б запис, якого сервер не чіпає.
+    [
+      "an attribute outside the key in the filter",
+      over({
+        ...{ mode: "replace", filter: { ...FILTER, note: "bank" } },
+        expected: [],
+      }),
+      "filter.note",
+    ],
+    [
+      "one key twice in two notations",
+      over({
+        ...{ mode: "merge", expected: [] },
+        records: [change, { ...change, period: SAME_DAY }],
+      }),
+      "records.1",
+    ],
     [
       "a field of the filter repeated in a record",
       over({ mode: "merge", records: [{ ...change, org: S }], expected: [] }),

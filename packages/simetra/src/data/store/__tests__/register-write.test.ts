@@ -337,7 +337,7 @@ describe("`isUnconfirmed` of a view", () => {
 
 /** Що лишається від конфлікту після дії людини чи закриття. */
 const BARE_CONFLICT = {
-  ...{ code: "command.conflict", fate: "not_applied" },
+  ...{ code: "command.conflict", reason: "fields", fate: "not_applied" },
   object: { kind: "InformationRegister", name: "Rates" },
 }
 
@@ -362,7 +362,7 @@ describe("a refused register write", () => {
     expect(status).toEqual({
       ...{ id: m.id, state: "conflict", overwrite: undefined },
       error: {
-        ...{ code: "command.conflict", fate: "not_applied" },
+        ...{ code: "command.conflict", reason: "fields", fate: "not_applied" },
         object: { kind: "InformationRegister", name: "Rates" },
         operationIndex: 0,
       },
@@ -614,7 +614,7 @@ describe("a register write without the transport", () => {
     const dropped = mutationStatus(m)
     if (dropped.state !== "dropped") throw new Error("not dropped")
     dropped.dismiss()
-    // Від відмови закритої сесії лишається тільки код, доля й регістр.
+    // Від відмови закритої сесії лишається тільки код, причина, доля й регістр.
     expect(mutationStatus(m)).toEqual({
       ...{ id: m.id, state: "settled" },
       result: {

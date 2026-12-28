@@ -54,7 +54,7 @@ describe("the refusal of a register write over the wire", () => {
     const { writer } = await opened()
     const m = writer.writeRecords(RATES, [mergeRate("43", rateRow("40"))])
     const error = {
-      ...{ code: "command.conflict", fate: "not_applied" },
+      ...{ code: "command.conflict", reason: "fields", fate: "not_applied" },
       object: { kind: "InformationRegister", name: "Rates" },
       operationIndex: 0,
     }
