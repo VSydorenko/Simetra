@@ -104,10 +104,13 @@ export default defineObjectModule<Documents.GoodsIssue>({
 - `stored` is absent for a new record. It is the row under the lock, so nobody changes it
   before your write.
 - To see what changed, compare with `stored`. A line with another product and no price still
-  has the price of the previous product in `candidate`.
+  has the price of the previous product in `candidate`. Never compare numbers with `!==`: the
+  database gives `"10.00"` where the caller sent `"10"`.
 - `null` is an empty value. An absent key means that nobody named the attribute and it has no
   constant default: the database may fill it (a number, the current time) or refuse the row.
-  A new record and a new line have their constant defaults, a folder has none.
+  A new record and a new line have their constant defaults, a folder has none. The marks the
+  system keeps (`deletionMark`, `posted`, `isFolder`) are absent in a new record: test them
+  with `=== true`.
 - `rows` reads the section once, only when you call it, with the rights of the user. Do not
   call it when the header is enough. The lines come in the order of the draft and may go back
   into it as they are. Call it only while the hook runs; an unknown section is an error of the
@@ -135,7 +138,8 @@ export default defineObjectModule<Documents.GoodsIssue>({
   `ctx.read({ object, where: { attribute: "code", op: "eq", value }, limit: 1 })`.
 - In a hook one `in` takes up to `TABULAR_LINES_MAX` (5000) values, 200 for a polymorphic
   reference, and `limit` goes up to the same 5000 rows. Pass a `limit` as large as the list,
-  or rows are lost. A request over the network keeps its own smaller limits.
+  or rows are lost. A longer list ends the command (`command.invalid`), and the journal names
+  the limit (`hook-read-limit`). A request over the network keeps its own smaller limits.
 - Groups (`groupBy`, `sum`) follow the rules of `data-read`, its warnings
   about tenants and `movements` too. In a module a sum of integers is a
   `bigint` and a sum of `Numeric` a string; a refusal (`too-many-groups`) ends
@@ -383,8 +387,10 @@ export default defineObjectModule<Documents.GoodsIssue>({
       candidate.values.date
     )
     const lines = all.map((line) => {
-      const price = asked.has(line) ? (prices.get(line.product) ?? null) : line.price
-      return { ...line, price, amount: lineAmount(line.quantity, price) }
+      const priced = asked.has(line)
+        ? { ...line, price: prices.get(line.product) ?? null }
+        : line
+      return { ...priced, amount: lineAmount(priced.quantity, priced.price) }
     })
     const amount = documentAmount(lines.map((line) => line.amount))
     return {

@@ -276,7 +276,8 @@ type SectionName<E> = Extract<keyof FillSections<E>, string>
  * `null` is a value that was erased or is stored empty. An absent key means that
  * nobody named the attribute and it has no constant default: the database may
  * still fill it (the current time, an automatic number) or refuse the row. The
- * same holds for the cells of a new line.
+ * same holds for the cells of a new line, and for the marks the system keeps
+ * (`deletionMark`, `posted`, `isFolder`): test them with `=== true`.
  */
 export interface Candidate<E> {
   /** Attributes only: the lines come from {@link Candidate.rows}. */

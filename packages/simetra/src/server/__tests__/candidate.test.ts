@@ -383,5 +383,9 @@ describe("`ctx.read` бере довгі переліки", () => {
     expect(await failureOf(o.result)).toMatchObject({
       ...{ code: "command.invalid", path: "where.value" },
     })
+    // Меншої межі пари застосунок не вгадав би: код відмови її не називає
+    expect(JSON.stringify(recordsOf(o.log))).toContain(
+      "200 for a polymorphic reference"
+    )
   })
 })

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
   CommandFailure,
+  FILTER_IN_MAX,
   HOOK_READ_LIMITS,
   REJECT_MESSAGE_MAX,
   WireEncodeError,
@@ -260,6 +261,43 @@ const shownState = (
     }),
 })
 
+/**
+ * Межі `ctx.read` — у журнал: код відмови їх не називає, а межа поліморфного
+ * посилання менша за решту. Лише на місцях, які межу мають.
+ */
+function readLimitDetail(
+  place: HookPlace,
+  query: unknown,
+  { path = "" }: CommandError
+): AttemptDetail | undefined {
+  if (path !== "limit" && !isListAt(query, path)) return undefined
+  const { kind, name } = place.object
+  return hookError(
+    place,
+    new Error(
+      `hook-read-limit: ctx.read in a hook of ${kind}.${name} was refused at ${path}. ` +
+        `In a hook one "in" takes 1 to ${HOOK_READ_LIMITS.in} values, ${FILTER_IN_MAX} for a polymorphic reference, and limit is 1 to ${HOOK_READ_LIMITS.page}. ` +
+        "Skip the read when the list is empty, and read a longer list in parts."
+    )
+  )
+}
+
+/** Чи стоїть за `path` запиту перелік `in`; геттер, що кидає, — ні. */
+function isListAt(query: unknown, path: string): boolean {
+  try {
+    return Array.isArray(
+      path
+        .split(".")
+        .reduce<unknown>(
+          (at, key) => (at as Record<string, unknown>)[key],
+          query
+        )
+    )
+  } catch {
+    return false
+  }
+}
+
 let readSchema: ReturnType<typeof readQuerySchemaOf> | undefined
 /** Схема `ctx.read`: та сама, що в запиту, лише з межами коду застосунку. */
 const hookReadSchema = () =>
@@ -379,7 +417,11 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
           undefined,
           hookReadSchema()
         )
-        if ("error" in prepared) tx.abort(prepared.error)
+        if ("error" in prepared)
+          throw tx.close(
+            prepared.error,
+            readLimitDetail(phase, query, prepared.error)
+          )
         const { object: target, plan } = prepared
         try {
           // Та сама транзакція й роль команд: хук читає те, що бачить ядро.
