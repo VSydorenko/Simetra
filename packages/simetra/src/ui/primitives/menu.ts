@@ -280,11 +280,14 @@ export function MenuAt<Of>(props: {
   /** The accessible name and the line over the items. */
   label: string
   itemsOf(this: void, of: Of): readonly MenuNode[]
-  /** Where the menu stands, and where the focus goes after it. */
+  /** Where the menu stands: asked again and again while it is open. */
   anchor(this: void): HTMLElement | null
+  /** Where the focus goes after it; `anchor` by default. */
+  finalFocus?(this: void): HTMLElement | null
   onOpenChange(this: void, open: boolean): void
 }): ReactElement {
   const { of, open, label, itemsOf, anchor, onOpenChange } = props
+  const { finalFocus = anchor } = props
   const { message } = useTexts()
   const { choose, onClosed } = useChosen<Of>(itemsOf, () => onOpenChange(true))
   /** Підменю, чиї пункти стоять замість меню. */
@@ -376,7 +379,7 @@ export function MenuAt<Of>(props: {
             ...{ "data-touch": touch ? "" : undefined },
             className: "simetra-select__popup",
             "aria-label": label,
-            finalFocus: anchor,
+            finalFocus,
           },
           createElement(
             "div",

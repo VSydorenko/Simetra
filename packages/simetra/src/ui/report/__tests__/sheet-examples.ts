@@ -3,7 +3,6 @@ import {
   filterCollator,
   standardElementId,
   type CatalogEntryAttribute,
-  type CatalogEntryRegister,
   type CatalogEntryReport,
   type CatalogIndex,
   type ReportCell,
@@ -14,6 +13,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
   catalogEntryRegister,
+  withPeriods,
 } from "../../../model/runtime/__tests__/entries"
 import type { PartSettings, SheetContext } from "../sheet-part"
 
@@ -45,36 +45,9 @@ const COLUMNS = [
     id: RESOURCE.sum,
   }),
 ]
-const standard = (logicalName: string) =>
-  standardElementId(base.id, { logicalName })
-/** Регістр приклада з цими колонками; звіт читає його таблицю за періодом. */
-export const registerOf = (
-  columns: CatalogEntryAttribute[]
-): CatalogEntryRegister => ({
-  ...base,
-  movements: { ...base.movements!, columns },
-  virtualTables: [
-    {
-      ...{ kind: "turnoversByPeriod" as const, key: [] },
-      parameters: ["from", "to", "periodicity"],
-      columns: [
-        ...columns,
-        catalogEntryAttribute({
-          ...{ id: standard("period"), name: "period", type: "Date" },
-        }),
-        catalogEntryAttribute({
-          ...{ id: standard("recorder"), name: "recorder", type: "Ref" },
-          pair: {
-            typeColumn: "recorder_type",
-            targets: [
-              { object: { kind: "Document", name: "Sale" }, label: "sale" },
-            ],
-          },
-        }),
-      ],
-    },
-  ],
-})
+/** Регістр приклада з цими колонками. */
+export const registerOf = (columns: CatalogEntryAttribute[]) =>
+  withPeriods({ ...base, movements: { ...base.movements!, columns } })
 const register = registerOf(COLUMNS)
 
 const field = (of: string, name: string, title: string) => ({

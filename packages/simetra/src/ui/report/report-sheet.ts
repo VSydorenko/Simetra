@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactElement,
@@ -283,15 +284,16 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     setMenu({ place, items, open: true })
     return true
   }
-  /** Клітинка меню; ту, що поїхала за вікно, домальовує прокрутка. */
-  const menuCell = () => {
-    if (menuPlace === undefined) return area
-    const cell = cellAt(menuPlace)
-    if (cell !== undefined) return cell
-    const at = parts.findIndex(({ key }) => key === menuPlace.part)
-    const index = shown[at]?.findIndex(({ key }) => key === menuPlace.row) ?? -1
-    if (index >= 0) go(at, index, menuPlace.column)
-    return area
+  // Лише дивиться: меню питає місце на кожен крок прокрутки під ним.
+  const menuCell = () => (menuPlace && cellAt(menuPlace)) ?? area
+  /** Клітинка, до якої вертається фокус, коли меню віддасть його області. */
+  const returning = useRef<Place | undefined>(undefined)
+  const afterMenu = () => {
+    const cell = menuPlace && cellAt(menuPlace)
+    // Клітинку, що поїхала за вікно, домальовує прокрутка, а вона чекає фокусу в
+    // аркуші: доки він у меню, людина «деінде».
+    if (cell === undefined) returning.current = menuPlace
+    return cell ?? area
   }
   const pressedAt = (event: { target: EventTarget }) => {
     const key = (event.target as HTMLElement).closest<HTMLElement>(
@@ -391,7 +393,16 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   }
 
   // Рядок із фокусом поїхав за вікно або зник: клавіші діють далі з області.
-  const onFocus = useReturnFocus(() => () => [area])
+  const keepFocus = useReturnFocus(() => () => [area])
+  const onFocus = (event: FocusEvent) => {
+    keepFocus(event)
+    const place = returning.current
+    if (place === undefined || event.target !== area) return
+    returning.current = undefined
+    const at = parts.findIndex(({ key }) => key === place.part)
+    const index = shown[at]?.findIndex(({ key }) => key === place.row) ?? -1
+    if (index >= 0) go(at, index, place.column)
+  }
 
   const isBlank = parts.every(({ isEmpty }) => isEmpty)
   return createElement(
@@ -499,6 +510,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       label: menuPlace === undefined ? "" : labelOf(menuPlace),
       itemsOf: () => menu?.items ?? [],
       anchor: menuCell,
+      finalFocus: afterMenu,
       onOpenChange: (open) => setMenu((now) => now && { ...now, open }),
     })
   )

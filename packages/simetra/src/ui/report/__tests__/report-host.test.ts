@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react"
 import { createElement } from "react"
@@ -37,15 +38,22 @@ import {
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { en } from "../../model/messages"
-import { NavigationProvider } from "../../navigation"
+import {
+  NavigationProvider,
+  type NavigationAdapter,
+  type OpenReportStart,
+} from "../../navigation"
 import { ReportHost } from "../report-host"
+import type { ReportCellInfo, ReportItems } from "../report-items"
 import {
   CLIENT,
   PRODUCT,
   QUANTITY,
+  RECORDER,
   REPORT,
   STORE,
   catalog,
+  keyPart,
   part,
   registerOf,
 } from "./sheet-examples"
@@ -144,7 +152,13 @@ afterEach(() => {
 
 function open(
   entry: CatalogEntryReport = ENTRY,
-  registers = [...catalog.registerById.values()]
+  registers = [...catalog.registerById.values()],
+  app: {
+    openReport?: NavigationAdapter["openReport"]
+    openCard?: NavigationAdapter["openCard"]
+    reportItems?: ReportItems
+    log?: (entry: unknown) => void
+  } = {}
 ) {
   const whole = {
     ...clientCatalog(),
@@ -165,7 +179,7 @@ function open(
             answer: (response) => (resolve(response), flush()),
           })
         }),
-      ...{ subject: SUBJECT, log: () => {} },
+      ...{ subject: SUBJECT, log: app.log ?? (() => {}) },
     })
   )
   const adapter = {
@@ -177,6 +191,8 @@ function open(
     },
     ...{ useExitGuard: () => {}, leave: (go: () => void) => go() },
     useLeaving: () => false,
+    ...(app.openReport && { openReport: app.openReport }),
+    ...(app.openCard && { openCard: app.openCard }),
   }
   const view = render(
     createElement(
@@ -187,7 +203,7 @@ function open(
         { holder },
         createElement(
           CatalogProvider,
-          { catalog: whole },
+          { catalog: whole, reportItems: app.reportItems },
           createElement(
             NavigationProvider,
             { adapter },
@@ -511,5 +527,239 @@ describe("no numbers", () => {
     expect(o.rows()).toBe(0)
     expect(o.region.innerHTML).not.toContain("180.000")
     expect(o.text()).toContain(en["report.cleared"])
+  })
+})
+
+describe("the menu of a cell", () => {
+  const items = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-do]")].map(
+      (one) => one.textContent
+    )
+  const cell = (o: ReturnType<typeof open>, text: string, at = 0) =>
+    [...o.region.querySelectorAll<HTMLElement>("[data-place]")].filter(
+      (one) => one.textContent === text
+    )[at]!
+  const later = () =>
+    act(async () => void (await new Promise((done) => setTimeout(done, 20))))
+  const press = async (selector: string) => {
+    fireEvent.click(document.querySelector(selector)!)
+    await later()
+  }
+  /** Звіт «клієнт → товар» із числами й те, що відкрили дії меню. */
+  async function withMenu(
+    app: { reportItems?: ReportItems; log?: (entry: unknown) => void } = {},
+    result = byClient(),
+    entry = ENTRY
+  ) {
+    const started: OpenReportStart[] = []
+    const cards: string[] = []
+    const o = open(entry, undefined, {
+      ...app,
+      openReport: () => (start) => void started.push(start),
+      openCard: (object, id) => void cards.push(`${object} ${id}`),
+    })
+    await o.form()
+    await sent[0]!.answer(answer(sent[0]!.settings, result))
+    return { ...o, started, cards, cell: (t: string, i = 0) => cell(o, t, i) }
+  }
+  const anchor = keyPart(PRODUCT, "Anchor")
+  const master = keyPart(CLIENT, "Master")
+  const eq = (part: typeof anchor) => ({
+    where: {
+      ...{ attribute: part.field, op: "eq" },
+      value: (part.value as { id: string }).id,
+    },
+  })
+
+  it("a number breaks down by a field out of its chain; the total of it is the number", async () => {
+    const o = await withMenu()
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    await later()
+    // Буфера обміну jsdom, як і сторінка поза HTTPS, не має: «Copy» немає.
+    expect(items()).toEqual([
+      ...["Break down…", "Open «Anchor»", "Filter", "Order", "Group"],
+    ])
+    await press('[data-do="drill"]')
+    const window = document.querySelector('[data-region="report-drill"]')!
+    expect(window.textContent).toContain("Quantity: 165.000")
+    expect(window.textContent).toContain("Client: Master; Product: Anchor")
+    const fields = [...window.querySelectorAll("button")]
+    // Документа каталог звіту має, а поля ланцюга розклали б число на один рядок.
+    expect(fields.map((one) => one.textContent)).toEqual([
+      ...["Store", "Year", "Quarter", "Month", "Day", "Document"],
+    ])
+    fireEvent.click(fields.at(-1)!)
+    expect(o.started).toEqual([
+      {
+        ...{ subject: SUBJECT, form: true, derived: true },
+        choice: {
+          settings: {
+            variant: BY_CLIENT.id,
+            period: BY_CLIENT.period,
+            parts: [{ rows: [{ groups: [{ field: RECORDER }] }] }],
+            measures: [QUANTITY],
+            filters: [eq(master), eq(anchor)],
+          },
+        },
+      },
+    ])
+  })
+
+  it("filters, orders and groups the same report in a page of its own", async () => {
+    const o = await withMenu()
+    const settings = async (branch: string, item: string) => {
+      fireEvent.click(o.cell("165.000"), { detail: 1 })
+      await later()
+      await press(`[data-do="${branch}"]`)
+      await press(`[data-do="${item}"]`)
+      return o.started.at(-1)?.choice.settings
+    }
+    const { parts, measures } = BY_CLIENT
+    const same = { variant: BY_CLIENT.id, period: BY_CLIENT.period, measures }
+    expect(await settings("filter", "filter:0")).toEqual({
+      ...{ ...same, parts, filters: [eq(master)] },
+    })
+    expect(await settings("order", "order:asc")).toEqual({
+      ...{ ...same, parts },
+      order: [{ by: QUANTITY, direction: "asc" }],
+    })
+    expect(await settings("group", "group:0")).toEqual({
+      ...same,
+      parts: [
+        {
+          rows: [
+            {
+              groups: [{ field: CLIENT }, { field: PRODUCT }, { field: STORE }],
+            },
+          ],
+        },
+      ],
+    })
+  })
+
+  it("a field a filter already holds is not offered again", async () => {
+    const filters = [eq(master)] as (typeof BY_CLIENT)["filters"]
+    const o = await withMenu({}, byClient(), {
+      ...ENTRY,
+      variants: [{ ...BY_CLIENT, filters }],
+    })
+    fireEvent.click(o.cell("Total"), { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    const window = document.querySelector('[data-region="report-drill"]')!
+    expect(window.textContent).toContain(en["report.drillNoFilters"])
+    expect(window.textContent).not.toContain("Client")
+    expect(window.textContent).toContain("Product")
+  })
+
+  it("a cell without a value only opens its record; a closed record is not opened", async () => {
+    const made = byClient()
+    const rows = made.rows.map((row) =>
+      row.level === 2
+        ? {
+            ...row,
+            key: row.key.map((one) =>
+              one.field === PRODUCT && one.value.type === "ref"
+                ? {
+                    ...one,
+                    value: {
+                      ...{ type: "hiddenRef" as const, id: one.value.id },
+                      ref: one.value.ref,
+                    },
+                  }
+                : one
+            ),
+          }
+        : { ...row, cells: [{ missing: "notApplicable" as const }] }
+    )
+    const o = await withMenu({}, { ...made, rows })
+    fireEvent.click(o.cell("not applicable"), { detail: 1 })
+    await later()
+    expect(document.querySelector('[data-do="drill"]')).toBeNull()
+    expect(document.querySelector('[data-do="order"]')).toBeNull()
+    await press('[data-do="open"]')
+    expect(o.cards).toEqual([`Catalog.Client ${eq(master).where.value}`])
+    fireEvent.contextMenu(o.cell("unavailable record"))
+    await later()
+    expect(document.querySelector('[data-do="open"]')!.textContent).toBe(
+      "Open «Master»"
+    )
+    expect(document.querySelector('[data-do="drill"]')).not.toBeNull()
+  })
+
+  it("two presses at once run the first action, and the menu does not stay", async () => {
+    const o = await withMenu()
+    // Новий натиск починає `mousedown`: без нього вікно вище вважало б `click`
+    // залишком свого.
+    fireEvent.mouseDown(o.cell("165.000"), { detail: 1 })
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    fireEvent.click(o.cell("165.000"), { detail: 2 })
+    await later()
+    await waitFor(() =>
+      expect(document.querySelector('[role="menu"]')).toBeNull()
+    )
+    expect(
+      document.querySelector('[data-region="report-drill"]')
+    ).not.toBeNull()
+  })
+
+  it("the items of the application stand first and get the cell by names", async () => {
+    const seen: ReportCellInfo[] = []
+    const picked: string[] = []
+    const o = await withMenu({
+      reportItems: {
+        Sales: (one) => {
+          seen.push(one)
+          return one.keys["product"] === undefined
+            ? []
+            : [
+                {
+                  ...{ id: "own", label: "Prices of the product" },
+                  onSelect: () => void picked.push("own"),
+                },
+              ]
+        },
+      },
+    })
+    expect(seen).toEqual([])
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    await later()
+    expect(items()[0]).toBe("Prices of the product")
+    expect(seen[0]).toEqual({
+      ...{ report: "Report.Sales", measure: "quantity", value: "165.000" },
+      keys: {
+        client: {
+          ...{ type: "ref", object: "Catalog.Client" },
+          key: eq(master).where.value,
+        },
+        product: {
+          ...{ type: "ref", object: "Catalog.Product" },
+          key: eq(anchor).where.value,
+        },
+      },
+      ...{ period: BY_CLIENT.period, locale: "en" },
+    })
+    await press('[data-do="app:own"]')
+    expect(picked).toEqual(["own"])
+  })
+
+  it("an application that throws loses its items, not the menu", async () => {
+    const logged: unknown[] = []
+    const error = new Error("boom")
+    const o = await withMenu({
+      log: (entry) => void logged.push(entry),
+      reportItems: {
+        Sales: () => {
+          throw error
+        },
+      },
+    })
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    await later()
+    expect(document.querySelector('[data-do="drill"]')).not.toBeNull()
+    expect(logged).toContainEqual({
+      ...{ kind: "form-handler-failed", object: "Report.Sales" },
+      ...{ phase: "report-items", error },
+    })
   })
 })

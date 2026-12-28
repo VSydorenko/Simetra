@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement, useState, type ReactElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { reportVariantSettings, type ReportSettings } from "simetra/model"
-import { SelectedScopeProvider } from "simetra/ui"
+import { SelectedScopeProvider, type OpenReportStart } from "simetra/ui"
 import { ok, SUBJECT } from "../../data/__tests__/support"
 import { S, key, settle } from "../../data/store/__tests__/core-support"
 import { en } from "../../ui/model/messages"
@@ -261,6 +261,103 @@ describe("a closed report", () => {
     await o.go("/")
     expect(open(o)).toEqual([])
     expect(await statusAt(o, view)).toBe("idle")
+  })
+})
+
+describe("a report opened from a cell", () => {
+  const TASK_FIELD = REPORT.fields[0]!.id
+  const drilled = (n: number, over: Partial<ReportSettings> = {}) => ({
+    ...reportVariantSettings(REPORT.variants[1]!),
+    period: { from: "2026-03-01", to: "2026-03-31" },
+    filters: [
+      { where: { attribute: TASK_FIELD, op: "eq" as const, value: key(n) } },
+    ],
+    ...over,
+  })
+  const go = (
+    o: Framed,
+    settings: ReportSettings,
+    over: Partial<OpenReportStart> = {}
+  ) =>
+    step(() =>
+      o.navigation.openReport(HOURS)!({
+        ...{ subject: SUBJECT, choice: { settings }, form: true },
+        ...{ derived: true, ...over },
+      })
+    )
+  const stateOf = (o: Framed) => JSON.stringify(o.router.state.location.state)
+  const chosen = () =>
+    Object.entries(localStorage).find(([name]) =>
+      name.startsWith(`simetra:openPages:${SUBJECT}`)
+    )![1] as string
+
+  it("forms itself with its settings once; the address and the history hold none", async () => {
+    const o = await start("/hours")
+    const parent = viewOf(o)!
+    await choose(o, "Mine")
+    o.wire.replies.push(answer(drilled(1)))
+    await go(o, drilled(1))
+    const view = viewOf(o)!
+    expect(status(o)).toBe("ready")
+    expect(o.router.state.location.search).toEqual({ view })
+    expect(stateOf(o)).not.toContain(key(1))
+    expect(chosen()).toContain(key(1))
+    await step(() => o.router.history.back())
+    expect(viewOf(o)).toBe(parent)
+    expect(status(o)).toBe("ready")
+    await step(() => o.router.history.forward())
+    expect(status(o)).toBe("ready")
+    cleanup()
+    // Нова вкладка: налаштування є, а чисел ніхто не просив.
+    const again = await start(`/hours?view=${view}`)
+    expect(status(again)).toBe("idle")
+    expect(chosen()).toContain(key(1))
+  })
+
+  it("the menu leads to the report itself; twins are told apart by their record", async () => {
+    const o = await start("/hours")
+    const parent = viewOf(o)!
+    const byTask = {
+      parts: [{ rows: [{ groups: [{ field: TASK_FIELD }] }] }],
+    }
+    await go(o, drilled(1, byTask), { form: false })
+    expect(open(o)).toEqual(["All · Hours by task", "Task · Hours by task"])
+    await go(o, drilled(2, byTask), { form: false })
+    expect(open(o).slice(1)).toEqual(["t1 · Task", "t2 · Task"])
+    await openAgain(o)
+    await o.go("/")
+    await o.go("/hours")
+    expect(viewOf(o)).toBe(parent)
+  })
+
+  it("settings of another person in the history of the tab are dropped", async () => {
+    const o = await start("/hours")
+    await go(o, drilled(1), { subject: "someone else" })
+    expect(pressed(o)).toBe("All")
+    expect(status(o)).toBe("idle")
+    expect(stateOf(o)).not.toContain(key(1))
+    expect(chosen()).not.toContain(key(1))
+  })
+
+  it("settings the report has not any more do not form its first variant instead", async () => {
+    const o = await start("/hours")
+    // Надісланий запит лишив би стан `running`.
+    o.wire.hold = true
+    const gone = { attribute: "00000000-0000-4000-8000-000000000999" }
+    await go(o, drilled(1, { filters: [{ where: { ...gone, op: "isNull" } }] }))
+    expect(status(o)).toBe("idle")
+    expect(o.one('[data-region="report"]')!.textContent).toContain(
+      en["report.outdated"]
+    )
+  })
+
+  it("without the right it is not kept anywhere", async () => {
+    const o = await framed({ initial: "/", report: true })
+    await go(o, drilled(1))
+    expect(stateOf(o)).not.toContain(key(1))
+    await o.go("/")
+    expect(open(o)).toEqual([])
+    expect(JSON.stringify(localStorage)).not.toContain(key(1))
   })
 })
 

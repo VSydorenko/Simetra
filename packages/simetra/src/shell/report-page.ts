@@ -99,8 +99,9 @@ export function ReportPage({ report }: { report: string }): ReactElement {
   }, [isKnown, subject, view, latest, goTo])
 
   const saved = here && pages.find((one) => isSame(one, here))
-  const state = useRouterState({ select: ({ location }) => location.state })
-  const hasStart = "simetraReportStart" in state
+  const { state, search } = useRouterState({ select: (now) => now.location })
+  // Адреса міняється раніше за сторінку: чуже `start` стерла б ще попередня.
+  const hasStart = "simetraReportStart" in state && viewOf(search) === view
   // Прийняте тримає сторінка: зі стану його стерто, а формування ще чекає прав.
   const taken = useRef<{ view: string; start: Start }>(undefined)
   if (hasStart && subject !== undefined && view !== undefined && !saved) {
@@ -124,8 +125,8 @@ export function ReportPage({ report }: { report: string }): ReactElement {
   )
   useEffect(() => {
     if (!hasStart || subject === undefined) return
-    const { simetraReportStart: _, ...rest } = router.latestLocation
-      .state as ReportStartState
+    const rest = { ...router.latestLocation.state } as ReportStartState
+    delete rest.simetraReportStart
     void router.navigate({
       ...{ to: ".", search: true, replace: true, state: rest },
     } as never)

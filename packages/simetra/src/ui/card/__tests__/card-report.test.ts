@@ -22,6 +22,7 @@ import {
   task,
   taskValues,
 } from "../../../data/store/__tests__/core-support"
+import { withPeriods } from "../../../model/runtime/__tests__/entries"
 import { named } from "../../../data/store/__tests__/result-support"
 import {
   grant,
@@ -143,7 +144,7 @@ async function opened(rights = [...READS, USE], isNamed = true) {
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   for (const n of [1, 2]) fake.insert(TASK, taskValues(n, { title: `t${n}` }))
   grant(fake, snapshotOf(rights))
-  const parts = { registers: [named], reports: [REPORT] }
+  const parts = { registers: [withPeriods(named)], reports: [REPORT] }
   const catalog = {
     ...{ ...testCatalog(objects), ...parts },
     interface: {
