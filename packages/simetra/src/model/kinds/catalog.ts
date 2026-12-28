@@ -814,12 +814,13 @@ export const catalogKind: KindDefinition = {
   search: true,
   searchDisabled: (obj) => roleOf(obj).noSearch === true,
   // Людина знає товар і за кодом, також коли головне — найменування, а файл —
-  // ще й за найменуванням, яке йому дали: зветься він іменем файлу.
+  // ще й за іменем файлу та найменуванням, хай що з них головне: повтор
+  // головного знімає `effectiveSearch`.
   searchBeside(obj) {
     const beside =
       (obj as Catalog).storage === undefined
         ? ["code"]
-        : ["code", "description"]
+        : ["code", "fileName", "description"]
     const names = standardColumns(obj, undefined).map((c) => c.logicalName)
     return beside.filter((name) => names.includes(name))
   },

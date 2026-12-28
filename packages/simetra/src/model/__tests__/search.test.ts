@@ -125,7 +125,7 @@ describe("effectiveSearch", () => {
     [
       "the code as the main one",
       { mainPresentation: "Code" },
-      ["code", "description"],
+      ["code", "fileName", "description"],
     ],
   ])("a catalog of files is searched by: %s", (_, input, fields) => {
     expect(
