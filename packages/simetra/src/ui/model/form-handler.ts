@@ -247,7 +247,7 @@ export function handlerRunner(
   const same = sameInput
 
   /** Каже запитові `fill`, що записано, — у порядку, у якому це сталось. */
-  function mark(host: HandlerHost, place: Place) {
+  function mark(host: HandlerHost, place: Place, before: unknown) {
     if (silent || attributeOf(place) === undefined) return
     // Лише назва місця: перелік іде на сервер, а правка несе й зайве.
     const change =
@@ -258,14 +258,15 @@ export function handlerRunner(
             rowId: place.rowId,
             attribute: place.attribute,
           }
-    fill?.mark(change, host.draft().revision)
+    fill?.mark(change, host.draft().revision, before)
   }
   /** Доданий рядок змінив ті реквізити, які має. */
   function markLine(host: HandlerHost, section: string, rowId: string) {
     const line = host.lines(section).find(({ key }) => key === rowId)
     for (const attribute of sections.get(section)?.attributes.keys() ?? [])
       if ((entryOf(line?.values ?? {}, attribute) ?? null) !== null)
-        mark(host, { section, rowId, attribute })
+        // Попереднього значення доданий рядок не має.
+        mark(host, { section, rowId, attribute }, undefined)
   }
 
   /** Чи тримає чернетка правку цього місця. */
@@ -348,7 +349,7 @@ export function handlerRunner(
         ? { ...place, ...entered }
         : { type: "cell", ...place, ...entered }
     )
-    if (answer === "ok") mark(host, place)
+    if (answer === "ok") mark(host, place, now)
     return answer
   }
 
@@ -503,7 +504,7 @@ export function handlerRunner(
         if (!silent && edit.type !== "remove" && edit.type !== "order") {
           if (edit.type === "add") markLine(host, edit.section, edit.rowId)
           else if (edit.type === "field" || edit.type === "cell")
-            mark(host, edit)
+            mark(host, edit, valueAt(host, edit))
           fill?.want()
         }
         call(change, edit, host)
@@ -581,7 +582,7 @@ export function handlerRunner(
         )
           open.set(id, { place, start })
         if (answer === "ok") {
-          mark(host, place)
+          mark(host, place, start)
           fill?.typed()
         }
         return answer

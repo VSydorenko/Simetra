@@ -147,6 +147,9 @@ const settle = async () => {
   for (let i = 0; i < 6; i++) await Promise.resolve()
 }
 
+const changesOf = ({ cause }: FillAsk) =>
+  cause.type === "change" ? cause.changed : []
+
 const common = (form: FormController, fake: ReturnType<typeof server>) => {
   const state = () => form.getState()
   return {
@@ -154,10 +157,12 @@ const common = (form: FormController, fake: ReturnType<typeof server>) => {
     state,
     enter: (one: FormChange, commit?: boolean) =>
       expect(state().change([one], commit)).toEqual(["ok"]),
-    changed: (of = fake.asks.length - 1) => {
-      const { cause } = fake.asks[of]!
-      return cause.type === "change" ? cause.changed : undefined
-    },
+    /** Місця змін; точку відліку доводить свій блок. */
+    changed: (of = fake.asks.length - 1) =>
+      changesOf(fake.asks[of]!).map(({ section, rowId, attribute }) => ({
+        ...(section === undefined ? {} : { section, rowId }),
+        attribute,
+      })),
     column: (name: string) =>
       state().sections.lines!.lines.map(({ values }) => values[name]),
     /** Ціна першого рядка разом із сумами, як її віддає `filling`. */
@@ -434,6 +439,128 @@ describe("відповідь", () => {
     await o.answer({ status: "stale" })
     expect(o.asks).toHaveLength(2)
     expect(o.state().fill).toMatchObject({ status: "asking", error: undefined })
+  })
+})
+
+/** Перелік разом із точкою відліку: `[місце, previous]`; немає — `"—"`. */
+const from = ({ asks }: { readonly asks: readonly FillAsk[] }) =>
+  changesOf(asks.at(-1)!).map((change) => [
+    change.attribute,
+    Object.hasOwn(change, "previous") ? change.previous : "—",
+  ])
+const NOTHING = { status: "filled" } as const
+
+describe("точка відліку", () => {
+  it("база, а далі значення в мить застосованої відповіді", async () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    expect(from(o)).toEqual([["client", "c1"]])
+    await o.answer(NOTHING)
+    o.enter(field("client", "c3"), true)
+    expect(from(o)).toEqual([["client", "c2"]])
+  })
+
+  it("стоїть, доки відповіді не застосовано: правка, `stale`, збій", async () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    o.enter(field("client", "c3"), true)
+    await o.answer(NOTHING, 0)
+    expect(from(o)).toEqual([["client", "c1"]])
+    await o.answer({ status: "stale" })
+    expect(from(o)).toEqual([["client", "c1"]])
+    await o.answer({ status: "refused", error: BUSY })
+    o.enter(field("client", "c4"), true)
+    expect(from(o)).toEqual([["client", "c1"]])
+  })
+
+  it("збереження без відповіді її не рухає, «Скасувати» вертає до бази", async () => {
+    const o = opened()
+    o.enter(field("client", "c2"), true)
+    await o.answer({ status: "refused", error: BUSY })
+    o.form.save()
+    await o.writer.attempts[0]!.succeed(2)
+    await settle()
+    o.reader.show(card(2, { values: { client: "c2" } }))
+    o.enter(field("client", "c3"), true)
+    expect(from(o)).toEqual([["client", "c1"]])
+    o.state().cancel!()
+    o.enter(field("client", "c4"), true)
+    expect(from(o)).toEqual([["client", "c2"]])
+  })
+
+  it("було порожньо — `null`; доданий рядок попереднього не має", async () => {
+    const o = opened({ first: card(1, { values: { client: null } }) })
+    o.enter(field("client", "c2"), true)
+    expect(from(o)).toEqual([["client", null]])
+
+    const added = opened()
+    added.enter({
+      ...{ section: "lines", type: "add" },
+      values: { product: "p2" },
+    })
+    const { key } = added.state().sections.lines!.lines.at(-1)!
+    added.enter(cell("product", "p3", key), true)
+    // Перша відповідь — ще про попередній товар: її відкинуто.
+    await added.answer(NOTHING)
+    expect(from(added)).toEqual([["product", "—"]])
+    // Після застосованої й у нього є що порівняти.
+    await added.answer(NOTHING)
+    added.enter(cell("product", "p4", key), true)
+    expect(from(added)).toEqual([["product", "p3"]])
+  })
+
+  it("місце з відмовою кодека чекає свого запиту зі своєю точкою", async () => {
+    const o = opened()
+    o.enter(field("title", "bad", REFUSED))
+    o.enter(field("client", "c2"), true)
+    await o.answer(NOTHING)
+    o.enter(field("title", "good"))
+    o.enter(field("client", "c3"), true)
+    expect(from(o)).toEqual([
+      ["title", "t"],
+      ["client", "c2"],
+    ])
+  })
+
+  /*
+   * Хук застосунку: ціна належить клієнтові; введену людиною він пізнає за тим,
+   * що вона не та, яку дав би попередній клієнт.
+   */
+  describe("хук за нею відрізняє введену ціну від своєї", () => {
+    const PRICES: Record<string, number> = { c1: 10, c2: 20, c3: 30 }
+    const reply = async (o: ReturnType<typeof opened>) => {
+      const { content } = o.asks.at(-1)!
+      const { previous } = changesOf(o.asks.at(-1)!).find(
+        ({ attribute }) => attribute === "client"
+      )!
+      await o.answer({
+        status: "filled",
+        tabularSections: {
+          lines: content.tabularSections!.lines!.map(({ ref, price }) => ({
+            ref,
+            price:
+              price === PRICES[String(previous)]
+                ? PRICES[String(content.values.client)]
+                : price,
+          })),
+        },
+      })
+    }
+    it.each([
+      ["введена руками ціла", 99, [99, 99]],
+      ["поставлена хуком оновлюється", undefined, [20, 30]],
+    ])("клієнта змінено двічі: %s", async (_case, typed, expected) => {
+      const o = opened()
+      if (typed !== undefined) o.enter(cell("price", typed), true)
+      const seen: unknown[] = []
+      for (const client of ["c2", "c3"]) {
+        o.enter(field("client", client), true)
+        await reply(o)
+        seen.push(o.column("price")[0])
+      }
+      expect(seen).toEqual(expected)
+      expect(o.column("price")[1]).toBe(30)
+    })
   })
 })
 

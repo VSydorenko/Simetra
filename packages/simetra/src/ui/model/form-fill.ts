@@ -82,8 +82,11 @@ export interface FillRunner {
   attach(owner: Owner): void
   /** The person changed something: a kept save is not wanted any more. */
   typed(): void
-  /** A value was written, by the person or by the form code. */
-  mark(change: FillChange, revision: number): void
+  /**
+   * A value was written, by the person or by the form code; `before` — what
+   * stood there, `undefined` when it is not known or the line is new.
+   */
+  mark(change: FillChange, revision: number, before: unknown): void
   /** The line is gone with everything written in it. */
   forgetLine(section: string, rowId: string): void
   /** The person has completed the edit. */
@@ -312,6 +315,12 @@ export function fillRunner(
     string,
     { readonly change: FillChange; readonly revision: number }
   >()
+  /**
+   * Значення змінених місць у мить останньої застосованої відповіді, а до неї —
+   * бази. Збереження, збій чи `stale` точки відліку не рухають: інакше хук
+   * вважав би ціну, яку сам і поставив, введеною людиною.
+   */
+  let seen = new Map<string, unknown>()
   /** Правку завершено, а запит ще не пішов. */
   let wanted = opens
   /** Людина набирає: відповідь на недописане вже була б про інше. */
@@ -399,11 +408,13 @@ export function fillRunner(
     if (cause === undefined) return
     const abort = new AbortController()
     const mine = { draft: host.draft(), abort }
+    const sent = cause.type === "change" ? cause.changed.map(idOf) : []
     attempt = mine
     failure = undefined
     const { key } = host
     const settle = (answer: FillOutcome) => {
-      if (attempt === mine) owner?.transition(() => settled(mine.draft, answer))
+      if (attempt === mine)
+        owner?.transition(() => settled(mine.draft, sent, answer))
     }
     let answer: Promise<FillOutcome>
     try {
@@ -426,7 +437,7 @@ export function fillRunner(
     )
   }
 
-  function settled(asked: Draft, answer: FillOutcome) {
+  function settled(asked: Draft, sent: readonly string[], answer: FillOutcome) {
     attempt = undefined
     const host = owner!.host()
     // Чернетка незмінна: інший об'єкт — інші ревізія, покоління чи база.
@@ -443,7 +454,9 @@ export function fillRunner(
       opening = false
       host.begin?.(answer)
     } else apply(entry, host, answer)
-    changed = new Map()
+    // Місце з відмовою кодека в запиті не було: воно ще чекає свого.
+    for (const id of sent) changed.delete(id)
+    seen = new Map([...seen].filter(([id]) => changed.has(id)))
     host.filled()
     const kept = waits
     waits = undefined
@@ -461,10 +474,15 @@ export function fillRunner(
       typing = true
       waits = undefined
     },
-    mark(change, revision) {
+    mark(change, revision, before) {
       const id = idOf(change)
+      if (!seen.has(id)) seen.set(id, before)
+      const from = seen.get(id)
       changed.delete(id)
-      changed.set(id, { change, revision })
+      changed.set(id, {
+        change: from === undefined ? change : { ...change, previous: from },
+        revision,
+      })
     },
     forgetLine(section, rowId) {
       for (const [id, { change }] of [...changed])
@@ -498,6 +516,7 @@ export function fillRunner(
       if (opening) return
       drop()
       changed = new Map()
+      seen = new Map()
       wanted = false
       typing = false
       failure = undefined
@@ -507,6 +526,7 @@ export function fillRunner(
       opening = false
       drop()
       changed = new Map()
+      seen = new Map()
       wanted = false
       failure = undefined
       waits = undefined
