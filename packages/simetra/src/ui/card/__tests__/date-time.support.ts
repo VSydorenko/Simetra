@@ -82,6 +82,7 @@ export async function openMoment(
     openCard: vi.fn(),
     list: vi.fn(),
     newCard: () => undefined,
+    openReport: () => undefined,
     useExitGuard: () => {},
     leave: (proceed: () => void) => proceed(),
     useLeaving: () => false,

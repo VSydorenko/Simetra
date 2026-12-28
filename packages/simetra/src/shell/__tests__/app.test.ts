@@ -49,6 +49,12 @@ describe("simetraApp", () => {
     )
   })
 
+  it("throws TypeError for menu items of a report outside the catalog", () => {
+    expect(() =>
+      simetraApp(catalog, { reportItems: { Nope: () => [] } })
+    ).toThrow("(shell.report-items-unknown)")
+  })
+
   it("throws TypeError for a register outside the catalog", () => {
     expect(() =>
       simetraApp(catalog).register({

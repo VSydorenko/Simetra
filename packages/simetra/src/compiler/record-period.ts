@@ -2,6 +2,9 @@ import { quoteIdent } from "simetra/model"
 import type { ParsedObject } from "./stages/files"
 import { sqlLiteral } from "./stages/model"
 
+/** Без періоду й «за реєстратором»: момент зберігається як є. */
+const UNTRUNCATED: ReadonlySet<string> = new Set(["NonPeriodic", "Recorder"])
+
 /**
  * Момент запису регістра: періодичний регістр відомостей зберігає його
  * обрізаним до своєї періодичності в поясі проєкту (спека регістрів §7), решта —
@@ -14,7 +17,7 @@ export function recordMoment(
   timezone: string
 ): string {
   const { periodicity } = register.data as { periodicity?: string }
-  return periodicity === undefined || periodicity === "NonPeriodic"
+  return periodicity === undefined || UNTRUNCATED.has(periodicity)
     ? moment
     : `date_trunc('${periodicity.toLowerCase()}', ${moment}, ${sqlLiteral(timezone)})`
 }

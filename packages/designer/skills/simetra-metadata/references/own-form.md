@@ -180,8 +180,17 @@ application does not know, such as a new enumeration label: show `value.unknown`
 Resolve every text with `resolveText(key, { locale })` and a title with
 `resolveTitle`. For a refusal ask `applicationReason(error, { locale })` first: it
 is the reason the application gave in `ctx.reject`, ready to show. Without one
-resolve `consequenceText(error).key`. All are from `simetra/ui/model`; a React form
-may render `RefusalText` from `simetra/ui`, which does both.
+resolve `consequenceText(error, entry).key`. All are from `simetra/ui/model`; a
+React form may render `RefusalText` from `simetra/ui` with `object: entry`, which
+does both.
+
+A `command.conflict` whose `state.error.object` is another object or a register is
+not a conflict of this record: a hook of the save or of the posting wrote data
+that someone else had just changed. Nothing was saved, `state` is `"failed"`, not
+`"conflict"`, and the entered values stay, so the user presses "Save" or "Post"
+again. With `entry` the text says "related data"; without it, "someone else
+changed this". Tell the two apart by `state.state`, never by the code of the
+error.
 
 ## Values the server fills in
 
@@ -212,8 +221,9 @@ const fill: FillPorts["fill"] = ({ key, cause, content }, options) =>
 | `state.fill` | What to do |
 | --- | --- |
 | `opening` | the new record is not filled yet: show the fields without inputs (`change` answers `"filling"`) and no save |
-| `status: "asking"` | with `opening` or `waits` say that the values are on the way (`state.filling`) |
+| `status: "asking"` | with `opening`, `waits` or `retrying` say that the values are on the way (`state.filling`) |
 | `waits` | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again. A failure, a new edit or a hidden row drops it, and nothing is saved: the person presses again |
+| `dropped` | a save that waited was dropped: say that nothing is saved yet (`state.notSaved`), until the next press |
 | `status: "failed"` | say `error` and offer `retry`; after `opening` it is the only way on, otherwise the next save writes at once |
 
 An answer never overwrites what the person changed after the request: the form

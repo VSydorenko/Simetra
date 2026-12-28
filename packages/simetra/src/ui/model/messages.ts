@@ -6,6 +6,7 @@
  */
 export const en = {
   "state.filling": "Filling in the values…",
+  "state.notSaved": "Nothing is saved yet. Press the button again.",
   "state.pending": "Saving…",
   "state.unknown": "Checking the result…",
   "state.failed": "Not saved",
@@ -61,9 +62,9 @@ export const en = {
   "form.codeNotLoaded": "The code of this form did not load.",
   "form.codeFailed": "The code of this form failed.",
   "form.fillFailed":
-    "The dependent values were not filled in. Retry, or check them yourself.",
+    "The dependent values were not filled in. Check them yourself.",
   "form.openingFailed":
-    "The new record was not filled in, so nothing can be entered yet. Retry.",
+    "The new record was not filled in, so nothing can be entered yet.",
   "form.valuesMayBeOld":
     "The dependent values may not have been recomputed. Check them.",
   "state.problemRows": "Rows with a problem",
@@ -98,6 +99,8 @@ export const en = {
   "movements.expense": "Expense",
   "movements.empty":
     "No movements to show: there are none, or you have no right to read this register.",
+  "movements.denied":
+    "You have no right to read the registers this document writes to.",
   "movements.notPosted": "The document is not posted: it has no movements.",
   "movements.ofSaved": "The movements are of the saved document.",
   "lines.line": "line",
@@ -184,6 +187,7 @@ export const en = {
   "filter.starts": "starts with",
   "filter.eq": "equals",
   "filter.in": "one of",
+  "filter.except": "except",
   "filter.range": "range",
   "filter.empty": "is empty",
   "filter.more": "and more:",
@@ -210,6 +214,7 @@ export const en = {
   "action.refreshList": "The list changed — refresh",
   "action.refreshCard": "The card changed — refresh",
   "action.reloadPage": "Reload the page",
+  "action.copy": "Copy",
   "action.copyCode": "Copy code",
   "exit.title": "Leave without saving?",
   "exit.text":
@@ -256,6 +261,7 @@ export const en = {
     "There is no such time: the clock was set forward and skipped it. Enter another time.",
   "value.unknown": "Unknown to this version, reload the page",
   "value.empty": "empty",
+  "menu.back": "Back",
   "value.hiddenRef": "unavailable record",
   "value.missing.undefined": "not defined",
   "value.missing.notApplicable": "not applicable",
@@ -273,11 +279,29 @@ export const en = {
   "register.records": "Records",
   "register.all": "All records",
   "register.inForce": "In force on",
+  "register.acts": "In force",
   "register.date": "Date",
   "register.document": "Document",
   "register.empty": "There is nothing here yet",
   "register.emptyOnDate": "Nothing is in force on this date",
   "report.period": "Period",
+  "report.recorder": "Document",
+  "report.drill": "Break down…",
+  "report.drillTitle": "Break down by a field",
+  "report.drillFilters": "The new report is filtered by:",
+  "report.drillNoFilters": "The cell adds no filters.",
+  "report.openRecord": "Open",
+  "report.filterBy": "Filter",
+  "report.orderBy": "Order",
+  "report.groupBy": "Group",
+  "report.ascending": "ascending",
+  "report.descending": "descending",
+  "report.outdated":
+    "The report has changed since these settings were made, so it shows its first variant. Check the period, then press “Form”.",
+  "report.day": "Day",
+  "report.month": "Month",
+  "report.quarter": "Quarter",
+  "report.year": "Year",
   "report.filter": "Filter",
   "report.changed":
     "The settings have changed, these are the previous numbers.",
@@ -372,6 +396,8 @@ export const en = {
   "outcome.unauthenticated": "Your session has ended. Sign in again.",
   "outcome.conflict":
     "Someone else changed this. Check the current values and try again.",
+  "outcome.relatedConflict":
+    "Someone else has just changed related data. Nothing was saved. Try again.",
   "outcome.invalid":
     "Some values are not accepted. Correct them and try again.",
   "outcome.tabularTooLarge":
@@ -435,6 +461,7 @@ export type MessageKey = keyof typeof en
 /** Platform UI texts in Ukrainian. */
 export const uk: Record<MessageKey, string> = {
   "state.filling": "Значення заповнюються…",
+  "state.notSaved": "Ще нічого не збережено. Натисніть кнопку ще раз.",
   "state.pending": "Зберігається…",
   "state.unknown": "Перевіряємо результат…",
   "state.failed": "Не збережено",
@@ -489,10 +516,8 @@ export const uk: Record<MessageKey, string> = {
   "card.tabUndecided": "чекає вашого рішення",
   "form.codeNotLoaded": "Код форми не завантажився.",
   "form.codeFailed": "Код форми не спрацював.",
-  "form.fillFailed":
-    "Залежні значення не заповнено. Повторіть або перевірте їх самі.",
-  "form.openingFailed":
-    "Новий запис не заповнено, тож вводити ще не можна. Повторіть.",
+  "form.fillFailed": "Залежні значення не заповнено. Перевірте їх самі.",
+  "form.openingFailed": "Новий запис не заповнено, тож вводити ще не можна.",
   "form.valuesMayBeOld":
     "Залежні значення могли не перерахуватись. Перевірте їх.",
   "state.problemRows": "Рядки з проблемою",
@@ -526,6 +551,7 @@ export const uk: Record<MessageKey, string> = {
   "movements.expense": "Витрата",
   "movements.empty":
     "Рухів не видно: їх немає або бракує права читати цей регістр.",
+  "movements.denied": "Немає права читати регістри, у які пише цей документ.",
   "movements.notPosted": "Документ не проведено, рухів немає.",
   "movements.ofSaved": "Рухи показано за збереженим документом.",
   "lines.line": "рядок",
@@ -610,6 +636,7 @@ export const uk: Record<MessageKey, string> = {
   "filter.starts": "починається з",
   "filter.eq": "дорівнює",
   "filter.in": "одне з",
+  "filter.except": "крім",
   "filter.range": "діапазон",
   "filter.empty": "порожнє",
   "filter.more": "ще",
@@ -636,6 +663,7 @@ export const uk: Record<MessageKey, string> = {
   "action.refreshList": "Список змінився — оновити",
   "action.refreshCard": "Картка змінилась — оновити",
   "action.reloadPage": "Оновити сторінку",
+  "action.copy": "Копіювати",
   "action.copyCode": "Скопіювати код",
   "exit.title": "Вийти без збереження?",
   "exit.text": "Зміни ще не збережено. Якщо вийти зараз, їх можна втратити.",
@@ -680,6 +708,7 @@ export const uk: Record<MessageKey, string> = {
     "Такого часу немає: годинник перевели вперед, і він його пропустив. Введіть інший час.",
   "value.unknown": "Невідоме цій версії, оновіть сторінку",
   "value.empty": "порожньо",
+  "menu.back": "Назад",
   "value.hiddenRef": "недоступний запис",
   "value.missing.undefined": "не визначено",
   "value.missing.notApplicable": "не застосовно",
@@ -696,11 +725,29 @@ export const uk: Record<MessageKey, string> = {
   "register.records": "Записи",
   "register.all": "Усі записи",
   "register.inForce": "Чинні на дату",
+  "register.acts": "Діє",
   "register.date": "Дата",
   "register.document": "Документ",
   "register.empty": "Тут ще нічого немає",
   "register.emptyOnDate": "На цю дату нічого не діє",
   "report.period": "Період",
+  "report.recorder": "Документ",
+  "report.drill": "Розшифрувати…",
+  "report.drillTitle": "Розшифрувати за полем",
+  "report.drillFilters": "Відборами стануть:",
+  "report.drillNoFilters": "Відборів клітинка не додає.",
+  "report.openRecord": "Відкрити",
+  "report.filterBy": "Відфільтрувати",
+  "report.orderBy": "Упорядкувати",
+  "report.groupBy": "Згрупувати",
+  "report.ascending": "за зростанням",
+  "report.descending": "за спаданням",
+  "report.outdated":
+    "Відтоді, як ці налаштування зроблено, звіт змінився, тож тут його перший варіант. Перевірте період, тоді натисніть «Сформувати».",
+  "report.day": "День",
+  "report.month": "Місяць",
+  "report.quarter": "Квартал",
+  "report.year": "Рік",
   "report.filter": "Відбір",
   "report.changed": "Налаштування змінено, тут попередні числа.",
   "report.form": "Сформувати",
@@ -793,6 +840,8 @@ export const uk: Record<MessageKey, string> = {
   "outcome.unauthenticated": "Сеанс завершився. Увійдіть знову.",
   "outcome.conflict":
     "Дані змінив хтось інший. Перегляньте поточні значення й спробуйте ще раз.",
+  "outcome.relatedConflict":
+    "Пов'язані дані щойно змінив хтось інший. Збережене не змінилось. Спробуйте ще раз.",
   "outcome.invalid":
     "Деякі значення не приймаються. Виправте їх і спробуйте ще раз.",
   "outcome.tabularTooLarge": "У цій таблиці забагато рядків для обробки.",

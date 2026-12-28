@@ -20,6 +20,7 @@ import {
   readQuerySchema,
   registerSource,
   reportGroupKey,
+  SOURCE_PARAMETER_UNKNOWN,
   decodeGroup,
   decodeValues,
   fieldOrderRefusal,
@@ -1201,6 +1202,13 @@ function sourceArguments(
 ): string[] | { error: CommandError } {
   // Межі моменту — лише в формі своєї віртуальної таблиці; схема їх перевірила.
   const moments = source as Partial<Record<"at" | "from" | "to", string | null>>
+  // Схема джерела одна на всі регістри, а перелік параметрів у кожного свій:
+  // пропущений параметр мовчки дав би вибірку без межі.
+  for (const [name, value] of Object.entries(source)) {
+    if (name === "virtualTable" || value === undefined) continue
+    if (!(table.parameters as readonly string[]).includes(name))
+      return invalid(`source.${name}`, "structural", SOURCE_PARAMETER_UNKNOWN)
+  }
   const args: string[] = []
   for (const parameter of table.parameters) {
     switch (parameter) {
@@ -1724,7 +1732,11 @@ const reasonOf = (issue: z.core.$ZodIssue): string | undefined => {
 // лише хибний літерал одного з них. Перелік явний, а не «`invalid_value` на
 // першому сегменті»: нове об'єднання з літералом під іншим ключем не змінює
 // вибору, а свій розрізнювач його автор вписує сюди разом із тестом-стражем.
-export const UNION_DISCRIMINATORS: ReadonlySet<PropertyKey> = new Set(["type"])
+// `new` — ціль запиту `fill`: новий запис чи наявний рядок.
+export const UNION_DISCRIMINATORS: ReadonlySet<PropertyKey> = new Set([
+  "type",
+  "new",
+])
 
 // Issue об'єднання (`invalid_union`) ховає помилки гілок у `errors` з шляхами
 // відносно самого об'єднання. Розгортаємо їх у плоский список листків: шлях

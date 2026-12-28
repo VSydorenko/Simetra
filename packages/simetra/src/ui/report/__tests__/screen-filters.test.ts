@@ -50,6 +50,16 @@ describe("a condition and its filter", () => {
     [string, Partial<CatalogEntryAttribute>, ListCondition, ReportFilter]
   >([
     ["reference", REF, { in: [A, B] }, leaf("in", [A, B])],
+    [
+      "all but these",
+      REF,
+      { except: [A, B] },
+      {
+        where: {
+          or: [leaf("isNull").where, { not: leaf("in", [A, B]).where }],
+        },
+      },
+    ],
     ["empty", REF, { empty: true }, leaf("isNull")],
     ["text", { type: "String" }, { eq: "x" }, leaf("eq", "x")],
     [
@@ -103,6 +113,20 @@ describe("a condition and its filter", () => {
     ["does not equal", REF, leaf("ne", A)],
     ["or", REF, { where: { or: [leaf("eq", A).where, leaf("eq", B).where] } }],
     ["not", REF, { where: { not: leaf("eq", A).where } }],
+    // Без «порожнє» рядки без значення відпадають: це інша умова, ніж «крім».
+    ["not in", REF, { where: { not: leaf("in", [A]).where } }],
+    [
+      "emptiness of another field",
+      REF,
+      {
+        where: {
+          or: [
+            leaf("isNull", undefined, G).where,
+            { not: leaf("in", [A]).where },
+          ],
+        },
+      },
+    ],
     ["another field", REF, leaf("eq", A, G)],
     ["two fields", REF, both(leaf("eq", A), leaf("eq", B, G))],
     ["a strict bound", { type: "Integer" }, leaf("lt", 7)],
@@ -136,7 +160,7 @@ describe("the rows of the screen", () => {
   const FIELDS = [field(REF), field(REF, G)]
   const UNKNOWN = leaf("ne", B)
   const variant = {
-    ...{ parts: [], measures: [] },
+    ...{ parts: [], measures: [], screen: [F, G] },
     filters: [leaf("in", [A], G), UNKNOWN, leaf("eq", A)],
   } as unknown as CatalogEntryReport["variants"][number]
   /** Ті самі відбори: навпаки й з ключами в іншому порядку. */
@@ -208,8 +232,9 @@ describe("the rows of the screen", () => {
   // Два відбори одного поля: рядок веде перший, а зміна не робить ним другого.
   it("a second filter of the same field stays in force beside the row", () => {
     const two = {
+      screen: [F, G],
       filters: [leaf("in", [A, B]), leaf("in", [A])],
-    } as typeof variant
+    } as unknown as typeof variant
     const of = { settings: { ...settings, filters: two.filters! } }
     const read = (choice: typeof of) => screenRows(FIELDS, two, choice, KYIV)
     const off = withRow(read(of), two, of, KYIV, F, {

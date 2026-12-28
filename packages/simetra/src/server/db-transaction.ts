@@ -20,7 +20,7 @@ import {
   targetError,
   type ErrorPhase,
 } from "./errors"
-import { currentTarget, inCommand } from "./hook-context"
+import { currentTarget, inCommand, type CommandMark } from "./hook-context"
 import {
   anomalyDetail,
   activeCall,
@@ -384,12 +384,12 @@ async function runAttempts<T>(
   attempts: number,
   budgetMs: number,
   once: (
-    command: { active: boolean },
+    command: CommandMark,
     deadline: number,
     attempt: number
   ) => Promise<Sum<T>>
 ): Promise<Sum<T>> {
-  const command = { active: true }
+  const command: CommandMark = { active: true }
   // Бюджет — на весь виклик, разом із повторами (Ф2).
   const deadline = performance.now() + budgetMs
   // `attempts` ≥ 1, тож хоч одна спроба відбудеться.
@@ -938,7 +938,8 @@ class Transaction implements TransactionHandle {
   static async run<T>(
     queue: Transaction,
     open: () => Promise<void>,
-    body: () => Promise<T>
+    body: () => Promise<T>,
+    command: CommandMark
   ): Promise<Sum<T>> {
     try {
       await open()
@@ -950,7 +951,9 @@ class Transaction implements TransactionHandle {
       const running = body()
       outcome = {
         exit: "end",
-        value: await (queue.row.cutsBody ? queue.#untilCut(running) : running),
+        value: await (queue.row.cutsBody
+          ? queue.#untilCut(running, command)
+          : running),
       }
     } catch (error) {
       outcome = { exit: "body", error }
@@ -962,7 +965,7 @@ class Transaction implements TransactionHandle {
    * Тіло або дедлайн — що раніше. Пізній кінець тіла вже нічого не вирішує, а
    * його відмова має обробник (`race`), тож не стає `unhandledRejection`.
    */
-  async #untilCut<T>(running: Promise<T>): Promise<T> {
+  async #untilCut<T>(running: Promise<T>, command: CommandMark): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const cut = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -970,6 +973,7 @@ class Transaction implements TransactionHandle {
         // без межі, тож з'єднання знищується.
         const failure = this.fail(refusal(TIMEOUT, this.#inFlight))
         this.#requested.add(failure)
+        command.cut = true
         reject(failure)
       }, this.deadline - performance.now())
     })
@@ -1578,7 +1582,7 @@ async function attempt<C, T>(
   row: ModeRow<C>,
   config: C,
   deadline: number,
-  command: { active: boolean },
+  command: CommandMark,
   journal: CallJournal,
   n: number,
   body: (tx: TransactionHandle | ShellBody) => Promise<T>
@@ -1613,7 +1617,8 @@ async function attempt<C, T>(
         await Transaction.begin(queue, statement(row.begin))
         await row.setup(queue, config, runtime, deadline)
       },
-      () => body(row.handle(queue))
+      () => body(row.handle(queue)),
+      command
     )
   // Кадр команди — на весь проміжок `BEGIN`…`COMMIT` і кінець транзакції:
   // виклик рантайму з нього (хук) — `command.nested`

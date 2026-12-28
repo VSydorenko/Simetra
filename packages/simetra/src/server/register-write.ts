@@ -1,14 +1,15 @@
 import {
   LIMIT_REASONS,
-  columnsOf,
   encodeAttributes,
+  isWritableRegister,
+  recordKeyOf,
   type CommandError,
   type MetadataRef,
   type Operation,
   type RegisterWriteMode,
   type RuntimeAttribute,
   type RuntimeCatalog,
-  type RuntimeRegister,
+  type WritableRegister,
 } from "simetra/model"
 import type { RecordSetInput } from "./errors"
 
@@ -19,10 +20,6 @@ import type { RecordSetInput } from "./errors"
  */
 
 export type WriteOperation = Extract<Operation, { action: "write" }>
-
-/** Регістр, у якого є операція `write`. */
-export type WritableRegister = RuntimeRegister &
-  Required<Pick<RuntimeRegister, "operations" | "records">>
 
 /**
  * A `write` after `prepareInput`: the arguments of the kernel and the places a
@@ -45,10 +42,7 @@ export const writableRegisterOf = (
 ): WritableRegister | undefined =>
   catalog.registers?.find(
     (r): r is WritableRegister =>
-      r.kind === ref.kind &&
-      r.name === ref.name &&
-      r.operations !== undefined &&
-      r.records !== undefined
+      r.kind === ref.kind && r.name === ref.name && isWritableRegister(r)
   )
 
 type Columns = Record<string, unknown>
@@ -66,31 +60,6 @@ const refuse = (
     ...(reason === undefined ? {} : { reason }),
   },
 })
-
-/** Реквізити ключа запису; `carrier` — носій скоупу, `period` — період. */
-interface RecordKey {
-  attributes: readonly RuntimeAttribute[]
-  carrier: RuntimeAttribute | undefined
-  period: RuntimeAttribute | undefined
-}
-
-function recordKeyOf(register: WritableRegister): RecordKey {
-  const physical = new Set(register.operations.write.key)
-  const attributes = register.records.columns.filter((a) =>
-    columnsOf(a).some((c) => physical.has(c))
-  )
-  const dimensions = new Set(
-    register.fields.flatMap((f) => (f.role === "dimension" ? [f.name] : []))
-  )
-  // Поза вимірами ключ має лише стандартні реквізити: носія скоупу (UUID) і
-  // період (момент).
-  const standard = attributes.filter((a) => !dimensions.has(a.name))
-  return {
-    attributes,
-    carrier: standard.find((a) => a.type !== "DateTime"),
-    period: standard.find((a) => a.type === "DateTime"),
-  }
-}
 
 /**
  * Checks a `write` by the catalog and builds the arguments of its kernel; the
@@ -110,11 +79,7 @@ export function prepareWrite(
     return refuse("records", "structural")
 
   const { columns } = register.records
-  const { attributes: key, carrier, period } = recordKeyOf(register)
-  // Порожнє значення такої колонки ядро або не знайшло б мовчки, або база
-  // відмовила б без номера запису.
-  const mustHold = (a: RuntimeAttribute) =>
-    a === carrier || a === period || a.notNull === true
+  const { attributes: key, carrier, required } = recordKeyOf(register)
   const isEmpty = (row: Columns, a: RuntimeAttribute) =>
     row[a.column] === undefined || row[a.column] === null
 
@@ -132,7 +97,7 @@ export function prepareWrite(
       // Носія скоупу вимагаємо й неназваного: без нього набір охопив би всі
       // тенанти користувача.
       (a === carrier || named.includes(a.name)) &&
-      mustHold(a) &&
+      required.includes(a) &&
       isEmpty(filter.columns, a)
   )
   if (emptyInFilter !== undefined)
@@ -168,7 +133,10 @@ export function prepareWrite(
       })
       if ("error" in one) return one
       const empty = key.find(
-        (a) => !named.includes(a.name) && mustHold(a) && isEmpty(one.columns, a)
+        (a) =>
+          !named.includes(a.name) &&
+          required.includes(a) &&
+          isEmpty(one.columns, a)
       )
       if (empty !== undefined) return refuse(`${path}.${empty.name}`, "record")
       encoded.push(one.columns)

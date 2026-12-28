@@ -35,6 +35,8 @@ export interface OpenPage extends RecordRef {
   readonly settings?: ReportSettings
   /** Beside `settings`: the filters the person switched off, with their values. */
   readonly off?: NonNullable<ReportSettings["filters"]>
+  /** Of an open report: opened from a cell of another one. */
+  readonly derived?: boolean
 }
 
 /** `tab` — the id of a form element or of a tab of the platform. */
@@ -130,10 +132,13 @@ const KEYS: { readonly [K in DeviceSettingKey]: KeyForm<DeviceSettings[K]> } = {
     format: 1,
     initial: NO_RECORDS,
     scoped: true,
-    judge: recordsBy((ref, { used, settings, off }) => {
+    judge: recordsBy((ref, { used, settings, off, derived }) => {
       if (!Number.isSafeInteger(used) || (used as number) >= USED_MAX)
         return undefined
-      const page = { ...ref, used: used as number }
+      const page = {
+        ...{ ...ref, used: used as number },
+        ...(derived === true ? { derived } : {}),
+      }
       // Хибні налаштування сторінки не забирають: звіт відкриється з першим
       // варіантом.
       if (settings === undefined) return page

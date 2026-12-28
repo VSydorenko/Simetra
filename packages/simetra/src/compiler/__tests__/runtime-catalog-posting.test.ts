@@ -64,21 +64,25 @@ const report = () => entry("TaskReport")
 
 describe("розділ registers", () => {
   // `docs/architecture/registers.md` «Каталог рантайму»: запис — за контрактом
-  // доступу й джерелом, яке називає реєстр видів. Підлеглий регістр відомостей
-  // (`ReportNote`) джерела не має.
-  it("запис є в регістрів накопичення й незалежного регістра відомостей, підлеглий його не має", () => {
+  // доступу. Підлеглий регістр відомостей (`ReportNote`) читається рухами, як
+  // регістр накопичення.
+  it("запис має кожен регістр; підлеглий регістр відомостей — рухами", () => {
     expect(catalog.registers?.map((r) => r.name)).toEqual([
       "MemberRegion",
       "TaskHours",
       "TaskTurnover",
+      "ReportNote",
     ])
-    expect(model.contracts.registers.some((r) => r.registerId === NOTE)).toBe(
-      true
-    )
+    const note = catalog.registers!.find((r) => r.id === NOTE)!
+    expect(note).not.toHaveProperty("records")
+    expect(note.movements!.key).toEqual([
+      "recorder_type",
+      "recorder_id",
+      "line_number",
+    ])
   })
 
-  it("регістр відомостей без запису не має й виклику invalidate у функціях рухів", () => {
-    expect(catalog.registers?.some((r) => r.id === NOTE)).toBe(false)
+  it("кожен регістр документа має виклик invalidate у функціях рухів", () => {
     const invalidated = (name: string) =>
       [
         ...model.sqlUnits
@@ -87,8 +91,8 @@ describe("розділ registers", () => {
           )!
           .sql.matchAll(/signal_invalidate\('([0-9a-f-]+)'/g),
       ].map(([, id]) => id)
-    expect(invalidated("post_movements")).toEqual([HOURS, TURNOVER])
-    expect(invalidated("unpost_movements")).toEqual([HOURS, TURNOVER])
+    expect(invalidated("post_movements")).toEqual([NOTE, HOURS, TURNOVER])
+    expect(invalidated("unpost_movements")).toEqual([NOTE, HOURS, TURNOVER])
   })
 
   it("залишковий регістр: повна форма запису — ідентичність, ролі полів, рухи, дві віртуальні таблиці", () => {
@@ -378,6 +382,7 @@ describe("розділ registers", () => {
       MEMBER_REGION_ID,
       HOURS,
       TURNOVER,
+      NOTE,
     ])
     const [region, hours] = client.registers!
     const json = JSON.stringify(client)
@@ -403,8 +408,8 @@ describe("розділ registers", () => {
   })
 })
 
-// Джерело `records` (`docs/architecture/registers.md` «Каталог рантайму»):
-// незалежний регістр відомостей має запис і канал, підлеглий — ні.
+// Регістр відомостей (`docs/architecture/registers.md` «Каталог рантайму») має
+// запис і канал: незалежний читається записами, підлеглий — рухами.
 describe("регістри відомостей у розділі registers", () => {
   const compiledWith = async (...layers: Layer[]) => {
     const { model: built, diagnostics } = await compileRights(
@@ -423,7 +428,7 @@ describe("регістри відомостей у розділі registers", ()
         .sql.matchAll(/^ {4}WHEN '([0-9a-f-]+)'::uuid THEN /gm),
     ].map(([, id]) => id!)
 
-  describe.each(["NonPeriodic", "Day"])(
+  describe.each(["NonPeriodic", "Day", "Recorder"])(
     "підлеглий регістр, періодичність %s, з правом читання",
     (periodicity) => {
       let built: Awaited<ReturnType<typeof compiledWith>>
@@ -431,27 +436,38 @@ describe("регістри відомостей у розділі registers", ()
         built = await compiledWith(postingK3Layer(), {
           [NOTE_FILE]: { periodicity },
         })
-        // Спершу — право й контракт доступу: без них відмова нічого не
-        // доводила б.
-        const { rights, access } = built.model.contracts
-        expect(
-          rights.find((r) => r.objectId === NOTE)!.actions.map((a) => a.action)
-        ).toContain("read")
-        expect(access.some((a) => a.objectId === NOTE)).toBe(true)
       })
 
-      it("не має запису каталогу", () => {
-        expect(built.catalog.registers!.map((r) => r.id)).not.toContain(NOTE)
+      it("читається рухами; зріз — лише періодичного, межа за документом — лише «за реєстратором»", () => {
+        const note = built.catalog.registers!.find((r) => r.id === NOTE)!
+        expect(note.movements).toBeDefined()
+        expect(note.virtualTables.map((t) => [t.kind, t.parameters])).toEqual(
+          {
+            NonPeriodic: [],
+            Day: [["sliceLast", ["at"]]],
+            Recorder: [["sliceLast", ["at", "recorder", "inclusive"]]],
+          }[periodicity]
+        )
       })
 
-      it("не має каналу", () => {
-        expect(channels(built.model)).toContain(HOURS)
-        expect(channels(built.model)).not.toContain(NOTE)
+      // За `id` колонки клієнт знаходить документ-реєстратор
+      it("зріз називає реєстратора тією самою колонкою, що й рухи", () => {
+        const note = built.catalog.registers!.find((r) => r.id === NOTE)!
+        const recorder = note.movements!.columns.find((c) => c.pair)!
+        expect(recorder.pair!.targets).not.toEqual([])
+        for (const { columns } of note.virtualTables)
+          expect(columns.find((c) => c.id === recorder.id)?.pair).toEqual(
+            recorder.pair
+          )
+      })
+
+      it("має канал", () => {
+        expect(channels(built.model)).toContain(NOTE)
       })
     }
   )
 
-  it("кожен запис має канал; незалежні регістри мають і запис, і канал", async () => {
+  it("кожен запис має канал, і кожен регістр відомостей має запис", async () => {
     const built = await compiledWith(
       postingK3Layer(),
       writableRegister(),
@@ -472,7 +488,9 @@ describe("регістри відомостей у розділі registers", ()
     expect(entries.filter((r) => r.records).map((r) => r.id)).toEqual(
       independent
     )
-    expect(branches.filter((id) => ofKind.includes(id))).toEqual(independent)
+    expect(branches.filter((id) => ofKind.includes(id)).sort()).toEqual(
+      [...independent, NOTE].sort()
+    )
   })
 
   // Ключ — носій скоупу, виміри, період; `singleton` не виходить ні в ключ, ні

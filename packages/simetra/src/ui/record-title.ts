@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { useCallback, useMemo } from "react"
 import {
   useCanEach,
   useTargetStates,
@@ -10,7 +10,7 @@ import {
 import { standardAttribute, type CatalogEntry } from "simetra/model"
 import { valueText, zonedTimeOf } from "simetra/ui/model"
 import { useCatalogIndex, useTimeZone } from "./catalog"
-import { refPresentation } from "./fields"
+import { valuesPresentation } from "./fields/ref-presentation"
 import { useTextOptions, useTexts } from "./messages"
 
 /** The title of a row; `undefined` — the row shows no values. */
@@ -19,13 +19,20 @@ type TitleOf = (
   entry: CatalogEntry
 ) => string | undefined
 
+/** The title of a record by values read without a row of the store. */
+export type TitleOfValues = (
+  values: Readonly<Record<string, unknown>>,
+  key: string,
+  entry: CatalogEntry
+) => string
+
 /**
  * The title of a record, one rule for the heading of its card, the browser tab,
- * the bar and the lists of records: «№ 000123 від 21.12.2026» for a kind with a
- * number and a date, else the presentation of the row. `undefined` — the row
- * shows no values: its key would say nothing. The function is stable.
+ * the bar, the lists of records and the numbers of a report: «№ 000123 від
+ * 21.12.2026» for a kind with a number and a date, else its presentation. The
+ * function is stable.
  */
-export function useRecordTitle(): TitleOf {
+export function useValuesTitle(): TitleOfValues {
   const { message } = useTexts()
   const options = useTextOptions()
   const timezone = useTimeZone()
@@ -65,18 +72,28 @@ export function useRecordTitle(): TitleOf {
         ? `${digits} ${message("card.dated")} ${text.text}`
         : digits
     }
-    return (row, entry) => {
-      if (
-        row === undefined ||
-        row.state === "hidden" ||
-        row.state === "removed"
-      )
-        return undefined
-      const text = numbered(row.values, entry) ?? refPresentation(row, entry)
+    return (values, key, entry) => {
+      const text =
+        numbered(values, entry) ?? valuesPresentation(values, key, entry)
       // Ключ людині нічого не каже: запис без представлення — «Без назви».
-      return text === row.key ? message("card.unnamed") : text
+      return text === key ? message("card.unnamed") : text
     }
   }, [message, options, timezone])
+}
+
+/**
+ * {@link useValuesTitle} of a row; `undefined` — the row shows no values: its key
+ * would say nothing. The function is stable.
+ */
+export function useRecordTitle(): TitleOf {
+  const title = useValuesTitle()
+  return useCallback(
+    (row, entry) =>
+      row === undefined || row.state === "hidden" || row.state === "removed"
+        ? undefined
+        : title(row.values, row.key, entry),
+    [title]
+  )
 }
 
 /**

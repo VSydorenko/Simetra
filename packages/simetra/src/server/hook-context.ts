@@ -15,6 +15,7 @@ import {
 } from "simetra/model"
 import type {
   CommandError,
+  FillingContext,
   HookContext,
   Operation,
   BalanceRow,
@@ -31,10 +32,20 @@ import { executeRead, prepareRead } from "./read"
 import type { TransactionHandle } from "./db-transaction"
 import type { AttemptDetail } from "./call-scope"
 
+/** Стан команди, один на всі її кадри. */
+export interface CommandMark {
+  active: boolean
+  /**
+   * Дедлайн обірвав тіло, що ще виконується: команда скінчилась, а її код — ні.
+   * Знята ознака `active` дала б йому відкрити справжній запис.
+   */
+  cut?: true
+}
+
 /** The async context of a running command: its attempt and phase depth. */
 export interface Frame {
   /** Знімається, коли команда завершилась: далі виклики — не вкладені. */
-  readonly command: { active: boolean }
+  readonly command: CommandMark
   readonly tx: Pick<TransactionHandle, "refuse">
   readonly depth: number
   /**
@@ -139,7 +150,14 @@ export function rejectNested(): void {
   if (frame?.command.active === true) {
     throw frame.tx.refuse({ code: "command.nested" })
   }
+  // Черга обірваного тіла вже закрита: відмовляє лише сам виклик.
+  if (frame?.command.cut === true) {
+    throw new CommandFailure({ code: "command.nested" })
+  }
 }
+
+/** What a hook of any event needs of its phase: the object and the number. */
+type HookPlace = Pick<HookPhase, "object" | "ordinal">
 
 interface Scope {
   live: boolean
@@ -147,7 +165,7 @@ interface Scope {
 }
 
 /** Виняток хука чи зловживання його `ctx`: подія про об'єкт і фазу хука. */
-export const hookError = (phase: HookPhase, error: unknown): AttemptDetail => ({
+export const hookError = (phase: HookPlace, error: unknown): AttemptDetail => ({
   name: "runtime.hook-error",
   object: phase.object.id,
   phase: phase.ordinal,
@@ -159,15 +177,34 @@ export const hookError = (phase: HookPhase, error: unknown): AttemptDetail => ({
  * started. The first failure of the attempt wins even when the hook caught
  * it; a hook's own exception is `command.internal`, logged.
  */
-export async function callHook<T>(
+export function callHook<T>(
   tx: TransactionHandle,
   phase: HookPhase,
   hook: (ctx: PostingContext) => T | Promise<T>
 ): Promise<T> {
+  return settleHook(tx, phase, (scope) => hook(contextOf(tx, phase, scope)))
+}
+
+/** {@link callHook} for `filling`: its `ctx` only reads. */
+export function callFilling<T>(
+  tx: TransactionHandle,
+  place: HookPlace,
+  hook: (ctx: FillingContext) => T | Promise<T>
+): Promise<T> {
+  return settleHook(tx, place, (scope) =>
+    hook(Object.freeze(commonOf(tx, place, scope).common))
+  )
+}
+
+async function settleHook<T>(
+  tx: TransactionHandle,
+  phase: HookPlace,
+  hook: (scope: Scope) => T | Promise<T>
+): Promise<T> {
   const scope: Scope = { live: true, pending: new Set() }
   let outcome: { value: T } | undefined
   try {
-    outcome = { value: await hook(contextOf(tx, phase, scope)) }
+    outcome = { value: await hook(scope) }
   } catch (error) {
     // Відмова `ctx` (і перехоплена раніше) уже закрила чергу; інакше —
     // власний виняток хука: назовні лише код, текст — у журнал.
@@ -181,8 +218,12 @@ export async function callHook<T>(
   return outcome!.value
 }
 
-function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
-  const { object, op } = phase
+/**
+ * Спільна частина `ctx` кожної події разом із її сторожами. `filling` дістає
+ * лише її: методу, якого тут немає, хук без запису не має, а не дістає відмову.
+ */
+function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
+  const { object } = phase
   // Метод `ctx` діє, лише поки виконується його хук, і лише в асинхронному
   // контексті своєї спроби: збережений `ctx` інакше виконав би
   // запит у чужій транзакції з чужими claims. Хук, якого транзакція не
@@ -224,13 +265,8 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
     promise.catch(() => undefined)
     return promise
   }
-  const ctx: PostingContext = {
+  const common: FillingContext = {
     object: { kind: object.kind, name: object.name },
-    id: op.id,
-    action: op.action,
-    isNew: op.action === "create",
-    ...(op.action === "markDeletion" ? { mark: op.mark } : {}),
-    additionalProperties: phase.additionalProperties,
     user: tx.user,
     ...(tx.act === undefined ? {} : { act: { sub: tx.act.sub } }),
     at(value) {
@@ -243,24 +279,6 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
       if (typeof moment === "object") throw misuse(moment.refused)
       return moment
     },
-    // Одна реалізація під обома перевантаженнями `HookContext.run`: `null`
-    // дає лише операція без рядка (`isRowlessOperation`), і це тримає фаза.
-    run: ((operation: Operation) =>
-      track(async () => {
-        const frame = frames.getStore()!
-        // Глибина — з поточної фази в ALS, а не з `ctx`: захоплений
-        // кореневий `ctx` не обнуляє її.
-        const depth = frame.depth + 1
-        if (depth > tx.state.maxDepth) tx.abort({ code: "command.depth" })
-        // Глибина не обмежує ширини: хук у циклі інакше тримав би транзакцію
-        // й замки на будь-якій кількості фаз. Лічаться лише породжені фази:
-        // межа вхідного пакета — окремий вхідний контракт (`BATCH_MAX`
-        // конверта, `docs/architecture/data-read.md` «Конверт і обробник»).
-        if (!tx.countSpawned(1)) {
-          tx.abort({ code: "command.depth", reason: "phases" })
-        }
-        return frames.run({ ...frame, depth }, () => phase.runNested(operation))
-      })) as HookContext["run"],
     // Форму результату задає форма запиту; `executeRead` будує її з плану.
     read: <Q extends ServerReadQuery>(query: Q) =>
       track(async () => {
@@ -285,6 +303,49 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
           tx.anomaly(error)
         }
       }),
+    diagnose(input) {
+      if (!valid()) throw misuse()
+      // Ім'я, рівень і ліміт перевіряє журнал виклику: подія лишається в буфері
+      // й після відкату.
+      tx.record({
+        name: "app.event",
+        object: object.id,
+        phase: phase.ordinal,
+        input,
+      })
+    },
+  }
+  return { common, valid, misuse, track }
+}
+
+function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
+  const { object, op } = phase
+  const { common, valid, misuse, track } = commonOf(tx, phase, scope)
+  const ctx: PostingContext = {
+    ...common,
+    id: op.id,
+    action: op.action,
+    isNew: op.action === "create",
+    ...(op.action === "markDeletion" ? { mark: op.mark } : {}),
+    additionalProperties: phase.additionalProperties,
+    // Одна реалізація під обома перевантаженнями `HookContext.run`: `null`
+    // дає лише операція без рядка (`isRowlessOperation`), і це тримає фаза.
+    run: ((operation: Operation) =>
+      track(async () => {
+        const frame = frames.getStore()!
+        // Глибина — з поточної фази в ALS, а не з `ctx`: захоплений
+        // кореневий `ctx` не обнуляє її.
+        const depth = frame.depth + 1
+        if (depth > tx.state.maxDepth) tx.abort({ code: "command.depth" })
+        // Глибина не обмежує ширини: хук у циклі інакше тримав би транзакцію
+        // й замки на будь-якій кількості фаз. Лічаться лише породжені фази:
+        // межа вхідного пакета — окремий вхідний контракт (`BATCH_MAX`
+        // конверта, `docs/architecture/data-read.md` «Конверт і обробник»).
+        if (!tx.countSpawned(1)) {
+          tx.abort({ code: "command.depth", reason: "phases" })
+        }
+        return frames.run({ ...frame, depth }, () => phase.runNested(operation))
+      })) as HookContext["run"],
     // Властивість є в кожному `ctx`, а тип її дає лише проведенню: хук, що
     // перехопив би `TypeError` поза проведенням, інакше закомітив би команду
     // з пропущеним читанням для контролю. Зловживання закриває чергу.
@@ -343,17 +404,6 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
     afterCommit(fn) {
       if (!valid()) throw misuse()
       tx.afterCommit.push(fn)
-    },
-    diagnose(input) {
-      if (!valid()) throw misuse()
-      // Ім'я, рівень і ліміт перевіряє журнал виклику: подія лишається в буфері
-      // й після відкату.
-      tx.record({
-        name: "app.event",
-        object: object.id,
-        phase: phase.ordinal,
-        input,
-      })
     },
   }
   // Типи розділяють контекст запису й проведення; рантайм — одна форма.

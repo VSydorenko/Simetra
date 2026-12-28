@@ -1,10 +1,14 @@
 # Information registers: the period, the record key and writing records
 
+Contents: periodicity; which period for a register written by documents; read the
+value before a document; a taken record key; a change of the periodicity.
+
 An information register keeps one record per key: the scope, the dimensions and,
 in a periodic register, the period.
 
-Contents: periodicity; writing records from code; `expected`; refusals of a
-write; who may write; posting refused; a plan that refuses the periodicity.
+Contents: periodicity; writing records from code; writing records from a screen
+(`writeRecords`); `expected`; refusals of a write; who may write; posting
+refused; a plan that refuses the periodicity.
 
 ```json
 {
@@ -39,8 +43,43 @@ date matters. Do not cut the moment yourself, and do not add an attribute with
 the exact time to work around `Day`.
 
 A register written by posting (`"writeMode": "RecorderSubordinate"`, documents in
-`recorderTypes`) takes the same values. Its period is the date of the document,
-or `period` of the movement.
+`recorderTypes`) takes the same values and one more, `Recorder`. Its period is the
+date of the document, or `period` of the movement.
+
+## Which period for a register written by documents
+
+- `Recorder`: each document keeps its own record at its exact moment. Choose it
+  when a document both writes the register and reads the value before itself (a
+  price list, a rate indexation), or when several documents of one moment are normal.
+- `Day`, `Month`, `Quarter`, `Year`: one record per key and period; a second document
+  of the same period with the same key is refused.
+- `Second`: like `Day`, but the value may change during the day.
+
+With `Day` or `Second` only the movement query reads the state before its
+document. Server events can read the record of the document itself: `beforeWrite`
+and `onWrite` the old one, `posting` the new one. If an event needs the state
+before the document, use `Recorder`.
+
+An independent register has no document: `Recorder` there is
+`register.recorder-periodicity`, use `Second`.
+
+## Read the value before a document
+
+`sliceLast` takes the document as the bound only in a `Recorder` register; in
+others `recorder` is refused with `register.source-parameter`.
+
+- In the movement query: `<register>_slice_last(d.date, '<kind label>', d.id)`.
+  It runs without the rights of the user, so name the scope column yourself. Take
+  the value in `CROSS JOIN LATERAL (SELECT … WHERE <scope and dimensions> LIMIT 1)`:
+  a plain join on the keys reads the whole history of the register each time.
+- In a server event (`beforeWrite`, `onWrite`, `posting`): `ctx.read` with `source: { virtualTable: "sliceLast",
+  at: <date of the document>, recorder: { object, id } }`. It runs with the rights
+  of the user: a hidden record looks absent. No record of the document itself is
+  in the result, whatever date it had; `inclusive: true` adds them.
+- In `filling` and `beforeWrite` of a new document `at` alone is enough.
+
+The read takes no lock: two documents posted at the same time can read the same
+previous value.
 
 ## Write records from code: the operation `write`
 
@@ -53,9 +92,10 @@ of the key and the fields, `mode` what happens to the records that exist:
 - `replace` does the same and deletes every other record under `filter`;
 - `keepExisting` only inserts keys that do not exist yet (a journal).
 
-A field you omit keeps its value, `null` clears it. A record never repeats an
-attribute of `filter`. The examples write prices: the scope `company`, the
-dimension `product`, a period and the resource `price`.
+A field you omit keeps its value in an existing record and gets the default in a
+new one; `null` clears it. A record never repeats an attribute of `filter`. The
+examples write prices: the scope `company`, the dimension `product`, a period
+and the resource `price`.
 
 ```ts
 const object = { kind: "InformationRegister", name: "Prices" } as const
@@ -152,6 +192,181 @@ not change it.
   `read` on the register: the read gives no rows, not an error. Give the role of
   the document `read` on the register, and let posting require the price.
 
+## Show a register in the card of a record
+
+The form of an object shows the records of a register that name the record: the
+prices of a product, the movements of a product. The author declares it, the
+default form does not offer it.
+
+```json
+{
+  "type": "relatedList",
+  "id": "<uuid>",
+  "object": { "kind": "InformationRegister", "name": "ProductPrices" },
+  "attribute": "product"
+}
+```
+
+- `attribute` is a dimension that references the object of the form, alone or
+  among several `allowedTypes`. A resource, an attribute or the recorder is
+  refused with `form.related-list-target`.
+- The tab is there only for a person with `read` on the register, and not for a
+  new record. Every read is narrowed to the record of the card.
+- A register with `sliceLast` marks the records in force today with «In force».
+
+## Write records from a screen: `writeRecords`
+
+A screen writes with `writeRecords` of `useWriter()` (`writerOf(runtime)`
+outside React), not with `runtime.run`: the call is a mutation with a status, and
+the views of the register are read again after it. The operations are those of
+`write`, by logical names, all over one register, and `merge` and `replace`
+always take `expected`.
+
+`expected` is what the person saw **when the edit began**: the `values` of the
+shown row, kept with the typed text. The row shown at the moment of the save may
+already carry a change of someone else. Pass `values` whole: the writer removes
+what the server does not compare. Take the key of an existing record in `filter`
+from the shown row too: the server cuts `period` to the periodicity of the
+register in the time zone of the project, and another moment in `filter` than the
+one in `expected` throws `data.perform-payload-invalid`.
+
+The records of `expected`: in `merge` the shown records with the keys of
+`records`, in `replace` every shown record under `filter`. A dimension named
+neither in `filter` nor in a record is empty (`null`), not "any"; a required one
+is refused.
+
+```tsx
+import { useState } from "react"
+import type { Mutation } from "simetra/data"
+import { useMutation, useResult, useWriter } from "simetra/data/react"
+
+const register = { kind: "InformationRegister", name: "Prices" } as const
+
+// `period` comes from the row of the list the person opened.
+function PriceEditor({
+  company,
+  product,
+  period,
+}: {
+  company: string
+  product: string
+  period: string
+}) {
+  // A view of one record: the whole key in `where`.
+  const view = useResult({
+    query: {
+      register,
+      source: "records",
+      where: {
+        and: [
+          { attribute: "company", op: "eq", value: company },
+          { attribute: "product", op: "eq", value: product },
+          { attribute: "period", op: "eq", value: period },
+        ],
+      },
+    },
+  })
+  const writer = useWriter()
+  const [edit, setEdit] = useState<{
+    price: string
+    expected: readonly Readonly<Record<string, unknown>>[]
+  }>()
+  const [saving, setSaving] = useState<Mutation>()
+  const status = useMutation(saving)
+
+  // Judge the view only when both hold.
+  const confirmed = view.status === "ready" && !view.isUnconfirmed
+  const row = view.rows[0]
+
+  const begin = () =>
+    row &&
+    setEdit({ price: String(row.values.price), expected: [row.values] })
+
+  const refused =
+    status?.state === "conflict" || status?.state === "unknown"
+  // Someone deleted the record while it was edited: say so and write nothing.
+  // `merge` with `expected: []` would create it again with the price alone.
+  const removed = refused && confirmed && !row
+
+  // Only the person calls this, from the Save button, never an effect: a repeat
+  // on its own would erase the change of someone else.
+  const save = () => {
+    if (!edit || status?.state === "pending") return
+    let { expected } = edit
+    if (refused) {
+      // The screen already shows the re-read value next to the typed one, and
+      // the person saves again.
+      if (!confirmed || !row) return
+      expected = [row.values]
+      if (status.state === "conflict") status.cancel()
+      else status.dismiss()
+      setEdit({ ...edit, expected })
+    }
+    setSaving(
+      writer.writeRecords("InformationRegister.Prices", [
+        {
+          mode: "merge",
+          filter: { company, product, period },
+          records: [{ price: edit.price }],
+          expected,
+        },
+      ])
+    )
+  }
+  // …render the input, the buttons and, when `confirmed`, the current value;
+  // when `removed`, "The record was deleted" instead of Save.
+}
+```
+
+`useResult` takes `{ kind, name }`, `writeRecords` takes `"Kind.Name"`.
+
+A new record is `merge` with `expected: []`, not `keepExisting`: `keepExisting`
+leaves an occupied key alone without a word and the write ends `ok`. To find the
+record of that key afterwards, ask for the cut `period` (the start of the period
+in the time zone of the project), not for the typed moment.
+
+The views keep the previous values until the answer, and two writes of one
+record do not wait for each other, so disable Save while `status?.state` is
+`"pending"`. The status after the answer:
+
+| `state` | Meaning | What the screen does |
+| --- | --- | --- |
+| `settled` | written | close the editor |
+| `conflict` | the record differs from `expected`, nothing is written | wait for `confirmed`, show that value next to the typed one; only when the person saves again, `cancel()` and write with the shown row as `expected`. No row: the record was deleted; say so and do not write |
+| `unknown` | the answer is lost, the write may stand | wait for `confirmed` and compare; if the typed value is not there, the person saves again as after `conflict` (`dismiss()`); no row means the same as there |
+| `failed` | refused, nothing is written; the views are not read again | show `status.error`, `cancel()` |
+| `dropped` | the runtime closed before the answer | nothing to repeat on this runtime |
+
+To bring a deleted record back, add a new one: `merge` with `expected: []`
+and every field in `records`, not only the edited one.
+
+There is no `retry` and no `overwrite`: a repeat is a new call. A repeat with the
+old `expected` does no harm: if the first write reached the database, it ends in
+`conflict`. `error.operationIndex` names the refused operation.
+
+Change of a key and removal are the same two operations as in code, above. The
+second record is a new one: it carries **every field to keep**, because a field
+it leaves out gets the default, not the old value.
+
+```ts
+writer.writeRecords("InformationRegister.Prices", [
+  {
+    mode: "replace",
+    filter: { company, product, period: seen.period },
+    records: [],
+    expected: [seen], // `values` of the row when the edit began
+  },
+  {
+    mode: "merge",
+    filter: { company, product, period: newPeriod },
+    records: [{ price }], // every resource and attribute to keep
+    expected: [],
+  },
+])
+```
+
+Removal is the first operation alone.
+
 ## `expected`: do not erase a change of someone else
 
 `expected` holds the records as you read them; `[]` states that there are none.
@@ -192,11 +407,13 @@ Another movement already wrote a record with the same key: the refusal names the
 register in `object` and the fields of the key in `attributes`, never the values.
 Change these values, remove the repetition in the lines of the document, or unpost the document that wrote the other
 record. If two documents of one day are normal for the application, the
-periodicity is too coarse: use `Second`.
+periodicity is too coarse: use `Recorder`.
 
 ## A plan refuses to change the periodicity
 
-A finer periodicity (`Month` to `Day` to `Second`) always passes. The rest depends
+A finer periodicity (`Month` to `Day` to `Second` to `Recorder`) always passes. After
+a change to `Recorder` post the documents of the register again: old records stay at
+the start of the old period, so a document can read the value of a later one. The rest depends
 on the records, and the refusal carries their count and the query that shows them:
 
 - `plan.register-period-untruncated`: a coarser periodicity, or another time zone
@@ -205,10 +422,12 @@ on the records, and the refusal carries their count and the query that shows the
   period with `period` at its start, then plan again. Do it with SQL as the owner
   of the database, or with one batch of `write`: `replace` with the whole key and
   empty `records` for each record to remove, then `merge` at the start of the
-  period, with every field to keep. Records older than this rule are changed only with SQL.
+  period, with every field to keep. A batch holds up to 500 operations: send more
+  records in several batches, name the whole key of each record and keep all
+  operations on one key in one batch. Records older than this rule are changed only with SQL.
   For another time zone, also together with the periodicity, first apply
   `"Second"`, move the records, then apply the zone and the periodicity you need.
-- `plan.register-key-duplicates`: the change takes the period or a dimension out of
+- `plan.register-key-duplicates`: the change takes the period, a dimension or (from `Recorder`) the document out of
   the key, and records would repeat. Leave one record per key, or keep the field.
   A `replace` that removes a record names its whole key, `period` included.
 - `plan.not-null-violation` on a register that becomes periodic: its records have

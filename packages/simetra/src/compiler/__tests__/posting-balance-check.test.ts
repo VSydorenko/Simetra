@@ -249,6 +249,7 @@ describe("<doc>_<reg>_balance_check: носій не губиться мовчк
     movementQueries: model.sqlUnits.filter(isMovementQuery),
     physical: model.physical,
     attributeCase: model.project.naming.attributeCase,
+    timezone: model.project.timezone,
     module: "test",
     units: model.sqlUnits,
     parse: await loadSqlParser(),

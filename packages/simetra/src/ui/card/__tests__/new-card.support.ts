@@ -177,6 +177,7 @@ export async function opened(
                 openCard,
                 list: (object: string) => () => openList(object),
                 newCard: () => undefined,
+                openReport: () => undefined,
                 useExitGuard: (guard: ExitGuard) => {
                   guards.push(guard)
                   options.useExitGuard?.(guard)

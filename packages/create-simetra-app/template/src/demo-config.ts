@@ -8,6 +8,7 @@ import {
   Users,
 } from "lucide-react"
 import type { FrameOptions } from "simetra/shell"
+import type { ReportItems } from "simetra/ui"
 import type { InterfaceCodeNames } from "../generated/interface-names"
 
 // Усе, що шаблон знає про демо-об'єкти (`Client`, `Contract`, `Country`, приклад «Склад»)
@@ -35,5 +36,26 @@ export const FRAME: FrameOptions<InterfaceCodeNames> = {
     "package-minus": PackageMinus,
     "package-plus": PackagePlus,
     users: Users,
+  },
+}
+
+/** Свої пункти меню числа у звітах: із залишку товару — у його продажі. */
+export const REPORT_ITEMS: ReportItems = {
+  Stock: ({ keys, period, locale }, { openReport }) => {
+    const { product } = keys
+    if (product?.type !== "ref") return []
+    return [
+      {
+        id: "sales",
+        label: locale === "uk" ? "Продажі товару" : "Sales of the product",
+        onSelect: () =>
+          openReport("Report.Sales", {
+            variant: "byBuyer",
+            filters: { product: product.key },
+            period,
+            form: true,
+          }),
+      },
+    ]
   },
 }

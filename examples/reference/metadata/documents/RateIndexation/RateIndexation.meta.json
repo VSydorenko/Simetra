@@ -1,0 +1,61 @@
+{
+  "$schema": "../../../../../node_modules/simetra/schemas/documents.schema.json",
+  "id": "4b00664d-e78f-4d32-8ea2-75874082bbe5",
+  "kind": "Document",
+  "name": "RateIndexation",
+  "physicalName": "rate_indexation",
+  "kindLabel": "rate_indexation",
+  "scope": "org",
+  "title": {
+    "uk": "Індексація ставок"
+  },
+  "numbering": {
+    "autonumber": false
+  },
+  "registerMovements": [
+    {
+      "kind": "InformationRegister",
+      "name": "ContractRates"
+    }
+  ],
+  "attributes": [
+    {
+      "id": "2d7a7a9e-c4cc-41bc-93c7-bb755398ea81",
+      "name": "percent",
+      "physicalName": "percent",
+      "title": {
+        "uk": "Відсоток"
+      },
+      "type": "Numeric",
+      "precision": 7,
+      "scale": 2,
+      "required": true
+    }
+  ],
+  "tabularSections": [
+    {
+      "id": "8aa02084-4ce0-4bbc-b660-aadd89757cc4",
+      "name": "contracts",
+      "physicalName": "rate_indexation_contracts",
+      "title": {
+        "uk": "Договори"
+      },
+      "attributes": [
+        {
+          "id": "adb8c866-448a-4564-99b7-d617918b81a8",
+          "name": "contract",
+          "physicalName": "contract_id",
+          "title": {
+            "uk": "Договір"
+          },
+          "type": "Ref",
+          "ref": {
+            "kind": "Catalog",
+            "name": "Contract"
+          },
+          "required": true
+        }
+      ]
+    }
+  ]
+}

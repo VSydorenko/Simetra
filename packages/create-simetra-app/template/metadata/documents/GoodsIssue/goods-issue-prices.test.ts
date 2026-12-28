@@ -86,6 +86,19 @@ describe("the price of a line in the form", () => {
     expect(total).toBe("50.00")
   })
 
+  it("an empty line just added stays empty and does not spoil the answer", async () => {
+    const { rows, total } = await fill([line("a", "p2"), { ref: "b" }], {
+      type: "change",
+      changed: [at("product")],
+    })
+    // Строго: ключ зі значенням `undefined` сервер відхилив би
+    expect(rows).toStrictEqual([
+      { ref: "a", price: "20.00", amount: "40.00" },
+      { ref: "b", amount: null },
+    ])
+    expect(total).toBe("40.00")
+  })
+
   it.each([
     ["typed", "7.00"],
     ["erased", null],

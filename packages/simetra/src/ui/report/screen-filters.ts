@@ -1,5 +1,6 @@
 import type { ReportChoice } from "simetra/data/react"
 import {
+  filterFields,
   isDateTime,
   momentToZonedTime,
   type CatalogEntryReport,
@@ -10,6 +11,7 @@ import {
 import type { FieldColumn } from "../fields"
 import {
   conditionKind,
+  exceptOf,
   readListAddress,
   type ConditionKind,
   type ListCondition,
@@ -113,6 +115,11 @@ export function conditionOf(
   { where }: ReportFilter,
   timezone: string
 ): ListCondition | undefined {
+  const other = exceptOf(where as Filter)
+  if (other !== undefined)
+    return other.attribute === column.name && kinds.includes("except")
+      ? { except: other.values }
+      : undefined
   const leaves = leavesOf(where as Filter)?.map((leaf) =>
     // Для посилання форма знає лише перелік; рівність — перелік з одного.
     leaf.op === "eq" && !kinds.includes("eq")
@@ -142,9 +149,49 @@ function without(
 
 /** Чи рядок екрана цього поля показує відбір варіанта, і який. */
 const startOf = (field: ScreenField, variant: Variant, timezone: string) =>
-  variant.filters?.find(
-    (one) => conditionOf(field, one, timezone) !== undefined
+  // Поле, якого варіант на екран не виніс, має лише додане людиною: відбір
+  // самого варіанта діє завжди, і рядок не має ні показувати, ні знімати його.
+  variant.screen.includes(field.column.name)
+    ? variant.filters?.find(
+        (one) => conditionOf(field, one, timezone) !== undefined
+      )
+    : undefined
+
+/**
+ * The fields of the filters that came with an action on a cell, not with the
+ * variant: the person added them, so they can be taken off as those of the screen.
+ */
+function addedFields(
+  variant: Variant,
+  { settings, off = [] }: ReportChoice
+): string[] {
+  const added = [...(settings.filters ?? []), ...off].flatMap((filter) => {
+    if (variant.filters?.some((own) => same(own, filter))) return []
+    const fields = [...new Set(filterFields(filter.where as Filter))]
+    return fields.length === 1 ? fields : []
+  })
+  return [...new Set(added)]
+}
+
+/**
+ * The rows the person sees: the fields of the screen, then those of the filters
+ * an action on a cell added. A filter no condition of the form can say has no
+ * row: «not selected» there would be false.
+ */
+export function shownRows(
+  fieldOf: (id: string) => readonly ScreenField[],
+  variant: Variant,
+  choice: ReportChoice,
+  timezone: string
+): ScreenRow[] {
+  const added = addedFields(variant, choice)
+  const fields = [...new Set([...variant.screen, ...added])].flatMap((id) =>
+    fieldOf(id)
   )
+  return screenRows(fields, variant, choice, timezone).filter(
+    ({ chosen, column }) => chosen !== undefined || !added.includes(column.name)
+  )
+}
 
 /**
  * The rows of the screen fields. A filter of the variant that no row starts

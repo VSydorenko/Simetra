@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { standardElementId } from "../../schemas"
 import {
   catalogEntryAttributeSchema,
   operationFactsOf,
@@ -290,6 +291,47 @@ const registerParts = () => {
 export const catalogEntryRegister = (
   overrides: Partial<CatalogEntryRegister> = {}
 ): CatalogEntryRegister => ({ ...movementsEntry(), ...overrides })
+
+/** The register with `turnoversByPeriod`, the table a report reads. */
+export function withPeriods(
+  register: CatalogEntryRegister
+): CatalogEntryRegister {
+  const standard = (logicalName: string) =>
+    standardElementId(register.id, { logicalName })
+  return {
+    ...register,
+    virtualTables: [
+      ...register.virtualTables,
+      {
+        ...{ kind: "turnoversByPeriod", key: [] },
+        parameters: ["from", "to", "periodicity"],
+        columns: [
+          ...register.movements!.columns.filter(
+            ({ name }) => name !== "period" && name !== "recorder"
+          ),
+          catalogEntryAttribute({
+            ...{ id: standard("period"), name: "period", type: "Date" },
+            column: "period_start",
+          }),
+          catalogEntryAttribute({
+            ...{ id: standard("recorder"), name: "recorder", type: "UUID" },
+            column: "document_id",
+            pair: {
+              typeColumn: "document_type",
+              targets: [
+                { object: { kind: "Document", name: "Sale" }, label: "sale" },
+              ],
+            },
+          }),
+          catalogEntryAttribute({
+            ...{ id: standard("recorderMoment"), name: "recorderMoment" },
+            ...{ type: "DateTime", column: "document_moment" },
+          }),
+        ],
+      },
+    ],
+  }
+}
 
 // Без `records` у типі: запис серверного каталогу нижче розширює лише рухи.
 const movementsEntry = () => {

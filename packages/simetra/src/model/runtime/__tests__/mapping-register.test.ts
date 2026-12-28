@@ -613,44 +613,43 @@ describe("register error: errorToWire / errorFromWire", () => {
 describe("a taken record key: errorToWire / errorFromWire", () => {
   const RATES_ID = "00000000-0000-4000-8000-000000000301"
   const RATES = { kind: "InformationRegister", name: "DocRates" } as const
-  const recordKeys = [
-    { register: { id: RATES_ID, ...RATES }, fields: [{ name: "title" }] },
-  ]
-  // Два документи пишуть у той самий регістр: у каталозі він двічі
-  const writers = catalogIndex([
-    catalogEntry({ recordKeys }),
-    catalogEntry({
-      id: "00000000-0000-4000-8000-000000000302",
-      name: "Second",
-      kindLabel: "second",
-      recordKeys,
-    }),
-  ])
+  // Поле ключа має дротову назву, відмінну від логічної, а пара — дві колонки
+  const writers = catalogIndex(
+    [catalogEntry()],
+    [
+      catalogEntryRegister({
+        id: RATES_ID,
+        ...RATES,
+        kindLabel: "doc_rates",
+        registerType: undefined,
+      }),
+    ]
+  )
   const refusal: CommandError = {
     code: "command.constraint",
     kind: "unique",
     reason: "register.record-key-taken",
-    // Те саме ім'я має реквізит документа: без `object` воно вказало б на нього
-    attributes: ["title"],
+    attributes: ["org", "recorder"],
     object: RATES,
   }
 
   it("keeps the register and the fields of the key both ways", () => {
     const wire = errorToWire(writers, refusal)
-    expect(wire).toMatchObject({ object: RATES_ID, attributes: ["title"] })
+    expect(wire).toMatchObject({
+      object: RATES_ID,
+      attributes: ["org_id", "recorder_id"],
+    })
     expect(errorFromWire(writers, wire)).toEqual(refusal)
   })
 
-  it("the register is not a target to read", () => {
-    expect(writers.targetById.has(RATES_ID)).toBe(false)
-    expect(writers.registerById.has(RATES_ID)).toBe(false)
+  it("the register is read by its movements", () => {
     expect(
       readQueryFromWire(writers, {
         register: RATES_ID,
-        source: "records",
+        source: "movements",
         limit: 1,
       } as never)
-    ).toMatchObject({ ok: false })
+    ).toMatchObject({ ok: true })
   })
 })
 

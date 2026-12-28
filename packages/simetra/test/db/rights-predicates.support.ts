@@ -72,11 +72,9 @@ const SHARED_STOCK_REF = { kind: "AccumulationRegister", name: "SharedStock" }
 const STOCKTAKE_REF = { kind: "Document", name: "Stocktake" }
 
 /**
- * Регістри відомостей, підлеглі реєстратору `Stocktake`: без джерела читання,
- * тож без запису каталогу й каналу. Два — бо періодичність додає в ключ
- * колонку, а каналу не дає. Нескоуплені, з глобальним читачем: такий самий
- * читач `SharedStock` на той самий скоуп підписується, тож відмовляє саме
- * відсутність джерела.
+ * Регістри відомостей, підлеглі реєстратору `Stocktake`: читаються рухами, тож
+ * мають запис каталогу й канал, як регістр накопичення. Два — бо періодичний
+ * має ще й зріз. Нескоуплені, читає їх лише глобальний читач `s1`.
  */
 const SUBORDINATES = [
   { id: uuid(9733), name: "StockMark", table: "stock_mark", field: 9734 },
@@ -570,6 +568,15 @@ const NAMED_REGISTER: [
   ["s1", "SharedStock", ZERO_UUID, true],
   ["s1", "SharedStock", "A", false],
   ["m1", "SharedStock", ZERO_UUID, false],
+  // Регістр, який пишуть документи: канал відкриває лише право читати його.
+  ...SUBORDINATES.flatMap(
+    ({ name }): [string | null, string, string, boolean][] => [
+      ["s1", name, ZERO_UUID, true],
+      ["s1", name, "A", false],
+      ["m1", name, ZERO_UUID, false],
+      [null, name, ZERO_UUID, false],
+    ]
+  ),
   // Право лише за виміром відкриває канал цілого скоупу: сигнал значень
   // виміру не несе.
   ["t2", "RegionNotes", "A", true],
@@ -826,6 +833,8 @@ export function defineRightsPredicateCases(): void {
           "OpenRates",
           "RegionNotes",
           "SharedStock",
+          "StockMark",
+          "StockMarkByDay",
           "TaskHours",
         ])
         expect(registerOf("TaskHours").scopeKind).toBe(ORG_KIND_ID)
@@ -897,28 +906,17 @@ export function defineRightsPredicateCases(): void {
         }
       )
 
-      // Підлеглий регістр каналу не має, хоч право на нього є. Дві відмови —
-      // окремі кейси: база й клієнт питають різні описи того самого факту.
-      describe.each(SUBORDINATES)(
-        "the subordinate register $name, which s1 reads",
-        ({ id, table }) => {
-          // Без рядка права відмова була б відмовою права, а не каналу.
-          beforeAll(() => {
-            expect(
-              readRowsOf("s1", table).map((r) => [r.level, r.extent])
-            ).toEqual([["global", "any"]])
-          })
-          const channel = () => channelOf([ZERO_UUID, ZERO_UUID, id])
-
-          it("the database refuses the subscription", async () => {
-            expect(await dbSubscribes("s1", channel())).toBe(false)
-          })
-
-          it("the catalog has no entry and canSubscribe refuses", () => {
-            // `soft`: відмова предиката — окремий факт, запис каталогу її не заступає.
-            expect.soft(registers.map((r) => r.id)).not.toContain(id)
-            expect(canSubscribe(snapshotOf("s1"), channel(), index)).toBe(false)
-          })
+      // Без цього названі відмови були б відмовою каталогу, а не права.
+      it.each(SUBORDINATES)(
+        "$name has a catalog entry read by its movements, and only s1 reads it",
+        ({ id, name, table }) => {
+          const entry = registerOf(name)
+          expect(entry.id).toBe(id)
+          expect(entry).toHaveProperty("movements")
+          expect(entry).not.toHaveProperty("records")
+          expect(
+            USERS.filter((user) => readRowsOf(user, table).length > 0)
+          ).toEqual(["s1"])
         }
       )
     })

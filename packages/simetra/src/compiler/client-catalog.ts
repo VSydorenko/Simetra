@@ -99,11 +99,6 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("search", o.search),
   saveMode: o.saveMode,
   ...present("filling", o.filling),
-  // Без таблиці й обмеження: вони лише для T3.
-  ...present(
-    "recordKeys",
-    o.recordKeys?.map(({ register, fields }) => ({ register, fields }))
-  ),
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
 })

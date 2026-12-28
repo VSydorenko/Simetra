@@ -4,10 +4,12 @@ import {
   isMomentOfSentDay,
   operationToWire,
   headerWriteFields,
+  isAboutAnother,
   isRetryable,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
+  type MetadataRef,
   type WriteFate,
   frozenValues,
   scopeFieldOf,
@@ -705,8 +707,10 @@ const RANK: Readonly<Record<JournalState, number>> = {
  * (лише з власником); `stale` — позначка й запит `version`, без повтору;
  * `close` — сесію закрито, мутація нічого не показує. `unavailable` і
  * `internal` перечитують ключ: рядок міг змінитися поруч, хоч ця спроба й
- * не записала. Чи дає `failed` повтор — вирішує таблиця повторюваних кодів
- * T0 (`isRetryable`), не цей перелік.
+ * не записала. `conflict` про інший об'єкт чи регістр (його пише хук тією
+ * самою транзакцією) — `failed`: цього рядка ніхто не міняв, тож питати
+ * людину, чиє значення лишити, нема про що. Чи дає `failed` повтор — вирішує
+ * таблиця повторюваних кодів T0 (`isRetryable`), не цей перелік.
  */
 interface Policy {
   readonly state: RefusedState | "closed"
@@ -714,7 +718,7 @@ interface Policy {
   readonly stale: boolean
 }
 
-function policyOf(error: CommandError): Policy {
+function policyOf(error: CommandError, own: MetadataRef): Policy {
   // `session-changed` і `disposed` закривають сесію за будь-якої долі: мутація
   // виходить `dropped`, стан журналу їй не потрібен.
   if (
@@ -728,7 +732,11 @@ function policyOf(error: CommandError): Policy {
     return { state: "unknown", reread: true, stale: false }
   switch (error.code) {
     case "command.conflict":
-      return { state: "conflict", reread: true, stale: false }
+      return {
+        state: isAboutAnother(error.object, own) ? "failed" : "conflict",
+        reread: true,
+        stale: false,
+      }
     case "command.forbidden":
     case "command.internal":
     case "command.unavailable":
@@ -739,6 +747,36 @@ function policyOf(error: CommandError): Policy {
       // `invalid` (з логічним `path`), `busy`, `timeout` і решта: лише стан і дії.
       return { state: "failed", reread: false, stale: false }
   }
+}
+
+/**
+ * Caller errors of the header `values` of `create`, `update` and `fill` and of
+ * the `creatorMember` record: a name outside the fields the operation writes
+ * (`headerWriteFields`) — the key, the version or an attribute without the
+ * grant. `call` — what the caller called, for the text of the error.
+ */
+export function refuseUnwritable(
+  action: "create" | "update",
+  call: What,
+  entry: CatalogEntry,
+  values: Values,
+  source: "values" | "creatorMember" = "values"
+): void {
+  // Той самий перелік судить T3 (`operationFits` через `objectColumns`):
+  // поле поза ним пішло б на дріт, і T3 відмовив би `stale-client` —
+  // хибно, бо каталоги збігаються. Гранти — статичні колонки ролі команд
+  // (однакові для всіх користувачів; право судить сервер), тож це помилка
+  // викликача, а не відмова права.
+  const writable = headerWriteFields(entry, action)
+  const writes = new Set(writable.map((f) => f.name))
+  const refused = Object.keys(values).find((name) => !writes.has(name))
+  if (refused !== undefined)
+    throw new DataError(
+      "data.field-not-writable",
+      source === "values"
+        ? what`${call}: values name ${knownField(entry.attributes, refused)}, which the ${ident(action)} does not write; it writes: ${namesOf(writable)}`
+        : what`${call}: creatorMember names ${knownField(entry.attributes, refused)}, which the membership object ${ident(`${entry.kind}.${entry.name}`)} does not write; it writes: ${namesOf(writable)}`
+    )
 }
 
 export function createOverlay(deps: {
@@ -2261,7 +2299,7 @@ export function createOverlay(deps: {
     error: CommandError,
     local: boolean
   ) {
-    const policy = policyOf(judged(error))
+    const policy = policyOf(judged(error), objectOf(entry.object).ref)
     if (policy.state === "closed") {
       if (!isClosedError(error))
         throw new Error(`unreachable: the closed policy for ${error.code}`)
@@ -2277,11 +2315,11 @@ export function createOverlay(deps: {
     const owned = (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
     // `docs/architecture/client-write.md` «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а спосіб
     // звірки клієнтові не називає — тож за
-    // відмовою `version` спроба з базою має один повтор.
+    // відмовою `version` спроба з базою має один повтор. Стан `conflict` каже,
+    // що відмова — про цей рядок: чужої версії перечитування ключа не змінить.
     if (
       !local &&
-      fateOf(judged(error)) === "not_applied" &&
-      error.code === "command.conflict" &&
+      policy.state === "conflict" &&
       error.reason === "version" &&
       entry.based &&
       !attempt.rebased
@@ -2775,36 +2813,6 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Caller errors of the header `values` of `create` and `update` and of the
-   * `creatorMember` record: a name outside the fields the operation writes
-   * (`headerWriteFields`) — the key, the version or an attribute without the
-   * grant.
-   */
-  function refuseUnwritable(
-    action: "create" | "update",
-    objectName: Ident,
-    entry: CatalogEntry,
-    values: Values,
-    source: "values" | "creatorMember" = "values"
-  ): void {
-    // Той самий перелік судить T3 (`operationFits` через `objectColumns`):
-    // поле поза ним пішло б на дріт, і T3 відмовив би `stale-client` —
-    // хибно, бо каталоги збігаються. Гранти — статичні колонки ролі команд
-    // (однакові для всіх користувачів; право судить сервер), тож це помилка
-    // викликача, а не відмова права.
-    const writable = headerWriteFields(entry, action)
-    const writes = new Set(writable.map((f) => f.name))
-    const refused = Object.keys(values).find((name) => !writes.has(name))
-    if (refused !== undefined)
-      throw new DataError(
-        "data.field-not-writable",
-        source === "values"
-          ? what`${ident(action)} on ${objectName}: values name ${knownField(entry.attributes, refused)}, which the ${ident(action)} does not write; it writes: ${namesOf(writable)}`
-          : what`${ident(action)} on ${objectName}: creatorMember names ${knownField(entry.attributes, refused)}, which the membership object ${ident(`${entry.kind}.${entry.name}`)} does not write; it writes: ${namesOf(writable)}`
-      )
-  }
-
-  /**
    * Мутація наявного рядка: `update` або `post`, з полями чи без них. Поля пише
    * `update` пакета, тож помилки викликача в них — помилки `update`.
    */
@@ -2842,7 +2850,7 @@ export function createOverlay(deps: {
     })
     if (!mapped.ok && "unknown" in mapped)
       throw unknownAttribute("update", on, o.entry.attributes)
-    refuseUnwritable("update", on, o.entry, values)
+    refuseUnwritable("update", what`update on ${on}`, o.entry, values)
     const baseValues = (options as Partial<UpdateOptions>).baseValues
     const based = baseValues !== undefined
     // Поле без клітинки не звірити й не покласти в `expectedValues`: така
@@ -2954,9 +2962,15 @@ export function createOverlay(deps: {
           ? membership
           : undefined
       )
-    refuseUnwritable("create", on, o.entry, values)
+    refuseUnwritable("create", what`create on ${on}`, o.entry, values)
     if (creatorMember !== undefined && membership !== undefined)
-      refuseUnwritable("create", on, membership, creatorMember, "creatorMember")
+      refuseUnwritable(
+        "create",
+        what`create on ${on}`,
+        membership,
+        creatorMember,
+        "creatorMember"
+      )
     const sent = Object.freeze({ ...values })
     // У черзі чекає лише створення ключа, який ще перечитують після
     // `unknown`: відмова осіла, а місце ключа зайняте.

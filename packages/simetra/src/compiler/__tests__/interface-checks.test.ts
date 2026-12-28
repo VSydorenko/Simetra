@@ -383,7 +383,11 @@ describe("register items of a subsystem", () => {
   const object = (ref: Json) => ({ type: "object", object: ref })
 
   it("goes to the client catalog by the id of the register", async () => {
-    const result = await withMenu([object(names.hours), object(names.region)])
+    const result = await withMenu([
+      object(names.hours),
+      object(names.region),
+      object(names.note),
+    ])
     expect(errors(result)).toEqual([])
     const model = result.model!
     const client = buildClientCatalog(buildRuntimeCatalog(model), model)
@@ -394,21 +398,7 @@ describe("register items of a subsystem", () => {
     ).toEqual([
       { type: "object", object: idOf(names.hours) },
       { type: "object", object: idOf(names.region) },
-    ])
-  })
-
-  // Без діагностики пункт мовчки зник би з меню (#689).
-  it("refuses a register that documents write", async () => {
-    const result = await withMenu([object(names.hours), object(names.note)])
-    expect(
-      errors(result).map((d) => [d.code, d.file, d.pointer, d.params])
-    ).toEqual([
-      [
-        "interface.subsystem-register-unread",
-        MENU,
-        "/items/1/object",
-        { ...names.note, reason: "source" },
-      ],
+      { type: "object", object: idOf(names.note) },
     ])
   })
 
@@ -419,12 +409,7 @@ describe("register items of a subsystem", () => {
       interfaceDiagnostics(bare, buildRuntimeCatalog(bare))
         .filter((d) => d.file === MENU)
         .map((d) => [d.code, d.params])
-    ).toEqual([
-      [
-        "interface.subsystem-register-unread",
-        { ...names.hours, reason: "recorder" },
-      ],
-    ])
+    ).toEqual([["interface.subsystem-register-unread", names.hours]])
   })
 
   it("a register has no commands", async () => {

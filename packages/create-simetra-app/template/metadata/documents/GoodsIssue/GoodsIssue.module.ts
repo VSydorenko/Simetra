@@ -87,10 +87,11 @@ export const goodsIssue = defineObjectModule<Documents.GoodsIssue>({
       cause.type === "new"
         ? await openingPrices(ctx, date, lines)
         : await changedPrices(ctx, date, lines, cause.changed)
-    // Рядок, якого у відповіді немає, форма прибрала б
+    // Рядок, якого у відповіді немає, форма прибрала б. А клітинки без ключа
+    // лишає: рядок щойно додано або ціну ще набирають
     const filled = priced.map(({ ref, quantity, price }) => ({
       ref,
-      price,
+      ...(price === undefined ? {} : { price }),
       amount: lineAmount(quantity, price),
     }))
     return {

@@ -64,15 +64,16 @@ export const informationRegisterKind: KindDefinition = {
     const subordinate = writeMode === "RecorderSubordinate"
     return {
       movementsPrimaryKey: subordinate ? "recorder" : "none",
-      ...(subordinate ? {} : { source: "records" as const }),
+      source: subordinate ? "movements" : "records",
       recordKeyUnique: true,
+      ...(subordinate && periodicity === "Recorder"
+        ? { recordKeyRecorder: true as const }
+        : {}),
       movementIndexes: false,
       totals: false,
       additiveResources: false,
-      // Зріз бере останній запис за періодом, тож без періоду його немає, а
-      // записи підлеглого регістра напряму не читаються.
-      virtualTables:
-        subordinate || periodicity === "NonPeriodic" ? [] : ["sliceLast"],
+      // Зріз бере останній запис за періодом, тож без періоду його немає.
+      virtualTables: periodicity === "NonPeriodic" ? [] : ["sliceLast"],
     }
   },
   elementReferences: (obj) => [

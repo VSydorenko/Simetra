@@ -4,15 +4,17 @@ import {
   CommandFailure,
   LIMIT_REASONS,
   REPORT_PERIOD_STEPS,
+  reportRef,
   standardElementId,
   type ReportSettings,
   type RuntimeCatalog,
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
-import type {
-  AgentReportDescription,
-  AgentToolError,
-  AgentToolSuccess,
+import {
+  createAgentCore,
+  type AgentReportDescription,
+  type AgentToolError,
+  type AgentToolSuccess,
 } from "../agent"
 import { createAgentToolCatalog } from "../agent-catalog"
 import { prepareReport } from "../report"
@@ -133,6 +135,32 @@ it("describes by logical names and ids, without columns and labels of the databa
     "format",
   ])
     expect(text).not.toContain(inner)
+})
+
+// Колонка носія цілі не несе, а відбору за скоупом потрібен `id`.
+it("a field by the scope points at the root of its scope kind", () => {
+  const [report] = catalog.reports!
+  const [source] = report!.sources
+  const carrier = catalog
+    .registers!.find(({ id }) => id === source!.register)!
+    .virtualTables.find(({ kind }) => kind === source!.virtualTable)!
+    .columns.find(({ column }) => column === source!.scopeColumn)!
+  const [field, ...fields] = report!.fields
+  const from = [{ source: source!.id, attribute: carrier.name }]
+  const core = createAgentCore({
+    runtime: {
+      catalog: {
+        ...catalog,
+        reports: [{ ...report!, fields: [{ ...field!, from }, ...fields] }],
+      },
+    } as unknown as CommandRuntime,
+  })
+  expect(core.describe({ report: reportRef(report!) }).fields[0]).toMatchObject(
+    {
+      type: carrier.type,
+      ref: { kind: "Catalog", name: "Organization" },
+    }
+  )
 })
 
 it("names the period with its steps and the document, and the request takes them", async () => {
