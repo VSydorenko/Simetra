@@ -286,7 +286,7 @@ a listed column (`IS DISTINCT FROM`), `<physicalName>_insert` on every `INSERT`;
 on a table with carrier copies (below) a subscription without `whenChanged`
 gets the same pair, its `UPDATE` trigger firing on a content change only.
 No event is insert-only; `TG_OP` tells insert from update. The same events as
-TypeScript hooks of a command (object modules): `references/object-modules.md`.
+TypeScript hooks of a command (object modules), values the server fills into a form (`filling`) and the price on the date of a document (`ctx.at`): `references/object-modules.md`.
 
 Catalogs and Documents get the row mechanics trigger `<table>_simetra_touch`
 (the single platform function `simetra.touch()`): `version` comes from the
