@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "decd7d7039792a712e4c9975a1526dbc02f5d36c3d44e2d3c63e10409eb050ab",
+  "snapshotHash": "3b5f21311c4c4b69a3c67408dcbec6481d396c6b6fd4674ac3ae31ea7ee91254",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -494,6 +494,721 @@
       ],
       "readHash": "b27c936bd15eba610daef0f00b4c286d33603dcd4fc1a533267202430ad263ba",
       "signal": true
+    },
+    {
+      "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833",
+      "kind": "AccumulationRegister",
+      "name": "Sales",
+      "kindLabel": "sales",
+      "title": {
+        "uk": "Продажі",
+        "en": "Sales"
+      },
+      "registerType": "Turnover",
+      "fields": [
+        {
+          "id": "26e2859e-2f1a-46d2-bf59-ace257d9a46f",
+          "name": "client",
+          "title": {
+            "uk": "Клієнт",
+            "en": "Client"
+          },
+          "column": "client_id",
+          "type": "Ref",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "ref": {
+            "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+            "constraint": "sales_client_id_fkey"
+          },
+          "role": "dimension"
+        },
+        {
+          "id": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e",
+          "name": "product",
+          "title": {
+            "uk": "Товар",
+            "en": "Product"
+          },
+          "column": "product_id",
+          "type": "Ref",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false,
+          "ref": {
+            "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+            "constraint": "sales_product_id_fkey"
+          },
+          "role": "dimension"
+        },
+        {
+          "id": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
+          "name": "quantity",
+          "title": {
+            "uk": "Кількість",
+            "en": "Quantity"
+          },
+          "column": "quantity",
+          "type": "Numeric",
+          "required": false,
+          "notNull": true,
+          "precision": 15,
+          "scale": 3,
+          "insert": false,
+          "update": false,
+          "role": "resource"
+        }
+      ],
+      "movements": {
+        "columns": [
+          {
+            "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833#period",
+            "name": "period",
+            "title": {
+              "uk": "Період",
+              "en": "Period"
+            },
+            "column": "period",
+            "type": "DateTime",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833#recorder",
+            "name": "recorder",
+            "title": {
+              "uk": "Реєстратор",
+              "en": "Recorder"
+            },
+            "column": "recorder_id",
+            "type": "UUID",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "pair": {
+              "typeColumn": "recorder_type",
+              "targets": [
+                {
+                  "object": {
+                    "kind": "Document",
+                    "name": "GoodsIssue"
+                  },
+                  "label": "goods_issue"
+                }
+              ]
+            }
+          },
+          {
+            "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833#lineNumber",
+            "name": "lineNumber",
+            "title": {
+              "uk": "Номер рядка",
+              "en": "Line number"
+            },
+            "column": "line_number",
+            "type": "Integer",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833#active",
+            "name": "active",
+            "title": {
+              "uk": "Активність",
+              "en": "Active"
+            },
+            "column": "active",
+            "type": "Boolean",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false
+          },
+          {
+            "id": "26e2859e-2f1a-46d2-bf59-ace257d9a46f",
+            "name": "client",
+            "title": {
+              "uk": "Клієнт",
+              "en": "Client"
+            },
+            "column": "client_id",
+            "type": "Ref",
+            "required": false,
+            "insert": false,
+            "update": false,
+            "ref": {
+              "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+              "constraint": "sales_client_id_fkey"
+            }
+          },
+          {
+            "id": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e",
+            "name": "product",
+            "title": {
+              "uk": "Товар",
+              "en": "Product"
+            },
+            "column": "product_id",
+            "type": "Ref",
+            "required": false,
+            "notNull": true,
+            "insert": false,
+            "update": false,
+            "ref": {
+              "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+              "constraint": "sales_product_id_fkey"
+            }
+          },
+          {
+            "id": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
+            "name": "quantity",
+            "title": {
+              "uk": "Кількість",
+              "en": "Quantity"
+            },
+            "column": "quantity",
+            "type": "Numeric",
+            "required": false,
+            "notNull": true,
+            "precision": 15,
+            "scale": 3,
+            "insert": false,
+            "update": false
+          }
+        ],
+        "key": [
+          "recorder_type",
+          "recorder_id",
+          "line_number"
+        ]
+      },
+      "virtualTables": [
+        {
+          "kind": "turnovers",
+          "parameters": [
+            "from",
+            "to"
+          ],
+          "columns": [
+            {
+              "id": "26e2859e-2f1a-46d2-bf59-ace257d9a46f",
+              "name": "client",
+              "title": {
+                "uk": "Клієнт",
+                "en": "Client"
+              },
+              "column": "client_id",
+              "type": "Ref",
+              "required": false,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+                "constraint": "sales_client_id_fkey"
+              }
+            },
+            {
+              "id": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e",
+              "name": "product",
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              },
+              "column": "product_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "sales_product_id_fkey"
+              }
+            },
+            {
+              "id": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
+              "name": "quantity",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "client_id",
+            "product_id"
+          ]
+        },
+        {
+          "kind": "turnoversByPeriod",
+          "parameters": [
+            "from",
+            "to",
+            "periodicity"
+          ],
+          "columns": [
+            {
+              "id": "26e2859e-2f1a-46d2-bf59-ace257d9a46f",
+              "name": "client",
+              "title": {
+                "uk": "Клієнт",
+                "en": "Client"
+              },
+              "column": "client_id",
+              "type": "Ref",
+              "required": false,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
+                "constraint": "sales_client_id_fkey"
+              }
+            },
+            {
+              "id": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e",
+              "name": "product",
+              "title": {
+                "uk": "Товар",
+                "en": "Product"
+              },
+              "column": "product_id",
+              "type": "Ref",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false,
+              "ref": {
+                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                "constraint": "sales_product_id_fkey"
+              }
+            },
+            {
+              "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833#period",
+              "name": "period",
+              "title": {
+                "uk": "Період",
+                "en": "Period"
+              },
+              "column": "period",
+              "type": "Date",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833#recorder",
+              "name": "recorder",
+              "title": {
+                "uk": "Реєстратор",
+                "en": "Recorder"
+              },
+              "column": "recorder_id",
+              "type": "UUID",
+              "required": false,
+              "insert": false,
+              "update": false,
+              "pair": {
+                "typeColumn": "recorder_type",
+                "targets": [
+                  {
+                    "object": {
+                      "kind": "Document",
+                      "name": "GoodsIssue"
+                    },
+                    "label": "goods_issue"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833#recorderMoment",
+              "name": "recorderMoment",
+              "title": {
+                "uk": "Момент реєстратора",
+                "en": "Recorder moment"
+              },
+              "column": "recorder_moment",
+              "type": "DateTime",
+              "required": false,
+              "insert": false,
+              "update": false
+            },
+            {
+              "id": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
+              "name": "quantity",
+              "title": {
+                "uk": "Кількість",
+                "en": "Quantity"
+              },
+              "column": "quantity",
+              "type": "Numeric",
+              "required": false,
+              "notNull": true,
+              "insert": false,
+              "update": false
+            }
+          ],
+          "key": [
+            "client_id",
+            "product_id",
+            "period",
+            "recorder_type",
+            "recorder_id"
+          ]
+        }
+      ],
+      "readHash": "e3d65cbca34ccd55e9140904dc03cac9f9e10d716b40c04286efba6ac8e21f05",
+      "signal": true
+    }
+  ],
+  "reports": [
+    {
+      "id": "0260ee87-a42b-4ede-bf1d-7f3998ffd261",
+      "name": "Stock",
+      "title": {
+        "uk": "Залишки товарів",
+        "en": "Stock"
+      },
+      "kindLabel": "stock_report",
+      "quickSettings": "panel",
+      "readHash": "134e838621a5b7624ca8248a8a381863baacdeff0f345f27dea765e821bdbd0a",
+      "sources": [
+        {
+          "id": "0c079537-1e13-459e-8d29-996f11353ee7",
+          "name": "stock",
+          "register": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7"
+        }
+      ],
+      "fields": [
+        {
+          "id": "58b14cbb-5073-4ea2-aacc-937deed62fd2",
+          "name": "product",
+          "title": {
+            "uk": "Товар",
+            "en": "Product"
+          },
+          "from": [
+            {
+              "source": "0c079537-1e13-459e-8d29-996f11353ee7",
+              "attribute": "product"
+            }
+          ]
+        }
+      ],
+      "measures": [
+        {
+          "id": "407bccee-2b55-48a7-99fe-39a9796effa3",
+          "name": "opening",
+          "title": {
+            "uk": "На початок",
+            "en": "Opening"
+          },
+          "source": "0c079537-1e13-459e-8d29-996f11353ee7",
+          "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+          "value": "opening"
+        },
+        {
+          "id": "8506bb7a-d01e-4bab-9bd3-669946f04b21",
+          "name": "receipt",
+          "title": {
+            "uk": "Прихід",
+            "en": "Receipt"
+          },
+          "source": "0c079537-1e13-459e-8d29-996f11353ee7",
+          "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+          "value": "receipt"
+        },
+        {
+          "id": "439f3f91-d7ae-444c-b86a-cd984469751c",
+          "name": "expense",
+          "title": {
+            "uk": "Витрата",
+            "en": "Expense"
+          },
+          "source": "0c079537-1e13-459e-8d29-996f11353ee7",
+          "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+          "value": "expense"
+        },
+        {
+          "id": "1150b214-c419-4608-a8b5-05148f6320f5",
+          "name": "closing",
+          "title": {
+            "uk": "На кінець",
+            "en": "Closing"
+          },
+          "source": "0c079537-1e13-459e-8d29-996f11353ee7",
+          "resource": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+          "value": "closing"
+        }
+      ],
+      "variants": [
+        {
+          "id": "8f037fb3-131c-42ad-9930-b9c4920aee18",
+          "name": "movement",
+          "title": {
+            "uk": "Рух за період",
+            "en": "Movement"
+          },
+          "screen": [
+            "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": [],
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "407bccee-2b55-48a7-99fe-39a9796effa3",
+            "8506bb7a-d01e-4bab-9bd3-669946f04b21",
+            "439f3f91-d7ae-444c-b86a-cd984469751c",
+            "1150b214-c419-4608-a8b5-05148f6320f5"
+          ]
+        },
+        {
+          "id": "ecf3656c-7610-4881-a0f6-80bbda1caa47",
+          "name": "balance",
+          "title": {
+            "uk": "Лише залишок",
+            "en": "Balance only"
+          },
+          "screen": [
+            "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": [],
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "1150b214-c419-4608-a8b5-05148f6320f5"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
+      "name": "Sales",
+      "title": {
+        "uk": "Продажі",
+        "en": "Sales"
+      },
+      "kindLabel": "sales_report",
+      "quickSettings": "panel",
+      "readHash": "b9e3694d366c16bbcedd06cd01b25ea6d128c006cf939b5e2e751f71cdea382f",
+      "sources": [
+        {
+          "id": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
+          "name": "sales",
+          "register": "fde4b49b-e5fa-4c85-844c-ef2dbb9da833"
+        }
+      ],
+      "fields": [
+        {
+          "id": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+          "name": "client",
+          "title": {
+            "uk": "Клієнт",
+            "en": "Client"
+          },
+          "from": [
+            {
+              "source": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
+              "attribute": "client"
+            }
+          ]
+        },
+        {
+          "id": "4d5d2fa6-7656-479e-b924-3b0a9663387a",
+          "name": "product",
+          "title": {
+            "uk": "Товар",
+            "en": "Product"
+          },
+          "from": [
+            {
+              "source": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
+              "attribute": "product"
+            }
+          ]
+        }
+      ],
+      "measures": [
+        {
+          "id": "faec7a57-992e-4800-9a8d-5c1b23139601",
+          "name": "quantity",
+          "title": {
+            "uk": "Кількість",
+            "en": "Quantity"
+          },
+          "source": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
+          "resource": "87ef68f8-7782-4bf8-92b7-ed8e90ba7bb6",
+          "value": "turnover"
+        }
+      ],
+      "variants": [
+        {
+          "id": "942ced23-d639-449e-995f-92e15e046e71",
+          "name": "byClient",
+          "title": {
+            "uk": "За клієнтами й товарами",
+            "en": "By client and product"
+          },
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": [],
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
+                    },
+                    {
+                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ]
+        },
+        {
+          "id": "d8302227-c8c7-4fe5-af65-5d3e962f7221",
+          "name": "byProduct",
+          "title": {
+            "uk": "За товарами",
+            "en": "By product"
+          },
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": [],
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ]
+        },
+        {
+          "id": "9df1d9b9-cce4-4f44-b17d-774fd1d6205e",
+          "name": "byBuyer",
+          "title": {
+            "uk": "За клієнтами",
+            "en": "By client"
+          },
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": [],
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "groups": [
+                    {
+                      "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ]
+        }
+      ]
     }
   ],
   "objects": [
@@ -2655,7 +3370,7 @@
           "right": "unpost"
         }
       },
-      "kernelHash": "7113129331579a4c9e0da27271b15de326d8d53fd201714fbb5c4d01af520874",
+      "kernelHash": "993e71ca25daec06f83274b240d265dba5b3eeba57b927dbd110b9cb2fb18da3",
       "signal": true,
       "rights": {
         "actions": [
@@ -2755,8 +3470,9 @@
           },
           "column": "date",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true
         },
@@ -2899,6 +3615,21 @@
           "maxLength": 200,
           "insert": true,
           "update": true
+        },
+        {
+          "id": "ebead7ed-4b63-4893-948a-2ec9604c2f3b",
+          "name": "amount",
+          "title": {
+            "uk": "Сума",
+            "en": "Amount"
+          },
+          "column": "amount",
+          "type": "Numeric",
+          "required": false,
+          "precision": 15,
+          "scale": 2,
+          "insert": true,
+          "update": true
         }
       ],
       "tabularSections": [
@@ -2954,6 +3685,40 @@
               "total": true,
               "precision": 15,
               "scale": 3,
+              "insert": true,
+              "update": true
+            },
+            {
+              "id": "f2e43706-c537-41fd-9b34-5d89c7ae53ee",
+              "name": "price",
+              "title": {
+                "uk": "Ціна",
+                "en": "Price"
+              },
+              "column": "price",
+              "type": "Numeric",
+              "required": false,
+              "requiredOnPost": true,
+              "nonNegative": true,
+              "precision": 15,
+              "scale": 2,
+              "insert": true,
+              "update": true
+            },
+            {
+              "id": "ef93b45b-e470-434b-b0fc-cfa94b09f2e3",
+              "name": "amount",
+              "title": {
+                "uk": "Сума",
+                "en": "Amount"
+              },
+              "column": "amount",
+              "type": "Numeric",
+              "required": false,
+              "requiredOnPost": true,
+              "total": true,
+              "precision": 15,
+              "scale": 2,
               "insert": true,
               "update": true
             }
@@ -3095,8 +3860,9 @@
           },
           "column": "date",
           "type": "DateTime",
-          "required": true,
+          "required": false,
           "notNull": true,
+          "autotime": true,
           "insert": true,
           "update": true
         },
@@ -3384,6 +4150,14 @@
               "id": "901db748-a39d-4890-a2b4-6ea12c39a524",
               "object": "e54d2a5b-7e7b-4404-b20b-450ff5a71a24",
               "attribute": "9196faf9-f15a-4310-950e-387089b44a21",
+              "movable": true
+            },
+            {
+              "type": "report",
+              "id": "01f7a792-2f2e-46fa-9285-ade5b67e94c0",
+              "report": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
+              "field": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+              "variant": "d8302227-c8c7-4fe5-af65-5d3e962f7221",
               "movable": true
             }
           ]
@@ -3971,6 +4745,21 @@
               "type": "field",
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#isFolder",
               "movable": true
+            },
+            {
+              "type": "report",
+              "id": "d60bbd87-7ea4-479b-993d-5763017b740d",
+              "report": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
+              "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a",
+              "variant": "9df1d9b9-cce4-4f44-b17d-774fd1d6205e",
+              "movable": true
+            },
+            {
+              "type": "report",
+              "id": "f7971166-1e58-41da-9bdf-0c74a888b686",
+              "report": "0260ee87-a42b-4ede-bf1d-7f3998ffd261",
+              "field": "58b14cbb-5073-4ea2-aacc-937deed62fd2",
+              "movable": true
             }
           ]
         },
@@ -4116,6 +4905,11 @@
               "movable": true
             },
             {
+              "type": "field",
+              "attribute": "ebead7ed-4b63-4893-948a-2ec9604c2f3b",
+              "movable": true
+            },
+            {
               "type": "table",
               "section": "a50d4719-5941-42b9-889a-e877b54b5c40",
               "children": [],
@@ -4165,13 +4959,15 @@
             "right": "unpost"
           }
         ],
+        "changeHandler": true,
         "elements": {
           "attributes": [
             "f53156a9-403c-45a9-96c8-2abc32eea583#number",
             "f53156a9-403c-45a9-96c8-2abc32eea583#date",
             "b16868cf-26dd-40b7-a118-2c63ddd9f4e4",
             "0ac27dff-207c-469b-bcd0-4488721bac54",
-            "ef0ae042-8785-450b-90af-d69cff8b320f"
+            "ef0ae042-8785-450b-90af-d69cff8b320f",
+            "ebead7ed-4b63-4893-948a-2ec9604c2f3b"
           ],
           "relatedLists": []
         }
@@ -4309,6 +5105,10 @@
           {
             "type": "object",
             "object": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5"
+          },
+          {
+            "type": "object",
+            "object": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35"
           }
         ]
       },
@@ -4331,6 +5131,10 @@
           {
             "type": "object",
             "object": "f53156a9-403c-45a9-96c8-2abc32eea583"
+          },
+          {
+            "type": "object",
+            "object": "0260ee87-a42b-4ede-bf1d-7f3998ffd261"
           }
         ]
       }

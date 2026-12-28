@@ -337,6 +337,8 @@ export declare namespace Documents {
     contract: string | null
     /** Comment */
     comment: string | null
+    /** Amount */
+    amount: string | null
     tabularSections: {
       /** Lines */
       lines: Documents_GoodsIssue_Lines[]
@@ -356,6 +358,10 @@ export declare namespace Documents {
       product: string | null
       /** Quantity */
       quantity: string | null
+      /** Price */
+      price: string | null
+      /** Amount */
+      amount: string | null
     }
   }
 
@@ -421,6 +427,24 @@ export declare namespace Enumerations {
 }
 
 export declare namespace AccumulationRegisters {
+  /** Sales */
+  export interface Sales {
+    /** Period */
+    period: string
+    /** Recorder */
+    recorder: { type: "Document.GoodsIssue"; id: string }
+    /** Line number */
+    lineNumber: number
+    /** Active */
+    active: boolean
+    /** Client */
+    client: string | null
+    /** Product */
+    product: string
+    /** Quantity */
+    quantity: string
+  }
+
   /** Stock */
   export interface Stock {
     /** Period */

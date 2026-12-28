@@ -89,6 +89,15 @@ export type RecordTitle =
   | { readonly state: "named"; readonly text: string }
   | { readonly state: "reading" | "denied" | "unavailable" | "unreadable" }
 
+/** The read of one record by the `status` of its view. */
+export const READS = {
+  loading: "reading",
+  refreshing: "reading",
+  ready: "read",
+  error: "failed",
+  purged: "closed",
+} as const satisfies Record<string, TargetState["read"]>
+
 /** Стан назви за рядком і читанням; право вже спитано. */
 export function titleOf(
   { row, read, isStale }: TargetState,

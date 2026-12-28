@@ -158,7 +158,13 @@ describe("columns of a list", () => {
 
   it("chosen: in the order of the person, a gone one is not shown and not forgotten", () => {
     const choose = (...ids: string[]) => {
-      const { shown: columns, unknown } = chosenColumns(entry, shown(), ids)
+      const { shown: columns, unknown } = chosenColumns(
+        {
+          available: availableColumns(entry, shown()),
+          usual: usualColumns(entry, shown()),
+        },
+        ids
+      )
       return [names(columns), unknown]
     }
     expect(choose(uuid(1), uuid(9), standard("createdAt"))).toEqual([

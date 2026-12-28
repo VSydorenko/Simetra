@@ -27,6 +27,15 @@ export const client = defineObjectModule<Catalogs.Client>({
 - `beforeWrite` (1C `ПередЗаписью`) runs before the core function and returns
   the draft `{ values?, tabularSections? }` the phase writes. It never adds
   `id` or `mark`; the runtime checks the returned draft again.
+- The draft of a document holds the date the command gave, not the moment of the
+  row: `draft.values.date` is absent when the caller omitted it, a day
+  `YYYY-MM-DD` when the caller gave no time, or a moment with an offset. The
+  database chooses the time later, on the write: a missing date of a new document
+  is now, a day is after the last document of that day. The hook may set `date`
+  to a moment or to a day, or remove it (on `update` the stored date then stays);
+  `null` and a day that does not exist are `command.invalid`. Handle all three
+  forms when you derive something from the date (`numberPrefix`); read the real
+  moment from `row.date` in `onWrite` or `posting`.
 - `onWrite` (1C `ПриЗаписи`) sees the written row in the same transaction.
   The row has the shape of a card read: the tabular sections that the phase
   wrote are under `row.tabularSections.<name>`, never at the top level;
@@ -73,7 +82,29 @@ export const client = defineObjectModule<Catalogs.Client>({
 - Hook time counts toward the command's time budget: a command past it
   fails with `command.timeout`, and a lock wait past the lock timeout with
   `command.busy`. Keep hooks short.
-- `ctx.reject(code, { path?, shortage? })` fails the command with `command.rejected`.
+- `ctx.reject(code, { path?, shortage?, message? })` fails the command with
+  `command.rejected`. `message` is the reason in your words, and the form shows it
+  at the place `path` names, or above the form without a `path`:
+
+  ```ts
+  ctx.reject("price-missing", {
+    path: `goods.${index}.price`, // the index counts from 0
+    message: { uk: "Вкажіть ціну: без неї товар не продати", en: "Enter a price: goods cannot be sold without one" },
+  })
+  ```
+
+  - One short sentence, at most 500 characters in each language; one language is
+    enough. A longer or a blank one is a hook error (`command.internal`, code
+    `reject-message` in the cause of `runtime.hook-error`), it is never cut.
+  - Say what to do. Do not name the field or the number of its line: the platform
+    says them beside the text.
+  - Put into `message` no data that the author of the request may not see, in no
+    hook and no phase: the platform does not check it.
+  - `code` is a constant, never built from values: it goes to the journal, the
+    text does not.
+  - A refusal inside a phase of `ctx.run` carries no `path`: it stands above the
+    form. In a phase of a subordinate row that a deletion mark spreads to, only
+    `code` reaches the caller, as `reason`.
 
 ## Posting documents
 
@@ -129,7 +160,7 @@ transaction, and a failure rolls back everything, movements included.
   offset, a date without a time is `command.invalid`). The result holds the rows of the keys this
   document touched, with dimensions and resources by logical names; sums of
   `Integer` resources are `bigint`, `Numeric` ones strings.
-- `ctx.reject(code, { path?, shortage? })` with `shortage: { register,
+- `ctx.reject(code, { path?, shortage?, message? })` with `shortage: { register,
   resource, key }` reports a negative balance in a structured way (`register`
   is a `MetadataRef`, `resource` a logical name, `key` the key columns by
   logical names); the platform puts no balance values into the error.

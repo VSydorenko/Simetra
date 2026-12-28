@@ -38,14 +38,18 @@ async function lineAction(page: Page, line: number, name: string) {
   await expect(page.getByRole("menu")).toHaveCount(0)
 }
 
-/** Дата й рядки в картці нової накладної. */
+/** Ціна, яку вимагає рядок видаткової; прибуткова ціни не має. */
+const priceIn = (name: string) => (name === "GoodsIssue" ? { price: "10" } : {})
+
+/** Дата й рядки в картці нової накладної; `price` — лише у видатковій. */
 async function enter(
   page: Page,
   lines: readonly (readonly [
     product: string,
     quantity: string,
     typed?: string,
-  ])[]
+  ])[],
+  price?: string
 ) {
   await page.getByRole("textbox", { name: "date" }).fill("2026-12-25 09:00")
   for (const [i, [product, quantity, typed = product]] of lines.entries()) {
@@ -61,6 +65,8 @@ async function enter(
     await page
       .getByRole("textbox", { name: `Quantity ${i + 1}` })
       .fill(quantity)
+    if (price !== undefined)
+      await page.getByRole("textbox", { name: `Price ${i + 1}` }).fill(price)
   }
 }
 
@@ -144,7 +150,9 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
       id,
       values: { date: "2026-12-25T09:00:00Z" },
       tabularSections: {
-        lines: [{ ref: randomUUID(), product, quantity: "5" }],
+        lines: [
+          { ref: randomUUID(), product, quantity: "5", ...priceIn(name) },
+        ],
       },
     })
   const stock = async () =>
@@ -171,13 +179,6 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
     const posted = page.locator('[data-hint="posted"]')
     const shortage = page.locator("[data-shortage]")
 
-    // Порожня дата називає себе біля поля, а не загальним текстом
-    await open("goods-receipts/new")
-    await press("Save")
-    await expect(page.locator('[data-field-slot="date"]')).toContainText(
-      "Fill in this field."
-    )
-
     // Товару ще немає: картка каже, чого й де бракує, рухів немає
     await open(`goods-issues/${issue}`)
     await press("Post")
@@ -188,6 +189,18 @@ test("a person posts a receipt, reads the shortage, undoes the posting and posts
 
     // З правками проводиться те, що видно
     await open(`goods-receipts/${receipt}`)
+    // Стерта дата збереженого називає себе біля поля, а не загальним текстом
+    const date = page.getByRole("textbox", { name: "date" })
+    const saved = await date.inputValue()
+    await date.fill("")
+    // Доки людина набирає, слова сховані: спершу піти з поля
+    await date.press("Tab")
+    const refusal = page.locator(
+      '[data-field-slot="date"] .simetra-field__error'
+    )
+    await expect(refusal).toBeVisible()
+    await expect(refusal).toContainText("Fill in this field.")
+    await date.fill(saved)
     await page.getByRole("textbox", { name: "Comment" }).fill("first")
     await press("Save and post")
     await expect(posted).toContainText("Posted")
@@ -314,7 +327,7 @@ test("a new issue is saved and posted by one press, after its shortage is read a
     await expect(header).toHaveAttribute("aria-sort", "ascending")
     const address = page.url()
     await page.locator('[data-action="create"]').click()
-    await enter(page, [["Nut", "8"]])
+    await enter(page, [["Nut", "8"]], "10")
     const post = page.getByRole("button", { name: "Save and post" })
     await post.click()
     await expect(page.locator("[data-shortage]")).toContainText("Nut")
@@ -368,6 +381,7 @@ async function given(
           ref: randomUUID(),
           product: products[product]!,
           quantity,
+          ...priceIn(name),
         })),
       },
     }) as const
@@ -745,3 +759,118 @@ test("a phone: a line folds into a summary, and what is half-typed stays open", 
     await context.close()
   }
 })
+
+for (const width of [1280, 390])
+  test(`an incomplete issue says what is missing where it is missing, ${width} px wide`, async ({
+    app,
+    browser,
+  }, testInfo) => {
+    const { runtime, claims } = app.runtimeAdmin
+    const tag = randomUUID().slice(0, 8)
+    const create = async (name: string, values: Record<string, unknown>) => {
+      const id = randomUUID()
+      await runtime.run(claims, {
+        action: "create",
+        object: { kind: "Catalog", name },
+        id,
+        values,
+      })
+      return id
+    }
+    const client = await create("Client", { description: `Buyer ${tag}` })
+    const deal = `Deal ${tag}`
+    await create("Contract", { description: deal, owner: client })
+    const product = await create("Product", { description: `Rivet ${tag}` })
+    const issue = randomUUID()
+    await runtime.run(claims, {
+      action: "create",
+      object: { kind: "Document", name: "GoodsIssue" },
+      id: issue,
+      values: { date: "2026-12-25T09:00:00Z", client },
+      tabularSections: {
+        lines: ["10", "0"].map((price) => ({
+          ref: randomUUID(),
+          product,
+          quantity: "1",
+          price,
+        })),
+      },
+    })
+    const context = await contextWithCookie(browser, app, app.users.b.cookie)
+    try {
+      const page = await context.newPage()
+      await page.setViewportSize({ width, height: 844 })
+      const isNarrow = width < 620
+      await openCard(page, app, `goods-issues/${issue}`)
+      const picture = (name: string) =>
+        page.screenshot({
+          path: testInfo.outputPath(`${name}-${width}.png`),
+          fullPage: true,
+        })
+
+      // Договір — біля поля шапки
+      await press(page, "Post")
+      const atContract = page.locator(
+        '[data-field-slot="contract"] .simetra-field__error'
+      )
+      await expect(atContract).toHaveText(
+        "Choose a contract: an issue to this client is not posted without one"
+      )
+      await picture("contract")
+      await page.getByRole("combobox", { name: "Contract" }).fill(deal)
+      await page.getByRole("option", { name: deal, exact: true }).click()
+
+      // Ціна — у клітинці другого рядка, а перший лишається чистий
+      const cells = page.locator(
+        'tr[data-line-key] td:has(input[data-field="price"])'
+      )
+      const wide = isNarrow
+        ? undefined
+        : (await cells.nth(1).boundingBox())!.width
+      await press(page, "Save and post")
+      const words = "Enter a price: goods are not sold without one"
+      const price = page.getByRole("textbox", { name: "Price 2", exact: true })
+      if (isNarrow && !(await price.isVisible()))
+        await summaryOf(page, 2).click()
+      await expect(cells.nth(1)).toContainText(words)
+      await expect(price).toHaveAccessibleDescription(new RegExp(words))
+      await expect(cells.nth(0)).not.toContainText(words)
+      await picture("price")
+      // Довгі слова переносяться: ні колонка, ні сторінка ширшою не стає
+      if (wide !== undefined)
+        expect((await cells.nth(1).boundingBox())!.width).toBeCloseTo(wide, 0)
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth
+        )
+      ).toBe(0)
+
+      // Залишок не належить жодному полю: слова застосунку над формою
+      await price.fill("5")
+      await press(page, "Save and post")
+      await expect(page.locator("[data-shortage]")).toContainText(
+        `Rivet ${tag}`
+      )
+      await expect(
+        page.getByText("There will not be enough goods in stock.")
+      ).toBeVisible()
+      await picture("stock")
+      expect(
+        await app.query("SELECT posted FROM app.goods_issue WHERE id = $1", [
+          issue,
+        ])
+      ).toEqual([{ posted: false }])
+    } finally {
+      await context.close()
+      for (const [table, key, id] of [
+        ["goods_issue_lines", "parent_id", issue],
+        ["goods_issue", "id", issue],
+        ["contract", "owner_id", client],
+        ["client", "id", client],
+        ["product", "id", product],
+      ])
+        await app.query(`DELETE FROM app.${table} WHERE ${key} = $1`, [id])
+    }
+  })

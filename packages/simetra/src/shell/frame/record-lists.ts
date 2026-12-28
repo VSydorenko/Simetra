@@ -6,6 +6,8 @@ import type { DeviceSettings } from "simetra/ui"
  */
 
 export type OpenPage = DeviceSettings["openPages"][number]
+/** Вибране у відкритому звіті, як його тримає запис. */
+export type OpenChoice = Pick<OpenPage, "settings" | "off">
 export type RecordRef = DeviceSettings["recentRecords"][number]
 
 /** Незакріплених сторінок не більше; те саме вміщує й сховище. */
@@ -24,10 +26,16 @@ const lastTurn = (pages: readonly OpenPage[]) =>
  */
 export function opened(
   pages: readonly OpenPage[],
-  { object, key }: RecordRef
+  { object, key }: RecordRef,
+  choice?: OpenChoice
 ): readonly OpenPage[] {
-  const page = { object, key, used: lastTurn(pages) + 1 }
-  const at = pages.findIndex((one) => isSame(one, page))
+  const at = pages.findIndex((one) => isSame(one, { object, key }))
+  const { settings, off } = choice ?? pages[at] ?? {}
+  const page = {
+    ...{ object, key, used: lastTurn(pages) + 1 },
+    ...(settings === undefined ? {} : { settings }),
+    ...(off === undefined || off.length === 0 ? {} : { off }),
+  }
   if (at >= 0) {
     // Уже остання за використанням: сховище не чіпаємо.
     if (pages[at]!.used === page.used - 1) return pages
@@ -41,6 +49,38 @@ export function opened(
   }
   return next
 }
+
+/** Вибране у відкритому звіті; закритого воно не вертає. */
+export function withChoice(
+  pages: readonly OpenPage[],
+  page: RecordRef,
+  { settings, off = [] }: OpenChoice
+): readonly OpenPage[] {
+  const now = pages.find((one) => isSame(one, page))
+  if (now === undefined) return pages
+  const text = (choice: OpenChoice) =>
+    JSON.stringify([choice.settings, choice.off ?? []])
+  if (text(now) === text({ settings, off })) return pages
+  const { object, key, used } = now
+  const next = {
+    ...{ object, key, used },
+    ...(settings === undefined ? {} : { settings }),
+    ...(off.length === 0 ? {} : { off }),
+  }
+  return pages.map((one) => (one === now ? next : one))
+}
+
+/** Відкрита сторінка об'єкта, до якої вертались останньою. */
+export const lastOf = (
+  pages: readonly OpenPage[],
+  object: string
+): OpenPage | undefined =>
+  pages
+    .filter((one) => one.object === object)
+    .reduce<OpenPage | undefined>(
+      (last, one) => (last === undefined || one.used > last.used ? one : last),
+      undefined
+    )
 
 /** Перелік без запису; той самий об'єкт, коли його там не було. */
 export function without<T extends RecordRef>(

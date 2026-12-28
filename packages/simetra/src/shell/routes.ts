@@ -1,4 +1,5 @@
 import {
+  useLoaderData,
   useMatch,
   useNavigate,
   useParams,
@@ -6,7 +7,7 @@ import {
   useSearch,
 } from "@tanstack/react-router"
 import { createElement, useCallback, type ReactElement } from "react"
-import type { Filter, OrderBy } from "simetra/model"
+import { dayInZone, type Filter, type OrderBy } from "simetra/model"
 import {
   CardHost,
   ListHost,
@@ -16,10 +17,12 @@ import {
   preloadListColumns,
   type ListSearch,
 } from "simetra/ui"
-import { entryOf, type EntityDescriptor } from "./app"
+import { loadObjectForm } from "simetra/ui/model"
+import { entryOf, type EntityDescriptor, type ReportDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
 import { isSamePath, recordOver, type NewRecordSearch } from "./navigation"
 import { RecordsOver } from "./record-window"
+import { ReportPage as ReportPageHost } from "./report-page"
 
 declare module "@tanstack/react-router" {
   // Поля `staticData`, за якими адаптер знаходить маршрути (спека П4-D §6).
@@ -33,7 +36,9 @@ declare module "@tanstack/react-router" {
     simetraCard?: string
     /** Set on the route of a new record of an object: its UUID. */
     simetraNew?: string
-    /** The logical name of the object of a simetra route. */
+    /** Set on the route of a report: its UUID. */
+    simetraReport?: string
+    /** The logical name of the object or the report of a simetra route. */
     simetraObject?: string
     /** `false` — `AppFrame` draws no menu and no bar on this route, as on a sign-in page. */
     simetraFrame?: boolean
@@ -192,14 +197,15 @@ export function entityListRoute(
 /**
  * The route options of the standard card of an object: a loader that
  * preloads the card view and its tabular sections for the `id` path
- * parameter, the `CardHost` component, `ssr: true` and the `staticData` the
- * navigation adapter looks up (P4-D spec §6). Use it as
+ * parameter and the form code of the object, the `CardHost` component,
+ * `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec
+ * §6). Use it as
  * `createFileRoute("/clients/$id")(entityCardRoute(Client))`.
  */
 export function entityCardRoute(entity: EntityDescriptor) {
   // Той самий `cardQuery`, що в `CardHost`: loader гріє саме ті вигляди
   // (шапка й кожна ТЧ), на які підпишеться `useRow` хоста.
-  const { entry, catalog } = entryOf(entity)
+  const { entry, catalog, loadForm } = entryOf(entity)
   const { tabularSections, include } = cardQuery(entry, catalog)
   const object = entity.ref
   return {
@@ -223,6 +229,11 @@ export function entityCardRoute(entity: EntityDescriptor) {
         ...tabularSections.map((section) =>
           runtime.preload({ kind: "section", object, owner: id, section })
         ),
+        // Збій сторінки не валить: без коду форми працює й картка, вона ж і
+        // каже про нього.
+        ...(loadForm === undefined
+          ? []
+          : [loadObjectForm(object, loadForm).catch(() => {})]),
       ])
     },
     component: function EntityCard(): ReactElement {
@@ -244,17 +255,58 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * tabular sections are entered in the same form and saved with the record. For
  * a catalog with folders the address says what is created: `folder=true` — a
  * folder, `parent` — the key of the folder it goes into. Anything else there
- * means nothing.
+ * means nothing. The loader reads the day a new document opens with and loads
+ * the form code of the object.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
-  entryOf(entity)
+  const { timezone, loadForm } = entryOf(entity)
   const object = entity.ref
   return {
+    // День читається тут, а не під час рендера: сервер і перший кадр браузера
+    // по різні боки півночі дали б різний.
+    loader: {
+      handler: async (): Promise<{ today: string }> => {
+        // Про збій каже картка, як і для наявного запису.
+        if (loadForm !== undefined)
+          await loadObjectForm(object, loadForm).catch(() => {})
+        return { today: dayInZone(new Date().toISOString(), timezone) }
+      },
+      // Форма читає день раз: кешований (повторний вхід, preload) дочитати
+      // після першого кадру вже нічим.
+      staleReloadMode: "blocking" as const,
+    },
+    staleTime: 0,
+    preloadStaleTime: 0,
     component: function EntityNew(): ReactElement {
       const { folder, parent } = newRecordSearch(useSearch({ strict: false }))
-      return createElement(NewCardHost, { object, page: true, folder, parent })
+      const loaded = useLoaderData({ strict: false }) as
+        { today?: string } | undefined
+      return createElement(NewCardHost, {
+        object,
+        page: true,
+        folder,
+        parent,
+        today: loaded?.today,
+      })
     },
     ssr: true as const,
     staticData: { simetraNew: entity.id, simetraObject: object },
+  }
+}
+
+/**
+ * The route options of a report: the `ReportHost` component and the `staticData`
+ * by which the menu and the bar find the route. The address says which one of the
+ * open ones it is (`?view=`); what the user chose is kept in this browser. It has no loader: only the user forms a report, so the server
+ * render holds no numbers, and the address holds no settings. Use it as
+ * `createFileRoute("/reports/sales")(reportRoute(Sales))`.
+ */
+export function reportRoute(report: ReportDescriptor) {
+  return {
+    component: function ReportPage(): ReactElement {
+      return createElement(ReportPageHost, { report: report.ref })
+    },
+    ssr: true as const,
+    staticData: { simetraReport: report.id, simetraObject: report.ref },
   }
 }

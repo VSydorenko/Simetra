@@ -1,0 +1,194 @@
+import { ChevronDown, Lock } from "lucide-react"
+import {
+  createElement,
+  Fragment,
+  useId,
+  useMemo,
+  type ReactElement,
+} from "react"
+import { useCatalogIndex, useTimeZone } from "../catalog"
+import { ConditionForm, useEditableKinds } from "../list/condition-form"
+import { ConditionText } from "../list/condition-text"
+import { conditionKinds, type ListCondition } from "../list/list-address"
+import { useTexts } from "../messages"
+import { Popover } from "../primitives/popover"
+import { filterAttribute } from "./record-names"
+import {
+  conditionOf,
+  enteredFilter,
+  screenRows,
+  withRow,
+  type ScreenField,
+  type ScreenRow,
+} from "./screen-filters"
+import type { ReportScreen } from "./use-report-screen"
+
+/**
+ * The filters the developer brought to the screen: a mark that switches one off
+ * without losing its value, the field and the value, which opens the form of a
+ * condition. Nothing here forms the report.
+ */
+export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
+  const { entry, variant, choice, fixed, titleOf, report } = props.screen
+  const catalog = useCatalogIndex()
+  const timezone = useTimeZone()
+  const editableKinds = useEditableKinds()
+  const fieldOf = (
+    id: string,
+    kindsOf: (column: ScreenField["column"]) => ScreenField["kinds"]
+  ): ScreenField[] => {
+    const field = entry.fields.find((one) => one.id === id)
+    const attribute =
+      field && filterAttribute({ report: entry, catalog }, field)
+    if (attribute === undefined) return []
+    // Поле називає відбір своїм `id`, тож так само зветься й колонка форми.
+    const column = { name: id, attribute: { ...attribute, name: id } }
+    const kinds = kindsOf(column)
+    return kinds.length === 0 ? [] : [{ column, kinds }]
+  }
+  const held = entry.fields.flatMap(({ id }) =>
+    // Закріплене лише показують: вибрати його в формі не мусить бути можна.
+    fieldOf(id, ({ attribute }) => conditionKinds(attribute)).flatMap((field) =>
+      fixed.flatMap((filter) => {
+        const condition = conditionOf(field, filter, timezone)
+        return condition === undefined
+          ? []
+          : [{ column: field.column, condition }]
+      })
+    )
+  )
+  // Закріплене місцем поле другого рядка не має: два «Клієнти» читались би як
+  // вибір.
+  const fields = variant.screen
+    .filter((id) => !held.some(({ column }) => column.name === id))
+    .flatMap((id) => fieldOf(id, editableKinds))
+  const rows = screenRows(fields, variant, choice, timezone)
+  const change = ({ column }: ScreenRow, next: Parameters<typeof withRow>[5]) =>
+    report.choose(withRow(rows, variant, choice, timezone, column.name, next))
+  const titleBy = (id: string) =>
+    titleOf(entry.fields.find((one) => one.id === id)!)
+  if (rows.length === 0 && held.length === 0) return createElement(Fragment)
+  return createElement(
+    "div",
+    { className: "simetra-report__filters" },
+    held.map(({ column, condition }) =>
+      createElement(FixedRow, {
+        key: `fixed ${column.name}`,
+        ...{ column, condition, title: titleBy(column.name) },
+      })
+    ),
+    rows.map((row) =>
+      createElement(FilterRow, {
+        key: row.column.name,
+        row,
+        title: titleBy(row.column.name),
+        onSwitch: (isOn) => change(row, { filter: row.chosen!.filter, isOn }),
+        onCondition: (condition) => {
+          const filter = enteredFilter(row, variant, condition, timezone)
+          if (filter !== undefined) change(row, { filter, isOn: true })
+        },
+      })
+    )
+  )
+}
+
+/** Відбір місця, у якому стоїть звіт: видно, а зняти не можна. */
+function FixedRow(props: {
+  column: ScreenField["column"]
+  condition: ListCondition
+  title: string
+}): ReactElement {
+  const { column, condition, title } = props
+  const { message } = useTexts()
+  return createElement(
+    "div",
+    { className: "simetra-report__filter", "data-fixed": column.name },
+    createElement(
+      "span",
+      { className: "simetra-report__mark" },
+      createElement(Lock, { size: "1em", "aria-hidden": true })
+    ),
+    createElement("span", { className: "simetra-report__field" }, title),
+    createElement(
+      "span",
+      { className: "simetra-report__held" },
+      createElement(
+        "span",
+        { className: "simetra-report__value" },
+        createElement(ConditionText, { column, condition, rowScope: null })
+      ),
+      createElement("small", null, message("report.fixed"))
+    )
+  )
+}
+
+function FilterRow(props: {
+  row: ScreenRow
+  title: string
+  onSwitch(isOn: boolean): void
+  onCondition(condition: NonNullable<ScreenRow["chosen"]>["condition"]): void
+}): ReactElement {
+  const { row, title, onSwitch, onCondition } = props
+  const { column, isOn, chosen } = row
+  const { message } = useTexts()
+  const id = useId()
+  const filter = useMemo(
+    () => new Map(chosen && [[column.name, chosen.condition]]),
+    [column.name, chosen]
+  )
+  return createElement(
+    "div",
+    {
+      className: "simetra-report__filter",
+      "data-field-id": column.name,
+      "data-on": isOn,
+    },
+    // Підпис довкола позначки — лише зона натиску: сама вона замала для пальця.
+    createElement(
+      "label",
+      { className: "simetra-report__mark" },
+      createElement("input", {
+        ...{ id, type: "checkbox", checked: isOn },
+        // Вмикати ще нічого: значення вибирають кнопкою, і воно вмикає рядок.
+        disabled: chosen === undefined,
+        onChange: () => onSwitch(!isOn),
+      })
+    ),
+    createElement(
+      "label",
+      { htmlFor: id, className: "simetra-report__field" },
+      title
+    ),
+    createElement(Popover, {
+      trigger: [
+        createElement(
+          "span",
+          { key: "value", className: "simetra-report__value" },
+          createElement(
+            "span",
+            { className: "simetra-hidden-text" },
+            `${title}: `
+          ),
+          chosen === undefined
+            ? message("value.notSelected")
+            : createElement(ConditionText, {
+                ...{ column, condition: chosen.condition, rowScope: null },
+              })
+        ),
+        createElement(ChevronDown, {
+          ...{ key: "glyph", size: "1em", "aria-hidden": true },
+        }),
+      ],
+      label: title,
+      children: (close) =>
+        createElement(ConditionForm, {
+          ...{ columns: [column], titleOf: () => title },
+          ...{ filter, rowScope: null },
+          onApply: (_, condition) => {
+            close()
+            onCondition(condition)
+          },
+        }),
+    })
+  )
+}

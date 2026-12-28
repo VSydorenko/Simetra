@@ -346,6 +346,7 @@ test("the calendar speaks the language of the application in a window too, and E
     await expect(calendar(page).locator("th").first()).toHaveText("П")
     await page.keyboard.press("ArrowLeft")
     await page.keyboard.press("Enter")
+    await page.getByRole("button", { name: "Готово", exact: true }).click()
     await expect(due(page)).toBeFocused()
     await expect(due(page)).toHaveValue("24.12.2026 14:30")
 
@@ -359,6 +360,7 @@ test("the calendar speaks the language of the application in a window too, and E
     await page.keyboard.press("Alt+ArrowDown")
     await expect(calendar(page).locator(":focus")).toHaveCount(1)
     await page.keyboard.press("Enter")
+    await page.getByRole("button", { name: "Готово", exact: true }).click()
     // Дня без часу замало: його дописують, а курсор уже за датою
     await expect(inside).toBeFocused()
     await page.keyboard.type("0915")

@@ -125,7 +125,7 @@ export function conditionLeaves<L extends { attribute: string }>(
   return [{ leaf: tree, pointer }]
 }
 
-/** Посилання подання на об'єкти: `relatedList` і `component` у формі й внесках. */
+/** Посилання подання на об'єкти: `relatedList`, `report` і `component` у формі й внесках. */
 export function presentationReferences(obj: unknown): FoundReference[] {
   const presentation = (obj as { presentation?: Presentation }).presentation
   if (presentation === undefined) return []
@@ -145,6 +145,9 @@ export function presentationReferences(obj: unknown): FoundReference[] {
       return [
         ref(`${pointer}/object`, element.object, "presentation.relatedObject"),
       ]
+    }
+    if (element.type === "report") {
+      return [ref(`${pointer}/report`, element.report, "presentation.report")]
     }
     if (element.type === "component") {
       return [
@@ -230,6 +233,26 @@ export function presentationElementReferences(
           { owner: element.object }
         )
         break
+      case "report": {
+        // Звіт таблиці не має: імена беруться з його колекцій.
+        const named = (
+          key: "field" | "variant",
+          name: string,
+          role: ReferenceRole
+        ) =>
+          found.push({
+            ...{ pointer: `${pointer}/${key}`, name, role },
+            owner: element.report,
+            among: {
+              collections: [`${key}s`],
+              unknown: "report.name-unknown",
+            },
+          })
+        named("field", element.field, "presentation.reportField")
+        if (element.variant !== undefined)
+          named("variant", element.variant, "presentation.reportVariant")
+        break
+      }
       case "group":
       case "tabs":
       case "tab":

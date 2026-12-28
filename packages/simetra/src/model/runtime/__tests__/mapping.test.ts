@@ -75,6 +75,13 @@ const task = catalogEntry({
       type: "BigInt",
       maxLength: undefined,
     }),
+    catalogEntryAttribute({
+      name: "date",
+      column: "date_col",
+      type: "DateTime",
+      maxLength: undefined,
+      autotime: true,
+    }),
   ],
   tabularSections: [
     catalogEntrySection({
@@ -148,6 +155,35 @@ describe("operationToWire / operationFromWire", () => {
       value: {
         ...createOp,
         values: { ...createOp.values, amount: "12" },
+      },
+    })
+  })
+
+  // Відмова клієнта до запиту не дала б дню дійти до сервера, а в базі CAS
+  // день — не значення рядка.
+  it("a day without a time goes in `values` and never in `expectedValues`", () => {
+    const update = {
+      action: "update",
+      object: TASK,
+      id: ID,
+      expectedVersion: 3,
+      values: { date: "2026-12-25" },
+    } as const
+    expect(operationToWire(index, update)).toMatchObject({
+      ok: true,
+      value: { values: { date_col: "2026-12-25" } },
+    })
+    expect(
+      operationToWire(index, {
+        ...update,
+        expectedValues: { date: "2026-12-25" },
+      })
+    ).toEqual({
+      ok: false,
+      invalid: {
+        code: "command.invalid",
+        path: "expectedValues.date",
+        pathKind: "expectedValues",
       },
     })
   })

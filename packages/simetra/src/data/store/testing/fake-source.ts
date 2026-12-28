@@ -215,6 +215,12 @@ export interface FakeSource {
    */
   postingRefuses: boolean
   /**
+   * The moment the server gives an `autotime` attribute sent as a day without
+   * a time; default — noon of that day in UTC. A day in `expectedValues` is
+   * refused, as T3 refuses it.
+   */
+  momentOf: (day: string) => string
+  /**
    * How the server ends each `run` it serves (`docs/architecture/client-write.md` «Помилки»); `undefined` —
    * its answer. Otherwise the write commits and the answer is lost:
    * `applied` — `command.internal` with `fate: "applied"` (the answer failed
@@ -398,6 +404,8 @@ const tooLarge = () =>
     code: "command.invalid",
     reason: LIMIT_REASONS.responseTooLarge,
   })
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/
 
 /** Місце в переліку текстом фіксованої ширини: порядок тексту — його порядок. */
 const rank = (at: number): string => String(at).padStart(6, "0")
@@ -1080,6 +1088,19 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       })
     }
     const entry = entryOf(op.object)
+    const written = "values" in op ? op.values : undefined
+    const based = "expectedValues" in op ? op.expectedValues : undefined
+    for (const { name } of entry.attributes.filter((a) => a.autotime)) {
+      if (DAY.test(String(based?.[name])))
+        throw new CommandFailure({
+          code: "command.invalid",
+          path: `expectedValues.${name}`,
+          pathKind: "expectedValues",
+        })
+      const given = String(written?.[name])
+      if (DAY.test(given))
+        (written as Record<string, unknown>)[name] = fake.momentOf(given)
+    }
     const posting = op.action === "post" || op.action === "unpost"
     if (
       op.action !== "update" &&
@@ -1538,6 +1559,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       return clock
     },
     postingRefuses: false,
+    momentOf: (day) => `${day}T12:00:00.000000Z`,
     responseRows: init.responseRows ?? Infinity,
     mode: init.mode ?? "auto",
     hold: undefined,

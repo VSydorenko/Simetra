@@ -3,6 +3,7 @@ import {
   COMMAND_ERROR_CODES,
   LIMIT_REASONS,
   POSTING_IN_PROGRESS,
+  RECORD_KEY_TAKEN,
   REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
   type CommandError,
@@ -232,6 +233,13 @@ const EXACT_HINTS: readonly {
       "Send a target that matches, or change the paired attribute, or send null for the reference.",
   },
   {
+    where: { code: "command.constraint", reason: RECORD_KEY_TAKEN },
+    hint:
+      "Nothing was saved, because the document could not be posted: the register named in `object` already has a record with the same values of `attributes`, written by another movement (register.record-key-taken). " +
+      "A register keeps one record per key. " +
+      "Change in the document the values that give these fields (often its date or the attribute behind a dimension) and resend, or unpost the document that wrote the other record.",
+  },
+  {
     where: { code: "command.rejected", operation: "post" },
     hint: "Nothing was saved, because the document could not be posted: a rule of the application refused, its reason is in the error. Fix the input it names and resend. To save a posted document without posting it, send [unpost, update] in one call.",
   },
@@ -253,14 +261,23 @@ const EXACT_HINTS: readonly {
   },
 ]
 
+/** What to do with the text the application gave its refusal; empty without one. */
+const appTextHint = (error: CommandError | undefined): string =>
+  error?.message === undefined
+    ? ""
+    : " The application gave the reason in `error.message`: tell it to the user in their language. " +
+      (error.path === undefined
+        ? "Change the input it speaks of; the same call will be refused again."
+        : "Correct the attribute named in `error.path`; the same call will be refused again.")
+
 /** The hint of an error whose write did not happen, or of a read. */
 const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>
-  EXACT_HINTS.find(
+  (EXACT_HINTS.find(
     ({ where }) =>
       where.code === code &&
       (where.reason === undefined || where.reason === error?.reason) &&
       (where.operation === undefined || where.operation === error?.operation)
-  )?.hint ?? HINTS[code]
+  )?.hint ?? HINTS[code]) + appTextHint(error)
 
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент

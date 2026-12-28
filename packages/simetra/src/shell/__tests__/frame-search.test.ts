@@ -9,9 +9,12 @@ import {
   settleFocus,
 } from "../../ui/__tests__/dialog.support"
 import {
+  HOURS,
   OBJECTS_WITH_RIGHTS,
+  REPORT,
   besidePanel,
   framed,
+  withUse,
   panelTitle,
 } from "./frame.support"
 
@@ -87,6 +90,21 @@ describe("the palette of the frame", () => {
     await choose(`list:${TASK}`)
     expect(o.router.state.location.pathname).toBe("/tasks")
     expect(o.router.state.location.search).toEqual({ q: "t" })
+  })
+
+  it("a report is a line of the sections, never of «Create» or a search in a list", async () => {
+    const o = await framed({
+      objects: OBJECTS,
+      report: true,
+      menu: { Root: ["Work"], Work: [{ type: "object", object: REPORT.id }] },
+      before: withUse,
+    })
+    await shortcut()
+    expect(lines()).toEqual(["theme:light", "theme:dark", `section:${HOURS}`])
+    type("h")
+    expect(lines().filter((one) => one!.startsWith("list:"))).toEqual([])
+    await choose(`section:${HOURS}`)
+    expect(o.router.state.location.pathname).toBe("/hours")
   })
 
   it("Ctrl K opens and closes it, and does nothing over a window; the focus returns", async () => {

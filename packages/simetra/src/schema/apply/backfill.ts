@@ -5,6 +5,7 @@ import {
   unitIdentity,
   withoutLocations,
   type FolderContract,
+  type RegisterKeyContract,
   type SqlParser,
 } from "simetra/compiler"
 import {
@@ -28,6 +29,7 @@ import {
   type WriteTable,
 } from "./promotion/data"
 import { withoutRowTextCasts } from "./promotion/replacements"
+import { addsRegisterPeriod } from "./register-keys"
 import { BACKFILL_SETTINGS, withLocalSettings } from "./settings"
 import {
   backfillAction,
@@ -79,6 +81,8 @@ export interface BackfillInput {
   objects: readonly { id: string; kind: MetadataKind }[]
   /** Довідники з групами бажаної моделі (`CompiledModel.folders`). */
   folders: readonly FolderContract[]
+  /** Регістри з унікальним ключем запису: чия колонка — період. */
+  registers?: readonly RegisterKeyContract[]
   /**
    * Промоція цього плану: `tables` — `tableKey` таблиць одиниці,
    * `dataColumns` — `columnKey` колонок, які пишуть її кроки даних.
@@ -1205,10 +1209,23 @@ export function planBackfills(
       rows,
     }
     if (target.count !== "nulls") {
+      // Період не реквізит: типового значення йому не дати, тож вихід інший
+      const period = addsRegisterPeriod(
+        p.registers ?? [],
+        target.table,
+        target.column
+      )
       refusals.push(
         refusal("plan.not-null-violation", {
           ...params,
-          detail: target.count === "rows" ? "addColumn" : "generated",
+          detail:
+            target.count !== "rows"
+              ? "generated"
+              : period === undefined
+                ? "addColumn"
+                : period.subordinate
+                  ? "registerPeriodSubordinate"
+                  : "registerPeriod",
         })
       )
       continue

@@ -21,11 +21,14 @@ const WIDTHS = {
 export const columnWidth = ({ attribute }: FieldColumn): string =>
   WIDTHS[fieldKind(attribute)]
 
-/** The least width of a row with these columns and the state cell. */
-export const rowWidth = (columns: readonly FieldColumn[]): string =>
+/** The least width of a row with these columns and, with `hasEnd`, its last cell. */
+export const rowWidth = (
+  columns: readonly FieldColumn[],
+  hasEnd: boolean
+): string =>
   `calc(${[
     ...columns.map(columnWidth),
-    "var(--spacing-state)",
-    `${columns.length} * var(--spacing-column-gap)`,
+    ...(hasEnd ? ["var(--spacing-state)"] : []),
+    `${hasEnd ? columns.length : Math.max(columns.length - 1, 0)} * var(--spacing-column-gap)`,
     "2 * var(--spacing-page-x)",
   ].join(" + ")})`

@@ -83,7 +83,12 @@ async function opened(
             writer.perform(object, "unpost", { key: id, ...base }),
         }
   const form = createFormController({
-    target: { new: true, entry, ...(object === TASK ? { scope: S } : {}) },
+    target: {
+      new: true,
+      entry,
+      timezone: "UTC",
+      ...(object === TASK ? { scope: S } : {}),
+    },
     open: (id) =>
       cardReader(made.runtime, {
         object,
@@ -1003,6 +1008,23 @@ describe("типові значення нового рядка", () => {
     expect(o.sent()).toStrictEqual([[{ id, qty: null, tags: [] }]])
     expect(o.lines()).toMatchObject([{ ref: id, qty: null }])
   })
+})
+
+it("нова картка: з утратою доступу причина застосунку зникає разом зі спробою", async () => {
+  const TEXT = "Клієнт закритий"
+  const o = await opened()
+  type(o.form, "title", "secret")
+  o.refuse({
+    code: "command.rejected",
+    reason: "client-closed",
+    fate: "not_applied",
+    message: { uk: TEXT },
+  })
+  await o.save()
+  expect(o.form.getState().error).toMatchObject({ message: { uk: TEXT } })
+  await o.events.accessLost()
+  await settle()
+  expect(JSON.stringify(o.form.getState())).not.toContain(TEXT)
 })
 
 describe("закриття рантайму", () => {

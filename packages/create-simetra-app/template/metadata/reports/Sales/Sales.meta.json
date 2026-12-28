@@ -1,0 +1,157 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/reports.schema.json",
+  "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
+  "kind": "Report",
+  "name": "Sales",
+  "kindLabel": "sales_report",
+  "scope": "none",
+  "title": {
+    "uk": "Продажі",
+    "en": "Sales"
+  },
+  "sources": [
+    {
+      "id": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
+      "name": "sales",
+      "object": {
+        "kind": "AccumulationRegister",
+        "name": "Sales"
+      }
+    }
+  ],
+  "fields": [
+    {
+      "id": "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+      "name": "client",
+      "title": {
+        "uk": "Клієнт",
+        "en": "Client"
+      },
+      "from": {
+        "sales": "client"
+      }
+    },
+    {
+      "id": "4d5d2fa6-7656-479e-b924-3b0a9663387a",
+      "name": "product",
+      "title": {
+        "uk": "Товар",
+        "en": "Product"
+      },
+      "from": {
+        "sales": "product"
+      }
+    }
+  ],
+  "measures": [
+    {
+      "id": "faec7a57-992e-4800-9a8d-5c1b23139601",
+      "name": "quantity",
+      "title": {
+        "uk": "Кількість",
+        "en": "Quantity"
+      },
+      "source": "sales",
+      "resource": "quantity",
+      "value": "turnover"
+    }
+  ],
+  "variants": [
+    {
+      "id": "942ced23-d639-449e-995f-92e15e046e71",
+      "name": "byClient",
+      "title": {
+        "uk": "За клієнтами й товарами",
+        "en": "By client and product"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "parts": [
+        {
+          "rows": [
+            {
+              "groups": [
+                {
+                  "field": "client"
+                },
+                {
+                  "field": "product"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "quantity"
+      ],
+      "screen": [
+        "client",
+        "product"
+      ]
+    },
+    {
+      "id": "d8302227-c8c7-4fe5-af65-5d3e962f7221",
+      "name": "byProduct",
+      "title": {
+        "uk": "За товарами",
+        "en": "By product"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "parts": [
+        {
+          "rows": [
+            {
+              "groups": [
+                {
+                  "field": "product"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "quantity"
+      ],
+      "screen": [
+        "client",
+        "product"
+      ]
+    },
+    {
+      "id": "9df1d9b9-cce4-4f44-b17d-774fd1d6205e",
+      "name": "byBuyer",
+      "title": {
+        "uk": "За клієнтами",
+        "en": "By client"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "parts": [
+        {
+          "rows": [
+            {
+              "groups": [
+                {
+                  "field": "client"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "quantity"
+      ],
+      "screen": [
+        "client",
+        "product"
+      ]
+    }
+  ]
+}

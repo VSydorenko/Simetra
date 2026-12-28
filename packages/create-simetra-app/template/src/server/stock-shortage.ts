@@ -17,5 +17,11 @@ export async function refuseShortage(ctx: PostingContext): Promise<void> {
           resource: "quantity",
           key: { product: row.product },
         },
+        // Та сама відмова й під час скасування приходу, тож поради «зменште
+        // кількість» тут немає
+        message: {
+          uk: "На складі не вистачить товару. Перевірте залишок і кількість у накладних.",
+          en: "There will not be enough goods in stock. Check the balance and the quantities in the documents.",
+        },
       })
 }

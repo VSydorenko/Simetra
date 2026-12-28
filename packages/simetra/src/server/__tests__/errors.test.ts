@@ -793,6 +793,7 @@ describe("mapDatabaseError", () => {
   // користувача.
   it.each([
     "balance-check.isolation",
+    "document-moment.isolation",
     "hierarchy.isolation",
     "principal-key.isolation",
   ])("0A000 %s is command.internal", (message) => {
@@ -842,6 +843,56 @@ describe("mapDatabaseError", () => {
       })
     }
   )
+
+  it("a taken record key names the register, whatever document wrote it", () => {
+    const rates = {
+      kind: "InformationRegister" as const,
+      name: "DocRates",
+    }
+    const key = {
+      register: { id: "00000000-0000-4000-8000-000000000301", ...rates },
+      fields: [{ name: "item" }, { name: "period" }],
+      table: { schema: "public", name: "doc_rates" },
+      constraint: "doc_rates_item_period_key",
+    }
+    // Документ фази — `sample`; регістр пишуть обидва дзеркала, не він
+    const written: RuntimeCatalog = {
+      ...catalog,
+      objects: [
+        object,
+        { ...mirror, recordKeys: [key] },
+        {
+          ...mirror,
+          id: "00000000-0000-4000-8000-000000000003",
+          name: "Third",
+          recordKeys: [key],
+        },
+      ],
+    }
+    const taken = {
+      code: "23505",
+      message: "duplicate key value",
+      connectionLost: false,
+      table: "doc_rates",
+      constraint: "doc_rates_item_period_key",
+      detail: "Key (item, period)=(42, 2026-03-05) already exists.",
+    }
+    const error = mapDatabaseError(taken, written, phase)
+    expect(error).toEqual({
+      code: "command.constraint",
+      kind: "unique",
+      reason: "register.record-key-taken",
+      attributes: ["item", "period"],
+      object: rates,
+    })
+    expect(
+      mapDatabaseError(
+        { ...taken, constraint: "doc_rates_other_key" },
+        written,
+        phase
+      )
+    ).toMatchObject({ code: "command.internal" })
+  })
 
   // `object` — об'єкт знайденої таблиці, не фази: рядок іншого об'єкта
   // (тригер фази) чи відкладене обмеження на `COMMIT`, де фази немає.

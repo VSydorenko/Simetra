@@ -3,6 +3,7 @@ export * from "./operation"
 export * from "./result"
 export * from "./errors"
 export * from "./limits"
+export * from "./reject-message"
 export * from "./session"
 export * from "./read"
 export * from "./period-selection"
@@ -23,7 +24,9 @@ export {
   reportRecorderAvailable,
   reportRecorderInCatalog,
   reportStandardColumns,
+  reportName,
   reportRef,
+  reportSettingsFit,
   reportVariantSettings,
   runtimeReportSchema,
   type CatalogEntryReport,

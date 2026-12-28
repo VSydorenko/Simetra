@@ -8,43 +8,91 @@ import {
   type InterfaceComponent,
   type JsonScalar,
   type Presentation,
+  type ReferenceRole,
+  type RuntimeAttribute,
+  type RuntimeCatalog,
   type RuntimeObject,
 } from "simetra/model"
 import type { CompiledModel, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { objectTarget } from "../reference-targets"
-import { personAttributes } from "./person-attributes"
+import { personAttributes, personRowAttributes } from "./person-attributes"
 import type { IncomingReference } from "./related-lists"
 
 // Перевірки форми (спека UI-1 §5.2). Модель тут уже без помилок: посилання
 // розв'язала стадія 2, і імена вдруге ніхто не шукає.
 
-/** Реквізити, які мусить дати людина, без поля в оголошеній формі. */
+/**
+ * Реквізити, які мусить дати людина, без поля в оголошеній формі чи без
+ * колонки в таблиці своєї ТЧ.
+ */
 function missingRequired(
   model: CompiledModel,
   object: SourceObject,
-  entry: RuntimeObject
+  entry: RuntimeObject,
+  elements: readonly { element: FormElement; pointer: string }[]
 ): Diagnostic[] {
-  const shown = new Set(
+  const missing = (
+    required: ReadonlyMap<string, RuntimeAttribute>,
+    shown: ReadonlySet<string>,
+    pointer: string,
+    params: (id: string) => Record<string, string>
+  ) =>
+    [...required]
+      .filter(([id]) => !shown.has(id))
+      .map(([id, attribute]) =>
+        diagnostic("form.required-missing", object.file, pointer, {
+          kind: object.kind,
+          object: object.name,
+          attribute: attribute.name,
+          // `required` і дата документа — уже при створенні; інакше відмовить лише проведення.
+          requiredOn:
+            attribute.required || attribute.autotime ? "create" : "posting",
+          // Дату документа сервер ставить і сам: у тексту своя причина.
+          ...(attribute.autotime ? { autotime: "yes" } : {}),
+          ...params(id),
+        })
+      )
+
+  const fields = new Set(
     model.references
       .filter(
         (r) => r.from.objectId === object.id && r.role === "presentation.field"
       )
       .map((r) => r.to.id)
   )
-  return [...personAttributes(model, object, entry)]
-    .filter(([id]) => !shown.has(id))
-    .map(([id, { name, required }]) =>
-      diagnostic("form.required-missing", object.file, "/presentation/form", {
-        kind: object.kind,
-        object: object.name,
-        attribute: name,
-        // `required` — уже при створенні; інакше відмовить лише проведення.
-        requiredOn: required ? "create" : "posting",
-        // Стандартний реквізит `filledByCode` не має: порада — лише поле.
-        ...(parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }),
-      })
+  const header = missing(
+    personAttributes(model, object, entry),
+    fields,
+    "/presentation/form",
+    // Стандартний реквізит `filledByCode` не має: порада — лише поле.
+    (id): Record<string, string> =>
+      parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }
+  )
+
+  const rows = elements.flatMap(({ element, pointer }) => {
+    // `table` без колонок показує всі.
+    if (element.type !== "table" || element.children.length === 0) return []
+    const target = (at: string, role: ReferenceRole) =>
+      objectTarget(object, at, role, model.references)
+    const sectionId = target(`${pointer}/section`, "presentation.table")
+    const section = entry.tabularSections.find((s) => s.id === sectionId)
+    if (section === undefined) return []
+    const columns = new Set(
+      element.children.flatMap(
+        (_, i) =>
+          target(`${pointer}/children/${i}/attribute`, "presentation.column") ??
+          []
+      )
     )
+    return missing(
+      personRowAttributes(model, object, section),
+      columns,
+      pointer,
+      () => ({ section: section.name })
+    )
+  })
+  return [...header, ...rows]
 }
 
 function paramDiagnostics(
@@ -198,6 +246,53 @@ export function relatedListDiagnostics(
   })
 }
 
+/**
+ * `report` форми й внесків, чиє поле закріпити записом форми не можна: у якомусь
+ * джерелі воно не посилання на об'єкт форми або має ще й інші види цілі.
+ */
+export function reportElementDiagnostics(
+  model: CompiledModel,
+  object: SourceObject,
+  { reports = [], registers = [] }: RuntimeCatalog
+): Diagnostic[] {
+  const presentation = (object.data as { presentation?: Presentation })
+    .presentation
+  if (presentation === undefined) return []
+  return formElements(presentation).flatMap(({ element, pointer }) => {
+    if (element.type !== "report") return []
+    const target = (key: "report" | "field", role: ReferenceRole) =>
+      objectTarget(object, `${pointer}/${key}`, role, model.references)
+    const report = reports.find(
+      ({ id }) => id === target("report", "presentation.report")
+    )
+    if (report === undefined) return []
+    const fitting = report.fields.filter(({ from }) =>
+      from.every(({ source, attribute }) => {
+        const { register, virtualTable } = report.sources.find(
+          ({ id }) => id === source
+        )!
+        return registers
+          .find(({ id }) => id === register)
+          ?.virtualTables.find(({ kind }) => kind === virtualTable)
+          ?.columns.some(
+            ({ name, ref }) => name === attribute && ref?.object === object.id
+          )
+      })
+    )
+    const field = target("field", "presentation.reportField")
+    if (fitting.some(({ id }) => id === field)) return []
+    return [
+      diagnostic("form.report-field-target", object.file, `${pointer}/field`, {
+        kind: object.kind,
+        object: object.name,
+        report: report.name,
+        field: element.field,
+        fields: fitting.map(({ name }) => name).join(", "),
+      }),
+    ]
+  })
+}
+
 /** Діагностики форми й внесків одного об'єкта. */
 export function formDiagnostics(
   model: CompiledModel,
@@ -256,7 +351,7 @@ export function formDiagnostics(
   // Типову форму будує компілятор і сам ставить усі поля; без запису каталогу
   // об'єкт не йде до клієнта.
   if (presentation.form !== undefined && entry !== undefined) {
-    found.push(...missingRequired(model, object, entry))
+    found.push(...missingRequired(model, object, entry, elements))
   }
   return found
 }

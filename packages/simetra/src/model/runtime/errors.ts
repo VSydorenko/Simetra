@@ -1,6 +1,7 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { RuntimeCatalog } from "./catalog"
 import { COMMAND_CORE_ERRORS } from "./core"
+import type { LocalizedString } from "../schemas/localized-string"
 import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 
@@ -116,6 +117,13 @@ export const LIMIT_REASONS = {
 // Одна стала для трьох: рання відмова T3, мапінг `23503` відкладеного FK
 // реєстратора й фейк сервера T4.
 export const REOPEN_WITHOUT_POST = "reopen-without-post"
+
+/**
+ * The `reason` of `command.constraint` when a movement of a posted document
+ * takes the record key of an information register that another record already
+ * has. `object` is the register and `attributes` are the fields of its key.
+ */
+export const RECORD_KEY_TAKEN = "register.record-key-taken"
 
 /**
  * The `reason` of `command.invalid` when `ctx.run` sends an `update` of a
@@ -284,6 +292,12 @@ interface CommandErrorFields {
    * and the key are physical columns.
    */
   shortage?: Shortage
+  /**
+   * The text of the application for the refusal: only `ctx.reject` gives it,
+   * never a database error. It may hold values of the row, so it goes to the
+   * person and the agent, but not to the events of the technical journal.
+   */
+  message?: LocalizedString
   /**
    * What became of the write (the diagnostic journal spec §5.3): set on every
    * error of a write and only there; it crosses the wire (`wireWriteErrorSchema`).

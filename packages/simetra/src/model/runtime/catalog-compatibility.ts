@@ -229,6 +229,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   // T3 режим у SQL не кладе: старий хост лише покаже старий режим картки,
   // а повторне відкриття судить `operations`.
   saveMode: "notJudged",
+  // Лише назва регістра у відмові: старий хост дасть `command.internal`.
+  recordKeys: "notJudged",
   membership: "equal",
   numbering: "equal",
   documentBody: "equal",
@@ -319,6 +321,9 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   minValue: "notJudged",
   maxValue: "notJudged",
   autonumber: "notJudged",
+  // На відміну від номера, T3 її читає: за нею приймає день без часу й
+  // залишає дату базі, а база без тригера моменту такий рядок відхилила б.
+  autotime: "equal",
   // Суму під рядками рахує екран: T3 ознаки не читає, на дроті її немає.
   total: "notJudged",
   pgType: "equal",
@@ -345,6 +350,8 @@ export const REGISTER_COMPATIBILITY_RULES = {
   kindLabel: "equal",
   title: "notJudged",
   registerType: "equal",
+  // T3 періодичність у SQL не кладе: момент обрізають функції бази.
+  periodicity: "notJudged",
   scopeKind: "equal",
   fields: "registerColumns",
   records: "registerTable",

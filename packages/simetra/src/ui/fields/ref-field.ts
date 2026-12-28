@@ -14,6 +14,7 @@ import {
   useRow,
   useRows,
   type CanAnswer,
+  type UseRowResult,
   type UseRowsInput,
 } from "simetra/data/react"
 import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
@@ -234,7 +235,13 @@ export function useRefLabel(
   value: unknown,
   rowScope: RowScope | null | undefined,
   target: HostTarget | undefined
-): { key: string | null; label: string; right: CanAnswer } {
+): {
+  key: string | null
+  label: string
+  right: CanAnswer
+  /** The read of the record; none without the right or with a given `target`. */
+  card: UseRowResult
+} {
   const object = `${entry.kind}.${entry.name}`
   const key = typeof value === "string" && value !== "" ? value : null
   // Скоуп рядка уточнює право лише там, де ціль ним і звужено.
@@ -263,7 +270,7 @@ export function useRefLabel(
     key === null
       ? ""
       : refLabel(key, reading ? "reading" : (given ?? card.row ?? null), entry)
-  return { key, label, right }
+  return { key, label, right, card }
 }
 
 interface MatchesProps {

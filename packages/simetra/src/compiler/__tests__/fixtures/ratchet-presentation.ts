@@ -37,12 +37,24 @@ function rowSections(owner: string) {
     name: section(depth),
     physicalName: `${owner}_ratchet_rows_${depth}`,
     indexes: [],
-    attributes: CELLS.map((column) => ({
-      id: id(),
-      name: `cell${column}`,
-      physicalName: `cell_${column}`,
-      type: "Integer",
-    })),
+    attributes: [
+      ...CELLS.map((column) => ({
+        id: id(),
+        name: `cell${column}`,
+        physicalName: `cell_${column}`,
+        type: "Integer",
+      })),
+      // `filledByCode` рядка читають лише для обов'язкового реквізиту без
+      // колонки в таблиці.
+      {
+        id: id(),
+        name: "cellFilled",
+        physicalName: "cell_filled",
+        type: "Integer",
+        required: true,
+        filledByCode: true,
+      },
+    ],
   }))
 }
 
@@ -50,7 +62,8 @@ function rowSections(owner: string) {
 function level(
   depth: number,
   names: { fields: readonly string[]; condition: string },
-  related: Json
+  related: Json,
+  report: Json
 ): Json[] {
   const [and, or, not, leaf] = conditions(names.condition)
   // `pinned` і `visibleWhen` на одному елементі — `form.pinned-conditional`,
@@ -58,7 +71,7 @@ function level(
   const common = (visibleWhen: unknown) => ({ movable: true, visibleWhen })
   const pinned = { movable: true, pinned: true }
   const inner =
-    depth + 1 < DEPTHS.length ? level(depth + 1, names, related) : []
+    depth + 1 < DEPTHS.length ? level(depth + 1, names, related, report) : []
   return [
     {
       type: "field",
@@ -67,6 +80,8 @@ function level(
       ...common(and),
     },
     { type: "relatedList", id: id(), ...related, ...common(or) },
+    { type: "report", id: id(), ...report, ...common(not) },
+    { type: "report", id: id(), ...report, ...pinned },
     { type: "slot", id: id(), key: `slot${depth}`, ...common(not) },
     {
       type: "component",
@@ -116,6 +131,8 @@ function level(
 function presentationFor(
   prefix: string,
   related: Json,
+  /** Поле звіту, що називає запис форми. */
+  reportField: string,
   root: readonly Json[],
   base: Json
 ): Json {
@@ -125,6 +142,10 @@ function presentationFor(
   )
   const names = { fields, condition: `${prefix}Rating` }
   const [and, or, not, leaf] = conditions(names.condition)
+  const report = {
+    ...{ title: text("report"), report: ref("Report", "StockFlow") },
+    ...{ field: reportField, variant: "main" },
+  }
   const list = (base.list ?? {}) as Json
   const form = (base.form ?? {}) as { elements?: Json[] }
   return {
@@ -138,7 +159,7 @@ function presentationFor(
       elements: [
         ...(form.elements ?? []),
         ...root,
-        ...level(0, names, related),
+        ...level(0, names, related, report),
       ],
     },
     contributions: [
@@ -149,6 +170,8 @@ function presentationFor(
         visibleWhen: and,
       },
       { type: "relatedList", id: id(), ...related, visibleWhen: or },
+      { type: "report", id: id(), ...report, visibleWhen: or },
+      { type: "report", id: id(), ...report, pinned: true },
       {
         type: "component",
         id: id(),
@@ -201,6 +224,7 @@ function presentationFor(
       },
     ],
     openMode: "window",
+    changeHandler: true,
   }
 }
 
@@ -217,6 +241,15 @@ export function graftPresentation(stage1: FilesStageResult): void {
     stage1.objects.find((o) => o.kind === kind && o.name === name)!.data as Json
   const sale = find("Document", "Sale")
   const item = find("Catalog", "Item")
+  // `changeHandler` вимагає файл коду форми й явне збереження.
+  item.saveMode = "explicit"
+  for (const { file, data } of stage1.objects) {
+    if (data !== sale && data !== item) continue
+    stage1.formFiles.push({
+      file: file.replace(".meta.json", ".form.ts"),
+      ownerFile: file,
+    })
+  }
   for (const [data, prefix] of [
     [sale, "sale"],
     [item, "item"],
@@ -249,10 +282,20 @@ export function graftPresentation(stage1: FilesStageResult): void {
     // Скопійована умова називає реквізит товару, а ціль тут інша.
     choice: { saleOrg: "saleOrg" },
   })
+  // Звіт форми закріплює її запис: виміру й поля на `Sale` у kitchen sink немає.
+  const dimensions = find("AccumulationRegister", "Stock").dimensions as Json[]
+  dimensions.push({
+    ...unshared(dimensions.find((d) => d.name === "item")!),
+    ...{ id: id(), name: "stockSale", physicalName: "stock_sale_id" },
+    ref: ref("Document", "Sale"),
+  })
+  const { fields } = find("Report", "StockFlow") as { fields: Json[] }
+  fields.push({ id: id(), name: "sale", from: { stock: "stockSale" } })
   sale.presentation = unshared(
     presentationFor(
       "sale",
       { object: ref("Document", "Sale"), attribute: "saleBase" },
+      "sale",
       [],
       sale.presentation as Json
     )
@@ -263,6 +306,7 @@ export function graftPresentation(stage1: FilesStageResult): void {
     presentationFor(
       "item",
       { object: ref("Document", "Sale"), attribute: "saleItem" },
+      "item",
       [
         { type: "field", attribute: "code", movable: true },
         { type: "field", attribute: "description", movable: true },

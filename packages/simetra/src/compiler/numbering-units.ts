@@ -1,5 +1,4 @@
 import {
-  KIND_REGISTRY,
   NUMBERING_ERRORS,
   NUMBER_PREFIX_SETTING,
   PLATFORM_SCHEMA,
@@ -36,7 +35,7 @@ import { functionIdentity } from "./sql/identity"
 import type { SqlParser } from "./sql/parse"
 import { generatedUnit, type SqlUnit } from "./sql/units"
 import type { ParsedObject } from "./stages/files"
-import { findStyleFreeColumn } from "./standard-column"
+import { findStyleFreeColumn, numberingDateColumnOf } from "./standard-column"
 import { sqlLiteral } from "./stages/model"
 
 const ASSIGN_LABEL = "simetra_number"
@@ -120,12 +119,6 @@ export function numberedTables(
         )
       return column.name
     }
-    // Колонка дати — за визначенням реєстру виду (імена, а не тип: ефективний
-    // нумератор тут не потрібен).
-    const def = KIND_REGISTRY[object.kind]
-    const dateDef = def
-      .standardColumns(object.data, undefined)
-      .find((d) => d.logicalName === def.numberingDateColumn)
     result.push({
       contract,
       table,
@@ -135,12 +128,7 @@ export function numberedTables(
         ...(contract.periodicity === "None"
           ? {}
           : {
-              date: named(
-                dateDef === undefined
-                  ? undefined
-                  : findStyleFreeColumn(table, dateDef),
-                "date"
-              ),
+              date: named(numberingDateColumnOf(object, table), "date"),
             }),
         ...(contract.scoped
           ? {

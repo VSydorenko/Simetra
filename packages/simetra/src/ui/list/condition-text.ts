@@ -7,11 +7,9 @@ import {
 import { RefView, type FieldColumn } from "../fields"
 import { fieldKind } from "simetra/ui/model"
 import type { RowScope } from "../fields/ref-search"
+import { ValueList } from "../fields/value-list"
 import { useTexts } from "../messages"
 import type { ListCondition } from "./list-address"
-
-/** Скільки вибраних назв показує мітка; решту каже число. */
-const NAMES = 2
 
 /** The value of a condition in words, for its label. */
 export function ConditionText(props: {
@@ -35,15 +33,10 @@ export function ConditionText(props: {
       return [message("filter.contains"), " «", condition.contains, "»"]
     if ("starts" in condition)
       return [message("filter.starts"), " «", condition.starts, "»"]
-    if ("in" in condition) {
-      const rest = condition.in.length - NAMES
+    if ("in" in condition)
       return [
-        ...condition.in
-          .slice(0, NAMES)
-          .flatMap((one, i) => (i === 0 ? [value(one)] : [", ", value(one)])),
-        ...(rest > 0 ? [", ", message("filter.more"), ` ${rest}`] : []),
+        createElement(ValueList, { attribute, values: condition.in, rowScope }),
       ]
-    }
     const { from, to } = condition
     if (to === undefined) return [message("period.start"), " ", value(from)]
     if (from === undefined) return [message("period.end"), " ", value(to)]

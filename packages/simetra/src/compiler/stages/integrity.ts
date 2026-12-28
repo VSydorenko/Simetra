@@ -26,6 +26,7 @@ import {
   type MetadataRef,
   type MovementDecl,
   type PhysicalTable,
+  type Presentation,
   type Project,
   type ReferenceRole,
   type SaveMode,
@@ -42,6 +43,7 @@ import {
   type Diagnostic,
   type RuleCode,
 } from "../diagnostics"
+import { FORM_SUFFIX } from "../companion-files"
 import {
   accepts,
   describeType,
@@ -90,6 +92,7 @@ import { pgNamespaceKeys, type VerbatimUnit } from "../sql/units"
 import {
   PROJECT_FILE,
   objectKey,
+  type FilesStageResult,
   type ParsedFunctionsFile,
   type ParsedObject,
 } from "./files"
@@ -132,18 +135,20 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 /**
  * Ролі посилань інтерфейсу з обмеженою ціллю (спека UI-1 §5.2,
  * «посилання»): вкладена підсистема — `Subsystem`, запит читання — об'єкт зі
- * сховищем, пов'язаний список і об'єкт пункту підсистеми (`object`, `command`)
- * — вид з фактом реєстру `presentation`: іншого клієнтський каталог не тримає.
+ * сховищем, пов'язаний список — вид з фактом реєстру `presentation`, елемент `report` —
+ * звіт, об'єкт
+ * пункту підсистеми — той самий вид або звіт: іншого меню відкрити не може.
  * Елемент `component` називає компонент лише іменем, тож ціль завжди
  * `InterfaceComponent` і сюди не входить.
  */
 const INTERFACE_TARGET_ROLES: Partial<
-  Record<ReferenceRole, MetadataKind | "storage" | "presentation">
+  Record<ReferenceRole, MetadataKind | "storage" | "presentation" | "menu">
 > = {
   "subsystem.nested": "Subsystem",
-  "subsystem.object": "presentation",
+  "subsystem.object": "menu",
   "component.readQuery": "storage",
   "presentation.relatedObject": "presentation",
+  "presentation.report": "Report",
 }
 
 /** Ролі, чия ціль — регістр, у який документ пише рухи (спека §8.2). */
@@ -176,7 +181,8 @@ export function checkIntegrity(
   project: Project,
   sqlUnits: readonly VerbatimUnit[],
   numberings: EffectiveNumberings,
-  functionsFiles: readonly ParsedFunctionsFile[]
+  functionsFiles: readonly ParsedFunctionsFile[],
+  formFiles: FilesStageResult["formFiles"]
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   const style = project.naming.attributeCase
@@ -286,6 +292,7 @@ export function checkIntegrity(
   diagnostics.push(...checkCompositeIndexes(objects, style, numberings))
   diagnostics.push(...checkSearchFields(objects, style, numberings))
   diagnostics.push(...checkSaveMode(objects))
+  diagnostics.push(...checkFormModule(objects, formFiles))
   diagnostics.push(...checkScope(objects, references, scopeKinds, byId, byKey))
   diagnostics.push(...checkPosting(objects, references, byKey, numberings))
   diagnostics.push(...checkSubscriptions(objects, model, style))
@@ -911,7 +918,9 @@ function referenceTargetError(
         ? def.materializes === "table"
         : interfaceTarget === "presentation"
           ? def.presentation === true
-          : target.kind === interfaceTarget
+          : interfaceTarget === "menu"
+            ? def.presentation === true || def.report === true
+            : target.kind === interfaceTarget
     return fits ? undefined : "interface.target-kind"
   }
   // Тригер підписки стоїть на таблиці, тож джерело без неї слухати нічого.
@@ -1781,6 +1790,53 @@ function checkSaveMode(objects: readonly ParsedObject[]): Diagnostic[] {
         { kind: object.kind, object: object.name }
       ),
     ]
+  })
+}
+
+/**
+ * Код форми (спека життєвого циклу §5.5): ключ і файл `<Name>.form.ts` мусять
+ * бути разом, інакше застосунок або не завантажив би форму, або мовчки не
+ * виконав би написаний код. З autosave кожне поле пишеться окремо, тож
+ * залежне значення, пораховане в браузері, розійшлося б із записаним.
+ */
+function checkFormModule(
+  objects: readonly ParsedObject[],
+  formFiles: FilesStageResult["formFiles"]
+): Diagnostic[] {
+  const formOf = new Map(formFiles.map((f) => [f.ownerFile, f.file]))
+  const pointer = "/presentation/changeHandler"
+  return objects.flatMap((object) => {
+    const data = object.data as {
+      presentation?: Presentation
+      saveMode?: SaveMode
+    }
+    const names = { kind: object.kind, object: object.name }
+    const form = formOf.get(object.file)
+    if (data.presentation?.changeHandler === undefined) {
+      if (form === undefined) return []
+      const hasForm = KIND_REGISTRY[object.kind].presentation === true
+      return [
+        diagnostic("form.module-undeclared", form, "", {
+          ...names,
+          hasForm: hasForm ? "yes" : "no",
+        }),
+      ]
+    }
+    const found: Diagnostic[] = []
+    if (form === undefined) {
+      found.push(
+        diagnostic("form.module-missing", object.file, pointer, {
+          ...names,
+          expected: object.file.replace(/\.meta\.json$/, FORM_SUFFIX),
+        })
+      )
+    }
+    if (effectiveSaveMode(object.kind, data) === "autosave") {
+      found.push(
+        diagnostic("form.change-autosave", object.file, pointer, names)
+      )
+    }
+    return found
   })
 }
 

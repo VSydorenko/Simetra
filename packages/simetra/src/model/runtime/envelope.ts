@@ -31,6 +31,7 @@ import {
   issueRowSchemaOf,
   runOperationResultSchema,
 } from "./result"
+import { rejectMessageSchema } from "./reject-message"
 import { rightsValueSchema, rightsVersionSchema } from "./rights-snapshot"
 import { reportSettingsSchema } from "./report"
 import { INTEGER_TEXT, isPlainObject } from "./values"
@@ -154,7 +155,12 @@ export type WireCommandError = z.infer<typeof wireCommandErrorSchema>
  * whether the effect stands (the diagnostic journal spec §5.3).
  */
 export const wireWriteErrorSchema = z
-  .strictObject({ ...wireErrorShape, fate: z.enum(WRITE_FATES) })
+  .strictObject({
+    ...wireErrorShape,
+    fate: z.enum(WRITE_FATES),
+    // Лише запис: читання хуків не має.
+    message: rejectMessageSchema.optional(),
+  })
   .refine(pathComesWithKind, PATH_KIND_ISSUE)
 
 export type WireWriteError = z.infer<typeof wireWriteErrorSchema>

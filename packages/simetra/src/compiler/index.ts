@@ -30,6 +30,7 @@ export {
   type CompiledScopeKind,
   type SourceObject,
 } from "./compile"
+export { OBJECT_CODE_SUFFIXES } from "./companion-files"
 export { accessPolicyNames } from "./access-units"
 export { adoptedLayer } from "./adopted-layer"
 export { readProjectFile } from "./stages/files"
@@ -214,9 +215,11 @@ export type {
   VirtualTableContract,
 } from "./contracts"
 export type { FolderContract } from "./folders"
+export { registerKeyContracts, type RegisterKeyContract } from "./register-keys"
 export type { Presentation, PresentationBlock } from "./presentation"
 export { emitEntityTypes } from "./codegen"
 export { emitInterfaceNames } from "./interface/names"
+export { emitObjectForms } from "./interface/object-forms"
 export {
   entityFields,
   type ElementSource,

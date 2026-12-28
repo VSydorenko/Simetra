@@ -1,5 +1,7 @@
 import {
   LIMIT_REASONS,
+  dayWithoutTime,
+  isMomentOfSentDay,
   operationToWire,
   headerWriteFields,
   isRetryable,
@@ -31,6 +33,7 @@ import {
   isRowKey,
   type PerformableAction,
 } from "./command-package"
+import { bareRefusal } from "./bare-refusal"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, isVersionEpoch, markedSince } from "./epoch"
 import {
@@ -93,6 +96,11 @@ interface Base {
   readonly version: number
   /** The version epoch `version` belongs to; `null` — not known. */
   readonly epoch: string | null
+  /**
+   * The cells `expectedValues` carries: those of the mutation, a day without a
+   * time replaced by the moment of the checked row.
+   */
+  readonly cells: JournalEntry["cells"]
 }
 
 /*
@@ -284,6 +292,18 @@ export interface Overlay {
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
   /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
   erase(object: ObjectName, key: Key): void
+  /**
+   * Inside a `commit`: the slot of the row is gone; `hidden` — its access was
+   * still being checked. The refusals of its key queue, also those yet to
+   * come, then keep only {@link bareRefusal}; the values stay for `retry`.
+   */
+  slotDropped(object: ObjectName, key: Key, hidden: boolean): void
+  /**
+   * Inside a `commit`: a read found no row of a key without a slot. The same as
+   * {@link slotDropped} of a hidden row, except a mutation that creates the row:
+   * until its answer the row is absent by right.
+   */
+  absent(object: ObjectName, key: Key): void
   /** Inside a `commit`: the purge of a pair erased the fields of its key queues. */
   eraseScope(object: ObjectName, scope: string | null): void
   /** Settles every mutation, each key queue whole, and empties the journal. */
@@ -493,7 +513,8 @@ interface JournalEntry {
   content: MutationContent | undefined
   /**
    * The version the attempt sends without a checked cell: the caller's; of a
-   * mark — moved by the own writes it waited for ({@link moveVersions}).
+   * mark and of an edit over a day without a time — moved by the own writes it
+   * waited for ({@link moveVersions}).
    */
   expectedVersion: number
   /**
@@ -504,13 +525,27 @@ interface JournalEntry {
   /**
    * The base cells of the sent fields (`client-write.md` «`update`: база — клітинки й версія»):
    * the caller's `baseValues`; only a refused edit it covers hands its own
-   * over ({@link supersede}). Empty without a base and once erased.
+   * over ({@link supersede}), and a day without a time becomes a moment as the
+   * attempt starts ({@link proceed}). Empty without a base and once erased.
    */
   cells: ReadonlyMap<string, unknown>
+  /**
+   * An own write of this queue sent every day without a time among the cells,
+   * and `expectedVersion` is a version own writes left: only then the time of
+   * the row of that version is the one the server gave that day
+   * ({@link moveVersions}, {@link against}).
+   */
+  overOwnDay: boolean
   /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
   readonly based: boolean
   state: JournalState
   error: CommandError | undefined
+  /**
+   * The slot of the row was last dropped while `hidden`, or a read found no
+   * row after it: until a slot stands again nobody confirmed the access, so a
+   * refusal, also a later one, is {@link bareRefusal}.
+   */
+  concealed: boolean
   attempt: Attempt
   /** Row mutation views by the {@link actionsKey} they were built for. */
   readonly views: Map<string, RowMutation>
@@ -588,10 +623,10 @@ export type ActionTable = {
 }
 
 /**
- * The facts of the store row that change the actions of a journal state:
- * `removed` for `queued` and `pending` (`cancel`),
- * values shown for `failed` and `conflict` (`retry`, `overwrite`), none for
- * `unknown` (`dismiss` in every variant).
+ * The facts of the store row that change what a journal state gives:
+ * `removed` for `queued` and `pending` (`cancel`), values shown for the
+ * states with a refusal: its actions (`retry`, `overwrite`) and whether its
+ * error is whole ({@link bareRefusal}).
  */
 function actionsKey(
   state: JournalEntry["state"],
@@ -604,9 +639,8 @@ function actionsKey(
       return removed ? "removed" : "kept"
     case "failed":
     case "conflict":
-      return removed || hidden ? "no-values" : "values"
     case "unknown":
-      return "any"
+      return removed || hidden ? "no-values" : "values"
   }
 }
 
@@ -711,6 +745,8 @@ export function createOverlay(deps: {
   session: Session
   source: StoreSource
   index: CatalogIndex
+  /** The time zone of the project. */
+  timezone: string
   objectOf(name: ObjectName): ObjectState
   rowViews: RowViews
   /** `CoreSession.commit`: the writer is the only way to write the store. */
@@ -749,7 +785,7 @@ export function createOverlay(deps: {
   /** Deliberate defects of the model test's self-check. */
   defects?: Defects
 }): Overlay {
-  const { session, source, index, objectOf, rowViews } = deps
+  const { session, source, index, timezone, objectOf, rowViews } = deps
   // Спроби, стартовані всередині `commit`, ідуть на транспорт лише після
   // нього: область запису транспорту не кличе. Свій `commit` шле одразу по
   // виході, чужий (осідання перечитування) — мікрозадачею.
@@ -1138,9 +1174,11 @@ export function createOverlay(deps: {
             }
           : {
               ok: false,
+              // Мутації в журналі вже немає, тож стирання її не знайде.
               error:
-                attempt.refusal ??
-                erasedError(ident(entry.action), ident(entry.object)),
+                attempt.refusal === undefined
+                  ? erasedError(ident(entry.action), ident(entry.object))
+                  : bareRefusal(attempt.refusal),
             },
     })
     if (current !== undefined) release(entry, attempt)
@@ -1213,9 +1251,11 @@ export function createOverlay(deps: {
       callEpoch: session.versions.current(),
       ...spec,
       policy: "await",
+      overOwnDay: false,
       // Стан до старту: передачу бази судять раніше, ніж `begin`.
       state: "queued",
       error: undefined,
+      concealed: false,
       attempt,
       views: new Map(),
       carried: new Map(),
@@ -1313,12 +1353,51 @@ export function createOverlay(deps: {
   }
 
   /**
+   * Whether a refusal of the entry may be shown whole: its row gives values.
+   * Without a slot (a `create`, a write with no view) nothing hides it, unless
+   * the entry is `concealed`.
+   */
+  const showsValues = ({ object, key, concealed }: JournalEntry): boolean => {
+    const e = objectOf(object).rows.get(key)
+    return e === undefined
+      ? !concealed
+      : e.removed === undefined && e.stale.hidden === undefined
+  }
+
+  /** Until a slot stands again, the refusals of the entry are bare. */
+  const conceal = (entry: JournalEntry): void => {
+    entry.concealed = true
+    if (entry.error === undefined) return
+    entry.error = bareRefusal(entry.error)
+    stripResult(entry.attempt)
+    changed(entry)
+  }
+
+  /**
+   * Leaves of the result of an attempt only what an erased refusal keeps
+   * ({@link bareRefusal}): its status outside the journal reads the result,
+   * and no later erasure finds an attempt that left or was replaced. What
+   * `settled` already gave is its holder's.
+   */
+  function stripResult(attempt: Attempt) {
+    const { result } = attempt
+    if (result === undefined || result.ok || result.error instanceof DataError)
+      return
+    attempt.result = Object.freeze({
+      ok: false,
+      error: bareRefusal(result.error),
+    })
+    attempt.outside.cache = undefined
+  }
+
+  /**
    * Inside a `commit`: the one exit of an entry from its key queue (one
    * notification with the row). The judge of the own write, the release of
    * the key are the caller's: they differ by the place of the exit, not by
    * its kind.
    */
   function leave(entry: JournalEntry, kind: ExitKind) {
+    stripResult(entry.attempt)
     const queue = queueOf(entry.object, entry.key)
     const at = queue?.entries.indexOf(entry) ?? -1
     // Запис виходить один раз: повторний вихід не міняє ні виду, ні лічильника.
@@ -1344,16 +1423,36 @@ export function createOverlay(deps: {
       entry.content = undefined
   }
 
+  const isDay = (entry: CatalogEntry, field: string, value: unknown) => {
+    const attribute = entry.attributes.find((a) => a.name === field)
+    return (
+      attribute !== undefined && dayWithoutTime(attribute, value) !== undefined
+    )
+  }
+  /** Дні без часу серед клітинок: людина бачила власний запис, що ще летів. */
+  const dayCells = ({ object, cells }: JournalEntry) =>
+    [...cells].filter(([field, cell]) =>
+      isDay(objectOf(object).entry, field, cell)
+    )
+  const sentDaysOf = (written: JournalEntry, next: JournalEntry) =>
+    dayCells(next).every(([field, day]) => headerOf(written)[field] === day)
+
   /**
    * Inside a `commit`: the one rule of the version in the key queue
-   * (`client-write.md` «Черга ключа запису й доказ бази»): only a mark moves,
-   * it writes no field. An own `ok` write took the row from `before` to
-   * `after`, so a newer mark still waiting that was made over `before` in the
-   * epoch of the answer (`callEpoch`, also one the caller gave) sends `after`.
-   * A foreign change leaves `before` unequal, and the server refuses the
-   * caller's version honestly. An `update` never moves: with a base its
-   * checked cells choose the version, without one the caller's version is all
-   * that shows the server a value its author has not seen.
+   * (`client-write.md` «Черга ключа запису й доказ бази»): only a mark and
+   * an edit over a day without a time move. An own `ok` write took the row from
+   * `before` to `after`, so a newer one still waiting that was made over
+   * `before` in the epoch of the answer (`callEpoch`, also one the caller gave)
+   * takes `after`. A foreign change leaves `before` unequal, and the server
+   * refuses the caller's version honestly. A mark writes no field. A day has no
+   * moment to compare until the write that sent it gives it one, so only that
+   * write vouches for the time of the row it left (`overOwnDay`), and the own
+   * writes after it carry that on. The version of the caller vouches for
+   * nothing: its row may already hold a foreign time while the own answer still
+   * travels.
+   * Another `update` never moves: with a base its checked cells choose the
+   * version, without one the caller's version is all that shows the server a
+   * value its author has not seen.
    */
   function moveVersions(entry: JournalEntry, attempt: Attempt) {
     // Без епохи сесії невідомо, над якою версією зроблено позначку в черзі.
@@ -1365,11 +1464,13 @@ export function createOverlay(deps: {
       if (
         newer &&
         next.state === "queued" &&
-        next.action === "markDeletion" &&
+        (next.action === "markDeletion" || dayCells(next).length > 0) &&
         next.callEpoch === session.versions.current() &&
         next.expectedVersion === attempt.written?.before
-      )
+      ) {
         next.expectedVersion = after
+        next.overOwnDay ||= sentDaysOf(entry, next)
+      }
       // Старша — повторена, поки ця летіла: свою версію вона лишає.
       newer ||= next === entry
     }
@@ -1440,13 +1541,24 @@ export function createOverlay(deps: {
         // `release`, — тож суд має куди стати.
         if (outcome.confirmed !== undefined) confirmed(entry, outcome.confirmed)
         break
-      case "refused":
+      case "refused": {
+        // Значення стерто, доки відповідь летіла, чи прихований рядок покинув
+        // сховище: повної відмови вже ніхто не поверне на екран.
+        const slot = objectOf(entry.object).rows.get(entry.key)
+        const error =
+          entry.content === undefined || (slot === undefined && entry.concealed)
+            ? bareRefusal(outcome.error)
+            : outcome.error
         entry.state = outcome.state
-        entry.error = outcome.error
-        attempt.resolve({ ok: false, error: outcome.error })
+        entry.error = error
+        attempt.resolve({
+          ok: false,
+          error: showsValues(entry) ? error : bareRefusal(error),
+        })
         changed(entry)
         supersede(entry.object, entry.key)
         break
+      }
       case "erased":
       case "closed": {
         // Стерта не має значень, тож ні `retry`, ні «Перезаписати»; за
@@ -1556,7 +1668,9 @@ export function createOverlay(deps: {
   /**
    * Whether a field given to `update` equals its base in the wire form of its
    * type (`operationToWire`). A value or a base that has no wire form equals
-   * nothing: the field is sent, and its attempt gives the refusal.
+   * nothing: the field is sent, and its attempt gives the refusal. A day
+   * without a time equals only a base that is the same day: over a moment it
+   * asks for a new time.
    */
   function equalsBase(
     o: ObjectState,
@@ -1564,6 +1678,9 @@ export function createOverlay(deps: {
     value: unknown,
     base: unknown
   ): boolean {
+    // База-день — власна правка, що ще летить: дроту такої бази немає, а той
+    // самий день удруге переписав би час, який вона дістане.
+    if (isDay(o.entry, field, base)) return value === base
     // Поле окремо: одне значення без форми дроту не вирішує за решту. Форму
     // порівнюють закодованою, бо `5n` і `"5"` — те саме `BigInt`, а рівні
     // значення чужого типу — помилка викликача, а не «без змін».
@@ -1603,6 +1720,8 @@ export function createOverlay(deps: {
     for (const entry of [...queue.entries]) {
       if (entry.content === undefined) continue
       entry.content = undefined
+      if (entry.error !== undefined) entry.error = bareRefusal(entry.error)
+      stripResult(entry.attempt)
       // Стертої бази не дістає ніхто: права на ці значення вже немає.
       entry.cells = new Map()
       if (entry.state === "queued")
@@ -1622,7 +1741,9 @@ export function createOverlay(deps: {
    * or a value of the row the catalog does not know; `checked` — every
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
    * nothing); the version and its epoch are the row's only when every cell is
-   * checked, else the mutation's own.
+   * checked, else the mutation's own. A day without a time equals a moment of
+   * that day only in the row an own write left (`overOwnDay`): in another one
+   * the time may be a foreign change.
    */
   function against(
     entry: JournalEntry,
@@ -1636,16 +1757,33 @@ export function createOverlay(deps: {
       checked: entry.cells.size === 0,
       version: entry.expectedVersion,
       epoch: entry.callEpoch,
+      cells: entry.cells,
     }
     if (row === undefined || entry.cells.size === 0) return caller
+    const { attributes } = objectOf(entry.object).entry
+    const isOwnRow =
+      entry.overOwnDay &&
+      row.version === entry.expectedVersion &&
+      (row.versionEpoch ?? null) === entry.callEpoch
+    const cells = new Map(entry.cells)
     let checked = 0
     for (const [field, cell] of entry.cells) {
       if (!Object.hasOwn(row.values, field) || !fresh(field)) continue
       const value = row.values[field]
       // Невідоме каталогу (`undefined`) не дорівнює нічому, навіть такій самій
       // клітинці: за нею може стояти інше чуже значення.
-      if (value === undefined || !equalValue(value, cell))
+      const attribute = attributes.find((a) => a.name === field)
+      if (
+        value === undefined ||
+        !(
+          equalValue(value, cell) ||
+          (isOwnRow &&
+            attribute !== undefined &&
+            isMomentOfSentDay(attribute, cell, value, timezone))
+        )
+      )
         return { ...caller, diverged: true }
+      cells.set(field, value)
       checked++
     }
     if (checked !== entry.cells.size) return caller
@@ -1654,6 +1792,7 @@ export function createOverlay(deps: {
       checked: true,
       version: row.version,
       epoch: row.versionEpoch ?? null,
+      cells,
     }
   }
 
@@ -2299,6 +2438,7 @@ export function createOverlay(deps: {
     }
     attempt.version = base.version
     attempt.epoch = base.epoch
+    entry.cells = base.cells
     entry.state = "pending"
     queueFor(entry.object, entry.key).busy = attempt
     changed(entry)
@@ -2429,6 +2569,10 @@ export function createOverlay(deps: {
     let view = entry.views.get(flags)
     if (view !== undefined) return view
     const id = attempt.id
+    // Рядок без значень не віддає й тексту: доступ до нього ще перевіряється.
+    // Повну відмову запис тримає: підтверджений рядок показує її знову.
+    const errorOf = () =>
+      removed || hidden ? bareRefusal(entry.error!) : entry.error!
     switch (state) {
       case "queued":
       case "pending":
@@ -2444,7 +2588,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
         break
@@ -2452,7 +2596,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
         break
@@ -2460,7 +2604,7 @@ export function createOverlay(deps: {
         view = Object.freeze({
           id,
           state,
-          error: entry.error!,
+          error: errorOf(),
           ...actionsOf(state, entry, removed, hidden),
         })
     }
@@ -2595,6 +2739,7 @@ export function createOverlay(deps: {
     commit(() => {
       // Повтор — нова мутація: стан відмови осідає термінальним.
       recordAction(attempt.outside)
+      stripResult(attempt)
       if (admitted.answer !== "queue") {
         begin(entry, next)
         return
@@ -2931,6 +3076,18 @@ export function createOverlay(deps: {
       if (queue !== undefined) eraseQueue(object, key, queue)
     },
 
+    slotDropped(object, key, hidden) {
+      for (const entry of queueOf(object, key)?.entries ?? []) {
+        if (hidden) conceal(entry)
+        else entry.concealed = false
+      }
+    },
+
+    absent(object, key) {
+      for (const entry of queueOf(object, key)?.entries ?? [])
+        if (!entry.creates) conceal(entry)
+    },
+
     eraseScope(object, scope) {
       // Скоуп — факт ключа, а не запису: черга, чий хоч один запис може
       // бути в парі (скоуп спроби той самий чи невідомий), стирається вся.
@@ -2970,6 +3127,7 @@ export function createOverlay(deps: {
           state: "dropped",
           error: errorOf(entry.attempt),
         })
+        stripResult(entry.attempt)
         entry.content = undefined
       }
       for (const attempt of [...unsettled]) {

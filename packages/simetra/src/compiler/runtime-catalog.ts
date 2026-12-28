@@ -70,6 +70,7 @@ import {
 import { present } from "./present"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
+import { registerKeyContracts } from "./register-keys"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
 import {
   PRINCIPAL_KEY_PUT_FUNCTION,
@@ -84,7 +85,7 @@ import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
 import { resolveSearch } from "./search-fields"
-import { findStandardColumn } from "./standard-column"
+import { findStandardColumn, numberingDateColumnOf } from "./standard-column"
 
 /** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
 function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
@@ -373,6 +374,7 @@ function registersOf(
     const data = object.data as Record<string, unknown> & {
       kindLabel?: string
       registerType?: RuntimeRegister["registerType"]
+      periodicity?: RuntimeRegister["periodicity"]
     }
     // Ролі — за полем метаданих, у якому лежить елемент.
     const roles = new Map<string, RuntimeRegister["fields"][number]["role"]>()
@@ -544,6 +546,7 @@ function registersOf(
       ...(data.registerType === undefined
         ? {}
         : { registerType: data.registerType }),
+      ...present("periodicity", data.periodicity),
       ...(access.scope === undefined
         ? {}
         : { scopeKind: access.scope.scopeKindId }),
@@ -820,6 +823,7 @@ function runtimeObject(
         numbered: facts.model.contracts.numbering.find(
           (n) => n.objectId === object.id && n.autonumber
         )?.column,
+        timed: numberingDateColumnOf(object, table)?.name,
       },
       // Мітки стандартних реквізитів — з проєкції подання, не з файлу вдруге.
       overrides: block?.standardAttributes,
@@ -852,6 +856,7 @@ function runtimeObject(
       object.kind,
       object.data as { saveMode?: SaveMode }
     ),
+    ...recordKeysOf(object.id, facts.model),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : {
@@ -922,7 +927,7 @@ function runtimeObject(
                 .filter((r) => r.sectionId === source.id)
                 .flatMap((r) => r.columns.flatMap((c) => c.columns))
             ),
-            hints: { numbered: undefined },
+            hints: { numbered: undefined, timed: undefined },
             overrides: block?.sections?.find((b) => b.sectionId === source.id)
               ?.standardAttributes,
           },
@@ -1208,6 +1213,68 @@ function operationsOf(
 }
 
 /**
+ * Ключі запису підлеглих регістрів, у які документ пише рухи: запису в
+ * `registers` такий регістр не має, а відмова зайнятого ключа мусить його назвати.
+ */
+function recordKeysOf(
+  documentId: string,
+  model: CompiledModel
+): Pick<RuntimeObject, "recordKeys"> {
+  const written = new Set(
+    model.contracts.posting
+      .find((p) => p.documentId === documentId)
+      ?.movements.map((m) => m.registerId)
+  )
+  const recordKeys = registerKeyContracts(model).flatMap(
+    ({ registerId, subordinate, table: at, key }) => {
+      // Ключ без полів назвати нічим: такий регістр тримає один запис
+      if (!subordinate || !key?.columns.length || !written.has(registerId))
+        return []
+      const register = must(
+        model.objects.find((o) => o.id === registerId),
+        registerId
+      )
+      const table = must(
+        model.physical.tables.find(
+          (t): t is ObjectTable =>
+            isObjectTable(t) && t.schema === at.schema && t.name === at.name
+        ),
+        at.name
+      )
+      const entity = must(objectEntity(model, register), register.name)
+      const fields = entityFields(model, table, {
+        standard: entity.standard,
+        elements: entity.elements,
+      })
+      return [
+        {
+          register: {
+            id: registerId,
+            kind: register.kind,
+            name: register.name,
+            ...present("title", labelsOf(register.data).title),
+          },
+          table: { schema: at.schema, name: at.name },
+          constraint: key.constraint,
+          // У порядку ключа: виміри, далі період. Пара — одне поле: ключ
+          // називає обидві її колонки.
+          fields: key.columns
+            .flatMap((c) => fields.filter((f) => f.columns[0] === c))
+            .map((f) => ({
+              name: f.name,
+              ...present(
+                "title",
+                f.standard?.title ?? labelsOf(f.element).title
+              ),
+            })),
+        },
+      ]
+    }
+  )
+  return recordKeys.length === 0 ? {} : { recordKeys }
+}
+
+/**
  * `post` і `unpost` документа з рухами (`docs/architecture/posting.md` «Ядра
  * проведення»): контекст — дія з тим самим іменем, `reopen` працює в контексті
  * `unpost`. Регістри в `post` — ті, що мають запис у розділі `registers` (за
@@ -1346,9 +1413,12 @@ function attributes(
     /**
      * Підказки вводу (межі числа, автонумерація) — лише реквізитам об'єкта:
      * міра регістра буває від'ємною. `numbered` — колонка номера, який дає
-     * система.
+     * система, `timed` — колонка дати, якій система дає час.
      */
-    hints?: { readonly numbered: string | undefined }
+    hints?: {
+      readonly numbered: string | undefined
+      readonly timed: string | undefined
+    }
     /** Перевизначення міток стандартних реквізитів за канонічним іменем. */
     overrides?: PresentationBlock["standardAttributes"]
   },
@@ -1430,6 +1500,8 @@ function attributes(
         ? refOf(table, column.name, value?.crossScope, facts)
         : undefined
     const choice = choiceConditions(field.element?.choice, row)
+    const autotime =
+      keys.hints?.timed !== undefined && field.columns[0] === keys.hints.timed
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
       name: field.name,
@@ -1440,9 +1512,14 @@ function attributes(
       type: standardRef && ref !== undefined ? "Ref" : (value?.type ?? "Raw"),
       ...(value?.array === true ? { array: true as const } : {}),
       // Обов'язковість — лише для того, що команда сама вставляє: решту
-      // заповнює база чи платформа.
+      // заповнює база чи платформа. Дату документа — теж база: колонка без
+      // типового значення, але порожню заповнює тригер моменту.
       required:
-        insert && field.notNull && !field.hasDefault && !field.generated,
+        insert &&
+        field.notNull &&
+        !field.hasDefault &&
+        !field.generated &&
+        !autotime,
       ...(field.notNull ? { notNull: true as const } : {}),
       ...(field.columns.some((c) => keys.requiredOnPost.has(c))
         ? { requiredOnPost: true as const }
@@ -1460,6 +1537,7 @@ function attributes(
             ...(field.columns[0] === keys.hints.numbered
               ? { autonumber: true as const }
               : {}),
+            ...(autotime ? { autotime: true as const } : {}),
           }),
       ...present("total", field.element?.total),
       ...(value?.type === "String" && value.length !== undefined

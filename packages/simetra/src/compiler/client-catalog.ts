@@ -38,6 +38,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   ...present("maxValue", a.maxValue),
   ...present("total", a.total),
   ...present("autonumber", a.autonumber),
+  ...present("autotime", a.autotime),
   ...present("maxLength", a.maxLength),
   ...present("precision", a.precision),
   ...present("scale", a.scale),
@@ -97,6 +98,11 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("presentation", o.presentation),
   ...present("search", o.search),
   saveMode: o.saveMode,
+  // Без таблиці й обмеження: вони лише для T3.
+  ...present(
+    "recordKeys",
+    o.recordKeys?.map(({ register, fields }) => ({ register, fields }))
+  ),
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
 })
@@ -114,6 +120,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   kindLabel: r.kindLabel,
   ...present("title", r.title),
   ...present("registerType", r.registerType),
+  ...present("periodicity", r.periodicity),
   ...present("scopeKind", r.scopeKind),
   fields: r.fields.map((f) => ({ ...attributeOf(f), role: f.role })),
   ...present("records", r.records && registerTableOf(r.records)),

@@ -7,18 +7,20 @@ import {
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
   type CatalogEntrySection,
+  type CatalogRecordKey,
 } from "./catalog"
 import { reportRef, type CatalogEntryReport } from "./catalog-report"
 import type {
   WireChange,
   WireCommandError,
+  WireWriteError,
   WireOperation,
   WireReadPart,
   WireReadQuery,
   WireReadResult,
   WireServerReadQuery,
 } from "./envelope"
-import type { CommandError, ErrorPathKind, WriteFate } from "./errors"
+import type { CommandError, ErrorPathKind } from "./errors"
 import type {
   CatalogInterfaceObject,
   InterfaceCatalog,
@@ -40,6 +42,7 @@ import {
   INTEGER_TEXT,
   encodeItemValue,
   encodePair,
+  encodeWrittenValue,
   isNonNegativeInteger,
   isPlainObject,
 } from "./values"
@@ -120,6 +123,12 @@ export interface CatalogIndex {
    */
   readonly reportById: ReadonlyMap<string, CatalogReport>
   readonly reportByName: ReadonlyMap<string, CatalogReport>
+  /**
+   * Registers a document writes by posting that have no entry of their own:
+   * only a refusal names one, so they are not targets either.
+   */
+  readonly recordKeyById: ReadonlyMap<string, CatalogRecordKey>
+  readonly recordKeyByName: ReadonlyMap<string, CatalogRecordKey>
   /** How the objects are shown, by the object id; empty without the section. */
   readonly presentationById: ReadonlyMap<string, CatalogInterfaceObject>
 }
@@ -204,9 +213,13 @@ export function catalogIndex(
     ref: Object.freeze(reportRef(report)),
     readHash: report.readHash,
   }))
+  // Той самий регістр у кількох документах — той самий запис.
+  const recordKeys = objects.flatMap((o) => o.recordKeys ?? [])
   return {
     targetById,
     targetByName,
+    recordKeyById: new Map(recordKeys.map((k) => [k.register.id, k])),
+    recordKeyByName: new Map(recordKeys.map((k) => [refKey(k.register), k])),
     reportById: new Map(reportEntries.map((r) => [r.id, r])),
     reportByName: new Map(reportEntries.map((r) => [refKey(r.ref), r])),
     byId: new Map(objects.map((o) => [o.id, o])),
@@ -291,6 +304,11 @@ interface Level {
   prefix: string
   /** Вид шляху реквізитів рівня: шапка й ТЧ — `attribute`, решта — свій. */
   pathKind: ErrorPathKind
+  /**
+   * Рівень несе значення для запису шапки: лише тут дата документа буває днем
+   * без часу. База CAS і рядки ТЧ його не мають.
+   */
+  day?: true
   /** Де шукалося ім'я — для `unknown`. */
   where: { object: string; section?: string }
 }
@@ -317,7 +335,7 @@ function levelToWire(
   containerKind: ErrorPathKind
 ): Row {
   if (!isPlainObject(record)) return refuseInvalid(path, containerKind)
-  const { plain, attributes, prefix, pathKind, where } = level
+  const { plain, attributes, prefix, pathKind, day, where } = level
   // Спершу невідомі імена: це дефект T4, і він важливіший за значення.
   for (const key of Object.keys(record)) {
     if (
@@ -334,7 +352,7 @@ function levelToWire(
   for (const attribute of attributes) {
     // Відсутнє лишається відсутнім (В9): ядро лишає старе значення.
     if (!own(record, attribute.name)) continue
-    const encoded = encodeItemValue(
+    const encoded = (day === true ? encodeWrittenValue : encodeItemValue)(
       attribute,
       record[attribute.name],
       `${prefix}${attribute.name}`,
@@ -405,8 +423,9 @@ const memberLevel = (membership: CatalogEntry): Level => ({
 /**
  * Maps a logical operation to its wire form (T4): the object becomes its
  * UUID, names become physical columns and section ids, values go through
- * `encodeItemValue` (a pair becomes two columns, an enumeration its label).
- * A name outside the catalog is `unknown`; a value `encodeItemValue`
+ * `encodeItemValue` (a pair becomes two columns, an enumeration its label); a
+ * day without a time passes in `values` as it is ({@link encodeWrittenValue}).
+ * A name outside the catalog is `unknown`; a value the codec
  * refuses is `invalid` with the logical path. A field absent from the input
  * stays absent.
  */
@@ -426,6 +445,7 @@ export function operationToWire(
           attributes: entry.attributes,
           prefix: "",
           pathKind: "attribute",
+          day: true,
           where: { object: entry.id },
         },
         op.values,
@@ -658,10 +678,12 @@ export function operationFromWire(
 
 /**
  * An error in wire form as the mappers see it: the read form plus the `fate`
- * of a write, which they keep untouched (`wireWriteErrorSchema` requires it,
- * `wireCommandErrorSchema` refuses it).
+ * and the
+ * `message` of a write, which they keep untouched (`wireCommandErrorSchema`
+ * refuses both).
  */
-export type WireMappedError = WireCommandError & { fate?: WriteFate }
+export type WireMappedError = WireCommandError &
+  Partial<Pick<WireWriteError, "fate" | "message">>
 
 /**
  * Maps a command error to its wire form: `object` becomes its UUID, `path`
@@ -690,7 +712,8 @@ export function errorToWire(
     entry?.id ??
     (object === undefined
       ? undefined
-      : index.reportByName.get(refKey(object))?.id)
+      : (index.reportByName.get(refKey(object))?.id ??
+        index.recordKeyByName.get(refKey(object))?.register.id))
   return {
     ...rest,
     ...(id === undefined ? {} : { object: id }),
@@ -703,6 +726,11 @@ export function errorToWire(
       : { shortage: shortageToWire(index, shortage) }),
   }
 }
+
+const recordKeyRef = (
+  key: CatalogRecordKey | undefined
+): MetadataRef | undefined =>
+  key && { kind: key.register.kind, name: key.register.name }
 
 /** The inverse of {@link errorToWire}. */
 export function errorFromWire(
@@ -717,7 +745,10 @@ export function errorFromWire(
     shortage === undefined ? undefined : shortageFromWire(index, shortage)
   const ref =
     entry?.ref ??
-    (object === undefined ? undefined : index.reportById.get(object)?.ref)
+    (object === undefined
+      ? undefined
+      : (index.reportById.get(object)?.ref ??
+        recordKeyRef(index.recordKeyById.get(object))))
   const common = {
     ...rest,
     ...(logical === undefined ? {} : { shortage: logical }),

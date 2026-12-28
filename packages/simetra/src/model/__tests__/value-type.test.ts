@@ -4,6 +4,7 @@ import {
   LOGICAL_TYPES,
   valueTypeShape,
   refineValueType,
+  multiplyDecimals,
   sumDecimals,
 } from "../schemas/value-type"
 import {
@@ -785,5 +786,34 @@ describe("sumDecimals", () => {
     ["a text", ["1", "12 pcs"], undefined],
   ])("%s", (_, values, expected) => {
     expect(sumDecimals(values)).toBe(expected)
+  })
+})
+
+describe("multiplyDecimals", () => {
+  it.each<
+    [string, number | string, number | string, number, string | undefined]
+  >([
+    ["exact, not a double", "1.1", "1.1", 2, "1.21"],
+    ["a JS number that is not exact in binary", 1.005, 1, 2, "1.01"],
+    ["pads the fraction to the scale", 2, "3", 2, "6.00"],
+    ["one negative factor", "-2", "1.5", 1, "-3.0"],
+    ["two negative factors", "-2", "-1.5", 1, "3.0"],
+    ["below a half goes to zero", "0.1249", "1", 2, "0.12"],
+    ["a half goes up", "0.125", "1", 2, "0.13"],
+    ["a negative half goes away from zero", "-0.125", "1", 2, "-0.13"],
+    ["scale 0, a half", "2.5", "1", 0, "3"],
+    ["scale 0, a negative half", "-2.5", "1", 0, "-3"],
+    ["a product above 2^53", "9007199254740993", "3", 0, "27021597764222979"],
+    ["an exponent", 1e21, 1e-7, 1, "100000000000000.0"],
+    ["an exponent in a text", "1.5e3", "2E-1", 0, "300"],
+    ["zero has no sign", "-0", "5", 2, "0.00"],
+    ["a negative rounded to zero has no sign", "-0.001", "1", 2, "0.00"],
+    ["NaN", "NaN", "1", 2, undefined],
+    ["a JS infinity", 1, Infinity, 2, undefined],
+    ["an empty text", "", "1", 2, undefined],
+    ["a text", "1", "12 pcs", 2, undefined],
+  ])("%s", (_, a, b, scale, expected) => {
+    expect(multiplyDecimals(a, b, scale)).toBe(expected)
+    expect(multiplyDecimals(b, a, scale)).toBe(expected)
   })
 })

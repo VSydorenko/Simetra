@@ -423,6 +423,7 @@ describe("the filter compares, the journal decides an own exit (rows 7, 8)", () 
     const core = createCore({
       subject: "u1",
       sortLanguage: "en-US",
+      timezone: "UTC",
       source: createCoreSource(
         () => fake.adapter,
         fake.index,
