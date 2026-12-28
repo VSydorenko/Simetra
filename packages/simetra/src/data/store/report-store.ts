@@ -1,8 +1,6 @@
 import {
   CommandFailure,
-  reportLookSchema,
   reportSettingsFit,
-  reportSettingsSchema,
   reportVariantSettings,
   type CatalogEntryReport,
   type CommandError,
@@ -53,26 +51,6 @@ export interface ReportChoice {
   readonly off?: ReportFilters | undefined
   /** The parts of the look the person changed; never sent. */
   readonly look?: ReportLook | undefined
-}
-
-/**
- * A choice kept outside the runtime — on the device or in the state of a move;
- * `undefined` — its settings are of no known form. What is only beside them is
- * dropped alone. Whether the report still has what is named, the store judges.
- */
-export function readReportChoice(value: unknown): ReportChoice | undefined {
-  const { settings, off, look } = (value ?? {}) as Record<string, unknown>
-  const own = reportSettingsSchema.safeParse(settings)
-  if (!own.success) return undefined
-  // Вимкнені відбори судить та сама схема: форма в них однакова.
-  const aside = reportSettingsSchema.safeParse({ ...own.data, filters: off })
-  const filters = aside.success ? aside.data.filters : undefined
-  const seen = look === undefined ? undefined : reportLookSchema.safeParse(look)
-  return {
-    settings: own.data,
-    ...(filters === undefined ? {} : { off: filters }),
-    ...(seen?.success ? { look: seen.data } : {}),
-  }
 }
 
 /** What a new open report starts with. */
