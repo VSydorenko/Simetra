@@ -341,6 +341,8 @@ describe("the content of a path under the same id", () => {
     expect(await refusals(["item", "itemSku"])).toEqual([])
     for (const [path, after] of [
       [["item", "itemSlug"], "item.itemSlug"],
+      // Той самий реквізит за іншим виміром.
+      [["placeItem", "itemSku"], "placeItem.itemSku"],
       ["placeSku", "placeSku"],
     ] as const) {
       expect(await refusals(path as string)).toEqual([
