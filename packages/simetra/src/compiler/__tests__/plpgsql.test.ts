@@ -1,6 +1,7 @@
 import { parsePlPgSQLSync, scanSync } from "@libpg-query/parser"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import {
+  LEXEME,
   loadPlpgsqlParser,
   type PlpgsqlFunction,
   type PlpgsqlParser,
@@ -490,6 +491,33 @@ describe("loadPlpgsqlParser", () => {
     const started = performance.now()
     expect(parsed(dashed).aliases).toEqual(["shadow"])
     expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  // Вираз напряму: незакритий текст Postgres відмовляє ще до сканування.
+  it.each([
+    ["dashes", "-"],
+    ["comments", "\n-- c"],
+    ["comment starts", "-- "],
+    ["spaces and line breaks", " \n "],
+    ["doubled quotes", "''"],
+    ["continued strings", "\n'x'"],
+    ["escaped quotes", "\\'"],
+    ["unclosed comments", ` /* ${"c".repeat(40)}`],
+    ["a dollar tag", " $a$"],
+  ])("finds lexemes in linear time: %s", (_, part) => {
+    for (const start of ["'x' ", "E'x"]) {
+      const text = `${start}${part.repeat(20_000)}`
+      const started = performance.now()
+      expect([...text.matchAll(LEXEME)].length).toBeGreaterThan(0)
+      expect(performance.now() - started).toBeLessThan(1000)
+    }
+  })
+
+  it("finds lexemes in linear time: different unclosed dollar tags", () => {
+    const text = Array.from({ length: 20_000 }, (_, i) => `$t${i}$`).join(" ")
+    const started = performance.now()
+    expect([...text.matchAll(LEXEME)].length).toBeGreaterThan(0)
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 
   it("reads a text whose replacement is not proven when nothing in it is long", () => {
