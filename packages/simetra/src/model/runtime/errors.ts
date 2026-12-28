@@ -327,8 +327,8 @@ interface CommandErrorFields {
    */
   shortage?: Shortage
   /**
-   * The text of the application for the refusal: only `ctx.reject` gives it,
-   * never a database error. It may hold values of the row, so it goes to the
+   * The text of the application for the refusal, never a database error. The
+   * server gives it inside `problems`. It may hold values of the row, so it goes to the
    * person and the agent, but not to the events of the technical journal.
    */
   message?: LocalizedString

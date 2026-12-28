@@ -124,11 +124,16 @@ export interface HookContext {
    * the table, with values of their types. Any other `shortage` is a hook
    * anomaly (`command.internal`).
    *
+   * The refusal has the same form as that of `fillCheck`: `problems` with this
+   * one reason, its `path` and `message` inside.
+   *
    * `message` is the reason in the words of the application: the form shows it
    * at the place `path` names, an agent gets it too. One short sentence, at
    * most 500 characters in each given language; a longer or a blank one is a
    * hook anomaly. It must hold no data that the author of the request may not
-   * see. `code` is a constant without values: it goes to the journal.
+   * see. `code` is a constant without values: it goes to the journal. It has 1
+   * to 64 characters of a-z, 0-9, `.` and `-` and no prefix of
+   * `PLATFORM_PROBLEM_PREFIXES`; any other code is a hook anomaly.
    *
    * In a phase started by `ctx.run` the refusal carries no `path`: the form of
    * the outer command would put it at its own field. In a phase of a row a
@@ -362,8 +367,16 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
    *
    * It runs also when the platform already found an empty required attribute:
    * any value of `candidate` may be `null` or absent, and the check must not
-   * throw on it. The platform keeps the order of the list and at most
-   * `PROBLEMS_MAX` problems.
+   * throw on it. The empty attributes of the platform come first, then the list
+   * in its order, up to `PROBLEMS_MAX` problems; a `message` at a cell replaces
+   * the word of the platform about the same cell. A row that `beforeWrite` added
+   * has no place on the screen, so its problem names the whole section.
+   *
+   * A wrong answer (no array, a code outside the rule, an unknown `path`, a row
+   * beyond the candidate, a longer `message`) fails the command with
+   * `command.internal`: it never counts as "nothing is missing". In the creation
+   * of a scope root the root is checked first, then the membership of its
+   * creator, whose empty required attributes the database names one by one.
    */
   fillCheck?(args: {
     ctx: FillCheckContext

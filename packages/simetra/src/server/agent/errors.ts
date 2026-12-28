@@ -234,7 +234,7 @@ const EXACT_HINTS: readonly {
       reason: COMMAND_CORE_ERRORS.choiceMismatch.message,
     },
     hint:
-      "Nothing was saved: the reference named in `path` does not match the `choice` of its attribute (choice.mismatch). " +
+      "Nothing was saved: the reference named in `error.problems` does not match the `choice` of its attribute (choice.mismatch). " +
       "`choice` pairs an attribute of the target with an attribute of this object, and the two must be equal. " +
       "Send a target that matches, or change the paired attribute, or send null for the reference.",
   },
@@ -289,14 +289,27 @@ const EXACT_HINTS: readonly {
   },
 ]
 
-/** What to do with the text the application gave its refusal; empty without one. */
-const appTextHint = (error: CommandError | undefined): string =>
-  error?.message === undefined
+/**
+ * What to do with the list of a refusal: correct every place at once, so the
+ * agent does not learn them one call at a time. Empty without a list.
+ */
+const problemsHint = ({
+  problems,
+  problemsTruncated,
+}: Pick<CommandError, "problems" | "problemsTruncated"> = {}): string =>
+  problems === undefined
     ? ""
-    : " The application gave the reason in `error.message`: tell it to the user in their language. " +
-      (error.path === undefined
-        ? "Change the input it speaks of; the same call will be refused again."
-        : "Correct the attribute named in `error.path`; the same call will be refused again.")
+    : " `error.problems` lists " +
+      (problemsTruncated === true
+        ? "the first of the reasons, there are more"
+        : "all the reasons") +
+      ": correct every one of them together and send the call once more; the same call will be refused again." +
+      (problems.some(({ path }) => path !== undefined)
+        ? " `path` is an attribute, a tabular section or a cell of it; the number of a row counts from zero in the rows you sent, or in the stored ones when you sent none."
+        : "") +
+      (problems.some(({ message }) => message !== undefined)
+        ? " `message` is the text of the application: tell it to the user in their language."
+        : "")
 
 /** The hint of an error whose write did not happen, or of a read. */
 const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>
@@ -305,7 +318,7 @@ const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>
       where.code === code &&
       (where.reason === undefined || where.reason === error?.reason) &&
       (where.operation === undefined || where.operation === error?.operation)
-  )?.hint ?? HINTS[code]) + appTextHint(error)
+  )?.hint ?? HINTS[code]) + problemsHint(error)
 
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент
@@ -405,7 +418,8 @@ export function failureError(
   const e = failure.error
   const where = [
     e.object === undefined ? undefined : `${e.object.kind}.${e.object.name}`,
-    e.path,
+    // Повний перелік місць — у `error.problems`.
+    e.path ?? e.problems?.[0]?.path,
   ].filter((part) => part !== undefined)
   const message = [
     e.code,

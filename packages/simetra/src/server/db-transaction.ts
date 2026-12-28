@@ -20,7 +20,13 @@ import {
   targetError,
   type ErrorPhase,
 } from "./errors"
-import { currentTarget, inCommand, type CommandMark } from "./hook-context"
+import {
+  currentTarget,
+  inCommand,
+  isNested,
+  type CommandMark,
+} from "./hook-context"
+import { nestedError } from "./problems"
 import {
   anomalyDetail,
   activeCall,
@@ -1203,17 +1209,19 @@ class Transaction implements TransactionHandle {
    * Перша відмова вирішує транзакцію: код — її, а ознака знищення — АБО всіх.
    *
    * Єдиний запис відмови, тож і єдине місце, де зводиться помилка фази цілі
-   * позначки: хоч би хто її дав — ядро, `ctx.reject`, `ctx.read` чи вкладений
-   * `ctx.run`. Міняється лише публічна помилка; повтор і доля з'єднання — від
+   * позначки чи `ctx.run`: хоч би хто її дав — ядро, перевірка, `ctx.reject`,
+   * `ctx.read` чи вкладений `ctx.run`. Міняється лише публічна помилка; повтор і доля з'єднання — від
    * первинної. Викликач бере повернуту відмову, а не свою.
    */
   private fail(terminal: Terminal): CommandFailure {
     const target = currentTarget(this)
     const { error } = terminal.failure
     const failure =
-      target === undefined
-        ? terminal.failure
-        : new CommandFailure(targetError(error))
+      target !== undefined
+        ? new CommandFailure(targetError(error))
+        : isNested(this) && error.problems !== undefined
+          ? new CommandFailure(nestedError(error))
+          : terminal.failure
     // Повтор — не відмова команди: `command.retry-exhausted` і так без полів,
     // а подія лишилася б і в команди, яку повтор довів до кінця.
     if (

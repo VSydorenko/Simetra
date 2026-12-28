@@ -1207,31 +1207,54 @@ describe("write fate", () => {
     expect(r.fate).toBeUndefined()
   })
 
-  // Текст застосунку: підказка дії лишається, а речення про текст додається.
+  // Перелік — цілим, а підказка каже виправити все разом: інакше агент
+  // дізнавався б про причини по одній за виклик.
+  const message = { uk: "Клієнт закритий", en: "The client is closed" }
   it.each<[string, CommandError, RegExp[], RegExp[]]>([
     [
-      "with a path",
-      { code: "command.rejected", path: "code", pathKind: "attribute" },
-      [/rule of the application/, /`error\.message`/, /`error\.path`/],
-      [],
+      "with places and a text",
+      {
+        code: "command.rejected",
+        problems: [
+          { code: "fill.required", path: "code" },
+          { code: "client-closed", path: "lines.2.qty", message },
+        ],
+      },
+      [
+        /rule of the application/,
+        /lists all the reasons: correct every one of them together/,
+        /`path` is an attribute/,
+        /counts from zero/,
+        /`message` is the text of the application/,
+      ],
+      [/the first of the reasons/],
     ],
     [
-      "without a path, of a posting",
-      { code: "command.rejected", operation: "post" },
-      [/\[unpost, update\]/, /`error\.message`/],
-      [/`error\.path`/],
+      "without a place, of a posting",
+      {
+        code: "command.rejected",
+        operation: "post",
+        problems: [{ code: "period-closed" }],
+      },
+      [/\[unpost, update\]/, /correct every one of them together/],
+      [/`path`/, /`message`/],
     ],
-  ])("the text of the application %s", (_, error, said, unsaid) => {
-    const message = { uk: "Клієнт закритий", en: "The client is closed" }
-    const r = failureError(
-      new CommandFailure({ ...error, message }),
-      "not_applied"
-    )
-    expect(r.error).toMatchObject({ message })
+    [
+      "cut",
+      {
+        code: "command.rejected",
+        problems: [{ code: "fill.required", path: "code" }],
+        problemsTruncated: true,
+      },
+      [/lists the first of the reasons, there are more/],
+      [/all the reasons/],
+    ],
+    ["without a list", { code: "command.rejected" }, [], [/error\.problems/]],
+  ])("the problems of a refusal %s", (_, error, said, unsaid) => {
+    const r = failureError(new CommandFailure(error), "not_applied")
+    expect(r.error).toEqual(error)
     for (const pattern of said) expect(r.hint).toMatch(pattern)
     for (const pattern of unsaid) expect(r.hint).not.toMatch(pattern)
-    const plain = failureError(new CommandFailure(error), "not_applied")
-    expect(plain.hint).not.toMatch(/error\.message/)
   })
 
   // Код сам не каже, що робити: рядок таблиці обирає `reason` чи `operation`.

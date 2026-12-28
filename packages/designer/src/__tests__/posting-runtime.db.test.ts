@@ -559,6 +559,8 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
     code: "command.rejected",
     reason: "shortage",
     operation,
+    object: REPORT,
+    problems: [{ code: "shortage" }],
     shortage: {
       register: HOURS,
       resource: "hours",
@@ -1216,6 +1218,8 @@ describe("update of a posted document posts it again itself (#1449)", () => {
       code: "command.rejected",
       reason: "period-closed",
       operation: "post",
+      object: REPORT,
+      problems: [{ code: "period-closed" }],
       fate: "not_applied",
     })
     expect(await snapshot()).toEqual(before)
@@ -1582,6 +1586,8 @@ describe("markDeletion of a posted document unposts it itself (#1409)", () => {
       code: "command.rejected",
       reason: "period-closed",
       operation: "unpost",
+      object: REPORT,
+      problems: [{ code: "period-closed" }],
       fate: "not_applied",
     })
     expect(await snapshot()).toEqual(before)
