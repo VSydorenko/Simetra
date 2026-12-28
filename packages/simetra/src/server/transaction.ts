@@ -27,13 +27,15 @@ import {
   type CallJournal,
 } from "./call-scope"
 import { Chain, factsOf } from "./batch-version"
+import type { CallLimit } from "./call-limit"
 import type { TransactionHandle } from "./db-transaction"
 import {
   actForbidden,
   coreJson,
   prepareInput,
   runPhase,
-  type PreparedOperation,
+  runRecordSetPhase,
+  type PreparedInput,
 } from "./phase"
 import type { CommandDatabase } from "./port"
 import {
@@ -80,6 +82,10 @@ export interface RuntimeState {
   readRoles: { user?: string; anonymous: string }
   /** Time budget of one `run` call with its retries, ms (`docs/architecture/server-command.md` «Час»). */
   budgetMs: number
+  /** Time budget of one `trial` transaction, ms. */
+  trialBudgetMs: number
+  /** The limit of simultaneous `trial` calls of one user. */
+  trialLimit: CallLimit
   /** `lock_timeout` of a command transaction, ms. */
   lockTimeoutMs: number
   /**
@@ -152,7 +158,7 @@ async function commandTransaction(
   state: RuntimeState,
   claims: ClaimsText,
   act: { sub: string } | undefined,
-  snapshot: readonly PreparedOperation[],
+  snapshot: readonly PreparedInput[],
   fullTabularArrays: boolean,
   attach?: AttachStep,
   versionEpoch?: string
@@ -191,13 +197,11 @@ async function commandTransaction(
       // Носій версій пакета — на спробу: повтор починає з порожнього.
       const chain = new Chain()
       const operations: RunOperationResult[] = []
-      for (const op of ops) {
-        const { row, previousVersion, writtenVersion } = await runPhase(
-          tx,
-          op,
-          fullTabularArrays,
-          chain
-        )
+      for (const [index, op] of ops.entries()) {
+        const { row, previousVersion, writtenVersion } =
+          op.action === "write"
+            ? await runRecordSetPhase(tx, op, index)
+            : await runPhase(tx, op, fullTabularArrays, chain)
         operations.push({ row, previousVersion, writtenVersion })
       }
       if (attach !== undefined) {
@@ -238,9 +242,12 @@ async function commandTransaction(
       // не дія: версії, які T3 читає сам (ланцюг пакета, цілі позначки),
       // належать прочитаній епосі. Звірка — тут, після всіх фаз,
       // бо відмова мусить відкотити вже виконані фази; `currentVersion` немає,
-      // бо номер бази викликачеві не порівнянний.
+      // бо номер бази викликачеві не порівнянний. Запис регістра версії не має,
+      // тож підставою відмови не буває.
       if (versionEpoch !== undefined && versionEpoch !== read) {
-        const versioned = snapshot.find((op) => factsOf(op).ownVersion)
+        const versioned = snapshot.find(
+          (op) => op.action !== "write" && factsOf(op).ownVersion
+        )
         if (versioned !== undefined) {
           tx.abort({
             code: "command.conflict",
@@ -376,6 +383,34 @@ export function claimsText(
     if (error instanceof CommandFailure) throw error
     throw new CommandFailure(INTERNAL)
   }
+}
+
+/**
+ * Application code that leaves nothing behind: one `trial` transaction within
+ * the user's limit of simultaneous calls. The body gets the queue of a command
+ * under the command role; its value is the answer, the transaction always
+ * rolls back.
+ */
+// Місце беруть до з'єднання: понад межу виклик не чекає пулу, який межа й
+// береже.
+export async function runTrial<T>(
+  state: RuntimeState,
+  claims: ClaimsText,
+  body: (tx: TransactionHandle) => Promise<T>
+): Promise<T> {
+  rejectNested()
+  return state.trialLimit(subjectOf(claims), async () =>
+    valueOrThrow(
+      await inTransaction(state, "trial", { claims, role: "command" }, body)
+    )
+  )
+}
+
+/** `sub` тексту, який отримає база: геттер сесії дав би межі інший ключ. */
+function subjectOf(claims: ClaimsText): string {
+  const sent = sessionClaimsSchema.safeParse(JSON.parse(claims))
+  if (!sent.success) throw new CommandFailure(UNAUTHENTICATED)
+  return sent.data.sub
 }
 
 /** A command: validation, attempts with retry, then `afterCommit` (§6.5). */

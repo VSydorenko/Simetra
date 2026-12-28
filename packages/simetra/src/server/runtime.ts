@@ -69,6 +69,7 @@ import {
 import { defaultSink } from "./default-sink"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
+import { callLimit } from "./call-limit"
 import {
   anomalyDetail,
   currentCall,
@@ -140,8 +141,14 @@ export interface CommandRuntimeOptions {
   database: CommandDatabase
   /** The runtime catalog object (`runtime-catalog.json`); validated here. */
   catalog: unknown
-  /** Object modules keyed `"<kind>.<name>"`, e.g. `"Catalog.Client"`. */
-  objectModules?: Readonly<Record<string, ObjectModule<object>>>
+  /**
+   * Object modules keyed `"<kind>.<name>"`, e.g. `"Catalog.Client"`. The start
+   * refuses when an object declares the event `filling` and its module has no
+   * such function, and the other way round. `"none"` is for a host that has no
+   * application code on purpose (a developer tool): it starts, reads and writes
+   * without hooks.
+   */
+  objectModules?: Readonly<Record<string, ObjectModule<object>>> | "none"
   /** Hands `afterCommit` work to the platform (`waitUntil`); without it `run` awaits that work. */
   defer?: (work: Promise<unknown>) => void
   /**
@@ -172,6 +179,19 @@ export interface CommandRuntimeOptions {
    * with `command.timeout`.
    */
   commandBudgetMs?: number
+  /**
+   * Time budget of one call that runs application code and always rolls back
+   * (`filling`), in milliseconds (integer ≥ 1000); default 5 000. At its
+   * end the call rejects with `command.timeout` without waiting for the
+   * application code, whose `ctx` is closed from then on.
+   */
+  trialBudgetMs?: number
+  /**
+   * Simultaneous calls of one user that run application code and always roll
+   * back (`filling`), counted in this runtime (integer ≥ 1); default 4. A call
+   * over it rejects with `command.busy` before a connection is taken.
+   */
+  maxConcurrentTrials?: number
   /**
    * Operations of one `run` batch (integer 1…`BATCH_MAX`); default
    * `BATCH_MAX`. A longer batch rejects with `command.invalid`
@@ -637,23 +657,47 @@ function checkedKind(session: SessionClaims): "user" | "anonymous" {
   return kind
 }
 
-/** Ключ модуля — `"<kind>.<name>"` об'єкта каталогу. */
+/**
+ * Ключ модуля — `"<kind>.<name>"` об'єкта каталогу. Подія `filling` звіряється
+ * в обидва боки: без функції форма мовчки лишилась би порожньою, а функція без
+ * оголошення ніколи не виконалась би.
+ */
 function checkModules(
   catalog: RuntimeCatalog,
   modules: Readonly<Record<string, ObjectModule<object>>>
 ): void {
   for (const [name, module] of Object.entries(modules)) {
     if (!catalog.objects.some((o) => `${o.kind}.${o.name}` === name)) {
-      throw new Error(`objectModules: unknown object "${name}"`)
+      throw new Error(
+        `objectModules: unknown object "${name}". A key is "<kind>.<name>" of an object of the runtime catalog. ` +
+          "Correct the key, or generate the catalogs from the current metadata. [object-modules.unknown-object]"
+      )
     }
     for (const [key, hook] of Object.entries(module)) {
       if (
         !(OBJECT_MODULE_KEYS as readonly string[]).includes(key) ||
         typeof hook !== "function"
       ) {
-        throw new Error(`objectModules: unknown hook "${name}.${key}"`)
+        throw new Error(
+          `objectModules: unknown hook "${name}.${key}". A module holds only functions named ${OBJECT_MODULE_KEYS.join(", ")}. ` +
+            "Rename or remove the key. [object-modules.unknown-hook]"
+        )
       }
     }
+  }
+  for (const object of catalog.objects) {
+    const name = `${object.kind}.${object.name}`
+    const declared = object.filling !== undefined
+    if (declared === (modules[name]?.filling !== undefined)) continue
+    throw new Error(
+      declared
+        ? `objectModules: "${name}" declares the event "filling", and no function handles it. ` +
+            "Every declared event has a function in the module of its object. " +
+            `Pass the module of "${name}" with "filling"; a host without application code passes objectModules: "none". [object-modules.filling-missing]`
+        : `objectModules: the module of "${name}" has "filling", and the object does not declare this event. ` +
+            "A function runs only for an event the metadata declares. " +
+            `Add { "event": "filling" } to "events" of "${name}" and generate the catalogs, or remove the function. [object-modules.filling-undeclared]`
+    )
   }
 }
 
@@ -913,14 +957,19 @@ export async function createCommandRuntime(
   const catalog = deepFreeze(
     structuredClone(runtimeCatalogSchema.parse(options.catalog))
   )
-  const objectModules = options.objectModules ?? {}
-  checkModules(catalog, objectModules)
+  const modules = options.objectModules ?? {}
+  if (modules !== "none") checkModules(catalog, modules)
+  const objectModules = modules === "none" ? {} : modules
   const maxAttempts = limitSchema.parse(options.maxAttempts) ?? 3
   const maxDepth = limitSchema.parse(options.maxDepth) ?? 8
   const readTimeout =
     limitSchema.parse(options.readStatementTimeoutMs) ?? 15_000
   const readBudgetMs = budgetSchema.parse(options.readBudgetMs) ?? 15_000
   const budgetMs = budgetSchema.parse(options.commandBudgetMs) ?? 60_000
+  const trialBudgetMs = budgetSchema.parse(options.trialBudgetMs) ?? 5_000
+  const trialLimit = callLimit(
+    limitSchema.parse(options.maxConcurrentTrials) ?? 4
+  )
   const lockTimeoutMs = limitSchema.parse(options.lockTimeoutMs) ?? 5_000
   const signalMergeThreshold =
     limitSchema.parse(options.signalMergeThreshold) ?? SIGNAL_MERGE_THRESHOLD
@@ -945,6 +994,8 @@ export async function createCommandRuntime(
         readTimeout,
         readBudgetMs,
         budgetMs,
+        trialBudgetMs,
+        trialLimit,
         lockTimeoutMs,
         signalMergeThreshold,
       }),
@@ -968,6 +1019,8 @@ type Limits = Pick<
   | "readTimeout"
   | "readBudgetMs"
   | "budgetMs"
+  | "trialBudgetMs"
+  | "trialLimit"
   | "lockTimeoutMs"
   | "signalMergeThreshold"
 >
@@ -1282,10 +1335,14 @@ export function contextFieldsOf(context: unknown): CallRequest {
 }
 
 /** Id об'єкта каталогу за посиланням помилки. */
+// Регістр — теж ціль операції й читання: без нього подія про його відмову не
+// каже, де вона сталась.
 const objectIdOf =
   (catalog: RuntimeCatalog) =>
   (ref: MetadataRef): string | undefined =>
-    catalog.objects.find((o) => o.kind === ref.kind && o.name === ref.name)?.id
+    [...catalog.objects, ...(catalog.registers ?? [])].find(
+      (o) => o.kind === ref.kind && o.name === ref.name
+    )?.id
 
 /**
  * Кожен метод — у власній області виклику: буфер і `callId` на виклик, пакет

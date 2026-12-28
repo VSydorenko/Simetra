@@ -17,6 +17,7 @@ import { refOf } from "./errors"
 import {
   ident,
   literal,
+  utcText,
   type ReadStatementRunner,
   type RegisterLevelsQuery,
   type SourceNarrowing,
@@ -50,11 +51,6 @@ export interface ReportMoments {
 
 const rightsFunction = (name: string) =>
   `${ident(PLATFORM_SCHEMA)}.${ident(name)}`
-
-// Текст не залежить від поясу й `DateStyle` сесії. Функції — зі схемою: точніше
-// за типами перевантаження в `public` інакше підмінило б суд.
-const utcText = (moment: string) =>
-  `pg_catalog.to_char(${moment} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
 
 const forbidden = (object: MetadataRef): { error: CommandError } => ({
   error: { code: "command.forbidden", object },

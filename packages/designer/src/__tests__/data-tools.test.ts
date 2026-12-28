@@ -51,6 +51,7 @@ import {
 import { invoke } from "../tools/invoke"
 import type { DataResource, InvokeOptions } from "../tools/types"
 import { TOOL_PIPELINE } from "./helpers/budget"
+import { fillingProject } from "./helpers/filling-project"
 import { withObjectModule } from "./helpers/object-module"
 
 const UUID_V4 =
@@ -96,6 +97,19 @@ afterAll(async () => {
 afterEach(() => {
   vi.restoreAllMocks()
 })
+
+/** Тека з файлами `files` під `root/<name>`. */
+async function metadataDir(
+  name: string,
+  files: ReadonlyMap<string, string>
+): Promise<string> {
+  const at = join(root, name, "metadata")
+  for (const [path, content] of files) {
+    await mkdir(dirname(join(at, path)), { recursive: true })
+    await writeFile(join(at, path), content)
+  }
+  return at
+}
 
 /** Відповіді бази рантайму: звірка проходить, ядро віддає рядок `Gauge`. */
 function answer(
@@ -207,6 +221,36 @@ const updateGauge = {
 }
 const readGauge = { query: { object: GAUGE, id: ID } }
 
+// Та сама умова, що в інструментів агента: без `expected` запис мовчки стер би
+// чужу правку.
+it.each(["merge", "replace"])(
+  "data-command: a register write with mode %s without expected never opens the data",
+  async (mode) => {
+    const data = stubData()
+    const outcome = await invoke(
+      dataCommandTool,
+      {
+        operations: [
+          updateGauge,
+          {
+            action: "write",
+            object: { kind: "InformationRegister", name: "Rates" },
+            mode,
+            filter: {},
+            records: [],
+          },
+        ],
+      },
+      options(data.resource)
+    )
+    expect(outcome).toMatchObject({ ok: false })
+    expect(JSON.stringify(outcome)).toContain(
+      "operations.1.expected: expected-required: "
+    )
+    expect(data.counts.open).toBe(0)
+  }
+)
+
 const clients: Client[] = []
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close()))
@@ -270,11 +314,7 @@ async function warningDir(): Promise<{
     })
     files.set(path, JSON.stringify(meta))
   }
-  const warned = join(root, "warned", "metadata")
-  for (const [path, content] of files) {
-    await mkdir(dirname(join(warned, path)), { recursive: true })
-    await writeFile(join(warned, path), content)
-  }
+  const warned = await metadataDir("warned", files)
   const compiled = await compile(files)
   expect(compiled.ok).toBe(true)
   return { dir: warned, catalog: buildRuntimeCatalog(compiled.model!) }
@@ -364,6 +404,24 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
     expect([...new Set(r.diagnostics.map((d) => d.file))]).toEqual([
       "catalogs/Gauge/Gauge.meta.json",
     ])
+  })
+})
+
+// Designer не вантажить коду застосунку: оголошена подія `filling` не заважає
+// ні старту, ні читанню.
+describe("a project with a declared event", TOOL_PIPELINE, () => {
+  it("is read without its object modules", async () => {
+    const files = await fillingProject()
+    const compiled = await compile(files)
+    const catalog = buildRuntimeCatalog(compiled.model!)
+    expect(catalog.objects.find((o) => o.name === "Gauge")?.filling).toEqual({})
+    const { resource } = stubData({ script: (text) => answer(text, catalog) })
+    const r = await invoke(dataReadTool, readGauge, {
+      ...options(resource),
+      dir: await metadataDir("filling", files),
+    })
+    expect(r.diagnostics).toEqual([])
+    expect(r).toMatchObject({ ok: true })
   })
 })
 
@@ -492,6 +550,15 @@ describe("summarizeData", () => {
     ],
   ])("summarizes %j", (data, text) => {
     expect(summarizeData("data-read", data)).toBe(text)
+  })
+
+  it("a register write is told, though it gives no change", () => {
+    const write = { row: null, previousVersion: null, writtenVersion: null }
+    expect(
+      summarizeData("data-command", {
+        result: { operations: [write], epoch: null, changes: [] },
+      })
+    ).toBe("data-command: 0 changes, 1 register write")
   })
 
   // Id нового рядка — і переданий, і згенерований designer-ом чи T3 — людина

@@ -10,10 +10,13 @@ import {
 } from "./errors"
 import {
   BATCH_MAX,
+  expectedRefusalOf,
   lengthLimited,
   OBJECT_OPERATIONS,
   operationSchema,
+  refuseExpected,
   updateOperationObjectSchema,
+  writeOperationObjectSchema,
   type ObjectOperation,
 } from "./operation"
 import {
@@ -78,7 +81,11 @@ const [
   revokePrincipalKeySchema,
 ] = operationSchema.options
 
-/** One operation of a command in wire form: object by UUID, physical columns. */
+/**
+ * One operation of a command in wire form: object by UUID, physical columns.
+ * `write` names a register, every other action an object; `merge` and
+ * `replace` require `expected` here ({@link expectedRefusalOf}).
+ */
 export const wireOperationSchema = z.discriminatedUnion("action", [
   createSchema.extend({
     object: wireObjectSchema,
@@ -98,6 +105,14 @@ export const wireOperationSchema = z.discriminatedUnion("action", [
   provisionPrincipalSchema.extend({ object: wireObjectSchema }),
   issuePrincipalKeySchema.extend({ object: wireObjectSchema }),
   revokePrincipalKeySchema.extend({ object: wireObjectSchema }),
+  // Через дріт пише екран чи чужий клієнт: `merge` і `replace` без `expected`
+  // мовчки стерли б чужу правку.
+  writeOperationObjectSchema
+    .extend({ object: wireObjectSchema })
+    .superRefine((op, ctx) => {
+      const refusal = expectedRefusalOf(op)
+      if (refusal !== undefined) refuseExpected(refusal, ctx)
+    }),
 ])
 
 export type WireOperation = z.infer<typeof wireOperationSchema>
@@ -160,6 +175,8 @@ export const wireWriteErrorSchema = z
     fate: z.enum(WRITE_FATES),
     // Лише запис: читання хуків не має.
     message: rejectMessageSchema.optional(),
+    // Лише запис: операцій читання не має.
+    operationIndex: z.int().min(0).optional(),
   })
   .refine(pathComesWithKind, PATH_KIND_ISSUE)
 
@@ -393,7 +410,7 @@ export const wireRunResultSchema = z.union([
  * visible to the client: the closed table action → condition (principals
  * spec §5.2, principal keys spec §5.3). `provisionPrincipal` on the global
  * level inserts a Users row its actor may not read; `revokePrincipalKey`
- * changes no row of the catalog.
+ * changes no row of the catalog; the records of a `write` have no id.
  */
 // Умова — за дією, а не спільна `user === undefined`: відкликання ключа
 // `user` не має, а рядка не має завжди. Одне джерело для T0, T3 і T4.
@@ -405,6 +422,7 @@ export const ROWLESS_OPERATIONS: Readonly<
   // на дроті.
   provisionPrincipal: (op) => op.user === undefined,
   revokePrincipalKey: () => true,
+  write: () => true,
 }
 
 /**
@@ -433,6 +451,7 @@ export const ACTIONS_WITHOUT_PREVIOUS_VERSION: readonly string[] = [
   "provisionPrincipal",
   "issuePrincipalKey",
   "revokePrincipalKey",
+  "write",
 ] satisfies readonly ObjectOperation[]
 
 /**
@@ -449,6 +468,7 @@ export const ACTIONS_WITHOUT_WRITTEN_VERSION: readonly string[] = [
   "provisionPrincipal",
   "issuePrincipalKey",
   "revokePrincipalKey",
+  "write",
 ] satisfies readonly ObjectOperation[]
 
 /** The version fields of a result element: field, actions without it, its name. */
