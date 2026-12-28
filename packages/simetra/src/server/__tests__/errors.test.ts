@@ -382,7 +382,13 @@ describe("mapDatabaseError", () => {
   ])("command.conflict %s", (reason, hint, extra) => {
     expect(
       map({ code: "P0001", message: "command.conflict", detail: reason, hint })
-    ).toEqual({ code: "command.conflict", reason, ...extra })
+    ).toEqual({ code: "command.conflict", reason, object: ref, ...extra })
+  })
+
+  it("a conflict outside a phase names no object", () => {
+    expect(
+      onCommit({ code: "P0001", message: "command.conflict", detail: "exists" })
+    ).toEqual({ code: "command.conflict", reason: "exists" })
   })
 
   it.each([

@@ -347,6 +347,22 @@ export type CommandError = CommandErrorFields &
   )
 
 /**
+ * Whether a refusal is about another object or register than `own`: a hook
+ * writes them in the same transaction. A refusal without `object` counts as
+ * one of `own`; without `own` there is nothing to compare.
+ */
+export function isAboutAnother(
+  about: MetadataRef | undefined,
+  own: MetadataRef | undefined
+): boolean {
+  return (
+    about !== undefined &&
+    own !== undefined &&
+    (about.kind !== own.kind || about.name !== own.name)
+  )
+}
+
+/**
  * Whether a refused write may be sent again as is: nothing was written
  * (`fate` `not_applied`) and the code is in `RETRYABLE_CODES`. An error
  * without `fate`, or with `applied` or `unknown`, is never retryable — a

@@ -952,6 +952,7 @@ function Status(
   return createElement(HostStatus, {
     view,
     refusal: said,
+    refusalObject: entry,
     refusalField: refusalField ?? place,
     refusalLead: refusalLead(refusal, draft),
     refusalDetail: reason?.detail,

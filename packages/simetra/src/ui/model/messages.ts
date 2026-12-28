@@ -387,6 +387,8 @@ export const en = {
   "outcome.unauthenticated": "Your session has ended. Sign in again.",
   "outcome.conflict":
     "Someone else changed this. Check the current values and try again.",
+  "outcome.relatedConflict":
+    "Someone else has just changed related data. Nothing was saved. Try again.",
   "outcome.invalid":
     "Some values are not accepted. Correct them and try again.",
   "outcome.tabularTooLarge":
@@ -822,6 +824,8 @@ export const uk: Record<MessageKey, string> = {
   "outcome.unauthenticated": "Сеанс завершився. Увійдіть знову.",
   "outcome.conflict":
     "Дані змінив хтось інший. Перегляньте поточні значення й спробуйте ще раз.",
+  "outcome.relatedConflict":
+    "Пов'язані дані щойно змінив хтось інший. Збережене не змінилось. Спробуйте ще раз.",
   "outcome.invalid":
     "Деякі значення не приймаються. Виправте їх і спробуйте ще раз.",
   "outcome.tabularTooLarge": "У цій таблиці забагато рядків для обробки.",

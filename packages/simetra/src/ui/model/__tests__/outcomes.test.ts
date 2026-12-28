@@ -58,6 +58,26 @@ describe("таблиця наслідків", () => {
     )
   })
 
+  const about = (name: string) => ({
+    code: "command.conflict" as const,
+    object: { kind: "Catalog" as const, name },
+  })
+  const form = { kind: "Catalog", name: "Task" } as const
+  it.each([
+    ["іншого об'єкта", about("Order"), form, "outcome.relatedConflict"],
+    ["свого об'єкта", about("Task"), form, "outcome.conflict"],
+    ["без об'єкта", { code: "command.conflict" }, form, "outcome.conflict"],
+    ["поза формою", about("Order"), undefined, "outcome.conflict"],
+    [
+      "іншого об'єкта з невідомою долею",
+      { ...about("Order"), fate: "unknown" },
+      form,
+      "outcome.fateUnknown",
+    ],
+  ] as const)("конфлікт %s", (_, error, own, expected) => {
+    expect(consequenceText(error, own).key).toBe(expected)
+  })
+
   it("params — лише code і reason, без решти полів помилки", () => {
     const error = {
       code: "command.rejected" as const,

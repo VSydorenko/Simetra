@@ -1,7 +1,8 @@
 # Agents over MCP
 
 Contents: launch flags; data of the development database (connect, flags,
-examples, tabular section arrays, the database marker, limits).
+examples, tabular section arrays, records of a register, the database marker,
+limits).
 
 `simetra mcp` serves the tool catalog to an agent over stdio. `simetra init`
 writes its entry in the MCP client config; flags added to that entry's `args`
@@ -466,6 +467,44 @@ ignored. Keep one line and delete another:
   ]
 }
 ```
+
+Records of an independent information register are written by the operation
+`write` (its modes and refusals: the reference on writing records that
+`SKILL.md` names). They have no `id` and no version, so state in `expected` what
+you read. To change values, read the records by the attributes of `filter`, then
+send `merge` with the records whose keys you change in `expected`. A read
+compares the period exactly and the stored value is the start of the period in
+the time zone of the project, so read it by a range (`gte`, `lt`) and take it
+from the row you read:
+
+```json simetra:data-command
+{
+  "operations": [
+    {
+      "action": "write",
+      "object": { "kind": "InformationRegister", "name": "Rates" },
+      "mode": "merge",
+      "filter": { "period": "2026-12-01T00:00:00Z" },
+      "records": [
+        { "project": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e", "rate": "42.50" }
+      ],
+      "expected": [
+        { "project": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e", "rate": "41.00" }
+      ]
+    }
+  ]
+}
+```
+
+- `replace` deletes every record under `filter` that `records` does not name.
+  Before it read the whole set under `filter`: an incomplete `expected` is
+  `command.conflict` every time. When a page of `data-read` has `limit` rows,
+  read on with `offset`. The `read` tool of a running application also cuts a
+  large page: while it has `truncated`, go on from `continuation.offset`.
+- To change a key (a dimension or the period), send one batch: `replace` of the
+  old key with empty `records` and the old record in `expected`, then `merge` of
+  the new key with `expected: []`.
+  In a running application this batch goes to its `remove` tool, not `write`.
 
 A set of lines over the tabular section limit (5000 lines), or one that is
 edited in parts, does not belong in a tabular section: model it as a
