@@ -4209,6 +4209,18 @@
     font-weight: var(--font-weight-semibold);
   }
 
+  .simetra-settings__adds {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    margin-top: calc(var(--spacing) * 3);
+  }
+
+  .simetra-settings__adds > * {
+    margin: 0;
+  }
+
   .simetra-settings__tables {
     display: flex;
     flex-wrap: wrap;

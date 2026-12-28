@@ -171,20 +171,38 @@ export function StructureTab(
       if (left.free.length === 0) wanted.current = key
       change(next)
     }
-    const adding = (
-      label: string,
-      place: BlockPlace,
-      onAdd = (chosen: string) => add(place, chosen)
-    ) => {
+    const adding = (place: BlockPlace) => {
       const { free: groups, isFull } = free(place)
       return isFull
         ? createElement(Note, null, message("report.groupsLimit"))
         : createElement(Add, {
-            ...{ label, onAdd },
+            label: message("report.addGroup"),
+            onAdd: (chosen) => add(place, chosen),
             options: groups.map((one) => ({
               ...{ value: reportGroupKey(one), label: titleOf(one) },
             })),
           })
+    }
+
+    /** Групу в колонки бере й список: він стає таблицею. */
+    const addingColumns = () => {
+      const place = { part: p, side: "cols", block: 0 } as const
+      const { free: groups } = free(place)
+      return createElement(Add, {
+        label: message("report.addColumnGroup"),
+        options: groups.map((one) => ({
+          ...{ value: reportGroupKey(one), label: titleOf(one) },
+        })),
+        onAdd: (chosen) => {
+          const group = groups.find((one) => reportGroupKey(one) === chosen)
+          if (group === undefined) return
+          wanted.current = key
+          change(
+            addGroup(setBlocks(draft, place, [{ groups: [] }]), place, group),
+            changeKeys(p, "cols", [newKey()])
+          )
+        },
+      })
     }
 
     const side = (which: PartSide) => {
@@ -198,6 +216,29 @@ export function StructureTab(
           setBlocks(draft, { part: p, side: which }, next),
           changeKeys(p, which, nextKeys)
         )
+      const beside = createElement(
+        Fragment,
+        null,
+        isTable ? null : addingColumns(),
+        blocks.length >= REPORT_BLOCKS_MAX
+          ? null
+          : createElement(
+              Button,
+              {
+                ...{ variant: "ghost", "data-action": `add-${which}` },
+                onClick: () => {
+                  // Четвертий блок кнопку забирає.
+                  if (blocks.length + 1 === REPORT_BLOCKS_MAX)
+                    wanted.current = key
+                  setAll(
+                    [...blocks, { groups: [] }],
+                    [...keys[p]![which], newKey()]
+                  )
+                },
+              },
+              message(SIDES[which].add)
+            )
+      )
       const block = ({ groups }: (typeof blocks)[number], b: number) => {
         const place = { part: p, side: which, block: b }
         const blockKey = keys[p]![which][b]!
@@ -236,7 +277,13 @@ export function StructureTab(
               onRemove: () =>
                 change(setGroups(draft, place, without(groups, at))),
             })),
-            children: adding(message("report.addGroup"), place),
+            children: createElement(
+              "div",
+              { className: "simetra-settings__adds" },
+              adding(place),
+              // Решта додає поруч, а не всередину, тож стоїть за останнім блоком.
+              b < blocks.length - 1 ? null : beside
+            ),
           })
         )
       }
@@ -260,25 +307,7 @@ export function StructureTab(
                   })
             )
           : null,
-        blocks.map(block),
-        blocks.length >= REPORT_BLOCKS_MAX
-          ? null
-          : createElement(
-              Button,
-              {
-                ...{ variant: "ghost", "data-action": `add-${which}` },
-                onClick: () => {
-                  // Четвертий блок кнопку забирає.
-                  if (blocks.length + 1 === REPORT_BLOCKS_MAX)
-                    wanted.current = key
-                  setAll(
-                    [...blocks, { groups: [] }],
-                    [...keys[p]![which], newKey()]
-                  )
-                },
-              },
-              message(SIDES[which].add)
-            )
+        blocks.map(block)
       )
     }
 
@@ -311,26 +340,7 @@ export function StructureTab(
         of: "parts",
       }),
       side("rows"),
-      isTable
-        ? side("cols")
-        : adding(
-            message("report.addColumnGroup"),
-            { part: p, side: "cols", block: 0 },
-            (chosen) => {
-              const place = { part: p, side: "cols", block: 0 } as const
-              const group = all.find((one) => reportGroupKey(one) === chosen)
-              if (group === undefined) return
-              wanted.current = key
-              change(
-                addGroup(
-                  setBlocks(draft, place, [{ groups: [] }]),
-                  place,
-                  group
-                ),
-                changeKeys(p, "cols", [newKey()])
-              )
-            }
-          ),
+      isTable ? side("cols") : null,
       // Єдиній таблиці власні показники нічого не дали б.
       parts.length === 1 && own === undefined
         ? null
