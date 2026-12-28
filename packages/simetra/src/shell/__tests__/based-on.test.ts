@@ -300,6 +300,9 @@ describe("новий запис на підставі збереженого", (
     expect(o.asks[1]).toMatchObject({ target: { new: true, scope: S } })
     expect(o.asks[1]!.source).toBeUndefined()
     expect(line(o.container)).toBeNull()
+    expect(document.activeElement).toBe(
+      o.container.querySelector('[data-region="card"]')
+    )
     expect(
       o.container.querySelector('input[data-field="title"]')
     ).not.toBeNull()

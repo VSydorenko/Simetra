@@ -68,7 +68,7 @@ export const en = {
   "form.openingFailed":
     "The new record was not filled in, so nothing can be entered yet.",
   "form.sourceUnavailable":
-    "The record you create from is unavailable. Create the record without filling it in.",
+    "The record you create from is unavailable. Create the new record without filling it in.",
   "form.withoutSource": "Create without filling in",
   "form.valuesMayBeOld":
     "The dependent values may not have been recomputed. Check them.",
@@ -532,7 +532,7 @@ export const uk: Record<MessageKey, string> = {
   "form.fillFailed": "Залежні значення не заповнено. Перевірте їх самі.",
   "form.openingFailed": "Новий запис не заповнено, тож вводити ще не можна.",
   "form.sourceUnavailable":
-    "Запис, з якого створюєте, недоступний. Його можна створити без заповнення.",
+    "Запис, з якого створюєте, недоступний. Новий запис можна створити без заповнення.",
   "form.withoutSource": "Створити без заповнення",
   "form.valuesMayBeOld":
     "Залежні значення могли не перерахуватись. Перевірте їх.",

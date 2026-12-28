@@ -147,6 +147,11 @@ for (const width of [1280, 390])
       await expect(page.locator('[data-hint="posted"]')).toContainText("Posted")
       await expect(page).toHaveURL(/\/payments\/[0-9a-f-]{36}$/)
       expect(await o.debt()).toBe("0.00")
+      await page.getByRole("tab", { name: "Movements" }).click()
+      await expect(
+        page.getByRole("tabpanel", { name: "Movements" })
+      ).toContainText("Client settlements")
+      await shot("movements")
 
       // Другу оплату тієї самої накладної платформа не забороняє
       await page.goBack()

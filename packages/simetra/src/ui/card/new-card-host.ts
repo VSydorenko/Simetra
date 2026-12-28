@@ -97,6 +97,8 @@ export interface HostNewCardProps extends Omit<
   asked?: string
   /** The scope of the record, over the selected one. */
   scope?: string | undefined
+  /** The form comes in the place of one whose button was pressed. */
+  takesFocus?: boolean
   /** The card of the saved record does not come in the place of the form. */
   inWindow?: boolean
   /** Gets the form while it stands: the window asks it for the key at a close. */
@@ -148,6 +150,8 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
       id: source.key,
     },
     onWithoutSource: source && (() => setWithout(sourceId)),
+    // Натиснута кнопка зникла разом зі старою формою
+    takesFocus: given !== undefined && source === undefined,
     waits:
       waits ||
       (asked !== undefined &&
@@ -232,6 +236,7 @@ export function HostNewCard(props: HostNewCardProps): ReactElement {
     today: props.today,
     source: props.source,
     onWithoutSource: props.onWithoutSource,
+    takesFocus: props.takesFocus === true,
     inWindow: props.inWindow === true,
     formRef: props.formRef,
   })
@@ -329,11 +334,12 @@ function NewCard(props: {
   today: string | undefined
   source: HostNewCardProps["source"]
   onWithoutSource: HostNewCardProps["onWithoutSource"]
+  takesFocus: boolean
   inWindow: boolean
   formRef: HostNewCardProps["formRef"]
 }): ReactElement {
   const { object, entry, scope, selected, open, onReopen } = props
-  const { initial, today, source, inWindow, formRef } = props
+  const { initial, today, source, takesFocus, inWindow, formRef } = props
   const catalog = useCatalogIndex()
   const navigation = useNavigation()
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
@@ -356,6 +362,9 @@ function NewCard(props: {
   const { key } = state
   const settled = isSettled(state)
   const place = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (takesFocus) place.current?.focus()
+  }, [takesFocus])
   useEffect(() => {
     if (!settled || key === undefined) return
     let mounted = true
