@@ -102,7 +102,12 @@ describe("the interface section", () => {
               title: text("tab"),
               movable,
               children: [
-                { type: "field", attribute: ID.rating, movable },
+                {
+                  type: "field",
+                  attribute: ID.rating,
+                  readOnly: true,
+                  movable,
+                },
                 {
                   type: "text",
                   id: ID.text,
@@ -118,7 +123,14 @@ describe("the interface section", () => {
           type: "table",
           section: ID.contacts,
           movable,
-          children: [{ type: "column", attribute: ID.phone, movable: false }],
+          children: [
+            {
+              type: "column",
+              attribute: ID.phone,
+              readOnly: true,
+              movable: false,
+            },
+          ],
         },
         {
           type: "relatedList",

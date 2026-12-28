@@ -77,6 +77,7 @@ function level(
       type: "field",
       attribute: names.fields[depth],
       editor: { wide: true },
+      readOnly: true,
       ...common(and),
     },
     { type: "relatedList", id: id(), ...related, ...common(or) },
@@ -99,6 +100,7 @@ function level(
         (props, column) => ({
           type: "column",
           attribute: `cell${column}`,
+          readOnly: true,
           ...props,
         })
       ),
@@ -167,6 +169,7 @@ function presentationFor(
         type: "field",
         attribute: `${prefix}Seen`,
         editor: { wide: true },
+        readOnly: true,
         visibleWhen: and,
       },
       { type: "relatedList", id: id(), ...related, visibleWhen: or },

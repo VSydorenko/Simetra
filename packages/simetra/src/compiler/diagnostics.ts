@@ -105,6 +105,7 @@ export const COMPILER_RULES = [
   "form.element-duplicate",
   "form.standard-section-column",
   "form.required-missing",
+  "form.read-only-unfilled",
   "form.related-list-target",
   "form.report-field-target",
   "form.slot-duplicate",

@@ -6,8 +6,8 @@ type Shown = string | null | undefined
 
 export default defineObjectForm<Documents.GoodsIssue>({
   change({ change, draft }) {
-    // Реквізит, від якого суми не залежать
-    if (change.type === "field" && change.field !== "amount") return
+    // Шапка на суми не впливає
+    if (change.type === "field") return
     if (change.type === "cell" && change.attribute === "product") return
 
     const lines = draft.lines("lines")
@@ -15,8 +15,7 @@ export default defineObjectForm<Documents.GoodsIssue>({
     let known = true
     for (const line of lines) {
       let amount: Shown = line.get("amount")
-      // Сума, введена руками, вертається до кількість × ціна. Ціну із суми не
-      // рахуємо: 100 / 3 після запису ціни з двома знаками дало б 99,99
+      // Лише змінений рядок: решта лишає показане
       if (
         change.type === "rebase" ||
         ((change.type === "cell" || change.type === "add") &&
