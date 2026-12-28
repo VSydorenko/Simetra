@@ -43,7 +43,8 @@
     "test:watch": "vitest --project unit",
     "test:db": "vitest run --project db",
     "test:packaging": "vitest run --project packaging",
-    "bench:signals": "vitest run --project bench signals"
+    "bench:signals": "vitest run --project bench signals",
+    "bench:write-phase": "vitest run --project bench write-phase"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1175.0",
