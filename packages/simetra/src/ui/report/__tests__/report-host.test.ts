@@ -1488,6 +1488,15 @@ describe("the settings window", () => {
       expect(
         inTable(1).getAllByText("Add a group to the columns.")
       ).toHaveLength(1)
+      expect(titles()).toEqual(["List: Client / Product", "New table"])
+      // Щойно додане — ще не помилка.
+      const status = () => inWindow().getByRole("status").textContent
+      const marked = () =>
+        document.querySelector('[data-tab="structure"][data-marked]')
+      expect([status(), marked()]).toEqual(["", null])
+      await press("Form")
+      expect(status()).toBe("«New table»: Add a group to the columns.")
+      expect(marked()).not.toBeNull()
       await pick(boxes(1)[0]!, "Product")
       expect(titles()).toEqual(["List: Client / Product", "Table: Product"])
 

@@ -913,6 +913,87 @@ for (const width of [1280, 390])
     }
   })
 
+for (const width of [1280, 390])
+  test(`a list and a table: groups in columns, the order of the tables, a saved variant (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(
+      browser,
+      app,
+      app.users.b.cookie,
+      width < 760 ? { hasTouch: true, isMobile: true } : {}
+    )
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await choosePeriod(page, "01.03.2025", "31.12.2025")
+      const more = async (item: string) => {
+        await page.getByRole("button", { name: "Інші дії зі звітом" }).click()
+        await page.getByRole("menuitem", { name: item, exact: true }).click()
+      }
+      const window = page.getByRole("dialog", { name: "Налаштування: Продажі" })
+      const table = window.getByRole("group", { name: /таблиця/i })
+      const group = async (at: number, name: string) => {
+        await table.getByRole("combobox", { name: "+ Група…" }).nth(at).click()
+        await page.getByRole("option", { name, exact: true }).click()
+        await expect(page.getByRole("option")).toHaveCount(0)
+      }
+
+      await more("Налаштування…")
+      await window.getByRole("tab", { name: "Структура" }).click()
+      await window.getByRole("button", { name: "Прибрати: Клієнт" }).click()
+      await window.getByRole("button", { name: "+ Таблиця" }).click()
+      // Без колонок таблиці немає: вікно веде до неї й каже, чого бракує.
+      await window.getByRole("tab", { name: "Вигляд" }).click()
+      await window.getByRole("button", { name: "Сформувати" }).click()
+      await expect(table).toBeFocused()
+      await expect(window.getByRole("status")).toContainText(
+        "Додайте групу в колонки."
+      )
+      await group(0, "Товар")
+      await group(1, "Місяць")
+      await table
+        .getByRole("button", {
+          name: /^Вище: Таблиця/,
+        })
+        .click()
+      await window.getByRole("button", { name: "Сформувати" }).click()
+      await expect(window).toHaveCount(0)
+      const LINES = [
+        "Болт|7,000|24,000|31,000",
+        "Гайка|5,000|12,000|17,000",
+        "Разом|12,000|36,000|48,000",
+        ...["Болт|31,000", "Гайка|17,000", "Разом|48,000"],
+      ]
+      await expect.poll(() => lines(page)).toEqual(LINES)
+
+      const name = `Дві таблиці ${width}`
+      await more("Зберегти як варіант…")
+      await page.getByRole("textbox", { name: "Назва" }).fill(name)
+      await page.getByRole("button", { name: "Зберегти", exact: true }).click()
+      await expect(page.locator("[data-region=own-variant-name]")).toHaveCount(
+        0
+      )
+      await page.reload()
+      await page.waitForSelector("html[data-hydrated]")
+      await form(page)
+      await expect.poll(() => lines(page)).toEqual(LINES)
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth
+        )
+      ).toBe(0)
+      await more("Видалити варіант…")
+      await page.getByRole("button", { name: "Видалити", exact: true }).click()
+    } finally {
+      await context.close()
+    }
+  })
+
 test("a role taken away: the numbers go, and the refusal names the report", async ({
   app,
   browser,

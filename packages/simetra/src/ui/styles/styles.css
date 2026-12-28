@@ -4203,8 +4203,14 @@
     min-height: var(--spacing-control-md);
   }
 
-  .simetra-settings__table > [data-side] + [data-side] {
+  .simetra-settings__table > [data-side] + [data-side],
+  .simetra-settings__own {
     margin-top: calc(var(--spacing) * 3);
+  }
+
+  /* Показники — усередині своєї позначки, а не поруч із нею */
+  .simetra-settings__own > :not(.simetra-settings__check) {
+    padding-inline-start: calc(var(--spacing) * 6);
   }
 
   .simetra-settings__caption > :first-child {

@@ -140,7 +140,13 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   }))
   const [draft, setDraft] = useState(initial)
   const [tab, setTab] = useState(start === undefined ? "main" : "rules")
-  const refusals = useRefusals(screen, draft)
+  const all = useRefusals(screen, draft)
+  // Щойно додане ще не помилка: чого йому бракує, сказано на місці, а відмовою це
+  // стає, коли людина хоче сформувати.
+  const [isAsked, setAsked] = useState(false)
+  if (isAsked && all.every(({ isInPlace }) => isInPlace !== true))
+    setAsked(false)
+  const refusals = isAsked ? all : all.filter((one) => one.isInPlace !== true)
   const names = useTableNames(screen, draft)
   /** Таблиця, до якої веде відмова: її бере вкладка структури. */
   const [sought, setSought] = useState<number>()
@@ -192,8 +198,9 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     refusals.find((one) => tabOf(one) === id)?.text
   /** Застосоване вибране; `undefined` — вікно лишається й каже чому. */
   const form = () => {
-    const [refused] = refusals
+    const [refused] = all
     if (refused !== undefined) {
+      setAsked(true)
       const [of, at] = refused.path
       if (of === "parts" && typeof at === "number") setSought(at)
       return void setTab(tabOf(refused))
@@ -208,7 +215,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     const [refused] = refusals
     if (refused === undefined) return undefined
     const { path, text } = refused
-    const table = path[0] === "parts" ? names[Number(path[1])] : undefined
+    const table = path[0] === "parts" ? names[Number(path[1])]?.name : undefined
     return table === undefined ? text : `«${table}»: ${text}`
   }
   const label = `${message("report.settingsTitle")}: ${name}`

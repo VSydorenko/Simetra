@@ -156,9 +156,7 @@ export function StructureTab(
   const table = (part: (typeof parts)[number], p: number) => {
     const { key } = keys[p]!
     const isTable = part.cols !== undefined
-    const kind = message(isTable ? "report.table" : "report.list")
-    const name = names[p]
-    const title = name === undefined ? kind : `${kind}: ${name}`
+    const { name, title } = names[p]!
 
     const free = (place: BlockPlace) => freeGroups(part, place, all)
     const add = (place: BlockPlace, chosen: string) => {
@@ -219,7 +217,6 @@ export function StructureTab(
       const beside = createElement(
         Fragment,
         null,
-        isTable ? null : addingColumns(),
         blocks.length >= REPORT_BLOCKS_MAX
           ? null
           : createElement(
@@ -237,7 +234,9 @@ export function StructureTab(
                 },
               },
               message(SIDES[which].add)
-            )
+            ),
+        // Останнім: поруч із «+ Група…» «+ Блок рядків» читався б як про колонки.
+        isTable ? null : addingColumns()
       )
       const block = ({ groups }: (typeof blocks)[number], b: number) => {
         const place = { part: p, side: which, block: b }
@@ -267,7 +266,7 @@ export function StructureTab(
                 )
               ),
           createElement(SettingRows, {
-            label: `${words}: ${name ?? kind}${isOne ? "" : `, ${blockTitle}`}`,
+            label: `${words}: ${name ?? title}${isOne ? "" : `, ${blockTitle}`}`,
             empty: message(
               which === "cols" ? "report.colsEmpty" : "report.noGroups"
             ),
@@ -345,29 +344,33 @@ export function StructureTab(
       parts.length === 1 && own === undefined
         ? null
         : createElement(
-            "label",
-            { className: "simetra-settings__check" },
-            createElement("input", {
-              ...{ type: "checkbox", checked: own !== undefined },
-              "data-action": "own-measures",
-              onChange: () =>
-                change(
-                  setOwnMeasures(
-                    draft,
-                    p,
-                    own === undefined ? draft.settings.measures : undefined
-                  )
-                ),
-            }),
-            message("report.ownMeasures")
-          ),
-      own === undefined
-        ? null
-        : createElement(MeasureRows, {
-            ...{ screen, shown: own },
-            label: `${message("report.measures")}: ${name ?? kind}`,
-            onChange: (next) => change(setOwnMeasures(draft, p, next)),
-          })
+            "div",
+            { className: "simetra-settings__own" },
+            createElement(
+              "label",
+              { className: "simetra-settings__check" },
+              createElement("input", {
+                ...{ type: "checkbox", checked: own !== undefined },
+                "data-action": "own-measures",
+                onChange: () =>
+                  change(
+                    setOwnMeasures(
+                      draft,
+                      p,
+                      own === undefined ? draft.settings.measures : undefined
+                    )
+                  ),
+              }),
+              message("report.ownMeasures")
+            ),
+            own === undefined
+              ? null
+              : createElement(MeasureRows, {
+                  ...{ screen, shown: own },
+                  label: `${message("report.measures")}: ${name ?? title}`,
+                  onChange: (next) => change(setOwnMeasures(draft, p, next)),
+                })
+          )
     )
   }
 

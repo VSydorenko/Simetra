@@ -60,7 +60,7 @@ export function MeasuresTab(props: SettingsTabProps): ReactElement {
           own.length === settings.parts.length
             ? message("report.measuresAllOwn")
             : `${message("report.measuresOwn")} ${own
-                .map((i) => `«${names[i] ?? ""}»`)
+                .map((i) => `«${names[i]!.name ?? names[i]!.title}»`)
                 .join(", ")}.`
         ),
     createElement(Refusals, { ...props, of: "measures" }),

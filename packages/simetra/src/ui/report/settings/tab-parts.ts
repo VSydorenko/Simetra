@@ -22,20 +22,44 @@ export function useGroupTitles({ entry, titleOf }: ReportScreen) {
     fieldTitle(entry, group, { title: titleOf, message })
 }
 
+/** How the window calls a table. */
+export interface TableName {
+  /** As over the sheet; the only one of a report may have none. */
+  readonly name: string | undefined
+  /** With what it is: a list or a table. */
+  readonly title: string
+}
+
 /**
- * The names of the tables, the same as over the sheet; the only one may have none,
- * and columns without a group yet are not in it.
+ * The names of the tables, the same as over the sheet; columns without a group yet
+ * are not in them, and a table without any group is called new.
  */
 export function useTableNames(
   { entry, titleOf }: ReportScreen,
   { settings }: SettingsDraft
-): readonly (string | undefined)[] {
+): readonly TableName[] {
+  const { message } = useTexts()
   const options = { ...useTextOptions(), timezone: useTimeZone() }
   const parts = partsOf(settings).map(({ cols = [], ...part }) => ({
     ...part,
     cols: cols.filter(({ groups }) => groups.length > 0),
   }))
-  return partNames(parts, { report: entry, title: titleOf, options })
+  const names = partNames(parts, { report: entry, title: titleOf, options })
+  let fresh = 0
+  return settings.parts.map(({ cols }, i) => {
+    const { rows, cols: grouped } = parts[i]!
+    const isNew =
+      cols !== undefined &&
+      [...rows, ...grouped].every(({ groups }) => groups.length === 0)
+    if (isNew) {
+      fresh += 1
+      const name = `${message("report.newTable")}${fresh === 1 ? "" : ` (${fresh})`}`
+      return { name, title: name }
+    }
+    const kind = message(cols === undefined ? "report.list" : "report.table")
+    const name = names[i]
+    return { name, title: name === undefined ? kind : `${kind}: ${name}` }
+  })
 }
 
 export const Note = (props: { children?: string }): ReactElement =>
