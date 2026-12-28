@@ -25,8 +25,7 @@ export type RefusalRegister = Pick<
 /**
  * A place a refusal is about: a field of the header, or a tabular section, its
  * line and the field of it. `line` counts from zero in the order the server
- * saw: a hook that reorders the lines makes it another line than the user's
- * (#1256).
+ * saw: a hook that reorders the lines makes it another line than the user's.
  */
 export type RefusalPlace =
   | {
