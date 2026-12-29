@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { COMMAND_CORE_ERRORS } from "simetra/model"
+import { COMMAND_CORE_ERRORS, type SessionClaims } from "simetra/model"
 import {
   ORGANIZATION_FILE,
   ROLE_FILE,
@@ -86,7 +86,25 @@ const DOSSIER = {
   ],
 }
 
+/** Прийнята таблиця без RLS у власній схемі: `USAGE` теж виводить платформа. */
+const VAULT = {
+  id: uuid(9750),
+  kind: "CustomTable",
+  name: "Vault",
+  physicalName: "vault",
+  schema: "legacy",
+  scope: "none",
+  kindLabel: "vault",
+  rowLevelSecurity: "off",
+  columns: [
+    column(9751, "id", "id"),
+    { id: uuid(9752), name: "secret", physicalName: "secret", type: "Text" },
+  ],
+  primaryKey: { name: "vault_pkey", columns: ["id"] },
+}
+
 const layer = (): Layer => ({
+  "custom-tables/Vault/Vault.meta.json": VAULT,
   "custom-tables/Ledger/Ledger.meta.json": adopted(
     9700,
     "Ledger",
@@ -113,6 +131,10 @@ const layer = (): Layer => ({
       refAttribute(9727, "dossier", "dossier_id", {
         kind: "CustomTable",
         name: "Dossier",
+      }),
+      refAttribute(9728, "vault", "vault_id", {
+        kind: "CustomTable",
+        name: "Vault",
       }),
     ],
     tabularSections: [
@@ -141,11 +163,12 @@ const layer = (): Layer => ({
   ),
 })
 
+// Гранту ролі команд тут немає: його виводить генератор із `Ref`
 const POLICIES = ["ledger", "binder"]
   .map(
     (table) =>
       `CREATE POLICY ${table}_read ON public.${table} FOR SELECT USING (org_id IN (SELECT t.v FROM public.org_member_member_scopes() AS t(v)));\n` +
-      `GRANT SELECT ON TABLE public.${table} TO simetra_command, simetra_user;\n`
+      `GRANT SELECT ON TABLE public.${table} TO simetra_user;\n`
   )
   .join("")
 
@@ -153,7 +176,7 @@ const POLICIES = ["ledger", "binder"]
 const DOSSIER_POLICY =
   `CREATE FUNCTION sets.dossiers() RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id FROM public.dossier d WHERE d.owner_id = (SELECT simetra.current_user_id()) $$;\n` +
   `CREATE POLICY dossier_read ON public.dossier FOR SELECT TO simetra_command, simetra_user USING (id IN (SELECT sets.dossiers()));\n` +
-  `GRANT SELECT ON TABLE public.dossier TO simetra_command, simetra_user;\n`
+  `GRANT SELECT ON TABLE public.dossier TO simetra_user;\n`
 
 const INVALID = (detail: string): Refusal => ({
   code: COMMAND_CORE_ERRORS.invalid.errcode,
@@ -195,6 +218,11 @@ describe("scope of a single reference in the command core", () => {
         })
       }
     }
+    ids.vault = randomUUID()
+    await client.query(
+      "INSERT INTO legacy.vault (id, secret) VALUES ($1, 'secret')",
+      [ids.vault]
+    )
     // `both` — учасник A і B з правом запису в A; `single` — учасник лише A
     for (const [user, orgs] of [
       ["both", ["A", "B"]],
@@ -227,12 +255,13 @@ describe("scope of a single reference in the command core", () => {
   /** `saved` — ядро записало; інакше — точна відмова. */
   const create = async (
     user: string,
-    values: Record<string, unknown>
+    values: Record<string, unknown>,
+    claims: Partial<SessionClaims> = {}
   ): Promise<"saved" | Refusal> => {
     const root = randomUUID()
     const result = await commandAs(
       tx.client(),
-      claimsFor("user", id(user)),
+      { ...claimsFor("user", id(user)), ...claims },
       { action: "create", object: "memo", root },
       "SELECT public.memo_save($1::jsonb, NULL::bigint, NULL::jsonb) AS r",
       { params: [JSON.stringify({ id: root, org_id: id("A"), ...values })] }
@@ -287,6 +316,34 @@ describe("scope of a single reference in the command core", () => {
     expect(await create("both", { dossier_id: id("dossier@single") })).toEqual(
       INVALID("dossier_id")
     )
+  })
+
+  it("references a table without RLS in its own schema, and the agent does not", async () => {
+    expect(await create("both", { vault_id: id("vault") })).toBe("saved")
+    expect(await create("both", { vault_id: randomUUID() })).toEqual(
+      INVALID("vault_id")
+    )
+    expect(
+      await create("both", { vault_id: id("vault") }, { act: { sub: "a" } })
+    ).toEqual(INVALID("vault_id"))
+  })
+
+  it("the command role reads only the columns the check names", async () => {
+    const { rows } = await tx.client().query<{ c: string }>(
+      `SELECT c.oid::regclass || '.' || a.attname AS c
+       FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+       WHERE c.oid IN ('ledger'::regclass, 'binder'::regclass, 'dossier'::regclass, 'legacy.vault'::regclass)
+         AND has_column_privilege('simetra_command', c.oid, a.attnum, 'SELECT')
+       ORDER BY 1`
+    )
+    // `binder` і `dossier` тримає складений FK, тож скоуп ядро не читає
+    expect(rows.map((r) => r.c)).toEqual([
+      "binder.id",
+      "dossier.id",
+      "ledger.id",
+      "ledger.org_id",
+      "legacy.vault.id",
+    ])
   })
 
   it("leaves the composite foreign key to refuse on its own", async () => {

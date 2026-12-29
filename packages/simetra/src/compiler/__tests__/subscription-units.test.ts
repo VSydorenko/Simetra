@@ -512,11 +512,6 @@ describe("the agent guard of a handler that reads an adopted table", () => {
       handler("count_comment", "SELECT count(*) INTO v FROM public.task;"),
       RLS,
     ],
-    [
-      "the adopted table has no RLS, so the boundary does not act on it",
-      handler("count_comment", COUNT),
-      {},
-    ],
   ] as [string, string, Layer][])(
     "has no guard when %s",
     async (_, sql, layer) => {
@@ -526,14 +521,17 @@ describe("the agent guard of a handler that reads an adopted table", () => {
     }
   )
 
-  it("forced RLS counts as enabled", async () => {
-    expect(
-      await triggersOf(
-        { [COUNT_COMMENT_SQL_FILE]: handler("count_comment", COUNT) },
-        { [COMMENT_COUNTER_FILE]: { rowLevelSecurity: "forced" } }
-      )
-    ).toHaveLength(1)
-  })
+  it.each(["forced", "off"])(
+    "guards the handler of a table with RLS %s",
+    async (rowLevelSecurity) => {
+      expect(
+        await triggersOf(
+          { [COUNT_COMMENT_SQL_FILE]: handler("count_comment", COUNT) },
+          { [COMMENT_COUNTER_FILE]: { rowLevelSecurity } }
+        )
+      ).toHaveLength(1)
+    }
+  )
 
   const sub = (
     id: number,
@@ -657,17 +655,11 @@ describe("the agent guard of a handler that reads an adopted table", () => {
       ])
     })
 
-    it.each([
-      ["reads only a kind table", "region", RLS],
-      ["reads an adopted table without RLS", "comment_counter", {}],
-    ] as [string, string, Layer][])(
-      "guards nothing when it %s",
-      async (_, table, layer) => {
-        expect(
-          await guardUnits({ ...TWO, ...domain(table) }, layer, ON_TASK)
-        ).toEqual([])
-      }
-    )
+    it("guards nothing when it reads only a kind table", async () => {
+      expect(
+        await guardUnits({ ...TWO, ...domain("region") }, RLS, ON_TASK)
+      ).toEqual([])
+    })
   })
 
   it("a subscription may not take the name of the guard", async () => {

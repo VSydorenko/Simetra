@@ -46,6 +46,7 @@ export const GENERATOR_FATE: Readonly<
   effects: "kindBound",
   catalogCommand: "kindBound",
   schemaUsage: "kindBound",
+  adoptedReference: "kindBound",
   // Черга сигналів не залежить від моделі: частина установки
   signalOutbox: "platform",
   storage: "kindBound",

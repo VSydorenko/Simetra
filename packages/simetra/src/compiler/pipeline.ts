@@ -43,6 +43,11 @@ import {
   type FunctionExecuteSources,
   generatedGrantConflicts,
 } from "./function-execute"
+import {
+  adoptedReferenceTargets,
+  buildAdoptedReferenceUnits,
+  checkAdoptedReferences,
+} from "./adopted-references"
 import { buildAdoptedUnits, checkAdoptedAccess } from "./adopted-layer"
 import { buildPresentation } from "./presentation"
 import { interfaceDiagnostics } from "./interface/checks"
@@ -1239,6 +1244,15 @@ export async function runStages(
         plpgsql,
       })
     : []
+  const adoptedReferences = adoptedReferenceTargets(catalogCommands)
+  diagnostics = sortDiagnostics([
+    ...diagnostics,
+    ...checkAdoptedReferences(
+      adoptedReferences,
+      sql.units,
+      (id) => stage1.objects.find((o) => o.id === id)?.file ?? ""
+    ),
+  ])
   const registerWrites = rightsFunctions
     ? registerWriteContracts({
         access,
@@ -1461,6 +1475,7 @@ export async function runStages(
       parse,
       plpgsql,
     }),
+    ...buildAdoptedReferenceUnits(adoptedReferences, baseUnits, module, parse),
   ]
   // `USAGE` на схеми застосунку — над усіма згенерованими грантами, бо схему
   // відкривають і таблиці, і функції (платформна спека §6.7)
@@ -1518,6 +1533,8 @@ export async function runStages(
       unit.ownerObjectId === undefined
         ? `the invitation function ${unit.name}`
         : `the command core of ${name(unit.ownerObjectId)}`,
+    adoptedReference: (unit) =>
+      `the reference check grant on ${name(unit.ownerObjectId)}`,
     // Грант схеми спільний для всіх її об'єктів — власника немає.
     schemaUsage: (unit) => `the USAGE grant on schema ${unit.name}`,
     // Outbox сигналів — у кожному проєкті, власника немає.
