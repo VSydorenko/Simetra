@@ -223,6 +223,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     ...([applied, resultSettings, context] as const),
     ...([report.resultLook, props.screen.fixed] as const),
     {
+      shared: format,
       toggle: props.screen.toggleRule,
       ask: (rule, at) => props.screen.settings.open({ rule, at }),
     }

@@ -437,6 +437,7 @@ export const en = {
   "report.leavesLimit":
     "Rows, and columns too, take up to {fields} fields side by side.",
   "report.twiceAbove": "This field already stands above.",
+  "report.twiceInside": "This field already stands right inside this one.",
   "report.twiceBelow": "This field already stands below.",
   "report.twiceRows": "This field is already in the rows of this table.",
   "report.twiceCols": "This field is already in the columns of this table.",
@@ -1137,6 +1138,7 @@ export const uk: Record<MessageKey, string> = {
     "Рядки й колонки разом беруть до {fields} полів одне в одному.",
   "report.leavesLimit": "У рядках і в колонках поруч стоять до {fields} полів.",
   "report.twiceAbove": "Це поле вже є вище.",
+  "report.twiceInside": "Це поле вже стоїть просто в цьому.",
   "report.twiceBelow": "Це поле вже є нижче.",
   "report.twiceRows": "Це поле вже є в рядках цієї таблиці.",
   "report.twiceCols": "Це поле вже є в колонках цієї таблиці.",

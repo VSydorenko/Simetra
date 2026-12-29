@@ -8,6 +8,7 @@ import { nested } from "../../../../model/__tests__/report-tree"
 import {
   measuresOf,
   orderOf,
+  hasSamePlace,
   setFilters,
   setMeasures,
   setOrder,
@@ -23,6 +24,7 @@ import {
   type SettingsDraft,
 } from "../settings-draft"
 import {
+  REPORT_KEY,
   structureAfter,
   structureOf,
   structureWith,
@@ -117,6 +119,24 @@ describe("the order after a change of the structure", () => {
   })
 
   // Мутації: новий період стирає спільний порядок; сусідня таблиця дістає його теж.
+  // Мутація: порядок питають у поля, а він діє лише на його рядки.
+  it("inside a field with an order of its own the period still stands by time", () => {
+    const own = { by: CLIENT, direction: "asc" as const }
+    const from = keyed(
+      setParts(draft, [{ rows: [{ field: CLIENT, order: [own] }] }])
+    )
+    const [part] = structureOf(from.settings.parts).get(REPORT_KEY)!.children
+    const [client] = structureOf(from.settings.parts).get(part!)!.children
+    const next = structureWith(from.settings.parts, client!, "inside", {
+      ...{ field: PERIOD, step: "month" as const },
+    })!
+    const { rows } = withoutKeys(
+      setStructure(from, next, (one) => one === SUM).settings
+    ).parts[0]!
+    expect(rows[0]!.order).toEqual([own])
+    expect(rows[0]!.rows![0]!.order).toEqual([{ by: PERIOD, direction: "asc" }])
+  })
+
   it("a period put into the rows stands by time itself; the order of the person stays", () => {
     const from = keyed(two)
     const rows = added(from, 1, "rows", "month")
@@ -272,4 +292,18 @@ describe("a rule of the look", () => {
       rule("green", "5"),
     ])
   })
+})
+
+it("a place is the same only in the same table", () => {
+  const of = (...parts: ReportSettings["parts"]) => ({ ...settings, parts })
+  const client = { rows: [{ field: CLIENT }] }
+  const product = { rows: [{ field: PRODUCT }] }
+  const at = ["parts", 0]
+  expect(hasSamePlace(of(client, product), of(client), at)).toBe(true)
+  expect(hasSamePlace(of(client, product), of(product, client), at)).toBe(false)
+  expect(
+    hasSamePlace(of(client), of({ ...client, cols: product.rows }), at)
+  ).toBe(false)
+  expect(hasSamePlace(of(client), of(client), ["parts", 1])).toBe(false)
+  expect(hasSamePlace(of(client), of(product), [])).toBe(true)
 })

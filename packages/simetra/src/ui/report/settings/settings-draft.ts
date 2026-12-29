@@ -1,4 +1,5 @@
 import {
+  reportGroupKey,
   reportNodes,
   reportPlace,
   reportTimeNode,
@@ -126,8 +127,8 @@ export function setStructure(
     return next
   // Рядки періоду й документа стоять за часом: у ньому наростає залишок. Порядок
   // людини лишається, свій дістає лише нове поле.
-  const above = item.node.slice(0, -1)
-  const { order } = reportPlace(next.settings, item.at, above)
+  // Порядок поля, у якому стоїть нове, діє лише на рядки того поля.
+  const { order } = reportPlace(next.settings, item.at)
   const timed = reportTimeNode(item.field, order, isMeasure)
   return timed === item.field
     ? next
@@ -299,7 +300,10 @@ export function withRule(
   return setRule(format, rule, !format.some((one) => sameRule(one, rule)))
 }
 
-/** Where rules are kept: the path of a table or of a field; `[]` — the look. */
+/**
+ * Where rules are kept: the path of a table or of a field in the settings, such as
+ * `["parts", 0, "rows", 1]`; `[]` — the look of the whole report.
+ */
 export type RulesPlace = readonly PropertyKey[]
 
 /** The settings with other rules in one table or in one field. */
@@ -324,22 +328,32 @@ export function withRulesIn(
   return walk(settings, at) as ReportSettings
 }
 
-/** Whether the same fields stand on the way to the place in both. */
+/**
+ * Whether the place is the same in both: the same fields in the whole table, for a
+ * list and a table have no name to be told by.
+ */
 export function hasSamePlace(
   a: ReportSettings,
   b: ReportSettings,
   at: RulesPlace
 ): boolean {
-  const way = (settings: ReportSettings) => {
-    let one: unknown = settings
-    return at.map((key) => {
-      one = (one as Record<PropertyKey, unknown> | undefined)?.[key]
-      const { field, step } = (one ?? {}) as Partial<ReportNode>
-      return one === undefined ? null : [field, step]
-    })
+  const shape = ({ parts }: ReportSettings) => {
+    const part = parts[Number(at[1])]
+    return (
+      part &&
+      JSON.stringify(
+        [part.rows, part.cols].map(
+          (nodes) =>
+            nodes &&
+            reportNodes(nodes).map(({ node, chain }) => [
+              node,
+              reportGroupKey(chain.at(-1)!),
+            ])
+        )
+      )
+    )
   }
-  const text = JSON.stringify(way(a))
-  return !way(a).includes(null) && text === JSON.stringify(way(b))
+  return at.length === 0 || (!!shape(a) && shape(a) === shape(b))
 }
 
 /** Правила місця: схема їх уже судила, а тип значення в ній ширший. */

@@ -129,7 +129,8 @@ export interface ReportScreen {
   /**
    * One more rule for the numbers on the screen, seen at once: the same one again
    * is taken away, another style of the same condition takes its place. The
-   * numbers are not formed anew.
+   * numbers are not formed anew. `at` — the table or the field of the numbers that
+   * keeps the rule; `[]` — the whole report.
    */
   toggleRule(rule: LookRule, at: RulesPlace): void
   /** The settings window: `ReportFrame` draws it. */
@@ -353,6 +354,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
         // Вікно міняє вибране: місця, якого в ньому вже немає, не знайти.
         const isThere =
           next !== undefined &&
+          isOfChosen() &&
           resultSettings !== undefined &&
           hasSamePlace(resultSettings, settings, next.at)
         setAsked(next && (isThere ? next : { ...next, at: [] }))

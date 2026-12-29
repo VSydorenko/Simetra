@@ -135,7 +135,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   }))
   const [draft, setDraft] = useState(initial)
   /** Правило, з яким вікно відкрила дія, і пункт дерева, де воно стоятиме. */
-  const [asking, setAsking] = useState(
+  const [asking] = useState(
     () =>
       start && {
         rule: start.rule,
@@ -183,28 +183,33 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const faceOf = useStructureFaces(screen, choices, names, parts, refusals)
   // Недописана дата копії ще не дійшла: формувати з попередньою не можна.
   const periodReady = useRef(true)
-  // Правило, набране й не додане: «Сформувати» бере і його; `null` — набране
-  // помилкове, і без нього форми не буде: мовчки зникнути воно не може.
-  const [begun, setWaiting] = useState<{
-    /** The item of the structure the rule is for. */
-    readonly at: string
-    readonly rule: LookRule | null
-  }>()
+  // Правила, набрані й не додані, за пунктом дерева: «Сформувати» бере й їх; `null` —
+  // набране помилкове, і без нього форми не буде: мовчки зникнути воно не може.
+  const [typed, setTyped] = useState<ReadonlyMap<string, LookRule | null>>(
+    new Map()
+  )
   // Місця вже немає — немає й правила для нього.
-  const waiting = begun && items.has(begun.at) ? begun : undefined
-  const pending = waiting?.rule
+  const pending = [...typed].filter(([key]) => items.has(key))
   const pendingAt =
-    (at: string): RulePending =>
-    (rule) => {
-      // Додане чи стерте вдруге не починається, коли людина вернеться сюди.
-      if (rule === undefined && asking?.key === at) setAsking(undefined)
-      setWaiting((now) =>
-        rule !== undefined ? { at, rule } : now?.at === at ? undefined : now
-      )
-    }
+    (key: string): RulePending =>
+    (rule) =>
+      setTyped((now) => {
+        const next = new Map(now)
+        if (rule === undefined) next.delete(key)
+        else next.set(key, rule)
+        return next
+      })
+  // Відвідане лишається в DOM схованим: недописане правило й відбір без значення
+  // живуть у своїх полях, доки вікно відкрите.
+  const [visited, setVisited] = useState<readonly string[]>([])
+  if (
+    (item.kind === "part" || item.kind === "field") &&
+    !visited.includes(item.key)
+  )
+    setVisited([...visited, item.key])
   const isChanged =
     // Порядок ключів не важить: поле, замінене туди й назад, — те саме.
-    pending !== undefined || !sameValue(draft, initial)
+    pending.length > 0 || !sameValue(draft, initial)
   const changed = useRef(isChanged)
   changed.current = isChanged
   const question = useExitQuestion({
@@ -262,17 +267,19 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       return void setChosen(key)
     }
     if (!periodReady.current) return void showWhole("filters")
-    if (pending === null) {
-      if (waiting!.at === REPORT_KEY) return void showWhole("rules")
+    const misread = pending.find(([, rule]) => rule === null)
+    if (misread !== undefined) {
+      if (misread[0] === REPORT_KEY) return void showWhole("rules")
       setPartTab("format")
       setFieldTab("format")
-      return void setChosen(waiting!.at)
+      return void setChosen(misread[0])
     }
     onClose()
-    const whole =
-      waiting === undefined || pending === undefined
-        ? draft
-        : withRuleAt(draft, items.get(waiting.at), pending)
+    const whole = pending.reduce(
+      (now, [key, rule]) =>
+        withRuleAt(now, structureOf(now.settings.parts).get(key), rule!),
+      draft
+    )
     return apply({ ...whole, settings: withoutKeys(whole.settings) })
   }
   /** Перша відмова; коли таблиць кілька — і котрої вона. */
@@ -286,7 +293,22 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       : `«${names[Number(path[1])]!.title}»: ${text}`
   }
   const label = `${message("report.settingsTitle")}: ${name}`
-  const { name: chosenName, refusal: chosenRefusal } = faceOf(item)
+  const paneOf = (one: Extract<StructureItem, { kind: "part" | "field" }>) => {
+    const { name: title, refusal } = faceOf(one)
+    if (one.kind === "part")
+      return createElement(PartPane, {
+        ...{ ...tabProps, item: one, choices, name: names[one.at]!.title },
+        ...{ tab: partTab, onTab: setPartTab },
+        ...{ aside: aside.current, titles: titles.current },
+        ...{ start: startOf(one.key), onPending: pendingAt(one.key) },
+      })
+    return createElement(FieldPane, {
+      ...{ ...tabProps, item: one, choices, name: title, refusal },
+      ...{ tab: fieldTab, onTab: setFieldTab },
+      onInsert: () => setInserting("instead"),
+      ...{ start: startOf(one.key), onPending: pendingAt(one.key) },
+    })
+  }
   return createElement(
     Fragment,
     null,
@@ -334,32 +356,25 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
               })),
             })
           ),
-          item.kind === "report"
-            ? null
-            : item.kind === "part"
-              ? createElement(PartPane, {
-                  ...{ ...tabProps, key: item.key, item },
-                  name: names[item.at]!.title,
-                  ...{ tab: partTab, onTab: setPartTab, choices },
-                  aside: aside.current,
-                  titles: titles.current,
-                  start: startOf(item.key),
-                  onPending: pendingAt(item.key),
-                })
-              : item.kind === "field"
-                ? createElement(FieldPane, {
-                    ...{ ...tabProps, key: item.key, item, choices },
-                    ...{ name: chosenName, refusal: chosenRefusal },
-                    ...{ tab: fieldTab, onTab: setFieldTab },
-                    onInsert: () => setInserting("instead"),
-                    start: startOf(item.key),
-                    onPending: pendingAt(item.key),
-                  })
-                : createElement(SidePane, {
-                    ...{ key: item.key, item, name: chosenName },
-                    refusal: chosenRefusal,
-                    onInsert: () => setInserting("inside"),
-                  })
+          // Свого тут немає, а кнопка звідси веде у вікно вибору: сховану її фокус
+          // уже не знайшов би.
+          item.kind === "side"
+            ? createElement(SidePane, {
+                ...{ key: item.key, item, name: faceOf(item).name },
+                refusal: faceOf(item).refusal,
+                onInsert: () => setInserting("inside"),
+              })
+            : null,
+          visited.map((key) => {
+            const one = items.get(key)
+            return one?.kind !== "part" && one?.kind !== "field"
+              ? null
+              : createElement(
+                  "div",
+                  { key, hidden: key !== item.key },
+                  paneOf(one)
+                )
+          })
         ),
         createElement(
           "footer",

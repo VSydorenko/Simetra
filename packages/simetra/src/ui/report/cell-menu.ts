@@ -51,7 +51,11 @@ import { shownRows } from "./screen-filters"
 import { fieldRefusal } from "./settings/field-refusal"
 import { OtherField } from "./settings/other-field"
 import { STYLE_WORDS, type RuleStart } from "./settings/rules-tab"
-import type { LookRule, RulesPlace } from "./settings/settings-draft"
+import {
+  sameRule,
+  type LookRule,
+  type RulesPlace,
+} from "./settings/settings-draft"
 import { structureKeyAt, withKeys } from "./settings/structure"
 import { groupWords, type SheetContext } from "./sheet-part"
 import { columnTitle } from "./report-sheet"
@@ -148,6 +152,8 @@ export function useCellMenu(
   look?: ReportLook,
   fixed: NonNullable<ReportSettings["filters"]> = [],
   format?: {
+    /** The rules of the whole report behind these numbers. */
+    shared: readonly LookRule[]
     /** Adds the rule, or takes the same one away. */
     toggle(this: void, rule: LookRule, at: RulesPlace): void
     /** Opens the settings with a rule about a number. */
@@ -307,6 +313,16 @@ export function useCellMenu(
       reportNodes(rows).find((one) => same(one.node, row))?.chain ?? []
     return [...chain, ...reportNodes(cols).map((one) => one.chain.at(-1)!)]
   }
+  /** Поля просто під вузлом: ще одне таке саме нічого не додало б. */
+  const insideAt = (press: SheetPress) => {
+    const { part, row } = placeAt(press)
+    return reportNodes(applied!.settings.parts[part]!.rows)
+      .filter(
+        (one) =>
+          one.node.length === row.length + 1 && same(one.node.slice(0, -1), row)
+      )
+      .map((one) => reportGroupKey(one.chain.at(-1)!))
+  }
   /** Ті самі числа й завтра: період датами, як у розшифровці. */
   const groupBy = (press: SheetPress, group: ReportDrillGroup) => {
     const base = reportCellSettings(place([]))
@@ -339,6 +355,8 @@ export function useCellMenu(
       ])
       const why = fieldRefusal(settings, key, "inside", group, message)
       if (why !== undefined) return why
+      if (insideAt(press).includes(reportGroupKey(group)))
+        return message("report.twiceInside")
     }
     const used = by === "drill" ? press.path : usedAt(press)
     if (!isLeft(group, used, heldBy(press))) return message("report.heldField")
@@ -364,15 +382,7 @@ export function useCellMenu(
         : part.columns[column]!.title
     const { part: own, row: node } = placeAt(press)
     const used = usedAt(press)
-    const places = reportNodes(applied!.settings.parts[own]!.rows)
-    /** Поля просто під вузлом: ще одне таке саме нічого не додало б. */
-    const inside = places
-      .filter(
-        (one) =>
-          one.node.length === node.length + 1 &&
-          same(one.node.slice(0, -1), node)
-      )
-      .map((one) => reportGroupKey(one.chain.at(-1)!))
+    const inside = insideAt(press)
     return [
       ...branch(
         "filter",
@@ -435,12 +445,19 @@ export function useCellMenu(
       column !== undefined || own === undefined || last?.step !== undefined
         ? undefined
         : (reportKeyCondition(last!, own) as LookRule["when"] | undefined)
+    const here = reportPlace(applied.settings, ...wayOf(press))
+    const homes = here.at.format.map((at) => at.slice(0, -2))
     // Діє останнє правило, а своє поля чи таблиці стоїть після спільних: нове стає
     // поруч із ним, інакше натиск нічого не змінив би.
-    const at: RulesPlace =
-      reportPlace(applied.settings, ...wayOf(press))
-        .at.format.at(-1)
-        ?.slice(0, -2) ?? []
+    const nearest: RulesPlace = homes.at(-1) ?? []
+    /** Те саме правило знімає натиск там, де воно стоїть, хоч би й у спільних. */
+    const homeOf = (rule: LookRule): RulesPlace => {
+      const at = here.format
+        .map((one) => sameRule(one as LookRule, rule))
+        .lastIndexOf(true)
+      if (at >= 0) return homes[at]!
+      return format.shared.some((one) => sameRule(one, rule)) ? [] : nearest
+    }
     return branch(
       "style",
       message("report.styleBy"),
@@ -451,10 +468,10 @@ export function useCellMenu(
             ? () =>
                 format.ask(
                   { measure: part.columns[column!]!.measure, value, style },
-                  at
+                  nearest
                 )
             : when !== undefined
-              ? () => format.toggle({ when, style }, at)
+              ? () => format.toggle({ when, style }, homeOf({ when, style }))
               : undefined
         return onSelect === undefined
           ? []
