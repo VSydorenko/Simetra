@@ -3216,6 +3216,35 @@ describe("the settings window", () => {
         expect(tree().at(-1)).toBe("      Client, Store")
       })
 
+      // Мутація: порядок зве поле повним шляхом, а хрестик поруч — ні.
+      it("is ordered by under the name it has in the row", async () => {
+        const o = open(
+          ENTRY,
+          undefined,
+          {},
+          {
+            settings: {
+              ...reportVariantSettings(BY_CLIENT),
+              parts: [
+                { rows: [{ field: BUYER, with: [{ field: BUYER_PATH }] }] },
+              ],
+            },
+          }
+        )
+        await settle(o)
+        await choose("buyer, title")
+        fireEvent.click(
+          inWindow().getByRole("combobox", { name: "Order “buyer, title”" }),
+          { detail: 0 }
+        )
+        await later()
+        expect(
+          [...document.querySelectorAll('[role="option"]')].map(
+            (one) => one.textContent
+          )
+        ).toContain("title: by name, A to Z")
+      })
+
       // Мутація: назву додаткового беруть повз права.
       it("a closed one is not named, and can be taken out", async () => {
         const o = open(

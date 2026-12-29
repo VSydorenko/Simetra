@@ -71,11 +71,12 @@ function OrderChoice(
   props: Pick<SettingsTabProps, "screen"> & {
     item: FieldItem
     name: string
+    titles: readonly string[]
     isTable: boolean
     onOrder(this: void, order: Order | undefined): void
   }
 ): ReactElement {
-  const { screen, item, name, isTable, onOrder } = props
+  const { screen, item, name, titles, isTable, onOrder } = props
   const { order = [] } = item.field
   const { message } = useTexts()
   const id = useId()
@@ -90,12 +91,13 @@ function OrderChoice(
     order: undefined,
   })
   // Рядок стоїть за всіма своїми полями: кількох самі слова порядку не різнять.
-  for (const { field } of fields) {
-    const start = fields.length === 1 ? "" : `${nameOf(field)}: `
+  fields.forEach(({ field }, i) => {
+    // Назви — ті самі, що біля хрестиків і в дереві.
+    const start = fields.length === 1 ? "" : `${titles[i]}: `
     const [asc, desc] = ownWords(field, filterAttribute(of, field))
     add(field, "asc", `${start}${message(asc)}`)
     add(field, "desc", `${start}${message(desc)}`)
-  }
+  })
   // Колонок показник не впорядковує.
   if (item.side === "rows")
     for (const one of screen.entry.measures) {
@@ -281,7 +283,7 @@ export function FieldPane(props: FieldPaneProps): ReactElement {
             null,
             refusalsOf("order"),
             createElement(OrderChoice, {
-              ...{ screen, item, name },
+              ...{ screen, item, name, titles: props.titles },
               isTable: draft.settings.parts[item.at]!.cols !== undefined,
               onOrder: (order) => set({ order: order && [...order] }),
             })
