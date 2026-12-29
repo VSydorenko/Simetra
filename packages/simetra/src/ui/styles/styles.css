@@ -629,10 +629,15 @@
     );
   }
 
+  /*
+   * Довгі назви часто різняться лише кінцем, а на дотику підказки немає: рядків
+   * кілька, а не один.
+   */
   .simetra-combobox__popup .simetra-select__text {
+    display: -webkit-box;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
   }
 
   /* Стан пошуку в переліку; без тексту місця не займає */

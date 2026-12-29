@@ -58,8 +58,8 @@ const UNNAMED = "Untitled"
 const CLOSED = "no access"
 
 /**
- * Два файли й три клієнти: картка B, на якій стоять посилання; клієнт B, чию
- * назву стерто; чужий клієнт. Назва з самих пробілів — форма старих записів, яку
+ * Два файли й п'ять клієнтів: картка B, на якій стоять посилання; клієнт B, чию
+ * назву стерто; чужий клієнт; двоє, чиї довгі назви різняться лише кінцем. Назва з самих пробілів — форма старих записів, яку
  * команда вже не прийме, тож її пише SQL.
  */
 async function records(app: App) {
@@ -67,10 +67,15 @@ async function records(app: App) {
   const tag = `t${randomUUID().slice(0, 8)}`
   const { runtime, claims } = app.runtimeAdmin
   const [card, unnamed, closed] = [randomUUID(), randomUUID(), randomUUID()]
+  const twins = ["North", "South"].map((end) => ({
+    id: randomUUID(),
+    name: `${tag} Limited Liability Company of Wholesale Trade ${end}`,
+  }))
   for (const [id, owner, description] of [
     [card, app.users.b.id, `Card ${tag}`],
     [unnamed, app.users.b.id, `Erased ${tag}`],
     [closed, app.users.a.id, `Foreign ${tag}`],
+    ...twins.map(({ id, name }) => [id, app.users.b.id, name] as const),
   ] as const)
     await runtime.run(claims, {
       action: "create",
@@ -84,12 +89,13 @@ async function records(app: App) {
   )
   const fileName = `scan-${tag}.pdf`
   const fileTitle = `Rental agreement ${tag}`
-  const longName = `${tag} ${"very long name of a scanned page ".repeat(5)}.pdf`
+  const longName = `${tag} ${"very long name of a scanned page ".repeat(8)}.pdf`
   const file = await upload(app, fileName, { description: fileTitle })
   const long = await upload(app, longName)
   return {
     ...{ tag, card, unnamed, closed, file, long },
     ...{ fileName, fileTitle, longName },
+    twins: twins.map(({ name }) => name),
     code: erased!.code,
     /** Посилання картки, записані повз форму: такий запис уже міг бути в базі. */
     refer: (partner: string | null, attachment: string | null) =>
@@ -109,7 +115,7 @@ async function records(app: App) {
     },
     async undo() {
       // Картка — перша: на решту рядків посилається вона
-      for (const id of [card, unnamed, closed])
+      for (const id of [card, unnamed, closed, ...twins.map((t) => t.id)])
         await app.query("DELETE FROM app.client WHERE id = $1", [id])
       // Бакет прогону має лишитися порожнім
       const { s3, bucket } = app.files!
@@ -219,13 +225,13 @@ for (const width of [1280, 390]) {
       await open(`clients/${made.card}`)
       const attachment = field(page, "Attachment")
       const option = page.getByRole("option")
-      // Довге ім'я переліку не розсуває: у рядку воно обрізане, ціле — у підказці
+      // Довге ім'я переліку не розсуває: три рядки, а ціле — у підказці
       await attachment.fill(longName.slice(0, 20))
       const text = option.first().getByTitle(longName, { exact: true })
       await expect(text).toBeVisible()
-      expect(await text.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
-        true
-      )
+      expect(
+        await text.evaluate((el) => el.scrollHeight > el.clientHeight)
+      ).toBe(true)
       const list = await page.locator(".simetra-combobox__popup").boundingBox()
       const input = await attachment.boundingBox()
       expect(list!.width).toBeLessThanOrEqual(input!.width + 1)
@@ -289,6 +295,29 @@ for (const width of [1280, 390]) {
     })
   })
 }
+
+test("on a phone names that differ only in the end are told apart in the choice", async ({
+  app,
+  browser,
+}) => {
+  await scenario({ app, browser }, 390, async (page, open, made) => {
+    await open(`clients/${made.card}`)
+    await field(page, "Partner").fill(`${made.tag} Limited`)
+    await expect(page.getByRole("option").first()).toHaveText(made.twins[0]!)
+    for (const name of made.twins) {
+      const text = page.getByRole("option").getByTitle(name, { exact: true })
+      await expect(text).toBeVisible()
+      // Назва займає кілька рядків і видна вся
+      const { isOneLine, isCut } = await text.evaluate((el) => ({
+        isOneLine:
+          el.clientHeight < 2 * parseFloat(getComputedStyle(el).fontSize),
+        isCut: el.scrollHeight > el.clientHeight,
+      }))
+      expect(isOneLine).toBe(false)
+      expect(isCut).toBe(false)
+    }
+  })
+})
 
 // Сенсорна клавіатура може не послати `Backspace`, тож тут лише введення
 test("on a phone a typed and erased character clears a nameless choice", async ({
