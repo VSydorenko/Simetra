@@ -63,7 +63,8 @@ const CLOSED = "no access"
  * команда вже не прийме, тож її пише SQL.
  */
 async function records(app: App) {
-  const tag = randomUUID().slice(0, 8)
+  // Літера: тег на зразок `91e39425` адреса прочитала б числом
+  const tag = `t${randomUUID().slice(0, 8)}`
   const { runtime, claims } = app.runtimeAdmin
   const [card, unnamed, closed] = [randomUUID(), randomUUID(), randomUUID()]
   for (const [id, owner, description] of [
@@ -218,6 +219,16 @@ for (const width of [1280, 390]) {
       await open(`clients/${made.card}`)
       const attachment = field(page, "Attachment")
       const option = page.getByRole("option")
+      // Довге ім'я переліку не розсуває: у рядку воно обрізане, ціле — у підказці
+      await attachment.fill(longName.slice(0, 20))
+      const text = option.first().getByTitle(longName, { exact: true })
+      await expect(text).toBeVisible()
+      expect(await text.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+        true
+      )
+      const list = await page.locator(".simetra-combobox__popup").boundingBox()
+      const input = await attachment.boundingBox()
+      expect(list!.width).toBeLessThanOrEqual(input!.width + 1)
       // За іменем файл каже себе сам, за найменуванням — ще й чим його знайдено
       await attachment.fill(fileName)
       await expect(option.first()).toHaveText(fileName)

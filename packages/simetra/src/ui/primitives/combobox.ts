@@ -207,7 +207,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
         { className: "simetra-select__positioner", sideOffset: OFFSET },
         createElement(
           BaseCombobox.Popup,
-          { className: "simetra-select__popup" },
+          { className: "simetra-select__popup simetra-combobox__popup" },
           createElement(
             ListName.Provider,
             {
@@ -259,7 +259,8 @@ export function ComboboxList(props: ComboboxListProps): ReactElement {
         },
         createElement(
           "span",
-          { className: "simetra-select__text" },
+          // Довга назва обрізана: ціла — у підказці.
+          { className: "simetra-select__text", title: item.label },
           item.label
         ),
         item.note === undefined
@@ -301,7 +302,11 @@ export function ComboboxActions(props: {
           index: props.from + i,
           className: "simetra-select__item",
         },
-        createElement("span", { className: "simetra-select__text" }, label)
+        createElement(
+          "span",
+          { className: "simetra-select__text", title: label },
+          label
+        )
       )
     )
   )
