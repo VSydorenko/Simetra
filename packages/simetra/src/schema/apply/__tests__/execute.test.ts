@@ -134,6 +134,7 @@ const plan: ExecutablePlan = {
   platformFunctions: [],
   desiredInvalid: [],
   promotion: null,
+  group: null,
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 }
 
@@ -2186,6 +2187,83 @@ describe("executePlan", () => {
     })
   })
 
+  describe("group steps", () => {
+    const group = (sql: string, over: Partial<PlanStep> = {}) =>
+      step("", sql, { origin: "group", ...over })
+    const steps = [
+      group("CREATE TEMP TABLE fill_1 AS SELECT 1", {
+        data: "compute",
+        class: "dataStep",
+      }),
+      group("ALTER TABLE app.old RENAME TO new"),
+      group("UPDATE app.new AS t SET a = d.v1", {
+        data: "write",
+        class: "dataStep",
+      }),
+      ...plan.steps,
+    ].map((s, i) => ({ ...s, id: `s${i + 1}` }))
+    /** Журнал називає обчислення міткою, решту — її SQL. */
+    const labels = ["compute fill_1", ...steps.slice(1).map((s) => s.sql)]
+    const withGroup: ExecutablePlan = {
+      ...plan,
+      steps,
+      group: { tables: [] },
+      plpgsqlCheck: "transient",
+    }
+
+    // Обчислення — під закріпленими налаштуваннями, запис — лише з обходом
+    // політик, решта — під налаштуваннями транзакції (спека промоції §7.2)
+    it("runs the group before the engine, each step under its own settings, in its own phase", async () => {
+      const fake = clocked()
+      const outcome = await executePlan(fake.db, target, withGroup, {
+        ...withMode("rehearse"),
+        clock: fake.clock,
+      })
+      if (outcome.status !== "rolledBack")
+        throw new Error(`not rolled back: ${outcome.status}`)
+      const order = labels.map((s) => fake.log.indexOf(s))
+      expect(order).not.toContain(-1)
+      expect(order).toEqual([...order].sort((a, b) => a - b))
+      expect(fake.seen[labels[0]!]).toEqual([
+        {
+          ...SESSION,
+          ...Object.fromEntries(DATA_SETTINGS.map((s) => [s.name, s.value])),
+        },
+      ])
+      expect(fake.seen[labels[1]!]).toEqual([SESSION])
+      expect(fake.seen[labels[2]!]).toEqual([
+        { ...SESSION, row_security: "off" },
+      ])
+      expect(
+        outcome.evidence.durations.steps
+          .filter((s) => s.phase === "group")
+          .map((s) => s.id)
+      ).toEqual(expect.arrayContaining(["s1", "s2", "s3"]))
+    })
+
+    it("refuses to write in replica mode", async () => {
+      const { db, log } = fakeDb({ replicationRole: "replica" })
+      expect(await executePlan(db, target, withGroup, options)).toMatchObject({
+        status: "refused",
+        diagnostics: [{ code: "apply.replication-role" }],
+      })
+      expect(log).not.toContain(labels[0])
+    })
+
+    it("is a broken pipeline without plpgsql_check", async () => {
+      const { db, log } = fakeDb()
+      await expect(
+        executePlan(
+          db,
+          target,
+          { ...withGroup, plpgsqlCheck: "unavailable" },
+          options
+        )
+      ).rejects.toThrow(/plpgsql_check/)
+      expect(log).toEqual([])
+    })
+  })
+
   describe("numbering steps", () => {
     const engineSteps = plan.steps
     const n = engineSteps.length + 1
@@ -3421,7 +3499,7 @@ describe("executePlan", () => {
       options
     )
     await expect(run).rejects.toThrow(
-      "plan steps are out of origin order: intent, engine, numbering, carriers, versions, seeds"
+      "plan steps are out of origin order: intent, group, engine, numbering, carriers, versions, seeds"
     )
     expect(log).toEqual([])
   })

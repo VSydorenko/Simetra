@@ -590,6 +590,16 @@ select pg_catalog.has_database_privilege(pg_catalog.current_database(), 'TEMP') 
   pg_catalog.current_setting('session_replication_role') as role
 `
 
+/** Чи має роль право `TEMP` і режим реплікації сесії: їх просить запис значень. */
+export async function readWriteSession(
+  tx: ApplyTransaction
+): Promise<{ temp: boolean; role: string }> {
+  const [session] = await tx.query<{ temp: boolean; role: string }>(SESSION_SQL)
+  if (session === undefined)
+    throw new Error("the session facts returned no row")
+  return session
+}
+
 /**
  * Наявність типу у вихідному стані цілі: `unparsed` — тип, якого не назвати
  * за правилом `typeIdentity` (його не питають і не вгадують).
@@ -696,9 +706,7 @@ export async function readWriteFacts(
           .map((r) => r.step)
           .sort(byCodeUnit)
 
-  const [session] = await tx.query<{ temp: boolean; role: string }>(SESSION_SQL)
-  if (session === undefined)
-    throw new Error("the session facts returned no row")
+  const session = await readWriteSession(tx)
   return {
     triggers,
     inherited,

@@ -88,6 +88,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
   platformFunctions: [],
   desiredInvalid: [],
   promotion: null,
+  group: null,
   hostCompatibility: { status: "not-judged", reason: "fresh" },
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 })
@@ -412,7 +413,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(15)
+    expect(PLAN_FORMAT).toBe(16)
   })
 
   it("asks to rebuild a plan of the second format", async () => {
@@ -704,6 +705,85 @@ describe("plan artifact", () => {
     const parsed = parsePlan(serializePlan(artifact))
     if (!parsed.ok) throw new Error(parsed.message)
     expect(parsed.artifact).toEqual(artifact)
+  })
+
+  it("keeps the group section and its steps through the file, under the hash", async () => {
+    const group: PlanArtifact["group"] = {
+      tables: [
+        {
+          id: "t1",
+          schema: "app",
+          from: "goods",
+          to: "good",
+          primaryKey: { from: "goods_pkey", to: null },
+          key: ["id"],
+          kept: [{ from: "id", to: "id" }],
+          deferred: [
+            {
+              from: "n",
+              to: "simetra_old_n",
+              type: "integer",
+              collation: { schema: "pg_catalog", name: "C" },
+              use: "read",
+              releases: {
+                expression: "a + 1",
+                identity: {
+                  generation: "always",
+                  sequence: "goods_n_seq",
+                  start: "1",
+                  increment: "1",
+                  min: "1",
+                  max: "9",
+                  cache: "1",
+                  cycle: false,
+                },
+                default: "1",
+                domain: "app.d",
+                notNull: true,
+              },
+            },
+          ],
+          computed: [{ column: "a", type: "text", expression: "n::text" }],
+          joins: [
+            {
+              alias: "p",
+              schema: "app",
+              table: "parents",
+              on: [{ column: "id", expression: "goods.id" }],
+            },
+          ],
+          ownerScope: {
+            column: "org_id",
+            type: "uuid",
+            parent: "parent_id",
+            owner: { schema: "app", table: "o", key: "id", column: "org_id" },
+          },
+        },
+      ],
+    }
+    const base = draft()
+    const artifact = await stampPlan({
+      ...base,
+      group,
+      steps: [
+        { ...base.steps[0]!, origin: "group", data: "compute" },
+        ...base.steps.slice(1),
+      ],
+    })
+    const parsed = parsePlan(serializePlan(artifact))
+    if (!parsed.ok) throw new Error(parsed.message)
+    expect(parsed.artifact).toEqual(artifact)
+    expect(artifact.planHash).not.toBe((await stampPlan(base)).planHash)
+  })
+
+  it("asks to rebuild a plan of the fifteenth format, which had no group", async () => {
+    const { group, ...old } = await stampPlan(draft())
+    expect(group).toBeNull()
+    expect(parsePlan(JSON.stringify({ ...old, format: 15 }))).toMatchObject({
+      ok: false,
+      reason: "format",
+      diagnostic: { params: { found: 15, supported: PLAN_FORMAT } },
+    })
   })
 
   it("asks to rebuild a plan of the twelfth format, which carried environment steps", async () => {

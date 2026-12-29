@@ -41,6 +41,7 @@ export const REHEARSAL_PHASES = [
   "privilegesNeutralize",
   "compute",
   "intent",
+  "group",
   "write",
   "engine",
   "numbering",

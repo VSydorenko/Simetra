@@ -113,6 +113,11 @@ export const BACKFILL_SETTINGS: readonly EngineSetting[] = [
   { name: "row_security", value: "off" },
 ]
 
+/** Налаштування запису значень групи (спека промоції §7.2): лише обхід політик. */
+export const GROUP_WRITE_SETTINGS: readonly EngineSetting[] = [
+  { name: "row_security", value: "off" },
+]
+
 /**
  * Налаштування ревалідації тіл (спека промоції §7.2): при вимкненій валідації
  * валідатор мови нічого не перевіряє, а шлях — сесійний шлях цілі, записаний

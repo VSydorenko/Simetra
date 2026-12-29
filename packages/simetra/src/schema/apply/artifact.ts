@@ -27,6 +27,7 @@ import { applyDiagnostic } from "./diagnostic"
 import { DRIFT_REASONS, type DriftReport } from "./drift"
 import { FINGERPRINT_SECTIONS, type CatalogFingerprint } from "./fingerprint"
 import { PLPGSQL_CHECK_MODES, type PlpgsqlCheckMode } from "./function-checks"
+import type { GroupMove } from "./group-move"
 import {
   TABLE_LOCK_MODES,
   type ImplicitLock,
@@ -55,12 +56,13 @@ import {
  * лічильник), кроки заповнення перед `NOT NULL`
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
- * з тим, що рахує сторож (`count`), перевірки правила групи `folders` і ключа запису регістра `registers`:
+ * з тим, що рахує сторож (`count`), кроки переходу групи (`origin: "group"`,
+ * ознака `data`) і секцію `group`, перевірки правила групи `folders` і ключа запису регістра `registers`:
  * раннер старішого формату не знав би
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 15
+export const PLAN_FORMAT = 16
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -257,6 +259,12 @@ export interface PlanArtifact {
   /** Секція промоції; `null` — план без промоції. Поле є завжди, як `drift`. */
   promotion: PromotionSection | null
   /**
+   * Перехід групи таблиць (спека промоції §5): «стара → нова» назва, доля
+   * колонок і відкладене; `null` — план групи не переносить. Репетиція бере
+   * відкладені колонки звідси, бо marker ще описує старі таблиці.
+   */
+  group: GroupMove | null
+  /**
    * Сумісність хостів попереднього застосування з цим планом. Під хешем:
    * оператор погоджує план, бачачи саме цей звіт. Лише показ — план за ним
    * нічого не відмовляє.
@@ -356,6 +364,82 @@ const promotionSectionSchema = z.strictObject({
   ),
 })
 
+const renameSchema = z.strictObject({ from: z.string(), to: z.string() })
+
+const groupMoveSchema: z.ZodType<GroupMove> = z.strictObject({
+  tables: z.array(
+    z.strictObject({
+      id: z.string(),
+      schema: z.string(),
+      from: z.string(),
+      to: z.string(),
+      primaryKey: z.strictObject({
+        from: z.string(),
+        to: z.string().nullable(),
+      }),
+      key: z.array(z.string()),
+      kept: z.array(renameSchema),
+      deferred: z.array(
+        renameSchema.extend({
+          type: z.string(),
+          collation: z
+            .strictObject({ schema: z.string().optional(), name: z.string() })
+            .optional(),
+          use: z.enum(["taken", "read", "unused"]),
+          releases: z.strictObject({
+            expression: z.string().optional(),
+            identity: z
+              .strictObject({
+                generation: z.enum(["always", "byDefault"]),
+                sequence: z.string(),
+                start: z.string(),
+                increment: z.string(),
+                min: z.string(),
+                max: z.string(),
+                cache: z.string(),
+                cycle: z.boolean(),
+              })
+              .optional(),
+            default: z.string().optional(),
+            domain: z.string().optional(),
+            notNull: z.literal(true).optional(),
+          }),
+        })
+      ),
+      computed: z.array(
+        z.strictObject({
+          column: z.string(),
+          type: z.string(),
+          expression: z.string(),
+        })
+      ),
+      joins: z.array(
+        z.strictObject({
+          alias: z.string(),
+          schema: z.string(),
+          table: z.string(),
+          on: z.array(
+            z.strictObject({ column: z.string(), expression: z.string() })
+          ),
+        })
+      ),
+      ownerScope: z
+        .strictObject({
+          column: z.string(),
+          type: z.string(),
+          parent: z.string(),
+          owner: z.strictObject({
+            schema: z.string(),
+            table: z.string(),
+            key: z.string(),
+            column: z.string(),
+          }),
+        })
+        .optional(),
+    })
+  ),
+})
+
 const fingerprintSchema = z.strictObject({
   version: z.number().int(),
   sections: z.record(z.enum(FINGERPRINT_SECTIONS), z.string()),
@@ -382,6 +466,7 @@ const stepSchema = z.strictObject({
   id: z.string(),
   origin: z.enum([
     "intent",
+    "group",
     "engine",
     "backfill",
     "numbering",
@@ -407,6 +492,7 @@ const stepSchema = z.strictObject({
   dataLoss: z.boolean(),
   rewriteRisk: z.boolean(),
   guards: z.array(z.string()),
+  data: z.enum(["compute", "write"]).optional(),
   triggers: dataTriggers.optional(),
   backfill: z
     .strictObject({
@@ -581,6 +667,7 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   platformFunctions: z.array(z.string()),
   desiredInvalid: z.array(z.string()),
   promotion: promotionSectionSchema.nullable(),
+  group: groupMoveSchema.nullable(),
   hostCompatibility: z.discriminatedUnion("status", [
     z.strictObject({ status: z.literal("compatible") }),
     z.strictObject({

@@ -662,10 +662,10 @@ export const applyTool = defineTool({
         if (ownerGate !== undefined) return { rolesRefused: [ownerGate] }
         if (state.status === "corrupt")
           return { rolesRefused: [state.diagnostic] }
-        // Третій аргумент — перехід групи: його несе артефакт плану
+        // Marker ще описує таблиці групи старими: відкладене ними каже артефакт
         const desired = await desiredForApply(
           model,
-          deferredColumns(state, model, undefined)
+          deferredColumns(state, model, artifact.group ?? undefined)
         )
         // Усі ролі гранту бажаного SQL — до тіні, як у плані (спека designer §3.2)
         const roles = await checkRoles(

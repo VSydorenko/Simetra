@@ -16,6 +16,7 @@ import {
   engineScope,
   executePlan,
   type ApplyDatabase,
+  type DeferredColumns,
   type EngineScope,
   type PlanArtifact,
   type PlanOutcome,
@@ -178,9 +179,10 @@ export const plan = (
  */
 export async function rehearsalOf(
   model: CompiledModel,
-  artifact: PlanArtifact
+  artifact: PlanArtifact,
+  deferred: DeferredColumns = NO_DEFERRED
 ): Promise<RehearsalProof> {
-  const desired = await desiredForApply(model, NO_DEFERRED)
+  const desired = await desiredForApply(model, deferred)
   const shadow = await engine.withDesiredShadow(
     { target: stack },
     desired.sql,

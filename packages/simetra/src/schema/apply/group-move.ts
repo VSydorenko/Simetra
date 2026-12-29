@@ -19,11 +19,12 @@ import {
   type PhysicalSnapshot,
   type PhysicalTable,
 } from "simetra/model"
-import type { EngineDiagnostic, LockedTable } from "../engine"
+import type { EngineDiagnostic, EngineSetting, LockedTable } from "../engine"
 import { applyDiagnostic } from "./diagnostic"
 import type { ApplyTransaction } from "./port"
 import { isTableOf, ordered, temporaryNames } from "./promotion"
 import { castExpression } from "./promotion/data"
+import { DATA_SETTINGS, GROUP_WRITE_SETTINGS } from "./settings"
 import { intentStep, type PlanStep } from "./steps"
 import { tableKey } from "./table-key"
 
@@ -712,6 +713,20 @@ const lineNumberSql = (parent: string, order: readonly string[]): string =>
   `pg_catalog.row_number() OVER (PARTITION BY ${wrapped(parent)} ORDER BY ${order.join(", ")})`
 
 type GroupStep = Omit<PlanStep, "id">
+
+/**
+ * Налаштування кроку групи (спека промоції §7.2) — для раннера й для копії
+ * плану. Запис лише обходить політики: закріплений `search_path` зламав би
+ * вирази `CHECK` та індексів, що називають функції без схеми.
+ */
+export const groupStepSettings = (
+  step: Pick<PlanStep, "data">
+): readonly EngineSetting[] =>
+  step.data === "compute"
+    ? DATA_SETTINGS
+    : step.data === "write"
+      ? GROUP_WRITE_SETTINGS
+      : []
 
 const step = (
   sql: string,
