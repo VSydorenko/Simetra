@@ -173,11 +173,13 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const periodReady = useRef(true)
   // Правило, набране й не додане: «Сформувати» бере і його; `null` — набране
   // помилкове, і без нього форми не буде: мовчки зникнути воно не може.
-  const [waiting, setWaiting] = useState<{
+  const [begun, setWaiting] = useState<{
     /** The item of the structure the rule is for. */
     readonly at: string
     readonly rule: LookRule | null
   }>()
+  // Місця вже немає — немає й правила для нього.
+  const waiting = begun && items.has(begun.at) ? begun : undefined
   const pending = waiting?.rule
   const pendingAt =
     (at: string): RulePending =>

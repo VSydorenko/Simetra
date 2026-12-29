@@ -2419,6 +2419,24 @@ describe("the settings window", () => {
       expect(JSON.stringify(sent[2]!.settings)).toBe(before)
     })
 
+    // Мутація: правило прибраного поля стає правилом усього звіту.
+    it("a rule begun for a field goes away with the field", async () => {
+      const o = await opened()
+      await choose("Product")
+      await tab("Formatting")
+      const bound = inWindow()
+        .getAllByLabelText("Value")
+        .find((one) => one.closest("[hidden]") === null)!
+      fireEvent.change(bound, { target: { value: "5" } })
+      await later()
+      await act_("remove")
+      await press("Form")
+      expect(sent[1]!.settings.parts).toEqual([{ rows: [{ field: CLIENT }] }])
+      await settle(o)
+      await tab("Formatting")
+      expect(inWindow().queryByRole("button", { name: /^Remove: / })).toBeNull()
+    })
+
     it("a field of columns is not ordered by a measure", async () => {
       await opened()
       await act_("newTable")
