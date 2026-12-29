@@ -2153,10 +2153,6 @@ describe("executePlan", () => {
         options
       )
       expect(outcome).toMatchObject({ status: "committed" })
-      expect(params["number-assign"]!.slice(0, 2)).toEqual([
-        "simetra",
-        "number_assign",
-      ])
       const from = log.indexOf(engineSteps.at(-1)!.sql) + 1
       expect(
         log
@@ -2176,6 +2172,10 @@ describe("executePlan", () => {
         "ALTER TABLE app.d ENABLE TRIGGER num_d",
         // Відкладене всього плану (фаза 13)
         "set-constraints",
+      ])
+      expect(params["number-assign"]!.slice(0, 2)).toEqual([
+        "simetra",
+        "number_assign",
       ])
     })
 
