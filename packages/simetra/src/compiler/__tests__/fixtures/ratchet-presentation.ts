@@ -315,6 +315,23 @@ export function graftPresentation(stage1: FilesStageResult): void {
     ...{ id: id(), name: "sale", from: { stock: "stockSale" } },
     replaces: [id()],
   })
+  // Поле з коду: тип кожної форми, яку читає компілятор. Без модуля поруч такий
+  // звіт — помилка.
+  const computed = [
+    { type: "String", length: 20 },
+    { type: "Numeric", precision: 10, scale: 2 },
+    { type: "Ref", ref: ref("Catalog", "Item") },
+  ]
+  computed.forEach((type, i) =>
+    fields.push({
+      ...{ id: id(), name: `computed${i}` },
+      computed: { of: ["item"], type },
+    })
+  )
+  stage1.moduleFiles.push({
+    file: "reports/StockFlow/StockFlow.module.ts",
+    ownerFile: "reports/StockFlow/StockFlow.meta.json",
+  })
   for (const measure of measures) measure.replaces = [id()]
   // Своє в поля кожного боку й оформлення частини. Умова кожної форми — на
   // верхньому рівні: ратчет читає шлях даних.
