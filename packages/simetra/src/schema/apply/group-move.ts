@@ -780,16 +780,17 @@ type RuleKind =
   | "foreignKey"
   | "constraint"
   | "index"
-  | "replicaFull"
+  | "replicaIdentity"
 
 interface Rule extends Record<string, unknown> {
   kind: RuleKind
   schema: string
   table: string
   name: string
-  /** Лише зовнішній ключ: куди він веде й чи стоїть на первинному ключі. */
+  /** Лише зовнішній ключ: куди він веде. */
   toSchema: string | null
   toTable: string | null
+  /** Чи стоїть зовнішній ключ або `USING INDEX` на первинному ключі. */
   onPrimaryKey: boolean | null
 }
 
@@ -825,8 +826,9 @@ WHERE NOT EXISTS (
   SELECT 1 FROM pg_catalog.pg_constraint k
   WHERE k.conindid = i.indexrelid AND k.contype IN ('p', 'u', 'x'))
 UNION ALL
-SELECT 'replicaFull', g.schema, g."table", '', NULL, NULL, NULL
-FROM g JOIN pg_catalog.pg_class c ON c.oid = g.oid AND c.relreplident = 'f'
+SELECT 'replicaIdentity', g.schema, g."table", c.relreplident::text, NULL, NULL, i.indisprimary
+FROM g JOIN pg_catalog.pg_class c ON c.oid = g.oid AND c.relreplident <> 'd'
+LEFT JOIN pg_catalog.pg_index i ON i.indrelid = g.oid AND i.indisreplident
 UNION ALL
 SELECT 'foreignKey', n.nspname::text, c.relname::text, k.conname::text,
   rn.nspname::text, r.relname::text, i.indisprimary
@@ -846,7 +848,7 @@ WHERE k.contype = 'f'
  * Зовнішні ключі всієї групи йдуть раніше за унікальності, на яких вони
  * стоять: тому цикл посилань порядку таблиць не вимагає.
  */
-const DROP_ORDER: Record<Exclude<RuleKind, "replicaFull">, number> = {
+const DROP_ORDER: Record<Exclude<RuleKind, "replicaIdentity">, number> = {
   policy: 0,
   trigger: 0,
   rule: 0,
@@ -870,7 +872,7 @@ function dropSteps(
   }[] = []
   for (const r of rules) {
     const { kind } = r
-    if (kind === "replicaFull") continue
+    if (kind === "replicaIdentity") continue
     const table = { schema: r.schema, name: r.table }
     const at = qualified(r.schema, r.table)
     const name = quoteIdent(r.name)
@@ -1040,16 +1042,28 @@ export async function groupMoveSteps(
   const rules = await tx.query<Rule>(RULES_SQL, [
     JSON.stringify(tables.map(lockOf)),
   ])
-  // Без первинного ключа опублікована таблиця відхиляє `UPDATE`, а новий ключ
-  // двигун ставить лише після запису
-  const full = new Set(
+  // `d` — типова форма: у переліку правил її немає
+  const identity = new Map(
     rules
-      .filter((r) => r.kind === "replicaFull")
-      .map((r) => tableKey(r.schema, r.table))
+      .filter((r) => r.kind === "replicaIdentity")
+      .map((r) => [tableKey(r.schema, r.table), r])
   )
+  const identityOf = (t: GroupTable) => identity.get(tableKey(t.schema, t.from))
+  // Без первинного ключа опублікована таблиця відхиляє `UPDATE`, а новий ключ
+  // двигун ставить лише після запису. `FULL` і `NOTHING` — вибір застосунку
   const identified = written.filter(
-    (t) => t.primaryKey.to === null && !full.has(tableKey(t.schema, t.from))
+    (t) =>
+      t.primaryKey.to === null &&
+      !["f", "n"].includes(identityOf(t)?.name ?? "d")
   )
+  // Знятий індекс лишив би `USING INDEX` без індексу: ключа база не взяла б
+  const unindexed = tables.filter((t) => {
+    const own = identityOf(t)
+    return (
+      own?.name === "i" &&
+      !(own.onPrimaryKey === true && t.primaryKey.to !== null)
+    )
+  })
   const replicaIdentity = (mode: "FULL" | "DEFAULT") =>
     identified.map((t) =>
       step(
@@ -1073,6 +1087,12 @@ export async function groupMoveSteps(
       })
     }),
     ...dropSteps(rules, tables),
+    ...unindexed.map((t) =>
+      step(
+        `ALTER TABLE ${qualified(t.schema, t.from)} REPLICA IDENTITY DEFAULT`,
+        [lockOf(t)]
+      )
+    ),
     ...relationRenames(tables),
     ...tables.flatMap(columnSteps),
     ...tables.flatMap((t) =>

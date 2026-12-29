@@ -931,14 +931,50 @@ describe("old rules", () => {
     )
   })
 
-  it("leaves an existing full replica identity and a table it does not write", async () => {
+  const replica = (
+    table: string,
+    mode: string,
+    onPrimaryKey: boolean | null
+  ) => ({
+    ...rule("replicaIdentity", table, mode),
+    onPrimaryKey,
+  })
+  it("leaves a chosen replica identity and a table it does not write", async () => {
     const move = await register()
     const identity = async (m: GroupMove, rules: Rule[] = []) =>
       (await sql(m, rules)).filter((s) => s.includes("REPLICA IDENTITY"))
     expect(await identity(move)).toHaveLength(2)
-    expect(await identity(move, [rule("replicaFull", "rates", "")])).toEqual([])
+    // `FULL` і `NOTHING` — вибір застосунку, хоч ключ і знято
+    for (const mode of ["f", "n"])
+      expect(await identity(move, [replica("rates", mode, null)])).toEqual([])
     const silent = { tables: [{ ...only(move), computed: [] }] }
     expect(await identity(silent)).toEqual([])
+  })
+
+  it("an identity on a dropped index becomes the default one with the drop", async () => {
+    const kept = moved(await items(), [ITEMS, ROWS])
+    const all = await steps(kept, [
+      rule("index", "items", "items_code"),
+      replica("items", "i", false),
+      // Індекс первинного ключа лишається
+      replica("a_rows", "i", true),
+    ])
+    const drop = all.findIndex((s) => s.sql === "DROP INDEX app.items_code")
+    expect(all[drop + 1]).toMatchObject({
+      sql: "ALTER TABLE app.items REPLICA IDENTITY DEFAULT",
+      lockedTables: [at("items")],
+    })
+    expect(all.filter((s) => s.sql.includes("REPLICA"))).toHaveLength(1)
+    // Знятий первинний ключ теж був індексом форми
+    expect(
+      (await sql(await register(), [replica("rates", "i", true)])).filter((s) =>
+        s.includes("REPLICA")
+      )
+    ).toEqual([
+      "ALTER TABLE app.rates REPLICA IDENTITY DEFAULT",
+      "ALTER TABLE app.rate REPLICA IDENTITY FULL",
+      "ALTER TABLE app.rate REPLICA IDENTITY DEFAULT",
+    ])
   })
 
   it("drops every rule; foreign keys of the group go before what they stand on", async () => {
