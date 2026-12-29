@@ -69,10 +69,12 @@ const COMMIT = { text: "COMMIT", params: [] }
 // Оператор читання — за таблицею: створення рантайму теж шле `SELECT`.
 const READ = 'FROM "public"."rights_role" t'
 const isRead = (text: string) => text.includes(READ)
-const CARD = `SELECT to_jsonb(t.*)::text AS row ${READ}`
-const LIST = `SELECT jsonb_build_object('id', t."id", 'version', t."version", 'code', t."code")::text AS row ${READ}`
+const rowOfColumns = (...columns: string[]) =>
+  `jsonb_build_object(${["id", "version", ...columns].map((c) => `'${c}', t."${c}"`).join(", ")})::text`
+// Лінивих колонок немає: картка й список — той самий вираз рядка.
+const LIST = `SELECT ${rowOfColumns("code")} AS row ${READ}`
 const byId = {
-  text: `${CARD} WHERE t."id" = $1::uuid LIMIT 1`,
+  text: `${LIST} WHERE t."id" = $1::uuid LIMIT 1`,
   params: [OTHER],
 }
 const byCode = {
@@ -117,7 +119,7 @@ const failed = (statement: unknown, end: unknown[]) => [
 
 const R1 = "77777777-7777-4777-8777-777777777777"
 const linkCard = {
-  text: `SELECT to_jsonb(t.*)::text AS row FROM "public"."link" t WHERE t."id" = $1::uuid LIMIT 1`,
+  text: `SELECT ${rowOfColumns("code", "region_id", "backup_id", "ghost_id", "archive_id")} AS row FROM "public"."link" t WHERE t."id" = $1::uuid LIMIT 1`,
   params: [ID],
 }
 const regions = {
@@ -696,7 +698,7 @@ describe("CommandRuntime.readParts", () => {
     query: { object: RIGHTS, id },
   })
   const cardOf = (id: string) => ({
-    text: `${CARD} WHERE t."id" = $1::uuid LIMIT 1`,
+    text: `${LIST} WHERE t."id" = $1::uuid LIMIT 1`,
     params: [id],
   })
   const valueOf = (id: string) => ({
@@ -1484,7 +1486,7 @@ describe("CommandRuntime: частина rights", () => {
     query: { object: RIGHTS, id },
   })
   const cardOf = (id: string) => ({
-    text: `${CARD} WHERE t."id" = $1::uuid LIMIT 1`,
+    text: `${LIST} WHERE t."id" = $1::uuid LIMIT 1`,
     params: [id],
   })
   const answering =

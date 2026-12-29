@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promoteInput } from "simetra/compiler"
@@ -9,6 +10,7 @@ import {
   uuid,
 } from "../../../simetra/test/support"
 import type { ApplyData } from "../tools/apply-tools"
+import { insertUnnumbered } from "./numbering.support"
 import { inTarget, query, withCopy } from "./support/db"
 import {
   EMPTY,
@@ -30,8 +32,7 @@ import {
  * Кроки нумерації в плані з промоцією (`docs/architecture/numbering.md` «План
  * застосування»): прийнята таблиця з рядками з ручними кодами стає довідником з
  * нумерацією. Реєстр і лічильник мусять бути наповнені тим самим планом, а
- * заповнення `NULL` на засіяній таблиці відхиляється
- * (`plan.numbering-backfill`).
+ * заповнення `NULL` перед засівом номерів не дає.
  */
 
 usePromotionCleanup()
@@ -143,9 +144,9 @@ describe("numbering steps in a promotion plan", () => {
   })
 
   // Крок заповнення двигуна на незмінній таблиці спільного нумератора, який
-  // промоція поповнює новим членом: лічильник ще не засіяно, а тригери
-  // платформи ввімкнені
-  it("refuses a promotion plan whose NOT NULL fill lands on an unchanged member of the numerator the promoted table joins", async () => {
+  // промоція поповнює новим членом: лічильник ще не засіяно, але заповнення
+  // номера не дає (спека промоції §7.2)
+  it("a promotion plan that fills an unchanged member of the numerator the promoted table joins leaves its empty number empty", async () => {
     await inTarget(EMPTY, scope, async (url) => {
       const codes = uuid(9701)
       const files = {
@@ -190,6 +191,7 @@ describe("numbering steps in a promotion plan", () => {
         url,
         "insert into app.peer (id, description) values (gen_random_uuid(), 'p')"
       )
+      await insertUnnumbered(url, "app.peer", randomUUID())
       const m = await call(
         "promote",
         promoteInput.parse({
@@ -208,13 +210,44 @@ describe("numbering steps in a promotion plan", () => {
         join(dir, "catalogs/Peer/Peer.meta.json"),
         peer({ required: true, defaultValue: "n/a" })
       )
-      const r = await call("plan", {}, options(dir, url))
-      expect(r.ok).toBe(false)
-      expect(errors(r)).toEqual(["plan.numbering-backfill"])
+      const data = await planned(dir, url)
+      expect(data.promotion).not.toBeNull()
+      expect(data.steps.map((s) => s.origin)).toEqual(
+        expect.arrayContaining(["backfill", "numbering"])
+      )
+      await withCopy(templateOf(url), async (copy) => {
+        const rehearsed = await apply(dir, copy, data, { rehearse: true })
+        expect(
+          errors(rehearsed),
+          JSON.stringify(rehearsed.diagnostics)
+        ).toEqual([])
+      })
+      const r = await apply(dir, url, data)
+      expect(errors(r), JSON.stringify(r.diagnostics)).toEqual([])
+      expect((r.data as ApplyData).status).toBe("committed")
       expect(
-        r.diagnostics.find((d) => d.code === "plan.numbering-backfill")?.params
-      ).toMatchObject({ table: "app.peer", column: "note" })
-      expect(r.written).toBe(false)
+        await query(
+          url,
+          "select description, code, note from app.peer order by description"
+        )
+      ).toEqual([
+        { description: "p", code: "000000001", note: "n/a" },
+        { description: "unnumbered", code: null, note: "n/a" },
+      ])
+      expect(
+        await query(url, "select code from app.member order by code")
+      ).toEqual([
+        { code: "000000003" },
+        { code: "000000005" },
+        { code: "000000007" },
+        { code: null },
+      ])
+      expect(
+        await query(
+          url,
+          "insert into app.peer (id, note) values (gen_random_uuid(), 'x') returning code"
+        )
+      ).toEqual([{ code: "000000008" }])
     })
   })
 })

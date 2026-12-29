@@ -25,6 +25,11 @@ import {
   commandSteps,
   type Refusal,
 } from "./connection"
+import {
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  addOutsideColumn,
+} from "./outside-column.support"
 import { deploy, describeTransaction, insert, type Seed } from "./rights-seed"
 import {
   APPROVE_ID,
@@ -656,6 +661,33 @@ describe("record set kernel", () => {
       ],
     ])("%s", (_, ...rest) => check(...rest))
   })
+
+  // Образи `rowJson` звіряють поля, а назовні не йдуть: ні в успіху, ні у
+  // відмові. Колонка поза моделлю звірки не зачіпає.
+  it("expected ignores a column outside the model and answers without it", () =>
+    seeded(tx.client(), async () => {
+      const client = tx.client()
+      await addOutsideColumn(client, SUBJECT_PRICE_TABLE)
+      const write = (price: number) =>
+        writeAs(
+          client,
+          ids.w!,
+          merge(
+            [{ region_id: ids.r1, period: EARLY, price: 1 }],
+            [{ region_id: ids.r1, period: EARLY, price }]
+          ),
+          {
+            after: `SELECT price::text AS price, ${OUTSIDE_COLUMN} AS mark FROM public.${SUBJECT_PRICE_TABLE} WHERE region_id = '${ids.r1}'`,
+          }
+        )
+      expect(await write(10)).toEqual({
+        ...DONE,
+        after: [
+          { price: expect.stringMatching(/^1(\.0+)?$/), mark: OUTSIDE_MARK },
+        ],
+      })
+      expect(await write(9)).toEqual(CONFLICT)
+    }))
 
   describe("case 17: references", () => {
     it.each<Case>([

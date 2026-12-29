@@ -263,6 +263,16 @@ describe("<root>_create_root", () => {
       "perform",
       "SELECT simetra.org_id_root_creator(v_in.id, $3, $2)"
     )
+    // Нормалізована колонка пошуку найменування — не поле рядка.
+    const pairsOf = (table: string, row: string) =>
+      model.physical.tables
+        .find((t) => t.name === table)!
+        .columns.filter((c) => c.name !== "description_search")
+        .map(
+          ({ name }) =>
+            `'${name}', ${row}.${name}${name === "version" ? "::text" : ""}`
+        )
+        .join(", ")
     expect(insert).toBeGreaterThanOrEqual(0)
     expect(grant).toBeGreaterThan(insert)
     for (const [table, row, id, into, version, from] of [
@@ -305,10 +315,7 @@ describe("<root>_create_root", () => {
           target: { variable: into },
           expressions: [
             {
-              tree: tree(
-                // Нормалізована колонка пошуку найменування — не поле рядка
-                `SELECT (to_jsonb(${row}) - 'description_search') || jsonb_build_object('version', ${row}.version::text)`
-              ),
+              tree: tree(`SELECT jsonb_build_object(${pairsOf(table, row)})`),
             },
           ],
         },

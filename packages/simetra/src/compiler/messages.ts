@@ -4255,11 +4255,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Column ${p.column} of ${p.table} becomes NOT NULL and step ${p.step} would fill its NULL values with the default, but step ${p.by} drops the rights guard trigger ${p.trigger} of the table before the fill: the guard also keeps the rights version, so the clients' rights snapshot would not follow the filled value`,
     hint: "No plan was written. Fill the NULL values before applying.",
   },
-  "plan.numbering-backfill": {
-    message: (p) =>
-      `Step ${p.step} fills the NULL values of column ${p.column} of ${p.table}, but this plan also seeds the number counter of that table's numerator: the platform triggers of the table stay enabled during the fill, so empty numbers would be taken from a counter that is not seeded yet and could repeat the numbers already used`,
-    hint: "No plan was written. Apply the change in two steps: first the numbering change, then the change that makes the column NOT NULL.",
-  },
   "plan.backfill-count-failed": {
     message: (p) =>
       `The plan could not count the NULL values of column ${p.column} of ${p.table} with row security off: ${p.error} (SQLSTATE ${p.sqlstate})`,

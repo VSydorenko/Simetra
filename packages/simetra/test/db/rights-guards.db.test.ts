@@ -59,6 +59,11 @@ import {
   superuserClient,
   waitForLock,
 } from "./connection"
+import {
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  addOutsideColumn,
+} from "./outside-column.support"
 import { ownerLoginModel, probe, seedProbes } from "./rights-guards.support"
 import { taggedModelDatabase } from "./tagged-model-database"
 import {
@@ -1272,6 +1277,100 @@ describe("rights administration guards", () => {
       }),
     ])
   })
+
+  // Образи журналу `rights_journal_of` віддає адміністраторові: у них лише
+  // колонки моделі, а решта — та сама, що в цілого рядка, з тим самим кодуванням.
+  // Зміна ключа (тригер ключа вимкнено: іншого шляху до неї немає) лишає в
+  // `FULL JOIN` рядок без пари — його бік мусить бути `NULL`, бо сторож судить
+  // `doc IS NOT NULL`.
+  it.each<[string, (role: string) => Record<string, unknown>]>([
+    [
+      "org_role_assignments",
+      () => assignmentRow(key("target@A"), { archetype: TASK_VIEWER_ID }),
+    ],
+    ["org_roles", () => ({ archetype: TASK_VIEWER_ID })],
+    [
+      "org_roles_delta",
+      (role) => orgDeltaRow(key("A"), role, 1, ["deny", "task", "read", "any"]),
+    ],
+  ])(
+    "journal images of %s carry the model columns only; an absent side is NULL",
+    async (table, valuesOf) => {
+      const client = tx.client()
+      const [role, id, moved] = [randomUUID(), randomUUID(), randomUUID()]
+      const stored = async (at: string) => {
+        const { rows } = await client.query<{ doc: object; mark: string }>(
+          `SELECT to_jsonb(r.*) - '${OUTSIDE_COLUMN}' AS doc, r.${OUTSIDE_COLUMN} AS mark FROM public.${table} r WHERE id = $1`,
+          [at]
+        )
+        expect(rows[0]!.mark).toBe(OUTSIDE_MARK)
+        return rows[0]!.doc
+      }
+      await client.query("SAVEPOINT outside_column")
+      try {
+        await addOutsideColumn(client, table)
+        await insertOrphan(client, "org_roles", {
+          id: role,
+          org_id: key("A"),
+          archetype: TASK_VIEWER_ID,
+        })
+        await insert(client, table, {
+          org_id: key("A"),
+          ...valuesOf(role),
+          id,
+        })
+        const inserted = await stored(id)
+        const { rows: triggers } = await client.query<{ name: string }>(
+          "SELECT tgname AS name FROM pg_trigger WHERE tgrelid = $1::regclass AND tgname LIKE '%simetra\\_key%'",
+          [`public.${table}`]
+        )
+        expect(triggers.length).toBeGreaterThan(0)
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+        for (const { name } of triggers)
+          await client.query(
+            `ALTER TABLE public.${table} DISABLE TRIGGER "${name}"`
+          )
+        await inMaintenance(client, async () => {
+          await client.query(
+            `UPDATE public.${table} SET org_id = org_id WHERE id = $1`,
+            [id]
+          )
+          const updated = await stored(id)
+          await client.query(
+            `UPDATE public.${table} SET id = $2 WHERE id = $1`,
+            [id, moved]
+          )
+          const rekeyed = await stored(moved)
+          await client.query(`DELETE FROM public.${table} WHERE id = $1`, [
+            moved,
+          ])
+          const { rows } = await client.query(
+            "SELECT operation, before, after FROM simetra.rights_journal WHERE row_id = ANY ($1::uuid[]) ORDER BY seq",
+            [[id, moved]]
+          )
+          expect(rows).toHaveLength(5)
+          expect(rows.slice(0, 2)).toEqual([
+            { operation: "INSERT", before: null, after: inserted },
+            { operation: "UPDATE", before: inserted, after: updated },
+          ])
+          // Порядок двох рядків `FULL JOIN` довільний.
+          expect(rows.slice(2, 4)).toEqual(
+            expect.arrayContaining([
+              { operation: "UPDATE", before: updated, after: null },
+              { operation: "UPDATE", before: null, after: rekeyed },
+            ])
+          )
+          expect(rows[4]).toEqual({
+            operation: "DELETE",
+            before: rekeyed,
+            after: null,
+          })
+        })
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT outside_column")
+      }
+    }
+  )
 
   it("a journal check failure rolls the rights write back", async () => {
     const client = tx.client()

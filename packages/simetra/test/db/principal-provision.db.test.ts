@@ -34,6 +34,12 @@ import {
   type CommandStep,
   type Refusal,
 } from "./connection"
+import {
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  addOutsideColumn,
+  wholeRowSql,
+} from "./outside-column.support"
 import { taggedModelDatabase } from "./tagged-model-database"
 import {
   assignmentRow,
@@ -388,6 +394,32 @@ describe("principal provision", () => {
       identities: [],
       member: [{ user_id: user }],
     })
+  })
+
+  it("answers without a column outside the model", async () => {
+    const { completed, refusal } = await steps("root", [
+      { check: (c) => addOutsideColumn(c, MEMBER) },
+      provision("P", randomUUID()),
+      {
+        check: async (c) =>
+          (
+            await c.query(
+              `SELECT ${await wholeRowSql(c, MEMBER)} AS row, r.${OUTSIDE_COLUMN} AS mark FROM public.${MEMBER} r WHERE id = $1`,
+              [key("P")]
+            )
+          ).rows[0],
+      },
+    ])
+    expect(refusal).toBeUndefined()
+    const [, core, stored] = completed as [
+      unknown,
+      { rows: { r: string }[] },
+      { row: object; mark: string },
+    ]
+    expect(stored.mark).toBe(OUTSIDE_MARK)
+    expect((JSON.parse(core.rows[0]!.r) as { row: object }).row).toEqual(
+      stored.row
+    )
   })
 
   // Глобальний рівень: рядок «Користувачів» і факт без рівня скоупу; рядка

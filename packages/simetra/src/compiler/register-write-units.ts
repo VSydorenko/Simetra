@@ -645,7 +645,7 @@ function writeFunction(
           named: "(v.f -> 'seen' -> 'named')",
           expected: "(v.f -> 'seen' -> 'row')",
           current: "c.j",
-        })}) IS NOT TRUE FROM (SELECT ${rowJson(table, "r", "r.*")} AS j OFFSET 0) c))`
+        })}) IS NOT TRUE FROM (SELECT ${rowJson(table, "r")} AS j OFFSET 0) c))`
 
   const skipped = forbidden(E.forbidden.skipped)
   const race = `RAISE EXCEPTION USING ERRCODE = '${E.recordSetRace.errcode}', MESSAGE = '${E.recordSetRace.message}';`

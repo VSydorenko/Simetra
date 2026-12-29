@@ -126,7 +126,9 @@ export function pendingCarrierCopies(
  * кроків наміру й двигуна. Замок `SHARE ROW EXCLUSIVE` на залежній таблиці й
  * джерелі: чужа зміна носія власника між читанням кроку й `COMMIT`
  * лишила б застарілу копію, коли тригер поширення не перестворюється цим
- * планом. Таблиці — у бажаних іменах, як у кроках двигуна; слід перекладає їх
+ * планом. Таблиці з `autonumbered`, які після кроку пише тригер поширення, — теж у
+ * `lockedTables`: раннер вимикає на них призначення номера, а `ALTER TABLE …
+ * TRIGGER` бере той самий замок. Таблиці — у бажаних іменах, як у кроках двигуна; слід перекладає їх
  * у вихідні. Крок генерується незалежно від наявності рядків: план
  * не читає ціль, а на порожній таблиці крок пише нуль рядків. Оператор, що
  * пише хоч одну колонку з `overwrites`, перезаписує чужі дані — він
@@ -137,6 +139,7 @@ export function pendingCarrierCopies(
 export function carrierBackfillSteps(
   desired: Pick<PhysicalSnapshot, "tables">,
   pending: readonly PendingCarrierCopies[],
+  autonumbered: ReadonlySet<string>,
   offset: number
 ): PlanStep[] {
   const overwrites = new Set(
@@ -160,6 +163,12 @@ export function carrierBackfillSteps(
       lockedTables: [
         { schema: s.table.schema, name: s.table.name },
         { schema: s.source.schema, name: s.source.name },
+        ...s.propagated.filter(
+          (t) =>
+            autonumbered.has(tableKey(t.schema, t.name)) &&
+            tableKey(t.schema, t.name) !==
+              tableKey(s.source.schema, s.source.name)
+        ),
       ],
       produces: [],
       consumes: [],

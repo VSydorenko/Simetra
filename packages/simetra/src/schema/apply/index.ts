@@ -297,10 +297,8 @@ export {
 export {
   appliedNumbering,
   legacyNumberingDrops,
-  numberingBackfillRefusals,
   numberingSteps,
   type AppliedNumbering,
-  type NumberingPlan,
 } from "./numbering-steps"
 export type { RightsOrphans } from "./rights-sources"
 export {

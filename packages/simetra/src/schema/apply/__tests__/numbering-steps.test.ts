@@ -8,7 +8,6 @@ import { catalogFromSnapshot, type CatalogModel } from "simetra/model"
 import {
   appliedNumbering,
   legacyNumberingDrops,
-  numberingBackfillRefusals,
   numberingSteps,
   type AppliedNumbering,
 } from "../numbering-steps"
@@ -27,8 +26,7 @@ import {
 /**
  * Кроки нумерації з порівняння бажаних контрактів із marker цілі
  * (`docs/architecture/numbering.md` «План застосування»): реєстр
- * перебудовується лише коли треба, засів — за зачепленими нумераторами, відмова
- * — для заповнення на таблиці засіяного нумератора.
+ * перебудовується лише коли треба, засів — за зачепленими нумераторами.
  */
 
 const INVOICE = "00000000-0000-4000-8000-0000000c0001"
@@ -108,11 +106,11 @@ beforeAll(async () => {
 describe("numberingSteps: comparison with the marker", () => {
   it("a new object (no marker) gets delete, fill and seed of its own numerator, after the engine block", async () => {
     const plan = none(base, undefined)
-    expect(sqls(registryDeletes(plan.steps))).toHaveLength(2)
-    expect(registryInserts(plan.steps)).toHaveLength(2)
-    expect(seeds(plan.steps)).toHaveLength(2)
+    expect(sqls(registryDeletes(plan))).toHaveLength(2)
+    expect(registryInserts(plan)).toHaveLength(2)
+    expect(seeds(plan)).toHaveLength(2)
     // Усі видалення — до всіх наповнень, засів — наприкінці
-    const kinds = plan.steps.map((s) => s.sql.split(" ")[0])
+    const kinds = plan.map((s) => s.sql.split(" ")[0])
     expect(kinds).toEqual([
       "DELETE",
       "DELETE",
@@ -121,15 +119,8 @@ describe("numberingSteps: comparison with the marker", () => {
       "INSERT",
       "INSERT",
     ])
-    expect(plan.steps.map((s) => s.id)).toEqual([
-      "s5",
-      "s6",
-      "s7",
-      "s8",
-      "s9",
-      "s10",
-    ])
-    for (const step of plan.steps) {
+    expect(plan.map((s) => s.id)).toEqual(["s5", "s6", "s7", "s8", "s9", "s10"])
+    for (const step of plan) {
       expect(step).toMatchObject({
         origin: "numbering",
         class: "dataStep",
@@ -140,8 +131,7 @@ describe("numberingSteps: comparison with the marker", () => {
   })
 
   it("an unchanged contract and timezone give no steps", () => {
-    expect(none(base, markerOf(base)).steps).toEqual([])
-    expect(none(base, markerOf(base)).seededTables.size).toBe(0)
+    expect(none(base, markerOf(base))).toEqual([])
   })
 
   it("every contract field rebuilds the registry of its object", async () => {
@@ -156,7 +146,7 @@ describe("numberingSteps: comparison with the marker", () => {
       const next = await build({ ...invoice(change), ...item() })
       const plan = none(next, markerOf(base))
       expect(
-        registryInserts(plan.steps).map((s) => s.lockedTables[0]!.name),
+        registryInserts(plan).map((s) => s.lockedTables[0]!.name),
         field
       ).toEqual(["invoice"])
     }
@@ -169,20 +159,20 @@ describe("numberingSteps: comparison with the marker", () => {
       ...shared(),
     })
     const plan = none(next, markerOf(base))
-    expect(
-      registryInserts(plan.steps).map((s) => s.lockedTables[0]!.name)
-    ).toEqual(["item"])
+    expect(registryInserts(plan).map((s) => s.lockedTables[0]!.name)).toEqual([
+      "item",
+    ])
     // Засівається нумератор нового члена
-    expect(seeds(plan.steps)).toHaveLength(1)
-    expect(seeds(plan.steps)[0]!.sql).toContain(SHARED)
+    expect(seeds(plan)).toHaveLength(1)
+    expect(seeds(plan)[0]!.sql).toContain(SHARED)
   })
 
   it("a changed timezone rebuilds only the objects with a periodicity", async () => {
     const kyiv = await build({ ...invoice(), ...item() }, "Europe/Kyiv")
     const plan = none(kyiv, markerOf(base))
-    expect(
-      registryInserts(plan.steps).map((s) => s.lockedTables[0]!.name)
-    ).toEqual(["invoice"])
+    expect(registryInserts(plan).map((s) => s.lockedTables[0]!.name)).toEqual([
+      "invoice",
+    ])
     const flat = await build(
       { ...invoice({ numberPeriodicity: "None" }), ...item() },
       "UTC"
@@ -191,7 +181,7 @@ describe("numberingSteps: comparison with the marker", () => {
       { ...invoice({ numberPeriodicity: "None" }), ...item() },
       "Europe/Kyiv"
     )
-    expect(none(flatKyiv, markerOf(flat)).steps).toEqual([])
+    expect(none(flatKyiv, markerOf(flat))).toEqual([])
   })
 
   it("an old form of the marker (no numeratorId) counts as no record", () => {
@@ -205,19 +195,19 @@ describe("numberingSteps: comparison with the marker", () => {
     })
     expect(old.contracts.size).toBe(0)
     expect(
-      registryInserts(none(base, old).steps).map((s) => s.lockedTables[0]!.name)
+      registryInserts(none(base, old)).map((s) => s.lockedTables[0]!.name)
     ).toEqual(["invoice", "item"])
   })
 
   it("a promoted object and an object whose header UNIQUE this plan drops are rebuilt although the contract is unchanged", () => {
     const promoted = none(base, markerOf(base), { promoted: [ITEM] })
     expect(
-      registryInserts(promoted.steps).map((s) => s.lockedTables[0]!.name)
+      registryInserts(promoted).map((s) => s.lockedTables[0]!.name)
     ).toEqual(["item"])
     const legacy = none(base, markerOf(base), { legacy: [INVOICE] })
-    expect(
-      registryInserts(legacy.steps).map((s) => s.lockedTables[0]!.name)
-    ).toEqual(["invoice"])
+    expect(registryInserts(legacy).map((s) => s.lockedTables[0]!.name)).toEqual(
+      ["invoice"]
+    )
   })
 
   it("an object that lost its numbering only loses its registry rows: no fill, no seed", async () => {
@@ -226,10 +216,10 @@ describe("numberingSteps: comparison with the marker", () => {
       ...item({ numbering: false }),
     })
     const plan = none(without, markerOf(base))
-    expect(sqls(plan.steps)).toEqual([
+    expect(sqls(plan)).toEqual([
       `DELETE FROM simetra.numbers AS n WHERE n.object = '${ITEM}'::uuid`,
     ])
-    expect(plan.steps[0]!.lockedTables).toEqual([
+    expect(plan[0]!.lockedTables).toEqual([
       { schema: "simetra", name: "numbers" },
       { schema: "simetra", name: "number_counters" },
     ])
@@ -237,20 +227,20 @@ describe("numberingSteps: comparison with the marker", () => {
 
   it("an object that left the model loses its registry rows too", async () => {
     const gone = await build({ ...invoice() })
-    expect(sqls(none(gone, markerOf(base)).steps)).toEqual([
+    expect(sqls(none(gone, markerOf(base)))).toEqual([
       `DELETE FROM simetra.numbers AS n WHERE n.object = '${ITEM}'::uuid`,
     ])
   })
 
   it("every step locks the table of its object, the registry and the counters", async () => {
     const plan = none(base, undefined)
-    const inserts = registryInserts(plan.steps)
+    const inserts = registryInserts(plan)
     expect(inserts[0]!.lockedTables).toEqual([
       { schema: "public", name: "invoice" },
       { schema: "simetra", name: "numbers" },
       { schema: "simetra", name: "number_counters" },
     ])
-    for (const seed of seeds(plan.steps))
+    for (const seed of seeds(plan))
       expect(seed.lockedTables).toEqual([
         { schema: "simetra", name: "numbers" },
         { schema: "simetra", name: "number_counters" },
@@ -258,7 +248,7 @@ describe("numberingSteps: comparison with the marker", () => {
   })
 
   it("the footprint and the plan locks carry the registry and the counters in SHARE ROW EXCLUSIVE", () => {
-    const steps = none(base, undefined).steps
+    const steps = none(base, undefined)
     const footprint = planFootprint(steps, {
       source: { tables: [], enumTypes: [], units: [] },
       desired: { tables: [], enumTypes: [], units: [] },
@@ -280,7 +270,7 @@ describe("numberingSteps: comparison with the marker", () => {
   })
 
   it("the fill carries no ON CONFLICT: a duplicate fails on the unique index", () => {
-    for (const step of registryInserts(none(base, undefined).steps))
+    for (const step of registryInserts(none(base, undefined)))
       expect(step.sql).not.toMatch(/ON CONFLICT/i)
   })
 
@@ -289,15 +279,15 @@ describe("numberingSteps: comparison with the marker", () => {
       ...item(useShared),
       ...shared({ numberType: "Number", numberLength: 12 }),
     })
-    const [seed] = seeds(none(numeric, undefined).steps)
+    const [seed] = seeds(none(numeric, undefined))
     expect(seed!.sql).toContain("GREATEST(c.last_value, EXCLUDED.last_value)")
     expect(seed!.sql).toContain("'^()([0-9]+)$'")
     expect(seed!.sql).toContain(`n.numerator = '${SHARED}'::uuid`)
   })
 })
 
-describe("numberingSteps: tables of the seeded numerators", () => {
-  it("an unchanged co-member of a shared numerator joins the seeded tables", async () => {
+describe("numberingSteps: a shared numerator", () => {
+  it("a new member rebuilds only its own registry rows", async () => {
     const before = await build({
       ...item(useShared),
       ...shared(),
@@ -308,48 +298,9 @@ describe("numberingSteps: tables of the seeded numerators", () => {
       ...shared(),
     })
     const plan = none(after, markerOf(before))
-    expect([...plan.seededTables].sort()).toEqual([
-      '["public","item"]',
-      '["public","label"]',
+    expect(registryInserts(plan).map((s) => s.lockedTables[0]!.name)).toEqual([
+      "label",
     ])
-    expect(
-      registryInserts(plan.steps).map((s) => s.lockedTables[0]!.name)
-    ).toEqual(["label"])
-  })
-})
-
-describe("numberingBackfillRefusals", () => {
-  const fill = (table: string): PlanStep =>
-    ({
-      id: "s2",
-      origin: "backfill",
-      backfill: { table: { schema: "public", name: table }, column: "region" },
-    }) as unknown as PlanStep
-
-  it("refuses the fill of a table whose numerator this plan seeds, the unchanged member of a shared numerator included", () => {
-    const seeded = new Set(['["public","item"]', '["public","label"]'])
-    expect(numberingBackfillRefusals([fill("label")], seeded)).toEqual([
-      expect.objectContaining({
-        code: "plan.numbering-backfill",
-        severity: "error",
-        params: { table: "public.label", column: "region", step: "s2" },
-      }),
-    ])
-  })
-
-  it("lets the fill of another table and a step without a fill pass", () => {
-    const seeded = new Set(['["public","item"]'])
-    expect(numberingBackfillRefusals([fill("other")], seeded)).toEqual([])
-    expect(
-      numberingBackfillRefusals(
-        [{ id: "s1", origin: "engine" } as unknown as PlanStep],
-        seeded
-      )
-    ).toEqual([])
-  })
-
-  it("refuses nothing when the plan seeds nothing", () => {
-    expect(numberingBackfillRefusals([fill("item")], new Set())).toEqual([])
   })
 })
 

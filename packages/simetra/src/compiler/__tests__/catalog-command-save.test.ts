@@ -1240,7 +1240,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     }
   })
 
-  it("широка таблиця: результат без межі аргументів", async () => {
+  it("широка таблиця: результат без межі аргументів, `Numeric` — текстом", async () => {
     const attributes = Array.from({ length: 60 }, (_, i) =>
       i % 2 === 0
         ? {
@@ -1288,11 +1288,18 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
         "jsonb_build_object"
       )
     ) as { args: unknown[] }[]
-    expect(built).toHaveLength(1)
-    const keys = built[0]!.args
-      .filter((_, i) => i % 2 === 0)
-      .map((a) => nodes(a, "sval").map((s) => (s as { sval: string }).sval)[0])
-    expect(keys).toEqual([
+    expect(built).toHaveLength(2)
+    for (const { args } of built) expect(args.length).toBeLessThanOrEqual(100)
+    const texts = built.flatMap(({ args }) =>
+      args.flatMap((key, i) =>
+        i % 2 === 0 && nodes(args[i + 1], "TypeCast").length > 0
+          ? nodes(key, "sval")
+              .slice(0, 1)
+              .map((s) => (s as { sval: string }).sval)
+          : []
+      )
+    )
+    expect(texts).toEqual([
       "version",
       ...attributes
         .filter((a) => a.type === "Numeric")
