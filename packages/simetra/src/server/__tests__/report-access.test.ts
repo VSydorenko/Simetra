@@ -82,9 +82,10 @@ it("a public register opens a source that is not narrowed", async () => {
   expect(await judge(unscoped(true), [1], [])).toEqual({ now: NOW })
 })
 
-// Право (умова П3): суд бачить відбори всіх частин, до першого числа. Мутації:
-// суддя бере лише першу частину; лише спільні відбори; не заходить у `not`.
-describe("a scope named in a filter of a part", () => {
+// Право (умова П3): суд бачить відбори всіх частин і їхніх полів, до першого
+// числа. Мутації: суддя бере лише першу частину; лише спільні відбори; не
+// заходить у `not`; лише відбори частин; лише поля рядків; лише корінь дерева.
+describe("a scope named in a filter of a part or of a field", () => {
   const scope = (value: unknown): Filter => ({
     attribute: catalog.reports![0]!.fields.find(
       ({ name }) => name === "company"
@@ -95,20 +96,51 @@ describe("a scope named in a filter of a part", () => {
   const inSecond = (where: Filter) =>
     resolved(false, [{ rows: [] }, { rows: [], filters: [{ where }] }])
 
-  it.each<[string, (value: unknown) => Filter]>([
+  /** Поле `item` другої частини, у ньому — місяць; умова — його чи місяця. */
+  const inField =
+    (side: "rows" | "cols", at: 0 | 1) =>
+    (where: Filter): ResolvedReport => {
+      const { id, fields } = catalog.reports![0]!
+      const period = standardElementId(id, { logicalName: "period" })
+      const tree = [
+        {
+          field: fields.find(({ name }) => name === "item")!.id,
+          rows: [{ field: period, step: "month" as const }],
+        },
+      ]
+      const of = resolved(false, [
+        { rows: [] },
+        { rows: [], ...{ [side]: tree } },
+      ])
+      const text = JSON.stringify(where).replaceAll(scope(0).attribute, "org")
+      of.parts[1]![side].nodes[at]!.group.where = JSON.parse(text) as Filter
+      return of
+    }
+
+  it.each<
+    [string, (value: unknown) => Filter, ((where: Filter) => ResolvedReport)?]
+  >([
     ["alone", scope],
     ["under not", (value) => ({ not: scope(value) })],
     [
       "under or inside and",
       (value) => ({ and: [{ or: [scope(A), scope(value)] }] }),
     ],
-  ])("%s: without use the whole report is refused", async (_, where) => {
-    const of = inSecond(where(B))
+    ["of a field of rows", scope, inField("rows", 0)],
+    [
+      "of a field inside one, under not",
+      (value) => ({ not: scope(value) }),
+      inField("rows", 1),
+    ],
+    ["of a field of columns", scope, inField("cols", 1)],
+  ])("%s: without use the whole report is refused", async (_, where, put) => {
+    const at = put ?? inSecond
+    const of = at(where(B))
     expect(await judge(of, [A], [A, B])).toEqual(
       forbidden("Report", "StockFlow")
     )
     // Скоуп, якого немає, відмовляє так само; з правом той самий звіт іде.
-    expect(await judge(inSecond(where(uuid(3))), [A], [A, B])).toEqual(
+    expect(await judge(at(where(uuid(3))), [A], [A, B])).toEqual(
       forbidden("Report", "StockFlow")
     )
     expect(await judge(of, [A, B], [A, B])).toEqual({

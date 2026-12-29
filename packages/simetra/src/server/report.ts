@@ -67,6 +67,11 @@ export interface ReportGroup {
   field: string
   attribute: string
   step?: ReportPeriodStep
+  /**
+   * The filters of the field by fields joined by `and`, over attribute names of
+   * the source: its rows and those inside it count only what passes.
+   */
+  where?: Filter
 }
 
 /** The groups from the root of a tree to one of its leaves. */
@@ -178,7 +183,7 @@ export interface ReportCrossing
   sharesPeriods: boolean
   /**
    * How the numbers are cut in time; absent when neither a group names
-   * `period` or `recorder` nor a filter names `recorder`.
+   * `period` or `recorder` nor a filter, one of a field too, names `recorder`.
    */
   time?: {
     /** `turnoversByPeriod` of the register. */
@@ -222,7 +227,12 @@ export function reportCrossing(
     reportStandardFieldOf(field) === "recorder"
   const byRecorder =
     read.some(({ field }) => isRecorder(field)) ||
-    part.filters.some(({ where }) => filterFields(where).some(isRecorder))
+    part.filters.some(({ where }) => filterFields(where).some(isRecorder)) ||
+    groups.some(
+      ({ where }) =>
+        where !== undefined &&
+        filterFields(where).includes(recorderColumns(resolved).attribute)
+    )
   const step = finestPeriodStep(groups)
   const periodicity = byRecorder ? "recorder" : finestPeriodStep(read)
   return {
@@ -476,11 +486,20 @@ function resolve(
         standardElementId(report.id, { logicalName: "recorder" })
       )
 
-  const groupOf = ({ field, step }: ReportNode): ReportGroup => ({
-    field,
-    attribute: columns.get(field)!.name,
-    ...(step === undefined ? {} : { step }),
-  })
+  const nameOf = (field: string) => columns.get(field)!.name
+  const groupOf = ({ field, step, filters }: ReportNode): ReportGroup => {
+    const where = whereOf(
+      reportFilterSides(filters, facts.isMeasure).fields.map(
+        (filter) => filter.where
+      ),
+      nameOf
+    )
+    return {
+      ...{ field, attribute: nameOf(field) },
+      ...(step === undefined ? {} : { step }),
+      ...(where === undefined ? {} : { where }),
+    }
+  }
   const sideOf = (p: number, side: "rows" | "cols"): ReportSide => {
     const places = reportNodes(settings.parts[p]![side])
     return {
@@ -506,7 +525,6 @@ function resolve(
     }
   }
   const { recorder } = reportStandardColumns(register)
-  const nameOf = (field: string) => columns.get(field)!.name
   /** Відбори за полями: умова над реквізитами й документ, який вони тримають. */
   const conditionsOf = (
     filters: ReportPart["filters"]
