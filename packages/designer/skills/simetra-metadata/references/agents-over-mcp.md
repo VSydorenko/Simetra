@@ -120,7 +120,7 @@ Groups give totals without reading the rows:
   name is `command.invalid` with `path` (`groupBy.<i>.attribute`, `sum.<i>`),
   and reason `lazy` for a lazy attribute.
 - Groups come whole or the read is refused with `command.invalid`, reason
-  `too-many-groups`, past 1000 groups: narrow `where` or group by fewer
+  `too-many-groups`, past 1000 groups (5000 for `ctx.read` in a module): narrow `where` or group by fewer
   attributes. There is no order, offset or limit: sort the result yourself.
 - `key` holds the grouped values as a row would, `null` being a group of its
   own. `count` is exact, without the cap of a count. `sum` comes only when

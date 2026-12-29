@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "5d0fccb4f54856fb4e9defb58ccdafd0fdcfc180258c58a92fd6645d524417a4",
+  "snapshotHash": "85897aaa0c3acc923088c8eec3fe12bdb3d7686e893799eb4caa11aa01f3851b",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2105,7 +2105,7 @@
           "format": []
         }
       ],
-      "readHash": "10ceb1465d4377b7cd8a2faa8fd250ac03625e4c127662a5cf1aecd65b6315f5"
+      "readHash": "79da043eada1a4e6a2b048017f023d4972fcee1b3a593bf117bdafa563d03c71"
     },
     {
       "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
@@ -2162,6 +2162,32 @@
               "column": "product_id"
             }
           ]
+        },
+        {
+          "id": "a477cbcd-0097-438f-844b-08f8f037e54e",
+          "name": "abcClass",
+          "title": {
+            "uk": "Клас ABC",
+            "en": "ABC class"
+          },
+          "description": {
+            "uk": "Місце товару серед усіх продажів: A — перші 80 % кількості, B — наступні 15 %, C — решта",
+            "en": "The place of the product among all sales: A is the first 80% of the quantity, B the next 15%, C the rest"
+          },
+          "computed": {
+            "of": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e",
+            "attribute": {
+              "name": "a477cbcd-0097-438f-844b-08f8f037e54e",
+              "column": "a477cbcd-0097-438f-844b-08f8f037e54e",
+              "pgType": "character varying(1)",
+              "castType": "character varying",
+              "type": "String",
+              "required": false,
+              "maxLength": 1,
+              "insert": false,
+              "update": false
+            }
+          }
         }
       ],
       "measures": [
@@ -2321,9 +2347,47 @@
             "total": "bottom"
           },
           "format": []
+        },
+        {
+          "id": "e4c7ef47-0ddf-4d77-baab-e128a1ad6cdb",
+          "name": "byClass",
+          "title": {
+            "uk": "За класами ABC",
+            "en": "By ABC class"
+          },
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "field": "a477cbcd-0097-438f-844b-08f8f037e54e",
+                  "rows": [
+                    {
+                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ],
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": []
         }
       ],
-      "readHash": "39d41deefd23ebab457c6626f057c300ec399bbacba12516b1791e41909c93d5"
+      "readHash": "075a65feeb7e2d0c2a35083aa58d71e220b27dd2bbaf30a8ea8015f529a85a6c"
     }
   ],
   "objects": [

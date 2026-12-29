@@ -85,7 +85,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 6
+export const REPORT_FORM_VERSION = 7
 
 type Path = (string | number)[]
 

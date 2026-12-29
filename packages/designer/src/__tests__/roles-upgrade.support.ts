@@ -23,6 +23,7 @@ import {
 import { createApplyDatabase } from "../schema-engine"
 import { refusal } from "./command-runtime.support"
 import {
+  endPool,
   asSuperuser,
   heldResource,
   seedMarker,
@@ -129,7 +130,7 @@ export function describeRolesUpgrade() {
           catalog: env.catalog,
         })
       } finally {
-        await pool.end()
+        await endPool(pool)
       }
     }
 

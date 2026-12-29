@@ -261,3 +261,54 @@ describe("how the settings name a field", () => {
     expect(reportFieldRef(report, ref)).toBe(own ?? ref)
   })
 })
+
+describe("a field computed by code", () => {
+  const BY_CODE = id(34)
+  const computedBy = (of: string) => ({
+    ...report,
+    // Вимір `product` тут не оголошено полем: згорнути його в поле з коду не можна.
+    fields: [
+      {
+        ...{ id: BY_CODE, name: "segment" },
+        computed: {
+          of,
+          attribute: attribute(undefined, "any", { notNull: true }),
+        },
+      },
+    ],
+  })
+  const fieldsOf = (of: string) =>
+    reportFields(computedBy(of), register, objects)
+
+  it("is a field like any other, and the path to its object stands apart", () => {
+    const own = fieldsOf(way(PRODUCT, GROUP))
+    expect(own.has(BY_CODE)).toBe(true)
+    expect(own.get(BY_CODE)).toMatchObject({ name: BY_CODE, column: BY_CODE })
+    // Порожнім воно буває завжди: код міг значення не дати.
+    expect(own.get(BY_CODE)).not.toHaveProperty("notNull")
+    expect([...own.declared.keys()][0]).toBe(BY_CODE)
+    expect(own.path(BY_CODE)).toMatchObject({
+      of: {
+        root: { name: "product" },
+        steps: [{ object: ITEM, attribute: { name: "group" } }],
+      },
+    })
+    expect(own.path(way(BY_CODE, SKU))).toEqual({ refused: "unknown" })
+  })
+
+  it.each([
+    ["a value", way(PRODUCT, SKU), "step"],
+    ["an attribute the object does not have", way(PRODUCT, id(98)), "unknown"],
+    ["no dimension", way(QUANTITY), "root"],
+  ])("does not exist when its path leads to %s", (_, of, refused) => {
+    const own = fieldsOf(of)
+    expect(own.has(BY_CODE)).toBe(false)
+    expect(own.declared.has(BY_CODE)).toBe(false)
+    expect(own.path(BY_CODE)).toEqual({ refused })
+  })
+
+  it("the path to its object is another field", () => {
+    const of = way(PRODUCT, GROUP)
+    expect(reportFieldRef(computedBy(of), of)).toBe(of)
+  })
+})

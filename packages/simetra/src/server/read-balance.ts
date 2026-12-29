@@ -9,7 +9,7 @@ import {
   type FilterCondition,
   type RuntimeAttribute,
 } from "simetra/model"
-import { ident, literal, utcText, type GroupBy } from "./read"
+import { ident, literal, textArray, utcText, type GroupBy } from "./read"
 import { renderFilter, type FilterColumn } from "./read-filter"
 
 /**
@@ -121,6 +121,20 @@ export interface LevelsThrough {
   dimension: string
   /** At least one. */
   steps: readonly LevelsStep[]
+  /**
+   * The code of the application gives the value for the object the steps lead
+   * to: the last step takes the key of its own row. Without `values` the
+   * attribute is that key, empty for a row the reader may not see.
+   */
+  computed?: { values?: ComputedValues }
+}
+
+/** What the code gave, by position: an empty value is `null`. */
+export interface ComputedValues {
+  /** Every object it was asked about, also one without a value. */
+  ids: readonly string[]
+  /** The value as the text of a parameter of the type of the attribute. */
+  values: readonly (string | null)[]
 }
 
 /** Column of the flag that a row on the way to the value is not visible. */
@@ -153,6 +167,55 @@ export function shortThrough(
     }
   })
 }
+
+/** Поле з коду в рядках після з'єднань: `at` — `id` видимого об'єкта. */
+interface CodedColumn {
+  attribute: RuntimeAttribute
+  given: ComputedValues
+  at: string
+  value: string
+}
+
+/**
+ * Рядки `rows`, з'єднані зі значеннями з коду. `OFFSET 0` не дає базі злити їхній
+ * відбір із судом {@link judgedComputed}: рядок, який відбір прибрав, у переліку
+ * кода не стоїть, і суд, узятий першим, відмовив би правильному звітові.
+ */
+const withComputed = (
+  rows: string,
+  coded: readonly CodedColumn[],
+  bind: Bind
+): string =>
+  `SELECT ${[
+    "t.*",
+    ...coded.flatMap(({ attribute, at, value }) => [
+      `${value}.value::${attribute.castType} AS ${value}`,
+      `(t.${at} IS NOT NULL AND ${value}.id IS NULL) AS ${value}_lost`,
+    ]),
+  ].join(", ")} FROM (${rows} OFFSET 0) t` +
+  coded
+    .map(
+      ({ given, at, value }) =>
+        ` LEFT JOIN unnest(${bind(textArray(given.ids), "uuid[]")}, ${bind(textArray(given.values), "text[]")}) ${value}(id, value) ON ${value}.id = t.${at}`
+    )
+    .join("")
+
+/**
+ * Відбір `condition` за значеннями з коду, а перед ним — суд: видимий об'єкт, про
+ * який код не питали, — вада платформи, і оператор падає. Порожнє значення сховало
+ * б її, а умова мовчки прибрала б рядок. Колонка в аргументі — щоб база не
+ * порахувала помилки ще в плані; значення її в текст помилки не йде.
+ */
+const judgedComputed = (
+  coded: readonly CodedColumn[],
+  condition: string
+): string =>
+  `CASE ${coded
+    .map(
+      ({ at, value }) =>
+        `WHEN t.${value}_lost THEN pg_catalog.encode(pg_catalog.uuid_send(t.${at}), 'report-computed-lost') IS NULL `
+    )
+    .join("")}ELSE ${condition} END`
 
 /** The folded rows as the `FROM` of a groups plan, with the alias `t`. */
 export interface LevelRows {
@@ -307,7 +370,9 @@ const steadyLength = (
  * the columns of the source that the plan names; with a balance or a document
  * also the service ones of {@link LevelRows}. `turnovers` and `closing` are the two reads, each
  * with its own filter and narrowing; `joined` is the rest of the filter, the one
- * that needs an attribute of `through`. The groups after the first `rowGroups` are
+ * that needs an attribute of `through`, and `computed` the branches of it that name
+ * a value of the code. Without `measures` nothing says what a movement is, and
+ * every folded row stays, also one that comes to zero. The groups after the first `rowGroups` are
  * those of columns.
  *
  * A group with a `where` of its own narrows itself and the groups inside it alone:
@@ -335,7 +400,8 @@ export function levelRows(
   turnovers: Selection,
   closing: Selection | undefined,
   joined: Filter | undefined,
-  bind: Bind
+  bind: Bind,
+  computed?: Filter
 ): LevelRows {
   const attributeOf = (name: string): RuntimeAttribute => {
     const attribute = attributes.get(name)?.attribute
@@ -602,9 +668,12 @@ export function levelRows(
    */
   const joinedRows = () => {
     const leaves = [
-      ...(joined === undefined ? [] : [joined]),
+      joined,
+      computed,
       ...[...passing.values()].map(({ where }) => where),
-    ].flatMap(filterAttributes)
+    ].flatMap((filter) =>
+      filter === undefined ? [] : filterAttributes(filter)
+    )
     const used = through.filter(({ attribute: { name } }) =>
       [...groupBy.map(({ attribute }) => attribute), ...leaves].includes(name)
     )
@@ -658,53 +727,72 @@ export function levelRows(
     const from =
       `SELECT ${["t.*", ...values].join(", ")} FROM (${foldedFrom(readOf(list), list)}) t` +
       [...joins.values()].map(({ sql }) => sql).join("")
-    const placed = new Map(
-      leaves.map((name): [string, FilterColumn] => {
-        const column = attributes.get(name)!
-        const { pair } = column.attribute!
-        return [
-          name,
-          {
-            ...column,
-            column: places.get(column.column)!,
-            attribute: {
-              ...column.attribute!,
-              ...(pair === undefined
+    const placedColumns = () =>
+      new Map(
+        leaves.map((name): [string, FilterColumn] => {
+          const column = attributes.get(name)!
+          const { pair } = column.attribute!
+          return [
+            name,
+            {
+              ...column,
+              column: places.get(column.column)!,
+              attribute: {
+                ...column.attribute!,
+                ...(pair === undefined
+                  ? {}
+                  : {
+                      pair: {
+                        ...pair,
+                        typeColumn: places.get(pair.typeColumn)!,
+                      },
+                    }),
+              },
+              ...(column.hidden === undefined
                 ? {}
-                : {
-                    pair: {
-                      ...pair,
-                      typeColumn: places.get(pair.typeColumn)!,
-                    },
-                  }),
+                : { hidden: places.get(column.hidden)! }),
             },
-            ...(column.hidden === undefined
-              ? {}
-              : { hidden: places.get(column.hidden)! }),
-          },
-        ]
-      })
-    )
-    let where = ""
-    if (joined !== undefined) {
-      const rendered = renderFilter(joined, placed, bind, "where")
+          ]
+        })
+      )
+    const conditionOf = (filter: Filter) => {
+      const rendered = renderFilter(filter, placedColumns(), bind, "where")
       if ("error" in rendered)
         throw new Error("a filter after the join was not judged before it")
-      where = ` WHERE ${rendered.sql}`
+      return rendered.sql
     }
-    const isJudged = passing.size > 0
-    return foldedFrom(
-      isJudged
-        ? `SELECT ${["t.*", ...flagsOver(placed)].join(", ")} FROM (${from}) t${where}`
-        : from,
-      columns,
-      ({ name }) => `t.${places.get(name)!}`,
-      isJudged ? "" : where
+    const where = joined === undefined ? "" : ` WHERE ${conditionOf(joined)}`
+    const coded = used.flatMap(({ attribute, computed: code }, i) =>
+      code?.values === undefined
+        ? []
+        : [{ attribute, given: code.values, at: `c${i}_0`, value: `g${i}` }]
+    )
+    // Тут видно все: рухи, посилання, значення з коду й ознаки «не видно», тож
+    // тут судять і відбори полів. Їхні ознаки — колонки рядків перед згортанням:
+    // за ними воно ріже кожен ключ.
+    const fold = (rows: string, where: string) => {
+      const isJudged = passing.size > 0
+      return foldedFrom(
+        isJudged
+          ? `SELECT ${["t.*", ...flagsOver(placedColumns())].join(", ")} FROM (${rows}) t${where}`
+          : rows,
+        columns,
+        ({ name }) => `t.${places.get(name)!}`,
+        isJudged ? "" : where
+      )
+    }
+    if (coded.length === 0) return fold(from, where)
+    for (const { attribute, value } of coded)
+      places.set(attribute.column, value)
+    return fold(
+      withComputed(`SELECT * FROM (${from}) t${where}`, coded, bind),
+      ` WHERE ${judgedComputed(coded, computed === undefined ? "true" : conditionOf(computed))}`
     )
   }
   const isThrough = (name: string) => attributes.get(name)?.hidden !== undefined
   const folded =
     joined === undefined &&
+    computed === undefined &&
     !groupBy.some(({ attribute, where }) =>
       [attribute, ...(where === undefined ? [] : filterAttributes(where))].some(
         isThrough
@@ -713,12 +801,6 @@ export function levelRows(
       ? foldedFrom(readOf(unjudged, true))
       : joinedRows()
 
-  // Рух — рядок, де хоч одна міра таблиці не нуль. Кожен такий рядок —
-  // найдрібніший рядок відповіді, тож межа спиняє оператор ще до рівнів.
-  const moved = `(${measures
-    .map((name, i) => `t.v${i} <> ${zeroOf(name)}`)
-    .join(" OR ")})`
-  const limit = () => ` LIMIT ${bind(String(max + 1))}`
   const listed = (of: (column: Column) => string, rest: readonly string[]) =>
     [
       ...columns.map((column) => `${of(column)} AS ${ident(column.name)}`),
@@ -727,6 +809,19 @@ export function levelRows(
   const passed = new Map(
     [...passing.keys()].map((group, i) => [group, flags[i]!.name])
   )
+  if (measures.length === 0)
+    return {
+      from: `(SELECT ${listed(own, [])} FROM (${folded}) t) t`,
+      openings: new Map(),
+      passed,
+    }
+
+  // Рух — рядок, де хоч одна міра таблиці не нуль. Кожен такий рядок —
+  // найдрібніший рядок відповіді, тож межа спиняє оператор ще до рівнів.
+  const moved = `(${measures
+    .map((name, i) => `t.v${i} <> ${zeroOf(name)}`)
+    .join(" OR ")})`
+  const limit = () => ` LIMIT ${bind(String(max + 1))}`
   if (balance === undefined && document === undefined) {
     return {
       from: `(SELECT ${listed(own, [])} FROM (${folded}) t WHERE ${moved}${limit()}) t`,

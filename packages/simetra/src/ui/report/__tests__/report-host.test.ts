@@ -61,6 +61,7 @@ import {
   runtimeRegister,
 } from "./sheet-examples"
 import { nested } from "../../../model/__tests__/report-tree"
+import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 
 /*
  * Екран звіту над справжнім рантаймом: що надіслано, чиї числа й чому їх немає.
@@ -582,6 +583,51 @@ describe("no numbers", () => {
       // Єдину таблицю називає сам звіт.
       if (path === "0.cols")
         expect((await refused([table]))!.startsWith(only)).toBe(true)
+    }
+  )
+
+  // Мутація: місце відбору не розібрано — людина не знає, що прибрати.
+  it.each([
+    [
+      "command.invalid",
+      "report-computed-objects",
+      "The field “buyer.Segment” can be worked out for at most 5,000 records, and the report has more. Add a filter by “buyer” or remove this field. A filter by the field itself does not lower this number.",
+    ],
+    [
+      "command.invalid",
+      "report-computed-fields",
+      "The application can work out at most 4 different fields in one report, and “buyer.Segment” is one more.",
+    ],
+    [
+      "command.internal",
+      "report-computed-failed",
+      "The field “buyer.Segment” could not be worked out: an error in the application. Remove this field from the report or ask the developer.",
+    ],
+  ] as const)(
+    "a field computed by code is named with what to do: %s %s",
+    async (code, reason, words) => {
+      const SEGMENT = id(66)
+      const attribute = catalogEntryAttribute({ name: "segment" })
+      const field = {
+        ...{ id: SEGMENT, name: "segment", title: { en: "Segment" } },
+        computed: { of: BUYER, attribute },
+      }
+      const filters = [
+        { where: { not: { attribute: SEGMENT, op: "isNull" as const } } },
+      ]
+      const o = open({
+        ...ENTRY,
+        fields: [...ENTRY.fields, field],
+        variants: [{ ...BY_CLIENT, filters }],
+      })
+      await o.form()
+      await sent.at(-1)!.answer(
+        failed({
+          ...{ code, reason, pathKind: "structural" },
+          path: "settings.filters.0.where.not.attribute",
+        })
+      )
+      expect(screen.getByRole("alert").textContent).toContain(words)
     }
   )
 

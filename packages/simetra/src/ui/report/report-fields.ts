@@ -14,6 +14,7 @@ import {
   type MetadataRef,
   type ReportDrillGroup,
   type ReportFields,
+  type ReportPath,
 } from "simetra/model"
 import {
   resolveText,
@@ -85,6 +86,37 @@ export const attributeTitle = (
   resolveTitle(`catalog.${of.kind}.${of.name}.${name}`, title, name, options)
 
 /**
+ * Шлях поля, яке людині доступне; `undefined` — каталог його не має або він іде
+ * через об'єкт, закритий людині. Значення з коду — ще один крок за своїм об'єктом.
+ */
+function openPath(
+  { report, catalog, isReadable = () => true }: ReportOf,
+  field: string
+): ReportPath<CatalogEntryAttribute> | undefined {
+  const columns = reportColumns({ report, catalog })
+  const path = columns.path(field)
+  if ("refused" in path) return undefined
+  const { root, steps } = "of" in path ? path.of : path
+  const object = (steps.at(-1)?.attribute ?? root).ref?.object
+  const all =
+    "of" in path
+      ? // Без об'єкта таке поле шляху не має.
+        [...steps, { object: object!, attribute: columns.get(field)! }]
+      : steps
+  return all.every(
+    ({ object: id, attribute: { ref } }) =>
+      isReadable({ id }) &&
+      (ref === undefined || isReadable({ id: ref.object }))
+  )
+    ? { root, steps: all }
+    : undefined
+}
+
+/** Whether nothing may be said of the field to the person, not even its name. */
+export const isFieldGone = (of: ReportOf, field: string): boolean =>
+  openPath(of, field) === undefined
+
+/**
  * Назва поля чи групи; період групи зветься своїм кроком. Вільний шлях зве
  * найдовший початок, який звіт оголосив, — його назву дав розробник, — а без
  * такого вимір; далі назви реквізитів через крапку. Чого звіт не має, зветься
@@ -92,10 +124,11 @@ export const attributeTitle = (
  * об'єкт, закритий людині (`isReadable`).
  */
 export function fieldTitle(
-  { report, catalog, isReadable = () => true }: ReportOf,
+  of: ReportOf,
   { field, step }: ReportDrillGroup,
   options: TextOptions
 ): string {
+  const { report, catalog } = of
   const standard = reportStandardFieldOf(field)
   if (standard === "recorder") return resolveText("report.recorder", options)
   if (standard === "period")
@@ -109,17 +142,13 @@ export function fieldTitle(
     return report.fields.find(({ id }) => id === ref)
   }
   const whole = declaredAt(names.length)
-  if (whole !== undefined) return elementTitle(report, whole, options)
-  const path = reportColumns({ report, catalog }).path(field)
-  if (
-    "refused" in path ||
-    path.steps.some(
-      ({ object, attribute: { ref } }) =>
-        !isReadable({ id: object }) ||
-        (ref !== undefined && !isReadable({ id: ref.object }))
-    )
-  )
-    return resolveText("report.goneAccess", options)
+  if (whole !== undefined && !("computed" in whole))
+    return elementTitle(report, whole, options)
+  const path = openPath(of, field)
+  if (path === undefined) return resolveText("report.goneAccess", options)
+  // Значення з коду зветься як реквізит об'єкта, до якого належить.
+  if (whole !== undefined)
+    return `${fieldTitle(of, { field: whole.computed.of }, options)}.${elementTitle(report, whole, options)}`
   const after = path.steps.map(({ object, attribute }) =>
     attributeTitle(catalog.byId.get(object)!, attribute, options)
   )

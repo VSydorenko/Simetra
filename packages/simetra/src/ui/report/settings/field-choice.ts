@@ -191,6 +191,8 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
       if (step !== undefined)
         return insideOf(period).find((one) => one.field?.step === step)
       const path = columns.path(field)
+      // Поля, яке рахує код, серед реквізитів об'єкта немає.
+      if ("of" in path) return undefined
       // Документ шляху не має, а зветься своїм `id`.
       const ids =
         "refused" in path || path.root.id === undefined

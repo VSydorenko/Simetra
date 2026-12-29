@@ -17,6 +17,7 @@ import {
   runtimeValuesLayer,
 } from "../../../simetra/test/support"
 import {
+  endPool,
   heldResource,
   seedMarker,
   seedRuntimeActor,
@@ -78,7 +79,7 @@ const heldEnv = () =>
                 foreign,
               })
             } finally {
-              await pool.end()
+              await endPool(pool)
             }
           }
         )

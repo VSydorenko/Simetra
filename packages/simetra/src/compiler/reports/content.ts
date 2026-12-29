@@ -3,6 +3,7 @@ import {
   REPORT_FORMULA_FORMS,
   parseExpression,
   type Attribute,
+  type MetadataRef,
   type Report,
   type ReportMeasure,
 } from "simetra/model"
@@ -71,6 +72,19 @@ function itemsOf(report: Report): Item[] {
   ]
 }
 
+function valueOfType(
+  type: string,
+  isArray: boolean,
+  targets: readonly MetadataRef[],
+  ids: readonly string[]
+): ValueOf {
+  const names = targets.map((t) => `${t.kind}.${t.name}`).join(", ")
+  return {
+    key: canonicalize([type, isArray, [...ids].sort()]),
+    text: `${type}${isArray ? "[]" : ""}${names && ` ${names}`}`,
+  }
+}
+
 /**
  * Значення вимірів і реквізитів, які беруть поля звітів. Реквізит, чия ціль не
  * розв'язалась, пропущено: порівнювати нема з чим.
@@ -99,14 +113,10 @@ function valuesOf(
           )
         )
         if (id === undefined || ids.includes(undefined)) return []
-        const names = targets.map((t) => `${t.kind}.${t.name}`).join(", ")
         return [
           [
             `Element:${id}`,
-            {
-              key: canonicalize([type, array === true, ids.sort()]),
-              text: `${type}${array === true ? "[]" : ""}${names && ` ${names}`}`,
-            },
+            valueOfType(type, array === true, targets, ids as string[]),
           ],
         ]
       })
@@ -248,7 +258,7 @@ function fromOf(state: ReportState, { at }: Item) {
   const bySource = new Map<string, Part>()
   let known = true
   const { from } = state.report.fields[at[1] as number]!
-  for (const [source, name] of Object.entries(from)) {
+  for (const [source, name] of Object.entries(from ?? {})) {
     const place = [...at, "from", source]
     const id = targetAt(
       state.references,
@@ -270,8 +280,52 @@ function fromOf(state: ReportState, { at }: Item) {
   return { bySource, known }
 }
 
+const computedOf = (state: ReportState, { at }: Item) =>
+  state.report.fields[at[1] as number]!.computed
+
+/** Значення, яке рахує код: рід — як у реквізиту того самого типу. */
+function computedValue(
+  state: ReportState,
+  { at }: Item,
+  { type, ref }: NonNullable<ReturnType<typeof computedOf>>["type"]
+): ValueOf | undefined {
+  const target =
+    ref &&
+    targetAt(
+      state.references,
+      toPointer([...at, "computed", "type", "ref"]),
+      "report.computedRef"
+    )
+  return ref !== undefined && target === undefined
+    ? undefined
+    : valueOfType(type, false, ref ? [ref] : [], target ? [target] : [])
+}
+
+/** Об'єкт і рід значення поля з коду; самого коду компілятор не читає. */
+function computedParts(state: ReportState, item: Item): Part[] {
+  const computed = computedOf(state, item)!
+  const of = [...item.at, "computed", "of"]
+  const value = computedValue(state, item, computed.type)
+  return [
+    {
+      property: "computed.of",
+      at: of,
+      text: computed.of.join("."),
+      ...pathKey(state, of, computed.of),
+    },
+    {
+      property: "computed.type",
+      at: [...item.at, "computed", "type"],
+      text: value?.text ?? computed.type.type,
+      ...(value === undefined ? {} : { key: value.key }),
+    },
+  ]
+}
+
 /** Значення поля; носій скоупу — сам свій рід. */
 function fieldValue(state: ReportState, item: Item): ValueOf | undefined {
+  const computed = computedOf(state, item)
+  if (computed !== undefined) return computedValue(state, item, computed.type)
   // Джерело у звіту одне, тож і значення поля одне.
   const [part] = fromOf(state, item).bySource.values()
   if (part?.key === undefined) return undefined
@@ -369,6 +423,34 @@ function contentChanges(
     ]
   }
   if (after.collection === "fields") {
+    const isComputed = [
+      computedOf(was, before) !== undefined,
+      computedOf(now, after) !== undefined,
+    ]
+    if (isComputed[0] !== isComputed[1]) {
+      const kindOf = (one: boolean | undefined) => (one ? "computed" : "from")
+      return [
+        changed(after.at, {
+          property: "kind",
+          before: kindOf(isComputed[0]),
+          after: kindOf(isComputed[1]),
+        }),
+      ]
+    }
+    if (isComputed[1]) {
+      const next = computedParts(now, after)
+      return computedParts(was, before).flatMap((part, i) =>
+        differs(part, next[i]!)
+          ? [
+              changed(next[i]!.at, {
+                property: part.property,
+                before: part.text,
+                after: next[i]!.text,
+              }),
+            ]
+          : []
+      )
+    }
     const old = fromOf(was, before)
     const current = fromOf(now, after)
     return [...old.bySource].flatMap(([source, part]) => {

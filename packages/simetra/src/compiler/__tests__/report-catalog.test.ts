@@ -16,6 +16,7 @@ import {
 } from "simetra/model"
 import { reportSection } from "../reports/catalog"
 import { kitchenSink } from "./fixtures/kitchen-sink"
+import { takenBy } from "./fixtures/report-path"
 import { stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
 
@@ -135,7 +136,7 @@ describe("reports section of the runtime catalog", () => {
 
   it("names the column each field and aggregate takes", () => {
     const source = report.sources[0]!.id
-    expect(report.fields.map((f) => f.from)).toEqual([
+    expect(report.fields.map(takenBy)).toEqual([
       [
         {
           ...{ source, attribute: "item", column: "item_id" },
@@ -606,6 +607,9 @@ describe("readHash of a report", () => {
         publicReadOf: () => undefined,
         inCatalog: () => true,
         objects: server.objects,
+        valueOf: () => {
+          throw new Error("the report has no field computed by code")
+        },
       }).reports![0]!.readHash
     expect(hash("date")).toBe(hash("date"))
     expect(hash("date")).not.toBe(hash("moment"))

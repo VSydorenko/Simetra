@@ -21,6 +21,7 @@ import {
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
 import { ROLE_FILE, signUp } from "../../../simetra/test/support"
 import {
+  endPool,
   heldResource,
   seedUnderMaintenance,
   withModelTarget,
@@ -82,7 +83,7 @@ export const heldPersonalVariants = () =>
                 other,
               })
             } finally {
-              await pool.end()
+              await endPool(pool)
             }
           }
         )

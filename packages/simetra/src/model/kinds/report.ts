@@ -15,6 +15,7 @@ import { conditionLeaves } from "./presentation"
 import { rightsDeclarationFacts } from "./rights-set"
 import {
   keyOrderOf,
+  valueTypeReferences,
   type FoundElementReference,
   type FoundFormula,
   type KindDefinition,
@@ -69,38 +70,51 @@ function elementReferences(obj: unknown): FoundElementReference[] {
   const objectOf = (source: string) =>
     report.sources.find((s) => s.name === source)?.object
 
+  /** Вимір і реквізити далі за посиланнями, кожне ім'я на своєму місці. */
+  const addPath = (
+    pointer: string,
+    path: readonly string[],
+    owner: NonNullable<ReturnType<typeof objectOf>>
+  ) => {
+    const [dimension, ...attributes] = path
+    // Порожній шлях схема відхиляє.
+    if (dimension === undefined) return
+    add(
+      `${pointer}/0`,
+      dimension,
+      "report.dimension",
+      {
+        collections: ["dimensions"],
+        scopeCarrier: "refused",
+        unknown: "report.field-unknown",
+      },
+      { owner }
+    )
+    attributes.forEach((name, i) => {
+      found.push({
+        pointer: `${pointer}/${i + 1}`,
+        name,
+        role: "report.targetAttribute",
+        model: true,
+        required: "report.field-unknown",
+        through: path.slice(0, i + 1),
+        owner,
+      })
+    })
+  }
+
   report.fields.forEach((field, index) => {
-    for (const [source, from] of Object.entries(field.from)) {
+    // Джерело у звіту одне, тож код його не називає.
+    const source = report.sources[0]?.object
+    if (field.computed !== undefined && source !== undefined)
+      addPath(`/fields/${index}/computed/of`, field.computed.of, source)
+    for (const [source, from] of Object.entries(field.from ?? {})) {
       const pointer = `/fields/${index}/from/${source}`
       add(pointer, source, "report.fieldSource", SOURCES)
       const owner = objectOf(source)
       if (owner === undefined) continue
       if (typeof from !== "string") {
-        const [dimension, ...attributes] = from
-        // Порожній шлях схема відхиляє.
-        if (dimension === undefined) continue
-        add(
-          `${pointer}/0`,
-          dimension,
-          "report.dimension",
-          {
-            collections: ["dimensions"],
-            scopeCarrier: "refused",
-            unknown: "report.field-unknown",
-          },
-          { owner }
-        )
-        attributes.forEach((name, i) => {
-          found.push({
-            pointer: `${pointer}/${i + 1}`,
-            name,
-            role: "report.targetAttribute",
-            model: true,
-            required: "report.field-unknown",
-            through: from.slice(0, i + 1),
-            owner,
-          })
-        })
+        addPath(pointer, from, owner)
         continue
       }
       add(
@@ -214,14 +228,23 @@ export const reportKind: KindDefinition = {
   // Без посилання в індексі канонічний знімок не збирається, а перейменування
   // регістра не бачить звіту. Який вид годиться джерелом, судять перевірки
   // звіту.
-  references: (obj) =>
-    (obj as Report).sources.map((source, index) => ({
+  references: (obj) => [
+    ...(obj as Report).sources.map((source, index) => ({
       pointer: `/sources/${index}/object`,
       ref: source.object,
-      role: "report.source",
+      role: "report.source" as const,
       pair: false,
       polymorphic: false,
     })),
+    ...(obj as Report).fields.flatMap(({ computed }, index) =>
+      valueTypeReferences(
+        computed?.type ?? {},
+        `/fields/${index}/computed/type`,
+        { ref: "report.computedRef", allowedType: "report.computedRef" },
+        false
+      )
+    ),
+  ],
   elementReferences,
   formulas,
 }

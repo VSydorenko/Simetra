@@ -12,8 +12,13 @@ import {
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import {
+  COMPUTED_FIELD,
+  reportComputedFiles,
+} from "../../compiler/__tests__/fixtures/report-computed"
+import {
   PATH_FIELD,
   reportPathFiles,
+  takenBy,
 } from "../../compiler/__tests__/fixtures/report-path"
 import {
   createAgentCore,
@@ -22,6 +27,7 @@ import {
   type AgentToolError,
   type AgentToolSuccess,
 } from "../agent"
+import { describeReport } from "../agent/describe"
 import { createAgentToolCatalog } from "../agent-catalog"
 import { prepareReport } from "../report"
 import type { CommandRuntime } from "../runtime"
@@ -205,6 +211,23 @@ it("describes by logical names and ids, without columns and labels of the databa
     "format",
   ])
     expect(text).not.toContain(inner)
+})
+
+it("a field computed by code tells its object, its type and its limits", async () => {
+  const { model } = await compile(reportComputedFiles())
+  const own = buildRuntimeCatalog(model!)
+  const report = own.reports![0]!
+  const field = describeReport(own, report).fields.find(
+    ({ name }) => name === "segment"
+  )!
+  const item = report.fields.find(({ name }) => name === "item")!
+  expect(field).toMatchObject({
+    ...{ id: COMPUTED_FIELD, type: "String" },
+    computed: {
+      of: takenBy(item)[0]!.dimension,
+      rule: expect.stringContaining("at most 4 such fields and 5000 objects"),
+    },
+  })
 })
 
 // Колонка носія цілі не несе, а відбору за скоупом потрібен `id`.
@@ -405,6 +428,9 @@ describe("refusals", () => {
     [LIMIT_REASONS.reportFilterMixed, "into two"],
     [LIMIT_REASONS.reportPath, "`roots` of describe"],
     [LIMIT_REASONS.reportSameField, "Remove one of the two"],
+    [LIMIT_REASONS.reportComputedFields, "at most 4"],
+    [LIMIT_REASONS.reportComputedHost, "Remove the field"],
+    [LIMIT_REASONS.reportComputedObjects, "at most 5000 records"],
     [LIMIT_REASONS.reportCrossings, "a branch of `cols` or a part"],
     [LIMIT_REASONS.tooManyGroups, "remove a field there"],
   ])("%s says what to change", async (reason, hint) => {

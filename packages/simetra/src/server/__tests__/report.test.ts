@@ -8,6 +8,7 @@ import {
   type RuntimeReport,
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
+import { takenBy } from "../../compiler/__tests__/fixtures/report-path"
 import { uuid } from "../../compiler/__tests__/helpers"
 import { prepareReport, reportCrossing } from "../report"
 import { nested } from "../../model/__tests__/report-tree"
@@ -464,8 +465,9 @@ describe("prepareReport: refusals before the database", () => {
 
   it("refuses a field that takes nothing from the source", () => {
     const catalog = structuredClone(compiled)
-    reportOf(catalog).fields.find((f) => f.name === "item")!.from[0]!.source =
-      UNKNOWN
+    takenBy(
+      reportOf(catalog).fields.find((f) => f.name === "item")!
+    )[0]!.source = UNKNOWN
     const item = field("item")
     for (const [change, path] of [
       [{ parts: [{ rows: groups(item) }] }, "settings.parts.0.rows.0.field"],

@@ -140,10 +140,15 @@ export type ReferenceRole =
   | "report.source"
   /** Джерело звіту в ключі `fields[].from`. */
   | "report.fieldSource"
-  /** Вимір чи носій скоупу регістра у значенні `fields[].from`. */
+  /**
+   * Вимір чи носій скоупу регістра у значенні `fields[].from`; вимір — і перше
+   * ім'я `fields[].computed.of`.
+   */
   | "report.dimension"
-  /** Реквізит цілі попереднього кроку шляху у `fields[].from`. */
+  /** Реквізит цілі попереднього кроку шляху у `fields[].from` і `computed.of`. */
   | "report.targetAttribute"
+  /** `Ref` типу поля звіту, яке рахує код (`fields[].computed.type`). */
+  | "report.computedRef"
   /** Джерело звіту в `source` показника. */
   | "report.measureSource"
   /** Ресурс регістра в `resource` показника. */
