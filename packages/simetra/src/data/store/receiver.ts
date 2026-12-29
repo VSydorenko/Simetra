@@ -16,7 +16,6 @@ import { scopeOf, visibleRow, type RowEntry } from "./object-store"
 import { canSubscribe } from "./rights"
 import { ReadLimiterClosed, readKeys, tracked } from "./source"
 import type {
-  CoreLogEntry,
   GenerationToken,
   Key,
   ObjectName,
@@ -178,8 +177,6 @@ export interface Receiver {
     object: ObjectName,
     target: { keys: readonly Key[] } | { scope: string | null }
   ): void
-  /** A core tick: writes `stale-age` while an own mark exists. */
-  tick(): void
   /**
    * Renews the tokens of every held channel once: a channel the
    * server no longer allows is refused with `auth`.
@@ -209,6 +206,11 @@ export interface Receiver {
 // пізніше), тож приймач не залежить від порядку.
 interface Held {
   off: Unsubscribe | undefined
+  // Приєднано зараз: ставить приєднання, знімає розрив.
+  joined: boolean
+  // Приєднувався, відколи його утримують: повторне приєднання каналу прав без
+  // `recovered` доводить втрату сигналів, а перше — ні.
+  joinedBefore: boolean
 }
 
 // Що пачка знає про ключ: найбільша версія серед сигналів не `delete`
@@ -287,8 +289,7 @@ interface Job {
   readonly plan: Plan
   readonly signals: ObjectBatch
   /**
-   * The flight of the read: its start epoch, its write lease (released when
-   * its answer settles) and its kind are the read state.
+   * The flight of the read: its start epoch and its kind are the read state.
    */
   readonly flight: Flight
   readonly epochs: Set<string | null>
@@ -308,102 +309,6 @@ interface LandEntry extends SettleEntry {
     version: number,
     attempt: number,
   ][]
-}
-
-// Час власних позначок приймача (`minVersion` і «розрив»): рядок моделі часу
-// не має, а метриці `stale-age` (`docs/architecture/realtime.md` «Метрики») потрібен вік найстарішої. Лише читає сховище: жива
-// позначка — та, що є в рядку, який не `removed` (підтверджене видалення не
-// лишає розриву, що його метрика мала б показувати). Нову позначку
-// відрізняє ідентичність, а не пам'ять про попередню: `minVersion` — чи був
-// він у рядку безпосередньо перед `markStale` (рішення до запису), «розрив» —
-// епоха позначки каналу.
-interface MarkTimes {
-  /** Кличеться перед `markStale` ключа: чи позначка вже була. */
-  minVersionBefore(object: ObjectName, key: Key): boolean
-  /** Кличеться після `markStale`; `had` — результат `minVersionBefore`. */
-  noteMinVersion(object: ObjectName, key: Key, had: boolean): void
-  /** Розрив каналу (чи кожного, якого тримає приймач) щойно позначено. */
-  noteDisconnect(channels: Iterable<string>): void
-  /** Найстаріша жива позначка; мертві записи прибираються тут. */
-  oldest(): { at: number; object?: ObjectName } | undefined
-  clear(): void
-}
-
-function createMarkTimes(
-  writer: WriterContext,
-  pairOf: (channel: string) => { object: ObjectName } | undefined
-): MarkTimes {
-  const minVersion = new Map<
-    string,
-    { at: number; object: ObjectName; key: Key }
-  >()
-  // Канал-кандидат -> епоха позначки -> час. Скануються лише рядки об'єкта
-  // каналу, і лише для каналів, на яких розрив було.
-  const gaps = new Map<string, Map<number, number>>()
-  const liveMinVersion = (object: ObjectName, key: Key) => {
-    const e = writer.objectOf(object).rows.get(key)
-    return e?.stale.minVersion !== undefined && e.removed === undefined
-  }
-  const liveGaps = (channel: string): number[] => {
-    const object = pairOf(channel)?.object
-    if (object === undefined) return []
-    const o = writer.objectOf(object)
-    const live = new Set<number>()
-    for (const key of o.rows.keys()) {
-      const e = o.rows.get(key)
-      const at = e?.stale.disconnect?.get(channel)
-      if (e !== undefined && e.removed === undefined && at !== undefined)
-        live.add(at)
-    }
-    return [...live]
-  }
-  const record = (channel: string) => {
-    const times = gaps.get(channel) ?? new Map<number, number>()
-    for (const at of liveGaps(channel))
-      if (!times.has(at)) times.set(at, writer.now())
-    gaps.set(channel, times)
-  }
-  return {
-    minVersionBefore: liveMinVersion,
-    noteMinVersion(object, key, had) {
-      const id = `${object}\u0000${key}`
-      if (had && minVersion.has(id)) return
-      if (liveMinVersion(object, key))
-        minVersion.set(id, { at: writer.now(), object, key })
-    },
-    noteDisconnect(channels) {
-      for (const channel of channels) record(channel)
-    },
-    clear() {
-      minVersion.clear()
-      gaps.clear()
-    },
-    oldest() {
-      let found: { at: number; object?: ObjectName } | undefined
-      const take = (at: number, object?: ObjectName) => {
-        if (found === undefined || at < found.at) found = { at, object }
-      }
-      for (const [id, m] of [...minVersion]) {
-        if (!liveMinVersion(m.object, m.key)) minVersion.delete(id)
-        else take(m.at, m.object)
-      }
-      for (const [channel, times] of [...gaps]) {
-        const live = new Set(liveGaps(channel))
-        for (const at of [...times.keys()]) if (!live.has(at)) times.delete(at)
-        // Позначка, поставлена без запису (рядок записано під час розриву),
-        // вперше бачиться тут.
-        for (const at of live) if (!times.has(at)) times.set(at, writer.now())
-        if (times.size === 0) gaps.delete(channel)
-        else {
-          // Цикл, а не розгортання: епох стільки, скільки позначених рядків.
-          let oldest = Infinity
-          for (const at of times.values()) if (at < oldest) oldest = at
-          take(oldest, pairOf(channel)?.object)
-        }
-      }
-      return found
-    },
-  }
 }
 
 export function createReceiver(ctx: ReceiverContext): Receiver {
@@ -445,10 +350,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // Приймач можуть спинити посеред `sync` (синхронний `onError` із
     // `subscribe`): цикл іде далі й кладе канали в уже очищений `held`.
     if (stopped) return
-    const unjoined = [...held.keys()].some(
-      (channel) =>
-        session.epochs.joinAt(channel) <= session.epochs.gapAt(channel)
-    )
+    const unjoined = [...held.values()].some((slot) => !slot.joined)
     if (!unjoined) {
       untilLost?.abort()
       untilLost = undefined
@@ -597,8 +499,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     }
   }
 
-  const marks = createMarkTimes(writer, pairOf)
-
   // Канал прав (скоупу чи глобальний) або користувача: його сигнал — вимога
   // знімка, а не читання рядків (`docs/architecture/realtime.md` «Розбір і пачка»).
   const rightsTopic = (channel: string) => {
@@ -630,7 +530,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         for (const entry of ctx.index.byId.values())
           if (entry.scopeKindId === topic.scopeKindId)
             w.purge(`${entry.kind}.${entry.name}`, { scope: topic.scope })
-      w.releaseChannel(channel)
     })
     if (!scoped) ctx.requestVersion()
     ctx.requireRights({ jitter: false, refreshTokens: false })
@@ -643,13 +542,12 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   }
   const handleError = (error: SignalError) => {
     if (stopped) return
-    // Розрив: рядки каналу (чи всі) не знають, що пропустили (`realtime.md` «Відмова й розрив»).
+    // Розрив каналу, а без каналу — з'єднання: пропущене прочитає хвиля
+    // наступного приєднання (`realtime.md` «Свіжість після розриву»).
     if (error.kind === "transport") {
-      if (error.channel !== undefined && !held.has(error.channel)) return
-      ctx.commit((w) => w.markDisconnected(error.channel), token)
-      marks.noteDisconnect(
-        error.channel === undefined ? held.keys() : [error.channel]
-      )
+      for (const [channel, slot] of held)
+        if (error.channel === undefined || error.channel === channel)
+          slot.joined = false
       return
     }
     // Друга відмова токена з'єднання поспіль: транспорт не відновиться.
@@ -665,40 +563,38 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const topic = rightsTopic(error.channel)
     if (topic !== undefined) return rightsRefused(error.channel, topic, slot)
     // Дані пари, на які права зникли, не лишаються в пам'яті (`docs/architecture/realtime.md` «Відмова й розрив»); `purge`
-    // скидає й незакриту пачку пари через `purged`. Рядки розриву каналу
-    // прибирає той самий `purge`: окремого зняття позначок немає, тож і кадру
-    // з ними як свіжими. Відписка — після `purge`: її виняток не лишає рядків.
+    // скидає й незакриту пачку пари через `purged`. Відписка — після `purge`: її
+    // виняток не лишає рядків.
     const channel = error.channel
     const pair = pairOf(channel)
     const register = registerOf(channel)
     ctx.refuse(new Set(register === undefined ? [] : [register]), (w) => {
       if (pair !== undefined) w.purge(pair.object, { scope: pair.scope })
-      w.releaseChannel(channel)
     })
     guarded(() => slot.off?.())
   }
 
-  // Канал (пере)підписано — з `recovered` чи без, зокрема тихе повторне
-  // приєднання: `joinAt` каналу — нова епоха (`realtime.md` «Потік»: `recovered` для свіжості не
-  // береться), а його об'єкт іде в хвилю приєднання ядра. Знімає позначки
-  // лише читання, що почалось після цієї епохи.
+  // Канал (пере)підписано — з `recovered` чи без (`realtime.md` «Потік»: для
+  // свіжості він не береться), зокрема тихе повторне приєднання: об'єкт каналу
+  // іде в хвилю приєднання ядра.
   const handleSubscribed = (channel: string, recovered: boolean) => {
-    if (stopped || !held.has(channel)) return
+    const slot = held.get(channel)
+    if (stopped || slot === undefined) return
     if (rightsTopic(channel) !== undefined) {
       // Перше приєднання каналу прав — хвиля без об'єкта: вікно між знімком
       // і підпискою читається разом із приєднаннями каналів змін, тож
       // запиту понад хвилю немає. Повторне без `recovered` — доказ втрати
       // сигналів (той самий, що в каналу змін): вимога знімка з джитером,
       // допущена й на прихованій вкладці; з `recovered` пропущене дійшло.
-      const rejoined = session.epochs.joinAt(channel) > 0
-      session.epochs.join(channel)
+      const rejoined = slot.joinedBefore
+      slot.joined = slot.joinedBefore = true
       if (!rejoined) return ctx.joinWave()
       if (!recovered) ctx.requireRights({ jitter: true, refreshTokens: false })
       return
     }
     const name = pairOf(channel)?.object ?? registerOf(channel)
     if (name === undefined) return
-    session.epochs.join(channel)
+    slot.joined = slot.joinedBefore = true
     ctx.joinWave(name)
   }
   const offSubscribed = guarded(() =>
@@ -912,8 +808,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       retried ? "K2" : "K1"
     )
     if (!isPermit(admitted)) return undefined
-    const lease = writer.source.lease()
-    const flight = admitted.flight({ lease, kind: "keys" })
+    const flight = admitted.flight({ kind: "keys" })
     const read = tracked(writer.source, flight)
     const owned = new Set(plan.stored)
     return {
@@ -1073,9 +968,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         w.hideByHorizon(object, [key])
         continue
       }
-      const had = marks.minVersionBefore(object, key)
       w.markStale(object, [key], signal.version)
-      marks.noteMinVersion(object, key, had)
       const mark = o.rows.get(key)?.stale.minVersion
       if (
         mark !== undefined &&
@@ -1289,20 +1182,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     await Promise.all(jobs.map(land))
   }
 
-  // Відпущений канал тримає епоху відпускання, лише поки в сховищі є його
-  // рядки: без них забувається, і регістри не ростуть (перевірка — на такті,
-  // а не на кожному `commit`).
-  const forgetReleased = () => {
-    if (session.epochs.released().next().done === true) return
-    ctx.commit((w) => w.forgetReleased(), token)
-  }
-
   const join = (channel: string) => {
-    const slot: Held = { off: undefined }
+    const slot: Held = { off: undefined, joined: false, joinedBefore: false }
     held.set(channel, slot)
-    // Утримання — до підписки: розрив з'єднання до першого `onSubscribed`
-    // уже стосується каналу.
-    ctx.commit((w) => w.holdChannel(channel), token)
     const off = guarded(() => transport.subscribe([channel], onSignal, onError))
     if (held.get(channel) === slot) slot.off = off
     else guarded(() => off?.())
@@ -1315,9 +1197,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     for (const [channel, slot] of [...held]) {
       if (next.has(channel)) continue
       held.delete(channel)
-      // Позначок відпускання не знімає: рядок, що лишився ціллю `include`,
-      // доводить читання після відпускання. Відписка — після нього.
-      ctx.commit((w) => w.releaseChannel(channel), token)
       guarded(() => slot.off?.())
     }
     for (const channel of next)
@@ -1355,18 +1234,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       void guarded(() => transport.refreshTokens(channels))?.catch(
         (error: unknown) => writer.log({ kind: "listener-failed", error })
       )
-    },
-    tick() {
-      if (stopped) return
-      forgetReleased()
-      const oldest = marks.oldest()
-      if (oldest === undefined) return
-      const entry: CoreLogEntry = {
-        kind: "stale-age",
-        ageMs: writer.now() - oldest.at,
-        ...(oldest.object === undefined ? {} : { object: oldest.object }),
-      }
-      writer.log(entry)
     },
     snapshotReplaced() {
       refused.clear()
@@ -1423,7 +1290,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       // Службові мапи не переживають приймача.
       seen.clear()
       refused.clear()
-      marks.clear()
     },
   }
 }

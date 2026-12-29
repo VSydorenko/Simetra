@@ -322,8 +322,8 @@ export interface ReadOptions {
 /**
  * The event of one live part of one server request: the origin of the read
  * and the number of the request, the same that {@link requestOf} returns for
- * the answer of the part. Neither the `caller` nor the `lease` of the flight
- * goes into it: they are the core's, not a diagnostic.
+ * the answer of the part. The `caller` of the flight does not go into it: it is
+ * the core's, not a diagnostic.
  */
 export type ReadEvent = ReadRecord & { readonly request: number }
 
@@ -361,8 +361,6 @@ export interface StoreSource extends Omit<CoreSource, "read"> {
   readonly admit: Gate["admit"]
   /** The settle consequence past the discard limit, asked of the gate. */
   readonly settledPastBound: Gate["settledPastBound"]
-  /** A new write lease for one flight; only the settle pass releases it. */
-  lease(): WriteLease
 }
 
 /**
@@ -382,21 +380,8 @@ export function bound(source: StoreSource, flight: Flight): BoundSource {
     run: (part) => source.run(part),
     admit: source.admit,
     settledPastBound: source.settledPastBound,
-    lease: () => source.lease(),
     read: (parts) => source.read(parts, flight),
   }
-}
-
-/**
- * The write lease of one flight (`docs/architecture/realtime.md` «Свіжість після розриву»): the source issues
- * it at dispatch, by the parts of each read, for every object whose rows the
- * answer may write; the entry of a released channel of such an object is
- * kept while the lease exists. Released once, by the settle pass
- * (`sync/settle-pass.ts`, step 9).
- */
-export interface WriteLease {
-  issue(objects: ReadonlySet<ObjectName>): void
-  release(): void
 }
 
 /**

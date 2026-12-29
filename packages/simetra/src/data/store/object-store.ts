@@ -1,8 +1,5 @@
 import {
   READ_LIMIT_MAX,
-  ZERO_UUID,
-  channelTopic,
-  parseTopic,
   type CatalogEntry,
   frozenValues,
   scopeFieldOf,
@@ -90,7 +87,7 @@ export interface RowEntry {
    */
   hiddenAt?: number
   /**
-   * Four `stale` marks, each cleared by its own rule (`client-data.md` «Сховища, власність рядка й версія», «Сховища»). While
+   * Three `stale` marks, each cleared by its own rule (`client-data.md` «Сховища, власність рядка й версія», «Сховища»). While
    * `hidden` is set, the values are hidden: by the eviction horizon (`client-data.md` «Сховища, власність рядка й версія»,
    * «Правило версії») or by `hideKeys` (rights). Only a read that
    * started after the mark clears it; a write-back does not.
@@ -98,17 +95,6 @@ export interface RowEntry {
   stale: {
     /** `versionEpoch` — the version epoch `v` belongs to. */
     minVersion?: { v: number; epoch: number; versionEpoch: string | null }
-    /**
-     * Channel → mark epoch (`docs/architecture/realtime.md` «Свіжість після
-     * розриву»). Per channel: a row that moved
-     * keeps the mark of its old channel, so a read proving the new channel
-     * never drops a gap of the old one. Only an applied read lifts an entry
-     * `g`: the channel joined after it (`joinAt > g`) and the read started at
-     * or after that join (`readEpoch >= joinAt`). An internal fact of the
-     * connection: it judges neither `writable`, nor the row view, nor the SSR
-     * snapshot ({@link rowOutdated}).
-     */
-    disconnect?: Map<string, number>
     hidden?: { epoch: number }
     /**
      * The version epoch switched and no answer proved the row since
@@ -122,8 +108,7 @@ export interface RowEntry {
 /**
  * The row is known to be outdated (`client-data.md` «Сховища, власність рядка й версія», «Сховища»): a version below the known one, or
  * a switch of the version epoch. `hidden` is not one — it hides the values
- * instead; neither is `disconnect` — a gap of signals says nothing about newer
- * data. The one predicate for the row view, `writable` and the SSR snapshot.
+ * instead. The one predicate for the row view, `writable` and the SSR snapshot.
  */
 export const rowOutdated = (e: RowEntry): boolean =>
   e.stale.minVersion !== undefined || e.stale.epoch !== undefined
@@ -178,29 +163,6 @@ export function lazyFieldStale(e: RowEntry, field: string): boolean {
     differentEpochs(e.lazyEpochs.get(field), e.versionEpoch) ||
     (e.lazyVersions.get(field) ?? -Infinity) < e.version
   )
-}
-
-/**
- * The change channel of a row (`docs/architecture/realtime.md` «Канали»):
- * `channelTopic` of the scope kind, the row's stored scope and the object id;
- * an unscoped object takes `ZERO_UUID` for both the kind and the scope.
- */
-export function channelOf(entry: CatalogEntry): (e: RowEntry) => string {
-  const scoped = entry.scopeColumn !== undefined
-  const scopeKindId = scoped ? (entry.scopeKindId ?? ZERO_UUID) : ZERO_UUID
-  return (e) =>
-    channelTopic({
-      kind: "changes",
-      scopeKindId,
-      scope: scoped ? (e.scope ?? ZERO_UUID) : ZERO_UUID,
-      object: entry.id,
-    })
-}
-
-/** The object id of a change channel; `undefined` for another topic. */
-export function changesObjectOf(channel: string): string | undefined {
-  const parsed = parseTopic(channel)
-  return parsed?.kind === "changes" ? parsed.object : undefined
 }
 
 /**
@@ -380,27 +342,6 @@ export interface ObjectStore {
    */
   hideByHorizon(scope: Scope, keys: readonly Key[]): Key[]
   /**
-   * Marks rows of held channels — of `channel` only when given — with a gap
-   * at a fresh epoch each (`docs/architecture/realtime.md` «Відмова й розрив»).
-   */
-  markDisconnected(
-    scope: Scope,
-    channelOf: (e: RowEntry) => string,
-    channel?: string
-  ): void
-  /**
-   * Marks the rows of `channel` with the gap `at` of a released channel that
-   * is held again (never lowering a newer mark).
-   */
-  markChannel(
-    scope: Scope,
-    channelOf: (e: RowEntry) => string,
-    channel: string,
-    at: number
-  ): void
-  /** The store holds a row (a removed slot too) of `channel`. */
-  holdsChannel(channelOf: (e: RowEntry) => string, channel: string): boolean
-  /**
    * Adds an owner to an existing entry; a key without an entry gets nothing.
    * Callers own a key only after its `put` was accepted.
    */
@@ -473,7 +414,6 @@ export function createObjectStore(options: {
   const lazyFields = entry.attributes
     .filter((a) => a.load === "lazy")
     .map((a) => a.name)
-  const rowChannel = channelOf(entry)
 
   const rows = new Map<Key, RowEntry>()
   const tail = new Set<Key>()
@@ -586,34 +526,6 @@ export function createObjectStore(options: {
       e.lazyEpochs.clear()
       setLazy(e, row, lazyRead)
     }
-    markChannels(e, readEpoch)
-  }
-
-  // «Розрив» за відповіддю (`realtime.md` «Свіжість після розриву»): запис утримуваного каналу знімає лише
-  // читання, що почалось не раніше приєднання після позначки, запис
-  // відпущеного — читання після відпускання (сигналів він не чекає). Рядок,
-  // записаний читанням, якого власний канал не доводить (утримуваний у
-  // розриві чи читання до приєднання; відпущений із записом — читання, що
-  // почалось до відпускання в недоведеному розриві), дістає позначку: її
-  // зніме перше читання після наступного приєднання чи після відпускання.
-  function markChannels(e: RowEntry, readEpoch: number) {
-    // Об'єкт без сигналів каналу не має: розриву в нього не буває.
-    if (!entry.signal) return
-    const marks = e.stale.disconnect
-    if (marks === undefined && !epochs.gapped()) return
-    if (marks !== undefined)
-      for (const [channel, at] of marks)
-        if (epochs.liftsMark(channel, at, readEpoch)) marks.delete(channel)
-    const own = rowChannel(e)
-    if (!epochs.channelProven(own, readEpoch)) {
-      const held = marks ?? new Map<string, number>()
-      // Відпущений канал із записом: позначка — епоха відпускання; її знімає
-      // читання після неї, а повторне утримання стає розривом тієї ж епохи.
-      const g = epochs.held(own) ? epochs.gapAt(own) : epochs.releasedAt(own)
-      held.set(own, Math.max(held.get(own) ?? 0, g))
-      e.stale.disconnect = held
-    } else if (marks !== undefined && marks.size === 0)
-      delete e.stale.disconnect
   }
 
   // Кожне сховання відповіддю читання: горизонт, переїзд у позначену пару й
@@ -656,7 +568,6 @@ export function createObjectStore(options: {
     }
     setLazy(e, row, lazyRead)
     markEpoch(e, row, readEpoch)
-    markChannels(e, readEpoch)
     const lower = known !== undefined && row.version < known.version
     if (lower)
       e.stale.minVersion = {
@@ -1091,35 +1002,6 @@ export function createObjectStore(options: {
           versionEpoch: effectiveEpoch(versions.current(), e.versionEpoch),
         }
       }
-    },
-
-    markDisconnected(scope, channelOf, channel) {
-      scope.assert()
-      for (const e of rows.values()) {
-        const own = channelOf(e)
-        if (channel !== undefined && own !== channel) continue
-        // Канал, якого приймач не тримає, сигналів не чекає: розриву в нього
-        // немає (рядок — ціль `include` об'єкта без власного вигляду).
-        if (!epochs.held(own)) continue
-        const marks = e.stale.disconnect ?? new Map<string, number>()
-        marks.set(own, epochs.next())
-        e.stale.disconnect = marks
-      }
-    },
-
-    markChannel(scope, channelOf, channel, at) {
-      scope.assert()
-      for (const e of rows.values()) {
-        if (channelOf(e) !== channel) continue
-        const marks = e.stale.disconnect ?? new Map<string, number>()
-        marks.set(channel, Math.max(marks.get(channel) ?? 0, at))
-        e.stale.disconnect = marks
-      }
-    },
-
-    holdsChannel(channelOf, channel) {
-      for (const e of rows.values()) if (channelOf(e) === channel) return true
-      return false
     },
 
     own(scope, key) {

@@ -1,27 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { ZERO_UUID, channelTopic, type CatalogEntry } from "simetra/model"
-import {
-  OBJECT_ID,
-  SCOPE_KIND_ID,
-  catalogEntry,
-  catalogEntryAttribute,
-} from "../../../model/runtime/__tests__/entries"
 import { coreInternals, type CoreSession } from "../core"
 import {
   DEFAULT_CORE_LIMITS,
   type ViewSpec,
-  type ViewHandle,
   type ViewSnapshot,
   type Writer,
 } from "../types"
 import { invalidateLoads } from "../writer"
 import {
-  OBJECTS,
   ORG,
   S,
   takeSection,
   TASK,
-  gapStateOf,
   isCard,
   isKeys,
   isPage,
@@ -72,29 +62,11 @@ const write = (core: CoreSession, fn: (w: Writer) => void) =>
 const bump = (core: CoreSession) =>
   write(core, (w) => w.purge(ORG, { keys: [key(99_999)] }))
 
-const channel = (scope: string) =>
-  channelTopic({
-    kind: "changes",
-    scopeKindId: SCOPE_KIND_ID,
-    scope,
-    object: OBJECT_ID,
-  })
-
 const sectionsOf = (core: CoreSession, n: number) =>
   coreInternals(core).objects.get(TASK)!.sections.get(key(n), "lines")
 
 const stateOf = (snapshot: ViewSnapshot, n: number) =>
   snapshot.rows.find((r) => r.key === key(n))?.state
-
-const gapOf = (
-  core: CoreSession,
-  view: ViewHandle,
-  n: number,
-  object: string = TASK
-) => {
-  const row = view.getSnapshot().rows.find((r) => r.key === key(n))
-  return row === undefined ? undefined : gapStateOf(core, object, row)
-}
 
 const valueOf = (snapshot: ViewSnapshot, n: number, field: string) => {
   const row = snapshot.rows.find((r) => r.key === key(n))
@@ -107,12 +79,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
 })
-
-// Приймач тримає канал до підписки; ядро без приймача — тест тримає сам.
-const hold = (core: CoreSession, ...channels: string[]) =>
-  write(core, (w) => {
-    for (const ch of channels) w.holdChannel(ch)
-  })
 
 describe("Writer", () => {
   it("patches only keys that have an owner", async () => {
@@ -303,118 +269,6 @@ describe("Writer", () => {
     })
   })
 
-  it("marks no row of a channel the receiver does not hold", async () => {
-    const { core, fake } = setup()
-    fake.insert(TASK, taskValues(1))
-    fake.insert(TASK, taskValues(2, { org: T }))
-    const view = core.view(keys(1, 2))
-    watch(view)
-    await settle()
-    hold(core, channel(S))
-    write(core, (w) => w.markDisconnected())
-    expect(gapOf(core, view, 1)).toBe("gap")
-    expect(gapOf(core, view, 2)).toBe("synced")
-  })
-
-  it("marks the stored rows of a released channel when it is held again; a read after the join lifts them", async () => {
-    const { core, fake } = setup()
-    seed(fake, 1, 1)
-    const view = core.view(keys(1))
-    watch(view)
-    await settle()
-    hold(core, channel(S))
-    write(core, (w) => w.releaseChannel(channel(S)))
-    expect(gapOf(core, view, 1)).toBe("synced")
-    hold(core, channel(S))
-    expect(gapOf(core, view, 1)).toBe("gap")
-    await core.revalidate(TASK, { visibleOnly: false })
-    expect(gapOf(core, view, 1)).toBe("gap")
-    coreInternals(core).epochs.join(channel(S))
-    await core.revalidate(TASK, { visibleOnly: false })
-    expect(gapOf(core, view, 1)).toBe("synced")
-  })
-
-  it("forgets a released channel without rows: holding it again marks nothing", async () => {
-    const { core } = setup()
-    hold(core, channel(T))
-    write(core, (w) => w.releaseChannel(channel(T)))
-    expect(coreInternals(core).epochs.releasedAt(channel(T))).toBe(0)
-  })
-
-  it("markDisconnected(A) and a read after A's join leave rows of channel B alone", async () => {
-    const { core, fake } = setup()
-    fake.insert(TASK, taskValues(1))
-    fake.insert(TASK, taskValues(2, { org: T }))
-    const view = core.view(keys(1, 2))
-    watch(view)
-    await settle()
-    hold(core, channel(S), channel(T))
-    write(core, (w) => w.markDisconnected(channel(S)))
-    expect(gapOf(core, view, 1)).toBe("gap")
-    expect(gapOf(core, view, 2)).toBe("synced")
-    write(core, (w) => w.markDisconnected(channel(T)))
-    coreInternals(core).epochs.join(channel(S))
-    await core.revalidate(TASK, { visibleOnly: false })
-    expect(gapOf(core, view, 1)).toBe("synced")
-    expect(gapOf(core, view, 2)).toBe("gap")
-  })
-
-  it("keeps the mark of the old channel when a marked row moves and only the new channel joins", async () => {
-    const { core, fake } = setup()
-    seed(fake, 1, 1)
-    const view = core.view(keys(1))
-    watch(view)
-    await settle()
-    hold(core, channel(S), channel(T))
-    write(core, (w) => w.markDisconnected())
-    fake.edit(TASK, key(1), { org: T })
-    await core.revalidate(TASK, { visibleOnly: false })
-    write(core, (w) => w.markDisconnected(channel(T)))
-    coreInternals(core).epochs.join(channel(T))
-    await core.revalidate(TASK, { visibleOnly: false })
-    // Пропущене в каналі S ще не відновлено: позначка лишається.
-    expect(gapOf(core, view, 1)).toBe("gap")
-    coreInternals(core).epochs.join(channel(S))
-    await core.revalidate(TASK, { visibleOnly: false })
-    expect(gapOf(core, view, 1)).toBe("synced")
-  })
-
-  it("marks an unscoped object on the channel with ZERO_UUID for kind and scope", async () => {
-    const base = catalogEntry()
-    delete base.scopeKindId
-    delete base.scopeColumn
-    const note: CatalogEntry = {
-      ...base,
-      id: "00000000-0000-4000-8000-000000000201",
-      name: "Note",
-      kindLabel: "note",
-      table: { schema: "public", name: "note" },
-      attributes: [catalogEntryAttribute({ name: "title", column: "title" })],
-      tabularSections: [],
-    }
-    const { core, fake } = setup({ objects: [...OBJECTS, note] })
-    fake.insert("Catalog.Note", { ref: key(1), title: "n" })
-    const view = core.view({
-      kind: "keys",
-      object: "Catalog.Note",
-      keys: [key(1)],
-    })
-    watch(view)
-    await settle()
-    const zero = channelTopic({
-      kind: "changes",
-      scopeKindId: ZERO_UUID,
-      scope: ZERO_UUID,
-      object: note.id,
-    })
-    hold(core, zero)
-    write(core, (w) => w.markDisconnected(zero))
-    expect(gapOf(core, view, 1, "Catalog.Note")).toBe("gap")
-    coreInternals(core).epochs.join(zero)
-    await core.revalidate("Catalog.Note", { visibleOnly: false })
-    expect(gapOf(core, view, 1, "Catalog.Note")).toBe("synced")
-  })
-
   it("refuses every writer method once its commit has ended", () => {
     const { core } = setup()
     let saved: Writer | undefined
@@ -427,7 +281,6 @@ describe("Writer", () => {
     expect(() => saved!.markViews(TASK, { needsRefresh: true })).toThrow(
       "write scope is closed"
     )
-    expect(() => saved!.markDisconnected()).toThrow("write scope is closed")
   })
 
   it("does not call fn for an invalid token", () => {
@@ -1424,7 +1277,7 @@ describe("revalidate", () => {
     expect(fake.maxInFlight).toBe(1)
   })
 
-  it("re-reads only visible views with visibleOnly and keeps disconnect marks", async () => {
+  it("re-reads only visible views with visibleOnly", async () => {
     const { core, fake } = setup()
     seed(fake, 1, 2)
     const shown = core.view(keys(1))
@@ -1433,8 +1286,6 @@ describe("revalidate", () => {
     watch(hidden)
     await settle()
     core.setVisible(keys(2), false)
-    hold(core, channel(S))
-    write(core, (w) => w.markDisconnected())
     fake.edit(TASK, key(1), { title: "new1" })
     fake.edit(TASK, key(2), { title: "new2" })
     const reads = fake.log.length
@@ -1443,8 +1294,6 @@ describe("revalidate", () => {
       key(1),
     ])
     expect(valueOf(shown.getSnapshot(), 1, "title")).toBe("new1")
-    expect(gapOf(core, shown, 1)).toBe("gap")
-    expect(gapOf(core, hidden, 2)).toBe("gap")
     expect(valueOf(hidden.getSnapshot(), 2, "title")).toBe("t2")
   })
 

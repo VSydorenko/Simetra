@@ -17,7 +17,7 @@ import { expect } from "vitest"
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url))
 
-/** What `CORE_MODEL_SEED` asks for; a seed replays the run of an issue. */
+/** What `CORE_MODEL_SEED` asks for; a seed replays the run of a finding. */
 export type SeedMode = "pinned" | "random" | { readonly seed: number }
 
 /** Reads `CORE_MODEL_SEED`: a typo must not run the pinned seeds as a search. */
@@ -32,7 +32,7 @@ export function seedModeFromEnv(raw: string | undefined): SeedMode {
     `property-run.bad-seed: CORE_MODEL_SEED is ${JSON.stringify(raw)}. ` +
       "Rule: the variable picks the seeds of every property run. " +
       "Fix: unset it for the pinned seeds, set `random` to search on new ones, " +
-      "or set the seed of an issue (a non-zero 32-bit integer) to replay it."
+      "or set the seed of a finding (a non-zero 32-bit integer) to replay it."
   )
 }
 
@@ -96,7 +96,7 @@ export interface PropertyRun {
   readonly markInterruptAsFailure?: boolean
 }
 
-/** One counterexample, as `scripts/model-search/report.mts` reads it. */
+/** One counterexample, as `scripts/model-search/summary.mts` reads it. */
 export interface Finding {
   readonly property: string
   readonly file: string
@@ -152,7 +152,7 @@ const reporterOf =
           JSON.stringify(finding, null, 2)
         )
       else if (out.interrupted)
-        // Обрив — не знахідка: його називає підсумок, а issue не створює ніхто.
+        // Обрив — не знахідка: його називає підсумок.
         writeFileSync(join(dir, `${name}.interrupted`), property)
     }
     // Власний `reporter` забирає в fast-check і сам кидок.
@@ -165,7 +165,7 @@ const drawSeed = () =>
 /**
  * The seed and the number of runs of one property. `pinned` works without
  * `CORE_MODEL_SEED`; `CORE_MODEL_RUNS` replaces the number of runs in every
- * mode. `property` names it in the log and in the issue of a finding.
+ * mode. `property` names it in the log and in the summary of the search.
  */
 export function propertyRun(
   property: string,

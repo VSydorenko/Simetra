@@ -44,6 +44,7 @@ import {
   task,
   taskValues,
   ORG,
+  unconfirmed,
 } from "./core-support"
 
 /*
@@ -453,7 +454,7 @@ describe("budget: keys and objects of one batch", () => {
       expect(byKeys.getSnapshot().rows[0]).toMatchObject({
         values: { title: "new" },
       })
-      expect(whole.getSnapshot().staleComposition).toBeUndefined()
+      expect(unconfirmed(h.core, whole)).toBe(false)
       expect(bursts()).toEqual([
         { kind: "revalidate-burst", objects: 2, views: 2 },
       ])
@@ -463,13 +464,20 @@ describe("budget: keys and objects of one batch", () => {
   // Слухач вимоги ховає вкладку до читання ключів тієї самої пачки: читання
   // шлюз відкладає, тож сигнал мусить лишити вимогу, а не зникнути.
   it("keeps the signal of a key whose read the gate refused because a listener of the batch hid the tab", async () => {
-    const { h, OTHER, byKeys, whole, from, signals, bursts } = await mixed()
+    const { h, OTHER, byKeys, signals, bursts } = await mixed()
+    // Вимога міняє знімок лише невидимого вигляду (`needsRefresh`).
+    const spec: ViewSpec = { kind: "keys", object: OTHER, keys: [key(77)] }
+    const unseen = h.core.view(spec)
+    unseen.subscribe(() => {})
+    await settle()
+    h.core.setVisible(spec, false)
+    const from = h.fake.requests.length
     const seen: [object: string, views: number][] = []
     h.inspect.watchSignalReads((object, signal) =>
       seen.push([object, signal.views.length])
     )
     let hidden = false
-    whole.subscribe(() => {
+    unseen.subscribe(() => {
       if (hidden) return
       hidden = true
       h.core.suspend()
@@ -478,10 +486,7 @@ describe("budget: keys and objects of one batch", () => {
     await closeBatch()
     expect(hidden).toBe(true)
     expect(requestsSince(h, from)).toHaveLength(0)
-    expect(byKeys.getSnapshot()).toMatchObject({
-      staleComposition: true,
-      needsRefresh: true,
-    })
+    expect(byKeys.getSnapshot().needsRefresh).toBe(true)
     // Діагностика ключів — як на прихованій вкладці: без виглядів і сплеску.
     expect(seen).toEqual([
       [OTHER, 1],
@@ -495,7 +500,7 @@ describe("budget: keys and objects of one batch", () => {
     expect(byKeys.getSnapshot().rows[0]).toMatchObject({
       values: { title: "new" },
     })
-    expect(byKeys.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, byKeys)).toBe(false)
   })
 
   it("keeps the bytes of a batch within 1.1 x useful + 2 KiB", async () => {
@@ -834,7 +839,7 @@ describe("an invalidate over a view that must not be read at once", () => {
       const logged = h.log.length
       await invalidate(h)
       expect(rowReads(h, from)).toBe(0)
-      expect(h.handle.getSnapshot().staleComposition).toBe(true)
+      expect(unconfirmed(h.core, h.handle)).toBe(true)
       // Сплеск рахує вигляди, яким подія поставила вимогу, у її мить.
       expect(
         h.log.slice(logged).filter((e) => e.kind === "revalidate-burst")
@@ -849,7 +854,7 @@ describe("an invalidate over a view that must not be read at once", () => {
       await settle()
       expect(rowReads(h, from)).toBe(1)
       expect(h.handle.getSnapshot()).toMatchObject({ status: "ready" })
-      expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+      expect(unconfirmed(h.core, h.handle)).toBe(false)
     }
   )
 
@@ -885,7 +890,7 @@ describe("an invalidate over a view that must not be read at once", () => {
     await vi.advanceTimersByTimeAsync(1)
     await settle()
     expect(rowReads(h, from)).toBe(2)
-    expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, h.handle)).toBe(false)
     expect(statuses).not.toContain("error")
   })
 
@@ -920,7 +925,7 @@ describe("an invalidate over a view that must not be read at once", () => {
       expect([...chains].filter((n) => n !== 1)).toEqual(loading ? [2] : [])
       expect(keysIn(snap)).toEqual([key(1), key(2), key(3)])
       expect(snap).toMatchObject({ status: "ready", hasNewRows: true })
-      expect(snap.staleComposition).toBeUndefined()
+      expect(unconfirmed(h.core, h.handle)).toBe(false)
     }
   )
 
@@ -1176,11 +1181,11 @@ describe("flow control", () => {
       await settle()
       expect(requestsSince(h, from)).toHaveLength(0)
       expect(view.getSnapshot().needsRefresh).toBe(true)
-      expect(view.getSnapshot().staleComposition).toBe(true)
+      expect(unconfirmed(h.core, view)).toBe(true)
       h.core.resume()
       await settle()
       expect(requestsSince(h, from)).toHaveLength(1)
-      expect(view.getSnapshot().staleComposition).toBeUndefined()
+      expect(unconfirmed(h.core, view)).toBe(false)
       // `needsRefresh` прихованої вкладки — вивід із вимоги: те саме
       // читання знімає обидва.
       expect(view.getSnapshot().needsRefresh).toBe(false)
@@ -1390,7 +1395,7 @@ describe("a failed key read", () => {
     await settle()
     // Свіжість веде вимога, а не збережений банер: він пережив би й успішне
     // перечитування і тримав би «Зберегти» картки вимкненим.
-    expect(h.handle.getSnapshot().staleComposition).toBe(true)
+    expect(unconfirmed(h.core, h.handle)).toBe(true)
     expect(h.handle.getSnapshot().needsRefresh).toBe(false)
     expect(h.log.some((e) => e.kind === "listener-failed")).toBe(true)
     // Склад не підтверджено: вимогу читає строк «зараз», і лише раз — перехід
@@ -1399,7 +1404,7 @@ describe("a failed key read", () => {
     h.fake.mode = "auto"
     h.fake.deliverAll()
     await settle()
-    expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, h.handle)).toBe(false)
     expect(h.handle.getSnapshot().needsRefresh).toBe(false)
     const from = h.fake.requests.length
     h.core.setVisible(keysView(key(1)), false)
@@ -1886,7 +1891,7 @@ describe("signals of the rights channels", () => {
       (w) => w.markViews(TASK, { unconfirmedSince: since }),
       h.core.token()
     )
-    expect(h.handle.getSnapshot().staleComposition).toBe(true)
+    expect(unconfirmed(h.core, h.handle)).toBe(true)
     vi.spyOn(Math, "random").mockReturnValue(0)
     const before = rightsReads(h)
     emit(h, { id: "t1" }, scopeRights)

@@ -40,6 +40,7 @@ import {
   watch,
   isValued,
   writeInto,
+  unconfirmed,
 } from "./core-support"
 import { withoutRows } from "./overlay-harness"
 import {
@@ -1819,7 +1820,7 @@ describe("reads in flight during a narrowing", () => {
       expect(trace()).toBeUndefined()
       const last = list.getSnapshot()
       expect(last).toMatchObject({ status: "ready", hasNewRows: false })
-      expect(last.staleComposition).toBeUndefined()
+      expect(unconfirmed(h.core, list)).toBe(false)
       // «Оновити» перезапущено: у новому складі місця забороненого рядка немає.
       expect(last.rows).toMatchObject([{ key: key(3), state: "synced" }])
       expect(last.rows).toHaveLength(1)

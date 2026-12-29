@@ -17,6 +17,7 @@ import {
   setup,
   watch,
   type CoreHarness,
+  unconfirmed,
 } from "./core-support"
 
 /*
@@ -731,7 +732,7 @@ describe("scheduler: the composition requirement", () => {
     expect(requestsSince(h, base)).toBe(1)
     expect(h.core.freshness.lastTickAt()).toBe(Date.now())
     for (const { view } of [one, two])
-      expect(view.getSnapshot().staleComposition).toBeUndefined()
+      expect(unconfirmed(h.core, view)).toBe(false)
     // Застосоване читання вимогу зняло: такт не кружляє.
     await advance(1_000)
     expect(readsAt(h) - base).toBe(2)
@@ -767,7 +768,7 @@ describe("scheduler: the composition requirement", () => {
     page.answer()
     await settle()
     expect(requestsSince(h, base)).toBe(1)
-    expect(view.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, view)).toBe(false)
   })
 
   /**

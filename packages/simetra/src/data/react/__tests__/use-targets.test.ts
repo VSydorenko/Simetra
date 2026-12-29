@@ -261,13 +261,13 @@ describe("useTargets", () => {
     const seen = await o.framesOf(async () => {
       await act(async () => {
         await o.events.channelLost(TASK)
+        o.fake.edit(TASK, key(1), { title: "new" })
         await o.events.channelRejoined(TASK)
       })
       await flush()
     })
-    expect(seen.length).toBeGreaterThan(0)
-    for (const frame of seen)
-      expect(frame).toEqual({ [key(1)]: "t1", [key(900)]: null })
+    expect(seen.at(-1)).toEqual({ [key(1)]: "new", [key(900)]: null })
+    for (const frame of seen) expect(frame).toMatchObject({ [key(900)]: null })
   })
 
   it("читання нового набору впало: прочитані назви лишаються, новий ключ — `null`", async () => {

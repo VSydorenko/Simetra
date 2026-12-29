@@ -3914,16 +3914,10 @@ export async function runModelOn(
       }
       case "disconnect": {
         const ch = CHANNELS[s.channel]
-        // З приймачем розрив і приєднання йдуть лише через транспорт: пряма
-        // позначка розійшлася б із каналами, які він тримає.
-        if (signals) {
-          if (s.join && ch !== undefined) joined(ch, false)
-          else transport.fail({ kind: "transport", channel: ch })
-          break
-        }
-        // Приєднання лише пише `joinAt`: позначку знімає читання після нього.
-        if (s.join && ch !== undefined) internals.epochs.join(ch)
-        else commit((w) => w.markDisconnected(ch))
+        // Без приймача каналів немає: розривати нічого.
+        if (!signals) break
+        if (s.join && ch !== undefined) joined(ch, false)
+        else transport.fail({ kind: "transport", channel: ch })
         break
       }
       case "markViews": {

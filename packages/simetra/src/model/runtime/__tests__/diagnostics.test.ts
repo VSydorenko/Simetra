@@ -67,7 +67,6 @@ const samples: Record<string, Sample> = {
   "data.removed-restored": { object: UUID, counts: { count: 2 } },
   "data.horizon-hidden": { object: UUID, counts: { count: 2 } },
   "data.rights-failed": {},
-  "data.stale-age": { object: UUID, counts: { ageMs: 5 } },
   "data.revalidate-burst": { counts: { objects: 1, views: 2 } },
   "agent.call": {
     requestId: "r1",

@@ -2,7 +2,6 @@ import { frozenValues } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { coreInternals } from "../core"
 import type { Scope } from "../session"
-import type { WriteLease } from "../source"
 import {
   SWEEPS_AFTER_READ_FAILURE,
   rulesOf,
@@ -135,7 +134,7 @@ describe("flight fields client-data «Політ читання» filled by admi
 /*
  * Прохід осідання без транспорту: записуючі гачки, фальшива область
  * запису. Кожен наслідок × кожен вид польоту: які гачки викликано, у якому
- * порядку, що повернуто; оренда знімається рівно раз.
+ * порядку, що повернуто.
  */
 
 const KIND_CASES: Record<
@@ -175,18 +174,9 @@ const passGate = createGate({
   now: () => 100,
 })
 
-class FakeLease implements WriteLease {
-  released = 0
-  issue() {}
-  release() {
-    this.released++
-  }
-}
-
 function flightOf(
   kind: FlightKind,
   extras: {
-    lease?: WriteLease
     purgeBarrier?: ReadonlyMap<string, number>
   } = {}
 ): Flight {
@@ -202,8 +192,6 @@ interface Rig {
   readonly failures: unknown[]
   readonly hooks: SettleHooks<SettleEntry, string>
   readonly session: { commit: (fn: (scope: Scope) => void) => boolean }
-  /** Hook name → a thrown error for the next call. */
-  throwIn(name: string): void
   /** Region of a commit refused: the token of the pass is invalid. */
   refuseRegion(): void
 }
@@ -223,11 +211,9 @@ function rig(
 ): Rig {
   const calls: string[] = []
   const failures: unknown[] = []
-  const throwing = new Set<string>()
   let regionRefused = false
   const step = <T>(name: string, value?: T): T | undefined => {
     calls.push(name)
-    if (throwing.delete(name)) throw new Error(`${name} failed`)
     return value
   }
   const hooks: SettleHooks<SettleEntry, string> = {
@@ -287,7 +273,6 @@ function rig(
         return true
       },
     },
-    throwIn: (name) => void throwing.add(name),
     refuseRegion: () => void (regionRefused = true),
   }
 }
@@ -486,15 +471,13 @@ describe("settlePass: one outcome per flight, in the order of the steps", () => 
 
   it("a refusal of the read limiter is a silent exit: no region, only the settle", () => {
     const r = rig({ refused: true })
-    const lease = new FakeLease()
     const result = settlePass(
       r.session,
-      [{ flight: flightOf("load", { lease }), failure: { error: "closed" } }],
+      [{ flight: flightOf("load"), failure: { error: "closed" } }],
       r.hooks
     )
     expect(result).toEqual([{ outcome: "closed" }])
     expect(r.calls).toEqual(["refused", "settled:closed"])
-    expect(lease.released).toBe(1)
   })
 
   it("a refused region (token invalid) gives every flight the outcome of lost()", () => {
@@ -519,23 +502,17 @@ describe("settlePass: one outcome per flight, in the order of the steps", () => 
     ).toEqual([{ outcome: "closed" }])
   })
 
-  it("a quiet flight opens no region and no log, and its lease is released", () => {
+  it("a quiet flight opens no region and no log", () => {
     const r = rig()
-    const lease = new FakeLease()
     const calls: string[] = []
-    const result = settlePass(
-      r.session,
-      [{ flight: flightOf("keys", { lease }) }],
-      {
-        ...r.hooks,
-        quiet: () => true,
-        settled: (_entry, outcome) => void calls.push(`settled:${outcome}`),
-      }
-    )
+    const result = settlePass(r.session, [{ flight: flightOf("keys") }], {
+      ...r.hooks,
+      quiet: () => true,
+      settled: (_entry, outcome) => void calls.push(`settled:${outcome}`),
+    })
     expect(result).toEqual([{ outcome: "closed" }])
     expect(r.calls).toEqual([])
     expect(calls).toEqual(["settled:closed"])
-    expect(lease.released).toBe(1)
   })
 
   it("the hook of a read failure runs inside the region at step 3, before step 7", () => {
@@ -601,11 +578,10 @@ describe("settlePass: one outcome per flight, in the order of the steps", () => 
 describe("settlePass: one region over several flights", () => {
   it("settles a batch in one commit: per-flight steps, one sweep, one settle each", () => {
     const r = rig()
-    const lease = new FakeLease()
     const entries: SettleEntry[] = [
-      { flight: flightOf("reread", { lease }) },
+      { flight: flightOf("reread") },
       {
-        flight: flightOf("reread", { lease }),
+        flight: flightOf("reread"),
         failure: { error: new Error("boom") },
       },
     ]
@@ -617,57 +593,6 @@ describe("settlePass: one region over several flights", () => {
       "settled:applied",
       "settled:failed:boom",
     ])
-    expect(lease.released).toBe(1)
-  })
-})
-
-describe("settlePass: the write lease is released exactly once", () => {
-  const hookNames = [
-    "invalid",
-    "gate",
-    "marks",
-    "settleTarget:applied:session-start",
-    "sweep",
-    "finish:applied",
-    "settled:applied",
-  ]
-  it("releases once on the normal path", () => {
-    const r = rig()
-    const lease = new FakeLease()
-    settlePass(r.session, [{ flight: flightOf("load", { lease }) }], r.hooks)
-    expect(lease.released).toBe(1)
-  })
-
-  it.each(hookNames)("releases once when the hook %s throws", (name) => {
-    const r = rig()
-    r.throwIn(name)
-    const lease = new FakeLease()
-    expect(() =>
-      settlePass(r.session, [{ flight: flightOf("load", { lease }) }], r.hooks)
-    ).toThrow(`${name} failed`)
-    expect(lease.released).toBe(1)
-  })
-
-  it("releases once when the region does not run", () => {
-    const r = rig()
-    r.refuseRegion()
-    const lease = new FakeLease()
-    settlePass(r.session, [{ flight: flightOf("load", { lease }) }], r.hooks)
-    expect(lease.released).toBe(1)
-  })
-
-  it("releases after the settle hook: the attempt event is seen with the lease held", () => {
-    const order: string[] = []
-    const lease: WriteLease = {
-      issue() {},
-      release: () => void order.push("release"),
-    }
-    settlePass(rig().session, [{ flight: flightOf("load", { lease }) }], {
-      token: { valid: true },
-      what: "pass",
-      settled: () => void order.push("settled"),
-    })
-    expect(order).toEqual(["settled", "release"])
   })
 })
 

@@ -70,11 +70,8 @@ function toResult(
   snapshot: ViewSnapshot,
   handle: ViewHandle | undefined
 ): UseRowsResult {
-  // `staleComposition` — факт знімка вигляду, не результату хука.
-  const shown = { ...snapshot }
-  delete shown.staleComposition
   return {
-    ...shown,
+    ...snapshot,
     isStale: snapshot.isStale === true,
     setVisibleRange: handle ? (r) => handle.setVisibleRange(r) : noop,
     loadBefore: handle ? () => handle.loadBefore() : noop,

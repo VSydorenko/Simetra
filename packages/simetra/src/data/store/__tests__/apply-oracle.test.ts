@@ -43,8 +43,7 @@ import {
 } from "./core-support"
 import { S, T } from "./store-support"
 import { expectClean, journalOfCore } from "./mark-journal"
-import { divergentCell, seen } from "./verdict-divergences"
-import { CELLS as VERDICTS, expectMarks, titleOf } from "./verdict-oracle"
+import { CELLS as VERDICTS, expectMarks, seen, titleOf } from "./verdict-oracle"
 
 // Контекст запису ядро не віддає назовні, а `rereadKey` без нього не покликати.
 const writer = vi.hoisted(() => ({
@@ -88,19 +87,13 @@ describe("the places of А.4", () => {
     expect(journal.violations).toEqual([])
     judged.values += journal.counts.values
     judged.marks += journal.marks.length
-    return { read: 20, seen: got }
+    return got
   }
 
   for (const cell of CELLS) {
-    const { title, expected, divergence } = cell
-    const once = () => observe(cell)
-    if (divergence !== undefined)
-      divergentCell({ divergence, title, expected, observe: once })
-    else
-      it(title, async () => {
-        const { seen } = await observe(cell)
-        expect(seen).toEqual(expected)
-      })
+    it(cell.title, async () => {
+      expect(await observe(cell)).toEqual(cell.expected)
+    })
   }
 
   afterAll(() => {

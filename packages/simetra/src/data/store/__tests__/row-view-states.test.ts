@@ -1,6 +1,5 @@
-import { channelTopic, type CommandError } from "simetra/model"
+import type { CommandError } from "simetra/model"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
-import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import type { RowViews } from "../snapshot"
 import type {
@@ -12,15 +11,12 @@ import type {
 } from "../types"
 import {
   ORG,
-  S,
   TASK,
   isCard,
   key,
   mutationOf,
-  rowGapMarked,
   seed,
   settle,
-  task,
   taskValues,
   watch,
 } from "./core-support"
@@ -501,28 +497,6 @@ describe("CoreSession.writable reads the facts of the store entry", () => {
     h.fake.hold = undefined
     await remove(h, card)
     expect(h.core.writable(TASK, K)).toBe("removed")
-  })
-
-  // Розрив каналу не каже, що є новіше: правки й показу він не судить
-  // (`realtime.md` «Відмова й розрив»).
-  it("a signal gap forbids no edit and is not shown as stale", async () => {
-    const h = harness()
-    const { card } = await mounted(h)
-    h.core.commit((w) => {
-      w.holdChannel(
-        channelTopic({
-          kind: "changes",
-          scopeKindId: SCOPE_KIND_ID,
-          scope: S,
-          object: task.id,
-        })
-      )
-      w.markDisconnected()
-    }, h.core.token())
-    expect(rowGapMarked(h.core, TASK, K)).toBe(true)
-    expect(h.core.writable(TASK, K)).toBe("ok")
-    expect(h.core.writable(TASK, K, "title")).toBe("ok")
-    expect(rowOf(card)).toMatchObject({ state: "synced", stale: false })
   })
 
   it("a switch of the version epoch alone is stale-row", async () => {

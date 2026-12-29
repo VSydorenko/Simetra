@@ -109,7 +109,6 @@ JS, імена `DOMException` транспорту й класи платфор�
 | `removed-restored` | `data.removed-restored` | `info` | `object`, `counts.count` | — |
 | `horizon-hidden` | `data.horizon-hidden` | `info` | `object`, `counts.count` | — |
 | `rights-failed` | `data.rights-failed` | `warn` | — | — |
-| `stale-age` | `data.stale-age` | `debug` | `counts.ageMs`, `object` | — |
 | `revalidate-burst` | `data.revalidate-burst` | `debug` | `counts.objects`, `counts.views` | — |
 
 Поля рядка обов'язкові, крім позначених необов'язковими; інших груп подія T4 не має, крім `requestId` і

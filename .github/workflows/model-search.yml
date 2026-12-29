@@ -1,27 +1,17 @@
 name: Model search
 
 # Пошук нових контрприкладів властивостями fast-check. Блокуючий CI ганяє їх на
-# закріплених сидах, тож новий сид шукає лише цей прогін: нікого не зупиняє, а
-# знахідку на `main` записує в issue (`scripts/model-search/report.mts`).
-# Довгий прогін гілки перед здачею — ручний запуск із вибором гілки:
+# закріплених сидах, тож новий сид шукає лише цей прогін. Його запускають руками
+# перед великою зміною ядра:
 #   gh workflow run model-search.yml --ref <гілка>
-#
-# Подій pull_request тут немає навмисно: код із форку не має виконуватись поруч
-# із правом писати issue.
+# Прогін нікого не зупиняє й нічого не записує: підсумок у `Summary` читає той,
+# хто його запустив.
 
 on:
-  schedule:
-    # Щодня вночі, не на рівній годині: тоді черга GitHub найдовша
-    - cron: "17 1 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-
-# Один прогін на гілку за раз: два одночасні створили б дві issue однієї знахідки
-concurrency:
-  group: model-search-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   search:
@@ -133,34 +123,3 @@ jobs:
         env:
           FINDINGS: ${{ runner.temp }}/findings
         run: node scripts/model-search/summary.mts "$FINDINGS"
-
-  # Право писати issue — лише тут: цей job не ставить залежностей і не запускає
-  # тестів. Гілка дає лише червоний результат
-  report:
-    name: Report findings
-    needs: search
-    if: ${{ !cancelled() && needs.search.result != 'success' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .node-version
-      - name: Download findings
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: findings-*
-          path: ${{ runner.temp }}/findings
-          merge-multiple: true
-      - name: Create or update issues
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          FINDINGS: ${{ runner.temp }}/findings
-        run: node scripts/model-search/report.mts "$FINDINGS"

@@ -1,17 +1,33 @@
 // Підсумок червоного модельного пошуку: знахідка, обрив за часом чи інший збій.
-// Іде окремим job-ом: він бачить і те, що обірвало job пошуку цілком. Issue
-// створює лише `report.mts`, і лише зі знахідок.
+// Іде окремим job-ом: він бачить і те, що обірвало job пошуку цілком. Знахідку
+// читає людина чи агент, що запустив пошук; кроки контрприкладу — в артефакті.
 //
 //   node scripts/model-search/summary.mts <тека артефактів>
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import {
-  fenced,
-  markerOf,
-  normalized,
-  oneLine,
-  readFindings,
-} from "./report.mts"
+import type { Finding } from "../../packages/simetra/test/property-run.ts"
+
+/**
+ * One line of the summary. The artifact is untrusted: a control character or a
+ * line that starts with `::` or holds `##[` would reach the runner as a
+ * workflow command.
+ */
+const oneLine = (text: string): string =>
+  text
+    .replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+    // Увесь ряд `#`: заміна самого `##[` лишала б його з `###[`.
+    .replaceAll(/#{2,}\[/g, "#[")
+    .replace(/^[\s:]+/, "")
+
+/** A code block that its own content cannot close. */
+function fenced(text: string): string {
+  const longest = Math.max(
+    0,
+    ...[...text.matchAll(/`+/g)].map(([run]) => run.length)
+  )
+  const fence = "`".repeat(Math.max(3, longest + 1))
+  return `${fence}text\n${text}\n${fence}`
+}
 
 const [dir] = process.argv.slice(2)
 if (dir === undefined)
@@ -21,8 +37,21 @@ if (dir === undefined)
       "Fix: node scripts/model-search/summary.mts <directory>."
   )
 const names = existsSync(dir) ? readdirSync(dir).sort() : []
-const { findings, unread } = readFindings(dir)
-const lost = [...unread]
+const lost: string[] = []
+// Файли читаються по одному: нечитний не ховає решти.
+const findings = names
+  .filter((name) => name.endsWith(".json"))
+  .flatMap((name) => {
+    try {
+      const { property, seed, error } = JSON.parse(
+        readFileSync(join(dir, name), "utf8")
+      ) as Finding
+      return [`finding: ${property}, seed ${seed}: ${error}`.slice(0, 600)]
+    } catch (error) {
+      lost.push(`${name}: ${String(error)}`)
+      return []
+    }
+  })
 const texts = (suffix: string) =>
   names
     .filter((name) => name.endsWith(suffix))
@@ -42,11 +71,7 @@ const outcomes = texts(".outcome").map((line) => {
 const missing = (outcomes[0]?.total ?? 0) - outcomes.length
 
 const lines = [
-  // Маркер той самий, що в issue: за ним прогін гілки звіряють з відомими.
-  ...findings.map(
-    (finding) =>
-      `finding: ${finding.property}, seed ${finding.seed}: ${oneLine(normalized(finding.error).split("\n")[0] ?? "").slice(0, 300)} ${markerOf(finding)}`
-  ),
+  ...findings,
   ...outcomes
     .filter(({ outcome }) => outcome === "interrupted")
     .map(({ name }) => `interrupted by the time limit: ${name}`),

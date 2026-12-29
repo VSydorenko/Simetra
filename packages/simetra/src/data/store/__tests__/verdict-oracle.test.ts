@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import {
   afterAll,
   afterEach,
@@ -10,15 +11,9 @@ import {
 import { pairId } from "../epoch"
 import { K1, OBJECT, S, harness, row } from "./store-support"
 import {
-  DIVERGENCES,
-  differing,
-  divergentCell,
-  seen,
-  type Observation,
-} from "./verdict-divergences"
-import {
   CELLS,
   axesOf,
+  seen,
   titleOf,
   verdictOf,
   type Cell,
@@ -81,11 +76,10 @@ describe("the target table А.2", () => {
 
   async function observe(cell: Cell) {
     const got = await verdictOf(cell)
-    const { kind, since, divergence } = cell
+    const { kind, since } = cell
     if (since !== undefined) expect(got.evidence).toBe(since)
     if (NOT_MOVED.has(kind)) expect(got.verdict).toBeUndefined()
-    // Поки рядок звіту відкритий, причина цілі ще не настала.
-    else if (divergence === undefined) {
+    else {
       reasons.set(kind, (reasons.get(kind) ?? 0) + 1)
       expect([got.verdict, got.since]).toEqual([expectedVerdict(cell), since])
     }
@@ -100,19 +94,10 @@ describe("the target table А.2", () => {
   }
 
   for (const cell of CELLS) {
-    const title = titleOf(cell)
-    const { divergence, sees: expected } = cell
-    if (divergence !== undefined) {
-      const once = async () => {
-        const { read, seen } = await observe(cell)
-        return { read, seen }
-      }
-      divergentCell({ divergence, title, expected, observe: once })
-    } else
-      it(title, async () => {
-        const { seen } = await observe(cell)
-        expect(seen).toEqual(expected)
-      })
+    it(titleOf(cell), async () => {
+      const { seen } = await observe(cell)
+      expect(seen).toEqual(cell.sees)
+    })
   }
 
   afterAll(() => {
@@ -165,19 +150,13 @@ describe("the data of the table", () => {
     const refused = CELLS.filter(({ verdict }) =>
       /^(reject|hide|skipped|unchanged) /.test(verdict)
     )
-    const onMain = ({ divergence, sees }: Cell) =>
-      DIVERGENCES.find(({ n }) => n === divergence)?.main ?? sees
-    const same = (a: Observation, b: Observation) => !differing(a, b).length
     const alone = refused.filter((cell) => {
       const axes = AXES[cell.verdict.split(" ")[1]!] ?? []
       return !CELLS.some((twin) => {
         const [axis = "", ...more] = differ(cell, twin)
         if (more.length > 0 || !axes.includes(axis)) return false
         if (cell.verdict === twin.verdict) return false
-        if (same(cell.sees, twin.sees)) return false
-        // Зелена на `main` клітинка має й там інший наслідок, ніж двійник.
-        const green = cell.divergence === undefined
-        return !green || !same(cell.sees, onMain(twin))
+        return !isDeepStrictEqual(cell.sees, twin.sees)
       })
     })
     expect(refused.length).toBeGreaterThan(0)
