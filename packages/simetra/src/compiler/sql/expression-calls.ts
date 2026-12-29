@@ -3,7 +3,6 @@ import { PLATFORM_SCHEMA } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { BUILTIN_FUNCTIONS } from "./builtin-functions"
 import { literalText, providerCalls } from "./command-context"
-import { treeBuiltinAttributes } from "./attribute-names"
 import { unitCalls, type ReferencedName } from "./dependencies"
 import type { SqlParser } from "./parse"
 import type { VerbatimUnit } from "./units"
@@ -71,8 +70,6 @@ export interface ExpressionCallProblem {
   call: string
   /** Функція сесії Supabase (`sql.provider-function-foreign`). */
   foreign?: true
-  /** Ім'я `f` запису `x.f`: підказка називає вихід, коли це колонка. */
-  attribute?: string
 }
 
 /**
@@ -105,18 +102,6 @@ export function expressionCallProblem(
   return { call: qualified }
 }
 
-/** Записи `x.f` дерева, якими Postgres кликав би вбудовану поза переліком. */
-export function expressionAttributeProblems(
-  tree: unknown,
-  scope: ExpressionScope
-): ExpressionCallProblem[] {
-  const names = new Set(treeBuiltinAttributes(tree).map((a) => a.name))
-  return [...names].flatMap((name) => {
-    const problem = expressionCallProblem({ name }, scope)
-    return problem === undefined ? [] : [{ ...problem, attribute: name }]
-  })
-}
-
 /** Діагностика виклику виразу поза переліком. */
 export function expressionCallDiagnostic(
   problem: ExpressionCallProblem,
@@ -135,9 +120,6 @@ export function expressionCallDiagnostic(
   return diagnostic("sql.expression-call-not-allowed", file, pointer, {
     unit,
     call: problem.call,
-    ...(problem.attribute === undefined
-      ? {}
-      : { attribute: problem.attribute }),
     ...at,
   })
 }
@@ -265,8 +247,6 @@ export function checkExpressionCalls(
           : [[problem.call, problem] as const]
       })
     )
-    for (const problem of expressionAttributeProblems(tree, scope))
-      if (!problems.has(problem.call)) problems.set(problem.call, problem)
     return [...problems.values()].map((problem) =>
       expressionCallDiagnostic(problem, unit.file, "", unit.identity, unit.line)
     )

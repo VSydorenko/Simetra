@@ -6,7 +6,6 @@ import {
   literalText,
 } from "./command-context"
 import { unitCalls, unitRelations, type ReferencedName } from "./dependencies"
-import { attributeNames, callableAsAttribute } from "./attribute-names"
 import { expressionTexts } from "./heads"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
@@ -38,10 +37,9 @@ const TEMP_SCHEMA = "pg_temp"
  * Посилання одиниці. `bound` — ім'я зв'язано під час створення з
  * `search_path` сесії (значення аргументів за замовчуванням, тіло `BEGIN
  * ATOMIC`, подання), а не з `search_path` функції під час виконання.
- * `attribute` — запис `x.f`, яким Postgres кличе `f(x)`.
  */
 interface Reference extends ReferencedName {
-  space: "proc" | "rel" | "attribute"
+  space: "proc" | "rel"
   bound: boolean
 }
 
@@ -68,7 +66,7 @@ interface FunctionTree {
 
 /**
  * Функції, процедури, агрегати й подання моделі, яких одиниця досягає
- * викликами (зокрема записом `x.f`) і читанням подань; сама одиниця не
+ * викликами й читанням подань; сама одиниця не
  * входить. Некваліфіковане ім'я з ефективним порожнім шляхом одиниці — лише
  * вбудоване, інакше — кожна одиниця моделі з таким ім'ям (fail-closed).
  */
@@ -92,9 +90,8 @@ export function reachableUnits(
 /**
  * Відношення й виклики запиту і кожної одиниці моделі, якої він досягає, —
  * тим самим розбором і обходом, що `reachableUnits` і `unitReads`. Запит —
- * тіло обгортки з порожнім `search_path`, тож запис `x.f` у ньому функції
- * моделі не кличе; некваліфіковане ім'я — збіг у будь-якій схемі
- * (fail-closed).
+ * тіло обгортки з порожнім `search_path`; некваліфіковане ім'я — збіг у будь-якій
+ * схемі (fail-closed).
  */
 export function queryReads(
   tree: unknown,
@@ -140,8 +137,7 @@ function unitsFrom(
       for (const target of pool) {
         if (
           target.name === ref.name &&
-          (ref.schema === undefined || target.schema === ref.schema) &&
-          (ref.space !== "attribute" || callableAsAttribute(target))
+          (ref.schema === undefined || target.schema === ref.schema)
         ) {
           if (visited.has(target.identity)) continue
           visited.add(target.identity)
@@ -201,8 +197,8 @@ export interface UnitReads {
   /** Відношення — як `relationReads`. */
   relations: ReferencedName[]
   /**
-   * Виклики функцій, процедур і агрегатів (простір `proc`; запис `x.f` сюди
-   * не входить). Некваліфіковане ім'я з ефективним порожнім шляхом одиниці — лише
+   * Виклики функцій, процедур і агрегатів (простір `proc`).
+   * Некваліфіковане ім'я з ефективним порожнім шляхом одиниці — лише
    * вбудоване, тож його немає, як і в обході `reachableUnits`.
    */
   calls: ReferencedName[]
@@ -372,11 +368,6 @@ function treeReferences(
     ...unitRelations(unit, parse).map((r): Reference => ({
       ...r,
       space: "rel",
-      bound,
-    })),
-    ...attributeNames(tree).map((name): Reference => ({
-      name,
-      space: "attribute",
       bound,
     })),
   ]

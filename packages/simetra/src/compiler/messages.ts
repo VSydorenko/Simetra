@@ -26,7 +26,6 @@ import type { CommandContextWrite } from "./sql/command-context"
 import type { DefinerReadsForm } from "./sql/definer-reads"
 import type { PolicyFunctionReason } from "./sql/policy-functions"
 import { outlivesAdvice } from "./sql/builtin-exclusions"
-import { pinnedSettingsClause } from "./sql/head-settings"
 import type { HeadConstruct } from "./sql/query-shape"
 
 /**
@@ -101,7 +100,6 @@ const foreignExecuteExits = (p: DiagnosticParams, locale: "en" | "uk") =>
   )
 
 /** Опції `SET` налаштувань сесії, які фіксує корінь голови, — з одного джерела. */
-const PINNED_SETTINGS = pinnedSettingsClause()
 
 /**
  * Підказка `sql.provider-function-foreign` за функцією — правило її рядка в
@@ -985,8 +983,8 @@ const POLICY_FUNCTION_REASON: Readonly<
 
 /** Одна форма на причини `parameters`, `language`, `volatility` і `returns`. */
 const POLICY_FUNCTION_SHAPE = {
-  en: `A policy function is one set of keys that the query computes once, not a test of a row: it takes no parameters and is RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, in a closed schema. Call it as <column> IN (SELECT <schema>.f()).`,
-  uk: `Функція політики — одна множина ключів, яку запит обчислює один раз, а не перевірка рядка: вона не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, у закритій схемі. Кличте її як <колонка> IN (SELECT <схема>.f()).`,
+  en: `A policy function is one set of keys that the query computes once, not a test of a row: it takes no parameters and is RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '', in a closed schema. Call it as <column> IN (SELECT <schema>.f()).`,
+  uk: `Функція політики — одна множина ключів, яку запит обчислює один раз, а не перевірка рядка: вона не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '', у закритій схемі. Кличте її як <колонка> IN (SELECT <схема>.f()).`,
 }
 
 const POLICY_FUNCTION_FIX: Readonly<
@@ -1034,24 +1032,6 @@ const BARE_NAME = {
     uk: (name: unknown) =>
       `Ім'я тут без схеми: напишіть pg_catalog.${name}, якщо йдеться про вбудовану. `,
   },
-  attribute: {
-    en: (name: unknown) =>
-      `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename the function, or give a caller that is a function with a text body SET search_path = ''. `,
-    uk: (name: unknown) =>
-      `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте функцію або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. `,
-  },
-}
-
-/** Вихід для хибного збігу запису `x.f` з функцією. */
-const calledAttribute = {
-  en: (name: unknown) =>
-    name === undefined
-      ? ""
-      : `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename it or its alias. If you mean the call: `,
-  uk: (name: unknown) =>
-    name === undefined
-      ? ""
-      : `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте її або її псевдонім. Якщо йдеться про виклик: `,
 }
 
 /**
@@ -2608,11 +2588,11 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       en: (p) =>
         p.grouped !== undefined
           ? `${p.function} returns the ungrouped rows of a virtual table, for reports of the platform only: a measure in its row is one term of a sum, not a balance or a turnover. Application SQL reads the grouped function: call ${p.grouped} instead, with the same arguments; it returns the same columns, one row per key.`
-          : `${calledAttribute.en(p.attribute)}Application SQL calls only the platform functions that read, such as simetra.current_user_id(), and only the generated functions that read: lookups of predefined items, virtual tables of registers and membership functions. The other platform functions write the platform's tables and identities, and the other generated functions (save, post and unpost of a document, totals recalculation, movement wrappers, trigger functions) write tables of kinds: called from application SQL they would act past the commands and the rights.`,
+          : `Application SQL calls only the platform functions that read, such as simetra.current_user_id(), and only the generated functions that read: lookups of predefined items, virtual tables of registers and membership functions. The other platform functions write the platform's tables and identities, and the other generated functions (save, post and unpost of a document, totals recalculation, movement wrappers, trigger functions) write tables of kinds: called from application SQL they would act past the commands and the rights.`,
       uk: (p) =>
         p.grouped !== undefined
           ? `${p.function} повертає незгорнуті рядки віртуальної таблиці, лише для звітів платформи: міра її рядка — доданок суми, а не залишок чи оборот. SQL застосунку читає функцію зі згортанням: кличте ${p.grouped} з тими самими аргументами; вона має ті самі колонки, по одному рядку на ключ.`
-          : `${calledAttribute.uk(p.attribute)}SQL застосунку кличе лише функції платформи, що читають, як-от simetra.current_user_id(), і лише згенеровані функції, що читають: пошук предвизначених, віртуальні таблиці регістрів і функції членства. Решта функцій платформи пишуть її таблиці й ідентичності, а решта згенерованих (save, post і unpost документа, перерахунок підсумків, обгортки рухів, тригерні функції) пишуть таблиці видів: викликані з SQL застосунку, вони діяли б повз команди й права.`,
+          : `SQL застосунку кличе лише функції платформи, що читають, як-от simetra.current_user_id(), і лише згенеровані функції, що читають: пошук предвизначених, віртуальні таблиці регістрів і функції членства. Решта функцій платформи пишуть її таблиці й ідентичності, а решта згенерованих (save, post і unpost документа, перерахунок підсумків, обгортки рухів, тригерні функції) пишуть таблиці видів: викликані з SQL застосунку, вони діяли б повз команди й права.`,
     },
   },
   "sql.expression-call-not-allowed": {
@@ -2621,10 +2601,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} — функцію, якої вираз кликати не може`,
     hint: {
-      en: (p) =>
-        `${calledAttribute.en(p.attribute)}Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions (a Supabase session function, such as auth.uid(), is sql.provider-function-foreign). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.`,
-      uk: (p) =>
-        `${calledAttribute.uk(p.attribute)}Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера (функція сесії Supabase, як-от auth.uid(), — sql.provider-function-foreign). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.`,
+      en: `Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions (a Supabase session function, such as auth.uid(), is sql.provider-function-foreign). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.`,
+      uk: `Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера (функція сесії Supabase, як-от auth.uid(), — sql.provider-function-foreign). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.`,
     },
   },
   "sql.provider-function-foreign": {
@@ -2732,10 +2710,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.head} у рядку ${p.line} виконує ${headConstruct(p.construct)?.uk ?? p.construct}${p.detail === undefined ? "" : ` (${p.detail})`}: ${p.chain}`,
     hint: {
-      en: (p) =>
-        `${calledAttribute.en(p.attribute)}Functions of kind modules, subscription handlers, scope set functions, access dimension value functions and movement query blocks run in the middle of a command or of a policy, so the compiler accepts only what its allowlist names. A handler only checks: it reads with SELECT … INTO, assigns NEW and raises errors; it writes no table, runs no EXECUTE, CALL, SET or cursor, and no ASSERT (a session setting can switch ASSERT off: use IF … THEN RAISE). Every other head and every function it calls is a query function: LANGUAGE sql, a string body of exactly one SELECT, SET search_path = '' and no other SET option except the session settings a scope set function, a dimension value function or a policy function pins, at their pinned values (sql.head-settings). They read only qualified tables of kinds, adopted tables and views of the model, and call only query functions of the model, simetra.current_user_id(), generated functions that read, the listed provider functions (a Supabase session function, such as auth.uid(), is sql.provider-function-foreign) and builtins of the head allowlist: pure functions without session, connection or request state. Of the session they read only current_setting('request.jwt.claims', …) with the name as a plain literal. A verbatim policy expression has no such settings, so it never reads the session time zone: write now() AT TIME ZONE '<zone>' before a conversion to date, time, timetz or timestamp, and a date literal in ISO form. In a view or a policy a builtin is written as pg_catalog.<name>. Move a write into a command of the object or a TypeScript hook.`,
-      uk: (p) =>
-        `${calledAttribute.uk(p.attribute)}Функції модулів видів, обробники підписок, функції множини скоупу, функції значень вимірів доступу й блоки запиту рухів виконуються посеред команди чи політики, тож компілятор приймає лише те, що називає його дозвільний перелік. Обробник лише перевіряє: читає через SELECT … INTO, присвоює NEW і кидає помилки; він не пише таблиць, не виконує EXECUTE, CALL, SET, курсорів і ASSERT (ASSERT вимикає налаштування сесії: пишіть IF … THEN RAISE). Кожна інша голова й кожна функція, яку вона кличе, — функція-запит: LANGUAGE sql, рядкове тіло рівно з одного SELECT, SET search_path = '' і жодної іншої опції SET, крім налаштувань сесії, які фіксує функція множини, функція значень виміру чи функція політики, у їхніх зафіксованих значеннях (sql.head-settings). Вони читають лише кваліфіковані таблиці видів, прийняті таблиці й подання моделі та кличуть лише функції-запити моделі, simetra.current_user_id(), згенеровані функції, що читають, поіменні функції провайдера (функція сесії Supabase, як-от auth.uid(), — sql.provider-function-foreign) і вбудовані з переліку голови: чисті функції без стану сесії, з'єднання й запиту. Зі стану сесії вони читають лише current_setting('request.jwt.claims', …) з назвою голим літералом. Дослівний вираз політики таких налаштувань не має, тож ніколи не читає часової зони сесії: пишіть now() AT TIME ZONE '<зона>' перед перетворенням у date, time, timetz чи timestamp, а літерал дати — у формі ISO. У поданні чи політиці вбудовану пишуть як pg_catalog.<ім'я>. Перенесіть запис у команду об'єкта чи TypeScript-хук.`,
+      en: `Functions of kind modules, subscription handlers, scope set functions, access dimension value functions and movement query blocks run in the middle of a command or of a policy, so the compiler accepts only what its allowlist names. A handler only checks: it reads with SELECT … INTO, assigns NEW and raises errors; it writes no table, runs no EXECUTE, CALL, SET or cursor, and no ASSERT (a session setting can switch ASSERT off: use IF … THEN RAISE). Every other head and every function it calls is a query function: LANGUAGE sql, a string body of exactly one SELECT, SET search_path = '' and no other SET option except a fixed value of a date, number or text format setting, such as "TimeZone". They read only qualified tables of kinds, adopted tables and views of the model, and call only query functions of the model, simetra.current_user_id(), generated functions that read, the listed provider functions (a Supabase session function, such as auth.uid(), is sql.provider-function-foreign) and builtins of the head allowlist: pure functions without session, connection or request state. Of the session they read only current_setting('request.jwt.claims', …) with the name as a plain literal. In a view or a policy a builtin is written as pg_catalog.<name>. Move a write into a command of the object or a TypeScript hook.`,
+      uk: `Функції модулів видів, обробники підписок, функції множини скоупу, функції значень вимірів доступу й блоки запиту рухів виконуються посеред команди чи політики, тож компілятор приймає лише те, що називає його дозвільний перелік. Обробник лише перевіряє: читає через SELECT … INTO, присвоює NEW і кидає помилки; він не пише таблиць, не виконує EXECUTE, CALL, SET, курсорів і ASSERT (ASSERT вимикає налаштування сесії: пишіть IF … THEN RAISE). Кожна інша голова й кожна функція, яку вона кличе, — функція-запит: LANGUAGE sql, рядкове тіло рівно з одного SELECT, SET search_path = '' і жодної іншої опції SET, крім сталого значення налаштування формату дат, чисел чи тексту, як-от "TimeZone". Вони читають лише кваліфіковані таблиці видів, прийняті таблиці й подання моделі та кличуть лише функції-запити моделі, simetra.current_user_id(), згенеровані функції, що читають, поіменні функції провайдера (функція сесії Supabase, як-от auth.uid(), — sql.provider-function-foreign) і вбудовані з переліку голови: чисті функції без стану сесії, з'єднання й запиту. Зі стану сесії вони читають лише current_setting('request.jwt.claims', …) з назвою голим літералом. У поданні чи політиці вбудовану пишуть як pg_catalog.<ім'я>. Перенесіть запис у команду об'єкта чи TypeScript-хук.`,
     },
   },
   "sql.domain-check-not-allowed": {
@@ -2744,32 +2720,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `CHECK домену ${p.domain} у рядку ${p.line} виконує ${headConstruct(p.construct)?.uk ?? p.construct}${p.detail === undefined ? "" : ` (${p.detail})`}: ${p.chain}`,
     hint: {
-      en: (p) =>
-        `${calledAttribute.en(p.attribute)}Postgres runs the CHECK of a domain whenever a value is cast to it, also in the middle of a command or of a policy, so the CHECK follows the rules of a query function: it calls only allowlisted builtins written as pg_catalog.<name> and query functions of the model, and reads only qualified tables of kinds, adopted tables and views of the model. Move other logic into a command of the object or a TypeScript hook.`,
-      uk: (p) =>
-        `${calledAttribute.uk(p.attribute)}Postgres виконує CHECK домену щоразу, коли значення приводять до нього, зокрема посеред команди чи політики, тож CHECK підлягає правилам функції-запиту: він кличе лише вбудовані з переліку, записані як pg_catalog.<ім'я>, і функції-запити моделі та читає лише кваліфіковані таблиці видів, прийняті таблиці й подання моделі. Перенесіть іншу логіку в команду об'єкта чи TypeScript-хук.`,
+      en: `Postgres runs the CHECK of a domain whenever a value is cast to it, also in the middle of a command or of a policy, so the CHECK follows the rules of a query function: it calls only allowlisted builtins written as pg_catalog.<name> and query functions of the model, and reads only qualified tables of kinds, adopted tables and views of the model. Move other logic into a command of the object or a TypeScript hook.`,
+      uk: `Postgres виконує CHECK домену щоразу, коли значення приводять до нього, зокрема посеред команди чи політики, тож CHECK підлягає правилам функції-запиту: він кличе лише вбудовані з переліку, записані як pg_catalog.<ім'я>, і функції-запити моделі та читає лише кваліфіковані таблиці видів, прийняті таблиці й подання моделі. Перенесіть іншу логіку в команду об'єкта чи TypeScript-хук.`,
     },
   },
   "sql.head-settings": {
     en: (p) =>
-      p.problem === "alter"
-        ? `A separate ALTER FUNCTION changes ${p.setting} of function ${p.function} (line ${p.line}); only its CREATE FUNCTION may set it, to '${p.expected}'`
-        : p.problem === "notFixed"
-          ? `Function ${p.function} at line ${p.line} sets ${p.setting} without a fixed value; it must be '${p.expected}'`
-          : p.problem === "value"
-            ? `Function ${p.function} at line ${p.line} sets ${p.setting} to '${p.actual}' instead of '${p.expected}'`
-            : `Function ${p.function} at line ${p.line} does not set ${p.setting} = '${p.expected}' in its CREATE FUNCTION`,
+      `Function ${p.function} at line ${p.line} computes a day, a time or the text of a moment${p.through === undefined ? "" : ` through ${p.through}`}, and does not set TimeZone`,
     uk: (p) =>
-      p.problem === "alter"
-        ? `Окремий ALTER FUNCTION змінює ${p.setting} функції ${p.function} (рядок ${p.line}); задавати його може лише її CREATE FUNCTION, значенням '${p.expected}'`
-        : p.problem === "notFixed"
-          ? `Функція ${p.function} у рядку ${p.line} задає ${p.setting} без фіксованого значення; потрібно '${p.expected}'`
-          : p.problem === "value"
-            ? `Функція ${p.function} у рядку ${p.line} задає ${p.setting} як '${p.actual}' замість '${p.expected}'`
-            : `Функція ${p.function} у рядку ${p.line} не задає ${p.setting} = '${p.expected}' у своєму CREATE FUNCTION`,
+      `Функція ${p.function} у рядку ${p.line} рахує день, час чи текст моменту${p.through === undefined ? "" : ` через ${p.through}`} і не ставить TimeZone`,
     hint: {
-      en: `A scope set function, an access dimension value function and a policy function run with the session of the client, which chooses its own time zone (PostgREST Prefer: timezone), date, interval, number, money, bytea and XML styles and text search configuration. The values the function reads and returns would then depend on the client, so the function pins these settings in its own options. Write ${PINNED_SETTINGS} in the CREATE FUNCTION statement, not in a separate ALTER FUNCTION; a function it calls sets none of them to another value.`,
-      uk: `Функція множини скоупу, функція значень виміру доступу й функція політики виконуються в сесії клієнта, який сам обирає часову зону (Prefer: timezone PostgREST), стилі дат, інтервалів, чисел, грошей, bytea і XML та конфігурацію текстового пошуку. Значення, які функція читає й повертає, тоді залежали б від клієнта, тож функція фіксує ці налаштування у власних опціях. Напишіть ${PINNED_SETTINGS} в операторі CREATE FUNCTION, а не окремим ALTER FUNCTION; функція, яку вона кличе, не ставить жодному з них іншого значення.`,
+      en: `A scope set function, an access dimension value function and a policy function answer in the time zone of the session. The platform sets UTC in its own transactions, but an external login sets its own zone, so the same person could get other rows there. Add SET "TimeZone" = 'UTC' (or the zone the day is counted in) to the CREATE FUNCTION statement, and SET "DateStyle" = 'ISO, MDY' if the function compares a date as text; or compute with now() AT TIME ZONE '<zone>'.`,
+      uk: `Функція множини скоупу, функція значень виміру доступу й функція політики відповідають у часовій зоні сесії. Платформа у своїх транзакціях ставить UTC, а зовнішній логін — власну зону, тож та сама людина дістала б там інші рядки. Додайте SET "TimeZone" = 'UTC' (чи зону, у якій рахується день) в оператор CREATE FUNCTION, а якщо функція порівнює дату текстом — і SET "DateStyle" = 'ISO, MDY'; або рахуйте через now() AT TIME ZONE '<зона>'.`,
     },
   },
   "sql.function-settings-shell": {
@@ -3975,8 +3937,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Функція множини скоупу ${p.function}() не визначена в жодному файлі .sql`,
     hint: {
-      en: `Add 'CREATE FUNCTION <schema>.<name>() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS} ...' to a .sql file.`,
-      uk: `Додайте 'CREATE FUNCTION <схема>.<ім'я>() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS} ...' до файлу .sql.`,
+      en: `Add 'CREATE FUNCTION <schema>.<name>() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ...' to a .sql file.`,
+      uk: `Додайте 'CREATE FUNCTION <схема>.<ім'я>() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ...' до файлу .sql.`,
     },
   },
   "scope.membership-missing": {
@@ -3999,8 +3961,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         ? `Функція множини скоупу ${p.function}() має хибну сигнатуру: ${p.problem}`
         : `Функція множини скоупу ${p.function}() поза закритою формою: ${SET_FUNCTION_REASON[String(p.reason)]?.uk ?? p.reason}`,
     hint: {
-      en: `A set function takes no arguments, returns SETOF uuid and is LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}; its body is judged as a query function (sql.head-not-allowed).`,
-      uk: `Функція множини не приймає аргументів, повертає SETOF uuid і є LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}; її тіло судиться як функція-запит (sql.head-not-allowed).`,
+      en: `A set function takes no arguments, returns SETOF uuid and is LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''; its body is judged as a query function (sql.head-not-allowed).`,
+      uk: `Функція множини не приймає аргументів, повертає SETOF uuid і є LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''; її тіло судиться як функція-запит (sql.head-not-allowed).`,
     },
   },
 
@@ -4678,8 +4640,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Функція значень ${p.function}() виміру доступу "${p.dimension}" не визначена в жодному файлі .sql`,
     hint: {
-      en: `Add 'CREATE FUNCTION <schema>.<name>() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS} ...' to a .sql file.`,
-      uk: `Додайте 'CREATE FUNCTION <схема>.<ім'я>() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS} ...' до файлу .sql.`,
+      en: `Add 'CREATE FUNCTION <schema>.<name>() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ...' to a .sql file.`,
+      uk: `Додайте 'CREATE FUNCTION <схема>.<ім'я>() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ...' до файлу .sql.`,
     },
   },
   "rights.dimension-function-signature": {
@@ -4692,8 +4654,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         ? `Функція значень ${p.function}() виміру доступу "${p.dimension}" має хибну сигнатуру: ${p.problem}`
         : `${p.function} у значеннях виміру доступу "${p.dimension}" — поза закритою формою: ${SET_FUNCTION_REASON[String(p.reason)]?.uk ?? p.reason}`,
     hint: {
-      en: `The values function takes no arguments, returns SETOF uuid and is LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}; its body and every function it calls are judged as query functions (sql.head-not-allowed).`,
-      uk: `Функція значень не приймає аргументів, повертає SETOF uuid і є LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}; її тіло й кожна функція, яку вона кличе, судяться як функції-запити (sql.head-not-allowed).`,
+      en: `The values function takes no arguments, returns SETOF uuid and is LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''; its body and every function it calls are judged as query functions (sql.head-not-allowed).`,
+      uk: `Функція значень не приймає аргументів, повертає SETOF uuid і є LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''; її тіло й кожна функція, яку вона кличе, судяться як функції-запити (sql.head-not-allowed).`,
     },
   },
   "rights.dimension-function-reads-rights": {
@@ -5752,8 +5714,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи функцію`,
     hint: {
-      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement. Every overload of a called function counts: if only another overload reads the register, give the function you call its own name. In a view `x.f` also counts as a call of function `f`: if `f` is a column, rename the column or the function.",
-      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора. Рахується кожне перевантаження функції, яку кличе запит: якщо регістр читає лише інше перевантаження, дайте своїй функції окреме ім'я. У поданні запис `x.f` теж рахується викликом функції `f`: якщо `f` — колонка, перейменуйте колонку або функцію.",
+      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement. Every overload of a called function counts: if only another overload reads the register, give the function you call its own name.",
+      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора. Рахується кожне перевантаження функції, яку кличе запит: якщо регістр читає лише інше перевантаження, дайте своїй функції окреме ім'я.",
     },
   },
   "posting.recorder-not-allowed": {

@@ -19,7 +19,6 @@ import {
   type DiagnosticParams,
 } from "../diagnostics"
 import type { CommandContextWrite } from "../sql/command-context"
-import { pinnedSettingsClause } from "../sql/head-settings"
 import type { DefinerReadsForm } from "../sql/definer-reads"
 import type { HeadConstruct } from "../sql/query-shape"
 import type { SetFunctionReason } from "../sql/function-shape"
@@ -1776,49 +1775,20 @@ describe("messages catalog", () => {
     )
   })
 
-  it("sql.head-settings words each problem of the shell", () => {
+  it("sql.head-settings names the function that reads the zone", () => {
     const text = (params: DiagnosticParams) =>
       localize(
         diagnostic("sql.head-settings", "a.sql", "", {
-          schema: "public",
-          name: "f",
           function: "public.f",
           line: 3,
-          setting: "TimeZone",
-          expected: "UTC",
           ...params,
         }),
         "en"
       ).message
-    expect(text({ problem: "missing" })).toBe(
-      "Function public.f at line 3 does not set TimeZone = 'UTC' in its CREATE FUNCTION"
+    expect(text({})).toBe(
+      "Function public.f at line 3 computes a day, a time or the text of a moment, and does not set TimeZone"
     )
-    expect(text({ problem: "value", actual: "Europe/Kyiv" })).toBe(
-      "Function public.f at line 3 sets TimeZone to 'Europe/Kyiv' instead of 'UTC'"
-    )
-    expect(text({ problem: "notFixed" })).toBe(
-      "Function public.f at line 3 sets TimeZone without a fixed value; it must be 'UTC'"
-    )
-    expect(text({ problem: "alter" })).toBe(
-      "A separate ALTER FUNCTION changes TimeZone of function public.f (line 3); only its CREATE FUNCTION may set it, to 'UTC'"
-    )
-  })
-
-  // Підказки форм кореня голови називають зафіксовані налаштування з одного
-  // джерела, а не копією.
-  it.each<[RuleCode, DiagnosticParams]>([
-    ["sql.head-settings", { problem: "missing" }],
-    ["sql.policy-helper-correlated", { reason: "language" }],
-    ["scope.set-function-signature", { reason: "security" }],
-    ["scope.set-function-missing", {}],
-    ["rights.dimension-function-missing", {}],
-    ["rights.dimension-function-signature", { reason: "security" }],
-  ])("%s hint names the pinned head settings", (code, params) => {
-    for (const locale of ["en", "uk"] as const) {
-      expect(
-        localize(diagnostic(code, "a.sql", "", params), locale).hint
-      ).toContain(pinnedSettingsClause())
-    }
+    expect(text({ through: "public.g" })).toContain("through public.g")
   })
 
   it("sql.function-settings-shell names RESET ALL as every setting", () => {
@@ -2046,12 +2016,6 @@ describe("messages catalog", () => {
       "write pg_catalog.f if you mean the builtin"
     )
     expect(hint("uk", { bare: "builtin" })).toContain("напишіть pg_catalog.f")
-    for (const part of [
-      "If you mean the column, rename the function",
-      "SET search_path = ''",
-    ])
-      expect(hint("en", { bare: "attribute" })).toContain(part)
-    expect(hint("uk", { bare: "attribute" })).toContain("перейменуйте функцію")
     expect(hint("en")).not.toContain("search_path")
   })
 

@@ -25,7 +25,6 @@ import {
   uuid,
 } from "../../compiler/__tests__/helpers"
 import { REPAIR_CLASS } from "../../compiler/diagnostics"
-import { pinnedSettingsClause } from "../../compiler/sql/head-settings"
 import { loadSqlParser } from "../../compiler/sql/parse"
 
 /*
@@ -48,7 +47,7 @@ const definer = (options = "") =>
   `CREATE FUNCTION public.f() RETURNS int LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${options} AS $$ SELECT 1 $$;\n`
 
 const setFunction = (name: string) =>
-  `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid $$;\n`
+  `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT NULL::uuid $$;\n`
 
 const view = (call: string) =>
   `CREATE VIEW public.v WITH (security_invoker = true) AS SELECT t.id FROM ${call} AS t(id);\n`
@@ -89,15 +88,6 @@ const FOLDERS: Record<string, () => Files | Promise<Files>> = {
     folder.set(SQL, setFunction("region_ids") + view("public.region_ids()"))
     return acceptDebt(folder)
   },
-  "sql.head-settings": () =>
-    policyFiles(
-      POLICY_FUNCTION({
-        shell: "STABLE SECURITY DEFINER SET search_path = ''",
-      }) +
-        READ_POLICY() +
-        DOCS_GRANT(),
-      POLICY_DEBT()
-    ),
   "sql.declaration-check-missing": () =>
     files({ [SQL]: definer(), [FUNCTIONS]: declared({}) }),
   "sql.declaration-check-not-applied": () => {

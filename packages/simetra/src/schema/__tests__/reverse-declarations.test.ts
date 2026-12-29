@@ -35,7 +35,6 @@ import {
   teamScopeKind,
   withRoles,
 } from "../../compiler/__tests__/fixtures/rights"
-import { pinnedSettingsClause } from "../../compiler/sql/head-settings"
 import {
   DOCS_GRANT,
   POLICY_DEBT,
@@ -624,7 +623,7 @@ describe("the check of a declaration", () => {
   it("no arguments and SETOF uuid: a platform form candidate", async () => {
     const result = await reverseGenerate(
       model(
-        `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT gen_random_uuid() $$;`
+        `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT gen_random_uuid() $$;`
       ),
       options(FOLDER(), facts(fact("org_ids", { grants: ["simetra_user"] })))
     )
@@ -822,7 +821,7 @@ describe("platform forms of the kept folder", () => {
     // Її `EXECUTE` виводять метадані: декларація на неї — `sql.declaration-platform-form`
     const result = await reverseGenerate(
       model(
-        `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT gen_random_uuid() $$;`
+        `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT gen_random_uuid() $$;`
       ),
       options(withRoles(teamScopeKind()), undefined)
     )
@@ -875,7 +874,7 @@ describe("platform forms of the kept folder", () => {
   it("a grant on the set function to a role outside the profile is introspect.definer-foreign-grant", async () => {
     const result = await reverseGenerate(
       model(
-        `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT gen_random_uuid() $$;`
+        `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT gen_random_uuid() $$;`
       ),
       options(
         withRoles(teamScopeKind()),
@@ -895,7 +894,7 @@ describe("platform forms of the kept folder", () => {
   it("the live EXECUTE of the set function beyond its assignments: introspect.execute-narrowed", async () => {
     const result = await reverseGenerate(
       model(
-        `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT gen_random_uuid() $$;`
+        `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT gen_random_uuid() $$;`
       ),
       options(
         withRoles(teamScopeKind()),
@@ -914,7 +913,7 @@ describe("platform forms of the kept folder", () => {
   })
 
   const definerSet = (name: string) =>
-    `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT gen_random_uuid() $$;`
+    `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT gen_random_uuid() $$;`
   const grantTo = (name: string, roles: string) =>
     `GRANT EXECUTE ON FUNCTION public.${name}() TO ${roles};`
   /** Помилки прийому про грант на форму. */

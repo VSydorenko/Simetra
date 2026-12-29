@@ -1,8 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { compile, type Diagnostic } from "simetra/compiler"
 import { readFiles, sqlStage } from "../pipeline"
-import { PINNED_SESSION_SETTINGS } from "simetra/model"
-import { pinnedSettingsClause } from "../sql/head-settings"
 import { headScope, judgeHandler } from "../sql/heads"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
@@ -34,7 +32,6 @@ import {
 const SHARED = "sql/public/shared.sql"
 const EMPTY_PATH = "SET search_path = ''"
 /** Налаштування сесії, які корінь голови фіксує в оболонці (`sql.head-settings`). */
-const PINNED = pinnedSettingsClause()
 const SET_FUNCTION = "public.team_ids"
 const HANDLER = "public.count_comment"
 const PROJECT_MODULE = PROJECT_CATALOG_FILE.replace(".meta.json", ".sql")
@@ -56,11 +53,7 @@ const sqlFunction = (
   `CREATE FUNCTION ${name}(${args}) RETURNS ${returns} LANGUAGE sql ${options} AS $$ ${body} $$;\n`
 /** Функція множини скоупу `team` — голова Правила 3. */
 const setFunction = (body: string) =>
-  sqlFunction(
-    SET_FUNCTION,
-    body,
-    `STABLE SECURITY DEFINER ${EMPTY_PATH} ${PINNED}`
-  )
+  sqlFunction(SET_FUNCTION, body, `STABLE SECURITY DEFINER ${EMPTY_PATH}`)
 /** Ланка на plpgsql у закритій оболонці. */
 const plpgsqlFunction = (name: string, args = "", returns = "boolean") =>
   `CREATE FUNCTION ${name}(${args}) RETURNS ${returns} LANGUAGE plpgsql STABLE ${EMPTY_PATH} AS $$ BEGIN RETURN NULL; END $$;\n`
@@ -119,13 +112,6 @@ describe("checkHeads: Rule 3 — query functions", () => {
       name: "select-ok",
       sql: selectWhere("t.id = (select simetra.current_user_id())"),
       expected: [],
-    },
-    {
-      name: "builtin-as-x.f",
-      sql: setFunction(
-        "SELECT n.id FROM public.task_notes n WHERE (1::float8).pg_sleep IS NULL"
-      ),
-      expected: [found("call", "pg_sleep", SET_FUNCTION)],
     },
     {
       // Таблиця `public."b.c"` і відношення `"public.b".c` — різні імена.
@@ -351,31 +337,6 @@ describe("checkHeads: Rule 3 — query functions", () => {
       expected: [found("call", "extensions.soundex", SET_FUNCTION, "public.v")],
     },
     {
-      // `n.evil` у поданні — виклик `evil(n)`.
-      name: "attribute-call",
-      sql:
-        setFunction("SELECT v.id FROM public.v v") +
-        "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT n.id, n.evil FROM public.task_notes n;\n" +
-        plpgsqlFunction("public.evil", "n public.task_notes", "uuid"),
-      expected: [
-        found("language", undefined, SET_FUNCTION, "public.v", "public.evil"),
-      ],
-    },
-    {
-      name: "attribute-call inside a chain, with a DEFAULT parameter",
-      sql:
-        setFunction("SELECT v.id FROM public.v v") +
-        "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT n.id, (n).evil[1] FROM public.task_notes n;\n" +
-        plpgsqlFunction(
-          "public.evil",
-          "n public.task_notes, k int DEFAULT 1",
-          "uuid[]"
-        ),
-      expected: [
-        found("language", undefined, SET_FUNCTION, "public.v", "public.evil"),
-      ],
-    },
-    {
       name: "policy-permissive",
       sql:
         READ_NOTES +
@@ -502,7 +463,7 @@ describe("checkHeads: other heads", () => {
         [SHARED]: sqlFunction(
           DIMENSION,
           "SELECT NULL::uuid WHERE pg_sleep(0) IS NOT NULL",
-          `STABLE SECURITY DEFINER ${EMPTY_PATH} ${PINNED}`
+          `STABLE SECURITY DEFINER ${EMPTY_PATH}`
         ),
       },
       layers: [dimension],
@@ -571,9 +532,8 @@ describe("checkHeads: other heads", () => {
 
 // Спека декларацій §5.8: голова кличе лише вбудовані позитивного переліку
 // й читає зі стану сесії лише точну назву claims. Те саме правило — для
-// кожного виду голови й транзитивно. Часову зону функція голови фіксує в
-// оболонці (`sql.head-settings`), а правило за іменами лишається лише для
-// дослівного виразу політики.
+// кожного виду голови й транзитивно. Часову зону ставить
+// транзакція, а функції, що її читає, — порада (`sql.head-settings`).
 describe("checkHeads: head builtin allowlist and session state", () => {
   const DIMENSION = "public.region_ids"
   const HELPER = "public.helper"
@@ -607,7 +567,7 @@ describe("checkHeads: head builtin allowlist and session state", () => {
         [SHARED]: sqlFunction(
           DIMENSION,
           `SELECT NULL::uuid WHERE ${condition}`,
-          `STABLE SECURITY DEFINER ${EMPTY_PATH} ${PINNED}`
+          `STABLE SECURITY DEFINER ${EMPTY_PATH}`
         ),
       }),
       layers: [dimension],
@@ -731,8 +691,7 @@ describe("checkHeads: head builtin allowlist and session state", () => {
     ],
     ["'x'::text::regtype IS NOT NULL", "call", "::regtype"],
   ]
-  // Залежне від `TimeZone` чи `DateStyle`: функції голови виконуються в
-  // зафіксованих налаштуваннях і це читають, а вираз політики — ні.
+  // Відповідь залежить від часової зони сесії.
   const zoneDependent = [
     "current_date IS NOT NULL",
     "localtime IS NOT NULL",
@@ -758,8 +717,6 @@ describe("checkHeads: head builtin allowlist and session state", () => {
     "ts::timestamptz IS NOT NULL",
     "pg_catalog.timestamptz(ts) IS NOT NULL",
   ]
-  const functionHeads = heads.filter((h) => !h.chain.includes(POLICY))
-  const policyHead = heads.filter((h) => h.chain.includes(POLICY))
   const allowed = [
     "pg_catalog.current_setting('request.jwt.claims', true) IS NOT NULL",
     "(pg_catalog.now() AT TIME ZONE 'UTC')::date IS NOT NULL",
@@ -795,279 +752,105 @@ describe("checkHeads: head builtin allowlist and session state", () => {
   )
 
   it.each(
-    policyHead.flatMap((h) =>
-      zoneDependent.map((condition) => ({ ...h, condition }))
-    )
-  )(
-    "$head refuses $condition by the session time zone",
-    async ({ sql, layers, chain: names, condition }) => {
-      expect(await headErrors(sql(condition), layers)).toEqual([
-        found("setting", "TimeZone", ...names),
-      ])
-    }
-  )
-
-  it.each(
     heads.flatMap((h) => allowed.map((condition) => ({ ...h, condition })))
   )("$head allows $condition", async ({ sql, layers, condition }) => {
     expect(await headErrors(sql(condition), layers)).toEqual([])
   })
 
+  // Зону в транзакції ставить платформа, тож читати її голова може.
   it.each(
-    functionHeads.flatMap((h) =>
+    heads.flatMap((h) =>
       zoneDependent.map((condition) => ({ ...h, condition }))
     )
-  )(
-    "$head runs in pinned settings, so it allows $condition",
-    async ({ sql, layers, condition }) => {
-      expect(await headErrors(sql(condition), layers)).toEqual([])
-    }
-  )
-
-  // Вираз політики обчислюється в налаштуваннях клієнта, і так само все, що
-  // він досягає: подання й функція без зафіксованих налаштувань. Функція, що
-  // сама фіксує налаштування голови, виконується вже в них.
-  const VIEW = "public.v"
-  const OUTER_VIEW = "public.w"
-  const zonedView = `CREATE VIEW ${VIEW} WITH (security_invoker = true) AS SELECT t.id FROM public.task t WHERE current_date IS NOT NULL;\n`
-  const viaPolicy = (using: string) =>
-    `CREATE POLICY p ON public.task_notes FOR SELECT USING (${using});\n`
-  it.each<{ name: string; sql: string; expected: Finding[] }>([
-    {
-      name: "a view a policy reads",
-      sql:
-        READ_NOTES +
-        zonedView +
-        viaPolicy(`id IN (SELECT v.id FROM ${VIEW} v)`),
-      expected: [found("setting", "TimeZone", SET_FUNCTION, POLICY, VIEW)],
-    },
-    {
-      // Контекст клієнта переходить на кожен рівень: подання, яке читає
-      // подання, що його читає політика.
-      name: "a view read by a view a policy reads",
-      sql:
-        READ_NOTES +
-        zonedView +
-        `CREATE VIEW ${OUTER_VIEW} WITH (security_invoker = true) AS SELECT v.id FROM ${VIEW} v;\n` +
-        viaPolicy(`id IN (SELECT w.id FROM ${OUTER_VIEW} w)`),
-      expected: [
-        found("setting", "TimeZone", SET_FUNCTION, POLICY, OUTER_VIEW, VIEW),
-      ],
-    },
-    {
-      // Те саме подання голова читає й сама: там воно в її налаштуваннях,
-      // тож знахідка — лише на шляху через політику, раз.
-      name: "a view the head reads itself and a policy reads",
-      sql:
-        setFunction(
-          `SELECT n.id FROM public.task_notes n UNION SELECT v.id FROM ${VIEW} v`
-        ) +
-        zonedView +
-        viaPolicy(`id IN (SELECT v.id FROM ${VIEW} v)`),
-      expected: [found("setting", "TimeZone", SET_FUNCTION, POLICY, VIEW)],
-    },
-    {
-      name: "a view only the head reads",
-      sql: setFunction(`SELECT v.id FROM ${VIEW} v`) + zonedView,
-      expected: [],
-    },
-    {
-      name: "a function a policy calls",
-      sql:
-        READ_NOTES +
-        sqlFunction(
-          HELPER,
-          "SELECT NULL::uuid WHERE current_date IS NOT NULL"
-        ) +
-        viaPolicy(`id IN (SELECT ${HELPER}())`),
-      expected: [found("setting", "TimeZone", SET_FUNCTION, POLICY, HELPER)],
-    },
-    {
-      name: "a function a policy calls that pins the settings itself",
-      sql:
-        READ_NOTES +
-        sqlFunction(
-          HELPER,
-          "SELECT NULL::uuid WHERE current_date IS NOT NULL",
-          `STABLE ${EMPTY_PATH} ${PINNED}`
-        ) +
-        viaPolicy(`id IN (SELECT ${HELPER}())`),
-      expected: [],
-    },
-  ])("policy context: $name", async ({ sql, expected }) => {
-    expect(await headErrors({ [SCOPE_FUNCTIONS_FILE]: sql }, [RLS_ON])).toEqual(
-      expected
-    )
+  )("$head allows $condition", async ({ sql, layers, condition }) => {
+    expect(await headErrors(sql(condition), layers)).toEqual([])
   })
-})
 
-// Корінь голови фіксує налаштування сесії у власній оболонці (§5.8): клієнт
-// ставить `TimeZone` сам, тож без опцій перетворення в місцевий час і текст
-// дат залежали б від нього. Ланка виконується вже в цих налаштуваннях.
-describe("sql.head-settings: a root head pins the session settings", () => {
-  const DIMENSION = "public.region_ids"
-  const HELPER = "public.helper"
-  const dimension: Layer = {
-    [PROJECT_FILE]: {
-      accessDimensions: [
-        {
-          id: REGION_DIMENSION_ID,
-          name: "region",
-          target: { kind: "Catalog", name: "Region" },
-          values: { function: { name: "region_ids" } },
-        },
-      ],
-    },
-  }
-  const shell = (settings: string) =>
-    `STABLE SECURITY DEFINER ${EMPTY_PATH} ${settings}`
-  const setFunctionWith = (settings: string, body = "SELECT NULL::uuid") => ({
-    [SCOPE_FUNCTIONS_FILE]: sqlFunction(SET_FUNCTION, body, shell(settings)),
-  })
-  const settingsErrors = async (
-    sql: Record<string, string>,
-    layers: Layer[] = []
-  ) => {
-    const result = await compiledPolicyDomain(sql, [
+  const advice = async (sql: string, layers: Layer[] = []) => {
+    const result = await compiledPolicyDomain({ [SCOPE_FUNCTIONS_FILE]: sql }, [
       teamScopeKind(),
       promotableTaskNote(),
       ...layers,
     ])
-    const errors = result.diagnostics.filter((d) => d.severity === "error")
-    return errors.map((d) =>
-      d.code === "sql.head-settings"
-        ? [
-            d.code,
-            `${d.params?.schema}.${d.params?.name}`,
-            d.params?.setting,
-            d.params?.problem,
-            d.params?.actual,
-          ]
-        : [d.code, d.params?.construct, d.params?.detail, d.params?.chain]
-    )
+    return result.diagnostics
+      .filter((d) => d.code === "sql.head-settings")
+      .map((d) => [d.severity, d.params?.function, d.params?.through])
   }
-  const settingsError = (
-    fn: string,
-    setting: string,
-    problem: string,
-    actual?: string
-  ) => ["sql.head-settings", fn, setting, problem, actual]
+  const withZone = (condition: string, settings = "") =>
+    sqlFunction(
+      SET_FUNCTION,
+      `SELECT t.id FROM public.task t WHERE ${condition}`,
+      `STABLE SECURITY DEFINER ${EMPTY_PATH} ${settings}`
+    )
+  const ADVICE = ["warning", SET_FUNCTION, undefined]
 
-  it.each<{
-    name: string
-    settings: string
-    expected: readonly (readonly unknown[])[]
-  }>([
-    {
-      // Значення в корені судить лише `sql.head-settings` (клас ремонту):
-      // друга, не ремонтна знахідка `setting` не дала б режиму ремонту теки.
-      name: "with another TimeZone",
-      settings: PINNED.replace("'UTC'", "'Europe/Kyiv'"),
-      expected: [
-        settingsError(SET_FUNCTION, "TimeZone", "value", "Europe/Kyiv"),
-      ],
-    },
-    {
-      name: "with another DateStyle",
-      settings: PINNED.replace("'ISO, MDY'", "'ISO, DMY'"),
-      expected: [settingsError(SET_FUNCTION, "DateStyle", "value", "ISO, DMY")],
-    },
-    {
-      name: "with another extra_float_digits",
-      settings: PINNED.replace(
-        "extra_float_digits = '1'",
-        "extra_float_digits = 3"
-      ),
-      expected: [
-        settingsError(SET_FUNCTION, "extra_float_digits", "value", "3"),
-      ],
-    },
-    {
-      name: "with TimeZone FROM CURRENT",
-      settings: PINNED.replace(`"TimeZone" = 'UTC'`, `"TimeZone" FROM CURRENT`),
-      expected: [settingsError(SET_FUNCTION, "TimeZone", "notFixed")],
-    },
-    {
-      // `RESET ALL` прибирає задане до нього, як у `proconfig`.
-      name: "with RESET ALL after the settings",
-      settings: `${PINNED} RESET ALL ${EMPTY_PATH}`,
-      expected: [settingsError(SET_FUNCTION, "TimeZone", "missing")],
-    },
-    {
-      // Форма `pg_get_functiondef`, яку читає зворотна генерація: ім'я в
-      // лапках лише з великими літерами, `TO`, число без лапок.
-      name: "in the form of the catalog",
-      settings: PINNED_SESSION_SETTINGS.map(({ name, value }) =>
-        name === "extra_float_digits"
-          ? `SET ${name} TO ${value}`
-          : `SET ${name === name.toLowerCase() ? name : `"${name}"`} TO '${value}'`
-      ).join(" "),
-      expected: [],
-    },
-  ])("set function $name", async ({ settings, expected }) => {
-    expect(await settingsErrors(setFunctionWith(settings))).toEqual(expected)
+  it.each([
+    ...zoneDependent,
+    "to_char(now(), 'YYYY-MM-DD') <> ''",
+    "now()::text <> ''",
+    "to_timestamp('2026', 'YYYY') IS NOT NULL",
+    "make_timestamptz(2026, 1, 1, 0, 0, 0) IS NOT NULL",
+    "age(ts) IS NOT NULL",
+  ])("sql.head-settings advises a zone for %s", async (condition) => {
+    expect(await advice(withZone(condition))).toEqual([ADVICE])
   })
 
-  // Кожне налаштування набору судиться окремо: оболонка без будь-якого з них
-  // — помилка з його ім'ям.
-  it.each(PINNED_SESSION_SETTINGS.map((s) => s.name))(
-    "set function without %s",
-    async (name) => {
-      const settings = PINNED_SESSION_SETTINGS.filter((s) => s.name !== name)
-        .map((s) => `SET ${s.name} = '${s.value}'`)
-        .join(" ")
-      expect(await settingsErrors(setFunctionWith(settings))).toEqual([
-        settingsError(SET_FUNCTION, name, "missing"),
-      ])
-    }
-  )
+  it.each([
+    ...allowed,
+    "to_char(1.5, '9.9') <> ''",
+    "to_timestamp(0) IS NOT NULL",
+    "make_timestamptz(2026, 1, 1, 0, 0, 0, 'UTC') IS NOT NULL",
+  ])("sql.head-settings is silent for %s", async (condition) => {
+    expect(await advice(withZone(condition))).toEqual([])
+  })
 
-  it("a dimension values function without the settings", async () => {
+  it.each([
+    ["the platform zone", `SET "TimeZone" = 'UTC'`, []],
+    ["its own zone", "SET timezone TO 'Europe/Kyiv'", []],
+    ["another setting only", "SET lc_time = 'C'", [ADVICE]],
+    [
+      "a reset after the zone",
+      `SET timezone = 'UTC' RESET ALL ${EMPTY_PATH}`,
+      [ADVICE],
+    ],
+  ])("sql.head-settings: a function with %s", async (_, settings, expected) => {
     expect(
-      await settingsErrors(
-        {
-          [SHARED]: sqlFunction(
-            DIMENSION,
-            "SELECT NULL::uuid",
-            `STABLE SECURITY DEFINER ${EMPTY_PATH}`
-          ),
-        },
-        [dimension]
-      )
-    ).toEqual([settingsError(DIMENSION, "TimeZone", "missing")])
+      await advice(withZone("current_date IS NOT NULL", settings))
+    ).toEqual(expected)
   })
 
-  it("a separate ALTER FUNCTION of a setting", async () => {
-    const sql = setFunctionWith(PINNED)
-    sql[SCOPE_FUNCTIONS_FILE] +=
-      "ALTER FUNCTION public.team_ids() SET TimeZone = 'UTC';\n"
-    // Окремий `ALTER FUNCTION` на судиму функцію зупиняє ранній блок
-    // (`sql.function-settings-shell`), тож суддя оболонки голови до неї не
-    // доходить.
-    expect(await settingsErrors(sql)).toEqual([
-      ["sql.function-settings-shell", undefined, undefined, undefined],
+  it("sql.head-settings names the function the head calls", async () => {
+    const helper = sqlFunction(
+      HELPER,
+      "SELECT NULL::uuid WHERE current_date IS NOT NULL"
+    )
+    expect(await advice(setFunction(`SELECT ${HELPER}()`) + helper)).toEqual([
+      ["warning", SET_FUNCTION, HELPER],
     ])
   })
 
-  it.each<{
-    name: string
-    settings: string
-    expected: readonly (readonly unknown[])[]
-  }>([
-    {
-      name: "sets TimeZone to another value",
-      settings: "SET TimeZone = 'Europe/Kyiv'",
-      expected: [found("setting", "timezone", SET_FUNCTION, HELPER)],
-    },
-    { name: "repeats the pinned value", settings: PINNED, expected: [] },
-  ])("a function the head calls $name", async ({ settings, expected }) => {
-    const sql = setFunctionWith(PINNED, `SELECT ${HELPER}()`)
-    sql[SCOPE_FUNCTIONS_FILE] += sqlFunction(
-      HELPER,
-      "SELECT NULL::uuid",
-      `STABLE ${EMPTY_PATH} ${settings}`
+  it("sql.head-settings covers a dimension values function", async () => {
+    const values = sqlFunction(
+      DIMENSION,
+      "SELECT NULL::uuid WHERE current_date IS NOT NULL",
+      `STABLE SECURITY DEFINER ${EMPTY_PATH}`
     )
-    expect(await settingsErrors(sql)).toEqual(expected)
+    expect(
+      await advice(setFunction("SELECT NULL::uuid") + values, [dimension])
+    ).toEqual([["warning", DIMENSION, undefined]])
+  })
+
+  it.each([
+    ["TimeZone FROM CURRENT", `"TimeZone" FROM CURRENT`],
+    ["a setting of no format", "work_mem = '64MB'"],
+  ])("refuses SET %s", async (_, setting) => {
+    expect(
+      (
+        await headErrors({
+          [SCOPE_FUNCTIONS_FILE]: withZone("true", `SET ${setting}`),
+        })
+      ).map((f) => f.slice(0, 2))
+    ).toEqual([["sql.head-not-allowed", "setting"]])
   })
 })
 
@@ -1278,17 +1061,6 @@ describe("judgeHandler: Rule 2 — a handler only checks", () => {
       name: "trigger-row-field",
       body: "IF NEW.age > 0 OR OLD.money > 0 THEN RAISE EXCEPTION 'x'; END IF;",
       expected: [],
-    },
-    {
-      name: "builtin-as-x.f",
-      body: "PERFORM (1::float8).pg_sleep;",
-      expected: [found("call", "pg_sleep", HANDLER)],
-    },
-    {
-      // Псевдонім `new` у запиті: Postgres кликав би функцію над ним.
-      name: "builtin-as-new.f",
-      body: "PERFORM new.pg_sleep FROM unnest(ARRAY[1.0::float8]) new;",
-      expected: [found("call", "pg_sleep", HANDLER)],
     },
     {
       name: "side-effects data CTE",

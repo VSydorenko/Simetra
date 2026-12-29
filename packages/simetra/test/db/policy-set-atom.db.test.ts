@@ -12,7 +12,6 @@ import {
   project,
   uuid,
 } from "../../src/compiler/__tests__/helpers"
-import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
 import {
   asRole,
@@ -37,7 +36,7 @@ import { deploy, insert } from "./rights-seed"
 
 const USER_ROLE = PROVIDER_API_ROLES.user
 const ACTOR = "(SELECT simetra.current_user_id())"
-const SHELL = `LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`
+const SHELL = `LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''`
 
 const column = (
   n: number,

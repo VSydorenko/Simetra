@@ -16,7 +16,6 @@ import {
   project,
   uuid,
 } from "../../src/compiler/__tests__/helpers"
-import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
 import {
   asStackSuperuser,
@@ -56,7 +55,7 @@ const column = (n: number, physicalName: string, type = "UUID") => ({
 })
 
 /** Функція політики `sets.f`: документи команд актора. */
-const POLICY_FUNCTION = `CREATE FUNCTION sets.f() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = ${ACTOR} $$;\n`
+const POLICY_FUNCTION = `CREATE FUNCTION sets.f() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = ${ACTOR} $$;\n`
 
 /**
  * Прийняті `docs` (під RLS) і `members` (членства, без RLS), дослівний борг:

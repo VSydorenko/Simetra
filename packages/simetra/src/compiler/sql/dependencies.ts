@@ -1,4 +1,3 @@
-import { attributeNames, callableAsAttribute } from "./attribute-names"
 import type { Node } from "libpg-query"
 import type { PhysicalSnapshot, SqlUnitClass } from "simetra/model"
 import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
@@ -243,13 +242,6 @@ function names(refs: readonly Reference[], space: PgSpace): ReferencedName[] {
   })
 }
 
-/** Класи, що ділять простір `pg_proc`. */
-const ROUTINES: ReadonlySet<SqlUnitClass> = new Set([
-  "function",
-  "procedure",
-  "aggregate",
-])
-
 /** Вирази таблиці, які Postgres зв'язує під час її створення. */
 function tableExpressions(table: PhysicalSnapshot["tables"][number]): string[] {
   return [
@@ -308,40 +300,6 @@ class Graph {
     for (const unit of units) this.requiredEdges(unit)
     for (const unit of units)
       if (unit.class === "defaultPrivileges") this.defaultPrivilegeEdges(unit)
-    this.attributeEdges(physical, parse)
-  }
-
-  /**
-   * Ребра записів `x.f`, яким Postgres може кликати функцію `f`: у деревах
-   * дослівних одиниць і виразах таблиць. Той самий запис буває й колонкою, тож
-   * ребро додається останнім і лише тоді, коли не замикає циклу: порядок воно
-   * виправляє, а відмовити моделі через збіг імен не може.
-   */
-  private attributeEdges(physical: PhysicalSnapshot, parse: SqlParser): void {
-    const callable = new Map<string, string[]>()
-    for (const unit of this.units) {
-      if (!ROUTINES.has(unit.class) || !callableAsAttribute(unit)) continue
-      callable.set(unit.name, [
-        ...(callable.get(unit.name) ?? []),
-        unit.identity,
-      ])
-    }
-    const add = (label: string, tree: unknown) => {
-      for (const name of new Set(attributeNames(tree)))
-        for (const target of callable.get(name) ?? [])
-          if (!this.reaches(target, label)) this.edge(label, target)
-    }
-    for (const table of physical.tables) {
-      const label = labelOf({ type: "table", ...pick(table) })
-      for (const expression of tableExpressions(table)) {
-        const parsed = parse(`SELECT (${expression})`)
-        if (parsed.ok) add(label, parsed.statements)
-      }
-    }
-    // Згенеровані одиниці функцій записом `x.f` не кличуть.
-    for (const unit of this.units)
-      if (unit.generator === undefined && unit.class !== "extension")
-        add(unit.identity, unit.tree)
   }
 
   /** Чи залежить `from` від `to`, прямо чи транзитивно. */

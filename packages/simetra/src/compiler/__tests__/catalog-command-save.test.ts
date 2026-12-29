@@ -17,7 +17,8 @@ import {
 import { HIERARCHY_LOCK_SPACE } from "../hierarchy-units"
 import { executeGrants } from "../sql/execute-grants"
 import { hasPinReader } from "../platform/units"
-import { hasEmptySearchPath, pinnedSettingProblem } from "../sql/closed-forms"
+import { hasEmptySearchPath } from "../sql/closed-forms"
+import { pinnedSettingsClause } from "../sql/head-settings"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { ownerGraphOf } from "../stages/owner-closure"
@@ -983,7 +984,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     ).toEqual({ Boolean: { boolval: false } })
     expect(hasEmptySearchPath(unit.tree as never)).toBe(true)
     // Кожне налаштування `PINNED_SESSION_SETTINGS` — в опціях оболонки (спека П4 §6.6).
-    expect(pinnedSettingProblem(unit, [])).toBeUndefined()
+    expect(unit.sql).toContain(pinnedSettingsClause())
     expect(bodyShape(unit.sql).filter((s) => s.type === "dynexecute")).toEqual(
       []
     )
@@ -1380,7 +1381,7 @@ describe("<membership>_simetra_member_check", () => {
       )!
       expect(hasEmptySearchPath(unit.tree as never)).toBe(true)
       // Кожне налаштування `PINNED_SESSION_SETTINGS` — в опціях оболонки (спека П4 §6.6).
-      expect(pinnedSettingProblem(unit, [])).toBeUndefined()
+      expect(unit.sql).toContain(pinnedSettingsClause())
       expect(
         (
           unit.tree as {

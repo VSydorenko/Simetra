@@ -33,7 +33,6 @@ import {
   acceptDebt,
   uuid,
 } from "../../../simetra/src/compiler/__tests__/helpers"
-import { pinnedSettingsClause } from "../../../simetra/src/compiler/sql/head-settings"
 import { profileLayer } from "../../../simetra/test/support"
 import {
   setLocalSetting,
@@ -419,7 +418,7 @@ const files = () => {
   out.set(COUNT_COMMENT_SQL_FILE, handler("count_comment", VAULT))
   out.set(
     SCOPE_FUNCTIONS_FILE,
-    `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT s.team FROM public.seat s WHERE s.person = (SELECT simetra.current_user_id()) $$;`
+    `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT s.team FROM public.seat s WHERE s.person = (SELECT simetra.current_user_id()) $$;`
   )
   out.set("documents/Slip/Slip.sql", movements("Slip"))
   out.set("documents/Memo/Memo.sql", movements("Memo"))

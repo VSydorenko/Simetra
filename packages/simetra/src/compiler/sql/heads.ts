@@ -7,7 +7,6 @@ import {
   type PhysicalSnapshot,
   type PhysicalTable,
   HEAD_READABLE_SETTINGS,
-  PINNED_SESSION_SETTINGS,
   type Project,
 } from "simetra/model"
 import { derivedFunctions } from "../contracts"
@@ -17,14 +16,14 @@ import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import type { ParsedObject } from "../stages/files"
 import type { ResolvedReference } from "../stages/identity"
 import type { PolicyFunctions } from "./policy-functions"
-import { HEAD_BUILTINS } from "./head-builtins"
+import { excludedFromHeads } from "./builtin-exclusions"
+import { BUILTIN_FUNCTIONS } from "./builtin-functions"
 import {
   closedModuleOwners,
   hasEffectiveEmptySearchPath,
-  pinnedSettingProblem,
   routineLanguage,
 } from "./closed-forms"
-import { unitCalls, unitRelations, type ReferencedName } from "./dependencies"
+import { unitCalls, unitRelations } from "./dependencies"
 import { routineBody } from "./function-body"
 import { FOREIGN_SESSION_FUNCTIONS } from "./provider-foreign"
 import { relationNameText, type SqlParser } from "./parse"
@@ -44,16 +43,6 @@ import { splitAssignment } from "./rewrite/plpgsql-body"
 import { statementTargets } from "./unit-target"
 import { functionIdentity, qualifiedName, unitIdentity } from "./identity"
 import { kindTables } from "./kind-tables"
-import {
-  attributeNames,
-  callableAsAttribute,
-  nodeAttributes,
-  treeBuiltinAttributes,
-} from "./attribute-names"
-import {
-  BUILTIN_FUNCTIONS,
-  VOLATILE_ATTRIBUTE_BUILTINS,
-} from "./builtin-functions"
 import type { VerbatimUnit } from "./units"
 
 /*
@@ -71,8 +60,6 @@ export interface HeadFinding {
   chain: readonly string[]
   construct: HeadConstruct
   detail?: string
-  /** Ім'я `f` запису `x.f`: підказка називає вихід, коли це колонка. */
-  attribute?: string
 }
 
 /**
@@ -101,9 +88,6 @@ export function headDiagnostic(
         chain: finding.chain.join(ARROW),
         construct: finding.construct,
         ...(finding.detail === undefined ? {} : { detail: finding.detail }),
-        ...(finding.attribute === undefined
-          ? {}
-          : { attribute: finding.attribute }),
         line,
       })
 }
@@ -141,11 +125,11 @@ export interface HeadScope {
 }
 
 const ARROW = " → "
-const EXPRESSION_BUILTINS: ReadonlySet<string> = new Set(BUILTIN_FUNCTIONS)
-const VOLATILE_BUILTINS: ReadonlySet<string> = new Set(
-  VOLATILE_ATTRIBUTE_BUILTINS
-)
 
+/** Вбудовані, які кличе голова: загальний перелік без `HEAD_EXCLUSIONS`. */
+export const HEAD_BUILTINS: ReadonlySet<string> = new Set(
+  BUILTIN_FUNCTIONS.filter((name) => !excludedFromHeads(name))
+)
 /** Ключ блоку рухів у `HeadScope.wrappers` і в `skip` для `checkHeads`. */
 export function blockHeadKey(block: { file: string; line: number }): string {
   return `block:${block.file}:${block.line}`
@@ -204,9 +188,7 @@ export function headScope(
       ...PROVIDER_FUNCTIONS,
     ]),
     foreign: FOREIGN_SESSION_FUNCTIONS,
-    // Позитивний перелік, а не «загальний мінус виключення»: нова
-    // вбудована загального переліку не стає дозволеною в голові сама.
-    builtins: new Set(HEAD_BUILTINS),
+    builtins: HEAD_BUILTINS,
     wrappers,
     sets: platformSetFunctions(project),
     parse,
@@ -215,18 +197,11 @@ export function headScope(
 }
 
 /**
- * Посилання дерева: виклик, відношення, запис `x.f`, оператор чи читання
+ * Посилання дерева: виклик, відношення, оператор чи читання
  * стану сесії (`setting`, ім'я налаштування в `name`).
  */
 interface Reference {
-  space:
-    | "proc"
-    | "rel"
-    | "attribute"
-    | "builtin"
-    | "operator"
-    | "setting"
-    | "regcast"
+  space: "proc" | "rel" | "operator" | "setting" | "regcast"
   schema?: string
   name: string
   /**
@@ -235,21 +210,14 @@ interface Reference {
    * функції під час виконання.
    */
   bound: boolean
-  /** Лише `builtin`: відношення, які називає той самий оператор. */
-  relations?: readonly ReferencedName[]
-  /** Лише `builtin`: `NEW.f` чи `OLD.f`. */
-  triggerRow?: boolean
 }
 
-/** `around` — відношення поза деревом, чиї колонки воно теж бачить. */
 function treeReferences(
   tree: unknown,
   parse: SqlParser,
-  bound: boolean,
-  around: readonly ReferencedName[] = []
+  bound: boolean
 ): Reference[] {
   const unit = { tree }
-  const relations = [...around, ...unitRelations(unit, parse)]
   return [
     ...unitCalls(unit, parse).map((r): Reference => ({
       ...r,
@@ -260,17 +228,6 @@ function treeReferences(
       ...r,
       space: "rel",
       bound,
-    })),
-    ...attributeNames(tree).map((name): Reference => ({
-      name,
-      space: "attribute",
-      bound,
-    })),
-    ...treeBuiltinAttributes(tree).map((attribute): Reference => ({
-      ...attribute,
-      space: "builtin",
-      bound,
-      relations,
     })),
     ...qualifiedOperators(tree).map((name): Reference => ({
       name,
@@ -325,12 +282,7 @@ function regCasts(value: unknown): string[] {
     type !== undefined && REG_TYPES.has(type) && !resolvedRegclass(type, cast!)
       ? [`::${type}`]
       : []
-  // Запис `x.regrole` — те саме приведення; `regclass` є й функцією, тож її
-  // судить `builtin`.
-  const attributes = nodeAttributes(node)
-    .filter((name) => REG_TYPES.has(name) && name !== "regclass")
-    .map((name) => `::${name}`)
-  return [...own, ...attributes, ...Object.values(node).flatMap(regCasts)]
+  return [...own, ...Object.values(node).flatMap(regCasts)]
 }
 
 /**
@@ -350,43 +302,14 @@ function resolvedRegclass(type: string, cast: { arg?: unknown }): boolean {
   return names !== undefined && names.length <= 3
 }
 
-/** Налаштування часової зони сесії: деталь `setting` для залежних від неї форм. */
-const TIME_ZONE = "TimeZone"
-
-/**
- * `SQLValueFunction` у місцевому часі сесії: дата чи час «зараз» залежать
- * від `TimeZone`, який ставить клієнт (`Prefer: timezone` PostgREST), а
- * `current_timestamp` — абсолютний момент і лишається дозволеним.
- */
-const LOCAL_TIME_VALUES: ReadonlySet<string> = new Set([
-  "SVFOP_CURRENT_DATE",
-  "SVFOP_CURRENT_TIME",
-  "SVFOP_CURRENT_TIME_N",
-  "SVFOP_LOCALTIME",
-  "SVFOP_LOCALTIME_N",
-  "SVFOP_LOCALTIMESTAMP",
-  "SVFOP_LOCALTIMESTAMP_N",
-])
-
-/**
- * Типи місцевого часу: перетворення `timestamptz` у них читає `TimeZone`;
- * `timetz` (`time with time zone`) бере зсув зони сесії.
- */
-const LOCAL_TIME_TYPES: ReadonlySet<string> = new Set([
-  "date",
-  "time",
-  "timetz",
-  "timestamp",
-])
-
-interface FuncCallNode {
+export interface FuncCallNode {
   funcname?: { String?: { sval?: string } }[]
   args?: unknown[]
   func_variadic?: boolean
 }
 
 /** Ім'я вбудованої: некваліфіковане чи `pg_catalog.`; інша схема — `undefined`. */
-function builtinName(
+export function builtinName(
   names: readonly { String?: { sval?: string } }[] | undefined
 ): string | undefined {
   const parts = (names ?? []).map((n) => n.String?.sval ?? "")
@@ -395,102 +318,10 @@ function builtinName(
 }
 
 /** Голий рядковий літерал (без приведення) чи `undefined`. */
-function stringLiteral(value: unknown): string | undefined {
+export function stringLiteral(value: unknown): string | undefined {
   const constant = (value as { A_Const?: { sval?: { sval?: string } } })
     ?.A_Const
   return constant?.sval === undefined ? undefined : (constant.sval.sval ?? "")
-}
-
-/**
- * Літерал дати й часу ISO 8601 (`YYYY-MM-DD[ T]hh:mm…`): інший порядок
- * (`'01-02-2026'`) читає `DateStyle`, слова (`'today'`, `'now'`) — зона сесії.
- * `timetz` і `timestamptz` без явного зсуву беруть зсув зони сесії, тож для
- * них зсув обов'язковий.
- */
-function isoLiteral(text: string, type: string): boolean {
-  const match =
-    /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?)?$/.exec(
-      text
-    )
-  return match !== null && (!ZONED_TYPES.has(type) || match[1] !== undefined)
-}
-
-/** Типи з зоною: літерал без зсуву Postgres читає в зоні сесії. */
-const ZONED_TYPES: ReadonlySet<string> = new Set(["timetz", "timestamptz"])
-
-/** `SQLValueFunction` абсолютного моменту: `current_timestamp[(n)]`. */
-const MOMENT_VALUES: ReadonlySet<string> = new Set([
-  "SVFOP_CURRENT_TIMESTAMP",
-  "SVFOP_CURRENT_TIMESTAMP_N",
-])
-
-/** Вбудовані без аргументів, що повертають `timestamptz` — абсолютний момент. */
-const MOMENT_FUNCTIONS: ReadonlySet<string> = new Set([
-  "now",
-  "statement_timestamp",
-  "transaction_timestamp",
-  "clock_timestamp",
-])
-
-/**
- * Вираз, тип якого доведено `timestamptz`: `current_timestamp`, `now()` і
- * споріднені без аргументів чи літерал ISO з явним зсувом, приведений до
- * `timestamptz`. Типів решти виразів компілятор не знає.
- */
-function provablyTimestamptz(value: unknown): boolean {
-  const moment = (value as { SQLValueFunction?: { op?: string } })
-    ?.SQLValueFunction
-  if (moment?.op !== undefined) return MOMENT_VALUES.has(moment.op)
-  const call = (value as { FuncCall?: FuncCallNode })?.FuncCall
-  if (call !== undefined) {
-    const name = builtinName(call.funcname)
-    return (
-      name !== undefined &&
-      MOMENT_FUNCTIONS.has(name) &&
-      (call.args ?? []).length === 0
-    )
-  }
-  const cast = (
-    value as {
-      TypeCast?: {
-        arg?: unknown
-        typeName?: { names?: FuncCallNode["funcname"] }
-      }
-    }
-  )?.TypeCast
-  if (cast === undefined) return false
-  const text = stringLiteral(cast.arg)
-  return (
-    builtinName(cast.typeName?.names) === "timestamptz" &&
-    text !== undefined &&
-    isoLiteral(text, "timestamptz")
-  )
-}
-
-/**
- * Значення, перетворення якого в тип часу `type` не залежить від
- * `TimeZone` і `DateStyle`: `NULL`, літерал ISO (`isoLiteral`),
- * `<доведено timestamptz> AT TIME ZONE '<літерал>'` (результат —
- * `timestamp`, без зони сесії), а для `timestamptz` — і сам вираз, доведено
- * `timestamptz`. `AT TIME ZONE` над `timestamp` повертає `timestamptz`, яке
- * наступне перетворення знову читає в зоні сесії, тож типів, яких компілятор
- * не знає, — fail-closed.
- */
-function zoneFree(value: unknown, type: string): boolean {
-  const constant = (value as { A_Const?: { isnull?: boolean } })?.A_Const
-  if (constant?.isnull === true) return true
-  const text = stringLiteral(value)
-  if (text !== undefined) return isoLiteral(text, type)
-  if (type === "timestamptz") return provablyTimestamptz(value)
-  const call = (value as { FuncCall?: FuncCallNode })?.FuncCall
-  return (
-    type !== "timetz" &&
-    call !== undefined &&
-    builtinName(call.funcname) === "timezone" &&
-    call.args?.length === 2 &&
-    stringLiteral(call.args[0]) !== undefined &&
-    provablyTimestamptz(call.args[1])
-  )
 }
 
 /**
@@ -518,52 +349,6 @@ function settingRead(node: Record<string, unknown>): string | undefined {
     : (setting ?? "current_setting")
 }
 
-/**
- * Чи вузол дослівного виразу політики читає часову зону сесії (спека
- * декларацій функцій §5.8): функція голови фіксує `TimeZone` у своїй
- * оболонці (`PINNED_SESSION_SETTINGS`), а вираз політики, який обчислює
- * Postgres у сесії клієнта, такої оболонки не має — для нього правило за
- * іменами: місцевий час «зараз», перетворення в тип місцевого часу без
- * `AT TIME ZONE '<літерал>'` над доведено `timestamptz` і перетворення в
- * `timestamptz` того, що не має зони (`zoneFree`).
- */
-function timeZoneRead(node: Record<string, unknown>): boolean {
-  const value = node.SQLValueFunction as { op?: string } | undefined
-  if (value?.op !== undefined && LOCAL_TIME_VALUES.has(value.op)) return true
-  const cast = node.TypeCast as
-    | { arg?: unknown; typeName?: { names?: FuncCallNode["funcname"] } }
-    | undefined
-  if (cast !== undefined) {
-    const type = builtinName(cast.typeName?.names)
-    return (
-      type !== undefined &&
-      (LOCAL_TIME_TYPES.has(type) || type === "timestamptz") &&
-      !zoneFree(cast.arg, type)
-    )
-  }
-  const call = node.FuncCall as FuncCallNode | undefined
-  const name = call === undefined ? undefined : builtinName(call.funcname)
-  if (call === undefined || name === undefined) return false
-  const args = call.args ?? []
-  // `AT LOCAL` — `timezone(x)` з одним аргументом: зона сесії.
-  if (name === "timezone") return args.length === 1
-  // Перетворення в `timestamptz` значення без зони (`timestamp`, `date`,
-  // літерал без зсуву) читає зону сесії так само.
-  if (LOCAL_TIME_TYPES.has(name) || name === "timestamptz") {
-    return !(args.length === 1 && zoneFree(args[0], name))
-  }
-  // Без третього аргументу-зони `date_trunc` над `timestamptz` і
-  // `date_add`/`date_subtract` беруть зону сесії.
-  if (name === "date_trunc") {
-    if (args.length === 3) return stringLiteral(args[2]) === undefined
-    return !zoneFree(args[1], "timestamp")
-  }
-  if (name === "date_add" || name === "date_subtract") {
-    return !(args.length === 3 && stringLiteral(args[2]) !== undefined)
-  }
-  return false
-}
-
 /** Кожне значення `read` вузлів дерева, від кореня вглиб. */
 function collect(
   value: unknown,
@@ -582,11 +367,6 @@ function collect(
 /** Читання налаштувань поза дозвільним у дереві функції (`settingRead`). */
 function settingReads(value: unknown): string[] {
   return collect(value, settingRead)
-}
-
-/** Читання часової зони сесії у виразі політики (`timeZoneRead`). */
-function timeZoneReads(value: unknown): string[] {
-  return collect(value, (node) => (timeZoneRead(node) ? TIME_ZONE : undefined))
 }
 
 type NameList = { String?: { sval?: string } }[] | undefined
@@ -667,39 +447,10 @@ function readingPolicy(unit: VerbatimUnit): PolicyTree | undefined {
     : undefined
 }
 
-/**
- * Одиниця моделі, як її бачить суддя: що з нею не так, що вона називає і
- * читання часової зони сесії в її деревах (`zoneRefs`) — їх обхід звітує лише
- * там, де одиниця виконується в налаштуваннях клієнта (`Walk`).
- */
+/** Одиниця моделі, як її бачить суддя: що з нею не так і що вона називає. */
 interface Analysis {
   problems: { construct: HeadConstruct; detail?: string }[]
   refs: Reference[]
-  zoneRefs: Reference[]
-}
-
-/** Читання часової зони сесії в деревах — посилання `setting` обходу. */
-function zoneReferences(trees: readonly unknown[]): Reference[] {
-  return trees.flatMap((tree) =>
-    timeZoneReads(tree).map((name): Reference => ({
-      name,
-      space: "setting",
-      bound: true,
-    }))
-  )
-}
-
-/**
- * Опція `SET` зафіксованого налаштування голови (`PINNED_SESSION_SETTINGS`):
- * у корені його судить `sql.head-settings`, а не форма функції-запиту.
- */
-function pinnedSettingFinding(p: { construct: string; detail?: string }) {
-  return (
-    p.construct === "setting" &&
-    PINNED_SESSION_SETTINGS.some(
-      (s) => s.name.toLowerCase() === p.detail?.toLowerCase()
-    )
-  )
 }
 
 const ROUTINES: ReadonlySet<string> = new Set([
@@ -784,21 +535,7 @@ class Index {
       return {
         problems:
           sideEffectOf(qual) === undefined ? [] : [{ construct: "query" }],
-        refs:
-          qual === undefined
-            ? []
-            : treeReferences(
-                qual,
-                parse,
-                true,
-                // Колонки своєї таблиці вираз політики бачить без `FROM`.
-                statementTargets(unit.tree as Node, "").flatMap((t) =>
-                  t.object === undefined
-                    ? []
-                    : [{ schema: t.schema, name: t.object }]
-                )
-              ),
-        zoneRefs: qual === undefined ? [] : zoneReferences([qual]),
+        refs: qual === undefined ? [] : treeReferences(qual, parse, true),
       }
     }
     if (VIEWS.has(unit.class)) {
@@ -806,21 +543,12 @@ class Index {
         problems:
           sideEffectOf(unit.tree) === undefined ? [] : [{ construct: "query" }],
         refs: treeReferences(unit.tree, parse, true),
-        zoneRefs: zoneReferences([unit.tree]),
       }
     }
     const problems = queryFunctionProblems(unit, this.scope.units, parse)
     // Тіло, що не має форми запиту, не судиться далі: його вже відмовлено.
-    // Зафіксоване налаштування в оболонці форму тіла не ламає: тіло кореня
-    // судиться й тоді, коли значення судить `sql.head-settings`.
-    if (problems.some((p) => !pinnedSettingFinding(p))) {
-      return { problems, refs: [], zoneRefs: [] }
-    }
+    if (problems.length > 0) return { problems, refs: [] }
     const body = parse(sqlBodyText(unit) ?? "")
-    const trees = [
-      ...(body.ok ? body.statements.map((s) => s.stmt) : []),
-      creationTree(unit),
-    ]
     return {
       problems,
       refs: [
@@ -829,16 +557,8 @@ class Index {
           : []),
         ...treeReferences(creationTree(unit), parse, true),
       ],
-      zoneRefs: zoneReferences(trees),
     }
   }
-}
-
-/** Крок обходу: ланцюжок і контекст налаштувань (`Walk.visited`). */
-interface Step {
-  chain: readonly string[]
-  session: boolean
-  quiet: boolean
 }
 
 const indexes = new WeakMap<HeadScope, Index>()
@@ -867,92 +587,44 @@ function labelOf(unit: VerbatimUnit): string {
 class Walk {
   private readonly found = new Map<string, HeadFinding>()
   private readonly relations: HeadJudgement["relations"] = []
-  /**
-   * Відвідані одиниці й контекст, у якому їх уже судили: `pinned` — у
-   * зафіксованих налаштуваннях голови, `session` — у налаштуваннях клієнта
-   * (вираз політики й усе, що він досягає). Судження `session` повніше, тож
-   * одиниця, вже суджена `pinned`, у контексті `session` проходить ще раз лише
-   * заради часової зони (`quiet`).
-   */
-  private readonly visited = new Map<string, "pinned" | "session">()
-  private readonly queue: (Step & { unit: VerbatimUnit })[] = []
+  private readonly visited = new Set<string>()
+  private readonly queue: { unit: VerbatimUnit; chain: readonly string[] }[] =
+    []
   private readonly index: Index
-  /** Контекст кроку, який обхід зараз судить. */
-  private step: Step = {
-    chain: [],
-    session: false,
-    quiet: false,
-  }
-  /** Голова — обробник: функція тригера на plpgsql. */
-  private handler = false
-  /** Корінь, у якого зафіксовані налаштування судить `sql.head-settings`. */
-  private pinnedRoot: VerbatimUnit | undefined
 
   constructor(private readonly scope: HeadScope) {
     this.index = indexOf(scope)
   }
 
-  report(
-    chain: readonly string[],
-    construct: HeadConstruct,
-    detail?: string,
-    attribute?: string
-  ) {
-    if (this.step.quiet && !(construct === "setting" && detail === TIME_ZONE))
-      return
+  report(chain: readonly string[], construct: HeadConstruct, detail?: string) {
     const key = `${chain.join(ARROW)}\0${construct}\0${detail ?? ""}`
     if (this.found.has(key)) return
     this.found.set(key, {
       chain,
       construct,
       ...(detail === undefined ? {} : { detail }),
-      ...(attribute === undefined ? {} : { attribute }),
     })
   }
 
   /** Одиниця, яку судить не обхід: голова-обробник. */
   mark(unit: VerbatimUnit) {
-    this.handler = true
-    this.visited.set(unit.identity, "session")
+    this.visited.add(unit.identity)
   }
 
-  /**
-   * Корінь обходу: одиниця, ланцюжок якої вже називає її саму. `pinned` —
-   * корінь із зафіксованими налаштуваннями (`checkHeadSettings`): опції `SET`
-   * цих налаштувань у ньому судить не форма функції-запиту.
-   */
-  start(unit: VerbatimUnit, chain: readonly string[], pinned: boolean) {
-    this.visited.set(unit.identity, "pinned")
-    this.queue.push({ unit, chain, session: false, quiet: false })
-    if (pinned) this.pinnedRoot = unit
+  /** Корінь обходу: одиниця, ланцюжок якої вже називає її саму. */
+  start(unit: VerbatimUnit, chain: readonly string[]) {
+    this.visited.add(unit.identity)
+    this.queue.push({ unit, chain })
   }
 
-  /**
-   * Ланка в контексті поточного кроку. Політика обчислюється в налаштуваннях
-   * клієнта завжди; функція, що сама фіксує налаштування голови, — у своїх.
-   */
   private enqueue(unit: VerbatimUnit, chain: readonly string[]) {
-    const session =
-      unit.class === "policy" ||
-      (this.step.session &&
-        !(
-          unit.class === "function" &&
-          pinnedSettingProblem(unit, this.scope.units) === undefined
-        ))
-    const seen = this.visited.get(unit.identity)
-    if (seen === "session" || (seen === "pinned" && !session)) return
-    this.visited.set(unit.identity, session ? "session" : "pinned")
-    this.queue.push({
-      unit,
-      chain: [...chain, labelOf(unit)],
-      session,
-      quiet: seen === "pinned",
-    })
+    if (this.visited.has(unit.identity)) return
+    this.visited.add(unit.identity)
+    this.queue.push({ unit, chain: [...chain, labelOf(unit)] })
   }
 
   /** Розібрані оператори чи вирази в контексті одиниці ланцюжка `chain`. */
   trees(trees: readonly unknown[], chain: readonly string[], bound: boolean) {
-    this.step = { chain, session: false, quiet: false }
     for (const tree of trees) {
       if (sideEffectOf(tree) !== undefined) this.report(chain, "query")
       this.references(treeReferences(tree, this.scope.parse, bound), chain)
@@ -960,21 +632,15 @@ class Walk {
   }
 
   run(): HeadJudgement {
-    // Далі йдуть ланки голови: рядка тригера вони не мають.
-    this.handler = false
     for (
       let step = this.queue.shift();
       step !== undefined;
       step = this.queue.shift()
     ) {
-      this.step = step
       const analysis = this.index.analysis(step.unit)
-      for (const p of analysis.problems) {
-        if (step.unit === this.pinnedRoot && pinnedSettingFinding(p)) continue
+      for (const p of analysis.problems)
         this.report(step.chain, p.construct, p.detail)
-      }
       this.references(analysis.refs, step.chain)
-      if (step.session) this.references(analysis.zoneRefs, step.chain)
     }
     return {
       findings: [...this.found.values()],
@@ -989,10 +655,7 @@ class Walk {
       else if (ref.space === "operator")
         this.report(chain, "operator", ref.name)
       else if (ref.space === "setting") this.report(chain, "setting", ref.name)
-      else if (ref.space === "regcast") this.report(chain, "call", ref.name)
-      else if (ref.space === "builtin") this.builtinAttribute(ref, chain)
-      // З порожнім шляхом функції `x.f` розв'язується лише в `pg_catalog`.
-      else if (ref.bound) this.attribute(ref.name, chain)
+      else this.report(chain, "call", ref.name)
     }
   }
 
@@ -1035,53 +698,6 @@ class Walk {
   }
 
   /**
-   * Запис `x.f` з іменем вбудованої, якої голова не кличе й прямо. Колонка має
-   * перевагу, як у Postgres: коли таблиця того самого оператора має колонку
-   * `f`, це колонка. Псевдонімів суддя не розв'язує, тож перевага діє лише для
-   * імен, які дозволяють вирази й не `VOLATILE`: решта відмовлена завжди. В
-   * обробнику так само колонкою є поле `NEW` і `OLD`.
-   */
-  private builtinAttribute(ref: Reference, chain: readonly string[]) {
-    const { name } = ref
-    // Назву налаштування запис `x.f` ховає, як і вираз у `current_setting`.
-    if (name === "current_setting") {
-      this.report(chain, "setting", name, name)
-      return
-    }
-    if (this.scope.builtins.has(name)) return
-    const column =
-      EXPRESSION_BUILTINS.has(name) &&
-      !VOLATILE_BUILTINS.has(name) &&
-      ((this.handler && ref.triggerRow === true) ||
-        (ref.relations ?? []).some(
-          (r) =>
-            r.schema !== undefined &&
-            this.scope.readable
-              .get(qualifiedName(r.schema, r.name))
-              ?.columns.some((c) => c.name === name)
-        ))
-    if (!column) this.report(chain, "call", name, name)
-  }
-
-  /**
-   * Запис `x.f` — виклик кожної функції моделі `f`, що має параметр. У тіло
-   * перевантаження функції множини чи значень виміру обхід не заходить з тієї
-   * самої причини, що й у `call`: місце виклику відмовляє збирач, а вада
-   * чужого тіла лишила б голову без моделі в режимі ремонту.
-   */
-  private attribute(name: string, chain: readonly string[]) {
-    const routines = this.index
-      .routinesNamed(name)
-      .filter((u) => u.class !== "function" || callableAsAttribute(u))
-      .filter((u) => !this.scope.sets.has(qualifiedName(u.schema, u.name)))
-    if (routines.some((u) => u.class !== "function")) {
-      this.report(chain, "call", name)
-      return
-    }
-    for (const unit of routines) this.enqueue(unit, chain)
-  }
-
-  /**
    * Відношення (`docs/architecture/application-sql.md` «Голови»): кваліфіковані
    * таблиця виду чи `CustomTable` поза схемою платформи або подання моделі під
    * тим самим правилом. Таблиця з RLS обчислює посеред команди дослівні
@@ -1103,13 +719,12 @@ class Walk {
       if (views.length === 0) this.report(chain, "relation", qualified)
       return
     }
-    if (!this.step.quiet) this.relations.push({ chain, relation: key })
+    this.relations.push({ chain, relation: key })
     // Ключ обходу ділить множину з ідентичностями одиниць, тож складається
-    // тим самим правилом `identity.ts`. Політики читання судяться завжди в
-    // контексті `session`, тож таблиця — раз.
+    // тим самим правилом `identity.ts`.
     const step = unitIdentity("table", schema, name)
     if (this.visited.has(step)) return
-    this.visited.set(step, "session")
+    this.visited.add(step)
     if (table.rowLevelSecurity !== "off")
       for (const policy of this.index.policiesOn(table))
         this.enqueue(policy, chain)
@@ -1124,15 +739,14 @@ class Walk {
 export function judgeQueryFunction(
   unit: VerbatimUnit,
   scope: HeadScope,
-  chain: readonly string[],
-  pinned: boolean
+  chain: readonly string[]
 ): HeadJudgement {
   const { judgements } = indexOf(scope)
-  const key = `${unit.identity}\0${chain.join(ARROW)}\0${pinned}`
+  const key = `${unit.identity}\0${chain.join(ARROW)}`
   let judgement = judgements.get(key)
   if (judgement === undefined) {
     const walk = new Walk(scope)
-    walk.start(unit, chain, pinned)
+    walk.start(unit, chain)
     judgement = walk.run()
     judgements.set(key, judgement)
   }
@@ -1205,9 +819,6 @@ export function checkDomainChecks(
           chain: finding.chain.join(ARROW),
           construct: finding.construct,
           ...(finding.detail === undefined ? {} : { detail: finding.detail }),
-          ...(finding.attribute === undefined
-            ? {}
-            : { attribute: finding.attribute }),
           line: unit.line,
         })
       )
@@ -1521,12 +1132,7 @@ export function checkHeads(
       queries.has(unit.identity) ||
       (unit.ownerFile !== undefined && closed.has(unit.ownerFile))
     ) {
-      emit(
-        unit.file,
-        head,
-        unit.line,
-        judgeQueryFunction(unit, scope, [head], queries.has(unit.identity))
-      )
+      emit(unit.file, head, unit.line, judgeQueryFunction(unit, scope, [head]))
     }
   }
   for (const object of objects) {
@@ -1599,11 +1205,6 @@ export function headLinks(
     for (const ref of refs) {
       if (ref.space === "proc") {
         for (const unit of named(ROUTINES, ref.name, ref.schema)) enqueue(unit)
-      } else if (ref.space === "attribute") {
-        if (ref.bound) {
-          for (const unit of named(ROUTINES, ref.name))
-            if (callableAsAttribute(unit)) enqueue(unit)
-        }
       } else if (ref.space === "rel") {
         for (const view of named(VIEWS, ref.name, ref.schema)) enqueue(view)
         for (const policy of policies) {

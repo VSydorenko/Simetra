@@ -19,7 +19,6 @@ import {
   project,
   uuid,
 } from "../../src/compiler/__tests__/helpers"
-import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
 import { member, organization } from "./membership.support"
 import { assignmentRow, deploy, insert } from "./rights-seed"
@@ -144,7 +143,7 @@ export function pinDomain(rights: PinRights): Map<string, string> {
   })
   files.set(
     SCOPE_FUNCTIONS_FILE,
-    `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT s.team FROM public.team_seat s WHERE s.user_id = (SELECT simetra.current_user_id()) $$;`
+    `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT s.team FROM public.team_seat s WHERE s.user_id = (SELECT simetra.current_user_id()) $$;`
   )
   return files
 }

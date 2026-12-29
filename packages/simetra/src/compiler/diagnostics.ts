@@ -674,6 +674,7 @@ export interface Diagnostic {
  * запрошень §8).
  */
 const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
+  "sql.head-settings",
   "physical.reserved-word",
   "scope.cross-scope-redundant",
   "scope.custom-table-cross-tenant",
@@ -719,7 +720,6 @@ export const REPAIR_CLASS: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "sql.closed-function-call",
   "sql.scope-set-direct-call",
   "sql.dimension-values-direct-call",
-  "sql.head-settings",
   "sql.declaration-check-missing",
   "sql.declaration-check-not-applied",
   "sql.declaration-platform-form",

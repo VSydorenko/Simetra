@@ -2,7 +2,7 @@ import type { Node } from "libpg-query"
 import {
   hasEffectiveEmptySearchPath,
   routineLanguage,
-  setsPinnedValue,
+  fixesPinnedSetting,
 } from "./closed-forms"
 import type { SqlParser } from "./parse"
 import type { VerbatimUnit } from "./units"
@@ -127,7 +127,7 @@ export function queryFunctionProblems(
       set.kind === "VAR_RESET" ||
       set.kind === "VAR_RESET_ALL" ||
       set.name?.toLowerCase() === "search_path" ||
-      setsPinnedValue(set)
+      fixesPinnedSetting(set)
     ) {
       continue
     }

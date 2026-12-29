@@ -4,7 +4,8 @@ import { tableRights } from "../contracts"
 import { COMMAND_CORE_ERRORS, objectTable, type Dml } from "simetra/model"
 import { rightsCheck } from "../catalog-command/rights-check"
 import { executeGrants } from "../sql/execute-grants"
-import { hasEmptySearchPath, pinnedSettingProblem } from "../sql/closed-forms"
+import { hasEmptySearchPath } from "../sql/closed-forms"
+import { pinnedSettingsClause } from "../sql/head-settings"
 import { snakeCaseTwin } from "./fixtures/snake-case"
 import {
   commandCoreLayer,
@@ -108,7 +109,7 @@ describe("ядра оболонки проведення: форма одини�
       )!
       expect(unit.sql).toContain("SECURITY INVOKER")
       expect(hasEmptySearchPath(unit.tree as never)).toBe(true)
-      expect(pinnedSettingProblem(unit, [])).toBeUndefined()
+      expect(unit.sql).toContain(pinnedSettingsClause())
       expect(
         bodyShape(unit.sql).filter((s) => s.type === "dynexecute")
       ).toEqual([])

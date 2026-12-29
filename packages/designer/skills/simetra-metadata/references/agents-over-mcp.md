@@ -168,8 +168,8 @@ Groups give totals without reading the rows:
   whole sort tuple plus the key, from the last row of the previous page. For
   `orderBy: [{ "attribute": "code", "direction": "asc" }]`:
   `{ "or": [{ "attribute": "code", "op": "gt", "value": <last code> },
-  { "and": [{ "attribute": "code", "op": "eq", "value": <last code> },
-  { "attribute": "<key>", "op": "gt", "value": <last key> }] }] }`.
+{ "and": [{ "attribute": "code", "op": "eq", "value": <last code> },
+{ "attribute": "<key>", "op": "gt", "value": <last key> }] }] }`.
 - A page leaves out lazy attributes (`load: "lazy"`, `Bytes` by default);
   a card returns them. Filter or sort by a lazy attribute is refused (reason
   `lazy`).
