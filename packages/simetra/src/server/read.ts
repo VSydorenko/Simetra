@@ -878,7 +878,6 @@ function groupsPlan(
     if (index === -1) throw new Error("a value reads an attribute outside sum")
     return { index, column: `t.${ident(sums[index]!.column)}` }
   }
-  let count = "count(*)"
   // Залишок наростає лише для ресурсів, чиї обороти запит сумує: решту судило
   // саме згортання.
   const summed = (name: string) => sums.some((sum) => sum.name === name)
@@ -894,10 +893,6 @@ function groupsPlan(
         return `, coalesce(pg_catalog.sum(pg_catalog.sum(${opening} + ${turnover})) OVER w, 0) AS c${i}`
       })
       .join("")
-    // Момент мають лише рухи самого документа: нуль у підсумку каже, що їх
-    // у відрізку немає.
-    if (balance.document !== undefined)
-      count = `pg_catalog.count(t.${ident(recorder!.moment)})`
   }
   if (rows?.reach !== undefined && planned.length > 0) {
     // Число груп рівня рядка; порожня вибірка підсумку не ховає.
@@ -915,7 +910,7 @@ function groupsPlan(
         : [reached(rows.across, planned.slice(rowGroups))]),
     ].join(" AND ")} AS shown`
   }
-  const text = `SELECT ${key} AS key${hiddenText}, ${count} AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
+  const text = `SELECT ${key} AS key${hiddenText}, count(*) AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
   if (values === undefined) {
     if (place !== "") throw new Error("a place has no values")
     return {
@@ -2161,6 +2156,48 @@ export function prepareRegisterLevels(
   return "error" in plan
     ? { error: withObject(plan.error, register) }
     : { object: register, plan }
+}
+
+/**
+ * The statement of the earliest value of `moment`, a column of the source, over
+ * the ungrouped rows of a register source: one row with the text of the moment,
+ * as `utcText`, or `null` when no row passes. The same selection as in
+ * {@link prepareRegisterLevels}, so a reader and a narrowing hide the same rows.
+ */
+export function prepareEarliestMoment(
+  catalog: RuntimeCatalog,
+  {
+    register: ref,
+    moment,
+    ...query
+  }: Pick<RegisterLevelsQuery, "register" | "source" | "where" | "narrow"> & {
+    moment: string
+  }
+):
+  | { object: RuntimeRegister; statement: ReadStatement }
+  | { error: CommandError } {
+  const register = registerOf(catalog, ref)
+  if (register === undefined) return invalid("register", "structural")
+  const { params, bind } = binder()
+  // Рядки без згортання: функція зі згортанням відкинула б документ, чиї рухи
+  // дали нуль, а у відрізку він є.
+  const selection = registerSelection(
+    catalog,
+    register,
+    { ...query, rows: true },
+    bind
+  )
+  if ("error" in selection)
+    return { error: withObject(selection.error, register) }
+  const { from, where } = selection
+  const earliest = utcText(`pg_catalog.min(t.${ident(moment)})`)
+  return {
+    object: register,
+    statement: {
+      text: `SELECT ${earliest} AS moment FROM ${from}${where}`,
+      params,
+    },
+  }
 }
 
 /**

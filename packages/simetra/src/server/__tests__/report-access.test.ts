@@ -1,10 +1,21 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
-import type { Filter, ReportSettings, RuntimeCatalog } from "simetra/model"
+import {
+  standardElementId,
+  type Filter,
+  type ReportSettings,
+  type RuntimeCatalog,
+} from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
 import { prepareReport, type ResolvedReport } from "../report"
-import { judgeReport } from "../report-access"
+import {
+  documentMoments,
+  judgeReport,
+  momentOf,
+  type ReportAccess,
+} from "../report-access"
+import type { ReadStatement } from "../read"
 
 // Публічне читання регістра в суді звіту (спека звітів §6): ознака каталогу, а
 // не факт бази, тож база тут — рядок відповіді. Решту суду доводить
@@ -21,10 +32,11 @@ beforeAll(async () => {
 
 function resolved(
   publicRead: boolean,
-  parts: ReportSettings["parts"] = [{ rows: [] }]
+  parts: ReportSettings["parts"] = [{ rows: [] }],
+  of = catalog
 ): ResolvedReport {
-  const report = catalog.reports![0]!
-  const result = prepareReport(catalog, "user", {
+  const report = of.reports![0]!
+  const result = prepareReport(of, "user", {
     report: report.id,
     settings: {
       variant: report.variants[0]!.id,
@@ -104,5 +116,97 @@ describe("a scope named in a filter of a part", () => {
       scopes: [A, B],
     })
     expect(await judge(of, [A, B], [A])).toEqual(CLOSED)
+  })
+})
+
+// Числа за цим моментом доводить `report-time.db.test.ts`; тут — що саме
+// читається і скільки разів.
+describe("the moment of the document a report is held to", () => {
+  const MOMENTS = {
+    from: "2026-02-28T22:00:00.000000Z",
+    to: "2026-03-31T20:59:59.999999Z",
+  }
+  const measure = (name: string) =>
+    catalog.reports![0]!.measures.find((m) => m.name === name)!.id
+  const by = (attribute: string, value: unknown) => ({
+    where: { attribute, op: "eq" as const, value },
+  })
+  const held = (id: string) =>
+    by(
+      standardElementId(catalog.reports![0]!.id, { logicalName: "recorder" }),
+      {
+        type: "Document.Sale",
+        id,
+      }
+    )
+  const item = () =>
+    by(
+      catalog.reports![0]!.fields.find(({ name }) => name === "item")!.id,
+      uuid(9)
+    )
+  const part = (
+    id: string,
+    name = "closing"
+  ): ReportSettings["parts"][number] => ({
+    rows: [],
+    measures: [measure(name)],
+    filters: [item(), held(id)],
+  })
+  /** Моменти бази — за порядком операторів. */
+  const read = async (
+    parts: ReportSettings["parts"],
+    access: ReportAccess = { now: NOW, scopes: [A, B] }
+  ) => {
+    const sent: ReadStatement[] = []
+    // Залишок — лише `closing`.
+    const own = structuredClone(catalog)
+    for (const m of own.reports![0]!.measures)
+      if (m.name === "opening" && "value" in m) m.value = "receipt"
+    const of = resolved(false, parts, own)
+    const documents = await documentMoments(
+      own,
+      of,
+      access,
+      MOMENTS,
+      (statement) =>
+        Promise.resolve([{ moment: `moment ${sent.push(statement)}` }])
+    )
+    return { sent, of, documents }
+  }
+
+  // Мутації: відбір звіту в читанні моменту; звуження чи край періоду не дійшли.
+  it("is read by the document, the period and the scopes alone", async () => {
+    const { sent, documents, of } = await read([part(A)])
+    expect(sent).toEqual([
+      {
+        text: expect.stringMatching(
+          /^SELECT pg_catalog\.to_char\(pg_catalog\.min\(t\."recorder_moment"\) AT TIME ZONE 'UTC', '[^']+'\) AS moment FROM .*"stock_turnovers_by_period_rows"\(p_from => \$1::timestamptz, p_to => \$2::timestamptz, p_periodicity => \$3::text\).* WHERE \(t\."recorder_type" = \$4(::text)? AND t\."recorder_id" = \$5::uuid\) AND t\."org_id" = ANY \(\$6::uuid\[\]\)$/s
+        ) as unknown,
+        params: [
+          ...[MOMENTS.from, MOMENTS.to],
+          ...["recorder", "sale", A, `{${A},${B}}`],
+        ],
+      },
+    ])
+    expect(momentOf(documents, of.parts[0]!.document!)).toBe("moment 1")
+    const open = await read([part(A)], { now: NOW })
+    expect(open.sent[0]!.text).not.toContain("ANY (")
+  })
+
+  // Мутація: читання — на частину, а не на документ.
+  it("once a document, and never for a part without a balance", async () => {
+    const same = await read([part(A), part(A)])
+    expect(same.sent).toHaveLength(1)
+    const { sent, of, documents } = await read([
+      part(uuid(7), "opening"),
+      part(A),
+      part(B),
+    ])
+    expect(sent.map(({ params }) => params[4])).toEqual([A, B])
+    expect(
+      of.parts.slice(1).map(({ document }) => momentOf(documents, document!))
+    ).toEqual(["moment 1", "moment 2"])
+    expect(() => momentOf(documents, of.parts[0]!.document!)).toThrow()
+    expect((await read([{ rows: [] }])).sent).toEqual([])
   })
 })

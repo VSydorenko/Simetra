@@ -25,7 +25,12 @@ import {
   type RuntimeObject,
 } from "simetra/model"
 import { ident, tableOf, type ReadStatementRunner } from "./read"
-import type { ReportAccess, ReportMoments } from "./report-access"
+import {
+  momentOf,
+  type DocumentMoments,
+  type ReportAccess,
+  type ReportMoments,
+} from "./report-access"
 import {
   isReferenceColumn,
   reportCellsOf,
@@ -444,6 +449,7 @@ async function partNumbers(
   resolved: ResolvedReport,
   access: ReportAccess,
   moments: ReportMoments,
+  documents: DocumentMoments,
   run: ReadStatementRunner,
   { p, part, left }: { p: number; part: ReportPart; left: number }
 ): Promise<PartNumbers | { error: CommandError }> {
@@ -454,7 +460,6 @@ async function partNumbers(
     string,
     { row: readonly number[]; col: readonly number[]; count: number }
   >()
-  let isDocumentAbsent = false
   for (const row of part.rows.chains)
     for (const col of part.cols.chains) {
       const repeated = [...known.values()]
@@ -467,12 +472,12 @@ async function partNumbers(
         reportCrossing(resolved, part, row, col),
         access,
         moments,
+        documents,
         run,
         { part: p, max: left - pairs.size + repeated }
       )
       if ("error" in numbers) return numbers
-      isDocumentAbsent ||= numbers.isDocumentAbsent
-      for (const pair of numbers.pairs) {
+      for (const pair of numbers) {
         const at = {
           row: row.node.slice(0, pair.row.length),
           col: col.node.slice(0, pair.col.length),
@@ -493,7 +498,12 @@ async function partNumbers(
       if (pairs.size > left)
         return tooMany(resolved, `settings.parts.${p}.rows`)
     }
-  const cellOf = reportCellsOf(part, isDocumentAbsent)
+  const cellOf = reportCellsOf(
+    part,
+    part.balance &&
+      part.document !== undefined &&
+      momentOf(documents, part.document) === null
+  )
   return { part, cellOf, rows, cols, pairs }
 }
 
@@ -592,6 +602,7 @@ export async function reportResult(
   resolved: ResolvedReport,
   access: ReportAccess,
   moments: ReportMoments,
+  documents: DocumentMoments,
   run: ReadStatementRunner
 ): Promise<ReportResult | { error: CommandError }> {
   const parts: PartNumbers[] = []
@@ -601,11 +612,15 @@ export async function reportResult(
   let pairs = REPORT_ROWS_MAX
   let cells = REPORT_CELLS_MAX
   for (const [p, part] of resolved.parts.entries()) {
-    const numbers = await partNumbers(catalog, resolved, access, moments, run, {
-      p,
-      part,
-      left: pairs,
-    })
+    const numbers = await partNumbers(
+      catalog,
+      resolved,
+      access,
+      moments,
+      documents,
+      run,
+      { p, part, left: pairs }
+    )
     if ("error" in numbers) return numbers
     pairs -= numbers.pairs.size
     // Колонка списку є й без жодного рядка бази.

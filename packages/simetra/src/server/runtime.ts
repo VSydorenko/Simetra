@@ -90,7 +90,7 @@ import {
   type ReadStatementRunner,
 } from "./read"
 import { prepareReport } from "./report"
-import { judgeReport, reportMoments } from "./report-access"
+import { documentMoments, judgeReport, reportMoments } from "./report-access"
 import { reportResult } from "./report-result"
 import {
   ANONYMOUS_SNAPSHOT,
@@ -1989,7 +1989,21 @@ async function report(
       const access = await judgeReport(resolved, run)
       if ("error" in access) return access
       const moments = await reportMoments(state.catalog, resolved, access, run)
-      return reportResult(state.catalog, resolved, access, moments, run)
+      const documents = await documentMoments(
+        state.catalog,
+        resolved,
+        access,
+        moments,
+        run
+      )
+      return reportResult(
+        state.catalog,
+        resolved,
+        access,
+        moments,
+        documents,
+        run
+      )
     }
   ).then(valueOrThrow)
   // Відмова без помилки бази транзакції не рве, як і в частини читання.
