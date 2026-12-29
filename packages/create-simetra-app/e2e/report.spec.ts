@@ -1245,10 +1245,30 @@ for (const width of [1280, 390])
       await settings.click()
       await structure.withoutClient()
       await structure.select("Товар")
-      await window.getByRole("button", { name: "Ще поле в цей рядок…" }).click()
+      const oneMore = window.getByRole("button", {
+        name: "Ще поле в цей рядок…",
+      })
+      // Без масштабу: вікно ще може відкриватися.
+      const heights = () =>
+        oneMore.evaluate((button: HTMLElement) => {
+          const head = button.parentElement!
+          const cross = head.querySelector<HTMLElement>(
+            '[data-part="remove-beside"]'
+          )
+          return {
+            head: head.offsetHeight,
+            cross: cross?.offsetHeight,
+            button: button.offsetHeight,
+          }
+        })
+      const before = await heights()
+      await oneMore.click()
       await choice.getByRole("searchbox").fill("група товар")
       await structure.take("Товар.Група")
       await expect(structure.item("Товар, Група")).toBeVisible()
+      // Додане поле рядка не вищить, і вкладки під ним не стрибають; хрестик
+      // пальцем такий самий, як решта кнопок.
+      expect(await heights()).toEqual({ ...before, cross: before.button })
       await apply()
       // Гайка групи не має: порожнє поле того самого товару нічого не каже.
       const PAIR = ["Болт, Метизи|31,000", "Гайка|17,000", "Разом|48,000"]

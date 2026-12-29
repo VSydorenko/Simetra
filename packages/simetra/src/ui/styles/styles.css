@@ -4305,7 +4305,10 @@
     min-width: 0;
     min-height: var(--spacing-control-md);
     padding-inline-start: calc(var(--spacing) * 2.5);
-    border: 1px solid var(--color-line-control);
+    /* Рамка поверх, а не навколо: інакше рядок ріс би на неї, а на дотику довелося б
+       зменшити хрестик. */
+    outline: 1px solid var(--color-line-control);
+    outline-offset: -1px;
     border-radius: var(--radius-md);
     overflow-wrap: anywhere;
   }
