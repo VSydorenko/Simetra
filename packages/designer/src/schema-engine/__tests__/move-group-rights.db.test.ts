@@ -123,6 +123,7 @@ const OLD = {
     col(7611, "org", "org_id", { type: "UUID", notNull: true }),
     text(7612, "title"),
     text(7613, "secret"),
+    col(7614, "rev", "rev", { type: "BigInt", notNull: true }),
   ]),
   [ct("NoticeRow")]: adopted(
     7602,
@@ -225,7 +226,7 @@ const withSql = (files: Map<string, string>, sql: Record<string, string>) =>
 const FIRST: GroupTableDescription[] = [
   moved(
     "notices",
-    { id: "id", org_id: "org_id", title: "title" },
+    { id: "id", org_id: "org_id", version: "rev", title: "title" },
     {},
     "public"
   ),
@@ -343,7 +344,7 @@ it("old values stay closed after a real move, a second group and an ordinary cha
     const id = randomUUID()
     await query(
       url,
-      `insert into notices values ('${id}', '${actor.org}', 'visible', '${MARK}');
+      `insert into notices values ('${id}', '${actor.org}', 'visible', '${MARK}', 5000000);
        insert into notice_rows values ('${randomUUID()}', '${id}', 'visible note', '${MARK}');
        insert into paper values ('${u(1)}', true); insert into sheet values ('${u(2)}');
        grant select (secret) on notice_rows to ${EXTERNAL};`
@@ -417,6 +418,14 @@ it("old values stay closed after a real move, a second group and an ordinary cha
           "select (select id from paper) as paper, (select id from sheet) as sheet"
         )
       ).toEqual([{ paper: u(2), sheet: u(1) }])
+      // Версії рядків прийшли зі старої колонки: послідовність починає після них,
+      // інакше наступний запис дав би рядкові меншу версію
+      expect(
+        await query(
+          url,
+          "select (select version::int from notice) as version, nextval('simetra.row_version') > 5000000 as after"
+        )
+      ).toEqual([{ version: 5000000, after: true }])
       await answers(url, m1!, sessionOf(actor.user), id)
 
       // Друга група: копія носія пишеться, рядок без номера його не дістає
@@ -461,7 +470,7 @@ it("old values stay closed after a real move, a second group and an ordinary cha
           ...NEW,
           [cat("Notice")]: {
             ...(NEW[cat("Notice")] as Json),
-            attributes: [text(7612, "title"), text(7614, "body")],
+            attributes: [text(7612, "title"), text(7615, "body")],
           },
         })
       )

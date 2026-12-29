@@ -1423,7 +1423,7 @@ export async function buildPlan(
       deferred: deferred.columns,
     }
 
-  // 7. Класи — від моделі вихідного стану плану, тобто живої цілі: з
+  // 7. Класи — від моделі вихідного стану плану (`source`): з
   // порожньою моделлю кожна зміна типу стала б `destructive`
   const unparsable = unparsableSteps(actions, parse, offset)
   if (unparsable.length > 0) return refused([...diagnostics, ...unparsable])
