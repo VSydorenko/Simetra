@@ -36,6 +36,8 @@ These tools form no reports. An agent of the application does it with its own to
 `describe` and `report`. A field the report does not declare it names by a path
 `<dimension id>/<attribute id>/…`: `describe` of the report gives the first ids
 (`roots`) and the rule (`path`), `describe` of an object the `id` of its attributes.
+A field with `with: [{ field }]` puts more fields in the same row ("Product, Unit"), so in
+the answer a row is inside the nearest row above it with a shorter `node`, not with a shorter `key`.
 A field of the tree it sends may have `order` and `filters` of its own: they act on the
 rows of that field, `filters` on everything inside it too, and the rows above count all.
 
