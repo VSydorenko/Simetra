@@ -2235,6 +2235,39 @@ describe("the settings window", () => {
       expect(styleOf(o, "Master")).toBe("green")
     })
 
+    // Мутація: не питають, чи числа вибраного варіанта: дерева в обох однакові.
+    it("a press on numbers of another variant leaves the chosen one alone", async () => {
+      const o = open({
+        ...ENTRY,
+        variants: [
+          { ...BY_CLIENT, parts: [list(CLIENT, RED)] },
+          { ...BY_PRODUCT, parts: [list(CLIENT, RED)] },
+        ],
+      })
+      await o.form()
+      const { result } = part([[CLIENT]], [], [QUANTITY])
+      await sent[0]!.answer(answer(sent[0]!.settings, result))
+      fireEvent.click(o.variant("By product"))
+      await later()
+      await pressStyle(o, "Master")
+      expect(styleOf(o, "Master")).toBe("green")
+      await settle(o)
+      await choose("List: Client")
+      await tab("Formatting")
+      expect(
+        inWindow().getAllByRole("button", { name: /^Remove: / })
+      ).toHaveLength(1)
+      await press(en["action.cancel"])
+      // Правило про число теж не знаходить тут свого місця.
+      fireEvent.click(cell(o, "180.000"), { detail: 1 })
+      await later()
+      fireEvent.click(document.querySelector('[data-do="style"]')!)
+      await later()
+      fireEvent.click(document.querySelector('[data-do="style:green"]')!)
+      await later()
+      expect(item("Whole report").getAttribute("aria-selected")).toBe("true")
+    })
+
     // Мутації: місце звіряють лише за номером; питають не ті числа.
     it("a press on numbers of another structure leaves the chosen one alone", async () => {
       const o = open({
