@@ -15,10 +15,12 @@ import {
   finestPeriodStep,
   refusedReportSettings,
   reportCellSettings,
+  reportComputedBeyond,
   reportDrillSettings,
   reportGroupKey,
   reportGroupSettings,
   reportHeldFields,
+  reportIsComputed,
   reportKeyCondition,
   reportMeasureFacts,
   reportName,
@@ -269,7 +271,10 @@ export function useCellMenu(
       [...parts!.columns.declared.keys()],
       press.path,
       heldBy(press)
-    ).filter((group) => "settings" in drillBy(press, group))
+    ).filter((group) => {
+      const result = drillBy(press, group)
+      return "settings" in result && !isBeyondComputed(result.settings)
+    })
 
   const facts = useMemo(() => reportMeasureFacts(report), [report])
   const recorder = standardElementId(report.id, { logicalName: "recorder" })
@@ -278,12 +283,16 @@ export function useCellMenu(
    * порядок спільний і відмова може стояти в іншій частині.
    */
   const isRefused = (settings: ReportSettings) =>
+    isBeyondComputed(settings) ||
     refusedReportSettings(
       settings,
       reportStandardFieldOf,
       columns.has(recorder),
       facts
     ).length > 0
+  /** Межу полів із коду судить окрема функція T0, а не та, що вище. */
+  const isBeyondComputed = (settings: ReportSettings) =>
+    reportComputedBeyond(settings, reportIsComputed(report)).length > 0
 
   /**
    * Пункт, що відкриває звіт із цими налаштуваннями; без них і з такими, яким

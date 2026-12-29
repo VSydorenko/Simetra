@@ -1169,11 +1169,12 @@ describe("the menu of a cell", () => {
     const filters = coded.slice(0, 4).map((field) => ({
       where: { not: { attribute: field.id, op: "isNull" as const } },
     }))
-    const o = await withMenu({}, byClient(), {
+    const entry = {
       ...ENTRY,
       fields: [...ENTRY.fields, ...coded],
       variants: [{ ...BY_CLIENT, filters }],
-    })
+    }
+    const o = await withMenu({}, byClient(), entry)
     const words = `A report takes at most 4 different fields added by the developer, and “buyer.Mark5” is one more. Remove it or one of them.`
     const refused = async () => {
       const window = document.querySelector<HTMLElement>(
@@ -1191,9 +1192,32 @@ describe("the menu of a cell", () => {
       expect(row.tabIndex).toBe(0)
     }
 
-    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    // Перелік розшифровки й «Згрупувати» п'ятого поля не пропонують.
+    const offered = (names: (string | null)[]) => [
+      names.includes("buyer.Mark4"),
+      names.includes("buyer.Mark5"),
+    ]
+    fireEvent.contextMenu(o.cell("Master"))
+    await later()
+    await press('[data-do="group"]')
+    expect(offered(items())).toEqual([true, false])
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await later()
+    cleanup()
+    // Відповідає `withMenu` на перший запит переліку.
+    sent = []
+
+    const drilled = await withMenu({}, byClient(), entry)
+    fireEvent.click(drilled.cell("165.000"), { detail: 1 })
     await later()
     await press('[data-do="drill"]')
+    const fields = document.querySelectorAll(
+      '[data-region="report-drill"] button'
+    )
+    expect(offered([...fields].map((one) => one.textContent))).toEqual([
+      true,
+      false,
+    ])
     fireEvent.click(
       within(
         document.querySelector<HTMLElement>('[data-region="report-drill"]')!
@@ -1204,16 +1228,26 @@ describe("the menu of a cell", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Escape" })
     await later()
     cleanup()
+    sent = []
 
-    const again = await withMenu({}, byClient(), {
-      ...ENTRY,
-      fields: [...ENTRY.fields, ...coded],
-      variants: [{ ...BY_CLIENT, filters }],
-    })
+    const again = await withMenu({}, byClient(), entry)
     fireEvent.click(again.region.querySelector('[data-action="settings"]')!)
     await later()
     await press('[data-region="report-structure"] [data-press="add"]')
     await refused()
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await later()
+    // Та сама межа у виборі поля для відбору; уже взяте поле вибрати можна.
+    await press('[data-action="add-filter"]')
+    await refused()
+    const window = document.querySelector('[data-region="report-fields"]')!
+    fireEvent.change(window.querySelector("input")!, {
+      target: { value: "mark4" },
+    })
+    await later()
+    expect(
+      window.querySelector('[role="treeitem"]')!.getAttribute("aria-disabled")
+    ).toBeNull()
   })
 
   // Мутації: дерево не питає, чи поле вже має одне значення; дія бере не те місце.

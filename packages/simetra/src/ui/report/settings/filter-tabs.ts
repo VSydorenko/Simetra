@@ -36,6 +36,7 @@ export function FiltersTab(
       FilterLines,
       {
         ...{ screen, choices, filters, off: draft.off },
+        settings: draft.settings,
         // Закріплене місцем поле другого рядка не має: два читались би як вибір.
         fields: usual.filter((field) => !isHeld(field)),
         // Прибраний відбір прибирає й свій рядок з екрана: порожнім він лишався б там.
@@ -109,6 +110,7 @@ export function PartFilters(
     ),
     createElement(FilterLines, {
       ...{ screen, choices, filters, off },
+      settings: draft.settings,
       onChange: (next, aside) =>
         onChange(setPartFilters(draft, at, next, aside)),
     })

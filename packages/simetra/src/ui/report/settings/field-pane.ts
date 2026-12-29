@@ -176,6 +176,7 @@ export function FieldPane(
             createElement(Note, null, message("report.fieldFilters")),
             createElement(FilterLines, {
               ...{ screen, choices, filters, off },
+              settings: draft.settings,
               withoutMeasures: item.side === "cols",
               onChange: (next, aside) =>
                 set({ filters: [...next], off: [...aside] }),
