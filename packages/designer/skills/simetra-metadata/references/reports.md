@@ -633,7 +633,7 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 | `command.invalid`, `report-path` | a path leads to no field: an unknown id, a start that is no dimension, a step from an attribute that does not refer to one kind of object, or an end that cannot be grouped by. Build it again from the ids |
 | `command.invalid`, `report-same-field` | a declared field stands beside its own path: remove one of the two |
 | `command.invalid`, `report-computed-fields` | more than 4 different fields that code computes: remove the one at `path`, or repeat one already named |
-| `command.invalid`, `report-computed-objects` | such a field has over 5 000 objects: filter by its object or by an attribute of it, or remove the field. A filter by the field itself or a shorter period does not help |
+| `command.invalid`, `report-computed-objects` | such a field has over 5 000 objects: filter the report or the part by its object or by an attribute of it, or remove the field. A filter by the field itself, one of a field in the tree or a shorter period does not help |
 | `command.invalid`, `report-computed-host` | this host does not run the code of the application (`objectModules: "none"`): form the report in the application, or remove the field |
 | `command.internal`, `report-computed-failed` | the function of the field at `path` failed: the cause is in the technical journal, `runtime.hook-error` with the id of the report |
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`, or stands in `filters` of a field: change the filter, move it to the part, or remove the balance measures |

@@ -215,7 +215,7 @@ const EXACT_HINTS: readonly {
       code: "command.invalid",
       reason: LIMIT_REASONS.reportComputedObjects,
     },
-    hint: `The code of the application computes the field at the place named in \`path\` for at most ${REPORT_COMPUTED_OBJECTS_MAX} records, and the report has more (report-computed-objects). Filter the report by the object the field belongs to or by its attributes, or remove the field. A filter by the field itself or a shorter period does not lower this number.`,
+    hint: `The code of the application computes the field at the place named in \`path\` for at most ${REPORT_COMPUTED_OBJECTS_MAX} records, and the report has more (report-computed-objects). In \`filters\` of the report or of the part filter by the object the field belongs to or by its attributes, or remove the field. A filter by the field itself, one of a field in the tree or a shorter period does not lower this number.`,
   },
   {
     where: { code: "command.internal", reason: REPORT_COMPUTED_FAILED },

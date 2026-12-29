@@ -484,7 +484,7 @@ const PATH_RULE =
 
 const COMPUTED_RULE =
   `The code of the application computes this field for each object the path \`of\` leads to. A report takes at most ${REPORT_COMPUTED_FIELDS_MAX} such fields and ${REPORT_COMPUTED_OBJECTS_MAX} objects for each: ` +
-  "with more objects filter by `of` or by a path that goes on from it; a filter by this field does not lower the number. No path goes on after it."
+  "with more objects filter the report or the part by `of` or by a path that goes on from it; a filter by this field, or one of a field in the tree, does not lower the number. No path goes on after it."
 
 export function describeReport(
   catalog: RuntimeCatalog,
