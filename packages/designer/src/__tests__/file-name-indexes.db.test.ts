@@ -14,6 +14,7 @@ import {
   uuid,
   type Layer,
 } from "../../../simetra/test/support"
+import { restoreOwnerRole } from "../../../simetra/test/db/connection"
 import { applyPlanned, planOn, query, withModelTarget } from "./support/db"
 
 /**
@@ -115,7 +116,7 @@ async function addFiles(url: string): Promise<void> {
         "SELECT simetra.file_attach($1, $2, 5, 'text/plain')",
         [PAPER_ID, id]
       )
-      await client.query("RESET ROLE")
+      await restoreOwnerRole(client)
       await client.query(
         "INSERT INTO public.paper (id, description, file_name) VALUES ($1, 'named', $2)",
         [id, name]
