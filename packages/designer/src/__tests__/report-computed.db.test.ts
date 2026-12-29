@@ -80,6 +80,10 @@ const FIELDS = {
   rank: { of: ["good"], type: { type: "Integer" } },
   family: { of: ["good", "parent"], type: { type: "String", length: 40 } },
   leader: { of: ["good"], type: { type: "Ref", ref: GOOD } },
+  stage: {
+    of: ["good"],
+    type: { type: "Ref", ref: { kind: "Enumeration", name: "Stage" } },
+  },
 } as const
 type FieldName = keyof typeof FIELDS
 
@@ -97,6 +101,15 @@ const withCode = (flow: Layer): Layer => {
           kind: "Catalog",
           name: "Users",
         }),
+      ],
+    },
+    // Мітки бази не збігаються з іменами, а порядок значень — не за абеткою.
+    "enumerations/Stage/Stage.meta.json": {
+      ...{ id: uuid(54_012), kind: "Enumeration", name: "Stage" },
+      physicalName: "stage",
+      values: [
+        { id: uuid(54_013), name: "Young", physicalName: "st_a" },
+        { id: uuid(54_014), name: "Grown", physicalName: "st_b" },
       ],
     },
     // Довідник, чию таблицю тест закриває ролі запиту.
@@ -159,6 +172,7 @@ const objectModules = {
       rank: calling("rank"),
       family: calling("family"),
       leader: calling("leader"),
+      stage: calling("stage"),
     },
   }),
   "Report.IssuedReport": defineReportModule({
@@ -239,6 +253,9 @@ const RANKS: Partial<Record<GoodName, number>> = {
   still: 2,
   far: 1,
 }
+const STAGES: Partial<Record<GoodName, string>> = {
+  ...{ first: "Grown", second: "Young", still: "Young", quoted: "Grown" },
+}
 const familyOf = (name: GoodName) => `рід ${GOODS[name].segment ?? "немає"}`
 
 let ids: Record<GoodName, string>
@@ -264,6 +281,7 @@ beforeEach(() => {
     rank: mapOf((name) => RANKS[name]),
     family: mapOf(familyOf),
     leader: mapOf((name) => (name === "first" ? ids.hidden : ids.parent)),
+    stage: mapOf((name) => STAGES[name]),
   }
 })
 
@@ -286,6 +304,7 @@ function shown(field: string, reader: Reader, m: Movement): string {
     segment,
     grade,
     rank: RANKS[own],
+    stage: STAGES[own],
     leader: own === "first" ? ids.hidden : ids.parent,
     family: undefined,
   }[field]
@@ -608,6 +627,7 @@ describe("groups by a field computed by code", () => {
     ["of an object behind a reference", { rows: ["family", "month"] }],
     ["beside a path of the same object", { rows: ["segment", "grade"] }],
     ["a reference as the value", { rows: ["leader"], cols: ["month"] }],
+    ["an enumeration as the value", { rows: ["stage"], cols: ["month"] }],
     ["by documents", { rows: ["segment", "recorder"] }],
     ["by days, where one object comes to zero", { rows: ["segment", "day"] }],
   ])("%s: the sums of the movements, for every reader", async (_, query) => {
@@ -615,6 +635,22 @@ describe("groups by a field computed by code", () => {
       const { parts } = await run(sessions[reader], settingsOf(query))
       expect(cellsOf(parts[0]!), reader).toEqual(expected(reader, query))
     }
+  })
+
+  // За іменем порядок був би зворотний.
+  it("a value of an enumeration goes by its name and stands in the order of the metadata", async () => {
+    const { parts } = await run(sessions.full, {
+      ...settingsOf({
+        rows: ["stage"],
+        where: leaf("stage", "in", ["Grown", "Young"]),
+      }),
+      order: [{ by: idOf("stage"), direction: "asc" }],
+    })
+    expect(parts[0]!.rows.map(({ key }) => textOf(key))).toEqual([
+      [],
+      ["Young"],
+      ["Grown"],
+    ])
   })
 
   it("a reference the code gave has a name only where the reader sees the row", async () => {
