@@ -1172,6 +1172,7 @@ describe("content hash", () => {
         [field]: OUTSIDE_CONTENT[field],
       })
       expect(other.planHash).not.toBe(base.planHash)
+      expect(base.contentHash).toMatch(/^[0-9a-f]{64}$/)
       expect(other.contentHash).toBe(base.contentHash)
     }
   )
@@ -1186,6 +1187,7 @@ describe("content hash", () => {
       })
       const stamped = await stampPlan(base)
       expect(other.planHash).not.toBe(stamped.planHash)
+      expect(stamped.contentHash).toMatch(/^[0-9a-f]{64}$/)
       expect(other.contentHash).toBe(stamped.contentHash)
     }
   )

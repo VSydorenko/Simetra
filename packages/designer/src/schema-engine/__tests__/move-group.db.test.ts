@@ -751,8 +751,13 @@ it("gives one content hash on a copy and on its target, another one for another 
     [cat("Case")]: kind(7501, "Case", "case_file"),
     [cat("Tray")]: kind(7502, "Tray", "tray"),
   })
-  const table = (name: string, rank = "rank") =>
-    moved(name, { id: "id", code: "'C-' || rank", description: "title", rank })
+  const table = (name: string, prefix = "C") =>
+    moved(name, {
+      id: "id",
+      code: `'${prefix}-' || rank`,
+      description: "title",
+      rank: "rank",
+    })
   const group = [table("cases"), table("trays")]
   /** План групи на своїй базі з `rows` рядками. */
   const planOn = (
@@ -779,9 +784,8 @@ it("gives one content hash on a copy and on its target, another one for another 
       tables: typeof group
     ): Promise<string> =>
       fromFile(await planGroup(url, model, tables)).contentHash
-    expect(await other(both, [table("cases", "rank + 1"), group[1]!])).not.toBe(
-      hash
-    )
+    // Ті самі кроки, інший лише вираз
+    expect(await other(both, [table("cases", "D"), group[1]!])).not.toBe(hash)
     expect(await other(onlyCase, [group[0]!])).not.toBe(hash)
   })
   // Кроки, що читають номери, версії й рядки цілі, у плані справді є
