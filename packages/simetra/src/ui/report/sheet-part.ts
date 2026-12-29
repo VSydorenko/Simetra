@@ -296,13 +296,11 @@ export function groupWords(
     if (cell.type === "text") return cell.text
     if (cell.type === "ref") return cell.label
     return resolveText(
-      cell.type === "hiddenRef"
-        ? "value.hiddenRef"
-        : cell.type === "empty"
-          ? "value.empty"
-          : cell.type === "noAccess"
-            ? "value.noAccess"
-            : "value.unknown",
+      cell.type === "empty"
+        ? "value.empty"
+        : cell.type === "hiddenRef" || cell.type === "noAccess"
+          ? "value.noAccess"
+          : "value.unknown",
       options
     )
   }

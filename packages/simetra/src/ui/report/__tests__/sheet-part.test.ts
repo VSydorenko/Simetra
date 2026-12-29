@@ -6,6 +6,7 @@ import {
   type ReportSettings,
 } from "simetra/model"
 import {
+  groupWords,
   partNames,
   partsOf,
   sheetParts,
@@ -429,7 +430,7 @@ describe("a table", () => {
     }))
     const sheet = make({ ...made, result: { ...made.result, columns } })
     expect(headOf(sheet)[0]).toEqual([
-      ...["unavailable record 3×1", "unavailable record 3×1", "Total 1×2"],
+      ...["no access 3×1", "no access 3×1", "Total 1×2"],
     ])
   })
 
@@ -808,6 +809,25 @@ it("a filter of the outer field leaves the total: it is not an empty report", ()
     ...{ isFiltered: true, isEmpty: false, rows: [{ level: 0 }] },
   })
 })
+
+// Мутація: схований запис має своє слово.
+it.each([
+  ["en", "no access"],
+  ["uk", "немає доступу"],
+] as const)(
+  "a hidden record is said as a closed value, in %s",
+  (locale, word) => {
+    const { options } = context()
+    const { nameOf } = groupWords(context({ options: { ...options, locale } }))
+    const ref = { kind: "Catalog", name: "Client" } as const
+    expect(
+      [
+        { type: "hiddenRef" as const, id: BUYER, ref },
+        { type: "noAccess" as const },
+      ].map((value) => nameOf({ field: CLIENT, value }))
+    ).toEqual([word, word])
+  }
+)
 
 describe("a value of a row the person may not see", () => {
   /** Перша група кожного боку — без доступу. */

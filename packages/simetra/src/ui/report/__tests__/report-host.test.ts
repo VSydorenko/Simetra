@@ -1190,7 +1190,7 @@ describe("the menu of a cell", () => {
     expect(document.querySelector('[data-do="order"]')).toBeNull()
     await press('[data-do="open"]')
     expect(o.cards).toEqual([`Catalog.Client ${eq(master).where.value}`])
-    fireEvent.contextMenu(o.cell("unavailable record"))
+    fireEvent.contextMenu(o.cell("no access"))
     await later()
     expect(document.querySelector('[data-do="open"]')!.textContent).toBe(
       "Open: Master"

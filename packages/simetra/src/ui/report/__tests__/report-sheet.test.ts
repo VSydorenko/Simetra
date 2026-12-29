@@ -228,10 +228,7 @@ describe("the numbers", () => {
       ],
     })
     const numbers = "0.00|–|not defined|not applicable|no access"
-    expect(o.lines()).toEqual([
-      `empty|${numbers}`,
-      `unavailable record|${numbers}`,
-    ])
+    expect(o.lines()).toEqual([`empty|${numbers}`, `no access|${numbers}`])
     // Риску диктор читає словами.
     expect(o.c.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
       en["value.missing.none"]
