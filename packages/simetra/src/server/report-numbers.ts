@@ -38,6 +38,7 @@ import {
   isWithin,
   recorderColumns,
   turnoversOf,
+  type ReportChain,
   type ReportCrossing,
   type ReportPart,
 } from "./report"
@@ -56,6 +57,8 @@ import {
 export interface NumbersPair {
   row: ReportKeyPart[]
   col: ReportKeyPart[]
+  /** The nodes the row and the column stand on; `[]` is the total. */
+  at: { row: readonly number[]; col: readonly number[] }
   raw: ReadonlyMap<string, unknown>
   /**
    * Where the document of the pair stands in time, by the rule the balance runs
@@ -273,17 +276,22 @@ const valuesOf =
       sql: cellSql(resolved, id, sumOf, bind),
     }))
 
-/** Початки переліку груп, від усіх до жодної. */
-const startsOf = (attributes: readonly string[]) =>
-  Array.from({ length: attributes.length + 1 }, (_, i) =>
-    attributes.slice(0, attributes.length - i)
+/**
+ * Групи кожного початку ланцюга, від усього до жодного поля. Ріже за вузлами:
+ * рядок має всі поля свого вузла або жодного.
+ */
+const startsOf = ({ levels }: ReportChain) =>
+  Array.from({ length: levels.length + 1 }, (_, i) =>
+    levels
+      .slice(0, levels.length - i)
+      .flat()
+      .map(groupName)
   )
 
 /** Рівні перетину: кожен початок рядків із кожним початком колонок. */
-function levelsOf({ groups, rowGroups }: ReportCrossing): string[][] {
-  const names = groups.map(groupName)
-  const cols = startsOf(names.slice(rowGroups))
-  return startsOf(names.slice(0, rowGroups)).flatMap((row) =>
+function levelsOf({ chains }: ReportCrossing): string[][] {
+  const cols = startsOf(chains.col)
+  return startsOf(chains.row).flatMap((row) =>
     cols.map((col) => [...row, ...col])
   )
 }
@@ -444,8 +452,13 @@ function pairOf(
   resolved: ReportCrossing,
   { level, key, sum, place, hidden = [] }: LevelGroup
 ): NumbersPair {
-  const { groups, rowGroups } = resolved
-  // Рівень — початок переліку груп кожного боку.
+  const { groups, rowGroups, chains } = resolved
+  // Рівень — початок переліку вузлів кожного боку, тож вузол каже перша група.
+  const nodeOf = ({ node, levels }: ReportChain) =>
+    node.slice(
+      0,
+      levels.filter(([first]) => level.includes(groupName(first!))).length
+    )
   const side = (of: ReportCrossing["groups"]) =>
     of
       .filter((group) => level.includes(groupName(group)))
@@ -463,6 +476,7 @@ function pairOf(
   return {
     row: side(groups.slice(0, rowGroups)),
     col: side(groups.slice(rowGroups)),
+    at: { row: nodeOf(chains.row), col: nodeOf(chains.col) },
     raw: new Map(
       groups
         .filter((group) => level.includes(groupName(group)))
@@ -492,7 +506,7 @@ export function reportCellsOf(
       ...part.cols.nodes.map((one) => ({ ...one, at: col })),
     ]
     const above = places.filter(({ node, at }) => isWithin(at, node))
-    const key = above.map(({ group }) => group)
+    const key = above.flatMap(({ groups }) => groups)
     const held = reportHeldFields([
       ...part.filters,
       ...above.flatMap(({ filters }) => filters),
@@ -501,7 +515,7 @@ export function reportCellsOf(
     // від порядку сусідів.
     const under = places
       .filter(({ node, at }) => node.length > at.length && isWithin(node, at))
-      .map(({ group }) => group)
+      .flatMap(({ groups }) => groups)
     const standard = ({ field }: { field: string }) =>
       reportStandardFieldOf(field)
     // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2).

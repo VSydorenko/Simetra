@@ -19,7 +19,7 @@ import {
   reportMeasureFacts,
   reportNamedRefs,
   reportNeedsBalance,
-  reportNodePath,
+  reportNodeFields,
   reportNodes,
   reportPathNames,
   reportPlace,
@@ -76,11 +76,15 @@ export interface ReportGroup {
   where?: Filter
 }
 
-/** The groups from the root of a tree to one of its leaves. */
+/** The fields from the root of a tree to one of its leaves. */
 export interface ReportChain {
   /** The place of the leaf; `[]` in a tree without fields. */
   node: readonly number[]
-  groups: ReportGroup[]
+  /**
+   * The groups of every node of the way. A row stands on a node, so a level is
+   * all groups of it: the number of groups says nothing of the depth.
+   */
+  levels: readonly (readonly ReportGroup[])[]
 }
 
 /** Which counted rows are shown: the filters by measures joined by `and`. */
@@ -94,7 +98,8 @@ export interface ReportHaving {
 /** A field of a tree with what the settings write for it. */
 export interface ReportSideNode {
   node: readonly number[]
-  group: ReportGroup
+  /** Its fields in the order of the key; its `where` is on the first of them. */
+  groups: readonly ReportGroup[]
   /** The order of its rows: its own, or that of the part. */
   order: NonNullable<ReportRequestSettings["order"]>
   /** Its own filters by fields, as the settings name them. */
@@ -195,6 +200,8 @@ export interface ReportCrossing
   groups: ReportGroup[]
   /** How many of `groups` are of the rows. */
   rowGroups: number
+  /** The chain of the rows and that of the columns. */
+  chains: { row: ReportChain; col: ReportChain }
   /**
    * The end of the period is open, and other chains of the part show the same
    * periods with a balance: all of them must end at the same movement.
@@ -221,7 +228,8 @@ export function reportCrossing(
   col: ReportChain
 ): ReportCrossing {
   const { register, settings } = resolved
-  const groups = [...row.groups, ...col.groups]
+  const [rowGroups, colGroups] = [row.levels.flat(), col.levels.flat()]
+  const groups = [...rowGroups, ...colGroups]
   // За відкритого кінця місяці йдуть до останнього руху, тож ланцюги, що мають
   // спільний місяць, мусять читати той самий перелік рухів: з місячних підсумків
   // рух, погашений за повним ключем, зникає. У таблиці спільні її колонки, а в
@@ -229,10 +237,12 @@ export function reportCrossing(
   const isOpen = !("named" in settings.period) && settings.period.to === null
   const period = row.node.slice(
     0,
-    row.groups.findIndex(({ step }) => step !== undefined) + 1
+    row.levels.findIndex((level) =>
+      level.some(({ step }) => step !== undefined)
+    ) + 1
   )
   const beside =
-    col.groups.length > 0
+    colGroups.length > 0
       ? [...rows.nodes, ...cols.nodes]
       : period.length > 0 &&
           rows.chains.some((one) => one !== row && isWithin(one.node, period))
@@ -240,7 +250,7 @@ export function reportCrossing(
         : []
   const sharesPeriods = part.balance && isOpen && beside.length > 0
   const read = sharesPeriods
-    ? [...groups, ...beside.map(({ group }) => group)]
+    ? [...groups, ...beside.flatMap((one) => one.groups)]
     : groups
   const isRecorder = (field: string) =>
     reportStandardFieldOf(field) === "recorder"
@@ -257,7 +267,8 @@ export function reportCrossing(
   return {
     ...resolved,
     ...part,
-    ...{ groups, rowGroups: row.groups.length, sharesPeriods },
+    ...{ groups, rowGroups: rowGroups.length, chains: { row, col } },
+    sharesPeriods,
     ...(periodicity === undefined
       ? {}
       : {
@@ -503,17 +514,6 @@ function resolve(
     ["settings"],
     LIMIT_REASONS.reportSameField
   )
-  // Рушій іще не читає `with`: без відмови числа мовчки були б лише за `field`.
-  settings.parts.forEach((part, p) => {
-    for (const side of ["rows", "cols"] as const)
-      for (const { node, chain } of reportNodes(part[side]))
-        if (chain.at(-1)!.with !== undefined)
-          invalid(
-            ["settings.parts", p, side, ...reportNodePath(node), "with"].join(
-              "."
-            )
-          )
-  })
   // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
   const source = report.sources[0]!
   const register = catalog.registers!.find((r) => r.id === source.register)!
@@ -541,18 +541,20 @@ function resolve(
       )
 
   const nameOf = (field: string) => columns.get(field)!.name
-  const groupOf = ({ field, step, filters }: ReportNode): ReportGroup => {
+  const groupsOf = (own: ReportNode): ReportGroup[] => {
     const where = whereOf(
-      reportFilterSides(filters, facts.isMeasure).fields.map(
+      reportFilterSides(own.filters, facts.isMeasure).fields.map(
         (filter) => filter.where
       ),
       nameOf
     )
-    return {
+    // Відбір — на першому полі: ознака ріже ключі від свого поля вглиб, тож на
+    // другому рядок, що не пройшов, лишив би в межі ключ першого.
+    return reportNodeFields(own).map(({ field, step }, i) => ({
       ...{ field, attribute: nameOf(field) },
       ...(step === undefined ? {} : { step }),
-      ...(where === undefined ? {} : { where }),
-    }
+      ...(where === undefined || i > 0 ? {} : { where }),
+    }))
   }
   const sideOf = (p: number, side: "rows" | "cols"): ReportSide => {
     const places = reportNodes(settings.parts[p]![side])
@@ -566,7 +568,7 @@ function resolve(
         )
         return {
           node,
-          group: groupOf(own),
+          groups: groupsOf(own),
           order: reportPlace(settings, p, ...at).order,
           filters,
           ...havingOf(having, catalog.sortLanguage),
@@ -574,10 +576,13 @@ function resolve(
       }),
       chains:
         places.length === 0
-          ? [{ node: [], groups: [] }]
+          ? [{ node: [], levels: [] }]
           : places
               .filter(({ isLeaf }) => isLeaf)
-              .map(({ node, chain }) => ({ node, groups: chain.map(groupOf) })),
+              .map(({ node, chain }) => ({
+                node,
+                levels: chain.map(groupsOf),
+              })),
     }
   }
   const { recorder } = reportStandardColumns(register)

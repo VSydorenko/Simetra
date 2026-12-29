@@ -102,7 +102,9 @@ async function formed(
   shown = "closing",
   // Скільки останніх груп — групи колонок.
   cols = 0,
-  filters: Filter[] = []
+  filters: Filter[] = [],
+  // Усі групи — поля одного рядка.
+  isOneRow = false
 ) {
   const named = groups.map((name) => ({ field: field(name) }))
   const settings: ReportSettings = {
@@ -110,7 +112,9 @@ async function formed(
     period: { from: null, to: null },
     parts: [
       {
-        rows: nested(...named.slice(0, groups.length - cols)),
+        rows: isOneRow
+          ? [{ ...named[0]!, with: named.slice(1) }]
+          : nested(...named.slice(0, groups.length - cols)),
         ...(cols === 0 ? {} : { cols: nested(...named.slice(-cols)) }),
       },
     ],
@@ -391,6 +395,51 @@ it("one decimal key with another number of zeros is one parent, written one way"
         .join("/")
     )
   ).toEqual(paths)
+})
+
+// Умова Щ7. Мутації: порядок лише за першим полем; хвіст лише з першого; значення
+// поля беруть з кінця ключа.
+it("any field of a row orders it, and those the order does not name end it", async () => {
+  const row = (rating: number, item: string, note: string, value: string) =>
+    [
+      { place_rating: rating, item_id: item, place_note: note },
+      value,
+    ] satisfies Row
+  const rows = [
+    row(2, I2, "a", "1"),
+    row(1, I2, "b", "1"),
+    row(2, I1, "b", "5"),
+    row(1, I1, "b", "2"),
+    row(1, I2, "a", "2"),
+    [{}, "11"] as Row,
+  ]
+  const names = { item: { [I1]: "3", [I2]: "4" } }
+  const ordered = (...order: Order) =>
+    orderOf(
+      ["rating", "item", "note"],
+      rows,
+      order,
+      names,
+      "closing",
+      0,
+      [],
+      true
+    )
+  expect(await ordered()).toEqual([
+    ...["", "1/3/b", "1/4/a", "1/4/b", "2/3/b", "2/4/a"],
+  ])
+  expect(await ordered([field("rating"), "desc"])).toEqual([
+    ...["", "2/3/b", "2/4/a", "1/3/b", "1/4/a", "1/4/b"],
+  ])
+  expect(await ordered([field("item"), "desc"])).toEqual([
+    ...["", "1/4/a", "1/4/b", "2/4/a", "1/3/b", "2/3/b"],
+  ])
+  expect(
+    await ordered([field("note"), "asc"], [field("rating"), "desc"])
+  ).toEqual(["", "2/4/a", "1/4/a", "2/3/b", "1/3/b", "1/4/b"])
+  expect(await ordered([measure("closing"), "asc"])).toEqual([
+    ...["", "1/4/b", "2/4/a", "1/3/b", "1/4/a", "2/3/b"],
+  ])
 })
 
 it("a field the report does not group by has no effect", async () => {

@@ -523,12 +523,12 @@ describe("reportDrillSettings: the rest of the settings", () => {
         order: order(),
       })
       expect(prepared(by(group))).toMatchObject({
-        parts: [{ rows: { nodes: [{ group, order: own }] } }],
+        parts: [{ rows: { nodes: [{ groups: [group], order: own }] } }],
       })
       const fields = by(group, { order: own })
       expect(fields).toMatchObject({ parts: [{ rows: [group] }], order: own })
       expect(prepared(fields)).toMatchObject({
-        parts: [{ rows: { chains: [{ groups: [group] }] } }],
+        parts: [{ rows: { chains: [{ levels: [[group]] }] } }],
       })
     }
     const item = { field: field("item") }
