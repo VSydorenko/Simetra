@@ -115,6 +115,7 @@ describe("reportNumbers", () => {
       resolved,
       { now: NOW, scopes: [ORG] },
       MOMENTS,
+      new Map(),
       (statement) => {
         if (statement.text.includes("count(*)")) {
           sent.push(statement)

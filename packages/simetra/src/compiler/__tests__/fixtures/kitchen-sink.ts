@@ -390,6 +390,7 @@ export function kitchenSink(): Map<string, string> {
       numberPeriodicity: "None",
     },
     descriptionLength: 200,
+    descriptionRequired: true,
     hierarchyType: "FoldersAndItems",
     owners: [ref("Catalog", "Partner")],
     mainPresentation: "Code",

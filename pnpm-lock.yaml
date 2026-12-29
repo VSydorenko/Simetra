@@ -97,10 +97,10 @@ importers:
         specifier: 5.3.1
         version: 5.3.1
       '@headless-tree/core':
-        specifier: 1.8.1
+        specifier: ^1.8.1
         version: 1.8.1
       '@headless-tree/react':
-        specifier: 1.8.1
+        specifier: ^1.8.1
         version: 1.8.1(@headless-tree/core@1.8.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@internationalized/date':
         specifier: 3.12.4
@@ -295,10 +295,10 @@ importers:
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.14.0(jiti@2.7.0))
       '@headless-tree/core':
-        specifier: 1.8.1
+        specifier: ^1.8.1
         version: 1.8.1
       '@headless-tree/react':
-        specifier: 1.8.1
+        specifier: ^1.8.1
         version: 1.8.1(@headless-tree/core@1.8.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@internationalized/date':
         specifier: 3.12.4

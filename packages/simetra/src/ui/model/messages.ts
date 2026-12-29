@@ -522,6 +522,9 @@ export const en = {
   "report.styleRed": "in red",
   "report.styleGreen": "in green",
   "report.styleHighlight": "highlight the row",
+  "report.sameField": "One field stands here twice. Remove one of the two.",
+  "report.pathGone":
+    "One of the fields is not in the program any more or is closed to you. Remove it in the settings of the report.",
   "report.refused": "The report does not take this setting.",
   "report.refusedRecorder":
     "The report cannot name documents: one of their kinds is not available.",
@@ -1191,6 +1194,9 @@ export const uk: Record<MessageKey, string> = {
   "report.styleRed": "червоним",
   "report.styleGreen": "зеленим",
   "report.styleHighlight": "виділити рядок",
+  "report.sameField": "Одне поле стоїть тут двічі. Приберіть одне з двох.",
+  "report.pathGone":
+    "Одного з полів уже немає в програмі або воно вам закрите. Приберіть його в налаштуваннях звіту.",
   "report.refused": "Звіт не приймає цього налаштування.",
   "report.refusedRecorder":
     "Звіт не може назвати документи: одного з їхніх видів немає.",

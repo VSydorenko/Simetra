@@ -32,6 +32,9 @@ const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
 export const CLIENT = id(11)
 export const PRODUCT = id(12)
 export const STORE = id(13)
+/** The dimension that refers to {@link TARGET}, and the title there. */
+export const BUYER = id(45)
+export const BUYER_TITLE = id(111)
 export const QUANTITY = id(21)
 export const SUM = id(22)
 const PRICE = id(23)
@@ -39,9 +42,14 @@ const RESOURCE = { quantity: id(31), sum: id(32) }
 
 const base = catalogEntryRegister()
 const COLUMNS = [
-  catalogEntryAttribute({ name: "client", type: "Ref" }),
-  catalogEntryAttribute({ name: "product", type: "Ref" }),
-  catalogEntryAttribute({ name: "store", type: "String" }),
+  catalogEntryAttribute({ id: id(51), name: "client", type: "Ref" }),
+  catalogEntryAttribute({ id: id(52), name: "product", type: "Ref" }),
+  catalogEntryAttribute({ id: id(53), name: "store", type: "String" }),
+  // Лише для шляхів через посилання: рядків за ним приклад не має.
+  catalogEntryAttribute({
+    ...{ id: BUYER, name: "buyer", type: "Ref", column: "buyer" },
+    ref: { object: id(43), constraint: "buyer" },
+  }),
   catalogEntryAttribute({
     ...{ name: "quantity", type: "Numeric", scale: 3 },
     id: RESOURCE.quantity,
@@ -57,8 +65,8 @@ export const registerOf = (columns: CatalogEntryAttribute[]) =>
     ...base,
     movements: { ...base.movements!, columns },
     // Виміри, з яких людина складає звіт; показники — ресурси.
-    fields: columns.map((one, i) => ({
-      ...{ ...one, id: one.id ?? id(51 + i) },
+    fields: columns.map((one) => ({
+      ...one,
       role: one.type === "Numeric" ? "resource" : "dimension",
     })),
   })
@@ -66,7 +74,12 @@ const register = registerOf(COLUMNS)
 
 const field = (of: string, name: string, title: string) => ({
   ...{ id: of, name, title: { en: title } },
-  from: [{ source: id(2), attribute: name }],
+  from: [
+    {
+      ...{ source: id(2), attribute: name },
+      dimension: COLUMNS.find((one) => one.name === name)!.id!,
+    },
+  ],
 })
 export const REPORT: CatalogEntryReport = {
   ...{ id: id(1), name: "Sales", kindLabel: "sales_report" },
@@ -119,6 +132,7 @@ export const runtimeRegister = (
     .map((one) => ({ ...one, column: one.name }))
   return withPeriods({
     ...named,
+    fields: [...named.fields, ...sheet.fields.filter(({ id }) => id === BUYER)],
     movements: { ...base, columns: [...base.columns, ...own] },
   })
 }

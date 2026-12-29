@@ -189,7 +189,7 @@ describe("model extension under a running host", () => {
             action: "create",
             object: GAUGE,
             id: first,
-            values: { org: me.org },
+            values: { description: "Gauge", org: me.org },
             tabularSections: { lines: [{ ref: firstLine, note: "a" }] },
           })
           firstVersion = created.operations[0]!.row!.version as number
@@ -211,7 +211,7 @@ describe("model extension under a running host", () => {
             action: "create",
             object: GAUGE,
             id: second,
-            values: { org: me.org },
+            values: { description: "Gauge", org: me.org },
           })
           expect(created.operations).toHaveLength(1)
           const added = randomUUID()
@@ -256,7 +256,7 @@ describe("model extension under a running host", () => {
             action: "create",
             object: GAUGE,
             id: third,
-            values: { org: me.org, remark: "kept" },
+            values: { description: "Gauge", org: me.org, remark: "kept" },
             tabularSections: { lines: [{ ref: thirdLine, note: "from b" }] },
           })
           await r1.run(session, {

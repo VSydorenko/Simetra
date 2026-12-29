@@ -648,7 +648,7 @@ assign the first role with the operator tool.
 {
   "action": "create",
   "object": { "kind": "Catalog", "name": "<root>" },
-  "values": { … },
+  "values": { "description": "Acme", … },
   "creatorMember": { … }
 }
 ```

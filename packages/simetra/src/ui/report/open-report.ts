@@ -9,9 +9,9 @@ import {
   reportSettingsSchema,
   reportStartSettings,
   standardElementId,
-  type CatalogEntryAttribute,
   type CatalogEntryReport,
   type Filter,
+  type ReportColumns,
   type ReportSettings,
 } from "simetra/model"
 import { ReportsContext, useCatalogIndex } from "../catalog"
@@ -32,7 +32,7 @@ function refuse(what: string, fix: string, code: string): never {
 /** Налаштування за логічними іменами; хибне ім'я кидає. */
 export function settingsBy(
   entry: CatalogEntryReport,
-  columns: ReadonlyMap<string, CatalogEntryAttribute>,
+  columns: ReportColumns,
   { variant: name, period, filters = {} }: OpenReportOptions
 ): ReportSettings {
   const names = (list: readonly { name: string }[]) =>

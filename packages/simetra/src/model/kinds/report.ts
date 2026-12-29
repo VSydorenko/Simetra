@@ -76,9 +76,9 @@ function elementReferences(obj: unknown): FoundElementReference[] {
       const owner = objectOf(source)
       if (owner === undefined) continue
       if (typeof from !== "string") {
-        const [dimension, attribute] = from
-        // Іншу довжину схема відхиляє (`report.path-length`).
-        if (dimension === undefined || attribute === undefined) continue
+        const [dimension, ...attributes] = from
+        // Порожній шлях схема відхиляє.
+        if (dimension === undefined) continue
         add(
           `${pointer}/0`,
           dimension,
@@ -90,14 +90,16 @@ function elementReferences(obj: unknown): FoundElementReference[] {
           },
           { owner }
         )
-        found.push({
-          pointer: `${pointer}/1`,
-          name: attribute,
-          role: "report.targetAttribute",
-          model: true,
-          required: "report.field-unknown",
-          through: dimension,
-          owner,
+        attributes.forEach((name, i) => {
+          found.push({
+            pointer: `${pointer}/${i + 1}`,
+            name,
+            role: "report.targetAttribute",
+            model: true,
+            required: "report.field-unknown",
+            through: from.slice(0, i + 1),
+            owner,
+          })
         })
         continue
       }

@@ -1,10 +1,12 @@
 import {
   attributeGroupable,
+  reportFieldRef,
   parseStandardElementId,
   standardElementId,
   type CatalogEntry,
   type CatalogEntryAttribute,
-  type CatalogEntryReport,
+  type MetadataRef,
+  type ReportFields,
   type ReportPeriodStep,
   type ReportStandardField,
 } from "simetra/model"
@@ -24,9 +26,12 @@ export interface FieldChoice {
   /** The place in the tree: the ids of the way, or the standard field. */
   readonly key: string
   readonly title: string
-  /** The titles of the way with its own at the end: «Client», «Country». */
+  /**
+   * The titles of the way with its own at the end: «Client», «Country». A field
+   * the report declares starts it anew, as `fieldTitle` does.
+   */
   readonly way: readonly string[]
-  /** What else the search finds it by. */
+  /** What else the search finds it by: what stands above a declared field. */
   readonly also?: string | undefined
   /** What the report takes; none for the period without a step. */
   readonly field?: StructureField | undefined
@@ -42,15 +47,19 @@ export const isThrough = ({ key }: Pick<FieldChoice, "key">) =>
   key.includes(WAY)
 
 export interface FieldChoiceOptions extends ReportOf {
+  /** `reportColumns` of the report. */
+  readonly columns: ReportFields<CatalogEntryAttribute>
   /** The most names in a way, the dimension among them. */
   readonly depth: number
   /** Whether the person may read any record of the object. */
-  isReadable(this: void, object: CatalogEntry): boolean
+  isReadable(this: void, object: Pick<CatalogEntry, "id">): boolean
   /** Whether a report may name the document. */
   readonly hasRecorder: boolean
+  /** `of` — what the attribute belongs to; none — the report declares the field. */
   titleOf(
     this: void,
-    element: Pick<CatalogEntryAttribute, "name" | "title">
+    element: Pick<CatalogEntryAttribute, "name" | "title">,
+    of?: MetadataRef
   ): string
   /** The words for the standard fields and the steps of the period. */
   wordOf(
@@ -76,35 +85,15 @@ const STEPS: readonly ReportPeriodStep[] = ["month", "quarter", "year", "day"]
 const FIRST: readonly string[] = ["code", "number", "date", "description"]
 const LAST: readonly string[] = ["deletionMark", "createdAt", "updatedAt"]
 
-type Declared = CatalogEntryReport["fields"][number]
-
-/** Оголошені поля за шляхом, який вони називають. */
-function declaredByWay({ report, catalog }: ReportOf): Map<string, Declared> {
-  const register = catalog.registerById.get(report.sources[0]!.register)
-  const found = new Map<string, Declared>()
-  for (const field of report.fields) {
-    const from = field.from.find(
-      ({ source }) => source === report.sources[0]!.id
-    )
-    const first = register?.fields.find(({ name }) => name === from?.attribute)
-    if (first?.id === undefined) continue
-    const { through } = from!
-    if (through === undefined) {
-      found.set(first.id, field)
-      continue
-    }
-    const next = catalog.byId
-      .get(through.object)
-      ?.attributes.find(({ name }) => name === through.attribute)
-    if (next?.id !== undefined) found.set([first.id, next.id].join(WAY), field)
-  }
-  return found
-}
-
 export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
-  const { report, catalog, depth, hasRecorder, titleOf, wordOf } = options
+  const { report, catalog, columns, depth, hasRecorder } = options
+  const { titleOf, wordOf } = options
   const register = catalog.registerById.get(report.sources[0]!.register)
-  const declared = declaredByWay(options)
+  /** Оголошене поле, що йде тими самими кроками. */
+  const declaredAt = (key: string) => {
+    const ref = reportFieldRef(report, key)
+    return report.fields.find(({ id }) => id === ref)
+  }
   const standard = (logicalName: ReportStandardField) =>
     standardElementId(report.id, { logicalName })
   const targetOf = ({ ref }: CatalogEntryAttribute) =>
@@ -113,14 +102,19 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
   const choice = (
     ids: readonly string[],
     attribute: CatalogEntryAttribute,
-    above: readonly string[]
+    of: MetadataRef,
+    parent?: FieldChoice
   ): FieldChoice => {
     const key = ids.join(WAY)
-    const own = declared.get(key)
-    const title = titleOf(own ?? attribute)
+    const own = declaredAt(key)
+    const title = own === undefined ? titleOf(attribute, of) : titleOf(own)
+    const { way = [], also } = parent ?? {}
     const target = targetOf(attribute)
     return {
-      ...{ key, title, way: [...above, title], attribute },
+      ...{ key, title, attribute },
+      ...(own === undefined
+        ? { way: [...way, title], also }
+        : { way: [title], also: [also, ...way].join(" ").trim() }),
       // Назване розробником поле пишуть його `id`: перейменування й заміну
       // оголошення звіт тоді знає.
       field: { field: own?.id ?? key },
@@ -157,7 +151,7 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
       attribute.service === true ||
       !attributeGroupable(attribute)
         ? []
-        : [choice([attribute.id], attribute, [])]
+        : [choice([attribute.id], attribute, register!)]
     ),
     ...(hasRecorder ? [recorder] : []),
   ]
@@ -174,11 +168,11 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
         }
       })
     const ids = parent.key.split(WAY)
-    return (targetOf(parent.attribute!)?.attributes ?? []).flatMap(
-      (attribute) =>
-        isOffered(attribute)
-          ? [choice([...ids, attribute.id!], attribute, parent.way)]
-          : []
+    const target = targetOf(parent.attribute!)!
+    return target.attributes.flatMap((attribute) =>
+      isOffered(attribute)
+        ? [choice([...ids, attribute.id!], attribute, target, parent)]
+        : []
     )
   }
   const childrenOf = (parent: FieldChoice): readonly FieldChoice[] => {
@@ -187,7 +181,7 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
     const placed = inside.flatMap((one) => {
       const name = parseStandardElementId(one.attribute!.id!)?.name ?? ""
       // Ім'я наперед визначеного — слово розробника; назване ним поле лишається.
-      return name === "predefinedName" && !declared.has(one.key)
+      return name === "predefinedName" && declaredAt(one.key) === undefined
         ? []
         : [{ one, at: FIRST.indexOf(name), last: LAST.indexOf(name) }]
     })
@@ -195,16 +189,19 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
       at >= 0 ? at : FIRST.length + 1 + last
     return placed.sort((a, b) => rank(a) - rank(b)).map(({ one }) => one)
   }
-  const ways = new Map([...declared].map(([way, { id }]) => [id, way] as const))
   return {
     roots,
     childrenOf,
     find({ field, step }) {
       if (step !== undefined)
         return insideOf(period).find((one) => one.field?.step === step)
-      const way = ways.get(field) ?? field
-      const ids = way.split(WAY)
-      let found = roots.find(({ key }) => key === ids[0])
+      const path = columns.path(field)
+      // Документ шляху не має, а зветься своїм `id`.
+      const ids =
+        "refused" in path || path.root.id === undefined
+          ? [field]
+          : [path.root.id, ...path.steps.map((one) => one.attribute.id!)]
+      let found = roots.find(({ key }) => key === ids[0] || key === field)
       for (let i = 2; found !== undefined && i <= ids.length; i++) {
         const key = ids.slice(0, i).join(WAY)
         found = insideOf(found).find((one) => one.key === key)

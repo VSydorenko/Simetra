@@ -28,6 +28,10 @@
       "elements": [
         {
           "type": "field",
+          "attribute": "description"
+        },
+        {
+          "type": "field",
           "attribute": "taxId"
         },
         {

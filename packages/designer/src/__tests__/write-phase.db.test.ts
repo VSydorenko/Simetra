@@ -181,7 +181,7 @@ describe("no application code runs without the right", () => {
       action: "create",
       object: LINE,
       id: randomUUID(),
-      values: { org, owner: t.id("D") },
+      values: { description: "Line", org, owner: t.id("D") },
     })
     await withRuntime(
       env,

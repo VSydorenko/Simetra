@@ -52,6 +52,7 @@ import {
 import {
   materializedStandardColumns,
   standardRefTargets,
+  standardTargetRefs,
   usersCatalogOf,
   type StandardRefTargets,
 } from "./standard-targets"
@@ -1119,16 +1120,13 @@ function resolveElementReferences(
         : owner === "users"
           ? usersCatalogOf([...objectsByName.values()])
           : objectsByName.get(objectKey(owner.kind, owner.name))
-    const step =
-      named && through !== undefined
-        ? (
-            named.data as { dimensions?: { name: string; ref?: MetadataRef }[] }
-          ).dimensions?.find((dimension) => dimension.name === through)?.ref
-        : undefined
-    const target =
-      through === undefined
-        ? named
-        : step && objectsByName.get(objectKey(step.kind, step.name))
+    const target = (through ?? []).reduce<ParsedObject | undefined>(
+      (from, step) => {
+        const ref = from && modelOf(from)?.refs.get(step)
+        return ref && objectsByName.get(objectKey(ref.kind, ref.name))
+      },
+      named
+    )
     if (
       target === undefined ||
       (among === undefined &&
@@ -1346,6 +1344,8 @@ function collectionNames(
 interface ModelNames {
   /** Поля шапки: реквізити й стандартні колонки, поліморфні теж. */
   fields: Map<string, string | undefined>
+  /** Єдина ціль поля шапки; поля без посилання чи з кількома видами цілі немає. */
+  refs: Map<string, MetadataRef>
   /** ТЧ з файлу й стандартні ТЧ. */
   sections: Map<string, string | undefined>
   standardSections: Set<string>
@@ -1394,6 +1394,7 @@ function modelNames(
     )
   const names: ModelNames = {
     fields: new Map(),
+    refs: new Map(),
     sections: new Map(),
     standardSections: new Set(),
     rows: new Map(),
@@ -1402,10 +1403,15 @@ function modelNames(
   if (main === undefined) return names
   if (style !== undefined) {
     for (const column of elementsOf(main.reserved)) {
-      names.fields.set(
-        standardLogicalName(column, style),
-        synthetic(object.id, column)
-      )
+      const name = standardLogicalName(column, style)
+      names.fields.set(name, synthetic(object.id, column))
+      const [ref, ...more] =
+        column.ref === "self"
+          ? [{ kind: object.kind, name: object.name }]
+          : column.ref === undefined
+            ? []
+            : standardTargetRefs(column, data, targets)
+      if (ref !== undefined && more.length === 0) names.refs.set(name, ref)
     }
     for (const section of main.reservedSections ?? []) {
       const name = standardLogicalName(section, style)
@@ -1417,6 +1423,9 @@ function modelNames(
     if (named.unlabelled) continue
     const target = named.column ? names.fields : names.sections
     target.set(String(named.element.name), idOf(named.element))
+    const { ref } = named.element as { ref?: MetadataRef }
+    if (named.column && ref !== undefined)
+      names.refs.set(String(named.element.name), ref)
   }
   for (const namespace of rest) {
     if (namespace.section === undefined) continue

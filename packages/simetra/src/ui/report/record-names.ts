@@ -8,11 +8,17 @@ import {
   type CatalogEntryReport,
   type CatalogIndex,
 } from "simetra/model"
+import type { TextOptions } from "simetra/ui/model"
 import { ValueList } from "../fields/value-list"
 import { useSingularTitles } from "../card/record-heading"
 import { useValuesTitle } from "../record-title"
 import type { FilterField } from "./filter-text"
-import { fieldTitle, reportColumns } from "./report-fields"
+import {
+  elementTitle,
+  fieldTitle,
+  reportColumns,
+  type ReportOf,
+} from "./report-fields"
 import type { SheetContext } from "./sheet-part"
 
 /*
@@ -26,7 +32,7 @@ export function useReportRecordName(): SheetContext["recordName"] {
   const title = useValuesTitle()
   const singular = useSingularTitles()
   return useCallback(
-    ({ entry, key, presentation, date, ofPair }) => {
+    ({ entry, presentation, date, ofPair }) => {
       const main = entry.presentation?.attribute
       const dated = standardAttribute(entry, "date")?.name
       const text = title(
@@ -36,7 +42,6 @@ export function useReportRecordName(): SheetContext["recordName"] {
             ? {}
             : { [dated]: date }),
         },
-        key,
         entry
       )
       return ofPair ? `${singular(entry)} ${text}` : text
@@ -105,17 +110,20 @@ export function filterAttribute(
  * measure with the number of its cell.
  */
 export function filterMember(
-  of: { readonly report: CatalogEntryReport; readonly catalog: CatalogIndex },
+  of: ReportOf,
   id: string,
-  words: Parameters<typeof fieldTitle>[2]
+  options: TextOptions
 ): FilterField {
   const measure = of.report.measures.find((one) => one.id === id)
   return measure === undefined
     ? {
-        title: fieldTitle(of.report, { field: id }, words),
+        title: fieldTitle(of, { field: id }, options),
         attribute: filterAttribute(of, id),
       }
-    : { title: words.title(measure), attribute: reportCellAttribute(id) }
+    : {
+        title: elementTitle(of.report, measure, options),
+        attribute: reportCellAttribute(id),
+      }
 }
 
 /** Значення пари `{ type, id }` як посилання на її об'єкт. */

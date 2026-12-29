@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react"
 import { filterFields, reportCellAttribute, type Filter } from "simetra/model"
-import { useCatalogIndex, useTimeZone } from "../../catalog"
+import { useTimeZone } from "../../catalog"
 import {
   ConditionForm,
   KIND_LABELS,
@@ -21,7 +21,7 @@ import {
   type ConditionKind,
   type ListCondition,
 } from "../../list/list-address"
-import { useTexts } from "../../messages"
+import { useTextOptions, useTexts } from "../../messages"
 import { Button } from "../../primitives/button"
 import { Popover } from "../../primitives/popover"
 import { useRowFocus } from "../../primitives/row-focus"
@@ -35,7 +35,7 @@ import {
 } from "../screen-filters"
 import type { ReportScreen } from "../use-report-screen"
 import { isThrough, type FieldChoice, type FieldChoices } from "./field-choice"
-import { FieldWindow, wayText } from "./field-window"
+import { FieldWindow } from "./field-window"
 import {
   asKind,
   MEASURE_KIND_NAMES,
@@ -47,7 +47,7 @@ import {
   type MeasureKind,
 } from "./measure-filter"
 import { RowButton } from "./setting-rows"
-import { NamedSelect } from "./tab-parts"
+import { NamedSelect, useReportOf } from "./tab-parts"
 
 /** One filter as a line: a field, a condition and its value. */
 interface Line {
@@ -96,7 +96,8 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
   const { entry, variant } = screen
   const { message } = useTexts()
   const timezone = useTimeZone()
-  const catalog = useCatalogIndex()
+  const options = useTextOptions()
+  const of = useReportOf(screen)
   const kindsOf = useEditableKinds()
   const next = useRef(0)
   const lineOf = (line: Omit<Line, "id" | "aside">): Line => ({
@@ -107,9 +108,10 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
   const isMeasure = (id: string) => entry.measures.some((one) => one.id === id)
   /** Поле колонкою форми умови; немає — за ним не відібрати. */
   const fieldOf = (id: string): ScreenField | undefined => {
-    const attribute =
-      filterAttribute({ report: entry, catalog }, id) ??
-      choices.find({ field: id })?.attribute
+    const isDeclared = entry.fields.some((one) => one.id === id)
+    // Шлях через закрите людині: умову видно словами, без вибору значення.
+    const isOpen = isDeclared || choices.find({ field: id }) !== undefined
+    const attribute = isOpen ? filterAttribute(of, id) : undefined
     if (attribute === undefined) return undefined
     const column = { name: id, attribute: { ...attribute, name: id } }
     const kinds = kindsOf(column)
@@ -158,14 +160,10 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
     give(left, isLast ? line.field : undefined)
   }
 
-  const words = { title: screen.titleOf, message }
-  const of = { report: entry, catalog }
   const titleOf = (id: string) => {
-    const choice = choices.find({ field: id })
-    const isDeclared = entry.fields.some((one) => one.id === id)
-    return choice === undefined || isDeclared
-      ? filterMember(of, id, words).title
-      : wayText(choice)
+    const { attribute, title } = filterMember(of, id, options)
+    // Назву зниклого пам'ятає збережений варіант: два такі відбори не сплутати.
+    return attribute === undefined ? (screen.nameOf(id) ?? title) : title
   }
   const isBehind = (id: string) => {
     const choice = choices.find({ field: id })
@@ -217,7 +215,7 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
           : createElement(FilterText, {
               filter: line.filter!.where as Filter,
               fieldOf: (id) => ({
-                ...filterMember(of, id, words),
+                ...filterMember(of, id, options),
                 title: titleOf(id),
               }),
             })

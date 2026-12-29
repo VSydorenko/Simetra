@@ -152,7 +152,7 @@ describe("numbering refusals through the command runtime", () => {
       action: "create",
       object,
       id: randomUUID(),
-      values: { owner: env.user, ...values },
+      values: { description: "Item", owner: env.user, ...values },
     })
 
   // На двох довідниках зі спільним нумератором таблиця другого не має

@@ -59,7 +59,7 @@ test("a client's tabs keep the input, and a refused save opens the tab with the 
     await expect(tab("Main")).toHaveAttribute("aria-selected", "true")
     await expect(description).toBeFocused()
     await tab("Contacts").click()
-    await expect(tab(/^Main\b.*needs a correction$/)).toBeVisible()
+    await expect(tab(/^Main\b.*reasons: 1$/)).toBeVisible()
     await expect(phone).toHaveValue("202")
 
     for (const width of [1280, 390]) {

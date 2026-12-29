@@ -32,7 +32,7 @@ import {
   headerColumns,
   refInclude,
   useLineTargets,
-  useRefsReading,
+  useRefsRead,
   type FieldColumn,
 } from "../fields"
 import type { MessageKey } from "simetra/ui/model"
@@ -106,7 +106,8 @@ export interface ListHostProps {
    * `Ref` attributes whose targets come with the rows; by default the
    * single-target ones among the fields a person fills and the declared
    * columns (`list.columns`). Another shown reference, such as the author, is
-   * read apart by the list; with `include` given, it shows the key.
+   * read apart by the list; with `include` given nothing is read apart, and
+   * the cell says that the name could not be read.
    */
   include?: readonly string[]
   /** The key of the row whose record is open beside the list: it is shown as selected. */
@@ -314,8 +315,8 @@ export interface ListRowProps {
   /** The state flags of the object. */
   flags?: readonly RecordFlag[]
   catalog: CatalogIndex
-  /** The targets of the view are not read yet: see `useRefsReading`. */
-  refsReading?: boolean
+  /** How far the targets of the view are read: see `useRefsRead`. */
+  refsRead?: ReturnType<typeof useRefsRead>
   /** The target of a column the view does not include: see `useLineTargets`. */
   targetOf?: ReturnType<typeof useLineTargets>
   /** `page` — the gesture asks for the page: `Ctrl` or `Cmd` was held. */
@@ -469,7 +470,7 @@ export function ListRow(props: ListRowProps): ReactElement {
     lead: props.lead,
     lines,
     catalog: props.catalog,
-    refsReading: props.refsReading,
+    refsRead: props.refsRead,
     targetOf: props.targetOf,
     selected: props.selected,
     isStruck: marked,
@@ -647,7 +648,7 @@ function ListScreen(
   )
   const view = useRows({ object, ...query })
   // Хост той самий для іншої умови чи `include`: це інше читання.
-  const refsReading = useRefsReading(
+  const refsRead = useRefsRead(
     view.status,
     listKey(object, query) + String(query.include)
   )
@@ -877,7 +878,7 @@ function ListScreen(
           folder: folderFlag(entry)?.name,
           flags,
           catalog,
-          refsReading,
+          refsRead,
           targetOf,
           onOpen: pick === undefined ? openCard : pickRow,
           selected:

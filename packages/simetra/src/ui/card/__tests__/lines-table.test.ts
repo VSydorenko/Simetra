@@ -29,6 +29,7 @@ import {
   client,
   reference,
   target,
+  readIn,
 } from "../../__tests__/ref-targets"
 import { takeFocus } from "../focus-handover"
 import {
@@ -60,6 +61,7 @@ vi.mock("../use-new-card-form", async (importOriginal) => {
   }
 })
 /** Скільки разів намальовано редактор кожного імені. */
+const NO_ACCESS = en["value.missing.unavailable"]
 const drawn: string[] = []
 vi.mock("../../fields", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../fields")>()
@@ -186,7 +188,9 @@ async function open(options: Parameters<typeof opened>[0] = {}) {
     shown: (name: string) =>
       rows().map((_, i) => {
         const cell: HTMLElement = at(i, name)
-        return cell instanceof HTMLInputElement ? cell.value : cell.textContent
+        return cell instanceof HTMLInputElement
+          ? readIn(cell)
+          : cell.textContent
       }),
     /** Додає рядок і вводить кількість. */
     add(qty: string) {
@@ -794,24 +798,24 @@ describe("таблиця рядків — показ прихованого", ()
     await o.pick(o.at(0, "client"), "Alpha")
     await o.pick(o.input("client")!, "Alpha")
     await flush()
-    const both = () => [o.input("client")!.value, o.shown("client")[0]]
+    const both = () => [readIn(o.input("client")!), o.shown("client")[0]]
     expect(both()).toEqual(["Alpha", "Alpha"])
     await act(() =>
       o.events.foreignChange(CLIENT, key(11), { title: "Renamed" })
     )
     expect(both()).toEqual(["Renamed", "Renamed"])
     await act(() => o.events.rowRemoved(CLIENT, key(11)))
-    expect(both()).toEqual([key(11), key(11)])
+    expect(both()).toEqual([NO_ACCESS, NO_ACCESS])
   })
 
-  it("цілі, якої немає чи не видно, — ключ, як у полі", async () => {
+  it("цілі, якої немає чи не видно, — «немає доступу», як у полі", async () => {
     const o = await open()
     await fill([{ client: key(99) }])
-    expect(o.shown("client")).toEqual([key(99)])
+    expect(o.shown("client")).toEqual([NO_ACCESS])
     expect(targetReads(o)).toBe(1)
   })
 
-  it("доступ до об'єкта-цілі забрали: у клітинці й полі ключ, назв у документі немає", async () => {
+  it("доступ до об'єкта-цілі забрали: у клітинці й полі «немає доступу», назв у документі немає", async () => {
     const o = await open()
     o.add("1")
     await o.pick(o.at(0, "client"), "Alpha")
@@ -819,8 +823,8 @@ describe("таблиця рядків — показ прихованого", ()
     await flush()
     await act(() => o.events.accessLost())
     await flush()
-    expect(o.shown("client")).toEqual([key(11)])
-    expect(o.input("client")!.value).toBe(key(12))
+    expect(o.shown("client")).toEqual([NO_ACCESS])
+    expect(readIn(o.input("client")!)).toBe(NO_ACCESS)
     expect(document.body.innerHTML).not.toContain("Alpha")
   })
 
@@ -847,7 +851,7 @@ describe("таблиця рядків — показ прихованого", ()
         })
         await flush()
       },
-      both: () => [o.input("client")!.value, o.shown("client")[0]],
+      both: () => [readIn(o.input("client")!), o.shown("client")[0]],
     }
   }
 
@@ -857,7 +861,7 @@ describe("таблиця рядків — показ прихованого", ()
     let back: () => Promise<void> = async () => {}
     await act(async () => void (back = await o.events.accessLost()))
     await flush()
-    expect(both()).toEqual([key(11), key(11)])
+    expect(both()).toEqual([NO_ACCESS, NO_ACCESS])
     await act(() => back())
     await flush()
     expect(both()).toEqual(["Alpha", "Alpha"])
@@ -879,7 +883,7 @@ describe("таблиця рядків — показ прихованого", ()
     o.fake.rightsSnapshot = rights([T])
     await act(() => o.events.rightsNarrowed())
     await flush()
-    expect(both()).toEqual([key(11), key(11)])
+    expect(both()).toEqual([NO_ACCESS, NO_ACCESS])
     o.fake.rightsSnapshot = rights([S, T])
     await act(() => o.events.rightsNarrowed())
     await flush()
@@ -888,7 +892,7 @@ describe("таблиця рядків — показ прихованого", ()
 
   it("рядок цілі з'явився після першого читання: у клітинці й полі та сама назва", async () => {
     const { o, both, reread } = await same(key(14))
-    expect(both()).toEqual([key(14), key(14)])
+    expect(both()).toEqual([NO_ACCESS, NO_ACCESS])
     o.fake.insert(CLIENT, { ref: key(14), org: S, title: "Late" })
     await reread()
     expect(both()).toEqual(["Late", "Late"])
@@ -901,7 +905,7 @@ describe("таблиця рядків — показ прихованого", ()
       // Сервер рядка більше не віддає, сигналу про нього немає.
       o.fake.remove(CLIENT, key(11))
       await reread()
-      expect(both()).toEqual([key(11), key(11)])
+      expect(both()).toEqual([NO_ACCESS, NO_ACCESS])
       o.fake.insert(CLIENT, { ref: key(11), org: S, title: "Alpha" })
       // Наступна хвиля йде не раніше ніж за `REJOIN_JITTER_MS`.
       await act(() => vi.advanceTimersByTimeAsync(3_000))

@@ -1,4 +1,5 @@
 import {
+  reportFields,
   standardElementId,
   type CatalogEntry,
   type CatalogEntryAttribute,
@@ -13,6 +14,7 @@ import {
 } from "../field-choice"
 
 const REPORT = "00000000-0000-4000-8000-000000000001"
+const REGISTER = "00000000-0000-4000-8000-000000000002"
 
 const attribute = (
   name: string,
@@ -70,8 +72,25 @@ function choices(
       ])
     ),
   } as unknown as CatalogIndex
+  const register = {
+    ...{ id: REGISTER, fields: dimensions },
+    virtualTables: [
+      {
+        kind: "turnoversByPeriod",
+        columns: [
+          ...dimensions,
+          ...["period", "recorder"].map((name) =>
+            attribute(name, {
+              id: standardElementId(REGISTER, { logicalName: name }),
+            })
+          ),
+        ],
+      },
+    ],
+  } as unknown as Parameters<typeof reportFields<CatalogEntryAttribute>>[1]
+  const columns = reportFields(report, register, [...catalog.byId.values()])
   return fieldChoices({
-    ...{ report, catalog, depth: 4, hasRecorder: true },
+    ...{ report, catalog, columns, depth: 4, hasRecorder: true },
     isReadable: ({ id }) => id !== "closed",
     titleOf: ({ name, title }) => title?.en ?? name,
     wordOf: (standard, step) => step ?? standard,
@@ -139,20 +158,21 @@ describe("the tree of fields", () => {
   })
 
   it("a field of the developer stands in its place under its own name and id", () => {
-    const from = { source: "source", attribute: "Client" }
+    const from = { source: "source", attribute: "Client", dimension: "Client" }
     const { roots, childrenOf } = choices({}, [
       { id: "f1", name: "buyer", title: { en: "Buyer" }, from: [from] },
       {
         ...{ id: "f2", name: "boss", title: { en: "Boss" } },
         from: [
-          { ...from, through: { object: "client", attribute: "Manager" } },
+          { ...from, through: [{ object: "client", attribute: "Manager" }] },
         ],
       },
     ])
     expect(roots[1]).toMatchObject({ title: "Buyer", field: { field: "f1" } })
     const boss = childrenOf(roots[1]!)[1]!
+    // Назване розробником починає назву шляху наново, а пошук знає й те, що над ним.
     expect(boss).toMatchObject({
-      way: ["Buyer", "Boss"],
+      ...{ way: ["Boss"], also: "Buyer" },
       field: { field: "f2" },
     })
     // Далі шлях іде за реквізитами, а не за `id` оголошення.

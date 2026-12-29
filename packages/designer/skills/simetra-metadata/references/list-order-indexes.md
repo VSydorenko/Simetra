@@ -15,5 +15,6 @@ from the index without sorting the visible set.
   apply plan; it needs no permission, but the table is locked while the
   index builds.
 - A catalog's standard `description` is `NOT NULL DEFAULT ''` and indexed
-  whenever the catalog has it (`descriptionLength` above 0). A command may
-  omit it (the default `''` is stored) but must not send an explicit `null`.
+  whenever the catalog has it (`descriptionLength` above 0). A catalog with
+  `storage` orders by `fileName`, so there `fileName` is indexed instead. A command must
+  give it while the catalog requires it (`descriptionRequired`).

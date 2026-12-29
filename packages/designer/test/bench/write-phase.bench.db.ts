@@ -142,7 +142,7 @@ describe("write phase", () => {
               action: "create",
               object: GAUGE,
               id,
-              values: { org: env.me.org, reading: 0 },
+              values: { description: "Gauge", org: env.me.org, reading: 0 },
             } as Operation)
             row = { id, version: made.operations[0]!.writtenVersion!, n: 0 }
             rows.set(name, row)

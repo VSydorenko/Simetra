@@ -117,6 +117,7 @@ describe("createTestRuntime and addMember", () => {
         const created = await rt.as(a).run({
           action: "create",
           object: ORGANIZATION,
+          values: { description: "Org" },
           creatorMember: {},
         })
         const org = created.operations[0]!.row!.ref as string
@@ -160,6 +161,7 @@ describe("createTestRuntime and addMember", () => {
         const created = await rt.as(a).run({
           action: "create",
           object: ORGANIZATION,
+          values: { description: "Org" },
           creatorMember: {},
         })
         const org = created.operations[0]!.row!.ref as string
@@ -195,6 +197,7 @@ describe("createTestRuntime and addMember", () => {
         const created = await rt.as(a).run({
           action: "create",
           object: ORGANIZATION,
+          values: { description: "Org" },
           creatorMember: {},
         })
         const org = created.operations[0]!.row!.ref as string
@@ -240,6 +243,7 @@ describe("createTestRuntime and addMember", () => {
           const created = await rt.as(a).run({
             action: "create",
             object: ORGANIZATION,
+            values: { description: "Org" },
             creatorMember: {},
           })
           org = created.operations[0]!.row!.ref as string

@@ -120,6 +120,13 @@ export interface StandardColumnDef {
   maxBytes?: number
   /** Код чи номер запису: цифри числа — ім'я, а не величина. */
   identifier?: true
+  /**
+   * The setting of the object that makes an empty or blank value a lack: a
+   * command that leaves it is refused with `fill.required`. Present only while
+   * the setting asks for a value. The database does not hold the rule, so the
+   * column keeps its default.
+   */
+  requiredBy?: string
   title: LocalizedString
 }
 
@@ -135,7 +142,7 @@ export type ReferenceRole =
   | "report.fieldSource"
   /** Вимір чи носій скоупу регістра у значенні `fields[].from`. */
   | "report.dimension"
-  /** Реквізит цілі виміру — другий крок шляху у `fields[].from`. */
+  /** Реквізит цілі попереднього кроку шляху у `fields[].from`. */
   | "report.targetAttribute"
   /** Джерело звіту в `source` показника. */
   | "report.measureSource"
@@ -333,11 +340,12 @@ export interface FoundElementReference {
    */
   owner?: MetadataRef | "users"
   /**
-   * Вимір власника, чия єдина ціль і є тим, чию колонку названо. Файл, що
-   * називає ім'я, цілі виміру не знає — вона в іншому файлі, тож крок робить
-   * стадія 2. Вимір без однієї цілі звітує правило, що володіє полем.
+   * Шлях посилань від власника до того, чию колонку названо: кожне ім'я —
+   * поле попередньої цілі з єдиною ціллю далі. Файл, що називає ім'я, цілей не
+   * знає — вони в інших файлах, тож кроки робить стадія 2. Крок без однієї цілі
+   * звітує правило, що володіє полем.
    */
-  through?: string
+  through?: readonly string[]
   /**
    * Контекст табличної частини: ім'я — колонка цієї ТЧ власника, а не
    * реквізит шапки. Одне загальне розширення стандарту, а не окремий

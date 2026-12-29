@@ -28,7 +28,7 @@ import { isUnknownValue } from "simetra/data"
 import { PageTitle, useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   includedTarget,
-  useRefsReading,
+  useRefsRead,
   HostFieldEditor,
   RefView,
   cardFields,
@@ -349,7 +349,7 @@ function Field(props: {
   /** The person completed what they typed. */
   onCommit(this: void): void
   rowScope: RowScope | null | undefined
-  /** The targets of the card are not read yet: see `useRefsReading`. */
+  /** The targets of the card are not read yet: see `useRefsRead`. */
   refsReading: boolean
   posting: PostingRights | undefined
   needs: FieldNeeds
@@ -1439,7 +1439,7 @@ export function CardScreen(props: {
   const withFields =
     shown !== undefined ||
     (creating && draft.state !== "hidden" && draft.state !== "purged")
-  const refsReading = useRefsReading(card.status)
+  const refsReading = useRefsRead(card.status) === "reading"
   // Відмову вводу людина мусить побачити: поле на той час уже показує інше.
   const [inputLost, setInputLost] = useState(false)
   const leaving = useNavigation().useLeaving()

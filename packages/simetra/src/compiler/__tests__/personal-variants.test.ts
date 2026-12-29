@@ -213,6 +213,7 @@ const REFUSED: Record<string, unknown> = {
   numerator: { kind: "Numerator", name: "Codes" },
   numbering: false,
   descriptionLength: 150,
+  descriptionRequired: false,
   hierarchyType: "None",
   owners: [],
   mainPresentation: "Description",

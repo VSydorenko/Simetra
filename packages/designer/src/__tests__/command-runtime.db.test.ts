@@ -263,7 +263,7 @@ describe("command runtime over the engine target", () => {
           action: "create",
           object: GAUGE_LOG,
           id: log,
-          values: { org: env.me.org, note: "from hook" },
+          values: { description: "Log", org: env.me.org, note: "from hook" },
         })
       },
     })
@@ -525,7 +525,7 @@ describe("command runtime over the engine target", () => {
         action: "create",
         object: GAUGE_LOG,
         id: log,
-        values: { org: env.me.org, note: "seed" },
+        values: { description: "Log", org: env.me.org, note: "seed" },
       })
     ).operations[0]!.row as { version: number }
     const rt = await runtime(fromPgPool(env.direct), {

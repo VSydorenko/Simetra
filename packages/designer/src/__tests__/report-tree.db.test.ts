@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   reportDrillSettings,
-  reportFieldColumns,
+  reportFields,
   reportKeyParts,
   type Filter,
   type ReportNode,
@@ -669,7 +669,7 @@ it("the total of a drill down is the cell of every node of every part", async ()
     }),
     part([["region", "good"]], [["quarter", "month", "batch"]], { filters }),
   ]
-  const columns = reportFieldColumns(
+  const columns = reportFields(
     report(),
     env.catalog.registers!.find((r) => r.id === report().sources[0]!.register)!,
     env.catalog.objects

@@ -136,7 +136,12 @@ describe("reports section of the runtime catalog", () => {
   it("names the column each field and aggregate takes", () => {
     const source = report.sources[0]!.id
     expect(report.fields.map((f) => f.from)).toEqual([
-      [{ source, attribute: "item", column: "item_id" }],
+      [
+        {
+          ...{ source, attribute: "item", column: "item_id" },
+          dimension: stock().fields.find((f) => f.name === "item")!.id,
+        },
+      ],
       // Носій скоупу.
       [{ source, attribute: "org", column: "org_id" }],
     ])

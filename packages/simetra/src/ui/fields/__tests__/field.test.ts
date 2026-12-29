@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { testCatalog } from "../../../data/store/testing/test-runtime"
+import { CatalogProvider } from "../../catalog"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement, useState } from "react"
 import type { RowView } from "simetra/data/react"
@@ -160,20 +162,34 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
   })
 
   const entry = catalogEntry({ presentation: { attribute: "description" } })
+  const NAMELESS = catalogEntry({
+    ...{ id: "00000000-0000-4000-8000-0000000009fe", name: "Nameless" },
+    presentation: undefined,
+  })
   const closed = { key: "k", values: {} }
   it.each<[string, RowView | null, string]>([
-    ["рядка немає", null, "k"],
+    ["рядка немає", null, "no access"],
     [
       "рядок видалено",
       { ...closed, state: "removed" } as unknown as RowView,
-      "k",
+      "no access",
     ],
     [
       "рядок схований",
       { ...closed, state: "hidden" } as unknown as RowView,
-      "k",
+      "",
     ],
-  ])("Ref на об'єкт, %s — ключ", (_, row, expected) => {
+    [
+      "назва порожня",
+      { ...closed, values: { description: null } } as unknown as RowView,
+      "Untitled",
+    ],
+    [
+      "назва із самих пробілів",
+      { ...closed, values: { description: "  " } } as unknown as RowView,
+      "Untitled",
+    ],
+  ])("Ref на об'єкт, %s — ключа не видно", (_, row, expected) => {
     const { container } = render(
       createElement(FieldView, {
         attribute: attr({ type: "Ref" }),
@@ -184,12 +200,48 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     expect(container.textContent).toBe(expected)
   })
 
+  it.each([
+    ["ціль у каталозі", entry.id, "The name could not be read"],
+    ["ціль без головного реквізиту", NAMELESS.id, "Untitled"],
+    [
+      "цілі в каталозі немає",
+      "00000000-0000-4000-8000-0000000009ff",
+      "no access",
+    ],
+  ])(
+    "Ref на об'єкт без target, %s — слова, а не ключ",
+    (_, object, expected) => {
+      const { container } = render(
+        createElement(
+          CatalogProvider,
+          { catalog: testCatalog([entry, NAMELESS]) },
+          createElement(FieldView, {
+            attribute: attr({ type: "Ref", ref: { object, constraint: "c" } }),
+            value: "k",
+          })
+        )
+      )
+      expect(container.textContent).toBe(expected)
+    }
+  )
+
+  it("носій скоупу без кореня в каталозі — «немає доступу», звичайний UUID — як є", () => {
+    const shown = (service?: true) =>
+      render(
+        createElement(FieldView, {
+          attribute: attr({ type: "UUID", ...(service && { service }) }),
+          value: "k",
+        })
+      ).container.textContent
+    expect([shown(true), shown()]).toEqual(["no access", "k"])
+  })
+
   it("Ref на об'єкт, ціль ще читається — нічого", () => {
     const { container } = render(
       createElement(HostFieldView, {
         attribute: attr({ type: "Ref" }),
         value: "k",
-        target: { row: "reading", entry },
+        target: { row: { state: "reading" }, entry },
       })
     )
     expect(container.textContent).toBe("")

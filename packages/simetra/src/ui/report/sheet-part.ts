@@ -23,7 +23,7 @@ import {
   valueText,
   type ValueTextOptions,
 } from "simetra/ui/model"
-import { fieldTitle, reportColumns } from "./report-fields"
+import { fieldTitle, reportColumns, type ReportOf } from "./report-fields"
 import type {
   SheetCell,
   SheetHead,
@@ -234,7 +234,13 @@ export function groupWords(
         const object = ref && `${ref.kind}.${ref.name}`
         const entry = object === null ? undefined : catalog.byRef.get(object)
         if (object === null || entry === undefined)
-          return { type: "ref", label: presentation ?? key, target: null }
+          return {
+            type: "ref",
+            label: presentation?.trim()
+              ? presentation
+              : resolveText("value.missing.unavailable", options),
+            target: null,
+          }
         const ofPair = attributes.get(field)?.pair !== undefined
         return {
           type: "ref",
@@ -294,21 +300,19 @@ export function groupWords(
   }
 }
 
-type Words = Pick<SheetContext, "report" | "title" | "options">
+type Words = Pick<SheetContext, "report" | "catalog" | "title" | "options"> &
+  ReportOf
 
-const groupTitles =
-  ({ report, title, options }: Words) =>
-  (group: ReportNode) =>
-    fieldTitle(report, group, {
-      title,
-      message: (key) => resolveText(key, options),
-    })
+const groupTitles = (context: Words) => (group: ReportNode) =>
+  fieldTitle(context, group, context.options)
 
-const measureTitles = ({ report, title }: Words) => {
+const measureTitles = ({ report, title, options }: Words) => {
   const declared = new Map(report.measures.map((one) => [one.id, one]))
   return (id: string) => {
     const found = declared.get(id)
-    return found === undefined ? id : title(found)
+    return found === undefined
+      ? resolveText("report.goneAccess", options)
+      : title(found)
   }
 }
 

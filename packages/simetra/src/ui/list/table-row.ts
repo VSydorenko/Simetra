@@ -15,6 +15,7 @@ import {
   isObjectRef,
   type FieldColumn,
   type useLineTargets,
+  type useRefsRead,
 } from "../fields"
 import { columnWidth } from "./column-width"
 
@@ -123,8 +124,8 @@ export interface TableRowOptions {
   /** {@link narrowLines} of this row. */
   lines: NarrowLines
   catalog: CatalogIndex
-  /** The targets of the view are not read yet: see `useRefsReading`. */
-  refsReading?: boolean | undefined
+  /** How far the targets of the view are read: see `useRefsRead`. */
+  refsRead?: ReturnType<typeof useRefsRead> | undefined
   /** The target of a column the view does not include: see `useLineTargets`. */
   targetOf?: ReturnType<typeof useLineTargets> | undefined
   selected?: boolean | undefined
@@ -174,12 +175,14 @@ export function tableRow(props: TableRowOptions): ReactElement {
     ...props.columns.map((column) => {
       const ref = column.attribute.ref
       // Колонка поза `include` цілі в рядку не має: її дає окреме читання
-      // хоста, а без нього — ключ.
+      // хоста, а без нього назви тут ніхто не знає.
       const known = row.refs?.[column.name]
       const target =
         known === undefined
           ? props.targetOf?.(column, row.values)
-          : includedTarget(known, props.refsReading === true)
+          : known === null && props.refsRead === "failed"
+            ? ({ state: "unreadable" } as const)
+            : includedTarget(known, props.refsRead === "reading")
       const entry =
         ref !== undefined && isObjectRef(column.attribute)
           ? props.catalog.byId.get(ref.object)

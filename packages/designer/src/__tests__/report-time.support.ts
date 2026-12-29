@@ -262,9 +262,12 @@ function flowLayer(): Layer {
   }
 }
 
-export const heldFlowTarget = () =>
+/** `extend` дає тестові модель, більшу за спільну. */
+export const heldFlowTarget = (
+  extend: (flow: Layer) => Layer = (flow) => flow
+) =>
   heldTarget(
-    () => policyDomain(flowLayer(), principalsLayer()),
+    () => policyDomain(extend(flowLayer()), principalsLayer()),
     async () => ({})
   )
 
@@ -691,6 +694,53 @@ function comparePlaces(a: string, b: string): number {
   return 0
 }
 const isBefore = (a: string, b: string) => comparePlaces(a, b) < 0
+
+/**
+ * Підсумок звіту за документом `document`, звуженого до клітинки `key`: її
+ * нечасові значення — відбори, її періоди звужують відрізок. Момент документа —
+ * з усіх рухів читача у відрізку, а місце сусіда — з тих, що пройшли відбори.
+ */
+export function expectedHeld(
+  seen: readonly Movement[],
+  key: readonly { group: Group; value: string }[],
+  document: string,
+  dates: Dates
+): Record<MeasureName, string> {
+  let { from, to } = dates
+  for (const { group, value } of key) {
+    if (group.field !== "period") continue
+    const end = new Date(after(value, group.step!))
+    end.setUTCDate(end.getUTCDate() - 1)
+    const last = end.toISOString().slice(0, 10)
+    if (from === null || value > from) from = value
+    if (to === null || last < to) to = last
+  }
+  const active = seen.filter((m) => m.active)
+  const isInside = (m: Movement) =>
+    (from === null || dayOf(m.at) >= from) && (to === null || dayOf(m.at) <= to)
+  const placeOf = (of: readonly Movement[], id: string) =>
+    of
+      .filter((m) => m.document === id && isInside(m))
+      .map((m) => JSON.stringify([m.at, KINDS[m.kind], id]))
+      .sort()[0]
+  const place = placeOf(active, document)
+  const passed = active.filter((m) =>
+    key.every(({ group, value }) => timed(group) || valueOf(group, m) === value)
+  )
+  const cells = countedCells(
+    passed.filter((m) => m.document === document && isInside(m)),
+    passed.filter((m) =>
+      isInside(m)
+        ? m.document !== document &&
+          place !== undefined &&
+          isBefore(placeOf(passed, m.document)!, place)
+        : from !== null && dayOf(m.at) < from
+    )
+  )
+  if (place === undefined)
+    for (const name of BALANCES) cells[name] = "?notApplicable"
+  return cells
+}
 
 /** Таблиця: ключі рядків і колонок у порядку показу й клітинка їх перетину. */
 export interface ExpectedSheet {

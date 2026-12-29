@@ -88,6 +88,7 @@ const SERVER_ONLY = [
   "lockActions",
   "filledByHandler",
   "filledByDefault",
+  "blankIsEmpty",
   // Умовне публічне читання клієнту до D2 не передається (Р-D1-12)
   "publicReadPublished",
   "membership",

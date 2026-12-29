@@ -36,8 +36,10 @@ async function seedSales(app: App) {
   })
   const bolt = await make("Product", { description: "Болт", parent })
   const nut = await make("Product", { description: "Гайка" })
+  const country = await make("Country", { description: "Україна" })
   const client = await make("Client", {
     description: "ТОВ «Гранд-Буд»",
+    country,
     owner: app.users.b.id,
   })
   // Видаткову з контрагентом проводять лише з договором
@@ -1117,6 +1119,66 @@ for (const width of [1280, 390])
           () => document.documentElement.scrollWidth - innerWidth
         )
       ).toBe(0)
+      await more("Видалити варіант…")
+      await page.getByRole("button", { name: "Видалити", exact: true }).click()
+    } finally {
+      await context.close()
+    }
+  })
+
+/** Чистить за собою: збережений варіант бачать і сусідні перевірки. */
+for (const width of [1280, 390])
+  test(`a field behind a reference: found, formed, saved (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(
+      browser,
+      app,
+      app.users.b.cookie,
+      width < 760 ? { hasTouch: true, isMobile: true } : {}
+    )
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await choosePeriod(page, "01.03.2025", "31.12.2025")
+      const structure = structureOf(page)
+      const { window, choice } = structure
+      await page.getByRole("button", { name: "Налаштування…" }).click()
+      await structure.select("Клієнт")
+      await structure.press("instead", /^Замінити вибране поле/)
+      await choice.getByRole("searchbox").fill("країна клієнт")
+      await structure.take("Клієнт.Країна")
+      await expect(structure.item("Клієнт.Країна")).toBeVisible()
+      await window.getByRole("button", { name: "Сформувати" }).click()
+      await expect(window).toHaveCount(0)
+      const UKRAINE = ["Україна|12,000", "Болт|7,000", "Гайка|5,000"]
+      const ALL = [
+        ...UKRAINE,
+        ...["порожньо|36,000", "Болт|24,000", "Гайка|12,000"],
+        "Разом|48,000",
+      ]
+      const sorted = async () => (await lines(page)).toSorted()
+      await expect.poll(sorted).toEqual(ALL.toSorted())
+
+      const more = async (item: string) => {
+        await page.getByRole("button", { name: "Інші дії зі звітом" }).click()
+        await page.getByRole("menuitem", { name: item, exact: true }).click()
+      }
+      const name = `За країною ${width}`
+      await more("Зберегти як варіант…")
+      await page.getByRole("textbox", { name: "Назва" }).fill(name)
+      await page.getByRole("button", { name: "Зберегти", exact: true }).click()
+      await expect(page.locator("[data-region=own-variant-name]")).toHaveCount(
+        0
+      )
+      await page.reload()
+      await page.waitForSelector("html[data-hydrated]")
+      await form(page)
+      await expect.poll(sorted).toEqual(ALL.toSorted())
       await more("Видалити варіант…")
       await page.getByRole("button", { name: "Видалити", exact: true }).click()
     } finally {
