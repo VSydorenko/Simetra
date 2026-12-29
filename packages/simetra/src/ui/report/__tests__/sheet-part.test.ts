@@ -380,6 +380,25 @@ describe("several fields in one row", () => {
       "highlight",
       "highlight",
     ])
+
+    // У колонках правило за кожним полем фарбує числа. Мутація: лише за останнім.
+    const across = part([[CLIENT]], [pair(PRODUCT, STORE)], [SUM])
+    for (const [one, color] of [
+      [anchor, "green"],
+      [south, "red"],
+    ] as const) {
+      const table = make({
+        ...across,
+        settings: {
+          ...across.settings,
+          cols: [{ ...pair(PRODUCT, STORE), format: [one] }],
+        },
+      } as never)
+      const painted = table.rows.flatMap(({ cells }) =>
+        cells.flatMap(({ style }) => (style === undefined ? [] : [style]))
+      )
+      expect(new Set(painted)).toEqual(new Set([color]))
+    }
   })
 })
 

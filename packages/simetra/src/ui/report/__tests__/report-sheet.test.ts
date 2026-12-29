@@ -408,6 +408,25 @@ describe("several fields in one row", () => {
     )
   })
 
+  // Мутація: диктор і підпис меню чують лише перше поле.
+  it("the button that folds the row and the menu of its number tell every field", () => {
+    const wide = made(
+      "0",
+      part([{ ...PAIR, rows: [{ field: CLIENT }] }], [], [SUM])
+    )
+    const menuOf = () => [{ id: "own", label: "Own", onSelect: () => {} }]
+    const o = mount({ parts: [wide], menuOf })
+    const row = o.c.querySelector("[data-row-key]")!
+    expect(
+      row.querySelector("[aria-expanded]")!.getAttribute("aria-label")
+    ).toBe("Collapse: Anchor, North")
+    const number = [...row.querySelectorAll("[data-place]")].at(-1)!
+    act(() => void fireEvent.contextMenu(number))
+    expect(
+      document.querySelector('[role="menu"]')!.getAttribute("aria-label")
+    ).toMatch(/^Anchor, North · Sum: /)
+  })
+
   // Мутація: колонок стільки, скільки рівнів.
   it("in columns of their own each field has one; a narrower neighbour leaves it empty", () => {
     const o = mount({ parts: [madeOf(true, COLUMNS)], view: COLUMNS })
