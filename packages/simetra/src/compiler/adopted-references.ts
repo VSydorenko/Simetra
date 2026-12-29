@@ -11,6 +11,7 @@ import type {
 } from "./catalog-command/contracts"
 import { qualified } from "./contracts"
 import { compareStrings, diagnostic, type Diagnostic } from "./diagnostics"
+import type { RenderedUnit } from "./mechanics-units"
 import { PUBLIC } from "./sql/grant-facts"
 import { qualifiedName } from "./sql/identity"
 import type { SqlParser } from "./sql/parse"
@@ -111,6 +112,26 @@ function adoptedReads(
 }
 
 /**
+ * The grant that lets a command check a reference to an adopted table. The
+ * promotion classifier builds the same statement to tell it from a grant of
+ * the application.
+ */
+export function adoptedReferenceGrant(
+  table: Pick<PhysicalTable, "schema" | "name">,
+  columns: readonly string[],
+  parse: SqlParser
+): RenderedUnit {
+  return {
+    ...generatedUnit(
+      `GRANT SELECT (${columns.map(quoteIdent).join(", ")}) ON TABLE ${qualified(table)} TO ${quoteIdent(PLATFORM_ROLES.command)};`,
+      table.schema,
+      parse
+    ),
+    generator: "adoptedReference",
+  }
+}
+
+/**
  * `SELECT` ролі команд на колонки, які читає перевірка посилання: потреба
  * випливає з `Ref`, роль — платформи, тож оголосити грант застосунок не може
  * (`docs/architecture/rights.md` «Посилання на прийняту таблицю»). `USAGE` на
@@ -128,14 +149,9 @@ export function buildAdoptedReferenceUnits(
   )
   return targets
     .map(({ table, columns }): SqlUnit => ({
-      ...generatedUnit(
-        `GRANT SELECT (${columns.map(quoteIdent).join(", ")}) ON TABLE ${qualified(table)} TO ${quoteIdent(PLATFORM_ROLES.command)};`,
-        table.schema,
-        parse
-      ),
+      ...adoptedReferenceGrant(table, columns, parse),
       ownerObjectId: table.origin.objectId,
       module,
-      generator: "adoptedReference",
     }))
     .filter((u) => !verbatim.has(u.identity) && !verbatim.has(`${u.identity}*`))
 }
