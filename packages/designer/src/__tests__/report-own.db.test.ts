@@ -149,6 +149,8 @@ function numbers(
     const next = endOf(value, group.name as Step)
     if (next < end) end = next
   }
+  // Місяць поза кварталом: такого місця в часі немає.
+  if (start >= end) return { opening: 0, receipt: 0, closing: 0 }
   const net = (m: Movement) => (m.type === "Expense" ? -m.cents : m.cents)
   const total = (of: readonly Movement[], value = net) =>
     of.reduce((sum, m) => sum + value(m), 0) / 100
@@ -483,11 +485,35 @@ describe("a filter of a field narrows its rows and all inside, the rows above co
     }
   })
 
-  // Мутація: рядок, який не пройшов, згортають за його власними ключами.
+  // Мутація: рядкам, що не пройшли, сітка теж дописує місяці їхнього кварталу.
+  it("of a period in rows across periods in columns: a month where only the rest moved has no row", async () => {
+    const of = await world()
+    const moved = [
+      of.movement("2024-12-10", 1),
+      of.movement("2025-02-10", 2),
+      of.movement("2025-01-10", 4, { batch: 2 }),
+    ]
+    await seedMovements(env.owner, moved)
+    const { rows, cols } = await checked(
+      of,
+      moved,
+      {
+        rows: branch("good", "month", is("batch", 1)),
+        cols: branch("quarter"),
+      },
+      YEAR
+    )
+    expect(rows).toEqual(["", "A", "A/2025-02"])
+    expect(cols).toEqual(["", "2025-01", "2025-04"])
+  })
+
+  // Мутації: рядок, який не пройшов, згортають за його власними ключами чи
+  // місяцем; внутрішню ознаку судять без зовнішньої, і місяць лишається.
   it("a row above is there with a shown row under it or with numbers of its own", async () => {
     const of = await world()
     const { movement, regions, b } = of
     const third = await insertRow(env.owner, "region", { org_id: of.org })
+    const fourth = await insertRow(env.owner, "region", { org_id: of.org })
     of.names[third] = "R3"
     const at = "2025-01-10"
     const moved = [
@@ -499,6 +525,9 @@ describe("a filter of a field narrows its rows and all inside, the rows above co
       movement(at, -5, { region: regions[1], batch: 2, good: b }),
       // Не пройшло, але число є.
       movement(at, 3, { region: third, batch: 2 }),
+      // Не пройшли й дають нуль за різні місяці.
+      movement(at, 9, { region: fourth, batch: 2 }),
+      movement("2025-02-10", -9, { region: fourth, batch: 2 }),
     ]
     await seedMovements(env.owner, moved)
     const { rows } = await checked(
@@ -508,6 +537,16 @@ describe("a filter of a field narrows its rows and all inside, the rows above co
       YEAR
     )
     expect(rows).toEqual(["", "R1", "R1/A", "R3"])
+    const passed = is("batch", 1)
+    for (const tree of [
+      branch("region", "month", passed),
+      branch("region", "good", passed, "month", is("good", of.a)),
+    ])
+      expect(
+        (await checked(of, moved, { rows: tree }, YEAR)).rows.filter(
+          (key) => !key.includes("/")
+        )
+      ).toEqual(["", "R1", "R3"])
   })
 
   // Мутація: документ і момент непройдених спорожнено.
