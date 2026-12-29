@@ -463,9 +463,8 @@ describe("reportDrillSettings: the rest of the settings", () => {
         parts: [{ rows: [{ ...group, order: own }] }],
         order: order(),
       })
-      // Рушій власного порядку поля ще не вміє (#1716): відмова, а не чужий порядок.
       expect(prepared(by(group))).toMatchObject({
-        error: { path: "settings.parts.0.rows.0.order" },
+        parts: [{ rows: { nodes: [{ group, order: own }] } }],
       })
       const fields = by(group, { order: own })
       expect(fields).toMatchObject({ parts: [{ rows: [group] }], order: own })

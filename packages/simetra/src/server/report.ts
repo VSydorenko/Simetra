@@ -1,6 +1,5 @@
 import {
   LIMIT_REASONS,
-  actingMeasures,
   canonicalReportSettings,
   columnsOf,
   compileFilter,
@@ -9,6 +8,7 @@ import {
   finestPeriodStep,
   formulaMeasures,
   measureClosure,
+  reportActingMeasures,
   reportCellAttribute,
   reportDocumentFilter,
   reportFields,
@@ -76,10 +76,28 @@ export interface ReportChain {
   groups: ReportGroup[]
 }
 
+/** Which counted rows are shown: the filters by measures joined by `and`. */
+export interface ReportHaving {
+  /** The measures it names. */
+  measures: string[]
+  /** Whether it holds over their cells; `null` is a cell without a number. */
+  holds: (cells: Readonly<Record<string, string | null>>) => boolean
+}
+
+/** A field of a tree with what the settings write for it. */
+export interface ReportSideNode {
+  node: readonly number[]
+  group: ReportGroup
+  /** The order of its rows: its own, or that of the part. */
+  order: NonNullable<ReportRequestSettings["order"]>
+  /** Its own filters by measures: a row they drop goes with all under it. */
+  having?: ReportHaving
+}
+
 /** The tree of rows or of columns of a part. */
 export interface ReportSide {
   /** Every node, a parent before its children. */
-  nodes: { node: readonly number[]; group: ReportGroup }[]
+  nodes: ReportSideNode[]
   /** At least one: a tree without fields has the total alone. */
   chains: ReportChain[]
 }
@@ -104,18 +122,15 @@ export interface ReportPart {
   measures: RuntimeReport["measures"]
   /** Whether `measures` need a balance: `opening` or `closing`. */
   balance: boolean
-  order: NonNullable<ReportRequestSettings["order"]>
   /** The filters by fields: these alone say which movements are counted. */
   filters: { where: Filter }[]
-  /** Measures that order the part or filter it: counted, shown or not. */
+  /**
+   * Measures that order the part or one of its fields or filter it: counted,
+   * shown or not.
+   */
   acting: string[]
-  /** The filters by measures joined by `and`: which counted rows are shown. */
-  having?: {
-    /** The measures it names. */
-    measures: string[]
-    /** Whether it holds over their cells; `null` is a cell without a number. */
-    holds: (cells: Readonly<Record<string, string | null>>) => boolean
-  }
+  /** A row they drop stays while a row under it is shown. */
+  having?: ReportHaving
   /** The one document the filters hold the part to. */
   document?: {
     /** `Document.<name>`, as a filter names it. */
@@ -333,11 +348,12 @@ function whereOf(
  * десятковим текстом клітинки.
  */
 function havingOf(
-  trees: readonly Filter[],
+  filters: readonly { where: Filter }[],
   sortLanguage: string
-): Pick<ReportPart, "having"> {
-  if (trees.length === 0) return {}
-  const where = trees.length === 1 ? trees[0]! : { and: [...trees] }
+): { having?: ReportHaving } {
+  if (filters.length === 0) return {}
+  const trees = filters.map(({ where }) => where)
+  const where = trees.length === 1 ? trees[0]! : { and: trees }
   const measures = [...new Set(filterFields(where))]
   return {
     having: {
@@ -405,15 +421,17 @@ function pathReason(
 }
 
 /**
- * Рушій ще не рахує власних відборів і порядку поля: без відмови числа мовчки
- * були б ширші, а рядки — в чужому порядку. Знімає її рушій, що їх уміє (#1716).
+ * Рушій ще не рахує відборів поля за полями: без відмови числа мовчки були б
+ * ширші. Знімає її рушій, що їх уміє (#1716).
  */
-function refuseOwnOfNodes(settings: ReportRequestSettings): void {
+function refuseOwnOfNodes(
+  settings: ReportRequestSettings,
+  isMeasure: (ref: string) => boolean
+): void {
   const nodes = reportWritten(settings).filter(({ at }) => at.length > 2)
-  for (const { at, filters = [], order } of nodes) {
-    if (filters.length > 0) invalid(["settings", ...at, "filters"].join("."))
-    if (order !== undefined) invalid(["settings", ...at, "order"].join("."))
-  }
+  for (const { at, filters } of nodes)
+    if (reportFilterSides(filters, isMeasure).fields.length > 0)
+      invalid(["settings", ...at, "filters"].join("."))
 }
 
 function resolve(
@@ -449,7 +467,8 @@ function resolve(
       ["settings", ...refused.path].join("."),
       refused.reason ?? pathReason(settings, refused.path, fields)
     )
-  refuseOwnOfNodes(settings)
+  const facts = reportMeasureFacts(report)
+  refuseOwnOfNodes(settings, facts.isMeasure)
   const columns = available
     ? fields
     : reportFieldsWithout(
@@ -462,13 +481,22 @@ function resolve(
     attribute: columns.get(field)!.name,
     ...(step === undefined ? {} : { step }),
   })
-  const sideOf = (tree: readonly ReportNode[] | undefined): ReportSide => {
-    const places = reportNodes(tree)
+  const sideOf = (p: number, side: "rows" | "cols"): ReportSide => {
+    const places = reportNodes(settings.parts[p]![side])
     return {
-      nodes: places.map(({ node, chain }) => ({
-        node,
-        group: groupOf(chain.at(-1)!),
-      })),
+      nodes: places.map(({ node, chain }) => {
+        const own = chain.at(-1)!
+        const at = side === "rows" ? ([node] as const) : ([[], node] as const)
+        return {
+          node,
+          group: groupOf(own),
+          order: reportPlace(settings, p, ...at).order,
+          ...havingOf(
+            reportFilterSides(own.filters, facts.isMeasure).measures,
+            catalog.sortLanguage
+          ),
+        }
+      }),
       chains:
         places.length === 0
           ? [{ node: [], groups: [] }]
@@ -509,10 +537,9 @@ function resolve(
       ...(where === undefined ? {} : { where }),
     }
   }
-  const facts = reportMeasureFacts(report)
-  const parts = settings.parts.map((part, p): ReportPart => {
+  const parts = settings.parts.map((_, p): ReportPart => {
     const place = reportPlace(settings, p)
-    const acting = actingMeasures(place, facts.isMeasure)
+    const acting = reportActingMeasures(settings, p, facts.isMeasure)
     const named = [...place.measures, ...acting]
     const needed = measureClosure(named, facts.componentsOf)
     // Раз для всіх читачів: далі відбір за показником судить лише готові рядки.
@@ -521,16 +548,13 @@ function resolve(
       facts.isMeasure
     )
     return {
-      rows: sideOf(part.rows),
-      cols: sideOf(part.cols),
+      rows: sideOf(p, "rows"),
+      cols: sideOf(p, "cols"),
       shown: place.measures,
       measures: report.measures.filter((m) => needed.has(m.id)),
       balance: reportNeedsBalance(named, facts),
-      ...{ order: place.order, filters, acting },
-      ...havingOf(
-        having.map(({ where }) => where),
-        catalog.sortLanguage
-      ),
+      ...{ filters, acting },
+      ...havingOf(having, catalog.sortLanguage),
       ...conditionsOf(filters),
     }
   })

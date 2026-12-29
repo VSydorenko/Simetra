@@ -229,22 +229,19 @@ describe("prepareReport: the resolved form", () => {
 
 // Доки рушій їх не рахує (#1716): мовчки знехтуване дало б ширші числа. Мутації:
 // судять лише рядки; лише корінь дерева; лише налаштування, а не варіант.
-describe("prepareReport: filters and an order of a field", () => {
+describe("prepareReport: a filter of a field by a field", () => {
   const item = () => ({ field: field("item") })
-  const own = {
-    filters: () => [{ where: eq(field("company")) }],
-    order: () => [{ by: field("item"), direction: "asc" as const }],
-  }
+  const filters = () => [{ where: eq(field("company")) }]
 
-  it.each(["filters", "order"] as const)("own %s are refused", (key) => {
-    const node = { ...item(), [key]: own[key]() }
+  it("is refused", () => {
+    const node = { ...item(), filters: filters() }
     const inside = [{ field: field("company"), rows: [node] }]
     expect(run(settings({ parts: [{ rows: inside }] }))).toEqual(
-      refusal(`settings.parts.0.rows.0.rows.0.${key}`)
+      refusal("settings.parts.0.rows.0.rows.0.filters")
     )
     expect(
       run(settings({ parts: [{ rows: [] }, { rows: [], cols: [node] }] }))
-    ).toEqual(refusal(`settings.parts.1.cols.0.${key}`))
+    ).toEqual(refusal("settings.parts.1.cols.0.filters"))
   })
 
   it("so are those of a declared variant; its look goes to no request", () => {
@@ -257,7 +254,7 @@ describe("prepareReport: filters and an order of a field", () => {
         variant: variantId(),
       })
     }
-    expect(answer({ filters: own.filters() })).toEqual(
+    expect(answer({ filters: filters() })).toEqual(
       refusal("settings.parts.0.rows.0.filters")
     )
     const when = {
@@ -711,12 +708,14 @@ describe("prepareReport: what a part has of its own", () => {
       )
     ).parts
     expect(first).toMatchObject({
-      ...{ where: eq("org"), order: [{ by: measure("closing") }] },
+      ...{ where: eq("org") },
+      rows: { nodes: [{ order: [{ by: measure("closing") }] }] },
       acting: [measure("closing")],
     })
     expect(first).not.toHaveProperty("having")
     expect(second).toMatchObject({
-      ...{ where: { and: [eq("org"), eq("item")] }, order },
+      where: { and: [eq("org"), eq("item")] },
+      rows: { nodes: [{ order }] },
       having: { measures: [measure("closing")] },
     })
   })
