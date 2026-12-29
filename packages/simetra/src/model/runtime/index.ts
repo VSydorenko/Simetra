@@ -10,6 +10,7 @@ export * from "./session"
 export * from "./read"
 export * from "./period-selection"
 export * from "./report"
+export { sameValue } from "./same-value"
 export { reportCellAttribute } from "./report-cell"
 export * from "./report-drill"
 export {

@@ -58,7 +58,16 @@ export function FieldWindow(props: {
   onTake(this: void, choice: FieldChoice): void
   onClose(this: void): void
 }): ReactElement {
-  const { title, choices, refusalOf, onTake, onClose } = props
+  const { title, choices, onTake, onClose } = props
+  // Дерево питає кожен рядок на кожен крок стрілки, а відповідь та сама, доки те
+  // саме питання.
+  const refusalOf = useMemo(() => {
+    const known = new Map<string, string | undefined>()
+    return (choice: FieldChoice) => {
+      if (!known.has(choice.key)) known.set(choice.key, props.refusalOf(choice))
+      return known.get(choice.key)
+    }
+  }, [props.refusalOf])
   const { message } = useTexts()
   const [text, setText] = useState("")
   // Обхід глибини не затримує набору: перелік наздоганяє його.

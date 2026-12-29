@@ -679,8 +679,9 @@ describe("the menu of a cell", () => {
     // Документа каталог звіту має, а поля ланцюга розклали б число на один рядок.
     expect(fields.map((one) => one.textContent)).toEqual([
       ...["Store", "Year", "Quarter", "Month", "Day", "Document"],
+      "Another field…",
     ])
-    fireEvent.click(fields.at(-1)!)
+    fireEvent.click(fields.at(-2)!)
     expect(o.started).toEqual([
       {
         ...{ subject: SUBJECT, form: true, derived: true },
@@ -884,7 +885,10 @@ describe("the menu of a cell", () => {
       [...document.querySelectorAll('[data-do^="group:"]')].map(
         (one) => one.textContent
       )
-    ).toEqual(["Year", "Quarter", "Month", "Day", "Document"])
+    ).toEqual([
+      ...["Year", "Quarter", "Month", "Day", "Document"],
+      "Another field…",
+    ])
     fireEvent.keyDown(document.activeElement!, { key: "Escape" })
     fireEvent.keyDown(document.activeElement!, { key: "Escape" })
     await later()
@@ -942,7 +946,7 @@ describe("the menu of a cell", () => {
       [...document.querySelectorAll('[data-do^="group:"]')].map(
         (one) => one.textContent
       )
-    ).toEqual(["Product", "Store", "Day", "Document"])
+    ).toEqual(["Product", "Store", "Day", "Document", "Another field…"])
   })
 
   /** Кількість — залишок: його поруч із двома блоками колонок місяці рядків не дають. */
@@ -979,10 +983,71 @@ describe("the menu of a cell", () => {
       sent = []
       return found
     }
-    expect(await groupsWith(blocks)).toEqual(["Client", "Document"])
+    expect(await groupsWith(blocks)).toEqual([
+      ...["Client", "Document", "Another field…"],
+    ])
     expect(await groupsWith(blocks.slice(0, 1))).toEqual([
       ...["Client", "Store", "Year", "Quarter", "Month", "Day", "Document"],
+      "Another field…",
     ])
+  })
+
+  // Мутації: дерево не питає, чи поле вже має одне значення; дія бере не те місце.
+  it("«Another field…» takes any field, by the rules of the list", async () => {
+    const o = await withMenu()
+    const fields = () =>
+      document.querySelector<HTMLElement>('[data-region="report-fields"]')!
+    const row = (name: string) =>
+      [...fields().querySelectorAll<HTMLElement>('[role="treeitem"]')].find(
+        (one) => one.querySelector(".simetra-tree__name")!.textContent === name
+      )!
+    const last = () => o.started.at(-1)!.choice.settings
+    const find = async (text: string) => {
+      fireEvent.change(fields().querySelector("input")!, {
+        target: { value: text },
+      })
+      await later()
+    }
+    const take = () =>
+      press('[data-region="report-fields"] [data-action="take"]')
+
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    fireEvent.click(
+      within(
+        document.querySelector<HTMLElement>('[data-region="report-drill"]')!
+      ).getByText("Another field…")
+    )
+    await later()
+    expect(row("Client").getAttribute("aria-label")).toBe(
+      `Client. ${en["report.heldField"]}`
+    )
+    await find("buyer title")
+    fireEvent.click(row(PATH_TITLE))
+    await take()
+    expect(fields()).toBeNull()
+    expect(last().parts).toEqual([{ rows: [{ field: BUYER_PATH }] }])
+    expect(last().filters).toEqual([eq(master), eq(anchor)])
+
+    fireEvent.contextMenu(o.cell("Master"))
+    await later()
+    await press('[data-do="group"]')
+    await press('[data-do="group:other"]')
+    expect(row("Client").getAttribute("aria-label")).toBe(
+      `Client. ${en["report.twiceAbove"]}`
+    )
+    await find("buyer title")
+    fireEvent.click(row(PATH_TITLE))
+    await take()
+    expect(last().parts).toEqual([
+      {
+        rows: [
+          { field: CLIENT, rows: [{ field: PRODUCT }, { field: BUYER_PATH }] },
+        ],
+      },
+    ])
+    expect(o.started).toHaveLength(2)
   })
 
   it("an order that another part would refuse is not offered", async () => {

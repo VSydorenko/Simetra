@@ -8,7 +8,12 @@ import {
   type ReactElement,
 } from "react"
 import { useWriter } from "simetra/data/react"
-import { reportName, reportLookOf, type LocalizedString } from "simetra/model"
+import {
+  reportName,
+  reportLookOf,
+  sameValue,
+  type LocalizedString,
+} from "simetra/model"
 import { draftOwner, type MessageKey } from "simetra/ui/model"
 import { QuestionDialog } from "../../card/question-dialog"
 import { useCatalogIndex } from "../../catalog"
@@ -20,6 +25,7 @@ import { Tabs } from "../../primitives/tabs"
 import { screenOf } from "../screen-filters"
 import type { ReportScreen } from "../use-report-screen"
 import { FiltersTab } from "./filter-tabs"
+import { fieldRefusal } from "./field-refusal"
 import { FieldWindow } from "./field-window"
 import { RulesTab, type RuleStart } from "./rules-tab"
 import {
@@ -40,14 +46,13 @@ import {
   REPORT_KEY,
   structureKeyAt,
   structureOf,
-  structureRefusal,
   structureWith,
   withKeys,
   withoutKeys,
   type StructureInsert,
   type StructureItem,
 } from "./structure"
-import { limitText, StructureTree } from "./structure-tree"
+import { StructureTree } from "./structure-tree"
 import { Note, useTableNames } from "./tab-parts"
 import { useFieldChoices, useStructureFaces } from "./use-structure"
 
@@ -166,7 +171,8 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   // помилкове, і без нього форми не буде: мовчки зникнути воно не може.
   const [pending, setPending] = useState<LookRule | null>()
   const isChanged =
-    pending !== undefined || JSON.stringify(draft) !== JSON.stringify(initial)
+    // Порядок ключів не важить: поле, замінене туди й назад, — те саме.
+    pending !== undefined || !sameValue(draft, initial)
   const changed = useRef(isChanged)
   changed.current = isChanged
   const question = useExitQuestion({
@@ -231,23 +237,6 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   }
   const label = `${message("report.settingsTitle")}: ${name}`
   const { name: chosenName, refusal: chosenRefusal } = faceOf(item)
-  /** Чому поле тут не стане; решту налаштувань судить «Сформувати». */
-  const refusedField = (field: Parameters<typeof structureWith>[3]) => {
-    const next = structureWith(parts, item.key, inserting!, field)
-    const why = next && structureRefusal(draft.settings, next.parts)
-    if (why === undefined) return undefined
-    if (why.by !== "duplicate") return limitText(why.by, message)
-    // Нове поле нижче — такого вже досить над ним, вище — воно стоїть під ним.
-    if (!why.across)
-      return message(
-        why.key === next!.selected ? "report.twiceAbove" : "report.twiceBelow"
-      )
-    return message(
-      "side" in item && item.side === "cols"
-        ? "report.twiceRows"
-        : "report.twiceCols"
-    )
-  }
   return createElement(
     Fragment,
     null,
@@ -367,7 +356,9 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       : createElement(FieldWindow, {
           title: message(insertTitle(inserting, item)),
           choices,
-          refusalOf: ({ field }) => field && refusedField(field),
+          refusalOf: ({ field }) =>
+            field &&
+            fieldRefusal(draft.settings, item.key, inserting, field, message),
           onTake: ({ field }) => {
             const next = structureWith(parts, item.key, inserting, field!)!
             setDraft(setStructure(draft, next, true))

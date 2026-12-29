@@ -189,6 +189,21 @@ describe("a chosen field", () => {
   })
 })
 
+// Збережений варіант рівняють і текстом: порядок ключів вузла один.
+it("a field replaced there and back is written as it was", () => {
+  const plain = [
+    { rows: [{ field: PERIOD, step: "month" as const, rows: tree("a") }] },
+  ]
+  const parts = withKeys(plain)
+  const at = structureOf(parts).get(REPORT_KEY)!.children[0]!
+  const [period] = structureOf(parts).get(at)!.children
+  const to = (from: typeof parts, step: "month" | "year") =>
+    structureWith(from, period!, "instead", { field: PERIOD, step })!.parts
+  expect(JSON.stringify(to(to(parts, "year"), "month"))).toBe(
+    JSON.stringify(plain)
+  )
+})
+
 it("the keys are not in the settings: text and data are the same as without them", () => {
   const plain = [{ rows: tree("a(b)"), cols: tree("c") }]
   const parts = withKeys(plain)

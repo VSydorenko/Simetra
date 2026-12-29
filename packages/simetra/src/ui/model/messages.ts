@@ -328,6 +328,8 @@ export const en = {
   "report.drillTitle": "Break down by a field",
   "report.drillNoAccess":
     "This group holds records you have no access to, so there is nothing to break it down by.",
+  "report.otherField": "Another field…",
+  "report.heldField": "Every number here has one value of this field.",
   "report.drillFilters": "The new report is filtered by:",
   "report.drillNoFilters": "The cell adds no filters.",
   "report.openRecord": "Open",
@@ -416,6 +418,8 @@ export const en = {
   "report.hintAbove":
     "Add a field above the selected one, which then stands inside the new one",
   "report.hintRemove": "Take away “{name}”",
+  "report.lastPart":
+    "This list or table cannot be taken away: a report has at least one",
   "report.hintRemoveAll": "Take away “{name}” and the fields inside: {count}",
   "report.hintIn": "Put inside its neighbour",
   "report.hintSwap": "Swap with",
@@ -1005,6 +1009,8 @@ export const uk: Record<MessageKey, string> = {
   "report.drillTitle": "Розшифрувати за полем",
   "report.drillNoAccess":
     "У цій групі записи, до яких немає доступу, тож розшифровки немає.",
+  "report.otherField": "Інше поле…",
+  "report.heldField": "Тут у цього поля лише одне значення.",
   "report.drillFilters": "Відборами стануть:",
   "report.drillNoFilters": "Відборів клітинка не додає.",
   "report.openRecord": "Відкрити",
@@ -1092,6 +1098,8 @@ export const uk: Record<MessageKey, string> = {
   "report.hintAbove":
     "Додати поле над вибраним: вибране стане всередині нового",
   "report.hintRemove": "Вилучити «{name}»",
+  "report.lastPart":
+    "Вилучити не можна: у звіті має бути хоч один список чи таблиця",
   "report.hintRemoveAll": "Вилучити «{name}» разом із полями в ньому: {count}",
   "report.hintIn": "Підпорядкувати сусідові",
   "report.hintSwap": "Поміняти місцями з",

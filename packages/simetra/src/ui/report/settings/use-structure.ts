@@ -22,7 +22,9 @@ import { ITEM_SIGNS, type StructureFace } from "./structure-tree"
 import { useGroupTitles, useReportOf, type TableName } from "./tab-parts"
 
 /** The fields a person may take, by the rights of the moment. */
-export function useFieldChoices({ entry }: ReportScreen): FieldChoices {
+export function useFieldChoices({
+  entry,
+}: Pick<ReportScreen, "entry">): FieldChoices {
   const options = useTextOptions()
   const of = useReportOf({ entry })
   return useMemo(() => {

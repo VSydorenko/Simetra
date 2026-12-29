@@ -173,11 +173,19 @@ export interface StructureChange {
   readonly selected: string
 }
 
+/** Ключі вузла в порядку схеми: збережене налаштування рівняють і текстом. */
+function inOrder({ field, step, rows, ...own }: ReportNode): ReportNode {
+  return {
+    field,
+    ...(step === undefined ? {} : { step }),
+    ...(rows === undefined ? {} : { rows }),
+    ...own,
+  }
+}
+
 /** Поле без дітей не має й ключа `rows`: форма листка одна. */
 function withRows(node: ReportNode, rows: readonly ReportNode[]): ReportNode {
-  const next = { ...node, rows: [...rows] }
-  if (rows.length === 0) delete (next as Partial<ReportNode>).rows
-  return next
+  return inOrder({ ...node, rows: rows.length === 0 ? undefined : [...rows] })
 }
 
 /** Сусіди з місцем `node`, змінені на `change`; решта дерева та сама. */
@@ -366,9 +374,7 @@ export function structureWith(
         if (i !== at) return one
         if (insert === "above") return withRows(node, [one])
         // Ключ і діти лишаються: замінюють поле, а не місце в дереві.
-        const { step: before, ...kept } = one
-        void before
-        return { ...kept, ...group }
+        return inOrder({ ...one, field, step })
       })
     ),
     selected: insert === "above" ? selected : key,
