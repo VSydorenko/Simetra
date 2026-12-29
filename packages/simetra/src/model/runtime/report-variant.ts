@@ -162,6 +162,15 @@ export function fittingReportChoice(
     once(order, ({ by }) => by).filter(({ by }) =>
       stays(by, columns.has(by) || isMeasure(by))
     )
+  /** Свій порядок, від якого нічого не лишилось, порядку вище не вимикає. */
+  const withOrder = <T extends { order?: Order | undefined }>(of: T): T => {
+    if (of.order === undefined || of.order.length === 0) return of
+    const order = orderOf(of.order)
+    if (order.length > 0) return { ...of, order }
+    const next = { ...of }
+    delete next.order
+    return next
+  }
   /** Вимкнені відбори без тих, що вже не діють: чисел вони не міняли. */
   const asideOf = (list: ReportFilters): ReportFilters =>
     list.filter((one) => {
@@ -184,8 +193,7 @@ export function fittingReportChoice(
   >(
     of: T
   ): T => ({
-    ...of,
-    ...(of.order === undefined ? {} : { order: orderOf(of.order) }),
+    ...withOrder(of),
     ...(of.off === undefined ? {} : { off: asideOf(of.off) }),
     ...(of.format === undefined ? {} : { format: rulesOf(of.format) }),
   })
