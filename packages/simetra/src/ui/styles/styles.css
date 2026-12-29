@@ -4448,6 +4448,21 @@
       grid-column: 3 / -1;
     }
 
+    /*
+     * Вибір і дати рівняються верхом: помилка під датою росте вниз і вибору не
+     * зсуває. Вибір опускається на висоту підпису дат.
+     */
+    .simetra-lines__line > .simetra-period,
+    .simetra-lines__line > .simetra-period > .simetra-period__dates {
+      align-items: flex-start;
+    }
+
+    .simetra-lines__line
+      > .simetra-period:has(> .simetra-period__dates)
+      > .simetra-field {
+      margin-top: calc(var(--spacing) * 5.25);
+    }
+
     /* Назва й позначка — по центру полів дат, а не всього блоку з підписами */
     .simetra-lines__line:has(> .simetra-period > .simetra-period__dates)
       > :is(.simetra-report__mark, .simetra-lines__title) {

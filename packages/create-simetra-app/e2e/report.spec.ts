@@ -1431,6 +1431,22 @@ test("a field the code computes in the choice of a field: its object, the mark, 
         }
         await expectAligned()
         await shot("period")
+        if (width === 1280) {
+          // Помилка під датою не зсуває вибір: він лишається в рядку з полями.
+          const to = window.getByRole("textbox", { name: "До" })
+          await to.fill("31.0")
+          await to.press("Tab")
+          await expect(to).toHaveAttribute("aria-invalid", "true")
+          const top = async (one: typeof to) =>
+            Math.round((await one.boundingBox())!.y)
+          const select = window.locator(
+            ".simetra-lines__line > .simetra-period .simetra-select"
+          )
+          expect(await top(select)).toBe(await top(to))
+          await shot("period-unfinished")
+          await to.fill("31.03.2025")
+          await to.press("Tab")
+        }
         await window
           .locator('[data-action="add-filter"]')
           .filter({ visible: true })
