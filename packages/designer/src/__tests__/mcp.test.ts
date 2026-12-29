@@ -802,7 +802,9 @@ describe("simetra mcp", TOOL_PIPELINE, () => {
         name: "Scratch",
         data: { scope: "none" },
       })
-      expectClean(created.out, { allow: ["rights.scope-kind-unread"] })
+      expectClean(created.out, {
+        allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+      })
       const file = join(dir, "catalogs/Scratch/Scratch.meta.json")
       expect(existsSync(file)).toBe(true)
       return { dir, client, file, target: { kind: "Catalog", name: "Scratch" } }
@@ -862,7 +864,9 @@ describe("simetra mcp", TOOL_PIPELINE, () => {
       collection: "attributes",
       element: { name: "note", type: "String", length: 20 },
     })
-    expectClean(r.out, { allow: ["rights.scope-kind-unread"] })
+    expectClean(r.out, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     expect(await readFile(join(dir, CURRENCY), "utf8")).toContain("note")
   })
 
@@ -879,7 +883,9 @@ describe("simetra mcp", TOOL_PIPELINE, () => {
       })
     const results = await Promise.all([add("flagOne"), add("flagTwo")])
     for (const r of results)
-      expectClean(r.out, { allow: ["rights.scope-kind-unread"] })
+      expectClean(r.out, {
+        allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+      })
     const text = await readFile(
       join(dir, "catalogs/Counterparty/Counterparty.meta.json"),
       "utf8"

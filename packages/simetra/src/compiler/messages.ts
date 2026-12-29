@@ -1846,7 +1846,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         : `${owner} declares ${type === undefined ? path : `an element of type "${type}" in ${path}`}, but no screen shows it yet: the value has no effect`
     },
     hint: (p) =>
-      `The compiler checks the value, and it starts to act when #${p.issue} is done (https://github.com/VSydorenko/Simetra/issues/${p.issue}). Remove ${p.key === undefined ? "the object" : "it from the file"}, or leave it until then.`,
+      `The compiler checks the value, and it starts to act when Simetra issue #${p.issue} is done. Remove ${p.key === undefined ? "the object" : "it from the file"}, or leave it until then.`,
   },
   "interface.code-name-undeclared": {
     message: (p) =>
