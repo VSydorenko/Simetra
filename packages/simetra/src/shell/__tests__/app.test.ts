@@ -166,7 +166,7 @@ describe("simetraApp: object form code", () => {
   })
 
   it.each([
-    ["an object without the key", declaring(false), name],
+    ["an object without form code", declaring(false), name],
     ["a name outside the catalog", declaring(true), "Catalog.Nope"],
     ["a catalog without the section", catalog, name],
   ])("refuses an undeclared loader: %s", (_, own, key) => {

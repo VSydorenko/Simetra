@@ -141,7 +141,6 @@ function settledLayer(): Layer {
       kindLabel: "settled",
       scope: "org",
       registerType: "Balance",
-      recorderTypes: [ref("Document", "Settlement")],
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(51_052, "region", "region_id", ref("Catalog", "Region")),

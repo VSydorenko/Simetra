@@ -11,12 +11,6 @@
     "en": "Sales movements"
   },
   "registerType": "Turnover",
-  "recorderTypes": [
-    {
-      "kind": "Document",
-      "name": "GoodsIssue"
-    }
-  ],
   "dimensions": [
     {
       "id": "26e2859e-2f1a-46d2-bf59-ace257d9a46f",

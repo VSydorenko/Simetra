@@ -188,7 +188,6 @@ export type ReferenceRole =
   | "object.numerator"
   /** Реквізит довідника в `membership.user`. */
   | "catalog.membershipUser"
-  | "register.recorder"
   | "document.registerMovement"
   | "posting.register"
   | "posting.registerField"

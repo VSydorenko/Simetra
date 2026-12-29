@@ -33,18 +33,18 @@ Contents:
 Form code is a convenience of the screen. Agents, imports and other writers do
 not run it, so a value that must be right is counted again in `beforeWrite`.
 
-It works on an object with `saveMode: "explicit"` only; the compiler refuses
-`autosave` (`form.change-autosave`), where every field is saved on its own.
+It works on an object saved by the button (`saveMode` `explicit`, the default of
+every kind). The compiler refuses `autosave` (`form.change-autosave`), where
+every field is saved on its own.
 
 ## Declare and wire it
 
-1. In the object's `.meta.json` set the key, and mark an attribute that only
-   the code fills, so that a required one needs no field or column that a person
-   can edit:
-
-   ```json
-   "presentation": { "changeHandler": true }
-   ```
+1. Put `<Name>.form.ts` beside `<Name>.meta.json`, with the form code as its
+   default export. The file alone declares the code: the metadata has no key for
+   it. Only a `Catalog` and a `Document` have a card; beside another kind the file
+   is `form.module-unused`.
+2. In the object's `.meta.json` mark an attribute that only the code fills, so
+   that a required one needs no field or column that a person can edit:
 
    ```json
    {
@@ -57,9 +57,6 @@ It works on an object with `saveMode: "explicit"` only; the compiler refuses
    }
    ```
 
-2. Put `<Name>.form.ts` beside `<Name>.meta.json`, with the form code as its
-   default export. A key without the file is `form.module-missing`, a file
-   without the key is `form.module-undeclared`.
 3. `compile --out <dir>` writes `object-forms.ts`, which imports the files by
    `#metadata/…`. Map it in the application's `package.json` to your metadata
    directory:
@@ -97,7 +94,6 @@ table, in the declared form of the object:
 
 ```json
 "presentation": {
-  "changeHandler": true,
   "form": {
     "elements": [
       { "type": "field", "attribute": "date" },

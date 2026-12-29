@@ -10,12 +10,6 @@
     "uk": "Розрахунки з виконавцями"
   },
   "registerType": "Balance",
-  "recorderTypes": [
-    {
-      "kind": "Document",
-      "name": "ServiceAccrual"
-    }
-  ],
   "dimensions": [
     {
       "id": "59a808b1-879d-47b0-9460-1150c7ea2257",

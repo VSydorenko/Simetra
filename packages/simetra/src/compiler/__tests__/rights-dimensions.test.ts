@@ -212,7 +212,6 @@ describe("access dimensions", () => {
           kindLabel: "region_stock",
           scope: "org",
           registerType: "Turnover",
-          recorderTypes: [ref("Document", "Task")],
           dimensions: [
             {
               id: uuid(6071),

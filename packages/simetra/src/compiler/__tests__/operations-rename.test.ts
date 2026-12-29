@@ -253,24 +253,12 @@ describe("renameElement", () => {
     expect(after.get("documents/Accrual/Accrual.sql")).toBe(
       files.get(SERVICE_ACCRUAL_SQL)
     )
-    expect(json(after, SETTLEMENTS).recorderTypes).toEqual([
-      { kind: "Document", name: "Accrual" },
-    ])
+    // Зв'язок з регістром тримає документ, тож файл регістра не міняється.
+    expect(changed.has(SETTLEMENTS)).toBe(false)
   })
 
   it("renames a document with its form file", async () => {
     const files = readReferenceDomain()
-    const accrual = json(files, SERVICE_ACCRUAL)
-    files.set(
-      SERVICE_ACCRUAL,
-      JSON.stringify({
-        ...accrual,
-        presentation: {
-          ...(accrual.presentation as Json | undefined),
-          changeHandler: true,
-        },
-      })
-    )
     const form = "documents/ServiceAccrual/ServiceAccrual.form.ts"
     files.set(form, "export default {}\n")
     const { result } = await renamed(

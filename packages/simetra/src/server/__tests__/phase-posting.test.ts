@@ -10,15 +10,7 @@ import {
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { failureOf, type Answer } from "./fake-database"
-import {
-  COMPANY,
-  ID,
-  OTHER,
-  PREPARE,
-  catalog,
-  commandObject,
-  sample,
-} from "./fixtures"
+import { COMPANY, ID, OTHER, catalog, commandObject, sample } from "./fixtures"
 import {
   BEGIN,
   OPEN,
@@ -1170,7 +1162,7 @@ describe("the version carrier", () => {
 describe("static refusals of the batch rule", () => {
   const refusal = (input: unknown) => {
     try {
-      prepareInput(docCatalog, input, PREPARE)
+      prepareInput(docCatalog, input)
     } catch (e) {
       if (e instanceof CommandFailure) return e.error
       throw e

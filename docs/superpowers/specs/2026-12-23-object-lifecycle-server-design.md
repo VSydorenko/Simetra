@@ -283,7 +283,7 @@ Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0202](../../adr/0
 ```
 documents/Order/
   Order.meta.json    "events": [ { "event": "filling", "whenChanged": ["customer", "lines.product"] } ],
-                     "presentation": { "changeHandler": true, "fieldStates": true }
+                     "presentation": { "fieldStates": true }
   Order.module.ts    хуки
   Order.form.ts      код форми (модель інтерфейсу §5.11)
   Order.sql          запит рухів
@@ -307,7 +307,7 @@ documents/Order/
 - **Генерована реєстрація** — два файли: серверний з модулями й клієнтський з
   лінивими `import()` форм. Один спільний файл дав би серверному коду шлях у
   браузер. Клієнтський — `object-forms.ts`: `objectForms` за `"<Kind>.<Name>"` для
-  об'єктів клієнтського каталогу з `changeHandler`; застосунок передає його в
+  об'єктів клієнтського каталогу, що мають `X.form.ts` (їхній запис каталогу компілятор позначає `changeHandler`); застосунок передає його в
   `simetraApp(catalog, { forms })`. Шляхи в ньому — `#metadata/…`, бо компілятор не
   знає, де лежить `generated/`: ключ `imports` у `package.json` застосунку веде
   `#metadata/*` до теки метаданих. Серверний — `object-modules.server.ts`: `objectModules` за тим самим ключем для
@@ -329,14 +329,14 @@ documents/Order/
 | `events.when-changed` | шлях невідомий, лінивий реквізит, або ключ не на `filling` | компілятор |
 | `based-on.source-kind`, `based-on.duplicate`, `based-on.filling-missing` | джерело не довідник і не документ; назване двічі; `filling` не оголошено | компілятор |
 | `events.when-changed-autosave` | `whenChanged` на об'єкті `autosave` | компілятор |
-| `form.module-missing`, `form.module-undeclared` | те саме для `X.form.ts` і ключів `presentation` | компілятор |
-| `form.change-autosave` | `changeHandler` на об'єкті `autosave`; `fieldStates` дозволено | компілятор |
+| `form.module-unused` | `X.form.ts` поруч з об'єктом, чий вид картки не має | компілятор |
+| `form.change-autosave` | `X.form.ts` в об'єкта `autosave`; `fieldStates` дозволено | компілятор |
 | `file.unknown-path` | невідомий `.json` у теці об'єкта: читач диска віддає файл компіляторові, а не пропускає. Тести й спільні `.ts` поруч дозволено | компілятор |
 | тип модуля | файл не має `export default` чи віддає не модуль | `tsc` за генерованою мапою |
 | `object-modules.module-missing` | об'єкт каталогу хоста має файл модуля, а в мапі його немає | рантайм: не стартує |
 | `object-modules.no-default` | модуль у мапі порожній: файл не має `export default` | рантайм: не стартує |
 | `object-modules.filling-missing`, `object-modules.filling-undeclared` | `filling` модуля ≠ `events` каталогу хоста, в обидва боки; ключі власних дій судить #582 | рантайм: не стартує |
-| `ui.object-form-missing`, `ui.object-form-undeclared` | об'єкт каталогу з `changeHandler` без завантажувача в `forms`; завантажувач без оголошення | створення застосунку `simetraApp`: не створюється |
+| `ui.object-form-missing`, `ui.object-form-undeclared` | об'єкт каталогу з кодом форми без завантажувача в `forms`; завантажувач об'єкта без коду форми | створення застосунку `simetraApp`: не створюється |
 | `ui.object-form-no-change` | `default` файлу форми не має `change` | браузер: збій завантаження коду ([модель інтерфейсу](2026-11-26-ui-model-design.md) §5.11) |
 | імпорт серверного модуля з `X.form.ts` чи браузерного коду | витік серверного коду | захист імпорту збірки: шаблон поширює його з `src/` на `metadata/` і `generated/` та на файли `*.module.ts` |
 

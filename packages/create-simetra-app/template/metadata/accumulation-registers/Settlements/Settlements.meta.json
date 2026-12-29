@@ -11,16 +11,6 @@
     "en": "Client settlements"
   },
   "registerType": "Balance",
-  "recorderTypes": [
-    {
-      "kind": "Document",
-      "name": "GoodsIssue"
-    },
-    {
-      "kind": "Document",
-      "name": "Payment"
-    }
-  ],
   "dimensions": [
     {
       "id": "097cfb45-d19a-486f-91fe-96e1fdcf8d5a",

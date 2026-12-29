@@ -1650,7 +1650,7 @@ describe("rights write policies", () => {
     // `docs/architecture/rights.md` «Словник дій і граф вимог»: природна
     // `update` константи покриває вставку й оновлення.
     const reference = await compile(readReferenceDomain())
-    expectClean(reference)
+    expectClean(reference, { allow: ["interface.not-shown-yet"] })
     const currency = policiesOf(reference.model!, "default_currency")
     expect([...currency.values()].join(" ")).not.toContain("command_root")
     expect(writesOf(reference.model!, "default_currency")).toEqual(

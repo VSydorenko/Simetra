@@ -912,7 +912,6 @@ function policyLayer(): Layer {
       kindLabel: HOURS_TABLES.movements,
       scope: "org",
       registerType: "Balance",
-      recorderTypes: [ref("Document", "TaskReport")],
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),

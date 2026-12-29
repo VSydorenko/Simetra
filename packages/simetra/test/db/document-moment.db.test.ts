@@ -58,7 +58,7 @@ const db = taggedModelDatabase("doc_moment")
 const OWN_WRITER_ID = uuid(8801)
 const ACT_ID = uuid(8802)
 
-const register = (id: number, name: string, recorders: string[]) => ({
+const register = (id: number, name: string) => ({
   id: uuid(id),
   kind: "AccumulationRegister",
   name,
@@ -66,7 +66,6 @@ const register = (id: number, name: string, recorders: string[]) => ({
   kindLabel: name.toLowerCase(),
   registerType: "Turnover",
   scope: "org",
-  recorderTypes: recorders.map((r) => ({ kind: "Document", name: r })),
   resources: [attribute("qty", { type: "Numeric", precision: 15, scale: 3 })],
 })
 
@@ -93,14 +92,8 @@ const moving = (name: string, registers: string[]) =>
  */
 const documentsLayer = (): Layer => ({
   [PROJECT_FILE]: { timezone: "Europe/Kyiv" },
-  "accumulation-registers/Stock/Stock.meta.json": register(8811, "Stock", [
-    "Receipt",
-    "Transfer",
-  ]),
-  "accumulation-registers/Cash/Cash.meta.json": register(8812, "Cash", [
-    "Transfer",
-    "Issue",
-  ]),
+  "accumulation-registers/Stock/Stock.meta.json": register(8811, "Stock"),
+  "accumulation-registers/Cash/Cash.meta.json": register(8812, "Cash"),
   "documents/Receipt/Receipt.meta.json": moving("Receipt", ["Stock"]),
   "documents/Transfer/Transfer.meta.json": moving("Transfer", [
     "Stock",

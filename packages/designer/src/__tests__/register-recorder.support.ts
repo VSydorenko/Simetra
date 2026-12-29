@@ -117,13 +117,11 @@ export const pricesLayer = (periodicity = "Recorder"): Layer => {
     ...register(99410, PRICES, "prices", {
       periodicity,
       scope: "org",
-      recorderTypes: KINDS.map(document),
       dimensions: [field(99411, "item")],
     }),
     ...register(99460, REGION_PRICES, "region_prices", {
       scope: "org",
       access: [{ attribute: "region", dimension: "region" }],
-      recorderTypes: [document(TARIFF)],
       dimensions: [regionField(99461)],
     }),
     [`documents/${TARIFF}/${TARIFF}.meta.json`]: {
@@ -166,7 +164,6 @@ export const pricesLayer = (periodicity = "Recorder"): Layer => {
     // Без скоупу й вимірів: увесь регістр — один ключ
     ...register(99420, NEWEST, "newest", {
       scope: "none",
-      recorderTypes: [document(NOTICE)],
     }),
     [`documents/${NOTICE}/${NOTICE}.meta.json`]: {
       id: uuid(99450),
@@ -217,12 +214,6 @@ export const pricesLayer = (periodicity = "Recorder"): Layer => {
 export const INDEXATION = "Indexation"
 
 export const indexationLayer = (): Layer => ({
-  "information-registers/Prices/Prices.meta.json": {
-    recorderTypes: [...KINDS, INDEXATION].map((name) => ({
-      kind: "Document",
-      name,
-    })),
-  },
   [`documents/${INDEXATION}/${INDEXATION}.meta.json`]: {
     id: uuid(99480),
     kind: "Document",

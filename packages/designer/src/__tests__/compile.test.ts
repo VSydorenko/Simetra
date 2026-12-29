@@ -161,7 +161,9 @@ describe("readMetadataDir", () => {
     const files = await readMetadataDir(dir)
     expect(files.has("sql-debt.json")).toBe(true)
     expect(files.has("README.md")).toBe(false)
-    expectClean(await compile(files), { allow: ["rights.scope-kind-unread"] })
+    expectClean(await compile(files), {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
   })
   it("reads <base>.functions.json next to its .sql", async () => {
     const dir = await project()

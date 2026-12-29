@@ -49,9 +49,15 @@ function at(value: unknown, pointer: string): unknown {
 /**
  * Пари з боку ідентичності. Перелік цілей у елементі — пара елемента; на
  * корені об'єкта — пара стандартної колонки, по одній на поле-перелік.
+ * Пара реєстратора — у регістра, а називають його документи.
  */
 function identityPairs(model: CompiledModel): Map<string, Carriers> {
   const found = new Map<string, Carriers>()
+  const written = new Set(
+    model.references
+      .filter(({ role }) => role === "document.registerMovement")
+      .map(({ to }) => to.id)
+  )
   for (const object of model.objects) {
     const elements = new Set<string>()
     const standard = new Set<string>()
@@ -66,6 +72,7 @@ function identityPairs(model: CompiledModel): Map<string, Carriers> {
         elements.add((at(object.data, carrier) as { id: string }).id)
       }
     }
+    if (written.has(object.id!)) standard.add("recorder")
     if (elements.size + standard.size > 0) {
       found.set(object.id!, {
         elements: [...elements],

@@ -10,12 +10,6 @@
     "uk": "Доходи й витрати"
   },
   "registerType": "Turnover",
-  "recorderTypes": [
-    {
-      "kind": "Document",
-      "name": "ServiceAccrual"
-    }
-  ],
   "dimensions": [
     {
       "id": "38e851a1-01e0-4c86-ad51-e1b5eed02d39",

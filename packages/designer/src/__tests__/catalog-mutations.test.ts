@@ -179,7 +179,9 @@ describe("mutation tools", TOOL_PIPELINE, () => {
       name: "Scratch",
       data: { scope: "none" },
     })
-    expectClean(created, { allow: ["rights.scope-kind-unread"] })
+    expectClean(created, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     const file = join(dir, "catalogs/Scratch/Scratch.meta.json")
     expect(existsSync(file)).toBe(true)
     const target = { kind: "Catalog", name: "Scratch" }
@@ -226,7 +228,9 @@ describe("mutation tools", TOOL_PIPELINE, () => {
       collection: "attributes",
       element: { name: "note", type: "String", length: 20 },
     })
-    expectClean(r, { allow: ["rights.scope-kind-unread"] })
+    expectClean(r, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     expect(await readFile(join(dir, CURRENCY), "utf8")).toContain("note")
   })
 
@@ -240,7 +244,9 @@ describe("mutation tools", TOOL_PIPELINE, () => {
       })
     const results = await Promise.all([add("flagOne"), add("flagTwo")])
     for (const r of results)
-      expectClean(r, { allow: ["rights.scope-kind-unread"] })
+      expectClean(r, {
+        allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+      })
     const text = await readFile(
       join(dir, "catalogs/Counterparty/Counterparty.meta.json"),
       "utf8"

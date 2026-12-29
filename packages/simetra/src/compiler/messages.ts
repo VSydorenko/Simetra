@@ -1093,7 +1093,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "report.recorder-unavailable": {
     message: () => 'A report over this register cannot name "recorder"',
-    hint: 'Every document in "recorderTypes" of the register must be in the runtime catalog: declare the rights to write the missing document, or remove "recorder" from the variant.',
+    hint: 'Every document that names the register in "registerMovements" must be in the runtime catalog: declare the rights to write the missing document, or remove "recorder" from the variant.',
   },
   "report.recorder-balance": {
     message: () =>
@@ -1833,8 +1833,20 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "interface.subsystem-register-unread": {
     message: (p) =>
-      `${p.kind} "${p.name}" is not in the client catalog: no document of its recorderTypes is there, so the subsystem item would open nothing`,
-    hint: "A subsystem names only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the item.",
+      `${p.kind} "${p.name}" is not in the client catalog: no document that writes it is there, so the subsystem item would open nothing`,
+    hint: "A subsystem names only a register the client catalog carries. Name the register in registerMovements of a document of the client catalog (a project without roles has none there: declare a role), or remove the item.",
+  },
+  "interface.not-shown-yet": {
+    message: (p) => {
+      const [path, type] = String(p.key).split(/\[|\]/)
+      const owner =
+        p.kind === undefined ? "The project" : `${p.kind} "${p.name}"`
+      return p.key === undefined
+        ? `${owner} is declared, but no screen shows an object of this kind yet`
+        : `${owner} declares ${type === undefined ? path : `an element of type "${type}" in ${path}`}, but no screen shows it yet: the value has no effect`
+    },
+    hint: (p) =>
+      `The compiler checks the value, and it starts to act when Simetra issue #${p.issue} is done. Remove ${p.key === undefined ? "the object" : "it from the file"}, or leave it until then.`,
   },
   "interface.code-name-undeclared": {
     message: (p) =>
@@ -1925,25 +1937,15 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? 'Remove "readOnly" from this element.'
           : `Set "filledByCode": true on the attribute if a command, a hook or the form code fills it${p.literal === "none" ? "" : ', or give the attribute a "defaultValue"'}; otherwise remove "readOnly" from this element.`,
   },
-  "form.module-missing": {
+  "form.module-unused": {
     message: (p) =>
-      `${p.kind} "${p.object}" declares presentation.changeHandler, but ${p.expected} does not exist`,
-    hint: (p) =>
-      `The form code of an object lives beside its metadata file. Create ${p.expected}, or remove "changeHandler" from presentation.`,
-  },
-  "form.module-undeclared": {
-    message: (p) =>
-      `${p.kind} "${p.object}" has a form code file, but its metadata does not declare it`,
-    hint: (p) =>
-      p.hasForm === "yes"
-        ? 'Undeclared form code never runs. Add "changeHandler": true to presentation of the object, or delete the file.'
-        : `Form code belongs to an object with a presentation, and a ${p.kind} has none. Delete the file.`,
+      `${p.kind} "${p.object}" has a form code file, but objects of this kind have no card`,
+    hint: "Form code runs on the card of a Catalog or a Document. Delete the file.",
   },
   "form.change-autosave": {
     message: (p) =>
-      `${p.kind} "${p.object}" declares presentation.changeHandler, but its save mode is autosave`,
-    hint: (p) =>
-      `Autosave writes each field on its own, so dependent values cannot come from the form. Set "saveMode": "explicit" on the object (without the key a ${p.kind} takes the default of its kind), or remove "changeHandler" and its file and compute the values in the beforeWrite hook.`,
+      `${p.kind} "${p.object}" has form code (${p.file}), but its save mode is autosave`,
+    hint: 'Autosave writes each field on its own, so dependent values cannot come from the form. Set "saveMode": "explicit" on the object or remove the key, or delete the file and compute the values in the beforeWrite hook.',
   },
   "form.related-list-target": {
     message: (p) =>
@@ -1955,8 +1957,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.related-list-register-unread": {
     message: (p) =>
-      `The related list names ${p.kind} "${p.name}", which is not in the client catalog: no document of its recorderTypes is there`,
-    hint: "A form shows only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the element.",
+      `The related list names ${p.kind} "${p.name}", which is not in the client catalog: no document that writes it is there`,
+    hint: "A form shows only a register the client catalog carries. Name the register in registerMovements of a document of the client catalog (a project without roles has none there: declare a role), or remove the element.",
   },
   "form.report-field-target": {
     message: (p) =>
@@ -2093,8 +2095,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "scope.recorder-mismatch": {
     message: (p) =>
-      `Register scope "${p.scope}" differs from the scope "${p.recorderScope}" of recorder ${p.kind} "${p.name}"`,
-    hint: "A register and all of its recorders share one scope kind.",
+      `Document "${p.document}" of scope "${p.recorderScope}" writes register "${p.name}" of scope "${p.scope}"`,
+    hint: 'A register and every document that writes it share one scope kind. Set the same "scope" in both files, or remove the register from registerMovements and from the movements of the document.',
   },
   "scope.custom-table-column": {
     message: (p) =>
@@ -2975,10 +2977,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         ? "The deletion mark spreads to subordinate rows and in a rights catalog revokes access, so unmarking an owner or parent would silently restore it. Remove owners and set hierarchyType None."
         : "The deletion mark spreads from an owner to its subordinate rows, so they must be markable. Remove owners, or keep these rows in a catalog without this role.",
   },
-  "register.recorder-kind": {
-    message: (p) => `${p.kind} "${p.name}" cannot be a recorder`,
-    hint: "Movements are written by posting, so a recorder must be a document.",
-  },
   "register.dimension-json": {
     message: (p) =>
       `Dimension "${p.name}" of an accumulation register cannot be Json`,
@@ -3041,24 +3039,15 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `The movement query block at line ${p.line} reads accumulation register "${p.register}" (${p.relation}), directly or through a view or function`,
     hint: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement. Every overload of a called function counts: if only another overload reads the register, give the function you call its own name.",
   },
-  "posting.recorder-not-allowed": {
-    message: (p) =>
-      `Register "${p.name}" does not list document "${p.document}" in its recorderTypes`,
-    hint: "Add the document to the register's recorderTypes.",
-  },
-  "posting.recorder-movements-undeclared": {
-    message: (p) =>
-      `Document "${p.document}" is a recorder of register "${p.name}" but does not list it in registerMovements`,
-    hint: "Add the register to the document's registerMovements, or remove the document from the register's recorderTypes.",
-  },
   "register.recorder-types-empty": {
-    message: (p) => `${p.kind} "${p.name}" has no recorderTypes`,
-    hint: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
+    message: (p) => `No document writes ${p.kind} "${p.name}"`,
+    hint: (p) =>
+      `Movements belong to the document that wrote them, so a register without such a document cannot hold a record. Add { "kind": "${p.kind}", "name": "${p.name}" } to registerMovements of a document and declare its movements${p.kind === "InformationRegister" ? ', or set writeMode: "Independent" when the application writes the records itself' : ""}.`,
   },
   "register.recorder-periodicity": {
     message: (p) =>
       `Independent register "${p.name}" has periodicity "Recorder": its records have no document to order them`,
-    hint: 'Periodicity "Recorder" keeps one record per document at its moment, so documents must write the register. Set writeMode: "RecorderSubordinate" and list the documents in recorderTypes, or set periodicity: "Second" on a register that the application writes itself.',
+    hint: 'Periodicity "Recorder" keeps one record per document at its moment, so documents must write the register. Set writeMode: "RecorderSubordinate" and name the register in registerMovements of the documents, or set periodicity: "Second" on a register that the application writes itself.',
   },
   "posting.fields-incomplete": {
     message: (p) => `Movement does not set register fields: ${p.missing}`,
@@ -3464,10 +3453,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.permission-required": {
     message: (p) =>
-      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, or a promotion's access change, delete or update semantics, removal or repair of existing values${
+      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, a scope left without a holder of fullAccess, or a promotion's access change, delete or update semantics, removal or repair of existing values${
         p.access === undefined
           ? ""
-          : `. The plan changes access: ${p.access}. Rule: a change that gives a role or PUBLIC a right it does not have on an existing object, and any access change of a promoted table, is applied only with its access: item allowed`
+          : `. The plan changes access: ${p.access}. Rule: a change that gives a role or PUBLIC a right it does not have on an existing object, any access change of a promoted table, and a rights change that leaves a scope without a holder of fullAccess are applied only with their access: item allowed`
       }`,
     hint: (p) =>
       `Review these items in the plan and allow each one: a step by its id, drift by the word drift, any other item by its token, as the plan prints it.${
@@ -3479,7 +3468,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       }${
         p.access === undefined
           ? ""
-          : " If the access must stay as it is, narrow the grant in the metadata or sql/ and plan again."
+          : " If the access must stay as it is, narrow the grant in the metadata or sql/, keep a fullAccess role assigned in each scope the plan names, and plan again."
       }`,
   },
   "apply.permission-unknown": {
@@ -4146,11 +4135,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     message: (p) =>
       `Rows of the adopted assignment source "${p.source}" carry role keys no role declares in sourceKeys: ${p.keys}${Number(p.more) > 0 ? ` and ${p.more} more` : ""}; these rows grant nothing`,
     hint: "Add the key to sourceKeys of the archetype it stands for, or fix the rows; until then a row with an unknown key gives no rights.",
-  },
-  "plan.rights-full-access-lost": {
-    message: (p) =>
-      `The rights change would leave no fullAccess holder in ${p.scopes}`,
-    hint: "Keep a fullAccess archetype assigned in each affected scope before planning again.",
   },
   "plan.rights-orphans": {
     message: (p) =>

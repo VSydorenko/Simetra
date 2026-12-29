@@ -5,7 +5,7 @@ import {
   type StandardColumnDef,
 } from "simetra/model"
 import { compareStrings } from "../diagnostics"
-import type { ParsedObject } from "./files"
+import { objectKey, type ParsedObject } from "./files"
 
 /**
  * Цілі стандартних посилань (власники, реєстратори, «Користувачі», учасник,
@@ -27,6 +27,37 @@ export interface StandardRefTargets {
   users: MetadataRef | undefined
   membership: ReadonlyMap<string, MetadataRef>
   rightsRoles: ReadonlyMap<string, MetadataRef>
+  /** Реєстратори регістра за ключем регістра (`recordersByRegister`). */
+  recorders: ReadonlyMap<string, readonly MetadataRef[]>
+}
+
+/**
+ * Документи, що пишуть рухи в регістр, — з `registerMovements` документів: інших
+ * оголошень зв'язку немає. Порядок — за `id` документа: від порядку
+ * файлів і від перейменування документа згенерований текст не залежить.
+ */
+function recordersByRegister(
+  objects: readonly ParsedObject[]
+): ReadonlyMap<string, readonly MetadataRef[]> {
+  const recorders = new Map<string, MetadataRef[]>()
+  const sorted = [...objects].sort((a, b) =>
+    compareStrings(a.id ?? "", b.id ?? "")
+  )
+  for (const { kind, name, data } of sorted) {
+    const { registerMovements = [] } = data as {
+      registerMovements?: readonly MetadataRef[]
+    }
+    // Повтор регістра в документі не робить другого реєстратора.
+    const registers = new Set(
+      registerMovements.map((ref) => objectKey(ref.kind, ref.name))
+    )
+    for (const register of registers) {
+      const list = recorders.get(register) ?? []
+      list.push({ kind, name })
+      recorders.set(register, list)
+    }
+  }
+  return recorders
 }
 
 export function standardRefTargets(
@@ -57,7 +88,12 @@ export function standardRefTargets(
       membership.set(source.scopeKind, source.table)
     }
   }
-  return { users: usersRefOf(objects), membership, rightsRoles }
+  return {
+    users: usersRefOf(objects),
+    membership,
+    rightsRoles,
+    recorders: recordersByRegister(objects),
+  }
 }
 
 /**
@@ -107,14 +143,12 @@ export function standardTargetRefs(
   if (column.ref === "rightsRoles") {
     return found(targets.rightsRoles.get(levelOf(data)))
   }
-  const { owners, recorderTypes } = data as Element
-  const refs =
-    column.ref === "owners"
-      ? owners
-      : column.ref === "recorders"
-        ? recorderTypes
-        : []
-  return (refs ?? []) as MetadataRef[]
+  if (column.ref === "recorders") {
+    const { kind, name } = data as MetadataRef
+    return [...(targets.recorders.get(objectKey(kind, name)) ?? [])]
+  }
+  if (column.ref !== "owners") return []
+  return ((data as Element).owners ?? []) as MetadataRef[]
 }
 
 /**

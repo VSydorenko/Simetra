@@ -75,9 +75,9 @@ describe("stage 5: movement sources", () => {
       sql: BLOCK,
       sale: { registerMovements: [] },
     })
-    // Регістр досі називає документ у recorderTypes — зв'язок розірвано з обох боків.
+    // Без оголошення документа регістра не пише ніхто.
     expect(codes(result)).toEqual([
-      ["posting.recorder-movements-undeclared", STOCK_FILE, "/recorderTypes/0"],
+      ["register.recorder-types-empty", STOCK_FILE, ""],
       ["posting.register-undeclared", SALE_SQL, ""],
     ])
     expect(result.diagnostics[1]!.params).toEqual(

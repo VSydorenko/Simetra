@@ -36,7 +36,9 @@ const codes = (result: { diagnostics: { code: string }[] }) =>
 
 async function modelOf(files: ReadonlyMap<string, string>) {
   const compiled = await compile(files)
-  expectClean(compiled, { allow: ["rights.scope-kind-unread"] })
+  expectClean(compiled, {
+    allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+  })
   return compiled.model as CompiledModel
 }
 
@@ -61,7 +63,9 @@ describe("createObject", () => {
       },
       options()
     )
-    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    expectClean(result, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     expect(result.ok).toBe(true)
     expect(result.changes.map((c) => c.path)).toEqual([WAREHOUSE])
 
@@ -181,7 +185,9 @@ describe("addElement", () => {
       },
       options()
     )
-    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    expectClean(result, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     expect(result.ok).toBe(true)
     expect(result.changes.map((c) => c.path)).toEqual([SERVICE_ACCRUAL])
 
@@ -281,7 +287,9 @@ describe("addElement", () => {
       },
       options()
     )
-    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    expectClean(result, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     expect(result.ok).toBe(true)
     expect(result.changes.map((c) => c.path)).toEqual(["project.meta.json"])
 

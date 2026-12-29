@@ -44,7 +44,7 @@ async function namesFile(declared: boolean): Promise<string> {
     }),
   }
   const result = await compile(metaFiles(entries))
-  expectClean(result)
+  expectClean(result, { allow: ["interface.not-shown-yet"] })
   return emitInterfaceNames(result.model!)
 }
 

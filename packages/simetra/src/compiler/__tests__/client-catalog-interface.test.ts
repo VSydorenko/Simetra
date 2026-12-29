@@ -31,7 +31,7 @@ let runtime: RuntimeCatalog
 let client: ClientCatalog
 beforeAll(async () => {
   const result = await compile(interfaceProject())
-  expectClean(result)
+  expectClean(result, { allow: ["interface.not-shown-yet"] })
   model = result.model!
   runtime = buildRuntimeCatalog(model)
   client = buildClientCatalog(runtime, model)
@@ -428,7 +428,7 @@ describe("the field of a required attribute is pinned", () => {
       data.items = []
     })
     const result = await compile(files)
-    expectClean(result)
+    expectClean(result, { allow: ["interface.not-shown-yet"] })
     section = buildClientCatalog(
       buildRuntimeCatalog(result.model!),
       result.model!

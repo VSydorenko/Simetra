@@ -219,7 +219,6 @@ describe("movement query functions", () => {
         kindLabel: "prices",
         periodicity: "Month",
         writeMode: "RecorderSubordinate",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
         dimensions: [
           attribute("item", {
             physicalName: "item_id",
@@ -285,8 +284,6 @@ describe("movement query functions", () => {
         ],
       },
     }
-    const stock = entries[STOCK_FILE] as { recorderTypes: unknown[] }
-    stock.recorderTypes.push({ kind: "Document", name: "Return" })
     expect((await units(entries)).map((u) => [u.schema, u.name])).toEqual([
       ["public", "a_return_stock_movements"],
       ["public", "sale_stock_movements"],
@@ -332,7 +329,6 @@ describe("movement query functions", () => {
       physicalName: "flags",
       kindLabel: "flags",
       writeMode: "RecorderSubordinate",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
       resources: [
         attribute("amount", { type: "Numeric", precision: 15, scale: 2 }),
       ],

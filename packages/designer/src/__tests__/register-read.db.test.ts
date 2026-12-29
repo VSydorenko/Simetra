@@ -91,7 +91,6 @@ const totalFiles = (): Record<string, unknown> => ({
     kindLabel: "total",
     scope: "none",
     registerType: "Balance",
-    recorderTypes: [TALLY],
     resources: [
       {
         id: uuid(9973),

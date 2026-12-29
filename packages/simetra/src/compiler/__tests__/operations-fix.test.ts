@@ -89,7 +89,9 @@ describe("fixFiles", () => {
   it("reconstructs the reference domain", async () => {
     const original = readReferenceDomain()
     const result = await fixFiles(strippedDomain(), options())
-    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    expectClean(result, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     expect(result.ok).toBe(true)
     const fixed = applyChanges(strippedDomain(), result.changes)
 

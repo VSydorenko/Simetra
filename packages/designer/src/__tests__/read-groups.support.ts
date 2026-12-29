@@ -107,7 +107,6 @@ function groupsLayer(): Layer {
       kindLabel: "shipped",
       scope: "org",
       registerType: "Turnover",
-      recorderTypes: [SHIPMENT],
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(9746, "region", "region_id", ref("Catalog", "Region")),

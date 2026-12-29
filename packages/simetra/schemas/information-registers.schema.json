@@ -93,48 +93,6 @@
         "RecorderSubordinate"
       ]
     },
-    "recorderTypes": {
-      "default": [],
-      "description": "Document kinds allowed to write records of this register.",
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "Catalog",
-              "Document",
-              "Enumeration",
-              "InformationRegister",
-              "AccumulationRegister",
-              "Constant",
-              "CustomTable",
-              "PgEnum",
-              "EventSubscription",
-              "RightsSet",
-              "Role",
-              "Numerator",
-              "InterfaceComponent",
-              "Subsystem",
-              "Report"
-            ],
-            "description": "Kind of the referenced metadata object."
-          },
-          "name": {
-            "type": "string",
-            "pattern": "^[A-Z][A-Za-z0-9]*$",
-            "description": "Logical name of the referenced object."
-          }
-        },
-        "required": [
-          "kind",
-          "name"
-        ],
-        "additionalProperties": false,
-        "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
-      }
-    },
     "publicRead": {
       "description": "API role that may read the object: authenticated users or anonymous visitors. A string opens every row; an object { role, published: true } opens only rows marked published. Absent means no public read.",
       "anyOf": [

@@ -480,8 +480,8 @@ describe("messages catalog", () => {
       {
         code: "form.related-list-register-unread",
         params: { kind: "InformationRegister", name: "Rates" },
-        message: ['InformationRegister "Rates"', "recorderTypes"],
-        hint: ["recorderTypes", "remove the element"],
+        message: ['InformationRegister "Rates"', "no document that writes it"],
+        hint: ["registerMovements", "remove the element"],
       },
       {
         code: "form.slot-duplicate",
@@ -641,12 +641,12 @@ describe("messages catalog", () => {
         message: [
           'InformationRegister "Rates"',
           "not in the client catalog",
-          "recorderTypes",
+          "no document that writes it",
         ],
         hint: [
           "only a register the client catalog carries",
           "the item",
-          "recorderTypes",
+          "registerMovements",
         ],
       },
       {
@@ -2138,7 +2138,6 @@ describe("messages catalog", () => {
       "plan.rights-source-unknown-keys",
       { source: "grants", keys: "boss, chief", more: 3 },
     ],
-    ["plan.rights-full-access-lost", { scopes: "global, scope:org:A" }],
     [
       "plan.rights-catalog-entry",
       { kind: "Catalog", name: "Membership", objectId: "m-1" },

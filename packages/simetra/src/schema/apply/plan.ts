@@ -194,12 +194,14 @@ import {
 } from "./state"
 import {
   classifySteps,
+  comparePermissionItems,
   conditionalToPlain,
   foreignChanges,
   lintSteps,
   redefined,
   requiredPermissions,
   stepId,
+  type PermissionItem,
   type PlanAction,
   type PlanStep,
 } from "./steps"
@@ -208,6 +210,7 @@ import {
   objectRefs,
   readRightsSourceFacts,
   rightsCatalogEntries,
+  fullAccessLossItems,
   rightsSourceDiagnostics,
   rightsSourceInput,
   type RightsOrphans,
@@ -1137,6 +1140,7 @@ export async function buildPlan(
   const sources = rightsSourceDiagnostics(rightsFacts)
   if (sources.refusal !== undefined) return refused([sources.refusal])
   const rightsOrphans = rightsFacts.orphans
+  const fullAccessLoss = await fullAccessLossItems(rightsFacts)
 
   // 2д. Свідок цілі під межею плану. Чужий тригер з іменем згенерованого на
   // таблиці провайдера — до гейта й кроків: дрейф його не бачить (таблиця
@@ -1243,6 +1247,7 @@ export async function buildPlan(
       identity,
       targetOwners,
       rightsOrphans,
+      fullAccessLoss,
       storage,
       promotion: transition,
       epochExists: state.status === "applied" && state.rowVersionEpoch,
@@ -1470,7 +1475,10 @@ export async function buildPlan(
   ]
   // Розширення прав — різниця дієвих прав цілі й бажаної тіні, до доказу
   // (платформна спека §6.6)
-  const permissionItems = widenedRights(live.rights, target.rights)
+  const permissionItems = [
+    ...fullAccessLoss,
+    ...widenedRights(live.rights, target.rights),
+  ].sort(comparePermissionItems)
   const permissions = requiredPermissions({
     steps,
     drift,
@@ -1603,6 +1611,8 @@ interface PromotionContext {
   targetOwners: { session: string; owners: ObjectOwner[] }
   /** Сироти прав цілі, прочитані до розгалуження промоції. */
   rightsOrphans: RightsOrphans
+  /** Скоупи, які план лишає без `fullAccess` (`fullAccessLossItems`). */
+  fullAccessLoss: readonly PermissionItem[]
   /** Таблиці об'єктів зі `storage`: бажана модель і застосований стан. */
   storage: { desired: ReadonlySet<string>; applied: ReadonlySet<string> }
   promotion: Extract<TransitionVerdict, { status: "promotion" }>
@@ -2060,9 +2070,12 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     promotion.facts.deleteSemantics,
     removals,
     dataSection,
-    // Права «до» — копія після наміру: до нього її звірено з ціллю, а намір
-    // лише перейменовує й додає колонки (платформна спека §6.6)
-    widenedRights(analysis.rights, target.rights)
+    [
+      ...c.fullAccessLoss,
+      // Права «до» — копія після наміру: до нього її звірено з ціллю, а намір
+      // лише перейменовує й додає колонки (платформна спека §6.6)
+      ...widenedRights(analysis.rights, target.rights),
+    ]
   )
   // Слід кроків двигуна — від копії після наміру, у нових іменах, і
   // перекладається в старі (спека промоції §7.2)

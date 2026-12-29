@@ -451,39 +451,6 @@ export function schemaRefusal(
   return object === undefined ? refusal : withObject(refusal, object)
 }
 
-/**
- * Межі входу рантайму, не більші за сталі T0 (`CommandRuntimeOptions`): стала
- * — це межа схеми, а host може звузити її під свою базу.
- */
-export interface InputLimits {
-  maxBatch: number
-  maxTabularLines: number
-}
-
-/**
- * Перша ТЧ понад зменшену межу — та сама відмова, що й понад сталу в схемі,
- * щоб викликач не розрізняв, яка з меж спрацювала.
- */
-export function tabularOverLimit(
-  object: RuntimeObject,
-  op: RowOperation,
-  max: number
-): CommandError | undefined {
-  if (op.action !== "create" && op.action !== "update") return undefined
-  for (const [name, rows] of Object.entries(op.tabularSections ?? {})) {
-    if (rows.length > max) {
-      return {
-        code: "command.invalid",
-        reason: LIMIT_REASONS.tabularTooLarge,
-        path: name,
-        pathKind: "attribute",
-        object: refOf(object),
-      }
-    }
-  }
-  return undefined
-}
-
 /** Звідки вхід: `run` чи фаза `ctx.run`. */
 type RunLevel = "command" | "nested"
 
@@ -502,14 +469,13 @@ const indexOf = (
 function preparedWriteOf(
   catalog: RuntimeCatalog,
   op: WriteOperation,
-  maxRecords: number,
   place: Pick<CommandError, "operationIndex">
 ): PreparedWrite {
   const register = writableRegisterOf(catalog, op.object)
   const prepared =
     register === undefined
       ? { error: invalid("object", "structural") }
-      : prepareWrite(register, op, maxRecords)
+      : prepareWrite(register, op)
   if (!("error" in prepared)) return prepared
   const { error } = prepared
   throw new CommandFailure({
@@ -525,7 +491,6 @@ function preparedWriteOf(
 export function prepareInput(
   catalog: RuntimeCatalog,
   input: unknown,
-  limits: InputLimits,
   level: RunLevel = "command"
 ): PreparedInput[] {
   let parsed: ReturnType<typeof batchSchema.safeParse>
@@ -540,15 +505,6 @@ export function prepareInput(
   if (!parsed.success) {
     throw new CommandFailure(schemaRefusal(catalog, input, parsed.error, level))
   }
-  // Пакет — лише вхід `run`: фаза `ctx.run` приходить однією операцією, тож
-  // зменшений `maxBatch` хуків не обмежує (їх тримає `BATCH_MAX`,
-  // `server-command.md` «Фази `ctx.run`»).
-  if (Array.isArray(input) && parsed.data.length > limits.maxBatch) {
-    throw new CommandFailure({
-      code: "command.invalid",
-      reason: LIMIT_REASONS.batchTooLarge,
-    })
-  }
   const batch = Array.isArray(input)
   // Статична згортка версій: рання відмова до бази, ті самі факти, що й у фаз.
   const verified = new Map<string, boolean>()
@@ -557,12 +513,7 @@ export function prepareInput(
   const prepared = parsed.data.map((op, i): PreparedFacts | PreparedWrite => {
     if (op.action === "write") {
       keys.push(undefined)
-      return preparedWriteOf(
-        catalog,
-        op,
-        limits.maxTabularLines,
-        indexOf(level, i)
-      )
+      return preparedWriteOf(catalog, op, indexOf(level, i))
     }
     const found = targetOf(catalog, op)
     if ("error" in found) {
@@ -578,8 +529,6 @@ export function prepareInput(
     const fail: (error: CommandError) => never = (error) => {
       throw new CommandFailure(withObject(error, found.object))
     }
-    const over = tabularOverLimit(found.object, op, limits.maxTabularLines)
-    if (over !== undefined) fail(over)
     const ids = rootInput(catalog, found.object, op)
     if ("error" in ids) fail(ids.error)
     if (op.action === "provisionPrincipal") {
@@ -1042,12 +991,7 @@ function nestedPhase(
   try {
     // Пакет — не операція; копія — щоб хук не змінив входу після перевірки.
     if (Array.isArray(operation)) throw new CommandFailure(invalid())
-    ;[op] = prepareInput(
-      tx.state.catalog,
-      structuredClone(operation),
-      tx.state,
-      "nested"
-    )
+    ;[op] = prepareInput(tx.state.catalog, structuredClone(operation), "nested")
   } catch (error) {
     tx.abort(error instanceof CommandFailure ? error.error : invalid())
   }

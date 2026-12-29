@@ -2,6 +2,7 @@ import {
   FILLING_WITHOUT_MODULES,
   FILL_CHANGED_MAX,
   RESPONSE_BUDGET_BYTES,
+  TABULAR_LINES_MAX,
   type FillingContext,
   type ObjectModule,
   type RuntimeCatalog,
@@ -396,7 +397,6 @@ describe("fill: a runtime call of a hook cut at its deadline", () => {
 })
 
 describe("fill: the input before the database", () => {
-  const lines = { lines: [{ ref: ROW, qty: 1 }] }
   const HEX = "abcdefab-cdef-4abc-8def-abcdefabcdef"
   it.each<[string, unknown, object]>([
     [
@@ -533,16 +533,24 @@ describe("fill: the input before the database", () => {
     expect(hook).not.toHaveBeenCalled()
   })
 
-  it("more rows than the limit of the runtime", async () => {
-    const { db, runtime } = await start(undefined, { maxTabularLines: 1 })
+  it("more rows than TABULAR_LINES_MAX", async () => {
+    const { db, runtime } = await start()
     expect(
       await failureOf(
         runtime.fill(session, {
           ...newOrder,
-          tabularSections: { lines: [...lines.lines, { ref: OTHER }] },
+          tabularSections: {
+            lines: Array.from({ length: TABULAR_LINES_MAX + 1 }, () => ({})),
+          },
         })
       )
-    ).toMatchObject({ code: "command.invalid", reason: "tabular-too-large" })
+    ).toEqual({
+      code: "command.invalid",
+      reason: "tabular-too-large",
+      path: "lines",
+      pathKind: "attribute",
+      object: ORDER,
+    })
     expect(db.calls).toEqual([])
   })
 })
@@ -991,11 +999,12 @@ describe("fill: the answer", () => {
     }
   )
 
-  it("more rows than the limit of the runtime is a defect of the hook", async () => {
-    const { runtime, log } = await start(
-      () => ({ tabularSections: { lines: [{}, {}] } }),
-      { maxTabularLines: 1 }
-    )
+  it("more rows than TABULAR_LINES_MAX is a defect of the hook", async () => {
+    const { runtime, log } = await start(() => ({
+      tabularSections: {
+        lines: Array.from({ length: TABULAR_LINES_MAX + 1 }, () => ({})),
+      },
+    }))
     expect(await failureOf(runtime.fill(session, newOrder))).toEqual({
       code: "command.internal",
     })

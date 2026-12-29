@@ -523,9 +523,21 @@ the actor (null for maintenance), reason, and before/after images.
 When applying metadata changes, inspect the plan's `plan.rights-orphans`
 warnings about orphaned role, assignment and delta references; those rows
 grant no matching rights. Clean them with commands ("Rights administration
-commands" below). The plan refuses a code change that would remove
-the last effective `fullAccess` holder with `plan.rights-full-access-lost`. Restore the holder or transfer administration before
-applying that change.
+commands" below).
+
+A code change of a role (for example, `fullAccess` replaced by a list of grants)
+may leave scopes without an effective `fullAccess` holder. The plan then has the
+permission item `access:fullAccess:<hash>`, whose lines name every such scope.
+Check that each of them still has a person who can administer it, for example a
+holder of a role that grants `administerRights`; if it must keep full access,
+assign a `fullAccess` role there first and plan again. If the loss is intended,
+pass the token in `allow`. It covers only this list: one more scope in a later
+plan is a new token. Without it `apply` refuses with `apply.permission-required`.
+A scope that nobody can administer is repaired with `simetra rights-maintenance`
+(`tenantFullAccess`), which needs an assignable role of that level with
+`fullAccess` in the model; otherwise it refuses with `maintenance.role-level`. If
+the model has no such role left, first put it back in the metadata and apply the
+plan.
 
 ## Rights administration commands
 

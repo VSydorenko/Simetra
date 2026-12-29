@@ -31,7 +31,7 @@ import {
   issueReason,
   prepareRead,
 } from "../read"
-import { PREPARE, ID, catalog, commandObject, rootCatalog } from "./fixtures"
+import { ID, catalog, commandObject, rootCatalog } from "./fixtures"
 import { CLIENT, ORGANIZATION } from "./harness"
 
 const refusalOf = (
@@ -39,7 +39,7 @@ const refusalOf = (
   on: RuntimeCatalog = rootCatalog
 ): CommandError | undefined => {
   try {
-    prepareInput(on, input, PREPARE)
+    prepareInput(on, input)
   } catch (e) {
     if (e instanceof CommandFailure) return e.error
     throw e

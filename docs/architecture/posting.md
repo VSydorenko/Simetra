@@ -208,12 +208,14 @@ post]`; позначка проведеного — одна операція `m
 Рухи реєстратора є ⇒ шапка є й `posted = true` — відкладений складений FK
 (`addRecorderInvariant`, `packages/simetra/src/compiler/stages/model.ts`):
 `UNIQUE (id, posted)` шапки; на кожній таблиці рухів з колонками реєстратора
-`recorder_posted` з `CHECK`, на кожну мітку `recorderTypes` генерована
+`recorder_posted` з `CHECK`, на кожну мітку документа-реєстратора генерована
 `rec_<мітка>` з FK `DEFERRABLE INITIALLY DEFERRED` на `(id, posted)` і
 `CHECK` міток. FK судить будь-якого автора на `COMMIT`; `23503` з ім'ям з
-`recorderForeignKeys` (поле `PostingContract` у `packages/simetra/src/compiler/contracts.ts`) — `reopen-without-post`. `registerMovements` документа
-й `recorderTypes` регістра — один факт в обидва боки (`posting.recorder-*`,
-`register.recorder-types-empty`, `packages/simetra/src/compiler/stages/integrity.ts`).
+`recorderForeignKeys` (поле `PostingContract` у `packages/simetra/src/compiler/contracts.ts`) — `reopen-without-post`. Реєстраторів
+регістра компілятор виводить з `registerMovements` документів, у порядку `id`
+документів (`standardRefTargets`,
+`packages/simetra/src/compiler/stages/standard-targets.ts`); регістр, якого не пише
+жоден документ, — `register.recorder-types-empty`.
 
 ## Незмінність проведеного
 

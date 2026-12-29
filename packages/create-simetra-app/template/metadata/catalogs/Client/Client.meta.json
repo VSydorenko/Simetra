@@ -226,17 +226,6 @@
           "direction": "asc"
         }
       ]
-    },
-    "commands": [
-      {
-        "standard": "create",
-        "placement": "bar",
-        "title": {
-          "uk": "Новий клієнт",
-          "en": "New client"
-        },
-        "icon": "plus"
-      }
-    ]
+    }
   }
 }

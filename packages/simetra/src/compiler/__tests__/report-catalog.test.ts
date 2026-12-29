@@ -553,14 +553,7 @@ describe("readHash of a report", () => {
 
   // Стандартні поля звіт має без оголошення, тож їхня форма теж міняє запит.
   it("changes when the document is no longer available", async () => {
-    const found = files({
-      stock: (s) => {
-        s.recorderTypes = [
-          ...(s.recorderTypes as Json[]),
-          { kind: "Document", name: "Receipt" },
-        ]
-      },
-    })
+    const found = files({})
     const register = { kind: "AccumulationRegister", name: "Stock" }
     const file = "documents/Receipt/Receipt.meta.json"
     found.set(

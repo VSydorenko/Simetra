@@ -14,7 +14,7 @@ import {
   uuid,
 } from "./helpers"
 
-/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+/** Документи з `writtenBy` регістра пишуть у нього рухи. */
 const metaFiles = (entries: Record<string, unknown>) =>
   plainMetaFiles(withMovements(entries))
 
@@ -87,7 +87,7 @@ function register(
     physicalName: "stock",
     kindLabel: "stock",
     scope,
-    recorderTypes: recorders,
+    writtenBy: recorders,
     resources: [attribute("qty", { type: "Integer" })],
     ...overrides,
   }
@@ -259,17 +259,7 @@ describe("стадія 4: скоуп", () => {
     })
     expect(result.ok).toBe(false)
     expect(scopeDiagnostics(result)).toEqual([
-      ["scope.recorder-mismatch", "error", STOCK, "/recorderTypes/0"],
-    ])
-  })
-
-  it("recorder that is not a document gets no scope mismatch", async () => {
-    const result = await compileScoped({
-      [CP]: counterparty(),
-      [STOCK]: register("user", [{ kind: "Catalog", name: "Counterparty" }]),
-    })
-    expect(result.diagnostics.map((d) => [d.code, d.pointer])).toEqual([
-      ["register.recorder-kind", "/recorderTypes/0"],
+      ["scope.recorder-mismatch", "error", SALE, "/registerMovements/0"],
     ])
   })
 
@@ -279,7 +269,7 @@ describe("стадія 4: скоуп", () => {
       [STOCK]: register("none", [{ kind: "Document", name: "Sale" }]),
     })
     expect(scopeDiagnostics(result)).toEqual([
-      ["scope.recorder-mismatch", "error", STOCK, "/recorderTypes/0"],
+      ["scope.recorder-mismatch", "error", SALE, "/registerMovements/0"],
     ])
   })
 
