@@ -1416,6 +1416,20 @@ test("a field the code computes in the choice of a field: its object, the mark, 
               .map((one) => Math.round(one.getBoundingClientRect().top))
           )
         if (width === 1280) expect(new Set(tops).size).toBe(1)
+        // Вибір періоду стоїть під вибором умови, за дат і за назви.
+        const expectAligned = async () => {
+          const left = async (selector: string) => {
+            const one = window.locator(selector).filter({ visible: true })
+            return Math.round((await one.first().boundingBox())!.x)
+          }
+          if (width === 1280)
+            expect(
+              await left(
+                ".simetra-lines__line > .simetra-period .simetra-select"
+              )
+            ).toBe(await left(".simetra-lines__line > .simetra-select"))
+        }
+        await expectAligned()
         await shot("period")
         await window
           .locator('[data-action="add-filter"]')
@@ -1440,6 +1454,8 @@ test("a field the code computes in the choice of a field: its object, the mark, 
         await page.getByRole("button", { name: "Налаштування…" }).click()
         await expect(structure.item("Товар.Клас ABC")).toBeVisible()
         await shot("window")
+        await expectAligned()
+        await shot("period-named")
       } finally {
         await context.close()
       }

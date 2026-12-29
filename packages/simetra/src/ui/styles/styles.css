@@ -4424,10 +4424,49 @@
     height: var(--spacing-control-md);
   }
 
-  /* Дати поруч із вибором: їм бракує колонок значення, тож період бере й сусідню */
+  /*
+   * Вибір періоду стоїть у колонці виду умови й за назви, і за дат: інакше він
+   * стрибав би. Дати займають колонки значення.
+   */
   @media (min-width: 620px) {
-    .simetra-lines__line > .simetra-period:has(> .simetra-period__dates) {
+    /*
+     * Остання колонка стала, і кнопка «Прибрати» заповнює її: з `auto` вона в
+     * рядку без кнопки (період) зникала б, і колонки рядків розійшлися б.
+     */
+    .simetra-lines__line {
+      grid-template-columns:
+        auto minmax(0, 1.4fr) calc(var(--spacing) * 37) minmax(0, 2fr)
+        calc(var(--spacing) * 24)
+        max(var(--spacing-control-md), calc(var(--spacing) * 9.5));
+    }
+
+    .simetra-lines__line > .simetra-button[data-part="remove"] {
+      width: 100%;
+    }
+
+    .simetra-lines__line > .simetra-period {
       grid-column: 3 / -1;
+    }
+
+    /* Назва й позначка — по центру полів дат, а не всього блоку з підписами */
+    .simetra-lines__line:has(> .simetra-period > .simetra-period__dates)
+      > :is(.simetra-report__mark, .simetra-lines__title) {
+      align-self: start;
+      height: var(--spacing-control-md);
+      margin-top: calc(var(--spacing) * 5.25);
+    }
+
+    .simetra-lines__line:has(> .simetra-period > .simetra-period__dates)
+      > .simetra-lines__title {
+      display: flex;
+      align-items: center;
+    }
+
+    .simetra-lines__line
+      > .simetra-period
+      > .simetra-period__dates
+      .simetra-field__label {
+      line-height: calc(var(--spacing) * 4);
     }
 
     .simetra-lines__line > .simetra-period > .simetra-period__dates {
