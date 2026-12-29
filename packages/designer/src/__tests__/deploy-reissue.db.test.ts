@@ -435,8 +435,11 @@ describe("the apply runner reissues every model function", () => {
  * найближча прийнята зміна.
  *
  * - Команда довідника × зсув недосяжна через деплой: кожна зміна набору чи
- *   порядку колонок довідника міняє текст `<t>_save` (оракул
+ *   порядку колонок, які ядро віддає, міняє текст `<t>_save` (оракул
  *   `packages/simetra/src/compiler/__tests__/catalog-save-reissue-oracle.test.ts`).
+ *   Виняток — колонка пошуку: текст лишається, і функцію перевидає лише
+ *   раннер. Клітинка «another search column» регресійна: вона зелена й без
+ *   фази.
  */
 
 const NOW = "2031-02-03T04:05:06+00:00"
@@ -458,6 +461,8 @@ interface Variant {
   /** Колонка `alpha` таблиці `reissue_shift` — перед `beta` і `gamma`. */
   alpha: boolean
   amountPrecision: number
+  /** `Code` міняє колонку пошуку довідника: `description_search` → `code_search`. */
+  presentation: "Description" | "Code"
   hoursPrecision: number
   gradePrecision: number
   /** `Memo` — другий реєстратор `TaskHours`: колонка `rec_memo` посеред таблиці рухів. */
@@ -467,6 +472,7 @@ interface Variant {
 const V1: Variant = {
   alpha: true,
   amountPrecision: 30,
+  presentation: "Description",
   hoursPrecision: 10,
   gradePrecision: 10,
   memoRecords: true,
@@ -565,6 +571,7 @@ async function matrixModel(v: Variant): Promise<CompiledModel> {
         ...values,
         [GAUGE_FILE]: {
           ...gauge,
+          mainPresentation: v.presentation,
           attributes: gauge.attributes.map((a) =>
             a.name === "amount" ? { ...a, precision: v.amountPrecision } : a
           ),
@@ -894,6 +901,46 @@ describe("a warm pooled session writes after a deploy exactly like a fresh one",
       before: { write: save("1.5"), row: [{ amount: "1.5000000000" }] },
       after: save(big),
       expected: [{ amount: "1234567890123456789012.5000000000" }],
+    })
+  }, 240_000)
+
+  // Регресійна клітинка: зелена й без фази (шапка розділу)
+  it("regression: catalog command save after another search column replaces the old one", async () => {
+    const save = async (client: pg.Client) => {
+      const id = randomUUID()
+      await env.owner.query(
+        `INSERT INTO public.${GAUGE_TABLE} (id, org_id) VALUES ($1, $2)`,
+        [id, env.actor.org]
+      )
+      const { rows } = await env.owner.query<{ v: string }>(
+        `SELECT version::text AS v FROM public.${GAUGE_TABLE} WHERE id = $1`,
+        [id]
+      )
+      return written(
+        () =>
+          command(
+            client,
+            env.actor.user,
+            { action: "update", object: GAUGE_TABLE, root: id },
+            `SELECT public.${GAUGE_TABLE}_save($1::jsonb, $2::bigint, NULL::jsonb)`,
+            [JSON.stringify({ id, counter: 7 }), rows[0]!.v]
+          ),
+        async () =>
+          (
+            await env.observer.query(
+              `SELECT counter::text AS counter, to_jsonb(g) ->> 'code_search' = lower(code) AS found
+                 FROM public.${GAUGE_TABLE} g WHERE id = $1`,
+              [id]
+            )
+          ).rows
+      )
+    }
+    await cell<{ counter: string; found: boolean | null }[]>({
+      change: { presentation: "Code" },
+      targets: [TARGETS.gaugeSave],
+      before: { write: save, row: [{ counter: "7", found: null }] },
+      after: save,
+      expected: [{ counter: "7", found: true }],
     })
   }, 240_000)
 

@@ -15,8 +15,12 @@ import { uuid } from "./helpers"
  * Оракул недосяжності «команда довідника × зсув колонок» (промоція §7.2).
  * Раннер деплою сам перевидає функції після кроків, тож зсув колонок у
  * теплій сесії на `<t>_save` недосяжний лише доти, доки кожна зміна набору чи
- * порядку колонок довідника міняє ТЕКСТ `<t>_save` (двигун бачить різницю й
- * замінює функцію). typmod і `required` колонок не чіпають — текст стабільний.
+ * порядку колонок, які ядро віддає, міняє ТЕКСТ `<t>_save` (двигун бачить
+ * різницю й замінює функцію). Виняток — нормалізована колонка пошуку: ядро її
+ * не називає, тож текст стабільний. Тепла сесія після такої зміни пише, як
+ * свіжа: це доводить клітинка в
+ * `packages/designer/src/__tests__/deploy-reissue.db.test.ts`. typmod і
+ * `required` набору колонок не чіпають — текст теж стабільний.
  */
 
 type Json = Record<string, unknown>
@@ -120,19 +124,19 @@ describe("<t>_save і набір колонок довідника", () => {
     ["hierarchyType ItemsOnly", (g) => void (g.hierarchyType = "ItemsOnly")],
     ["owners", (g) => void (g.owners = [{ kind: "Catalog", name: "Project" }])],
     ["descriptionLength: 0", (g) => void (g.descriptionLength = 0)],
-    ["mainPresentation: Code", (g) => void (g.mainPresentation = "Code")],
   ]
 
   it.each(changing)("%s змінює текст gauge_save", async (_name, edit) => {
     const v2 = await render(edit)
-    // mainPresentation не міняє колонок, але міняє текст: умова на колонки —
-    // лише для рядків, що заявляють зміну колонок
-    if (_name !== "mainPresentation: Code")
-      expect(v2.tables).not.toBe(base.tables)
+    expect(v2.tables).not.toBe(base.tables)
     expect(v2.save).not.toBe(base.save)
   })
 
   const stable: [string, Edit][] = [
+    [
+      "mainPresentation: Code — інша колонка пошуку",
+      (g) => void (g.mainPresentation = "Code"),
+    ],
     [
       "Numeric: precision і scale вгору",
       (g) => {
@@ -160,8 +164,8 @@ describe("<t>_save і набір колонок довідника", () => {
 
   it.each(stable)("%s лишає текст gauge_save тим самим", async (name, edit) => {
     const v2 = await render(edit)
-    // Не порожній рядок: колонки справді змінилися (typmod/NOT NULL), інакше
-    // порівняння тексту було б порожнім
+    // Не порожній рядок: колонки справді змінилися (typmod, NOT NULL чи колонка
+    // пошуку), інакше порівняння тексту було б порожнім
     expect(v2.tables).not.toBe(base.tables)
     expect(v2.save).toBe(base.save)
   })
