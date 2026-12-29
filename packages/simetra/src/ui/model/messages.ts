@@ -328,6 +328,8 @@ export const en = {
   "report.drillTitle": "Break down by a field",
   "report.drillNoAccess":
     "This group holds records you have no access to, so there is nothing to break it down by.",
+  "report.otherField": "Another field…",
+  "report.heldField": "Every number here has one value of this field.",
   "report.drillFilters": "The new report is filtered by:",
   "report.drillNoFilters": "The cell adds no filters.",
   "report.openRecord": "Open",
@@ -417,6 +419,8 @@ export const en = {
   "report.hintAbove":
     "Add a field above the selected one, which then stands inside the new one",
   "report.hintRemove": "Take away “{name}”",
+  "report.lastPart":
+    "This list or table cannot be taken away: a report has at least one",
   "report.hintRemoveAll": "Take away “{name}” and the fields inside: {count}",
   "report.hintIn": "Put inside its neighbour",
   "report.hintSwap": "Swap with",
@@ -436,6 +440,7 @@ export const en = {
   "report.pairPeriod": "A period does not stand together with another field.",
   "report.pairDocument": "A document may only stand first.",
   "report.twiceAbove": "This field already stands above.",
+  "report.twiceInside": "This field already stands right inside this one.",
   "report.twiceBelow": "This field already stands below.",
   "report.twiceRows": "This field is already in the rows of this table.",
   "report.twiceCols": "This field is already in the columns of this table.",
@@ -444,14 +449,37 @@ export const en = {
   "report.wholeNote": "acts on every list and table",
   "report.fieldOf": "Field",
   "report.replaceMore": "Replace…",
-  "report.fieldNote":
-    "Its order, filters and formatting are those of the whole report.",
+  "report.fieldFilters":
+    "The period and the filters of a higher level act here too. Those below are added, for this field and what is inside it only; the totals of a higher level do not change.",
+  "report.placeRules":
+    "The rules of a higher level act here too. Those below are added.",
+  "report.orderOf": "Order “{name}”",
+  "report.orderAsList": "as the list",
+  "report.orderAsTable": "as the table",
+  "report.nameAsc": "by name, A to Z",
+  "report.nameDesc": "by name, Z to A",
+  "report.timeAsc": "by time, the oldest first",
+  "report.timeDesc": "by time, the newest first",
+  "report.selfAsc": "by itself, ascending",
+  "report.selfDesc": "by itself, descending",
+  "report.moreFirst": "{name}: the greatest first",
+  "report.lessFirst": "{name}: the least first",
   "report.rowsNote":
     "The fields the table lays the numbers out by in its rows stand here.",
   "report.colsNote":
     "The fields the table lays the numbers out by in its columns stand here.",
   "report.unavailable":
     "The field is not in the program any more or is closed to you.",
+  "report.filterByField": "Filter by a field",
+  "report.noFilterBy": "Nothing can be filtered by this field.",
+  "report.listFilters":
+    "The period and the filters of the whole report act here too. Those below are added, for this list only.",
+  "report.tableFilters":
+    "The period and the filters of the whole report act here too. Those below are added, for this table only.",
+  "report.ownOrder": "An order of its own, not that of the whole report",
+  "report.byName": "by name",
+  "report.closedLeftOut":
+    "Rows you have no access to are left out of the report.",
   "report.noFields": "no fields yet",
   "report.structureOf": "Structure of the report",
   "report.markMeasures": "measures of its own",
@@ -502,14 +530,12 @@ export const en = {
   "report.totalBottom": "at the bottom",
   "report.totalTop": "at the top",
   "report.rules": "Formatting",
-  "report.filtersNote":
-    "A filter narrows the numbers. One marked “on the screen” stands beside the report.",
   "report.measuresNote":
     "Mark the measures to show; the arrows set the order of their columns.",
   "report.rulesNote":
     "A rule colours the numbers its condition holds for. The last such rule wins.",
   "report.onScreen": "on the screen",
-  "report.addFilter": "+ Filter by a field…",
+  "report.addFilter": "Filter by a field…",
   "report.measure": "Measure",
   "report.bound": "Value",
   "report.style": "Style",
@@ -543,7 +569,7 @@ export const en = {
   "report.tooManyBranches":
     "Too many fields stand side by side. In every table each of them in the rows is counted with each in the columns, and all tables together may have 16 such pairs. Remove a field that stands beside others, or a table.",
   "report.computedObjects":
-    "The field “{field}” can be worked out for at most {limit} records, and the report has more. Add a filter by “{object}” or remove this field. A filter by the field itself does not lower this number.",
+    "The field “{field}” can be worked out for at most {limit} records, and the report has more. Add a filter by “{object}” to the whole report or to the table, or remove this field. A filter by the field itself, or one of a field, does not lower this number.",
   "report.computedFields":
     "The application can work out at most {limit} different fields in one report, and “{field}” is one more. Remove this field or another one like it.",
   "report.computedFailed":
@@ -1009,6 +1035,8 @@ export const uk: Record<MessageKey, string> = {
   "report.drillTitle": "Розшифрувати за полем",
   "report.drillNoAccess":
     "У цій групі записи, до яких немає доступу, тож розшифровки немає.",
+  "report.otherField": "Інше поле…",
+  "report.heldField": "Тут у цього поля лише одне значення.",
   "report.drillFilters": "Відборами стануть:",
   "report.drillNoFilters": "Відборів клітинка не додає.",
   "report.openRecord": "Відкрити",
@@ -1097,6 +1125,8 @@ export const uk: Record<MessageKey, string> = {
   "report.hintAbove":
     "Додати поле над вибраним: вибране стане всередині нового",
   "report.hintRemove": "Вилучити «{name}»",
+  "report.lastPart":
+    "Вилучити не можна: у звіті має бути хоч один список чи таблиця",
   "report.hintRemoveAll": "Вилучити «{name}» разом із полями в ньому: {count}",
   "report.hintIn": "Підпорядкувати сусідові",
   "report.hintSwap": "Поміняти місцями з",
@@ -1114,6 +1144,7 @@ export const uk: Record<MessageKey, string> = {
   "report.pairPeriod": "Період не стоїть разом з іншим полем.",
   "report.pairDocument": "Документ може стояти лише першим.",
   "report.twiceAbove": "Це поле вже є вище.",
+  "report.twiceInside": "Це поле вже стоїть просто в цьому.",
   "report.twiceBelow": "Це поле вже є нижче.",
   "report.twiceRows": "Це поле вже є в рядках цієї таблиці.",
   "report.twiceCols": "Це поле вже є в колонках цієї таблиці.",
@@ -1122,12 +1153,35 @@ export const uk: Record<MessageKey, string> = {
   "report.wholeNote": "діє на всі списки й таблиці",
   "report.fieldOf": "Поле",
   "report.replaceMore": "Замінити…",
-  "report.fieldNote": "Порядок, відбір і оформлення — як у всього звіту.",
+  "report.fieldFilters":
+    "Період і відбори вищого рівня діють і тут. Нижче — додаткові, лише для цього поля й того, що в ньому; підсумки вищого рівня не зміняться.",
+  "report.placeRules": "Правила вищого рівня діють і тут. Нижче — додаткові.",
+  "report.orderOf": "Упорядкувати «{name}»",
+  "report.orderAsList": "як у списку",
+  "report.orderAsTable": "як у таблиці",
+  "report.nameAsc": "за назвою, від А до Я",
+  "report.nameDesc": "за назвою, від Я до А",
+  "report.timeAsc": "за часом, спершу давніші",
+  "report.timeDesc": "за часом, спершу новіші",
+  "report.selfAsc": "за значенням, за зростанням",
+  "report.selfDesc": "за значенням, за спаданням",
+  "report.moreFirst": "{name}: спершу більші",
+  "report.lessFirst": "{name}: спершу менші",
   "report.rowsNote":
     "Тут стоять поля, за якими таблиця розкладає числа по рядках.",
   "report.colsNote":
     "Тут стоять поля, за якими таблиця розкладає числа по колонках.",
   "report.unavailable": "Поля вже немає в програмі або воно вам закрите.",
+  "report.filterByField": "Відбір за полем",
+  "report.noFilterBy": "За цим полем відібрати не можна.",
+  "report.listFilters":
+    "Період і відбори всього звіту діють і тут. Нижче — додаткові, лише для цього списку.",
+  "report.tableFilters":
+    "Період і відбори всього звіту діють і тут. Нижче — додаткові, лише для цієї таблиці.",
+  "report.ownOrder": "Свій порядок, а не як у всього звіту",
+  "report.byName": "за назвою",
+  "report.closedLeftOut":
+    "Рядки, до яких у вас немає доступу, у звіт не входять.",
   "report.noFields": "полів ще немає",
   "report.structureOf": "Структура звіту",
   "report.markMeasures": "свої показники",
@@ -1178,14 +1232,12 @@ export const uk: Record<MessageKey, string> = {
   "report.totalBottom": "знизу",
   "report.totalTop": "згори",
   "report.rules": "Оформлення",
-  "report.filtersNote":
-    "Відбір звужує числа. Позначений «на екрані» стоїть поруч зі звітом.",
   "report.measuresNote":
     "Позначте показники, які показувати; стрілки задають порядок колонок.",
   "report.rulesNote":
     "Правило фарбує числа, для яких виконано умову. З кількох діє останнє.",
   "report.onScreen": "на екрані",
-  "report.addFilter": "+ Відбір за полем…",
+  "report.addFilter": "Відбір за полем…",
   "report.measure": "Показник",
   "report.bound": "Значення",
   "report.style": "Стиль",
@@ -1218,7 +1270,7 @@ export const uk: Record<MessageKey, string> = {
   "report.tooManyBranches":
     "Забагато полів стоїть поруч. У кожній таблиці кожне таке поле рядків рахується з кожним полем колонок, а в усіх таблицях разом таких пар може бути 16. Приберіть поле, що стоїть поруч з іншими, або таблицю.",
   "report.computedObjects":
-    "Поле «{field}» можна порахувати щонайбільше для {limit} записів, а у звіті їх більше. Додайте відбір за «{object}» або приберіть це поле. Відбір за самим полем цього числа не зменшує.",
+    "Поле «{field}» можна порахувати щонайбільше для {limit} записів, а у звіті їх більше. Додайте відбір за «{object}» усьому звіту чи таблиці або приберіть це поле. Відбір за самим полем чи відбір у полі цього числа не зменшує.",
   "report.computedFields":
     "Застосунок може порахувати щонайбільше {limit} різні поля в одному звіті, а «{field}» — ще одне. Приберіть це поле або інше таке саме.",
   "report.computedFailed":

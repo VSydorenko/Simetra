@@ -8,11 +8,14 @@ import { nested } from "../../../../model/__tests__/report-tree"
 import {
   measuresOf,
   orderOf,
-  removeFilter,
+  hasSamePlace,
+  setFilters,
   setMeasures,
   setOrder,
   setOwnMeasures,
   groupedFields,
+  setPartFilters,
+  setPartOrder,
   setParts,
   setScreen,
   setStructure,
@@ -22,10 +25,12 @@ import {
   type SettingsDraft,
 } from "../settings-draft"
 import {
+  REPORT_KEY,
   structureAfter,
   structureOf,
   structureWith,
   withKeys,
+  withoutKeys,
 } from "../structure"
 
 const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
@@ -90,7 +95,7 @@ const added = (
     structureWith(from.settings.parts, keyOf(from, at, side), "inside", {
       ...{ field: PERIOD, step },
     })!,
-    true
+    (id) => id === SUM
   )
 
 describe("the order after a change of the structure", () => {
@@ -122,21 +127,53 @@ describe("the order after a change of the structure", () => {
     expect(orderOf(setParts(own, rows()))).toEqual([])
   })
 
-  it("does not outlive a time field put into the rows; in the columns it stays", () => {
+  // Мутації: новий період стирає спільний порядок; сусідня таблиця дістає його теж.
+  // Мутація: порядок питають у поля, а він діє лише на його рядки.
+  it("inside a field with an order of its own the period still stands by time", () => {
+    const own = { by: CLIENT, direction: "asc" as const }
+    const from = keyed(
+      setParts(draft, [{ rows: [{ field: CLIENT, order: [own] }] }])
+    )
+    const [part] = structureOf(from.settings.parts).get(REPORT_KEY)!.children
+    const [client] = structureOf(from.settings.parts).get(part!)!.children
+    const next = structureWith(from.settings.parts, client!, "inside", {
+      ...{ field: PERIOD, step: "month" as const },
+    })!
+    const { rows } = withoutKeys(
+      setStructure(from, next, (one) => one === SUM).settings
+    ).parts[0]!
+    expect(rows[0]!.order).toEqual([own])
+    expect(rows[0]!.rows![0]!.order).toEqual([{ by: PERIOD, direction: "asc" }])
+  })
+
+  it("a period put into the rows stands by time itself; the order of the person stays", () => {
     const from = keyed(two)
     const rows = added(from, 1, "rows", "month")
-    expect(rows.settings.parts[1]!.rows).toHaveLength(2)
-    expect(rows.settings).not.toHaveProperty("order")
+    expect(orderOf(rows)).toEqual(settings.order)
+    const [first, second] = withoutKeys(rows.settings.parts)
+    expect(first).toEqual(two.settings.parts[0])
+    expect(second!.rows.at(-1)).toEqual({
+      ...{ field: PERIOD, step: "month" },
+      order: [{ by: PERIOD, direction: "asc" }],
+    })
     expect(orderOf(added(from, 0, "cols", "month"))).toEqual(settings.order)
-    // Поле лише переставили: порядку, який вибрала людина, воно не чіпає.
+    // Без порядку за показником час і так стоїть за собою: свого не треба.
+    const plain = keyed(setOrder(two, []))
+    expect(
+      withoutKeys(added(plain, 1, "rows", "month").settings).parts[1]!.rows.at(
+        -1
+      )
+    ).toEqual({ field: PERIOD, step: "month" })
+    // Поле, що своє вже має, лише переставляють: воно їде з ним.
     const moved = structureAfter(
       rows.settings.parts,
       structureOf(rows.settings.parts).get(keyOf(rows, 1, "rows"))!
         .children[1]!,
       "up"
     )!
-    const again = setOrder(rows, settings.order!)
-    expect(orderOf(setStructure(again, moved, false))).toEqual(settings.order)
+    const after = setStructure(rows, moved)
+    expect(orderOf(after)).toEqual(settings.order)
+    expect(after.settings.parts[1]!.rows[0]!.order).toHaveLength(1)
   })
 
   it("a table with an order of its own does not take the shared one away", () => {
@@ -191,19 +228,33 @@ describe("what a table has of its own", () => {
 })
 
 describe("the filters", () => {
-  it("one taken away leaves the rest, in force and switched off", () => {
-    const next = removeFilter({ ...draft, off: [by(SUM)] }, by(CLIENT))
-    expect(next.settings.filters).toEqual([by(PRODUCT)])
-    expect(next.off).toEqual([by(SUM)])
-    expect(removeFilter(next, by(SUM)).off).toEqual([])
+  // Налаштування рівняють текстом: порожній перелік був би «зміненим» звітом.
+  it("without the last one there are no filters at all, of the report and of a table", () => {
+    const none = setFilters(draft, [], [by(SUM)])
+    expect(none.settings).not.toHaveProperty("filters")
+    expect(none.off).toEqual([by(SUM)])
+    expect(JSON.stringify(setFilters(none, settings.filters!, []))).toBe(
+      JSON.stringify(draft)
+    )
+    const own = setPartFilters(two, 1, [by(CLIENT)], [by(SUM)])
+    expect(own.settings.parts[1]).toEqual({
+      ...two.settings.parts[1],
+      ...{ filters: [by(CLIENT)], off: [by(SUM)] },
+    })
+    expect(JSON.stringify(setPartFilters(own, 1, [], []))).toBe(
+      JSON.stringify(two)
+    )
   })
 
-  // Налаштування рівняють текстом: порожній перелік був би «зміненим» звітом.
-  it("without the last one the settings have no filters at all", () => {
-    const one = removeFilter(draft, by(CLIENT))
-    const none = removeFilter(one, by(PRODUCT)).settings
-    expect(none).not.toHaveProperty("filters")
-    expect(Object.keys(none).at(-1)).toBe("order")
+  it("an order of a table is its own; without it the shared one acts again", () => {
+    const own = setPartOrder(two, 0, [{ by: SUM, direction: "desc" }])
+    expect(own.settings.parts[0]!.order).toEqual([
+      { by: SUM, direction: "desc" },
+    ])
+    expect(own.settings.order).toEqual(settings.order)
+    expect(JSON.stringify(setPartOrder(own, 0, undefined))).toBe(
+      JSON.stringify(two)
+    )
   })
 
   it("the screen keeps its order; a field comes last", () => {
@@ -250,4 +301,18 @@ describe("a rule of the look", () => {
       rule("green", "5"),
     ])
   })
+})
+
+it("a place is the same only in the same table", () => {
+  const of = (...parts: ReportSettings["parts"]) => ({ ...settings, parts })
+  const client = { rows: [{ field: CLIENT }] }
+  const product = { rows: [{ field: PRODUCT }] }
+  const at = ["parts", 0]
+  expect(hasSamePlace(of(client, product), of(client), at)).toBe(true)
+  expect(hasSamePlace(of(client, product), of(product, client), at)).toBe(false)
+  expect(
+    hasSamePlace(of(client), of({ ...client, cols: product.rows }), at)
+  ).toBe(false)
+  expect(hasSamePlace(of(client), of(client), ["parts", 1])).toBe(false)
+  expect(hasSamePlace(of(client), of(product), [])).toBe(true)
 })

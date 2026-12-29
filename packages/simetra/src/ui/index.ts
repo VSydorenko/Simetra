@@ -46,6 +46,7 @@ export type {
 } from "./report/own-variants"
 export type {
   LookRule as ReportLookRule,
+  RulesPlace as ReportRulesPlace,
   SettingsDraft as ReportSettingsDraft,
 } from "./report/settings/settings-draft"
 export type { SettingsStart as ReportSettingsStart } from "./report/settings/settings-window"

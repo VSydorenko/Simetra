@@ -147,3 +147,15 @@ export function Add(props: {
     })
   )
 }
+
+/** Why the report would not take the selected place itself. */
+export const PlaceRefusal = (props: {
+  text: string | undefined
+}): ReactElement | null =>
+  props.text === undefined
+    ? null
+    : createElement(
+        "ul",
+        { className: "simetra-settings__refusals" },
+        createElement("li", null, props.text)
+      )

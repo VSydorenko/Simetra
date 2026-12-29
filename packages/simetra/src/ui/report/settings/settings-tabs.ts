@@ -11,6 +11,7 @@ import {
   setMeasures,
   setOrder,
   setView,
+  type Order,
   type SettingsDraft,
 } from "./settings-draft"
 import { moved } from "../../primitives/row-focus"
@@ -72,73 +73,82 @@ export function MeasuresTab(props: SettingsTabProps): ReactElement {
   )
 }
 
-/** What the rows are ordered by, the first member first. */
+/** What the rows of the whole report are ordered by, the first member first. */
 export function OrderTab(props: SettingsTabProps): ReactElement {
-  const { screen, draft, onChange } = props
+  const { draft, onChange } = props
+  const { message } = useTexts()
+  return createElement(
+    Fragment,
+    null,
+    createElement(Note, null, message("report.orderNote")),
+    createElement(Refusals, { ...props, of: "order" }),
+    createElement(OrderRows, {
+      ...{ ...props, order: orderOf(draft), fields: groupedFields(draft) },
+      onOrder: (order) => onChange(setOrder(draft, order)),
+    })
+  )
+}
+
+/** The members of one order: of the whole report or of a table. */
+export function OrderRows(
+  props: Pick<SettingsTabProps, "screen"> & {
+    order: Order
+    /** The fields that have rows here: another one would order nothing. */
+    fields: readonly string[]
+    onOrder(this: void, order: Order): void
+  }
+): ReactElement {
+  const { screen, order, fields, onOrder } = props
   const { entry } = screen
   const { message } = useTexts()
-  const groupTitle = useGroupTitles(screen)
-  const order = orderOf(draft)
-  const nameOf = (by: string) => {
-    const measure = entry.measures.find(({ id }) => id === by)
-    return measure === undefined
-      ? groupTitle({ field: by })
-      : screen.titleOf(measure)
-  }
-  // Поле, за яким не групують, рядків не впорядкує.
-  const fields = groupedFields(draft)
+  const nameOf = useMemberTitles(screen)
   const free = [
     ...new Set([...entry.measures.map(({ id }) => id), ...fields]),
   ].filter((by) => order.every((one) => one.by !== by))
   const step = (at: number, by: -1 | 1) =>
     at + by < 0 || at + by >= order.length
       ? undefined
-      : () => onChange(setOrder(draft, moved(order, at, by)))
-  return createElement(
-    Fragment,
-    null,
-    createElement(Note, null, message("report.orderNote")),
-    createElement(Refusals, { ...props, of: "order" }),
-    createElement(SettingRows, {
-      label: message("report.order"),
-      rows: order.map(({ by, direction }, at) => ({
-        ...{ key: by, title: nameOf(by) },
-        children: createElement(NamedSelect, {
-          label: `${message("report.direction")}: ${nameOf(by)}`,
-          options: [
-            { value: "asc", label: message("report.ascending") },
-            { value: "desc", label: message("report.descending") },
-          ],
-          value: direction,
-          onChange: (next) =>
-            onChange(
-              setOrder(
-                draft,
-                order.map((one, i) =>
-                  i === at
-                    ? { by, direction: next === "desc" ? "desc" : "asc" }
-                    : one
-                )
-              )
-            ),
-        }),
-        ...{ onUp: step(at, -1), onDown: step(at, 1) },
-        onRemove: () =>
-          onChange(
-            setOrder(
-              draft,
-              order.filter((_, i) => i !== at)
+      : () => onOrder(moved(order, at, by))
+  return createElement(SettingRows, {
+    label: message("report.order"),
+    rows: order.map(({ by, direction }, at) => ({
+      ...{ key: by, title: nameOf(by) },
+      children: createElement(NamedSelect, {
+        label: `${message("report.direction")}: ${nameOf(by)}`,
+        options: [
+          { value: "asc", label: message("report.ascending") },
+          { value: "desc", label: message("report.descending") },
+        ],
+        value: direction,
+        onChange: (next) =>
+          onOrder(
+            order.map((one, i) =>
+              i === at
+                ? { by, direction: next === "desc" ? "desc" : "asc" }
+                : one
             )
           ),
-      })),
-      children: createElement(Add, {
-        label: message("report.addOrder"),
-        options: free.map((by) => ({ value: by, label: nameOf(by) })),
-        onAdd: (by) =>
-          onChange(setOrder(draft, [...order, { by, direction: "asc" }])),
       }),
-    })
-  )
+      ...{ onUp: step(at, -1), onDown: step(at, 1) },
+      onRemove: () => onOrder(order.filter((_, i) => i !== at)),
+    })),
+    children: createElement(Add, {
+      label: message("report.addOrder"),
+      options: free.map((by) => ({ value: by, label: nameOf(by) })),
+      onAdd: (by) => onOrder([...order, { by, direction: "asc" }]),
+    }),
+  })
+}
+
+/** The names of what an order takes: a measure or a field. */
+export function useMemberTitles(screen: ReportScreen) {
+  const groupTitle = useGroupTitles(screen)
+  return (by: string) => {
+    const measure = screen.entry.measures.find(({ id }) => id === by)
+    return measure === undefined
+      ? groupTitle({ field: by })
+      : screen.titleOf(measure)
+  }
 }
 
 const PALETTES = {

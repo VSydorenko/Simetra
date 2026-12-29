@@ -1,215 +1,116 @@
-import { X } from "lucide-react"
-import {
-  createElement,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from "react"
-import { periodDates, type Filter } from "simetra/model"
+import { createElement, Fragment, useState, type ReactElement } from "react"
+import { periodDates } from "simetra/model"
 import { useTimeZone } from "../../catalog"
-import { useTextOptions, useTexts } from "../../messages"
-import { useRowFocus } from "../../primitives/row-focus"
+import { useTexts } from "../../messages"
 import { PeriodPicker } from "../../result/period-picker"
-import { FilterText } from "../filter-text"
-import {
-  FilterRow,
-  FixedRow,
-  useHeldFilters,
-  useScreenField,
-} from "../quick-filters"
-import { filterMember } from "../record-names"
-import {
-  enteredFilter,
-  isSilent,
-  screenRows,
-  withRow,
-  type ReportFilter,
-  type ScreenRow,
-} from "../screen-filters"
-import type { ReportScreen } from "../use-report-screen"
-import { removeFilter, setScreen, type SettingsDraft } from "./settings-draft"
-import { RowButton } from "./setting-rows"
-import { Add, Note, Refusals, useGroupTitles, useReportOf } from "./tab-parts"
+import { FixedRow, useHeldFilters } from "../quick-filters"
+import type { FieldChoices } from "./field-choice"
+import { FilterLines } from "./filter-lines"
+import { setFilters, setPartFilters, setScreen } from "./settings-draft"
+import { Note, Refusals, useGroupTitles } from "./tab-parts"
 import type { SettingsTabProps } from "./settings-tabs"
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-
-/** Відбори копії рядками форми: по одному на поле, і ті, яких форма не скаже. */
-function useDraftFilters({ screen, draft, onChange }: SettingsTabProps) {
-  const { entry, fixed } = screen
-  const timezone = useTimeZone()
-  const fieldOf = useScreenField(entry)
-  const held = useHeldFilters(screen)
-  const fields = entry.fields
-    .filter(({ id }) => held.every(({ column }) => column.name !== id))
-    .flatMap(({ id }) => fieldOf(id))
-  // У вікні видно кожен відбір, а не лише ті, що стоять на екрані.
-  const variant = {
-    ...screen.variant,
-    screen: fields.map(({ column }) => column.name),
-  }
-  const choice = { settings: draft.settings, off: draft.off }
-  // Рядок «не вибрано» над чинним відбором, якого форма не скаже, був би неправдою.
-  const rows = screenRows(fields, variant, choice, timezone).filter(
-    (row) => !isSilent(row, screen.variant, choice)
-  )
-  const chosen = rows.flatMap((row) => row.chosen?.filter ?? [])
-  const others = [...(draft.settings.filters ?? []), ...draft.off].filter(
-    (one) =>
-      !chosen.some((own) => same(own, one)) &&
-      !fixed.some((own) => same(own, one))
-  )
-  const change = (row: ScreenRow, filter: ReportFilter, isOn: boolean) => {
-    const next = withRow(rows, variant, choice, timezone, row.column.name, {
-      ...{ filter, isOn },
-    })
-    onChange({ ...draft, settings: next.settings, off: next.off ?? [] })
-  }
-  return {
-    ...{ held, rows, others },
-    /** Обробники одного рядка форми. */
-    acts: (row: ScreenRow) => ({
-      onSwitch: (isOn: boolean) => change(row, row.chosen!.filter, isOn),
-      onCondition: (
-        condition: NonNullable<ScreenRow["chosen"]>["condition"]
-      ) => {
-        const filter = enteredFilter(row, variant, condition, timezone)
-        if (filter !== undefined) change(row, filter, true)
-      },
-    }),
-  }
-}
 
 /** The period, every filter of the report, and which of them stand on the screen. */
 export function FiltersTab(
-  props: SettingsTabProps & { onReady(this: void, ready: boolean): void }
+  props: SettingsTabProps & {
+    choices: FieldChoices
+    onReady(this: void, ready: boolean): void
+  }
 ): ReactElement {
-  const { screen, draft, onChange } = props
+  const { screen, draft, choices, onChange } = props
   const { message } = useTexts()
   const timezone = useTimeZone()
-  const { period } = draft.settings
+  const { period, filters = [] } = draft.settings
   // Знята й поставлена знову позначка вертає поле на його місце.
   const [usual] = useState(draft.look.screen)
   const titleOf = useGroupTitles(screen)
-  const { held, rows, others, acts } = useDraftFilters(props)
-  // Доданий рядок ще без значення: відбором він стане, коли значення виберуть.
-  const [added, setAdded] = useState<readonly string[]>([])
-  const isShown = ({ chosen, column }: ScreenRow) =>
-    chosen !== undefined ||
-    added.includes(column.name) ||
-    draft.look.screen.includes(column.name)
-  const list = useRef<HTMLDivElement>(null)
-  const keepFocus = useRowFocus(list, "row", ".simetra-settings__add button")
-  const remove = (key: string, of: ReactNode, act: () => void) =>
-    createElement(RowButton, {
-      ...{ part: "remove", words: message("action.remove"), of, glyph: X },
-      onClick: () => {
-        keepFocus(key, '[data-part="remove"]')
-        act()
-      },
-    })
-  // Прибраний відбір прибирає й свій рядок з екрана: порожнім він лишався б тут.
-  const drop = (field: string, next: SettingsDraft) => {
-    setAdded((now) => now.filter((one) => one !== field))
-    onChange(setScreen(next, field, false, usual))
-  }
+  const held = useHeldFilters(screen)
+  const isHeld = (field: string) =>
+    held.some(({ column }) => column.name === field)
   return createElement(
-    "div",
-    { ref: list },
+    Fragment,
+    null,
     createElement(Refusals, { ...props, of: "period" }),
-    createElement(PeriodPicker, {
-      label: message("report.period"),
-      value: period,
-      resolved: periodDates(period, timezone, new Date().toISOString()),
-      onChange: (next) =>
-        onChange({ ...draft, settings: { ...draft.settings, period: next } }),
-      onReady: props.onReady,
-    }),
-    createElement(Note, null, message("report.filtersNote")),
     createElement(Refusals, { ...props, of: "filters" }),
-    held.map(({ column, condition }) =>
-      createElement(FixedRow, {
-        ...{ key: `fixed ${column.name}`, column, condition },
-        title: titleOf({ field: column.name }),
-        note: screen.fixedNote,
-      })
-    ),
-    rows.filter(isShown).map((row) => {
-      const field = row.column.name
-      const title = titleOf({ field })
-      const isOn = draft.look.screen.includes(field)
-      return createElement(
-        "div",
-        {
-          ...{ key: field, "data-row": field },
-          className: "simetra-settings__filter",
-        },
-        createElement(FilterRow, { row, title, ...acts(row) }),
-        createElement(
-          "label",
-          { className: "simetra-settings__check" },
-          createElement("input", {
-            ...{ type: "checkbox", checked: isOn },
-            "aria-label": `${message("report.onScreen")}: ${title}`,
-            onChange: () => onChange(setScreen(draft, field, !isOn, usual)),
-          }),
-          message("report.onScreen")
-        ),
-        remove(field, title, () =>
-          drop(
-            field,
-            row.chosen === undefined
-              ? draft
-              : removeFilter(draft, row.chosen.filter)
+    createElement(
+      FilterLines,
+      {
+        ...{ screen, choices, filters, off: draft.off },
+        // Закріплене місцем поле другого рядка не має: два читались би як вибір.
+        fields: usual.filter((field) => !isHeld(field)),
+        // Прибраний відбір прибирає й свій рядок з екрана: порожнім він лишався б там.
+        onChange: (next, off, gone) => {
+          const changed = setFilters(draft, next, off)
+          onChange(
+            gone === undefined
+              ? changed
+              : setScreen(changed, gone, false, usual)
           )
-        )
+        },
+        shown: {
+          has: (field) => draft.look.screen.includes(field),
+          set: (field, isOn) => onChange(setScreen(draft, field, isOn, usual)),
+        },
+      },
+      createElement(
+        "div",
+        { className: "simetra-lines__line", "data-line": "period" },
+        // Період у звіту є завжди: позначка каже це, а зняти її не можна.
+        createElement(
+          "span",
+          { className: "simetra-report__mark", "aria-hidden": true },
+          createElement("input", {
+            ...{ type: "checkbox", checked: true, disabled: true },
+            ...{ readOnly: true, tabIndex: -1 },
+          })
+        ),
+        createElement(
+          "span",
+          { className: "simetra-lines__title", "aria-hidden": true },
+          message("report.period")
+        ),
+        createElement(PeriodPicker, {
+          label: message("report.period"),
+          value: period,
+          resolved: periodDates(period, timezone, new Date().toISOString()),
+          onChange: (next) =>
+            onChange({
+              ...draft,
+              settings: { ...draft.settings, period: next },
+            }),
+          onReady: props.onReady,
+        })
+      ),
+      held.map(({ column, condition }) =>
+        createElement(FixedRow, {
+          ...{ key: `fixed ${column.name}`, column, condition },
+          title: titleOf({ field: column.name }),
+          note: screen.fixedNote,
+        })
       )
-    }),
-    others.map((filter) =>
-      createElement(OtherFilter, {
-        ...{ key: JSON.stringify(filter), screen, filter },
-        action: (words) =>
-          remove(JSON.stringify(filter), words, () =>
-            onChange(removeFilter(draft, filter))
-          ),
-      })
-    ),
-    createElement(Add, {
-      label: message("report.addFilter"),
-      options: rows
-        .filter((row) => !isShown(row))
-        .map(({ column }) => ({
-          ...{ value: column.name, label: titleOf({ field: column.name }) },
-        })),
-      onAdd: (field) => setAdded((now) => [...now, field]),
-    })
+    )
   )
 }
 
-/** Відбір, якого форма умови не скаже: видно словами, і його можна прибрати. */
-function OtherFilter(props: {
-  screen: ReportScreen
-  filter: ReportFilter
-  action(words: ReactNode): ReactElement
-}): ReactElement {
-  const { screen, filter, action } = props
-  const options = useTextOptions()
-  const of = useReportOf(screen)
-  const words = createElement(FilterText, {
-    filter: filter.where as Filter,
-    fieldOf: (id) => {
-      const member = filterMember(of, id, options)
-      // Назву зниклого пам'ятає збережений варіант: два такі відбори не сплутати.
-      return member.attribute === undefined
-        ? { ...member, title: screen.nameOf(id) ?? member.title }
-        : member
-    },
-  })
+/** The filters of one list or table, added to those of the whole report. */
+export function PartFilters(
+  props: SettingsTabProps & { choices: FieldChoices; at: number }
+): ReactElement {
+  const { screen, draft, choices, at, onChange } = props
+  const { message } = useTexts()
+  const { filters = [], off = [], cols } = draft.settings.parts[at]!
   return createElement(
-    "div",
-    { className: "simetra-settings__row", "data-row": JSON.stringify(filter) },
-    createElement("span", { className: "simetra-settings__title" }, words),
-    action(words)
+    Fragment,
+    null,
+    createElement(
+      Note,
+      null,
+      message(cols === undefined ? "report.listFilters" : "report.tableFilters")
+    ),
+    createElement(FilterLines, {
+      ...{ screen, choices, filters, off },
+      onChange: (next, aside) =>
+        onChange(setPartFilters(draft, at, next, aside)),
+    })
   )
 }

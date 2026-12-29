@@ -3,6 +3,7 @@ import {
   reportStartSettings,
   type CatalogEntryReport,
   type ReportLook,
+  type ReportSettings,
 } from "simetra/model"
 import { runtimeHandleOf } from "../runtime/handle"
 import type {
@@ -18,7 +19,7 @@ export interface UseReportResult extends ReportSnapshot {
   /** Changes what the next forming asks for; sends nothing. */
   choose(choice: ReportChoice): void
   /** Changes the look of the numbers there are, whatever is chosen now. */
-  restyle(look: ReportLook | undefined): void
+  restyle(look: ReportLook | undefined, settings?: ReportSettings): void
   /** Forms the report with `settings`; cancels the previous request. */
   form(): void
   /** What the screen kept beside these numbers the last time, see `keep`. */
