@@ -11,7 +11,6 @@ import { ORG, TASK, advanceTo, settle, setup, writeInto } from "./core-support"
 import { journalOf, journalOfCore, type MarkJournal } from "./mark-journal"
 import { T, grant, orgRoot, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
-import { seen, type Observation, type Observed } from "./verdict-divergences"
 import { watchVerdict } from "./verdict-watch"
 
 /*
@@ -23,6 +22,39 @@ import { watchVerdict } from "./verdict-watch"
  * позначки — від 25, новіше читання 40, слот після R — 45, читання хвоста — 50. Значення `title` є
  * епохою читання, що його принесло, тож спостереження не питає жодного предиката.
  */
+
+/** What is seen of one key after one judged answer. */
+export interface Observation {
+  /** Stored field, shown or hidden → the start epoch of the read that brought it. */
+  readonly values: Readonly<Record<string, number>>
+  readonly hidden: boolean
+  readonly removed: boolean
+  /** The caller got the row in its result. */
+  readonly answered: boolean
+  readonly owned: boolean
+  /** The key is queued for the tail re-read. */
+  readonly tail: boolean
+  /** The epoch of the requirement of the view. */
+  readonly required: number | null
+  /** The view offers rows that its composition does not show. */
+  readonly hasNewRows: boolean
+  /** The row waits for a version of a signal and is re-read after a pause. */
+  readonly minVersion: boolean
+}
+
+/** An observation that spells only what the case is about. */
+export const seen = (over: Partial<Observation>): Observation => ({
+  values: {},
+  hidden: false,
+  removed: false,
+  answered: false,
+  owned: false,
+  tail: false,
+  required: null,
+  hasNewRows: false,
+  minVersion: false,
+  ...over,
+})
 
 const EARLY = 10
 const R = 20
@@ -80,7 +112,8 @@ export interface Input {
   readonly then?: "tail"
 }
 
-export interface Verdict extends Observed {
+export interface Verdict {
+  readonly seen: Observation
   /** The answer of `session.verdict`, or the rule of the store after it. */
   readonly verdict?: string
   readonly since?: number
@@ -570,7 +603,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
   // До закриття: воно спорожнює сховища.
   journal.check()
   stage.close?.()
-  const common = { read: R, seen: observed, evidence, after: now, journal }
+  const common = { seen: observed, evidence, after: now, journal }
   return {
     ...common,
     ...(verdict === undefined ? {} : { verdict }),
@@ -592,11 +625,9 @@ export interface Cell extends Input {
   readonly sees: Observation
   /** The epoch of the evidence that a new read lifts. */
   readonly since?: number
-  /** The row of Appendix Б while `main` differs. */
-  readonly divergence?: number
 }
 
-const RESULTS = ["verdict", "sees", "since", "divergence", "outlives"]
+const RESULTS = ["verdict", "sees", "since", "outlives"]
 
 /** The axes of the input: a missing one is its default. */
 export const axesOf = (cell: Input): Partial<Record<string, unknown>> =>
@@ -950,11 +981,9 @@ export const CELLS: readonly Cell[] = [
   ...of("journal", "none", [
     [[], "given", GIVEN],
     ...each(KEY, "skipped marked", NOTHING),
-    // Скоуп старту невідомий: позначка будь-якої пари об'єкта, новіша за старт,
-    // забороняє рядок, а старший знімок — лише рядок забороненої пари.
-    ...each(["P:T", "HZ:T", "DP"], "skipped marked", NOTHING, {
-      divergence: 12,
-    }),
+    // Скоуп старту невідомий, тож позначка іншої пари об'єкта рядка не
+    // забороняє (`client-write.md` «Відомі обмеження»).
+    ...each(["P:T", "HZ:T", "DP"], "given", GIVEN),
     [["DP<R"], "given", GIVEN],
     [[], "given", GIVEN, moved],
     ...each(["DP", "DP<R"], "skipped denied", NOTHING, moved),
