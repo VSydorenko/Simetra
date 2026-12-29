@@ -20,6 +20,7 @@ import {
   uuid,
 } from "../../../simetra/test/support"
 import { inTarget, query } from "./support/db"
+import { insertUnnumbered } from "./numbering.support"
 
 /**
  * Кроки нумерації плану застосування на справжній цілі
@@ -376,10 +377,10 @@ describe("numbering steps of the apply plan", () => {
     })
   })
 
-  // Крок заповнення двигуна (платформна спека §6.6) іде з увімкненими
-  // тригерами платформи й узяв би номери з не засіяного лічильника: відмова
-  // охоплює й незмінну таблицю, чий спільний нумератор отримує нового члена
-  it("the plan refuses the fill of a NULL column on the unchanged table of a shared numerator that gets a new member", async () => {
+  // Заповнення йде до засіву нумератора: крок заповнення номера не дає
+  // (спека промоції §7.2), тож незасіяний лічильник йому не шкодить. Таблиця
+  // незмінна, а її спільний нумератор отримує нового члена з більшими номерами
+  it("a plan that fills a NULL column and seeds the numerator leaves the empty number empty, and the next number follows the existing ones", async () => {
     await inTarget(EMPTY, scope, async (url) => {
       const dir = await newProject()
       const note = (extra: Record<string, unknown> = {}) => ({
@@ -398,7 +399,11 @@ describe("numbering steps of the apply plan", () => {
         ...shared,
       })
       await committed(dir, url, await planned(dir, url))
-      await insertItem(url, "alpha", null)
+      await insertItem(url, "alpha", "000000003")
+      await insertUnnumbered(url, "alpha")
+      // `000000004` дав би рядкові без номера лічильник до засіву
+      await insertItem(url, "beta", "000000004")
+      await insertItem(url, "beta", "000000007")
 
       await writeMetadata(dir, {
         ...item("Alpha", ALPHA, {
@@ -408,30 +413,21 @@ describe("numbering steps of the apply plan", () => {
         ...item("Beta", BETA, useShared),
         ...shared,
       })
-      const r = await call("plan", {}, options(dir, url))
-      expect(r.ok).toBe(false)
-      expect(errors(r)).toEqual(["plan.numbering-backfill"])
+      const data = await planned(dir, url)
+      expect(originsOf(data)).toEqual(
+        expect.arrayContaining(["backfill", "numbering"])
+      )
+      await committed(dir, url, data)
       expect(
-        r.diagnostics.find((d) => d.code === "plan.numbering-backfill")?.params
-      ).toMatchObject({ table: "app.alpha", column: "note" })
-      expect(r.written).toBe(false)
-
-      // Окремо: спершу нумерація, потім `NOT NULL` — план є
-      await writeMetadata(dir, {
-        ...item("Alpha", ALPHA, { ...useShared, ...note() }),
-        ...item("Beta", BETA, useShared),
-        ...shared,
-      })
-      await committed(dir, url, await planned(dir, url))
-      await writeMetadata(dir, {
-        ...item("Alpha", ALPHA, {
-          ...useShared,
-          ...note({ required: true, defaultValue: "n/a" }),
-        }),
-        ...item("Beta", BETA, useShared),
-        ...shared,
-      })
-      await committed(dir, url, await planned(dir, url))
+        await query(url, "select code, note from app.alpha order by code")
+      ).toEqual([
+        { code: "000000003", note: "n/a" },
+        { code: null, note: "n/a" },
+      ])
+      expect(
+        await query(url, "select code from app.beta order by code")
+      ).toEqual([{ code: "000000004" }, { code: "000000007" }])
+      expect(await nextCode(url, "alpha")).toBe("000000008")
     })
   })
 

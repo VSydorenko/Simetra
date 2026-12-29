@@ -521,7 +521,6 @@ export const COMPILER_RULES = [
   "plan.backfill-check",
   "plan.backfill-carrier-source",
   "plan.backfill-rights-guard",
-  "plan.numbering-backfill",
   "plan.backfill-count-failed",
   "plan.rights-source-access",
   "plan.rights-source-unknown-keys",

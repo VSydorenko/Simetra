@@ -11,8 +11,6 @@ import {
   type CompiledModel,
 } from "simetra/compiler"
 import type { CatalogModel } from "simetra/model"
-import type { EngineDiagnostic } from "../engine"
-import { applyDiagnostic } from "./diagnostic"
 import { stepId, type PlanStep } from "./steps"
 import { tableKey } from "./table-key"
 
@@ -100,13 +98,6 @@ export function legacyNumberingDrops(
   return dropped
 }
 
-/** Результат: кроки блоку й таблиці, які їхній засів робить небезпечними для заповнення. */
-export interface NumberingPlan {
-  steps: PlanStep[]
-  /** `tableKey` таблиць нумераторів, що їх засіває цей план (з незмінними членами). */
-  seededTables: ReadonlySet<string>
-}
-
 /**
  * Кроки нумерації з порівняння бажаних контрактів із marker цілі. Реєстр
  * об'єкта перебудовується (видалити рядки — вибрати з таблиці), коли запису
@@ -126,7 +117,7 @@ export function numberingSteps(input: {
   promoted: ReadonlySet<string>
   legacyDropped: ReadonlySet<string>
   offset: number
-}): NumberingPlan {
+}): PlanStep[] {
   const { model, applied } = input
   const entries = numberedTables(
     model.physical,
@@ -156,12 +147,6 @@ export function numberingSteps(input: {
   >()
   for (const { contract } of rebuilt)
     numerators.set(contract.numeratorId, contract.type)
-  const seededTables = new Set(
-    entries
-      .filter(({ contract }) => numerators.has(contract.numeratorId))
-      .map(({ table }) => tableKey(table.schema, table.name))
-  )
-
   const registry = [
     { schema: NUMBERS.schema, name: NUMBERS.name },
     { schema: NUMBER_COUNTERS.schema, name: NUMBER_COUNTERS.name },
@@ -186,52 +171,24 @@ export function numberingSteps(input: {
         tables: registry,
       })),
   ]
-  return {
-    steps: sql.map((s, i): PlanStep => ({
-      id: stepId(input.offset + i),
-      origin: "numbering",
-      sql: s.sql,
-      verb: "alter",
-      class: "dataStep",
-      lockClass: "shareRowExclusive",
-      transactionality: "transactional",
-      newSegmentBefore: false,
-      lockedTables: s.tables,
-      produces: [],
-      consumes: [],
-      destroys: [],
-      produced: [],
-      destroyed: [],
-      consumed: [],
-      dataLoss: false,
-      rewriteRisk: false,
-      guards: [],
-    })),
-    seededTables,
-  }
-}
-
-/**
- * Відмова `plan.numbering-backfill`: крок заповнення двигуна (платформна спека
- * §6.6) на таблиці, чий нумератор засіває цей самий план, іде до кроків
- * нумерації з увімкненими тригерами платформи й узяв би номери з не
- * засіяного лічильника — без `unique` мовчазні дублі. Охоплено й незмінну
- * таблицю, чий спільний нумератор отримує нового члена.
- */
-export function numberingBackfillRefusals(
-  steps: readonly PlanStep[],
-  seededTables: ReadonlySet<string>
-): EngineDiagnostic[] {
-  return steps.flatMap((step) => {
-    if (step.backfill === undefined) return []
-    const { table, column } = step.backfill
-    if (!seededTables.has(tableKey(table.schema, table.name))) return []
-    return [
-      applyDiagnostic("plan.numbering-backfill", "error", {
-        table: `${table.schema}.${table.name}`,
-        column,
-        step: step.id,
-      }),
-    ]
-  })
+  return sql.map((s, i): PlanStep => ({
+    id: stepId(input.offset + i),
+    origin: "numbering",
+    sql: s.sql,
+    verb: "alter",
+    class: "dataStep",
+    lockClass: "shareRowExclusive",
+    transactionality: "transactional",
+    newSegmentBefore: false,
+    lockedTables: s.tables,
+    produces: [],
+    consumes: [],
+    destroys: [],
+    produced: [],
+    destroyed: [],
+    consumed: [],
+    dataLoss: false,
+    rewriteRisk: false,
+    guards: [],
+  }))
 }
