@@ -20,12 +20,19 @@ const report = {
     },
   ],
 } as typeof REPORT
-const refused = (rows: ReportNode[], order: { by: string }[] = []) =>
+const refused = (
+  rows: ReportNode[],
+  order: { by: string }[] = [],
+  filtered: string[] = []
+) =>
   settingsRefusals(
     { report, catalog },
     {
       ...{ variant: VARIANT, period: { from: null, to: null } },
       ...{ parts: [{ rows }], measures: [QUANTITY] },
+      filters: filtered.map((attribute) => ({
+        where: { attribute, op: "eq" as const, value: "x" },
+      })),
       order: order.map(({ by }) => ({ by, direction: "asc" as const })),
     },
     [],
@@ -45,10 +52,11 @@ it("one field under two names is refused at its place", () => {
   ])
 })
 
-it("a path that leads nowhere is an unavailable field, in the rows and in the order", () => {
+it("a path that leads nowhere is an unavailable field, in the rows, the order and the filters", () => {
   const gone = `${BUYER}/${VARIANT}`
-  expect(refused([{ field: gone }], [{ by: gone }])).toEqual([
+  expect(refused([{ field: gone }], [{ by: gone }], [gone])).toEqual([
     ["parts.0.rows.0.field", "report.unavailable"],
     ["order.0.by", "report.unavailable"],
+    ["filters.0.where.attribute", "report.unavailable"],
   ])
 })

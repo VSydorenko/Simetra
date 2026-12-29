@@ -81,7 +81,9 @@ export function PartPane(
           `${message("report.asReport")} ${draft.settings.measures
             .map((one) => {
               const measure = screen.entry.measures.find(({ id }) => id === one)
-              return measure === undefined ? one : screen.titleOf(measure)
+              return measure === undefined
+                ? message("report.goneAccess")
+                : screen.titleOf(measure)
             })
             .join(", ")}.`
         )

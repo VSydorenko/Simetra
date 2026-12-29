@@ -7,6 +7,7 @@ import {
   reportRecorderAvailable,
   reportStandardFieldOf,
   standardElementId,
+  type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
@@ -29,6 +30,9 @@ import {
 export interface ReportOf {
   readonly report: CatalogEntryReport
   readonly catalog: CatalogIndex
+  /** Whether the person may read any record of the object; none — not asked. */
+  readonly isReadable?:
+    ((object: Pick<CatalogEntry, "id">) => boolean) | undefined
 }
 
 /** The fields of a report, `period` and `recorder` among them. */
@@ -84,10 +88,11 @@ export const attributeTitle = (
  * Назва поля чи групи; період групи зветься своїм кроком. Вільний шлях зве
  * найдовший початок, який звіт оголосив, — його назву дав розробник, — а без
  * такого вимір; далі назви реквізитів через крапку. Чого звіт не має, зветься
- * словами: запис поля — це `id`, і людині він нічого не каже.
+ * словами: запис поля — це `id`, і людині він нічого не каже. Так само шлях через
+ * об'єкт, закритий людині (`isReadable`).
  */
 export function fieldTitle(
-  { report, catalog }: ReportOf,
+  { report, catalog, isReadable = () => true }: ReportOf,
   { field, step }: ReportDrillGroup,
   options: TextOptions
 ): string {
@@ -106,7 +111,15 @@ export function fieldTitle(
   const whole = declaredAt(names.length)
   if (whole !== undefined) return elementTitle(report, whole, options)
   const path = reportColumns({ report, catalog }).path(field)
-  if ("refused" in path) return resolveText("report.goneAccess", options)
+  if (
+    "refused" in path ||
+    path.steps.some(
+      ({ object, attribute: { ref } }) =>
+        !isReadable({ id: object }) ||
+        (ref !== undefined && !isReadable({ id: ref.object }))
+    )
+  )
+    return resolveText("report.goneAccess", options)
   const after = path.steps.map(({ object, attribute }) =>
     attributeTitle(catalog.byId.get(object)!, attribute, options)
   )

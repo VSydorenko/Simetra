@@ -13,7 +13,12 @@ import { ValueList } from "../fields/value-list"
 import { useSingularTitles } from "../card/record-heading"
 import { useValuesTitle } from "../record-title"
 import type { FilterField } from "./filter-text"
-import { elementTitle, fieldTitle, reportColumns } from "./report-fields"
+import {
+  elementTitle,
+  fieldTitle,
+  reportColumns,
+  type ReportOf,
+} from "./report-fields"
 import type { SheetContext } from "./sheet-part"
 
 /*
@@ -105,7 +110,7 @@ export function filterAttribute(
  * measure with the number of its cell.
  */
 export function filterMember(
-  of: { readonly report: CatalogEntryReport; readonly catalog: CatalogIndex },
+  of: ReportOf,
   id: string,
   options: TextOptions
 ): FilterField {

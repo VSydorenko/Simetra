@@ -79,7 +79,7 @@ export function settingsRefusals(
     text: message(
       REASONS[reason ?? ""] ??
         // Місце, де стоїть поле, а причини немає: такого поля звіт не має.
-        (["field", "by"].includes(String(path.at(-1)))
+        (["field", "by", "attribute"].includes(String(path.at(-1)))
           ? "report.unavailable"
           : "report.refused")
     ),

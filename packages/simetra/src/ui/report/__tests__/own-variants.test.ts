@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import { createElement } from "react"
 import {
   afterEach,
@@ -1321,6 +1328,27 @@ describe("what the report no longer has", () => {
     expect(note(o, "gone")).toContain("«Old sum»")
     expect(main().getAttribute("aria-disabled")).not.toBe("true")
     expect(main().hasAttribute("aria-describedby")).toBe(false)
+  })
+
+  // Мутація: зниклий показник без слів — вікно, єдиний вихід, падало.
+  it("with every measure gone the window opens, and a gone filter keeps its saved name", async () => {
+    const body = bodyOf({ measures: [SUM], filters: [FILTER(STORE)] })
+    const o = await mount([[1, "Mine", body]], {
+      entry: { ...without(STORE), measures: without(SUM).measures },
+    })
+    await o.choose("Mine")
+    fireEvent.click(o.region().querySelector('[data-action="settings"]')!)
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-region="report-settings"]')
+      ).not.toBeNull()
+    )
+    const { textContent } = document.querySelector(
+      '[data-region="report-settings"]'
+    )!
+    expect(textContent).toContain("Store")
+    expect(textContent).toContain("Unavailable field")
+    expect(textContent).not.toContain("00000000-")
   })
 
   it("a condition the field no longer takes is said apart from a field that is gone", async () => {

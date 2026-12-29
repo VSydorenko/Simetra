@@ -1,7 +1,5 @@
 import { createElement, useMemo, type ReactElement } from "react"
-import { useCanEach } from "simetra/data/react"
 import { REPORT_PATH_MAX } from "simetra/model"
-import { useCatalogIndex } from "../../catalog"
 import { useTextOptions, useTexts } from "../../messages"
 import {
   actionColumns,
@@ -21,23 +19,13 @@ import {
   type StructureParts,
 } from "./structure"
 import { ITEM_SIGNS, type StructureFace } from "./structure-tree"
-import { useGroupTitles, type TableName } from "./tab-parts"
+import { useGroupTitles, useReportOf, type TableName } from "./tab-parts"
 
 /** The fields a person may take, by the rights of the moment. */
 export function useFieldChoices({ entry }: ReportScreen): FieldChoices {
   const options = useTextOptions()
-  const catalog = useCatalogIndex()
-  const objects = useMemo(() => [...catalog.byId.values()], [catalog])
-  const answers = useCanEach(
-    "read",
-    objects.map(({ kind, name }) => ({ object: `${kind}.${name}` }))
-  )
+  const of = useReportOf({ entry })
   return useMemo(() => {
-    const of = { report: entry, catalog }
-    // «Ще невідомо» — не «заборонено»: закритий лише об'єкт без жодного права.
-    const closed = new Set(
-      objects.flatMap(({ id }, i) => (answers[i] === "denied" ? id : []))
-    )
     const columns = reportColumns(of)
     return fieldChoices({
       ...{ ...of, columns, depth: REPORT_PATH_MAX },
@@ -46,11 +34,10 @@ export function useFieldChoices({ entry }: ReportScreen): FieldChoices {
           ? elementTitle(entry, one, options)
           : attributeTitle(owner, one, options),
       hasRecorder: actionColumns(of).declared.size === columns.declared.size,
-      isReadable: ({ id }) => !closed.has(id),
       wordOf: (standard, step) =>
         fieldTitle(of, { field: `${entry.id}#${standard}`, step }, options),
     })
-  }, [entry, catalog, objects, answers, options])
+  }, [entry, of, options])
 }
 
 /** How the tree calls every item, with its sign and its refusal. */

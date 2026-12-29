@@ -19,7 +19,6 @@ import {
   useScreenField,
 } from "../quick-filters"
 import { filterMember } from "../record-names"
-import { useCatalogIndex } from "../../catalog"
 import {
   enteredFilter,
   isSilent,
@@ -31,7 +30,7 @@ import {
 import type { ReportScreen } from "../use-report-screen"
 import { removeFilter, setScreen, type SettingsDraft } from "./settings-draft"
 import { RowButton } from "./setting-rows"
-import { Add, Note, Refusals, useGroupTitles } from "./tab-parts"
+import { Add, Note, Refusals, useGroupTitles, useReportOf } from "./tab-parts"
 import type { SettingsTabProps } from "./settings-tabs"
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -195,12 +194,17 @@ function OtherFilter(props: {
   action(words: ReactNode): ReactElement
 }): ReactElement {
   const { screen, filter, action } = props
-  const catalog = useCatalogIndex()
   const options = useTextOptions()
-  const of = { report: screen.entry, catalog }
+  const of = useReportOf(screen)
   const words = createElement(FilterText, {
     filter: filter.where as Filter,
-    fieldOf: (id) => filterMember(of, id, options),
+    fieldOf: (id) => {
+      const member = filterMember(of, id, options)
+      // Назву зниклого пам'ятає збережений варіант: два такі відбори не сплутати.
+      return member.attribute === undefined
+        ? { ...member, title: screen.nameOf(id) ?? member.title }
+        : member
+    },
   })
   return createElement(
     "div",

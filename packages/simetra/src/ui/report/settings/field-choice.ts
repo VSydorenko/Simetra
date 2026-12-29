@@ -46,7 +46,7 @@ export interface FieldChoiceOptions extends ReportOf {
   /** The most names in a way, the dimension among them. */
   readonly depth: number
   /** Whether the person may read any record of the object. */
-  isReadable(this: void, object: CatalogEntry): boolean
+  isReadable(this: void, object: Pick<CatalogEntry, "id">): boolean
   /** Whether a report may name the document. */
   readonly hasRecorder: boolean
   /** `of` — what the attribute belongs to; none — the report declares the field. */
