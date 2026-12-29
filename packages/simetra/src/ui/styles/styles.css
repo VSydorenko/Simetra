@@ -4424,6 +4424,32 @@
     height: var(--spacing-control-md);
   }
 
+  /* Дати поруч із вибором: їм бракує колонок значення, тож період бере й сусідню */
+  @media (min-width: 620px) {
+    .simetra-lines__line > .simetra-period:has(> .simetra-period__dates) {
+      grid-column: 3 / -1;
+    }
+
+    .simetra-lines__line > .simetra-period > .simetra-period__dates {
+      flex: 1 1 calc(var(--spacing) * 68);
+      min-width: 0;
+    }
+
+    .simetra-lines__line
+      > .simetra-period
+      > .simetra-period__dates
+      > .simetra-field {
+      flex: 1 1 calc(var(--spacing) * 32);
+      max-width: calc(var(--spacing) * 46);
+      min-width: 0;
+    }
+
+    /* В одному рядку з вибором дати мають його висоту */
+    .simetra-lines__line > .simetra-period .simetra-date__box > .simetra-input {
+      height: var(--spacing-control-md);
+    }
+  }
+
   /* Назва періоду вже стоїть на початку рядка; диктор чує її з поля */
   .simetra-lines__line
     > .simetra-period

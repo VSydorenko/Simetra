@@ -1407,6 +1407,16 @@ test("a field the code computes in the choice of a field: its object, the mark, 
           await page.getByRole("dialog").last().getByRole("textbox").fill(value)
         }
         await page.getByRole("button", { name: "Налаштування…" }).click()
+        // Вибір, «Від» і «До» у вікні на комп'ютері стоять в один рядок.
+        const tops = await window
+          .locator(".simetra-lines__line > .simetra-period")
+          .evaluate((period) =>
+            [...period.querySelectorAll("[role=combobox], input")]
+              .filter((one) => one.getClientRects().length > 0)
+              .map((one) => Math.round(one.getBoundingClientRect().top))
+          )
+        if (width === 1280) expect(new Set(tops).size).toBe(1)
+        await shot("period")
         await window
           .locator('[data-action="add-filter"]')
           .filter({ visible: true })
