@@ -401,7 +401,7 @@ describe("a replaced one", () => {
     ])
     expect([moved.stuck, moved.gone]).toEqual([[], []])
     const lost = read(reportOf(FIELDS, [MEASURES[1]!]), undefined, body)
-    expect(lost.settings.parts[0]!.order).toEqual([])
+    expect(lost.settings.parts[0]).not.toHaveProperty("order")
     expect(lost.stuck).toEqual(own.filters)
   })
 
