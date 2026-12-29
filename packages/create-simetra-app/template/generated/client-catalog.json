@@ -3941,8 +3941,8 @@
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
           "name": "parent",
           "title": {
-            "uk": "Батьківський елемент",
-            "en": "Parent item"
+            "uk": "Група",
+            "en": "Folder"
           },
           "column": "parent_id",
           "type": "Ref",

@@ -42,9 +42,9 @@ const RESOURCE = { quantity: id(31), sum: id(32) }
 
 const base = catalogEntryRegister()
 const COLUMNS = [
-  catalogEntryAttribute({ name: "client", type: "Ref" }),
-  catalogEntryAttribute({ name: "product", type: "Ref" }),
-  catalogEntryAttribute({ name: "store", type: "String" }),
+  catalogEntryAttribute({ id: id(51), name: "client", type: "Ref" }),
+  catalogEntryAttribute({ id: id(52), name: "product", type: "Ref" }),
+  catalogEntryAttribute({ id: id(53), name: "store", type: "String" }),
   // Лише для шляхів через посилання: рядків за ним приклад не має.
   catalogEntryAttribute({
     ...{ id: BUYER, name: "buyer", type: "Ref", column: "buyer" },
@@ -64,19 +64,22 @@ export const registerOf = (columns: CatalogEntryAttribute[]) =>
   withPeriods({
     ...base,
     movements: { ...base.movements!, columns },
-    fields: [
-      ...base.fields,
-      // Шлях починає лише вимір: приклад має для цього один.
-      ...columns.flatMap((column) =>
-        column.id === BUYER ? [{ ...column, role: "dimension" as const }] : []
-      ),
-    ],
+    // Виміри, з яких людина складає звіт; показники — ресурси.
+    fields: columns.map((one) => ({
+      ...one,
+      role: one.type === "Numeric" ? "resource" : "dimension",
+    })),
   })
 const register = registerOf(COLUMNS)
 
 const field = (of: string, name: string, title: string) => ({
   ...{ id: of, name, title: { en: title } },
-  from: [{ source: id(2), attribute: name }],
+  from: [
+    {
+      ...{ source: id(2), attribute: name },
+      dimension: COLUMNS.find((one) => one.name === name)!.id!,
+    },
+  ],
 })
 export const REPORT: CatalogEntryReport = {
   ...{ id: id(1), name: "Sales", kindLabel: "sales_report" },

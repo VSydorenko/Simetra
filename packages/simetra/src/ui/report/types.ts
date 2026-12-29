@@ -58,13 +58,17 @@ export interface SheetPart {
   /** The place of the part in the settings of the report. */
   readonly key: string
   /**
-   * The name of the part: its own title, else its groups, when the report has
-   * several parts, and the only measure of a table with columns, which its header
-   * does not name.
+   * The name of the table for a reader, no two the same: its own title, else its
+   * fields when the report has several parts. None — the name of the report.
    */
-  readonly caption: string | undefined
-  /** The caption is the title someone gave the part, not a name made of its groups. */
-  readonly isTitled?: boolean
+  readonly name: string | undefined
+  /** The title someone gave the part: it stands over the table. */
+  readonly title?: string | undefined
+  /**
+   * The only measure of a table with columns, whose header does not name it: it
+   * stands over the table beside the title.
+   */
+  readonly onlyMeasure?: string | undefined
   /**
    * The filters of this part alone: its numbers differ from those of the others,
    * and only here a person sees why.

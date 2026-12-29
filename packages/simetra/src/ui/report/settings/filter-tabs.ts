@@ -1,7 +1,6 @@
 import { X } from "lucide-react"
 import {
   createElement,
-  Fragment,
   useRef,
   useState,
   type ReactElement,
@@ -20,7 +19,6 @@ import {
   useScreenField,
 } from "../quick-filters"
 import { filterMember } from "../record-names"
-import { useCatalogIndex } from "../../catalog"
 import {
   enteredFilter,
   isSilent,
@@ -32,7 +30,7 @@ import {
 import type { ReportScreen } from "../use-report-screen"
 import { removeFilter, setScreen, type SettingsDraft } from "./settings-draft"
 import { RowButton } from "./setting-rows"
-import { Add, Note, Refusals, useGroupTitles } from "./tab-parts"
+import { Add, Note, Refusals, useGroupTitles, useReportOf } from "./tab-parts"
 import type { SettingsTabProps } from "./settings-tabs"
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -83,55 +81,14 @@ function useDraftFilters({ screen, draft, onChange }: SettingsTabProps) {
   }
 }
 
-/** The period and the filters that stand on the screen. */
-export function MainTab(
+/** The period, every filter of the report, and which of them stand on the screen. */
+export function FiltersTab(
   props: SettingsTabProps & { onReady(this: void, ready: boolean): void }
 ): ReactElement {
   const { screen, draft, onChange } = props
   const { message } = useTexts()
   const timezone = useTimeZone()
-  const titleOf = useGroupTitles(screen)
-  const { held, rows, acts } = useDraftFilters(props)
   const { period } = draft.settings
-  return createElement(
-    Fragment,
-    null,
-    createElement(Note, null, message("report.mainNote")),
-    createElement(Refusals, { ...props, of: "period" }),
-    createElement(PeriodPicker, {
-      label: message("report.period"),
-      value: period,
-      resolved: periodDates(period, timezone, new Date().toISOString()),
-      onChange: (next) =>
-        onChange({ ...draft, settings: { ...draft.settings, period: next } }),
-      onReady: props.onReady,
-    }),
-    createElement(
-      "div",
-      { className: "simetra-report__filters" },
-      held.map(({ column, condition }) =>
-        createElement(FixedRow, {
-          ...{ key: `fixed ${column.name}`, column, condition },
-          title: titleOf({ field: column.name }),
-          note: screen.fixedNote,
-        })
-      ),
-      rows
-        .filter(({ column }) => draft.look.screen.includes(column.name))
-        .map((row) =>
-          createElement(FilterRow, {
-            ...{ key: row.column.name, row, ...acts(row) },
-            title: titleOf({ field: row.column.name }),
-          })
-        )
-    )
-  )
-}
-
-/** Every filter of the report, and which of them stand on the screen. */
-export function FiltersTab(props: SettingsTabProps): ReactElement {
-  const { screen, draft, onChange } = props
-  const { message } = useTexts()
   // Знята й поставлена знову позначка вертає поле на його місце.
   const [usual] = useState(draft.look.screen)
   const titleOf = useGroupTitles(screen)
@@ -160,6 +117,15 @@ export function FiltersTab(props: SettingsTabProps): ReactElement {
   return createElement(
     "div",
     { ref: list },
+    createElement(Refusals, { ...props, of: "period" }),
+    createElement(PeriodPicker, {
+      label: message("report.period"),
+      value: period,
+      resolved: periodDates(period, timezone, new Date().toISOString()),
+      onChange: (next) =>
+        onChange({ ...draft, settings: { ...draft.settings, period: next } }),
+      onReady: props.onReady,
+    }),
     createElement(Note, null, message("report.filtersNote")),
     createElement(Refusals, { ...props, of: "filters" }),
     held.map(({ column, condition }) =>
@@ -228,12 +194,17 @@ function OtherFilter(props: {
   action(words: ReactNode): ReactElement
 }): ReactElement {
   const { screen, filter, action } = props
-  const catalog = useCatalogIndex()
   const options = useTextOptions()
-  const of = { report: screen.entry, catalog }
+  const of = useReportOf(screen)
   const words = createElement(FilterText, {
     filter: filter.where as Filter,
-    fieldOf: (id) => filterMember(of, id, options),
+    fieldOf: (id) => {
+      const member = filterMember(of, id, options)
+      // Назву зниклого пам'ятає збережений варіант: два такі відбори не сплутати.
+      return member.attribute === undefined
+        ? { ...member, title: screen.nameOf(id) ?? member.title }
+        : member
+    },
   })
   return createElement(
     "div",

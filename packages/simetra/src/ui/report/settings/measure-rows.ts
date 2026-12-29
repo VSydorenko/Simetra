@@ -1,4 +1,5 @@
 import { createElement, useId, type ReactElement } from "react"
+import { useTexts } from "../../messages"
 import { moved } from "../../primitives/row-focus"
 import type { ReportScreen } from "../use-report-screen"
 import { SettingRows } from "./setting-rows"
@@ -13,6 +14,7 @@ export function MeasureRows(props: {
   const { screen, label, shown, onChange } = props
   const { entry, titleOf } = screen
   const id = useId()
+  const { message } = useTexts()
   const all = [
     ...shown,
     ...entry.measures.flatMap((one) => (shown.includes(one.id) ? [] : one.id)),
@@ -24,7 +26,10 @@ export function MeasureRows(props: {
   return createElement(SettingRows, {
     label,
     rows: all.map((measure, at) => {
-      const title = titleOf(entry.measures.find((one) => one.id === measure)!)
+      const found = entry.measures.find((one) => one.id === measure)
+      // Варіант пережив свій показник: його видно словами, і його можна зняти.
+      const title =
+        found === undefined ? message("report.goneAccess") : titleOf(found)
       const isOn = at < shown.length
       return {
         ...{ key: measure, title },

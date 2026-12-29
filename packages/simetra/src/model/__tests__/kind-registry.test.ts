@@ -449,8 +449,16 @@ describe("standard columns", () => {
       indexed: true,
     })
     expect(column(itemsOnly, "isFolder")).toBeUndefined()
+    expect(column(itemsOnly, "parent")!.title).toEqual({
+      ...{ uk: "Батьківський елемент", en: "Parent item" },
+    })
 
     const folders = catalogColumns({ hierarchyType: "FoldersAndItems" })
+    // Елемент із групами стоїть лише в групі: поле так і зветься, а колонка та сама.
+    expect(column(folders, "parent")).toMatchObject({
+      physicalName: "parent_id",
+      title: { uk: "Група", en: "Folder" },
+    })
     expect(column(folders, "isFolder")).toMatchObject({
       physicalName: "is_folder",
       notNull: true,

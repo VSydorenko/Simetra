@@ -29,6 +29,9 @@ import {
 
 type ReportFilters = NonNullable<ReportSettings["filters"]>
 
+/** The most characters a title takes in `names` of a saved variant. */
+export const REPORT_NAME_CHARS = 400
+
 /**
  * Body of a variant a person saved: a whole copy of the settings and the look by
  * the ids of fields and measures, so a change of the variant it was made from does
@@ -43,7 +46,10 @@ export const reportVariantBodySchema = z.strictObject({
   look: reportLookSchema.required(),
   /** The titles at the moment of saving: a gone field has no other name. */
   names: z
-    .record(z.string().max(REPORT_FIELD_CHARS), z.string().max(400))
+    .record(
+      z.string().max(REPORT_FIELD_CHARS),
+      z.string().max(REPORT_NAME_CHARS)
+    )
     .optional(),
 })
 export type ReportVariantBody = z.infer<typeof reportVariantBodySchema>
