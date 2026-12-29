@@ -122,7 +122,10 @@ describe("a scope named in a filter of a part", () => {
 // Числа за цим моментом доводить `report-time.db.test.ts`; тут — що саме
 // читається і скільки разів.
 describe("the moment of the document a report is held to", () => {
-  const MOMENTS = { from: "2026-02-28T22:00:00.000000Z", to: null }
+  const MOMENTS = {
+    from: "2026-02-28T22:00:00.000000Z",
+    to: "2026-03-31T20:59:59.999999Z",
+  }
   const measure = (name: string) =>
     catalog.reports![0]!.measures.find((m) => m.name === name)!.id
   const by = (attribute: string, value: unknown) => ({
@@ -171,7 +174,7 @@ describe("the moment of the document a report is held to", () => {
     return { sent, of, documents }
   }
 
-  // Мутації: відбір звіту в читанні моменту; звуження не дійшло.
+  // Мутації: відбір звіту в читанні моменту; звуження чи край періоду не дійшли.
   it("is read by the document, the period and the scopes alone", async () => {
     const { sent, documents, of } = await read([part(A)])
     expect(sent).toEqual([
@@ -179,7 +182,10 @@ describe("the moment of the document a report is held to", () => {
         text: expect.stringMatching(
           /^SELECT pg_catalog\.to_char\(pg_catalog\.min\(t\."recorder_moment"\) AT TIME ZONE 'UTC', '[^']+'\) AS moment FROM .*"stock_turnovers_by_period_rows"\(p_from => \$1::timestamptz, p_to => \$2::timestamptz, p_periodicity => \$3::text\).* WHERE \(t\."recorder_type" = \$4(::text)? AND t\."recorder_id" = \$5::uuid\) AND t\."org_id" = ANY \(\$6::uuid\[\]\)$/s
         ) as unknown,
-        params: [MOMENTS.from, null, "recorder", "sale", A, `{${A},${B}}`],
+        params: [
+          ...[MOMENTS.from, MOMENTS.to],
+          ...["recorder", "sale", A, `{${A},${B}}`],
+        ],
       },
     ])
     expect(momentOf(documents, of.parts[0]!.document!)).toBe("moment 1")
