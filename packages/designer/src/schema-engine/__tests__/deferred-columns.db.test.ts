@@ -225,6 +225,9 @@ it("a deferred column survives an ordinary plan, stays closed to every reader an
       const first = await planned(dir, url)
       expect(first.drift).toBeNull()
       expect(first.deferredColumns).toEqual(DEFERRED)
+      expect(first.steps.filter((x) => /DROP COLUMN/i.test(x.sql))).toEqual([])
+      // Звуження прав і зняття гранту зовнішньої ролі дозволу не просять
+      expect(first.requiredPermissions).toEqual([])
       await applied(dir, url, first)
 
       for (const role of [USER, ANON]) {
