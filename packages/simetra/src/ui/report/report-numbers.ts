@@ -227,10 +227,10 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
       ? createElement(ReportSheet, {
           label: name,
           ...{ about, parts, view, menuOf },
-          aboutPart: ({ filters }) =>
-            filters.length === 0
+          aboutPart: ({ filters, fields }) =>
+            filters.length + fields.length === 0
               ? null
-              : createElement(Filters, { filters, context }),
+              : createElement(Filters, { filters, fields, context }),
           onForm: stoppedBy === undefined ? props.screen.form : undefined,
           place: report.kept() as SheetPlace | undefined,
           onPlace: report.keep,
@@ -241,23 +241,39 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
   )
 }
 
-/** Відбори словами: усього звіту — над числами, частини — біля її назви. */
+/**
+ * Відбори словами: усього звіту — над числами, частини та її полів — біля її назви;
+ * відбір поля починає назва поля.
+ */
 function Filters(props: {
   filters: SheetPart["filters"]
+  fields?: SheetPart["fields"]
   context: Pick<SheetContext, "report" | "catalog" | "options">
 }): ReactElement {
-  const { filters, context } = props
+  const { filters, fields = [], context } = props
   const { message } = useTexts()
-  const trees = filters.map(({ where }) => where as Filter)
+  const places = [
+    ...(filters.length === 0 ? [] : [{ title: undefined, filters }]),
+    ...fields,
+  ]
   return createElement(
     Fragment,
     null,
-    createElement(FilterText, {
-      filter: trees.length === 1 ? trees[0]! : { and: trees },
-      fieldOf: (id) => filterMember(context, id, context.options),
+    places.map(({ title, filters: list }, i) => {
+      const trees = list.map(({ where }) => where as Filter)
+      return createElement(
+        Fragment,
+        { key: i },
+        i === 0 ? null : "; ",
+        title === undefined ? null : `${title}: `,
+        createElement(FilterText, {
+          filter: trees.length === 1 ? trees[0]! : { and: trees },
+          fieldOf: (id) => filterMember(context, id, context.options),
+        })
+      )
     }),
     // Рядків менше, а підсумок сталий: без цього він читався б як їх сума.
-    isByMeasure(context.report, filters)
+    fields.length > 0 || isByMeasure(context.report, filters)
       ? `. ${message("report.totalsAll")}`
       : null
   )

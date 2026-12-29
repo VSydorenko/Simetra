@@ -216,7 +216,8 @@ describe("the numbers", () => {
         {
           ...{ ...LIST, depth: 1, head: [] },
           columns: cells.map((_, i) => ({
-            ...{ id: `c${i}`, measure: SUM, title: "Sum", over: "", path: [] },
+            ...{ id: `c${i}`, measure: SUM, title: "Sum", over: "" },
+            ...{ node: [], path: [] },
           })),
           rows: [
             { ...row, key: "a", groups: [{ type: "empty" }] },

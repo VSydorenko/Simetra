@@ -13,6 +13,7 @@ import {
   type ReportKeyPart,
   type ReportNode,
   type ReportResultPart,
+  type ReportRule,
   type ReportSettings,
 } from "simetra/model"
 import {
@@ -440,12 +441,14 @@ function sheetPart(
     const measure = measures[i % measures.length]!
     return {
       ...{ id: result.columns[from]?.id ?? `none:${i}`, measure },
-      ...{ title: measureTitle(measure), path: leaves[leaf]!.path },
+      ...{ title: measureTitle(measure), ...leaves[leaf]! },
       over: heads[leaf]!.names.join(" · "),
     }
   })
 
-  const rules = context.format.map((rule) => {
+  // Спільні правила стоять у вигляді звіту, а не в налаштуваннях, з якими числа.
+  const body = { measures, format: context.format, parts: [settings] }
+  const tested = (rule: ReportRule) => {
     const { attribute } = rule.when
     const isMeasure = measureType.has(attribute)
     // Клітинку показника судить той самий опис, що й компілятор: десятковий
@@ -465,7 +468,50 @@ function sheetPart(
               context.collator
             ),
     }
+  }
+  type Rule = ReturnType<typeof tested>
+  // Умова готується раз на вузол: рядків під ним може бути десять тисяч.
+  const known = new Map<string, readonly Rule[]>()
+  const rulesOfRow = (node: readonly number[]): readonly Rule[] => {
+    const key = node.join(".")
+    const found =
+      known.get(key) ?? reportPlace(body, 0, node).format.map(tested)
+    known.set(key, found)
+    return found
+  }
+  /** Колонки, поле яких має власні правила: решту вже застосовано до рядка. */
+  const inPart = reportPlace(body, 0).format.length
+  const ruled = leaves.flatMap(({ node, path }, at) => {
+    const own = reportPlace(body, 0, [], node).format.slice(inPart)
+    const under = measures.map((_, i) => at * measures.length + i)
+    return own.length === 0 ? [] : [{ path, under, rules: own.map(tested) }]
   })
+  /** Котрі з чисел рядка проходять правило за показником. */
+  const numbersOf = (
+    { when: { attribute }, test }: Rule,
+    row: Row,
+    among: readonly number[]
+  ) =>
+    among.filter((i) => {
+      const cell = row.cells[order[i]!]
+      return (
+        columns[i]!.measure === attribute &&
+        cell !== undefined &&
+        "value" in cell &&
+        test({ [attribute]: cell.value })
+      )
+    })
+  /** Котрі з груп ланцюга проходять правило за полем. */
+  const groupsOf = ({ when: { attribute }, test }: Rule, path: Path) =>
+    path.flatMap(({ field, value }, i) =>
+      field === attribute &&
+      // Умова про невидимий рядок не каже нічого, як і відбір.
+      value.type !== "noAccess" &&
+      test({ [attribute]: conditionValue(value, attributes.get(field)) })
+        ? [i]
+        : []
+    )
+  const all = columns.map((_, i) => i)
 
   const styled = (
     groups: SheetCell[],
@@ -474,36 +520,34 @@ function sheetPart(
   ): Styled => {
     const groupStyles = groups.map((): SheetStyle | undefined => undefined)
     const cellStyles = cells.map((): SheetStyle | undefined => undefined)
+    const last = row.path.length - 1
     // За порядком: на одній клітинці діє останнє правило.
-    for (const { when, style, isMeasure, test } of rules) {
-      const { attribute } = when
+    for (const rule of rulesOfRow(row.node)) {
+      const { style, isMeasure } = rule
       const hit = isMeasure
-        ? order.flatMap((from, i) => {
-            const cell = row.cells[from]
-            return columns[i]!.measure === attribute &&
-              cell !== undefined &&
-              "value" in cell &&
-              test({ [attribute]: cell.value })
-              ? [i]
-              : []
-          })
-        : row.path.flatMap(({ field, value }, i) =>
-            field === attribute &&
-            // Умова про невидимий рядок не каже нічого, як і відбір.
-            value.type !== "noAccess" &&
-            test({ [attribute]: conditionValue(value, attributes.get(field)) })
-              ? [i]
-              : []
-          )
+        ? numbersOf(rule, row, all)
+        : groupsOf(rule, row.path)
       if (hit.length === 0) continue
       if (style === "highlight") {
         groupStyles.fill(style)
         cellStyles.fill(style)
       } else if (isMeasure) for (const i of hit) cellStyles[i] = style
       // Колір — лише рядкові самого поля: у рядках під ним поле — чужа назва.
-      else if (hit.includes(row.path.length - 1))
-        groupStyles[row.path.length - 1] = style
+      else if (hit.includes(last)) groupStyles[last] = style
     }
+    // Правило поля колонок бачить у рядку лише свою колонку. Назва групи стоїть
+    // у шапці, а вигляду шапка не має: умова на назву фарбує числа під нею.
+    for (const { path, under, rules } of ruled)
+      for (const rule of rules) {
+        const { style, isMeasure } = rule
+        const isAll = style === "highlight"
+        const hit = isMeasure
+          ? numbersOf(rule, row, under)
+          : groupsOf(rule, path)
+        if (hit.length === 0) continue
+        if (!isMeasure && !isAll && !hit.includes(path.length - 1)) continue
+        for (const i of isMeasure && !isAll ? hit : under) cellStyles[i] = style
+      }
     const paint = (list: SheetCell[], styles: (SheetStyle | undefined)[]) =>
       list.map((cell, i) =>
         styles[i] === undefined ? cell : { ...cell, style: styles[i] }
@@ -549,7 +593,9 @@ function sheetPart(
   // відбору. Самі нулі сервер віддає й тоді, коли рухів немає.
   const isFiltered =
     hasNoRows &&
-    isByMeasure(report, settings.acting) &&
+    // Відбір поля не міняє підсумку, тож сховати всі рядки може й відбір за полем.
+    (isByMeasure(report, settings.acting) ||
+      settings.rows.some(({ filters = [] }) => filters.length > 0)) &&
     (result.columns.some(({ path }) => path.length > 0) ||
       result.rows.some(({ cells }) =>
         cells.some((cell) => "value" in cell && /[1-9]/.test(cell.value))
@@ -558,6 +604,13 @@ function sheetPart(
 
   return {
     ...{ key, isTable, filters: settings.filters ?? [] },
+    fields: [...reportNodes(settings.rows), ...reportNodes(settings.cols)]
+      .map(({ chain }) => chain.at(-1)!)
+      .flatMap((node) =>
+        node.filters === undefined || node.filters.length === 0
+          ? []
+          : [{ title: groupTitle(node), filters: node.filters }]
+      ),
     corner:
       view.layout === "columns" && levels.length > 0
         ? levels.map((level) => [level])

@@ -70,6 +70,14 @@ export interface SheetPart {
    * and only here a person sees why.
    */
   readonly filters: NonNullable<ReportSettings["filters"]>
+  /**
+   * The filters of its fields: each narrows the rows or the columns of its field
+   * and all inside it, while the totals above keep their numbers.
+   */
+  readonly fields: readonly {
+    readonly title: string
+    readonly filters: NonNullable<ReportSettings["filters"]>
+  }[]
   /** The header of each group column, line by line: a line for a level. */
   readonly corner: readonly (readonly string[])[]
   readonly head: readonly (readonly SheetHead[])[]
@@ -84,6 +92,8 @@ export interface SheetPart {
      * list.
      */
     readonly over: string
+    /** The place of its field in the tree of columns; empty in a list and in a total. */
+    readonly node: readonly number[]
     /** The chain of groups over the column; empty in a list and in a total. */
     readonly path: readonly ReportKeyPart[]
   }[]
