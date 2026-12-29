@@ -221,6 +221,16 @@ function inPart(
   )
 }
 
+/** The same tree with another field in the place of the item, its children too. */
+export const withNode = (
+  parts: StructureParts,
+  item: Pick<FieldItem, "at" | "side" | "node">,
+  node: ReportNode
+): StructureParts =>
+  inPart(parts, item, item.node.slice(0, -1), (list) =>
+    list.map((one, i) => (i === item.node.at(-1) ? inOrder(node) : one))
+  )
+
 /** Поле й те, у якому воно стоїть, міняються місцями; діти лишаються на рівнях. */
 const exchanged = (outer: ReportNode, at: number): ReportNode => {
   const inside = outer.rows!
@@ -374,7 +384,14 @@ export function structureWith(
         if (i !== at) return one
         if (insert === "above") return withRows(node, [one])
         // Ключ і діти лишаються: замінюють поле, а не місце в дереві.
-        return inOrder({ ...one, field, step })
+        const order = one.order?.map((member) =>
+          // Порядок за самим полем далі за тим, що стало на його місце.
+          member.by === one.field ? { ...member, by: field } : member
+        )
+        return inOrder({
+          ...{ ...one, field, step },
+          ...(order === undefined ? {} : { order }),
+        })
       })
     ),
     selected: insert === "above" ? selected : key,

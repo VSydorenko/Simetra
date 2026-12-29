@@ -389,6 +389,7 @@ export const en = {
   "report.stuckNameless": "One of the filters",
   "report.stuckMisfit": "its condition does not fit the field now",
   "report.stuckField": "the report no longer has its field or measure",
+  "report.stuckPlace": "the report no longer has the field it narrowed",
   "report.stuckWhy":
     "The report is not formed: without the filter the numbers would cover more records.",
   "report.dropFilter": "Take the filter away",
@@ -444,8 +445,21 @@ export const en = {
   "report.wholeNote": "acts on every list and table",
   "report.fieldOf": "Field",
   "report.replaceMore": "Replace…",
-  "report.fieldNote":
-    "Its order, filters and formatting are those of the whole report.",
+  "report.fieldFilters":
+    "The period and the filters of a higher level act here too. Those below are added, for this field and what is inside it only; the totals of a higher level do not change.",
+  "report.placeRules":
+    "The rules of a higher level act here too. Those below are added.",
+  "report.orderOf": "Order “{name}”",
+  "report.orderAsList": "as the list",
+  "report.orderAsTable": "as the table",
+  "report.nameAsc": "by name, A to Z",
+  "report.nameDesc": "by name, Z to A",
+  "report.timeAsc": "by time, the oldest first",
+  "report.timeDesc": "by time, the newest first",
+  "report.selfAsc": "by itself, ascending",
+  "report.selfDesc": "by itself, descending",
+  "report.moreFirst": "{name}: the greatest first",
+  "report.lessFirst": "{name}: the least first",
   "report.rowsNote":
     "The fields the table lays the numbers out by in its rows stand here.",
   "report.colsNote":
@@ -533,7 +547,9 @@ export const en = {
   "report.refusedRecorder":
     "The report cannot name documents: one of their kinds is not available.",
   "report.refusedBalance":
-    "A balance is counted for one document only: leave one condition “equals” on the document.",
+    "A balance is counted for one document only: leave one condition “equals” on the document, in the filters of the report or of the table and not of a field.",
+  "report.refusedColumnsMeasure":
+    "A field of the columns cannot be filtered or ordered by a number: every row has its own. Filter or order a field of the rows, or the whole table.",
   "report.unapplied":
     "You changed the settings, but the report does not use them yet.",
   "report.more": "More actions of the report",
@@ -1069,6 +1085,7 @@ export const uk: Record<MessageKey, string> = {
   "report.stuckNameless": "Один із відборів",
   "report.stuckMisfit": "його умова полю вже не підходить",
   "report.stuckField": "його поля чи показника у звіті вже немає",
+  "report.stuckPlace": "поля, рядки якого він звужував, у звіті вже немає",
   "report.stuckWhy":
     "Звіт не формується: без відбору числа охопили б більше записів.",
   "report.dropFilter": "Прибрати відбір",
@@ -1122,7 +1139,20 @@ export const uk: Record<MessageKey, string> = {
   "report.wholeNote": "діє на всі списки й таблиці",
   "report.fieldOf": "Поле",
   "report.replaceMore": "Замінити…",
-  "report.fieldNote": "Порядок, відбір і оформлення — як у всього звіту.",
+  "report.fieldFilters":
+    "Період і відбори вищого рівня діють і тут. Нижче — додаткові, лише для цього поля й того, що в ньому; підсумки вищого рівня не зміняться.",
+  "report.placeRules": "Правила вищого рівня діють і тут. Нижче — додаткові.",
+  "report.orderOf": "Упорядкувати «{name}»",
+  "report.orderAsList": "як у списку",
+  "report.orderAsTable": "як у таблиці",
+  "report.nameAsc": "за назвою, від А до Я",
+  "report.nameDesc": "за назвою, від Я до А",
+  "report.timeAsc": "за часом, спершу давніші",
+  "report.timeDesc": "за часом, спершу новіші",
+  "report.selfAsc": "за значенням, за зростанням",
+  "report.selfDesc": "за значенням, за спаданням",
+  "report.moreFirst": "{name}: спершу більші",
+  "report.lessFirst": "{name}: спершу менші",
   "report.rowsNote":
     "Тут стоять поля, за якими таблиця розкладає числа по рядках.",
   "report.colsNote":
@@ -1209,7 +1239,9 @@ export const uk: Record<MessageKey, string> = {
   "report.refusedRecorder":
     "Звіт не може назвати документи: одного з їхніх видів немає.",
   "report.refusedBalance":
-    "Залишок рахується лише за одним документом: лишіть одну умову «дорівнює» на документ.",
+    "Залишок рахується лише за одним документом: лишіть одну умову «дорівнює» на документ, у відборах звіту чи таблиці, а не поля.",
+  "report.refusedColumnsMeasure":
+    "Поле колонок не можна відібрати чи впорядкувати за числом: у кожному рядку воно своє. Відберіть чи впорядкуйте поле рядків або всю таблицю.",
   "report.unapplied": "Налаштування змінено, але звіт їх ще не застосував.",
   "report.more": "Інші дії зі звітом",
   "report.one": "Звіт",

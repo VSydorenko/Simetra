@@ -583,6 +583,59 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "format": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "when": {
+                        "type": "object",
+                        "properties": {
+                          "attribute": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                            "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                          },
+                          "op": {
+                            "type": "string",
+                            "enum": [
+                              "eq",
+                              "ne",
+                              "lt",
+                              "lte",
+                              "gt",
+                              "gte",
+                              "in",
+                              "isNull",
+                              "contains",
+                              "startsWith"
+                            ]
+                          },
+                          "value": {}
+                        },
+                        "required": [
+                          "attribute",
+                          "op"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "style": {
+                        "type": "string",
+                        "enum": [
+                          "red",
+                          "green",
+                          "highlight"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "when",
+                      "style"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "Rules of look: a condition on a measure or a field, and the style it gives. The last rule that holds wins."
                 }
               },
               "required": [
@@ -778,6 +831,101 @@
           "items": {
             "$ref": "#/$defs/__schema0"
           }
+        },
+        "order": {
+          "description": "Order of the rows of this field instead of that of the part; in the columns by fields only.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "by": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "asc",
+                  "desc"
+                ]
+              }
+            },
+            "required": [
+              "by",
+              "direction"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "filters": {
+          "description": "Filters of this field and of all inside it, added to those above; the rows above keep their numbers. In the columns by fields only.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "where": {
+                "$ref": "#/$defs/__schema1"
+              }
+            },
+            "required": [
+              "where"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "format": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "when": {
+                "type": "object",
+                "properties": {
+                  "attribute": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                  },
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "eq",
+                      "ne",
+                      "lt",
+                      "lte",
+                      "gt",
+                      "gte",
+                      "in",
+                      "isNull",
+                      "contains",
+                      "startsWith"
+                    ]
+                  },
+                  "value": {}
+                },
+                "required": [
+                  "attribute",
+                  "op"
+                ],
+                "additionalProperties": false
+              },
+              "style": {
+                "type": "string",
+                "enum": [
+                  "red",
+                  "green",
+                  "highlight"
+                ]
+              }
+            },
+            "required": [
+              "when",
+              "style"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Rules of look: a condition on a measure or a field, and the style it gives. The last rule that holds wins."
         }
       },
       "required": [

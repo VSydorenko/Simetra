@@ -25,6 +25,7 @@ import {
   reportStandardColumns,
   reportStandardFieldOf,
   reportVariantSettings,
+  reportWritten,
   reportSettingsRefusals,
   reportRequestSettingsSchema,
   standardElementId,
@@ -403,6 +404,18 @@ function pathReason(
     : undefined
 }
 
+/**
+ * Рушій ще не рахує власних відборів і порядку поля: без відмови числа мовчки
+ * були б ширші, а рядки — в чужому порядку. Знімає її рушій, що їх уміє (#1716).
+ */
+function refuseOwnOfNodes(settings: ReportRequestSettings): void {
+  const nodes = reportWritten(settings).filter(({ at }) => at.length > 2)
+  for (const { at, filters = [], order } of nodes) {
+    if (filters.length > 0) invalid(["settings", ...at, "filters"].join("."))
+    if (order !== undefined) invalid(["settings", ...at, "order"].join("."))
+  }
+}
+
 function resolve(
   catalog: RuntimeCatalog,
   report: RuntimeReport,
@@ -436,6 +449,7 @@ function resolve(
       ["settings", ...refused.path].join("."),
       refused.reason ?? pathReason(settings, refused.path, fields)
     )
+  refuseOwnOfNodes(settings)
   const columns = available
     ? fields
     : reportFieldsWithout(

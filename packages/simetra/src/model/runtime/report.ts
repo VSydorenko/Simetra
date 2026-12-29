@@ -14,7 +14,9 @@ import {
   conditionTreeSchema,
   filterConditionSchema,
   filterWithinLimits,
+  type ConditionTree,
   type Filter,
+  type FilterCondition,
 } from "./read"
 
 /**
@@ -83,7 +85,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 5
+export const REPORT_FORM_VERSION = 6
 
 type Path = (string | number)[]
 
@@ -265,15 +267,41 @@ export const REPORT_NAMING_BY_ID: ReportNaming = {
   standardOf: reportStandardFieldOf,
 }
 
+/** A member of an order: a field or a measure. */
+export interface ReportOrderMember {
+  by: string
+  direction: "asc" | "desc"
+}
+
+/** A filter of a report, of a part or of a field; the lists are joined by `and`. */
+export interface ReportFilter {
+  where: ConditionTree<FilterCondition>
+}
+
+/** A rule of look: a condition on a measure or a field, and the style it gives. */
+export interface ReportRule {
+  when: FilterCondition
+  style: (typeof REPORT_STYLES)[number]
+}
+
 /**
  * A field in the tree of rows or of columns of a part. `rows` are the fields
  * inside it, siblings in the order they are shown; without `rows` it is a leaf.
+ * What it has of its own acts as {@link reportPlace} says.
  */
 export interface ReportNode {
   field: string
   /** Only of `period`, required there. */
   step?: ReportPeriodStep | undefined
   rows?: ReportNode[] | undefined
+  /** Of the rows of this field, instead of the order of the part. */
+  order?: ReportOrderMember[] | undefined
+  /** Narrow this field and all inside it, added to those above. */
+  filters?: ReportFilter[] | undefined
+  /** The filters switched off: a person keeps them, no request carries them. */
+  off?: ReportFilter[] | undefined
+  /** Of the rows of this field, after the rules above; no request carries them. */
+  format?: ReportRule[] | undefined
 }
 
 /** The key of a group: "year, then month" are different groups of one field. */
@@ -557,15 +585,29 @@ export function reportFiltersSchema(naming: ReportNaming) {
   )
 }
 
+/** Rules of look of a report, of a part or of a field. */
+export const reportRulesSchema = (naming: ReportNaming) =>
+  z
+    .array(
+      z.strictObject({
+        when: filterConditionSchema(naming.member),
+        style: z.enum(REPORT_STYLES),
+      })
+    )
+    .meta({
+      description:
+        "Rules of look: a condition on a measure or a field, and the style it gives. The last rule that holds wins.",
+    })
+
 /**
  * The body that a declared variant, a kept choice and a request share. They
  * differ in how they name a field or a measure (`naming`), in the form of
- * `filters` and in what a part has only for the client (`own`).
+ * `filters` and in what a part and a field have only for the client (`own`).
  */
 // Одна форма (спека звітів §5.3), тож межі живуть один раз.
 export function reportBodyShape<F extends z.ZodType, P extends z.ZodRawShape>(
   naming: ReportNaming,
-  { filters, own }: { filters: F; own: P }
+  { filters, own }: { filters: F; own: { part: P; node: z.ZodRawShape } }
 ) {
   const measures = z.array(naming.measure).superRefine((list, ctx) => {
     if (list.length === 0) {
@@ -590,7 +632,8 @@ export function reportBodyShape<F extends z.ZodType, P extends z.ZodRawShape>(
         (i) => [i, "by"]
       )
     })
-  const node: z.ZodType<ReportNode> = z.lazy(() =>
+  // Форма відборів і правил у каталогу вужча за тип вузла, тож тип іде поруч.
+  const node = z.lazy(() =>
     z.strictObject({
       field: naming.field,
       step: z.enum(REPORT_PERIOD_STEPS).optional().meta({
@@ -606,8 +649,17 @@ export function reportBodyShape<F extends z.ZodType, P extends z.ZodRawShape>(
           description:
             "Fields inside this one, next to each other; in the columns too.",
         }),
+      order: order.optional().meta({
+        description:
+          "Order of the rows of this field instead of that of the part; in the columns by fields only.",
+      }),
+      filters: filters.optional().meta({
+        description:
+          "Filters of this field and of all inside it, added to those above; the rows above keep their numbers. In the columns by fields only.",
+      }),
+      ...own.node,
     })
-  )
+  ) as unknown as z.ZodType<ReportNode>
   const parts = z.preprocess(
     treesWithinLimits,
     z
@@ -636,7 +688,7 @@ export function reportBodyShape<F extends z.ZodType, P extends z.ZodRawShape>(
           filters: filters.optional().meta({
             description: "Filters of this part, added to the shared ones.",
           }),
-          ...own,
+          ...own.part,
         })
       )
       .superRefine((list, ctx) => {
@@ -660,29 +712,55 @@ export function reportBodyShape<F extends z.ZodType, P extends z.ZodRawShape>(
   }
 }
 
+const joined = (filters: readonly { where: unknown }[]): unknown =>
+  filters.length === 1
+    ? filters[0]!.where
+    : { and: filters.map(({ where }) => where) }
+
 /**
- * The limits of a tree of filters hold for all that act in one part: the shared
- * ones and its own.
+ * The lists of filters with which all that act in some place exceed the limits of
+ * a tree of filters: the nearest one to the place, by its path.
  */
+export function reportFiltersOverLimits(
+  body: PlacedBody<{ where: unknown }, unknown, unknown>
+): Path[] {
+  const over = body.parts.flatMap(({ rows, cols }, p) => {
+    const nodesOf = (
+      side: PlacedBody<unknown, unknown, unknown>["parts"][number]["rows"]
+    ) => [[], ...reportNodes(side).map(({ node }) => node)]
+    return nodesOf(rows).flatMap((row) =>
+      nodesOf(cols).flatMap((col) => {
+        const { filters, at } = reportPlace(body, p, row, col)
+        return filters.length === 0 || filterWithinLimits(joined(filters))
+          ? []
+          : [{ path: at.filters.at(-1)!.slice(0, -1) }]
+      })
+    )
+  })
+  return oncePerPath(over).map(({ path }) => path)
+}
+
+/** The limits of a tree of filters hold for all that act in one place. */
 export function refineJoinedFilters(
-  body: PlacedBody<{ where: unknown }, unknown>,
+  body: PlacedBody<{ where: unknown }, unknown, unknown>,
   ctx: z.RefinementCtx
 ): void {
-  body.parts.forEach(({ filters: own = [] }, p) => {
-    const trees = reportPlace(body, p).filters.map(({ where }) => where)
-    if (
-      own.length === 0 ||
-      trees.length === own.length ||
-      filterWithinLimits({ and: trees })
-    )
-      return
+  const alone = new Map(
+    reportWritten(body).map(({ at, filters = [] }) => [
+      [...at, "filters"].join("."),
+      filters,
+    ])
+  )
+  for (const path of reportFiltersOverLimits(body)) {
+    // Перелік, завеликий сам, уже відмовила його власна схема.
+    if (!filterWithinLimits(joined(alone.get(path.join("."))!))) continue
     ctx.addIssue({
       code: "custom",
-      path: ["parts", p, "filters"],
-      message: `filters of the part and of the report exceed ${FILTER_DEPTH_MAX} levels or ${FILTER_NODES_MAX} nodes together`,
+      path,
+      message: `these filters and those that act here with them exceed ${FILTER_DEPTH_MAX} levels or ${FILTER_NODES_MAX} nodes together`,
       params: { rule: "condition.limits" },
     })
-  })
+  }
 }
 
 /** Colours of the levels of groups on the sheet. */
@@ -731,94 +809,183 @@ export function reportLookShape(naming: ReportNaming) {
       layout: z.enum(REPORT_LAYOUTS),
       total: z.enum(REPORT_TOTALS),
     }),
-    format: z
-      .array(
-        z.strictObject({
-          when: filterConditionSchema(naming.member),
-          style: z.enum(REPORT_STYLES),
-        })
-      )
-      .meta({
-        description:
-          "Rules of look: a condition on a measure or a field, and the style it gives. The last rule that holds wins.",
-      }),
+    format: reportRulesSchema(naming),
   }
 }
 
-interface Written<F, O> {
+/** What the settings write in one place: whole, of a part or of a field. */
+interface Written<F, O, R> {
   measures?: string[] | undefined
   filters?: F[] | undefined
+  /** Of a person only. */
+  off?: F[] | undefined
   order?: O[] | undefined
+  format?: R[] | undefined
 }
 
-interface PlacedBody<F, O> extends Written<F, O> {
+interface PlacedNode<F, O, R> extends Omit<Written<F, O, R>, "measures"> {
+  field?: string | undefined
+  rows?: readonly PlacedNode<F, O, R>[] | undefined
+}
+
+interface PlacedPart<F, O, R> extends Written<F, O, R> {
+  rows?: readonly PlacedNode<F, O, R>[] | undefined
+  cols?: readonly PlacedNode<F, O, R>[] | undefined
+}
+
+interface PlacedBody<F, O, R> extends Written<F, O, R> {
   measures: string[]
-  parts: readonly Written<F, O>[]
+  parts: readonly PlacedPart<F, O, R>[]
 }
 
 /** What acts in one place of a report. */
-export interface ReportPlace<F, O> {
-  /** Joined by `and`: the shared ones, then those of the part. */
+export interface ReportPlace<F, O, R> {
+  /**
+   * Joined by `and`: the shared ones, those of the part, then those of every field
+   * from the root to the row and to the column.
+   */
   filters: F[]
   measures: string[]
   order: O[]
-  /** Where the settings write it: a path of each filter, of the rest — of the list. */
-  at: { filters: Path[]; measures: Path; order: Path }
+  /**
+   * The rules of look, the last that holds wins: the shared ones where `body` has
+   * them, those of the part, of the field of the row and of the column.
+   */
+  format: R[]
+  /** Where the settings write it: a path of each member, of the rest — of the list. */
+  at: { filters: Path[]; measures: Path; order: Path; format: Path[] }
 }
 
 /**
- * What acts in a part of a report and in its nodes: measures and an order of the
- * part stand instead of the shared ones, its filters are added to them. Whoever
- * asks what holds for a number, a row or a column asks here.
+ * What acts in a part of a report or in a place of it, named by the `node` of the
+ * row and of the column. Whoever asks what holds for a number, a row or a column
+ * asks here:
+ * - measures of the part stand instead of the shared ones;
+ * - an order of the field of the row stands instead of that of the part, and that
+ *   of the part instead of the shared one; the order of a field above does not act.
+ *   The order of columns is that of the place without a row;
+ * - filters add up, those of every field on the way too;
+ * - rules of look of a field are of its own rows or columns, not of those inside.
  */
-// Вузол свого ще не має, але місце викликач називає повністю вже тепер: своє у
-// вузла з'явиться тут, а не в кожного, хто питає.
-export const reportPlace: <F, O>(
-  body: PlacedBody<F, O>,
+export function reportPlace<F, O, R>(
+  body: PlacedBody<F, O, R>,
   part: number,
-  rowNode?: readonly number[],
-  colNode?: readonly number[]
-) => ReportPlace<F, O> = (body, part) => {
+  rowNode: readonly number[] = [],
+  colNode: readonly number[] = []
+): ReportPlace<F, O, R> {
+  type Source = { of: Written<F, O, R>; at: Path }
   const own = body.parts[part]!
-  const at: Path = ["parts", part]
-  const pathsOf = (list: readonly unknown[] = [], under: Path = []) =>
-    list.map((_, i) => [...under, "filters", i])
+  const wayTo = (side: "rows" | "cols", node: readonly number[]): Source[] => {
+    let inside = own[side]
+    return node.map((index, level) => {
+      const of = inside![index]!
+      inside = of.rows
+      const path = reportNodePath(node.slice(0, level + 1))
+      return { of, at: ["parts", part, side, ...path] }
+    })
+  }
+  const shared: Source = { of: body, at: [] }
+  const inPart: Source = { of: own, at: ["parts", part] }
+  const [row, col] = [wayTo("rows", rowNode), wayTo("cols", colNode)]
+  const [atRow, atCol] = [row.at(-1), col.at(-1)]
+  const all = <K extends "filters" | "format">(
+    key: K,
+    sources: readonly (Source | undefined)[]
+  ) =>
+    sources.flatMap((source) =>
+      (source?.of[key] ?? []).map((one, i) => ({
+        one: one as NonNullable<Written<F, O, R>[K]>[number],
+        at: [...source!.at, key, i],
+      }))
+    )
+  const nearest = (
+    key: "measures" | "order",
+    sources: readonly (Source | undefined)[]
+  ) => sources.find((source) => source?.of[key] !== undefined) ?? shared
+  const filters = all("filters", [shared, inPart, ...row, ...col])
+  const format = all("format", [shared, inPart, atRow, atCol])
+  const measures = nearest("measures", [inPart])
+  const order = nearest("order", [atRow ?? atCol, inPart])
   return {
-    filters: [...(body.filters ?? []), ...(own.filters ?? [])],
-    measures: own.measures ?? body.measures,
-    order: own.order ?? body.order ?? [],
+    filters: filters.map(({ one }) => one as F),
+    measures: measures.of.measures!,
+    order: order.of.order ?? [],
+    format: format.map(({ one }) => one as R),
     at: {
-      filters: [...pathsOf(body.filters), ...pathsOf(own.filters, at)],
-      measures: [...(own.measures === undefined ? [] : at), "measures"],
-      order: [...(own.order === undefined ? [] : at), "order"],
+      filters: filters.map(({ at }) => at),
+      measures: [...measures.at, "measures"],
+      order: [...order.at, "order"],
+      format: format.map(({ at }) => at),
     },
   }
 }
 
 /**
- * Every list of filters, order and measures the settings write, also one that
- * acts nowhere: the shared ones with an empty path, then those of the parts.
+ * Every list of measures, filters, order and rules of look the settings write, also
+ * one that acts nowhere: the shared ones with an empty path, then those of each
+ * part followed by those of its fields, of the rows first. `field` — the field
+ * whose own they are.
  */
-export const reportWritten = <F, O>(
-  body: PlacedBody<F, O>
-): (Written<F, O> & { at: Path })[] =>
-  [body, ...body.parts].map(({ measures, filters, order }, i) => ({
-    ...{ at: i === 0 ? [] : ["parts", i - 1] },
-    ...{ measures, filters, order },
-  }))
+export function reportWritten<F, O, R>(
+  body: PlacedBody<F, O, R>
+): (Written<F, O, R> & { at: Path; field?: string | undefined })[] {
+  const lists = (
+    {
+      measures,
+      filters,
+      off,
+      order,
+      format,
+      field,
+    }: Written<F, O, R> & { field?: string | undefined },
+    at: Path
+  ) => ({ at, field, measures, filters, off, order, format })
+  return [
+    lists(body, []),
+    ...body.parts.flatMap((part, p) => [
+      lists(part, ["parts", p]),
+      ...(["rows", "cols"] as const).flatMap((side) =>
+        reportNodes(part[side]).map(({ node, chain }) =>
+          lists(chain.at(-1)!, ["parts", p, side, ...reportNodePath(node)])
+        )
+      ),
+    ]),
+  ]
+}
+
+/**
+ * A field of rows for a group by `period` or by `recorder`: under an order by a
+ * measure it takes an order of its own, by itself, for a balance grows along the
+ * time. `order` acts where the field stands; it gives the direction when it names
+ * the field. Any other field, and one under an order by fields, stays as it is.
+ */
+export function reportTimeNode(
+  node: ReportNode,
+  order: readonly ReportOrderMember[],
+  isMeasure: (ref: string) => boolean
+): ReportNode {
+  if (
+    reportStandardFieldOf(node.field) === undefined ||
+    !order.some(({ by }) => isMeasure(by))
+  )
+    return node
+  const { direction = "asc" } = order.find(({ by }) => by === node.field) ?? {}
+  return { ...node, order: [{ by: node.field, direction }] }
+}
 
 /** What the rules shared by a variant and a request read of the settings. */
 export interface ReportBody extends Written<
   { where: unknown },
-  { by: string }
+  { by: string },
+  { when: { attribute: string } }
 > {
   measures: string[]
-  parts: (Written<{ where: unknown }, { by: string }> & {
+  parts: (Omit<ReportBody, "measures" | "parts" | "screen"> & {
+    measures?: string[] | undefined
     rows: ReportNode[]
     cols?: ReportNode[] | undefined
   })[]
   screen?: string[] | undefined
-  format?: { when: { attribute: string } }[] | undefined
 }
 
 /** A place of the settings that names a standard field. */
@@ -848,7 +1015,8 @@ export function reportStandardPlaces(
           "field",
         ])
   })
-  for (const { at, filters, order } of reportWritten(body)) {
+  const written = reportWritten(body)
+  for (const { at, filters, order } of written) {
     filters?.forEach(({ where }, i) => {
       const named = badLeaves(where, [...at, "filters", i, "where"], (leaf) =>
         typeof leaf.attribute === "string" ? "attribute" : undefined
@@ -858,9 +1026,10 @@ export function reportStandardPlaces(
     order?.forEach(({ by }, i) => field(by, [...at, "order", i, "by"]))
   }
   body.screen?.forEach((ref, i) => field(ref, ["screen", i]))
-  body.format?.forEach(({ when }, i) =>
-    field(when.attribute, ["format", i, "when", "attribute"])
-  )
+  for (const { at, format } of written)
+    format?.forEach(({ when }, i) =>
+      field(when.attribute, [...at, "format", i, "when", "attribute"])
+    )
   return found
 }
 
@@ -918,6 +1087,27 @@ export const actingMeasures = (
     ].filter(isMeasure)
   ),
 ]
+
+/**
+ * {@link actingMeasures} of a whole part, those of its fields too: beside the
+ * measures it shows, the part counts these.
+ */
+export const reportActingMeasures = (
+  body: ReportBody,
+  part: number,
+  isMeasure: (ref: string) => boolean
+): string[] => {
+  const { rows, cols } = body.parts[part]!
+  const nodes = [...reportNodes(rows), ...reportNodes(cols)]
+  return [
+    ...new Set(
+      [
+        reportPlace(body, part),
+        ...nodes.map(({ chain }) => chain.at(-1)!),
+      ].flatMap((place) => actingMeasures(place, isMeasure))
+    ),
+  ]
+}
 
 /** What the measures of a report are computed from, in the same naming. */
 export interface ReportMeasureFacts {
@@ -1025,6 +1215,7 @@ export type ReportRefusalReason =
   | typeof LIMIT_REASONS.reportRecorderBalance
   | typeof LIMIT_REASONS.reportBlocksBalance
   | typeof LIMIT_REASONS.reportFilterMixed
+  | typeof LIMIT_REASONS.reportColumnsMeasure
 
 /** Перша з відмов на кожному місці: спільний відбір діє в кількох частинах. */
 const oncePerPath = <T extends { path: Path }>(list: readonly T[]): T[] => {
@@ -1037,10 +1228,11 @@ const oncePerPath = <T extends { path: Path }>(list: readonly T[]): T[] => {
 
 /**
  * Members of valid settings that ask what the report cannot answer: a filter by
- * fields and measures at once, `recorder` where it is not available, a balance
- * held to no one document, and a balance by periods of rows across several
- * branches of columns; each with its path. The compiler and the request refuse
- * by this one list.
+ * fields and measures at once, `recorder` where it is not available, a field of
+ * columns filtered or ordered by a measure, a balance held to no one document, a
+ * balance with a document in the filters of a field, and a balance by periods of
+ * rows across several branches of columns; each with its path. The compiler and the
+ * request refuse by this one list.
  */
 export function refusedReportSettings(
   body: ReportBody,
@@ -1048,14 +1240,15 @@ export function refusedReportSettings(
   recorderAvailable: boolean,
   measures: ReportMeasureFacts
 ): { path: Path; refusal: ReportRefusalReason }[] {
-  const places = body.parts.map((_, p) => reportPlace(body, p))
-  const mixed = places.flatMap(({ filters, at }) =>
-    reportFilterSides(filters, measures.isMeasure).mixed.map((i) => ({
-      path: [...at.filters[i]!, "where"],
+  const { isMeasure } = measures
+  const written = reportWritten(body)
+  const mixed = written.flatMap(({ at, filters }) =>
+    reportFilterSides(filters, isMeasure).mixed.map((i) => ({
+      path: [...at, "filters", i, "where"],
       refusal: LIMIT_REASONS.reportFilterMixed,
     }))
   )
-  if (mixed.length > 0) return oncePerPath(mixed)
+  if (mixed.length > 0) return mixed
   if (!recorderAvailable) {
     const named = reportStandardPlaces(body, standardOf).filter(
       ({ standard }) => standard === "recorder"
@@ -1066,15 +1259,33 @@ export function refusedReportSettings(
         refusal: LIMIT_REASONS.reportRecorderUnavailable,
       }))
   }
-  const balanced = places.flatMap((place, p) =>
-    reportNeedsBalance(
-      [...place.measures, ...actingMeasures(place, measures.isMeasure)],
+  const ofNodes = written.filter(({ at }) => at.length > 2)
+  // Порядок колонок один на всі рядки, а показник у кожному свій; так само нема
+  // одного числа, за яким колонку показати чи ні.
+  const byMeasure = ofNodes
+    .filter(({ at }) => at[2] === "cols")
+    .flatMap(({ at, filters = [], order = [] }) => [
+      ...filters.flatMap(({ where }, i) =>
+        filterFields(where as Filter).some(isMeasure)
+          ? [[...at, "filters", i, "where"]]
+          : []
+      ),
+      ...order.flatMap(({ by }, i) =>
+        isMeasure(by) ? [[...at, "order", i, "by"]] : []
+      ),
+    ])
+    .map((path) => ({ path, refusal: LIMIT_REASONS.reportColumnsMeasure }))
+  const balanced = body.parts.flatMap((part, p) => {
+    const place = reportPlace(body, p)
+    return reportNeedsBalance(
+      [...place.measures, ...reportActingMeasures(body, p, isMeasure)],
       measures
     )
-      ? [{ ...place, p, part: body.parts[p]! }]
+      ? [{ ...place, p, part }]
       : []
-  )
+  })
   return [
+    ...byMeasure,
     ...oncePerPath(
       balanced.flatMap(({ filters, at }) =>
         reportDocumentFilter(filters, standardOf).loose.map(
@@ -1084,6 +1295,24 @@ export function refusedReportSettings(
           })
         )
       )
+    ),
+    // Момент залишку в частини один, а документ поля звузив би лише його рядки.
+    ...balanced.flatMap(({ p }) =>
+      ofNodes
+        .filter(({ at }) => at[1] === p)
+        .flatMap(({ at, filters = [] }) =>
+          filters.flatMap(({ where }, i) =>
+            badLeaves(where, [...at, "filters", i, "where"], (leaf) =>
+              standardOf(leaf.attribute as string) === "recorder"
+                ? "attribute"
+                : undefined
+            )
+          )
+        )
+        .map(({ path }) => ({
+          path,
+          refusal: LIMIT_REASONS.reportRecorderBalance,
+        }))
     ),
     // Рядок періоду показує рух у СВОЄМУ листку колонок. Рухи, що звелися до
     // нуля лише в одному з них, лишили б там порожнечу замість залишку.
@@ -1141,25 +1370,31 @@ const requestFilters = reportFiltersSchema(REPORT_NAMING_BY_ID)
 /**
  * Settings of one report request: the shape of a declared variant where every
  * reference is the `id` of a field or a measure. `variant` is the `id` of the
- * declared variant the settings started from. A part has neither `title` nor
- * `off`: they change no number.
+ * declared variant the settings started from. A part has no `title`, and neither
+ * a part nor a field has `off` and `format`: they change no number.
  */
 export const reportRequestSettingsSchema = z
   .strictObject({
     variant: z.guid(),
     ...reportBodyShape(REPORT_NAMING_BY_ID, {
       filters: requestFilters,
-      own: {},
+      own: { part: {}, node: {} },
     }),
   })
   .superRefine(refineJoinedFilters)
 
 export type ReportRequestSettings = z.infer<typeof reportRequestSettingsSchema>
 
+/** What a person keeps in a part and in a field alike. */
+const keptShape = {
+  off: requestFilters.optional(),
+  format: reportRulesSchema(REPORT_NAMING_BY_ID).optional(),
+}
+
 /**
- * Settings as a person keeps them: those of a request, and of each part its
- * title and the filters the person switched off. The title is the text of the
- * person or, as declared, the texts of the developer.
+ * Settings as a person keeps them: those of a request, of each part its title, and
+ * of each part and field the filters the person switched off and the rules of look.
+ * The title is the text of the person or, as declared, the texts of the developer.
  */
 export const reportSettingsSchema = z
   .strictObject({
@@ -1169,10 +1404,13 @@ export const reportSettingsSchema = z
       own: {
         // Назва розробника їде з частиною усіма мовами: мову обирає екран, а
         // пересунута чи вилучена частина свою назву тримає.
-        title: z
-          .union([z.string().max(REPORT_TITLE_MAX), localizedStringSchema])
-          .optional(),
-        off: requestFilters.optional(),
+        part: {
+          title: z
+            .union([z.string().max(REPORT_TITLE_MAX), localizedStringSchema])
+            .optional(),
+          ...keptShape,
+        },
+        node: keptShape,
       },
     }),
   })
@@ -1182,19 +1420,35 @@ export type ReportSettings = z.infer<typeof reportSettingsSchema>
 
 type RequestPart = ReportRequestSettings["parts"][number]
 
-/** The settings without what only the client reads: `title` and `off` of a part. */
+interface Kept {
+  title?: unknown
+  off?: unknown
+  format?: unknown
+  rows?: ReportNode[] | undefined
+  cols?: ReportNode[] | undefined
+}
+
+function withoutKept<T extends Kept>(of: T): T {
+  const own = { ...of }
+  delete own.title
+  delete own.off
+  delete own.format
+  if (own.rows !== undefined) own.rows = own.rows.map(withoutKept)
+  if (own.cols !== undefined) own.cols = own.cols.map(withoutKept)
+  return own
+}
+
+/**
+ * The settings without what only the client reads: `title` of a part, `off` and
+ * `format` of a part and of a field.
+ */
 export const reportRequestSettings = (
   settings: Omit<ReportRequestSettings, "parts"> & {
-    parts: readonly (RequestPart & { title?: unknown; off?: unknown })[]
+    parts: readonly (RequestPart & Kept)[]
   }
 ): ReportRequestSettings => ({
   ...settings,
-  parts: settings.parts.map((part) => {
-    const own = { ...part }
-    delete own.title
-    delete own.off
-    return own
-  }),
+  parts: settings.parts.map(withoutKept),
 })
 
 const refValue = {

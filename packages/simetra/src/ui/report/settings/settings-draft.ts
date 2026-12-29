@@ -1,12 +1,18 @@
 import {
   reportNodes,
   reportPlace,
-  reportStandardFieldOf,
+  reportTimeNode,
   type ReportLook,
+  type ReportNode,
   type ReportSettings,
 } from "simetra/model"
 import type { ReportChoice } from "simetra/data/react"
-import { structureOf, type StructureChange } from "./structure"
+import {
+  structureOf,
+  withNode,
+  type StructureChange,
+  type StructureItem,
+} from "./structure"
 
 /*
  * Копія налаштувань, яку міняє вікно: чисті функції без React. Звіт дістає її
@@ -77,7 +83,7 @@ export function setParts(
 // Порядок ключів схеми: налаштування рівняють текстом.
 const PART_KEYS = [
   ...(["rows", "cols", "measures", "order", "filters"] as const),
-  ...(["title", "off"] as const),
+  ...(["title", "off", "format"] as const),
 ] as const satisfies readonly (keyof Part)[]
 
 /** Прибраного у зміненій частині немає разом із ключем. */
@@ -106,19 +112,26 @@ function changePart(
 export function setStructure(
   draft: SettingsDraft,
   { parts, selected }: StructureChange,
-  isNew: boolean
+  /** Given when the selected field has just come: what is a measure. */
+  isMeasure?: (id: string) => boolean
 ): SettingsDraft {
   const next = setParts(draft, parts)
-  const item = isNew ? structureOf(parts).get(selected) : undefined
-  // Рядки періоду й документа стоять за часом: у ньому наростає залишок. Колонок
-  // показник не впорядковує, а порядок спільний для всіх таблиць; власного
-  // порядку частини він не міняв би.
-  return item?.kind === "field" &&
-    item.side === "rows" &&
-    reportStandardFieldOf(item.field.field) !== undefined &&
-    parts[item.at]!.order === undefined
-    ? setOrder(next, [])
-    : next
+  if (isMeasure === undefined) return next
+  const item = structureOf(parts).get(selected)
+  if (
+    item?.kind !== "field" ||
+    item.side !== "rows" ||
+    item.field.order !== undefined
+  )
+    return next
+  // Рядки періоду й документа стоять за часом: у ньому наростає залишок. Порядок
+  // людини лишається, свій дістає лише нове поле.
+  const above = item.node.slice(0, -1)
+  const { order } = reportPlace(next.settings, item.at, above)
+  const timed = reportTimeNode(item.field, order, isMeasure)
+  return timed === item.field
+    ? next
+    : setParts(next, withNode(parts, item, timed))
 }
 
 type Filters = readonly SettingsDraft["off"][number][]
@@ -161,6 +174,35 @@ export const setPartOrder = (
   part: number,
   order: Order | undefined
 ): SettingsDraft => changePart(draft, part, { order: order && [...order] })
+
+/** The rules of one table, over those of the whole report. */
+export const setPartRules = (
+  draft: SettingsDraft,
+  part: number,
+  format: readonly LookRule[]
+): SettingsDraft => changePart(draft, part, { format: some(format) })
+
+/** What a field has of its own; `undefined` takes it away. */
+export type FieldOwn = {
+  readonly [K in "order" | "filters" | "off" | "format"]?:
+    NonNullable<ReportNode[K]> | undefined
+}
+
+export const setFieldOwn = (
+  draft: SettingsDraft,
+  item: Extract<StructureItem, { kind: "field" }>,
+  own: FieldOwn
+): SettingsDraft => {
+  const next: ReportNode = { ...item.field, ...own }
+  for (const key of ["order", "filters", "off", "format"] as const) {
+    const value = next[key]
+    // Наново в кінець: ключі вузла стоять у порядку схеми.
+    delete next[key]
+    if (value !== undefined && value.length > 0)
+      Object.assign(next, { [key]: value })
+  }
+  return setParts(draft, withNode(draft.settings.parts, item, next))
+}
 
 /** The title of one table; an empty one gives the name of its fields back. */
 export const setTitle = (
@@ -262,6 +304,23 @@ export function withRule(
   return setRule(format, rule, !format.some((one) => sameRule(one, rule)))
 }
 
-/** The copy with the rule in force. */
-export const addRule = (draft: SettingsDraft, rule: LookRule): SettingsDraft =>
-  setRules(draft, setRule(draft.look.format, rule, true))
+/** Правила місця: схема їх уже судила, а тип значення в ній ширший. */
+export const rulesOf = ({
+  format = [],
+}: Pick<ReportNode, "format">): readonly LookRule[] =>
+  format as readonly LookRule[]
+
+/** The copy with the rule in force for the item: the report, a table or a field. */
+export function withRuleAt(
+  draft: SettingsDraft,
+  item: StructureItem | undefined,
+  rule: LookRule
+): SettingsDraft {
+  if (item?.kind === "part")
+    return setPartRules(draft, item.at, setRule(rulesOf(item.part), rule, true))
+  if (item?.kind === "field")
+    return setFieldOwn(draft, item, {
+      format: setRule(rulesOf(item.field), rule, true),
+    })
+  return setRules(draft, setRule(draft.look.format, rule, true))
+}

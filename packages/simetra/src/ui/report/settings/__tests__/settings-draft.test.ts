@@ -27,6 +27,7 @@ import {
   structureOf,
   structureWith,
   withKeys,
+  withoutKeys,
 } from "../structure"
 
 const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
@@ -91,7 +92,7 @@ const added = (
     structureWith(from.settings.parts, keyOf(from, at, side), "inside", {
       ...{ field: PERIOD, step },
     })!,
-    true
+    (id) => id === SUM
   )
 
 describe("the order after a change of the structure", () => {
@@ -115,21 +116,35 @@ describe("the order after a change of the structure", () => {
     expect(orderOf(setParts(own, rows()))).toEqual([])
   })
 
-  it("does not outlive a time field put into the rows; in the columns it stays", () => {
+  // Мутації: новий період стирає спільний порядок; сусідня таблиця дістає його теж.
+  it("a period put into the rows stands by time itself; the order of the person stays", () => {
     const from = keyed(two)
     const rows = added(from, 1, "rows", "month")
-    expect(rows.settings.parts[1]!.rows).toHaveLength(2)
-    expect(rows.settings).not.toHaveProperty("order")
+    expect(orderOf(rows)).toEqual(settings.order)
+    const [first, second] = withoutKeys(rows.settings.parts)
+    expect(first).toEqual(two.settings.parts[0])
+    expect(second!.rows.at(-1)).toEqual({
+      ...{ field: PERIOD, step: "month" },
+      order: [{ by: PERIOD, direction: "asc" }],
+    })
     expect(orderOf(added(from, 0, "cols", "month"))).toEqual(settings.order)
-    // Поле лише переставили: порядку, який вибрала людина, воно не чіпає.
+    // Без порядку за показником час і так стоїть за собою: свого не треба.
+    const plain = keyed(setOrder(two, []))
+    expect(
+      withoutKeys(added(plain, 1, "rows", "month").settings).parts[1]!.rows.at(
+        -1
+      )
+    ).toEqual({ field: PERIOD, step: "month" })
+    // Поле, що своє вже має, лише переставляють: воно їде з ним.
     const moved = structureAfter(
       rows.settings.parts,
       structureOf(rows.settings.parts).get(keyOf(rows, 1, "rows"))!
         .children[1]!,
       "up"
     )!
-    const again = setOrder(rows, settings.order!)
-    expect(orderOf(setStructure(again, moved, false))).toEqual(settings.order)
+    const after = setStructure(rows, moved)
+    expect(orderOf(after)).toEqual(settings.order)
+    expect(after.settings.parts[1]!.rows[0]!.order).toHaveLength(1)
   })
 
   it("a table with an order of its own does not take the shared one away", () => {

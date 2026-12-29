@@ -100,6 +100,7 @@ export const COMPILER_RULES = [
   "report.recorder-balance",
   "report.blocks-balance",
   "report.filter-mixed",
+  "report.columns-measure",
   "report.formula-syntax",
   "report.formula-operation",
   "report.formula-cycle",

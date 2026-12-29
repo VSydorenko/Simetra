@@ -265,15 +265,39 @@ describe("the rows of the screen", () => {
       filters: [one, two],
       parts: [part, { rows: [], filters: [one] }],
     }
-    const places = (nth: number) => {
-      const { filters, parts } = withoutFilter(of, one, nth)
+    const places = (...at: (string | number)[]) => {
+      const { filters, parts } = withoutFilter(of, at)
       return [filters, ...parts.map((next) => next.filters)]
     }
-    expect(places(0)).toEqual([[two], [two, one], [one]])
-    expect(places(1)).toEqual([[one, two], [two], [one]])
+    expect(places("filters", 0)).toEqual([[two], [two, one], [one]])
+    expect(places("parts", 0, "filters", 1)).toEqual([
+      ...[[one, two], [two], [one]],
+    ])
     // Порожнього переліку не лишається: налаштування рівняють текстом.
-    expect(places(2)).toEqual([[one, two], [two, one], undefined])
-    expect(withoutFilter(of, one, 2).parts[1]).toStrictEqual({ rows: [] })
+    const last = ["parts", 1, "filters", 0] as const
+    expect(places(...last)).toEqual([[one, two], [two, one], undefined])
+    expect(withoutFilter(of, last).parts[1]).toStrictEqual({ rows: [] })
+  })
+
+  it("of a field, wherever in the tree the field stands", () => {
+    const [one, two] = [leaf("eq", A), leaf("in", [B])]
+    const tree = (inner: ReportFilter[] | undefined) => [
+      { field: F },
+      {
+        ...{ field: G, filters: [one] },
+        rows: [{ field: F, ...(inner && { filters: inner }) }],
+      },
+    ]
+    for (const side of ["rows", "cols"] as const) {
+      const of = (inner?: ReportFilter[]) => ({
+        ...settings,
+        parts: [{ rows: [], [side]: tree(inner) }],
+      })
+      const at = (i: number) => ["parts", 0, side, 1, "rows", 0, "filters", i]
+      const [before, next] = [of([one, two]), of([two])]
+      expect(withoutFilter(before, at(0))).toStrictEqual(next)
+      expect(withoutFilter(next, at(0))).toStrictEqual(of())
+    }
   })
 
   it("«Changed» by what a part has of its own, but not by the title of the developer", () => {
@@ -294,6 +318,26 @@ describe("the rows of the screen", () => {
     expect(changed({ filters: [one] })).toBe(true)
     expect(changed({ order: [{ by: F, direction: "asc" }] })).toBe(true)
     expect(changed({ title: "Mine" })).toBe(true)
+  })
+
+  // Мутація: своє поля рівняють як є, або лише в корені.
+  it("«Changed» by what a field has of its own, but not by what is switched off", () => {
+    const [one, two] = [leaf("eq", A), leaf("in", [B])]
+    const rule = { when: one.where as never, style: "red" as const }
+    const parts = (own: object) => [
+      {
+        rows: [{ field: G, rows: [{ field: F, filters: [one, two], ...own }] }],
+      },
+    ]
+    const declared = { ...variant, parts: parts({}) } as typeof variant
+    const changed = (own: object) =>
+      isChanged(REPORT, declared, {
+        settings: { ...settings, parts: parts(own) },
+      })
+    expect(changed({ filters: [two, one], off: [one] })).toBe(false)
+    expect(changed({ filters: [one] })).toBe(true)
+    expect(changed({ order: [{ by: F, direction: "asc" }] })).toBe(true)
+    expect(changed({ format: [rule] })).toBe(true)
   })
 
   it.each<[string, Partial<ReportSettings>, boolean]>([

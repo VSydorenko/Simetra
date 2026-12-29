@@ -33,6 +33,8 @@ import {
   type ReportDrillResult,
   type ReportKeyPart,
   type ReportLook,
+  type ReportNode,
+  type ReportRowPlace,
   type ReportSettings,
 } from "simetra/model"
 import { useReportItems, useTimeZone } from "../catalog"
@@ -103,16 +105,34 @@ const isLeft = (
     (one) => reportGroupKey(one) === reportGroupKey(group)
   )
 
-/** Порядок стає там, де він діє: власний порядок частини спільного не чує. */
+/**
+ * Порядок стає там, де діє на цей рядок: власний порядок частини спільного не чує,
+ * а поля — порядку частини.
+ */
 function ordered(
   settings: ReportSettings,
-  part: number,
-  one: NonNullable<ReportSettings["order"]>[number]
+  { part, node }: ReportRowPlace,
+  order: NonNullable<ReportSettings["order"]>
 ): ReportSettings {
-  if (settings.parts[part]!.order === undefined)
-    return { ...settings, order: [one] }
+  const { length } = reportPlace(settings, part, node).at.order
+  if (length === 1) return { ...settings, order }
+  const inField = (
+    nodes: readonly ReportNode[],
+    [index, ...rest]: readonly number[]
+  ): ReportNode[] =>
+    nodes.map((one, i) =>
+      i !== index
+        ? one
+        : rest.length === 0
+          ? { ...one, order }
+          : { ...one, rows: inField(one.rows!, rest) }
+    )
   const parts = settings.parts.map((own, i) =>
-    i === part ? { ...own, order: [one] } : own
+    i !== part
+      ? own
+      : length === 3
+        ? { ...own, order }
+        : { ...own, rows: inField(own.rows, node) }
   )
   return { ...settings, parts }
 }
@@ -217,14 +237,24 @@ export function useCellMenu(
     ...{ applied: applied!, timezone, columns: parts!.columns, key },
     shown,
   })
-  /** Ключ частини — її місце в налаштуваннях. */
-  const partAt = ({ part }: SheetPress) => Number(part.key)
-  const heldBy = (press: SheetPress) =>
-    reportHeldFields(reportPlace(applied!.settings, partAt(press)).filters)
+  /**
+   * Місце натиснутого в налаштуваннях: за ним беруть відбори й порядок полів. Назва
+   * вищої групи — інший вузол, ніж її рядок, а колонки назва не має.
+   */
+  const placeAt = ({ part, row, column, path }: SheetPress) => ({
+    // Ключ частини — її місце в налаштуваннях.
+    ...{ part: Number(part.key), col: part.columns[column ?? -1]?.node ?? [] },
+    row: column === undefined ? row.node.slice(0, path.length) : row.node,
+  })
+  const heldBy = (press: SheetPress) => {
+    const { part, row, col } = placeAt(press)
+    return reportHeldFields(
+      reportPlace(applied!.settings, part, row, col).filters
+    )
+  }
   const drillBy = (press: SheetPress, group: ReportDrillGroup) =>
     reportDrillSettings({
-      ...place(press.path),
-      part: partAt(press),
+      ...{ ...place(press.path), ...placeAt(press) },
       measures: report.measures,
       group,
     })
@@ -269,27 +299,26 @@ export function useCellMenu(
   ): SheetMenuItem[] =>
     items.length === 0 ? [] : [{ id, label: `${label}`, icon, items }]
 
-  /** Вузол, у який стане нова група, і групи, що вже діють у ньому. */
-  const nodeOf = ({ path, column, part, row }: SheetPress) => {
-    const { rows, cols } = applied!.settings.parts[Number(part.key)]!
-    // Натиснута назва вищої групи — інший вузол, ніж її рядок.
-    const node =
-      column === undefined ? row.node.slice(0, path.length) : row.node
+  /** Групи, що вже діють у вузлі, у який стане нова. */
+  const usedAt = (press: SheetPress) => {
+    const { part, row } = placeAt(press)
+    const { rows, cols } = applied!.settings.parts[part]!
     const chain =
-      reportNodes(rows).find((one) => same(one.node, node))?.chain ?? []
-    return {
-      node,
-      used: [...chain, ...reportNodes(cols).map((one) => one.chain.at(-1)!)],
-    }
+      reportNodes(rows).find((one) => same(one.node, row))?.chain ?? []
+    return [...chain, ...reportNodes(cols).map((one) => one.chain.at(-1)!)]
   }
   /** Ті самі числа й завтра: період датами, як у розшифровці. */
   const groupBy = (press: SheetPress, group: ReportDrillGroup) => {
     const base = reportCellSettings(place([]))
+    const { part, row: node } = placeAt(press)
     return "refused" in base
       ? base
-      : reportGroupSettings(base.settings, group, {
-          ...{ part: partAt(press), node: nodeOf(press).node },
-        })
+      : reportGroupSettings(
+          base.settings,
+          group,
+          { part, node },
+          report.measures
+        )
   }
 
   /** Чому поле з дерева цій дії не підійде; ті самі правила, що в переліку. */
@@ -303,15 +332,15 @@ export function useCellMenu(
         ...applied!.settings,
         parts: withKeys(applied!.settings.parts),
       }
-      const { node } = nodeOf(press)
+      const { part, row: node } = placeAt(press)
       const key = structureKeyAt(settings.parts, [
-        ...["parts", partAt(press), "rows"],
+        ...["parts", part, "rows"],
         ...reportNodePath(node),
       ])
       const why = fieldRefusal(settings, key, "inside", group, message)
       if (why !== undefined) return why
     }
-    const used = by === "drill" ? press.path : nodeOf(press).used
+    const used = by === "drill" ? press.path : usedAt(press)
     if (!isLeft(group, used, heldBy(press))) return message("report.heldField")
     const result = (by === "drill" ? drillBy : groupBy)(press, group)
     return "refused" in result || isRefused(result.settings)
@@ -333,8 +362,8 @@ export function useCellMenu(
           ? ""
           : titleOf(path.at(-1)!)
         : part.columns[column]!.title
-    const own = partAt(press)
-    const { node, used } = nodeOf(press)
+    const { part: own, row: node } = placeAt(press)
+    const used = usedAt(press)
     const places = reportNodes(applied!.settings.parts[own]!.rows)
     /** Поля просто під вузлом: ще одне таке саме нічого не додало б. */
     const inside = places
@@ -367,7 +396,11 @@ export function useCellMenu(
               opening(
                 `order:${direction}`,
                 `${byTitle} ${message(direction === "asc" ? "report.ascending" : "report.descending")}`,
-                { settings: ordered(base.settings, own, { by, direction }) }
+                {
+                  settings: ordered(base.settings, { part: own, node }, [
+                    { by, direction },
+                  ]),
+                }
               )
             )
       ),

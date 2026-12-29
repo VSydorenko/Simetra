@@ -622,6 +622,31 @@ describe("saving", () => {
     expect(body.names).toMatchObject({ [STORE]: "Store" })
   })
 
+  // Мутація: у назви йде лише своє частини.
+  it("what a field has of its own is saved with the titles of all it names", async () => {
+    const node = {
+      ...{ field: PRODUCT, order: [{ by: SUM, direction: "asc" as const }] },
+      off: [FILTER(STORE)],
+      format: [
+        {
+          when: { attribute: CLIENT, op: "isNull" as const },
+          style: "red" as const,
+        },
+      ],
+    }
+    const { settings } = bodyOf({ parts: [{ rows: [node] }] })
+    const o = await mount([], { initial: { settings } })
+    await o.act("saveAs")
+    await o.name("Mine")
+    const { body } = o.fake.row(OBJECT, o.choice().own!.id)!
+      .values as unknown as { body: ReportVariantBody }
+    expect(body.settings.parts).toEqual([{ rows: [node] }])
+    expect(body.names).toEqual({
+      ...{ [QUANTITY]: "Quantity", [SUM]: "Sum" },
+      ...{ [PRODUCT]: "Product", [STORE]: "Store", [CLIENT]: "Client" },
+    })
+  })
+
   it("a changed variant is saved over the base it was opened with", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")
@@ -1156,6 +1181,39 @@ describe("what the report no longer has", () => {
     expect(o.sent).toHaveLength(1)
     expect(lastRequest(o)).not.toHaveProperty("filters")
     expect(o.choice().own?.id).toBe(key(1))
+  })
+
+  // Мутації: знято рівний відбір із першого ж місця, де він діє; поле без відбору
+  // лишилось у дереві.
+  it("a filter of a gone field is taken from it alone, and the fields inside take its place", async () => {
+    const same = FILTER(CLIENT)
+    const text = ENTRY.fields.map((one) => ({
+      ...one,
+      from: [{ source: ENTRY.sources[0]!.id, attribute: "store" }],
+    }))
+    const inner = { field: PRODUCT, filters: [same] }
+    const parts = [
+      { rows: [inner] },
+      { rows: [{ field: STORE, filters: [same], rows: [inner] }] },
+    ]
+    const body = bodyOf({ parts, filters: [same] })
+    const entry = {
+      ...ENTRY,
+      fields: text.filter(({ id }) => id !== STORE),
+    }
+    const o = await mount([[1, "Mine", body]], { entry })
+    await o.choose("Mine")
+    expect(o.sent).toHaveLength(0)
+    expect(note(o, "stuck 0")).toContain(
+      "«Client» does not work any more: the report no longer has the field it narrowed."
+    )
+    expect(note(o, "gone")).toBe("The report no longer has: «Store».")
+    await o.press("Take the filter away")
+    expect(o.sent).toHaveLength(1)
+    expect(lastRequest(o)).toMatchObject({
+      filters: [same],
+      parts: [{ rows: [inner] }, { rows: [inner] }],
+    })
   })
 
   // Мутація: знімають лише спільні відбори, або рівний із першого ж місця.

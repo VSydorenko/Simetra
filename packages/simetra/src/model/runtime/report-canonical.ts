@@ -4,7 +4,7 @@ import {
   type ReportLook,
 } from "./catalog-report"
 import type { Filter } from "./read"
-import type { ReportNode, ReportSettings } from "./report"
+import type { ReportNode, ReportRule, ReportSettings } from "./report"
 
 /*
  * Одне поле має в налаштуваннях одне ім'я. Оголошене поле й вільний шлях тими
@@ -15,12 +15,13 @@ import type { ReportNode, ReportSettings } from "./report"
 type Filters = NonNullable<ReportSettings["filters"]>
 type Order = NonNullable<ReportSettings["order"]>
 
-/** Місця, які називають поля й показники, у звіті та в його частині. */
+/** Місця, які називають поля й показники, у звіті, у частині та в полі. */
 interface Named {
   measures?: string[] | undefined
   filters?: Filters | undefined
   order?: Order | undefined
   off?: Filters | undefined
+  format?: ReportRule[] | undefined
   rows?: ReportNode[] | undefined
   cols?: ReportNode[] | undefined
 }
@@ -61,11 +62,18 @@ const filtersNamed = (filters: Filters, nameOf: NameOf): Filters =>
     where: filterNamed(one.where as Filter, nameOf),
   })) as Filters
 
+const rulesNamed = <R extends Pick<ReportRule, "when">>(
+  rules: R[],
+  nameOf: NameOf
+): R[] =>
+  rules.map((rule) => ({
+    ...rule,
+    when: { ...rule.when, attribute: nameOf(rule.when.attribute) },
+  }))
+
 const nodesNamed = (nodes: ReportNode[], nameOf: NameOf): ReportNode[] =>
   nodes.map((node) =>
-    change({ ...node, field: nameOf(node.field) }, "rows", (rows) =>
-      nodesNamed(rows, nameOf)
-    )
+    placeNamed({ ...node, field: nameOf(node.field) }, nameOf)
   )
 
 function placeNamed<T extends Named>(place: T, nameOf: NameOf): T {
@@ -78,6 +86,7 @@ function placeNamed<T extends Named>(place: T, nameOf: NameOf): T {
   next = change(next, "order", (list) =>
     list.map((one) => ({ ...one, by: nameOf(one.by) }))
   )
+  next = change(next, "format", (rules) => rulesNamed(rules, nameOf))
   return next as T
 }
 
@@ -118,11 +127,7 @@ export function choiceNamed<T extends NamedReportChoice>(
     change(
       change(look, "screen", (screen) => screen.map(nameOf)),
       "format",
-      (format) =>
-        format.map((rule) => ({
-          ...rule,
-          when: { ...rule.when, attribute: nameOf(rule.when.attribute) },
-        }))
+      (format) => rulesNamed(format, nameOf)
     )
   )
   return next as T

@@ -902,6 +902,95 @@ describe("the menu of a cell", () => {
     expect(last().parts[0]!.order).toEqual([{ by: QUANTITY, direction: "asc" }])
   })
 
+  // Мутації: відбори полів губляться в розшифровці; порядок ставиться там, де на
+  // рядок не діє; документ клітинки стає відбором поля.
+  it("what the fields have of their own goes with the report of a cell", async () => {
+    const rule = {
+      when: { attribute: QUANTITY, op: "lt" as const, value: "0" },
+      style: "red" as const,
+    }
+    const not = (value: string) => ({
+      where: { attribute: STORE, op: "ne" as const, value },
+    })
+    const desc = [{ by: QUANTITY, direction: "desc" as const }]
+    const inner = {
+      ...{ field: PRODUCT, filters: [not("West")], order: desc },
+      ...{ off: [not("East")], format: [rule] },
+    }
+    const outer = { field: CLIENT, filters: [not("Far")] }
+    const parts = [{ rows: [{ ...outer, rows: [inner] }], format: [rule] }]
+    const o = await withMenu({}, byClient(), ENTRY, {
+      settings: { ...reportVariantSettings(BY_CLIENT), parts },
+    })
+    const last = () => o.started.at(-1)!.choice.settings
+    const pick = async (at: HTMLElement, ...items: string[]) => {
+      fireEvent.click(at, { detail: 1 })
+      await later()
+      for (const item of items) await press(`[data-do="${item}"]`)
+    }
+    const drill = async () => {
+      const window = document.querySelector('[data-region="report-drill"]')!
+      fireEvent.click(within(window as HTMLElement).getByText("Month"))
+      await later()
+    }
+    await pick(o.cell("165.000"), "drill")
+    await drill()
+    expect(last()).toMatchObject({
+      parts: [{ rows: [{ field: PERIOD, step: "month" }], format: [rule] }],
+      filters: [not("Far"), not("West"), eq(master), eq(anchor)],
+    })
+    // Число вищої групи відбору вкладеного поля не має.
+    await pick(o.cell("180.000"), "drill")
+    await drill()
+    expect(last().filters).toEqual([not("Far"), eq(master)])
+
+    await pick(o.cell("165.000"), "filter", "filter:1")
+    expect(last()).toMatchObject({ parts, filters: [eq(anchor)] })
+    // Порядок рядка — у його полі, а де поле свого не має — спільний.
+    await pick(o.cell("165.000"), "order", "order:asc")
+    const asc = [{ by: QUANTITY, direction: "asc" as const }]
+    expect(last()).not.toHaveProperty("order")
+    expect(last().parts).toEqual([
+      {
+        ...parts[0],
+        rows: [{ ...outer, rows: [{ ...inner, order: asc }] }],
+      },
+    ])
+    await pick(o.cell("180.000"), "order", "order:asc")
+    expect(last()).toMatchObject({ order: asc, parts })
+    await pick(o.cell("180.000"), "group", "group:0")
+    expect(last().parts).toEqual([
+      { ...parts[0], rows: [{ ...outer, rows: [inner, { field: STORE }] }] },
+    ])
+  })
+
+  // Мутація: закріплені поля беруть лише з відборів частини.
+  it("a field held to one value by the field of the row is not offered to group by", async () => {
+    const filters = [
+      { where: { attribute: STORE, op: "eq" as const, value: "North" } },
+    ]
+    const parts = [
+      { rows: [{ field: CLIENT, rows: [{ field: PRODUCT, filters }] }] },
+    ]
+    const o = await withMenu({}, byClient(), ENTRY, {
+      settings: { ...reportVariantSettings(BY_CLIENT), parts },
+    })
+    const offered = async (text: string) => {
+      fireEvent.click(o.cell(text), { detail: 1 })
+      await later()
+      await press('[data-do="group"]')
+      const names = [...document.querySelectorAll('[data-do^="group:"]')].map(
+        (one) => one.textContent
+      )
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+      return names
+    }
+    expect(await offered("165.000")).not.toContain("Store")
+    expect(await offered("180.000")).toContain("Store")
+  })
+
   it("a drill of the second table is no table of the variant; the same report keeps the titles", async () => {
     const [bare] = BY_CLIENT.parts
     const parts = [
@@ -1699,6 +1788,26 @@ describe("a filter by a measure", () => {
     expect(about(o)).not.toContain("Quantity")
   })
 
+  it("a filter of a field stands there too, after the name of its field", async () => {
+    const o = await start([], {
+      parts: [
+        {
+          filters: [FIELD],
+          rows: [
+            {
+              field: CLIENT,
+              rows: [{ field: PRODUCT, filters: [by(QUANTITY, "100")] }],
+            },
+          ],
+        },
+      ],
+    })
+    await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+    const caption = o.region.querySelector("[data-part] caption")!.textContent
+    expect(caption).toMatch(/^Store .*N; Product: Quantity is greater than 100/)
+    expect(caption!.split(en["report.totalsAll"])).toHaveLength(2)
+  })
+
   /** Відповідь, у якій від частини лишився підсумок. */
   const onlyTotal = (sales?: Parameters<typeof part>[3]) => {
     const { result } = part([[CLIENT, PRODUCT]], [], [QUANTITY], sales)
@@ -2173,7 +2282,9 @@ describe("the settings window", () => {
     it("a rule begun for the whole report outlives a look at another item", async () => {
       await opened()
       await tab("Formatting")
-      const value = () => inWindow().getByLabelText<HTMLInputElement>("Value")
+      // Перше — усього звіту; у вибраного поля є свої правила.
+      const value = () =>
+        inWindow().getAllByLabelText<HTMLInputElement>("Value")[0]!
       fireEvent.change(value(), { target: { value: "12" } })
       fireEvent.blur(value())
       await later()
@@ -2258,6 +2369,72 @@ describe("the settings window", () => {
       expect(sent[1]!.settings.parts).toEqual([
         { rows: [{ field: STORE, rows: [{ field: PRODUCT }] }] },
       ])
+    })
+
+    it("what a field has of its own goes with it: an order and a rule, and none is left behind", async () => {
+      const o = await opened()
+      const before = JSON.stringify(sent[0]!.settings)
+      await choose("Product")
+      const order = () =>
+        inWindow().getByRole("combobox", { name: "Order “Product”" })
+      const pick = async (name: string) => {
+        fireEvent.click(order(), { detail: 0 })
+        await later()
+        const option = [
+          ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+        ].find((one) => one.textContent === name)!
+        fireEvent.keyDown(option, { key: "Enter" })
+        await later()
+      }
+      expect(order().textContent).toBe("as the list")
+      await pick("Sum: the greatest first")
+      expect(order().textContent).toBe("Sum: the greatest first")
+      expect(
+        item("Product").querySelector('[data-mark="order"]')
+      ).not.toBeNull()
+      // Набране правило не додано: «Сформувати» бере його в це саме поле.
+      await tab("Formatting")
+      const bound = inWindow()
+        .getAllByLabelText("Value")
+        .find((one) => one.closest("[hidden]") === null)!
+      fireEvent.change(bound, { target: { value: "5" } })
+      await later()
+      await press("Form")
+      const [part] = o.region.isConnected ? sent[1]!.settings.parts : []
+      expect(part).toEqual({
+        rows: [
+          {
+            field: CLIENT,
+            rows: [{ field: PRODUCT, order: [{ by: SUM, direction: "desc" }] }],
+          },
+        ],
+      })
+      await settle(o)
+      await choose("Product")
+      expect(
+        item("Product").querySelector('[data-mark="format"]')
+      ).not.toBeNull()
+      await pick("as the list")
+      await press("Form")
+      expect(JSON.stringify(sent[2]!.settings)).toBe(before)
+    })
+
+    it("a field of columns is not ordered by a measure", async () => {
+      await opened()
+      await act_("newTable")
+      await take("Client")
+      await choose("Columns")
+      await act_("add")
+      await take("Store")
+      fireEvent.click(
+        inWindow().getByRole("combobox", { name: "Order “Store”" })
+      )
+      await later()
+      expect(
+        [...document.querySelectorAll('[role="option"]')].map(
+          (one) => one.textContent
+        )
+      ).toEqual(["as the table", "by name, A to Z", "by name, Z to A"])
     })
 
     it("a field added below says its place, and the focus stands on it", async () => {

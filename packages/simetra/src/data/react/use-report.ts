@@ -34,7 +34,7 @@ function withoutRuntime(report: CatalogEntryReport): ReportHandle {
   const snapshot: ReportSnapshot = {
     status: "idle",
     settings: reportStartSettings(report.variants[0]!),
-    ...{ isNew: true, stuck: [], isEmpty: false, gone: [] },
+    ...{ isNew: true, stuck: [], stuckAt: [], isEmpty: false, gone: [] },
     ...{ result: undefined, resultSettings: undefined },
     ...{ resultLook: undefined, resultOwn: undefined },
     error: undefined,

@@ -70,6 +70,8 @@ export interface FilterLinesProps {
   readonly off: readonly ReportFilter[]
   /** Fields that have a line also without a filter, in their order. */
   readonly fields?: readonly string[]
+  /** Columns are not narrowed by a measure. */
+  readonly withoutMeasures?: boolean
   /** What stands first: the period and what the place holds. */
   readonly children?: ReactNode
   onChange(
@@ -170,7 +172,11 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
     return choice !== undefined && isThrough(choice)
   }
   const [isAdding, setAdding] = useState(false)
-  const byField = useFilterChoices(choices, screen)
+  const byField = useFilterChoices(
+    choices,
+    screen,
+    props.withoutMeasures === true
+  )
 
   return createElement(
     "div",
@@ -327,7 +333,8 @@ const entered = (
 /** Поля для відбору: без періоду, він у звіту один, і з показниками. */
 function useFilterChoices(
   choices: FieldChoices,
-  { entry, titleOf }: ReportScreen
+  { entry, titleOf }: ReportScreen,
+  isBare: boolean
 ): FieldChoices {
   const [made, setMade] = useState<{ of: FieldChoices; is: FieldChoices }>()
   if (made !== undefined && made.of === choices) return made.is
@@ -335,7 +342,7 @@ function useFilterChoices(
     ...choices,
     roots: [
       ...choices.roots.filter(({ standard }) => standard !== "period"),
-      ...entry.measures.map((one): FieldChoice => {
+      ...(isBare ? [] : entry.measures).map((one): FieldChoice => {
         const title = titleOf(one)
         return {
           ...{ key: one.id, title, way: [title], isOpenable: false },

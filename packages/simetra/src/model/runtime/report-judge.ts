@@ -10,8 +10,8 @@ import { conditionLeaves } from "../kinds/presentation"
 import type { Filter, FilterCondition } from "./read"
 import { reportCellAttribute } from "./report-cell"
 import {
-  actingMeasures,
   refusedReportSettings,
+  reportActingMeasures,
   reportNodePath,
   reportNodes,
   reportPlace,
@@ -124,7 +124,10 @@ export function reportSettingsRefusals(
     parts.forEach((_, p) => {
       const place = reportPlace(settings, p)
       const within = withinAggregateLimit(
-        [...place.measures, ...actingMeasures(place, facts.isMeasure)],
+        [
+          ...place.measures,
+          ...reportActingMeasures(settings, p, facts.isMeasure),
+        ],
         facts.componentsOf,
         (id) => {
           const measure = measures.get(id)!

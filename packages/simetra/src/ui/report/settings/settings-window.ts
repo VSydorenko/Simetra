@@ -27,9 +27,11 @@ import type { ReportScreen } from "../use-report-screen"
 import { FiltersTab } from "./filter-tabs"
 import { fieldRefusal } from "./field-refusal"
 import { FieldWindow } from "./field-window"
-import { RulesTab, type RuleStart } from "./rules-tab"
+import { RulesTab, type RulePending, type RuleStart } from "./rules-tab"
 import {
-  addRule,
+  measuresOf,
+  setRules,
+  withRuleAt,
   setStructure,
   type LookRule,
   type SettingsDraft,
@@ -41,7 +43,8 @@ import {
   OrderTab,
   type SettingsRefusal,
 } from "./settings-tabs"
-import { PartPane, PlacePane, type PartAside } from "./selected-pane"
+import { FIELD_TABS, FieldPane } from "./field-pane"
+import { PartPane, SidePane, type PartAside } from "./selected-pane"
 import {
   REPORT_KEY,
   structureKeyAt,
@@ -56,7 +59,7 @@ import { StructureTree } from "./structure-tree"
 import { Note, useTableNames } from "./tab-parts"
 import { useFieldChoices, useStructureFaces } from "./use-structure"
 
-const PART_TABS = ["filters", "measures", "order"]
+const PART_TABS = ["filters", "measures", "order", "format"]
 /** Вкладка, на якій стоїть частина налаштувань усього звіту. */
 const TAB_OF: Readonly<Record<string, string>> = {
   ...{ measures: "measures", order: "order" },
@@ -140,6 +143,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const names = useTableNames(screen, draft)
   const [chosen, setChosen] = useState(REPORT_KEY)
   const [partTab, setPartTab] = useState("measures")
+  const [fieldTab, setFieldTab] = useState("order")
   /** Куди людина зараз добирає поле. */
   const [inserting, setInserting] = useState<StructureInsert>()
   const region = useRef<HTMLDivElement>(null)
@@ -169,7 +173,18 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const periodReady = useRef(true)
   // Правило, набране й не додане: «Сформувати» бере і його; `null` — набране
   // помилкове, і без нього форми не буде: мовчки зникнути воно не може.
-  const [pending, setPending] = useState<LookRule | null>()
+  const [waiting, setWaiting] = useState<{
+    /** The item of the structure the rule is for. */
+    readonly at: string
+    readonly rule: LookRule | null
+  }>()
+  const pending = waiting?.rule
+  const pendingAt =
+    (at: string): RulePending =>
+    (rule) =>
+      setWaiting((now) =>
+        rule !== undefined ? { at, rule } : now?.at === at ? undefined : now
+      )
   const isChanged =
     // Порядок ключів не важить: поле, замінене туди й назад, — те саме.
     pending !== undefined || !sameValue(draft, initial)
@@ -196,7 +211,11 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       "rules",
       "report.rules",
       createElement(RulesTab, {
-        ...{ ...tabProps, start: start?.rule, onPending: setPending },
+        ...{ screen, start: start?.rule, note: "report.rulesNote" },
+        rules: draft.look.format,
+        onRules: (rules) => setDraft(setRules(draft, rules)),
+        measures: measuresOf(draft, 0),
+        onPending: pendingAt(REPORT_KEY),
       }),
     ],
     ["look", "report.look", createElement(LookTab, tabProps)],
@@ -214,16 +233,30 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       setAsked(true)
       const of = tabOf(refused)
       if (of !== undefined) return void showWhole(of)
-      // Третій крок шляху частини — її вкладка; поля й колонки вкладки не мають.
-      if (PART_TABS.includes(String(refused.path[2])))
-        setPartTab(String(refused.path[2]))
-      return void setChosen(structureKeyAt(parts, refused.path))
+      const key = structureKeyAt(parts, refused.path)
+      const isField = items.get(key)?.kind === "field"
+      // Перший після місця крок шляху, що зветься вкладкою, — вона й є.
+      const own = refused.path
+        .map(String)
+        .find((step) =>
+          (isField ? FIELD_TABS : PART_TABS).some((one) => one === step)
+        )
+      if (own !== undefined) (isField ? setFieldTab : setPartTab)(own)
+      return void setChosen(key)
     }
     if (!periodReady.current) return void showWhole("filters")
-    if (pending === null) return void showWhole("rules")
+    if (pending === null) {
+      if (waiting!.at === REPORT_KEY) return void showWhole("rules")
+      setPartTab("format")
+      setFieldTab("format")
+      return void setChosen(waiting!.at)
+    }
     onClose()
-    const plain = { ...draft, settings: withoutKeys(draft.settings) }
-    return apply(pending === undefined ? plain : addRule(plain, pending))
+    const whole =
+      waiting === undefined || pending === undefined
+        ? draft
+        : withRuleAt(draft, items.get(waiting.at), pending)
+    return apply({ ...whole, settings: withoutKeys(whole.settings) })
   }
   /** Перша відмова; коли таблиць кілька — і котрої вона. */
   const refusedText = () => {
@@ -257,7 +290,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
           ...{ settings: draft.settings, selected: item.key, faceOf },
           onSelect: setChosen,
           onChange: (next) => {
-            setDraft(setStructure(draft, next, false))
+            setDraft(setStructure(draft, next))
             setChosen(next.selected)
           },
           onInsert: setInserting,
@@ -293,13 +326,21 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
                   ...{ tab: partTab, onTab: setPartTab, choices },
                   aside: aside.current,
                   titles: titles.current,
+                  onPending: pendingAt(item.key),
                 })
-              : createElement(PlacePane, {
-                  ...{ key: item.key, item, name: chosenName },
-                  refusal: chosenRefusal,
-                  onInsert: () =>
-                    setInserting(item.kind === "field" ? "instead" : "inside"),
-                })
+              : item.kind === "field"
+                ? createElement(FieldPane, {
+                    ...{ ...tabProps, key: item.key, item, choices },
+                    ...{ name: chosenName, refusal: chosenRefusal },
+                    ...{ tab: fieldTab, onTab: setFieldTab },
+                    onInsert: () => setInserting("instead"),
+                    onPending: pendingAt(item.key),
+                  })
+                : createElement(SidePane, {
+                    ...{ key: item.key, item, name: chosenName },
+                    refusal: chosenRefusal,
+                    onInsert: () => setInserting("inside"),
+                  })
         ),
         createElement(
           "footer",
@@ -361,7 +402,11 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
             fieldRefusal(draft.settings, item.key, inserting, field, message),
           onTake: ({ field }) => {
             const next = structureWith(parts, item.key, inserting, field!)!
-            setDraft(setStructure(draft, next, true))
+            setDraft(
+              setStructure(draft, next, (id) =>
+                screen.entry.measures.some((one) => one.id === id)
+              )
+            )
             setChosen(next.selected)
             setInserting(undefined)
           },

@@ -204,6 +204,21 @@ it("a field replaced there and back is written as it was", () => {
   )
 })
 
+it("another field in the place of one is ordered by itself where the old one was", () => {
+  const order = [
+    { by: FIELD["a"]!, direction: "desc" as const },
+    { by: FIELD["f"]!, direction: "asc" as const },
+  ]
+  const parts = withKeys([{ rows: [{ field: FIELD["a"]!, order }] }])
+  const at = structureOf(parts).get(REPORT_KEY)!.children[0]!
+  const [key] = structureOf(parts).get(at)!.children
+  const next = structureWith(parts, key!, "instead", { field: FIELD["b"]! })!
+  expect(next.parts[0]!.rows[0]!.order).toEqual([
+    { by: FIELD["b"], direction: "desc" },
+    order[1],
+  ])
+})
+
 it("the keys are not in the settings: text and data are the same as without them", () => {
   const plain = [{ rows: tree("a(b)"), cols: tree("c") }]
   const parts = withKeys(plain)

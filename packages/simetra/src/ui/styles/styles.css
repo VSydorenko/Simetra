@@ -4307,6 +4307,22 @@
     overflow-wrap: anywhere;
   }
 
+  .simetra-settings__choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--spacing) * 2) calc(var(--spacing) * 4);
+  }
+
+  .simetra-settings__choice > :first-child {
+    flex: 1 1 calc(var(--spacing) * 40);
+  }
+
+  .simetra-settings__choice > :last-child {
+    flex: 2 1 calc(var(--spacing) * 72);
+    min-width: 0;
+  }
+
   .simetra-settings__check {
     display: flex;
     align-items: center;

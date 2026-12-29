@@ -11,9 +11,12 @@ import type { FieldChoices } from "./field-choice"
 import { PartFilters } from "./filter-tabs"
 import {
   fieldsOf,
+  measuresOf,
+  rulesOf,
   orderOf,
   setOwnMeasures,
   setPartOrder,
+  setPartRules,
   setTitle,
   type Order,
 } from "./settings-draft"
@@ -23,7 +26,8 @@ import {
   type SettingsTabProps,
 } from "./settings-tabs"
 import type { StructureItem } from "./structure"
-import { Note, Refusals } from "./tab-parts"
+import { Note, PlaceRefusal, Refusals } from "./tab-parts"
+import { RulesTab, type RulePending } from "./rules-tab"
 
 /*
  * Нижня частина вікна: налаштування того, що вибрано в дереві. Чого не задано, те
@@ -57,10 +61,11 @@ export function PartPane(
     choices: FieldChoices
     /** Own measures and order switched off while the window is open, by the key of the part. */
     aside: Map<string, PartAside>
+    onPending: RulePending
   }
 ): ReactElement {
   const { screen, draft, refusals, onChange } = props
-  const { item, name, tab, onTab, aside, titles } = props
+  const { item, name, tab, onTab, aside, titles, onPending } = props
   const { message } = useTexts()
   const id = useId()
   const { at, part } = item
@@ -223,66 +228,49 @@ export function PartPane(
           ...{ id: "order", title: message("report.order") },
           ...{ content: order, mark: inPlace("order")[0]?.text },
         },
+        {
+          ...{ id: "format", title: message("report.rules") },
+          content: createElement(RulesTab, {
+            ...{ screen, note: "report.placeRules", onPending },
+            rules: rulesOf(part),
+            onRules: (rules) => onChange(setPartRules(draft, at, rules)),
+            measures: measuresOf(draft, at),
+          }),
+        },
       ],
     })
   )
 }
 
-/** A field, or «Rows» and «Columns» of a table: what it is and what to do next. */
-export function PlacePane(props: {
-  item: Exclude<StructureItem, { kind: "report" | "part" }>
+/** «Rows» or «Columns» of a table: what stands there and what to add. */
+export function SidePane(props: {
+  item: Extract<StructureItem, { kind: "side" }>
   name: string
   refusal: string | undefined
-  /** Chooses another field, or a field for this side. */
+  /** Chooses a field for this side. */
   onInsert(this: void): void
 }): ReactElement {
   const { item, name, refusal, onInsert } = props
   const { message } = useTexts()
-  const isField = item.kind === "field"
   return createElement(
     Fragment,
     null,
     createElement(
       "div",
       { className: "simetra-settings__head" },
-      createElement(
-        "h3",
-        null,
-        isField ? `${message("report.fieldOf")}: ${name}` : name
-      ),
-      isField
-        ? createElement(
-            Button,
-            { variant: "ghost", "data-action": "replace", onClick: onInsert },
-            message("report.replaceMore")
-          )
-        : null
+      createElement("h3", null, name)
     ),
-    refusal === undefined
-      ? null
-      : createElement(
-          "ul",
-          { className: "simetra-settings__refusals" },
-          createElement("li", null, refusal)
-        ),
+    createElement(PlaceRefusal, { text: refusal }),
     createElement(
       Note,
       null,
-      message(
-        isField
-          ? "report.fieldNote"
-          : item.side === "cols"
-            ? "report.colsNote"
-            : "report.rowsNote"
-      )
+      message(item.side === "cols" ? "report.colsNote" : "report.rowsNote")
     ),
-    isField
-      ? null
-      : createElement(
-          Button,
-          { "data-action": "fill", onClick: onInsert },
-          createElement(Plus, { size: 14, "aria-hidden": true }),
-          message("report.addField")
-        )
+    createElement(
+      Button,
+      { "data-action": "fill", onClick: onInsert },
+      createElement(Plus, { size: 14, "aria-hidden": true }),
+      message("report.addField")
+    )
   )
 }

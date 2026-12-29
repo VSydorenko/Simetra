@@ -5,6 +5,7 @@ import {
   reportDocumentFilter,
   reportRecorderAvailable,
   reportStandardFieldNamed,
+  type Filter,
   type ReportNode,
   type ReportPeriodStep,
 } from "simetra/model"
@@ -269,6 +270,94 @@ describe("refusedReportSettings: what a part has of its own", () => {
       ["filters.0.where.attribute", "order.0.by"].map(
         (path) => `parts.0.${path} report-recorder-unavailable`
       )
+    )
+  })
+})
+
+// Мутації: власне поля не судять; лише рядки; лише корінь дерева.
+describe("refusedReportSettings: what a field has of its own", () => {
+  const BALANCE = "report-recorder-balance"
+  const by = (name: string) => [{ by: name, direction: "asc" as const }]
+  const of = (own: object) => ({ field: "a", ...own })
+  /** Те саме поле в корені рядків, усередині рядків і в колонках. */
+  const everywhere = (own: object) => [
+    { rows: [of(own)] },
+    { rows: [{ field: "b", rows: [of(own)] }] },
+    { rows: [], cols: [{ field: "b", rows: [of(own)] }] },
+  ]
+  const PLACES = ["0.rows.0", "1.rows.0.rows.0", "2.cols.0.rows.0"]
+  const refusedAt = (inside: string, reason: string) =>
+    PLACES.map((place) => `parts.${place}.${inside} ${reason}`)
+
+  // Мутація: поле судять, як частину, — один `eq` проходить.
+  it.each([
+    ["one document", is(), "attribute"],
+    ["inside and", { and: [item, is()] }, "and.1.attribute"],
+    ["in", { ...is(), op: "in", value: [document()] }, "attribute"],
+    ["under or", { or: [is(), item] }, "or.0.attribute"],
+    ["under not", { not: is() }, "not.attribute"],
+  ])("a balance refuses a document in its filters: %s", (_, where, leaf) => {
+    const parts = everywhere({ filters: filters(where) })
+    expect(refused({ measures: ["growth"], parts })).toEqual(
+      refusedAt(`filters.0.where.${leaf}`, BALANCE)
+    )
+    expect(refused({ parts })).toEqual([])
+  })
+
+  // Мутації: залишок шукають лише в показаних і в порядку й відборах частини.
+  it.each([
+    ["orders", { order: by("closing") }],
+    ["filters", { filters: filters({ not: over("share") }) }],
+  ])("a balance that only %s a field is one of the whole part", (_, own) => {
+    const document: ReportNode = {
+      ...{ field: "c", filters: [{ where: is() as Filter }] },
+    }
+    const place = { rows: [{ field: "b", rows: [of(own)] }, document] }
+    expect(refused({ parts: [place, { rows: [document] }] })).toEqual([
+      `parts.0.rows.1.filters.0.where.attribute ${BALANCE}`,
+    ])
+    expect(
+      refused({
+        parts: [{ ...place, rows: [of(own)], filters: filters({ not: is() }) }],
+      })
+    ).toEqual([`parts.0.filters.0.where.not.attribute ${BALANCE}`])
+  })
+
+  it("a filter by both a field and a measure is refused where it is written", () => {
+    const parts = everywhere({
+      filters: filters(item, { or: [item, over("receipt")] }),
+    })
+    expect(refused({ parts })).toEqual(
+      refusedAt("filters.1.where", "report-filter-mixed")
+    )
+  })
+
+  it("a measure neither filters nor orders a field of columns; of rows it does both", () => {
+    const parts = everywhere({
+      filters: filters(item, { not: over("receipt") }),
+      order: [...by("item"), ...by("receipt")],
+    })
+    expect(refused({ parts })).toEqual(
+      ["filters.1.where", "order.1.by"].map(
+        (at) => `parts.${PLACES[2]}.${at} report-columns-measure`
+      )
+    )
+  })
+
+  it("every place of a field that names an absent document", () => {
+    const own = {
+      ...{ filters: filters(is()), order: by("recorder") },
+      format: [{ when: is(), style: "red" as const }],
+    }
+    expect(
+      refused({ parts: [{ rows: [of(own)], format: own.format }] }, false)
+    ).toEqual(
+      [
+        "rows.0.filters.0.where.attribute",
+        "rows.0.order.0.by",
+        "format.0.when.attribute",
+        "rows.0.format.0.when.attribute",
+      ].map((at) => `parts.0.${at} report-recorder-unavailable`)
     )
   })
 })
