@@ -5,6 +5,7 @@ import {
   type ReportSettings,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import type { ReportOf } from "../../report-fields"
 import { fieldRefusal } from "../field-refusal"
 import {
   REPORT_KEY,
@@ -345,7 +346,10 @@ it("why a field cannot stand in such a row is said in words", () => {
     fieldRefusal(
       ...([settings, key(parts, at), insert] as const),
       field === PERIOD ? { field, step: "month" } : { field },
-      (text) => text
+      (text) => text,
+      // Полів із коду тут немає, тож звіт із каталогом нікого не цікавлять.
+      { report: { fields: [] } } as unknown as ReportOf,
+      { locale: "en" }
     )
   expect(why("a", "instead", FIELD["b"]!)).toBe("report.twiceHere")
   expect(why("a", "instead", PERIOD)).toBe("report.pairPeriod")

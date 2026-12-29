@@ -108,6 +108,7 @@ attribute of its object.
 names. `type` is one a report can group by: no array, no reference to several kinds, no text without a
 length. A `Ref` to an enumeration gives the person a list to filter by. The screen shows
 the field as "Product.ABC class", so do not repeat the object in `title`. A path does not go on after it.
+When a person picks a field, it stands last among the attributes of its object, marked "added by the developer".
 
 The function of the same name stands in `<Name>.module.ts` beside the report:
 

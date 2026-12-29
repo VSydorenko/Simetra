@@ -8,7 +8,12 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
-import { filterFields, reportCellAttribute, type Filter } from "simetra/model"
+import {
+  filterFields,
+  reportCellAttribute,
+  type Filter,
+  type ReportSettings,
+} from "simetra/model"
 import { useTimeZone } from "../../catalog"
 import {
   ConditionForm,
@@ -35,6 +40,7 @@ import {
 } from "../screen-filters"
 import type { ReportScreen } from "../use-report-screen"
 import { isThrough, type FieldChoice, type FieldChoices } from "./field-choice"
+import { computedLimit } from "./field-refusal"
 import { FieldWindow } from "./field-window"
 import {
   asKind,
@@ -65,6 +71,8 @@ interface Line {
 export interface FilterLinesProps {
   readonly screen: ReportScreen
   readonly choices: FieldChoices
+  /** The settings being entered: a new filter is judged against the whole of them. */
+  readonly settings: ReportSettings
   readonly filters: readonly ReportFilter[]
   /** Switched off: they stay with their values and narrow nothing. */
   readonly off: readonly ReportFilter[]
@@ -94,7 +102,7 @@ export interface FilterLinesProps {
  * of the others while the window is open.
  */
 export function FilterLines(props: FilterLinesProps): ReactElement {
-  const { screen, choices, fields = [], shown } = props
+  const { screen, choices, settings, fields = [], shown } = props
   const { entry, variant } = screen
   const { message } = useTexts()
   const timezone = useTimeZone()
@@ -177,6 +185,21 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
     screen,
     props.withoutMeasures === true
   )
+  /** Чому за полем тут не відібрати. */
+  const refusalOf = ({ field }: FieldChoice): string | undefined => {
+    if (field === undefined || isMeasure(field.field)) return undefined
+    if (fieldOf(field.field) === undefined) return message("report.noFilterBy")
+    // Значення ще не введене: суд межі рахує саме поле, а не умову.
+    const where = { attribute: field.field, op: "isNull" as const }
+    return computedLimit(
+      settings,
+      { ...settings, filters: [...(settings.filters ?? []), { where }] },
+      field,
+      message,
+      of,
+      options
+    )
+  }
 
   return createElement(
     "div",
@@ -300,12 +323,7 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
       ? createElement(FieldWindow, {
           title: message("report.filterByField"),
           choices: byField,
-          refusalOf: ({ field }) =>
-            field === undefined ||
-            isMeasure(field.field) ||
-            fieldOf(field.field) !== undefined
-              ? undefined
-              : message("report.noFilterBy"),
+          refusalOf,
           onTake: ({ field }) => {
             setLines([...lines, lineOf({ field: field!.field, isOn: false })])
             setAdding(false)
