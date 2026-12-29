@@ -418,10 +418,6 @@ export const DIAGNOSTIC_EVENT_NAMES = {
     required: [],
     allowed: ["requestId", "actor"],
   },
-  "data.stale-age": {
-    required: ["counts.ageMs", "object"],
-    allowed: ["requestId", "actor"],
-  },
   "data.revalidate-burst": {
     required: ["counts.objects", "counts.views"],
     allowed: ["requestId", "actor"],

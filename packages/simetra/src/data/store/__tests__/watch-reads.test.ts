@@ -633,7 +633,7 @@ describe("watchReads in the core", () => {
     expect(logged).not.toContain('"request"')
   })
 
-  it("carries only the reason, the target, the site, the attempt number and the request in an event, not the caller or the lease", async () => {
+  it("carries only the reason, the target, the site, the attempt number and the request in an event, not the caller", async () => {
     const h = build({ rights: true })
     seed(h.fake, 1, 2)
     watch(h.core.view(view))

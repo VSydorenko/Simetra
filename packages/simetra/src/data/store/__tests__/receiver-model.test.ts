@@ -3,8 +3,6 @@ import { channelTopic, type RightsRow } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import type { FakeRead } from "../testing/fake-source"
-import { coreInternals } from "../core"
 import type { AttemptEvent } from "../attempts"
 import { assertEvaluated, createO2 } from "./o2"
 import { trackStored } from "./view-holds"
@@ -25,7 +23,6 @@ import {
   S,
   interruptWithin,
   modelRun,
-  rowGapMarked,
   settle,
   settleRuns,
   setup,
@@ -47,30 +44,14 @@ import {
  * видимість, затримані й невдалі читання, нові вигляди й цілі `include`
  * об'єкта без власного вигляду.
  *
- * Оракул безпеки — правда фейкового сервера. Правка утримуваного каналу між
- * `fail` і `join` «втрачена». Правка, поки канал не утримується, «без
- * нагляду»: рядок такого каналу свіжий на мить свого читання. Повторна
- * підписка каналу з записом (R-c; запис модель визначає зі своєї правди —
- * у мить відпускання підписаний вигляд показував рядок скоупу, а відписок
- * відтоді не було) робить усі правки без нагляду втраченими одразу. Без
- * запису — вікно активації (`realtime.md` «Свіжість після розриву», «Хвиля приєднання»): створення, правки й видалення без нагляду
- * не судяться, доки не осяде перша хвиля підписки (межа — час моделі й
- * події фейків, без стану ядра); після нього старе значення без позначки
- * дозволене, лише коли кожен вигляд, що його показує, має `staleComposition`,
- * а пропущене створення — лише вигляду з `staleComposition`.
- * Рядок без позначки, показаний `synced`, має версію не нижчу за
- * кожну втрачену правку свого ключа й не показує втраченого видалення; повний
- * вигляд без `staleComposition` або показує втрачене створення, або має
- * `hasNewRows`.
- *
- * Позначка рядка — напис `stale` або внутрішня позначка розриву в сховищі
- * (`rowGapMarked`). Це єдиний виняток із «без стану ядра»: розрив публічний
- * вигляд не показує, а суддя мусить бачити, що ядро про нього знає. Виняток
- * зникає разом із позначкою (#1312).
- *
- * Оракул живучості — після тиші, приєднання кожного утримуваного каналу й
- * успішних читань видимих виглядів жоден рядок (зокрема ціль `include`) і
- * жоден вигляд не лишається з позначкою чи `staleComposition`.
+ * Оракул — правда фейкового сервера. Правка утримуваного каналу між `fail` і
+ * `join` сигналу не дає, як і правка, поки канал не утримується. Її приносить
+ * хвиля приєднання: щойно кожен утримуваний канал приєднано і читання осіли,
+ * кожен готовий видимий вигляд дорівнює правді сервера — рядки і їхній склад, —
+ * а невидимий дорівнює їй або має `needsRefresh`. Новий рядок показує банер
+ * `hasNewRows`, а не склад (правило стабільності). Цілей `include` хвиля не
+ * читає (`realtime.md` «Свіжість після розриву»), тож їх модель судить лише
+ * після перечитування виглядів у кінці прогону.
  */
 
 const T = "00000000-0000-4000-8000-0000000000b2"
@@ -250,6 +231,8 @@ const failWith = (at: string, what: string, trace: readonly string[]) => {
   throw new Error(`${at}: ${what}\n${trace.join("\n")}`)
 }
 
+/** Виглядів, які суддя складу порівняв із сервером: без них він порожній. */
+let judgedViews = 0
 /** Станів спокою з вимогою, які О2 оцінив за прогони: без них О2 порожній. */
 let o2Checks = 0
 
@@ -259,18 +242,6 @@ let o2Checks = 0
 async function run(steps: readonly Step[]): Promise<void> {
   const transport = createFakeSignalTransport()
   const broken = { on: false }
-  // Скільки читань було в журналі фейка, коли ядро відписалось від каналу: крок
-  // часу довший за межу читання, і наприкінці кроку летить уже повтор (#1430).
-  const readsAtRelease = new Map<string, number>()
-  const subscribe = transport.subscribe.bind(transport)
-  transport.subscribe = (channels, onSignal, onError) => {
-    const off = subscribe(channels, onSignal, onError)
-    return () => {
-      for (const channel of channels)
-        readsAtRelease.set(channel, h.fake.log.length)
-      off()
-    }
-  }
   const h = setup({
     rightsSnapshot: true,
     signals: transport,
@@ -286,7 +257,7 @@ async function run(steps: readonly Step[]): Promise<void> {
     }),
   })
   try {
-    await runOn(steps, transport, h, broken, readsAtRelease)
+    await runOn(steps, transport, h, broken)
     // О1 над прогоном: кожен запит журналу фейка має подію з кодом і ціллю.
     const unpaired = h.reads.finish()
     if (unpaired.length > 0) throw new Error(`O1: ${unpaired.join("; ")}`)
@@ -302,8 +273,7 @@ async function runOn(
   steps: readonly Step[],
   transport: ReturnType<typeof createFakeSignalTransport>,
   h: ReturnType<typeof setup>,
-  broken: { on: boolean },
-  readsAtRelease: ReadonlyMap<string, number>
+  broken: { on: boolean }
 ): Promise<void> {
   // Перелік скоупів задає підписки; права читання лишаються — заміна
   // переліку відпускає канал, не прибираючи рядків.
@@ -350,58 +320,15 @@ async function runOn(
   )
   // Видимість кожного вигляду за моделлю; підписаний знову вигляд її бере.
   const visible: boolean[] = handles.map(() => true)
-  // Запис відпущеного каналу (R-c) — за правдою моделі: у мить відпускання
-  // підписаний вигляд показує рядок цього скоупу, тож сховище тримає рядок
-  // каналу, а без відписок він там і лишається. Будь-яка відписка скидає
-  // впевненість (обережно: тоді — вікно активації).
-  const entrySure = ALL_CHANNELS.map(() => false)
-  // Читання, затримані в мить відпускання каналу, чий план пише рядки його
-  // об'єкта (об'єкт частини чи ціль `include`) — події фейкового сервера.
-  // Рядок, що його показало таке читання, осівши без відписок, — теж запис
-  // (`realtime.md` «Свіжість після розриву»): сховище тримає рядок каналу від мити відпускання.
-  const flyingAtRelease = ALL_CHANNELS.map(() => new Set<FakeRead>())
-  const covers = (read: FakeRead, ch: number) => {
-    const query = read.query
-    if (query === undefined) return false
-    const object = `${query.object.kind}.${query.object.name}`
-    if (ch < ORG_FROM) return object === TASK
-    return (
-      object === ORG ||
-      (object === TASK && "include" in query && query.include !== undefined)
-    )
-  }
   // Ключ організації — її скоуп; ключ задачі — за моделлю.
   const channelOfKey = (k: Key) =>
     scopeOfKey.get(k) ?? ORG_FROM + SCOPES.indexOf(k as (typeof SCOPES)[number])
-  // Підписаний вигляд показує рядок каналу (сам чи як ціль `include`).
-  const showsChannel = (ch: number) =>
-    handles.some(
-      (handle, v) =>
-        offs[v] !== undefined &&
-        handle
-          .getSnapshot()
-          .rows.some(
-            (r) =>
-              isValued(r) &&
-              (channelOfKey(r.key) === ch ||
-                Object.values(r.refs ?? {}).some(
-                  (ref) =>
-                    ref !== null &&
-                    ref.state !== "removed" &&
-                    channelOfKey(ref.key) === ch
-                ))
-          )
-    )
   const sub = (v: number) => {
     if (offs[v] !== undefined) return
     offs[v] = handles[v]!.subscribe(() => {})
     h.core.setVisible(specs[v]!, visible[v]!)
   }
   const unsub = (v: number) => {
-    if (offs[v] !== undefined) {
-      entrySure.fill(false)
-      for (const flying of flyingAtRelease) flying.clear()
-    }
     offs[v]?.()
     offs[v] = undefined
   }
@@ -418,69 +345,20 @@ async function runOn(
   // між `join` і `fail`.
   const held = ALL_CHANNELS.map(() => true)
   const live = ALL_CHANNELS.map(() => true)
-  // Найбільша версія втраченої правки ключа; втрачені створення й видалення.
-  const lost = new Map<Key, number>()
-  const lostCreates = new Set<Key>()
-  const lostDeletes = new Set<Key>()
-  // Правки без нагляду (канал не утримується): ключ → найбільша версія.
-  const unwatched = ALL_CHANNELS.map(
-    () => new Map<Key, { version: number; op: Op }>()
-  )
   const deleted = new Set<Key>()
   let created = 100
   const trace: string[] = []
 
   type Op = "create" | "update" | "delete"
-  const loseInto = (k: Key, version: number, op: Op) => {
-    lost.set(k, Math.max(lost.get(k) ?? 0, version))
-    if (op === "create") lostCreates.add(k)
-    if (op === "delete") lostDeletes.add(k)
-  }
   const signal = (k: Key, op: Op, version: number, ch = channelOfKey(k)) => {
-    if (!held[ch]) {
-      const prior = unwatched[ch]!.get(k)
-      unwatched[ch]!.set(k, {
-        version: Math.max(prior?.version ?? 0, version),
-        op: prior?.op === "create" && op === "update" ? "create" : op,
-      })
-      return
-    }
-    if (live[ch]) {
-      transport.emit(ALL_CHANNELS[ch]!, {
-        id: String(++signalId),
-        object: ch < ORG_FROM ? task.id : org.id,
-        op,
-        keys: { id: k },
-        row_ver: version,
-      })
-      return
-    }
-    loseInto(k, version, op)
-  }
-
-  // Вікно активації (`realtime.md` «Свіжість після розриву», «Хвиля приєднання»; вердикт архітекторки, умови 1–3): після
-  // повторної підписки правда сервера для правок без нагляду — створень,
-  // правок і видалень — не діє, доки не осяде перша хвиля підписки. Межу
-  // вікна модель бере з подій фейкового транспорту й сервера та свого
-  // годинника, не зі стану ядра: дві ширини джитера після `onSubscribed` без
-  // затриманих читань. Після вікна старе значення без позначки дозволене лише
-  // невидимому вигляду з `needsRefresh` — видимий судиться повністю.
-  // Затримані читання, на які сервер відповів рядками (крок `release` з `ok`).
-  const landed = new Set<FakeRead>()
-  let clock = 0
-  const pending: { k: Key; version: number; op: Op; at: number }[] = []
-  const actLost = new Map<Key, number>()
-  const actCreates = new Set<Key>()
-  const actDeletes = new Set<Key>()
-  const closeWindows = () => {
-    if (h.fake.mode !== "auto" || h.fake.pending.length > 0) return
-    for (const p of [...pending]) {
-      if (clock - p.at < 2 * REJOIN_JITTER_MS) continue
-      pending.splice(pending.indexOf(p), 1)
-      actLost.set(p.k, Math.max(actLost.get(p.k) ?? 0, p.version))
-      if (p.op === "create") actCreates.add(p.k)
-      if (p.op === "delete") actDeletes.add(p.k)
-    }
+    if (!held[ch] || !live[ch]) return
+    transport.emit(ALL_CHANNELS[ch]!, {
+      id: String(++signalId),
+      object: ch < ORG_FROM ? task.id : org.id,
+      op,
+      keys: { id: k },
+      row_ver: version,
+    })
   }
 
   // Канали, що підписка справді тримає після кроку: відпущений чи
@@ -488,117 +366,66 @@ async function runOn(
   const syncHeld = () => {
     for (const [ch, channel] of ALL_CHANNELS.entries()) {
       const now = transport.subscribed().has(channel)
-      // Затримане читання з мити відпускання осіло, і рядок каналу видно.
-      const flying = flyingAtRelease[ch]!
-      if (
-        !held[ch] &&
-        flying.size > 0 &&
-        [...flying].every((read) => !h.fake.pending.includes(read))
-      ) {
-        if (landed.size > 0 && [...flying].every((r) => landed.has(r)))
-          entrySure[ch] ||= showsChannel(ch)
-        flying.clear()
-      }
       if (held[ch] === now) continue
       held[ch] = now
-      if (!now) {
-        entrySure[ch] = showsChannel(ch)
-        const sent = readsAtRelease.get(channel) ?? 0
-        for (const read of h.fake.pending)
-          if (covers(read, ch) && h.fake.log.indexOf(read.log) < sent)
-            flying.add(read)
-        continue
-      }
-      flying.clear()
-      // З записом — приєднання після розриву (R-c): правки без нагляду
-      // втрачені одразу; без запису — вікно активації до першої хвилі.
-      for (const [k, u] of unwatched[ch]!)
-        if (entrySure[ch]) loseInto(k, u.version, u.op)
-        else pending.push({ k, version: u.version, op: u.op, at: clock })
-      unwatched[ch]!.clear()
+      if (!now) continue
       // Справжній транспорт дає `onSubscribed` після підписки.
       live[ch] = true
       transport.join(channel, false)
     }
   }
 
-  // Рядок вигляду й ціль його `include` судяться однаково.
-  const shownOf = (snap: ViewSnapshot) =>
-    snap.rows.flatMap((row) =>
-      !isValued(row)
-        ? [row]
-        : [
-            row,
-            ...Object.values(row.refs ?? {}).filter(
-              (ref): ref is RowView => ref !== null
-            ),
-          ]
-    )
-  const gapped = (key: Key): boolean =>
-    [TASK, ORG].some((object) => rowGapMarked(h.core, object, key))
-  const check = (at: string) => {
-    // Старе значення без позначки після вікна активації дозволене, лише коли
-    // кожен вигляд, що його показує, має `staleComposition` (`client-data.md` «Ціль і вимога»).
-    const confirmedBy = new Map<Key, boolean>()
-    for (const [v, handle] of handles.entries()) {
-      if (offs[v] === undefined) continue
-      const snap = handle.getSnapshot()
-      for (const row of shownOf(snap)) {
-        if (row.state === "removed" || row.state === "hidden") continue
-        if (snap.staleComposition !== true) confirmedBy.set(row.key, true)
-      }
+  const differs = (k: Key, row: RowView, object = TASK): string | undefined => {
+    const truth = h.fake.row(object, k)
+    if (truth === undefined)
+      return row.state === "removed"
+        ? undefined
+        : `${row.state} ${k}, the server has none`
+    if (!isValued(row)) return `${row.state} ${k}, the server has it`
+    return row.version === truth.version && row.stale !== true
+      ? undefined
+      : `${row.stale === true ? "stale " : ""}${k} v${row.version}, the server has v${truth.version}`
+  }
+  /** What a person sees in the view against the truth of the server. */
+  const composition = (v: number, snap: ViewSnapshot): string | undefined => {
+    const spec = specs[v]!
+    const object = spec === ORG_OWN ? ORG : TASK
+    for (const row of snap.rows) {
+      const wrong = differs(row.key, row, object)
+      if (wrong !== undefined) return wrong
     }
-    const excused = (k: Key) => confirmedBy.get(k) !== true
+    if (spec.kind !== "full" && spec !== FRESH) return undefined
+    const fits = (k: Key) =>
+      spec !== FRESH || h.fake.row(TASK, k)?.values.title === "fresh"
+    const shows = new Set(snap.rows.map((r) => r.key))
+    const missed = [...scopeOfKey.keys()].find(
+      (k) => !deleted.has(k) && fits(k) && !shows.has(k)
+    )
+    if (missed !== undefined && !snap.hasNewRows)
+      return `no ${missed} and no hasNewRows`
+    const extra = snap.rows.find((r) => isValued(r) && !fits(r.key))
+    return extra === undefined || snap.needsRefresh
+      ? undefined
+      : `${extra.key} out of the filter and no needsRefresh`
+  }
+  // Кличеться, коли кожен утримуваний канал приєднано, а хвиля осіла. Хвиля
+  // об'єкта читає всі його вигляди, також рядки скоупу без каналу; без жодного
+  // утримуваного каналу задач її немає.
+  const judgeComposition = (at: string) => {
+    if (h.fake.pending.length > 0) return
+    if (!held.slice(0, ORG_FROM).includes(true)) return
     for (const [v, handle] of handles.entries()) {
-      if (offs[v] === undefined) continue
       const snap = handle.getSnapshot()
-      for (const row of shownOf(snap)) {
-        if (!isValued(row)) continue
-        if (row.stale === true || gapped(row.key) || row.state !== "synced")
-          continue
-        const act = actLost.get(row.key)
-        if (!excused(row.key) && act !== undefined && row.version < act)
-          failWith(
-            at,
-            `view ${v} shows ${row.key} v${row.version} synced after the activation window, an unwatched edit has v${act}`,
-            trace
-          )
-        if (!excused(row.key) && actDeletes.has(row.key))
-          failWith(
-            at,
-            `view ${v} shows ${row.key} synced after the activation window, it was deleted unwatched`,
-            trace
-          )
-        const floor = lost.get(row.key)
-        if (floor !== undefined && row.version < floor)
-          failWith(
-            at,
-            `view ${v} shows ${row.key} v${row.version} synced, a lost edit has v${floor}`,
-            trace
-          )
-        if (lostDeletes.has(row.key))
-          failWith(
-            at,
-            `view ${v} shows ${row.key} synced after a lost delete`,
-            trace
-          )
-      }
-      const spec = specs[v]
-      if (spec !== FULL && spec !== FRESH) continue
-      if (snap.staleComposition === true) continue
-      if (snap.status !== "ready" || snap.hasNewRows) continue
-      const keys = new Set(snap.rows.map((r) => r.key))
-      for (const k of [...lostCreates, ...actCreates]) {
-        if (keys.has(k) || deleted.has(k)) continue
-        // Порожній вигляд мусить показати лише рядок, що досі йому підходить.
-        if (spec === FRESH && h.fake.row(TASK, k)?.values.title !== "fresh")
-          continue
+      if (snap.status !== "ready") continue
+      if (!visible[v] && snap.needsRefresh) continue
+      judgedViews++
+      const wrong = composition(v, snap)
+      if (wrong !== undefined)
         failWith(
           at,
-          `view ${v} misses the lost create ${k} with a confirmed composition`,
+          `${visible[v] ? "visible" : "invisible"} view ${v} shows ${wrong}`,
           trace
         )
-      }
     }
   }
 
@@ -621,7 +448,6 @@ async function runOn(
     for (const v of handles.keys())
       if (specs[v] !== FRESH && specs[v] !== ORG_OWN) unsub(v)
     await vi.advanceTimersByTimeAsync(DEFAULT_CORE_LIMITS.releaseDelayMs)
-    clock += DEFAULT_CORE_LIMITS.releaseDelayMs
   }
   const createIn = (scope: number) => {
     const n = ++created
@@ -726,7 +552,6 @@ async function runOn(
         while (h.fake.pending.length > 0) {
           const pending = h.fake.take(0)
           pending.answer(s.at ? pending.issuedAt : undefined)
-          landed.add(pending)
         }
         await settle()
         syncHeld()
@@ -743,7 +568,6 @@ async function runOn(
       }
       case "time":
         await vi.advanceTimersByTimeAsync(s.ms)
-        clock += s.ms
         break
       case "revalidate":
         h.core.revalidate(TASK, { visibleOnly: true }).catch(() => {})
@@ -786,7 +610,6 @@ async function runOn(
           if (!s.ok && !broken.on) pending.fail("command.unavailable")
           // Сервер виконав читання в мить його надходження, а не доставки.
           else pending.answer(s.at ? pending.issuedAt : undefined)
-          if (s.ok) landed.add(pending)
         }
         await settle()
         broken.on = false
@@ -795,8 +618,6 @@ async function runOn(
     await settle()
     syncHeld()
     await settle()
-    closeWindows()
-    check(`step ${i}`)
     // О2 (`docs/architecture/client-data.md` «Діагностика й оракули»): обіцянки
     // й докази вимог у стані спокою.
     const before = o2.evaluated()
@@ -834,8 +655,8 @@ async function runOn(
     if (problem !== undefined) failWith(`step ${i}`, `O2: ${problem}`, trace)
   }
 
-  // Живучість: тиша, приєднання кожного утримуваного каналу, усі вигляди
-  // видимі й успішно перечитані — ні позначки, ні `staleComposition`.
+  // Тиша й приєднання кожного утримуваного каналу; далі судиться склад, поки
+  // видимість виглядів — та, яку лишили кроки, і знову, коли видимі всі.
   h.fake.mode = "auto"
   h.fake.deliverAll()
   await settle()
@@ -849,42 +670,16 @@ async function runOn(
     live[ch] = true
     transport.join(channel, false)
   }
+  await vi.advanceTimersByTimeAsync(2 * REJOIN_JITTER_MS)
   await settle()
+  judgeComposition("after the wave")
   for (const [v, spec] of specs.entries()) {
     visible[v] = true
     h.core.setVisible(spec, true)
   }
-  await vi.advanceTimersByTimeAsync(2 * REJOIN_JITTER_MS)
-  clock += 2 * REJOIN_JITTER_MS
+  await vi.advanceTimersByTimeAsync(0)
   await settle()
-  // Безпека — до перечитування живучості: вікно, яке хвиля не закрила, тут
-  // видно, а не затулено читанням.
-  closeWindows()
-  check("before the liveness reads")
-  // Межа живучості (`client-data.md` «Ціль і вимога»): видимий вигляд без читання в польоті й без
-  // збою читання не тримає `staleComposition` — вимогу знімає той самий політ,
-  // а не наступний інтервал. До перечитувань живучості, що її затулили б.
-  if (h.fake.pending.length === 0)
-    for (const [v, handle] of handles.entries()) {
-      if (offs[v] === undefined || !visible[v]) continue
-      const snap = handle.getSnapshot()
-      // Лише вимога «склад не підтверджено з e»: склад після розриву
-      // відпущеного каналу чекає читання, яке тут ніхто не обіцяє.
-      const required = h.inspect
-        .sync()
-        .some(
-          (state) =>
-            state.target.kind === "view" &&
-            state.target.spec === specs[v] &&
-            state.requirements.some((r) => r.kind === "composition-unconfirmed")
-        )
-      if (required && snap.status === "ready" && snap.staleComposition === true)
-        failWith(
-          "before the liveness reads",
-          `view ${v} keeps staleComposition with no read in flight and no failure`,
-          trace
-        )
-    }
+  judgeComposition("once every view is visible")
   await h.core.revalidate(TASK, { visibleOnly: true })
   await h.core.revalidate(ORG, { visibleOnly: true })
   await settle()
@@ -893,28 +688,19 @@ async function runOn(
   for (const handle of handles)
     if (handle.getSnapshot().status === "error") handle.refresh()
   await settle()
-  check("end")
-  const staleRow = (row: RowView): boolean =>
-    isValued(row) &&
-    (row.stale === true ||
-      gapped(row.key) ||
-      Object.values(row.refs ?? {}).some((r) => r !== null && staleRow(r)))
-  // Після тиші жодне читання не лишається в обліку (`realtime.md` «Свіжість після розриву»):
-  // застряглий облік тримав би запис відпущеного каналу назавжди.
-  for (const object of [TASK, ORG] as const) {
-    const flying = coreInternals(h.core).pendingWrites(object)
-    if (flying !== 0)
-      failWith("end", `${object} keeps ${flying} reads in flight`, trace)
-  }
+  // Після вдалих перечитувань — кожен вигляд, зокрема цілі `include`.
   for (const [v, handle] of handles.entries()) {
     const snap = handle.getSnapshot()
     if (snap.status === "error")
       failWith("end", `view ${v} is in error after successful reads`, trace)
-    if (snap.staleComposition === true)
-      failWith("end", `view ${v} keeps staleComposition`, trace)
-    for (const row of snap.rows)
-      if (staleRow(row))
-        failWith("end", `view ${v} keeps a stale row ${row.key}`, trace)
+    const wrong =
+      composition(v, snap) ??
+      snap.rows
+        .filter(isValued)
+        .flatMap((row) => Object.values(row.refs ?? {}))
+        .map((ref) => ref && differs(ref.key, ref, ORG))
+        .find((at) => typeof at === "string")
+    if (wrong !== undefined) failWith("end", `view ${v} shows ${wrong}`, trace)
   }
 }
 
@@ -934,11 +720,12 @@ afterEach(async () => {
 // Бюджет властивості: таймаут vitest і межа fast-check — з нього одного.
 const PROPERTY_BUDGET_MS = budgetFor(90_000, RUNS)
 
-describe("receiver model: the disconnect mark and the composition against the server truth", () => {
+describe("receiver model: the views against the server truth", () => {
   it(
     "holds the oracle over random steps",
     async () => {
       o2Checks = 0
+      judgedViews = 0
       await fc.assert(
         fc.asyncProperty(
           fc.array(STEP, { maxLength: 40, size: "medium" }),
@@ -951,6 +738,7 @@ describe("receiver model: the disconnect mark and the composition against the se
       )
       if (searching) return
       assertEvaluated(o2Checks, "the receiver property")
+      expect(judgedViews).toBeGreaterThan(0)
     },
     PROPERTY_BUDGET_MS
   )
@@ -1014,18 +802,6 @@ describe("receiver model: the disconnect mark and the composition against the se
       ],
     ],
     [
-      "D1: a read started in a gap of a held channel lands after its release (entry kept)",
-      [
-        { t: "hold" },
-        { t: "unsubAll" },
-        { t: "fail", ch: 0 },
-        { t: "sub", v: 0 },
-        { t: "edit", k: 0 },
-        { t: "scopes", ch: 0 },
-        { t: "release", ok: true, at: true },
-      ],
-    ],
-    [
       "D2: an invisible view marked needsRefresh by the wave reads once on becoming visible",
       [
         { t: "scopes", ch: 1 },
@@ -1049,51 +825,12 @@ describe("receiver model: the disconnect mark and the composition against the se
       ],
     ],
     [
-      "F1: a released channel keeps its entry while a view read that will write its row is in flight",
-      [
-        { t: "unsub", v: 5 },
-        { t: "rejoinFresh", v: 0, create: true },
-        { t: "hold" },
-        { t: "revalidate" },
-        { t: "unsubAll" },
-        { t: "mount" },
-        { t: "edit", k: 0 },
-        { t: "sub", v: 0 },
-        { t: "unsubAll" },
-        { t: "scopes", ch: 0 },
-        { t: "sub", v: 5 },
-        { t: "release", ok: false, at: false },
-        { t: "rejoinFresh", v: 0, create: false },
-      ],
-    ],
-    [
-      "X1: a visible view whose reads fail in the activation window shows staleComposition (seed 2048969700)",
+      "X1: a visible view whose reads fail until the first wave of the channel (seed 2048969700)",
       [
         { t: "hold" },
         { t: "rejoinFresh", v: 0, create: false },
         { t: "time", ms: 60_000 },
         { t: "release", ok: false, at: false, broken: true },
-      ],
-    ],
-    [
-      "G1: a release while the answer of a read in flight is not yet written",
-      [
-        { t: "hold" },
-        { t: "refreshTokens" },
-        { t: "unsubAll" },
-        { t: "releaseInFlight", v: 0, org: false, at: false },
-      ],
-    ],
-    [
-      "I1: a released channel keeps its entry while a view read that writes it as an include target is in flight",
-      [
-        { t: "unsubAll" },
-        { t: "hold" },
-        { t: "sub", v: 4 },
-        { t: "scopes", ch: 0 },
-        { t: "release", ok: true, at: false },
-        { t: "editOrg", scope: 0 },
-        { t: "scopes", ch: 0 },
       ],
     ],
     [
@@ -1166,17 +903,7 @@ describe("receiver model: the disconnect mark and the composition against the se
       ],
     ],
     [
-      "an entry-less resubscribe: a row read while released, an edit unwatched",
-      [
-        { t: "unsubAll" },
-        { t: "scopes", ch: 0 },
-        { t: "sub", v: 0 },
-        { t: "edit", k: 0 },
-        { t: "scopes", ch: 0 },
-      ],
-    ],
-    [
-      "an entry-less resubscribe: the first wave must close the window",
+      "a channel subscribed again after an unwatched edit: its first wave reads the edit",
       [
         { t: "unsubAll" },
         { t: "scopes", ch: 0 },
@@ -1187,24 +914,6 @@ describe("receiver model: the disconnect mark and the composition against the se
       ],
     ],
     [
-      "Codex: an empty view, a create lost in a gap, a release with no rows",
-      [
-        { t: "unsubAll" },
-        { t: "time", ms: REJOIN_JITTER_MS },
-        { t: "fail", ch: 0 },
-        { t: "create", scope: 0 },
-        { t: "scopes", ch: 0 },
-      ],
-    ],
-    [
-      "r5: a create lost in a gap, then the channel released",
-      [
-        { t: "fail", ch: 0 },
-        { t: "create", scope: 0 },
-        { t: "scopes", ch: 0 },
-      ],
-    ],
-    [
       "r5 A: a released channel and a connection gap",
       [
         { t: "scopes", ch: 1 },
@@ -1212,10 +921,6 @@ describe("receiver model: the disconnect mark and the composition against the se
         { t: "join", ch: 0, recovered: false },
         { t: "time", ms: REJOIN_JITTER_MS },
       ],
-    ],
-    [
-      "r5 A2: a gap of a channel, then its release",
-      [{ t: "fail", ch: 1 }, { t: "scopes", ch: 1 }, { t: "revalidate" }],
     ],
     [
       "r5 B: a connection gap with an include target nobody holds",
@@ -1257,19 +962,6 @@ describe("receiver model: the disconnect mark and the composition against the se
         { t: "refreshTokens" },
         { t: "visible", v: 3, on: false },
         { t: "release", ok: true, at: true },
-      ],
-    ],
-    [
-      "#1430: a read repeated past its time limit, sent after the release of the channel",
-      [
-        { t: "hold" },
-        { t: "refreshTokens" },
-        { t: "unsubAll" },
-        { t: "scopes", ch: 1 },
-        { t: "time", ms: 60_000 },
-        { t: "releaseInFlight", v: 3, org: false, at: false },
-        { t: "edit", k: 2 },
-        { t: "scopes", ch: 1 },
       ],
     ],
   ])("%s", async (_, steps) => {

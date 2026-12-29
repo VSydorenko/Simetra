@@ -542,17 +542,6 @@ export interface ViewSnapshot {
    * reloads. Present only while true; not to be confused with a `stale` row.
    */
   readonly isStale?: boolean
-  /**
-   * The composition of the view is not confirmed (`docs/architecture/client-data.md`
-   * «Знімок для хоста», «Ціль і вимога»): a
-   * create, a delete or an edit may have been missed — after a gap of a
-   * channel of its object (cleared by the first successful read that started
-   * at or after the channel's next join), or while the requirement «not
-   * confirmed since e» stands (cleared only by a successful read with
-   * `readEpoch ≥ e`). Any view kind, visible or not. Present only while
-   * true; not a row's `stale`.
-   */
-  readonly staleComposition?: true
   readonly section?: {
     readonly ownerVersion: number | undefined
     /**
@@ -875,13 +864,6 @@ export type CoreLogEntry =
    * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Свіжість»). */
   | { kind: "rights-failed" }
   /**
-   * The age of the oldest own mark of the signal receiver (`minVersion` or a
-   * disconnect gap), written on a tick while a mark exists
-   * (`docs/architecture/realtime.md` «Метрики»).
-   * No keys, no values.
-   */
-  | { kind: "stale-age"; ageMs: number; object?: ObjectName }
-  /**
    * A batch or a rejoin wave, at the moment of the event: counts of objects
    * and of their visible views — those it raised the requirement of, or those
    * whose keys it reads. The due time of a view reads it later.
@@ -1014,29 +996,6 @@ export interface Writer {
    * is gone for good is `purge`, not `hide`.
    */
   hide(object: ObjectName, keys: readonly Key[]): void
-  /**
-   * A gap of the held `channel` (of every held channel when omitted) began:
-   * records its `gapAt` and sets the internal gap mark on its rows
-   * (`docs/architecture/realtime.md` «Відмова й розрив»). The mark judges
-   * neither `writable` nor the row view. Marks are kept per channel; only an
-   * applied read lifts them — of a held channel one that started at or after
-   * its next join.
-   */
-  markDisconnected(channel?: string): void
-  /**
-   * The receiver holds `channel` (subscribes it). A released channel whose
-   * rows stayed in the store rejoins after a gap: they are marked with its
-   * release epoch.
-   */
-  holdChannel(channel: string): void
-  /**
-   * The receiver released `channel` (unsubscribed or refused): its rows wait
-   * for no signal, a read after the release proves them, and views are no
-   * longer judged by it. Marks stay.
-   */
-  releaseChannel(channel: string): void
-  /** Forgets released channels the store holds no row of (bounded registers). */
-  forgetReleased(): void
   /**
    * Sets the flags of the object's views (`view`, from `activeViews`, — of
    * that view only; a view no longer held is marked by nothing).

@@ -899,8 +899,7 @@ export function releaseTarget(state: TargetState): TargetState {
 // ---------------------------------------------------------------------------
 
 /** Що змінилось поза записом. */
-export type DerivedInputChange =
-  "tab-hidden" | "channel" | "registry-flag" | "affected"
+export type DerivedInputChange = "tab-hidden" | "registry-flag" | "affected"
 
 /**
  * Вхід похідних змінився поза записом: рухає лише ревізію. Зміна `tab-hidden`
@@ -921,21 +920,6 @@ export function derivedInputChanged(
 // ---------------------------------------------------------------------------
 // Похідні (власного стану не мають)
 // ---------------------------------------------------------------------------
-
-/**
- * Склад вигляду не підтверджено: стоїть вимога складу, або канал об'єкта не
- * доведено читанням, що осіло (`channelUnproven(readEpoch)` — запит епох
- * сесії). Вимоги рядків 20 і 22 сюди не входять.
- */
-export function staleComposition(
-  state: TargetState,
-  channelUnproven: (okReadEpoch: number) => boolean
-): boolean {
-  return (
-    requirementOf(state, "composition-unconfirmed") !== undefined ||
-    channelUnproven(state.okReadEpoch ?? -1)
-  )
-}
 
 /**
  * Похідна частина `needsRefresh`: вимога складу стоїть, а ціль чи вкладка

@@ -780,7 +780,7 @@ describe("картка без служби сигналів", () => {
     const o = await opened(undefined, init)
     const { signals } = testRuntimeOf(runtime!)
     // Стан рядка — з публічного `useRow` того самого рантайму: хост іншого
-    // шляху до ядра не має, а позначку розриву судять тести сховища.
+    // шляху до ядра не має.
     const holder = createRuntimeHolder(runtime!)
     const { result: row } = renderHook(() => useRow({ object: TASK, id: K }), {
       wrapper: (props: { children: ReactNode }) =>

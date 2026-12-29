@@ -58,7 +58,7 @@ import {
 } from "./object-store"
 import type { Scope, Session } from "./session"
 import { NO_FIELD_MUTATIONS, equalValue, type RowViews } from "./snapshot"
-import type { CoreRunResult, StoreSource, WriteLease } from "./source"
+import type { CoreRunResult, StoreSource } from "./source"
 import {
   NO_WRITE_FACTS,
   admitWrite,
@@ -377,11 +377,6 @@ interface Attempt {
   /** The journal entry the attempt is of; `undefined` until it is made. */
   entry: JournalEntry | undefined
   readonly settled: Promise<MutationResult>
-  /**
-   * The write lease of the `run` in flight (`realtime.md` «Свіжість після розриву»): held from the send
-   * to the `commit` of its settle; a retry of the version path takes a new one.
-   */
-  lease: WriteLease | undefined
   /** What `settled` resolved with: the status reads it synchronously. */
   result: MutationResult | undefined
   /**
@@ -431,9 +426,8 @@ type RefusedState = Exclude<MutationState, "pending">
 
 /**
  * How one attempt settles (`settle` in {@link createOverlay}). `withdrawn` —
- * the lease goes, and `settled` resolves with the result the place gives; the
- * journal is not touched: the entry has already left it, or stays in it as it
- * is.
+ * `settled` resolves with the result the place gives; the journal is not
+ * touched: the entry has already left it, or stays in it as it is.
  */
 type Outcome =
   | {
@@ -1085,7 +1079,6 @@ export function createOverlay(deps: {
       token: session.childToken(() => attempt.live),
       entry: undefined,
       settled,
-      lease: undefined,
       result: undefined,
       written: undefined,
       refusal: undefined,
@@ -1563,13 +1556,11 @@ export function createOverlay(deps: {
 
   /**
    * The one settle of an attempt, inside a `commit` unless `withdrawn`: the
-   * lease goes first, then the state of the entry or its {@link leave}, then
-   * `settled`, the judge of the own write and the views of a refusal that
-   * stays. The place releases the key: an erasure also comes from the settle of
+   * state of the entry goes first, or its {@link leave}, then `settled`, the
+   * judge of the own write and the views of a refusal that stays. The place releases the key: an erasure also comes from the settle of
    * a read, where no write may start.
    */
   function settle(entry: JournalEntry, attempt: Attempt, outcome: Outcome) {
-    unlease(attempt)
     switch (outcome.kind) {
       case "ok":
         moveVersions(entry, attempt)
@@ -1684,12 +1675,6 @@ export function createOverlay(deps: {
         values,
         scope: objectOf(entry.object).rows.get(entry.key)?.scope,
       })
-  }
-
-  /** Releases the lease of the attempt's `run`: its settle is done. */
-  function unlease(attempt: Attempt) {
-    attempt.lease?.release()
-    attempt.lease = undefined
   }
 
   /** Inside a `commit`: starts the next `queued` mutation of a free key. */
@@ -1934,13 +1919,6 @@ export function createOverlay(deps: {
       )
       return
     }
-    // Оренда запису на об'єкт — на кожен `run`, до `commit` його осідання
-    // (`docs/architecture/realtime.md` «Свіжість після розриву»): запис
-    // відпущеного каналу не забувається,
-    // поки відповідь може лягти в рядки.
-    const lease = source.lease()
-    lease.issue(new Set([entry.object]))
-    attempt.lease = lease
     // Ознака «передано джерелу» — до виклику: закриття під час `run` уже
     // не може сказати `not_applied` (`docs/architecture/client-write.md` «Помилки»).
     attempt.sent = true
@@ -2264,8 +2242,6 @@ export function createOverlay(deps: {
         queueMicrotask(sendQueued)
         // Вимога — виглядам, а не спробі: як і в `fail`, її ставить і мертва спроба.
         requireUnread(entry, outcome)
-        // Осідання першого `run`: повтор бере нову оренду.
-        unlease(attempt)
         if (!attempt.live && !afterCancel()) {
           withdraw(entry, attempt)
           return

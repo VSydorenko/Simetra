@@ -257,9 +257,8 @@ export function serverEvents(runtime: DataRuntime) {
     },
 
     /**
-     * The change channel of the object breaks: signals may have been missed,
-     * so the composition of its views is not confirmed (`staleComposition`)
-     * until a read that starts after {@link channelRejoined}.
+     * The change channel of the object breaks: signals may be missed until
+     * {@link channelRejoined}, whose wave re-reads the views of the object.
      */
     async channelLost(object: string) {
       const channel = changeTopic(entryOf(object), TEST_SCOPE)
@@ -274,8 +273,7 @@ export function serverEvents(runtime: DataRuntime) {
 
     /**
      * The change channel of the object joins again without recovery: the
-     * client re-reads its views in a rejoin wave, and a successful read
-     * confirms the composition again.
+     * client re-reads its views in a rejoin wave.
      */
     async channelRejoined(object: string) {
       const channel = changeTopic(entryOf(object), TEST_SCOPE)

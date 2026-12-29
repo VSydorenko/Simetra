@@ -13,6 +13,7 @@ import {
   settle,
   setup,
   watch,
+  unconfirmed,
 } from "./core-support"
 
 /*
@@ -167,11 +168,11 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     expect(h.fake.requests.length).toBe(sent)
     expect(keysIn(handle.getSnapshot())).toEqual([key(1), key(3)])
     expect(handle.getSnapshot().needsRefresh).toBe(true)
-    expect(handle.getSnapshot().staleComposition).toBe(true)
+    expect(unconfirmed(h.core, handle)).toBe(true)
     h.core.resume()
     await drain(h)
     expect(h.fake.log.filter(isPage)).toHaveLength(2)
-    expect(handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, handle)).toBe(false)
     expect(handle.getSnapshot().needsRefresh).toBe(false)
   })
 
@@ -194,7 +195,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     const sent = h.fake.requests.length
     page.answer()
     await drain(h)
-    expect(handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, handle)).toBe(false)
     // Повтор сторінки й одне системне перечитування.
     expect(h.fake.requests.length).toBe(sent + 2)
     expect(keysIn(handle.getSnapshot())).toEqual([
@@ -234,7 +235,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     await settle()
     const sent = h.fake.requests.length
     await drain(h)
-    expect(handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, handle)).toBe(false)
     expect(h.fake.requests.length).toBeGreaterThan(sent)
     const after = h.fake.requests.length
     vi.advanceTimersByTime(30_000)
@@ -263,11 +264,11 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     await drain(h)
     expect(h.fake.requests.length).toBe(sent)
     expect(handle.getSnapshot().needsRefresh).toBe(true)
-    expect(handle.getSnapshot().staleComposition).toBe(true)
+    expect(unconfirmed(h.core, handle)).toBe(true)
     h.core.resume()
     await drain(h)
     expect(h.fake.requests.length).toBe(sent + 1)
-    expect(handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, handle)).toBe(false)
     expect(handle.getSnapshot().needsRefresh).toBe(false)
   })
 
