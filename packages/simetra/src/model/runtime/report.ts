@@ -1006,7 +1006,8 @@ export function reportStandardPlaces(
           "field",
         ])
   })
-  for (const { at, filters, order, format } of reportWritten(body)) {
+  const written = reportWritten(body)
+  for (const { at, filters, order } of written) {
     filters?.forEach(({ where }, i) => {
       const named = badLeaves(where, [...at, "filters", i, "where"], (leaf) =>
         typeof leaf.attribute === "string" ? "attribute" : undefined
@@ -1014,11 +1015,12 @@ export function reportStandardPlaces(
       for (const { path, leaf } of named) field(leaf.attribute as string, path)
     })
     order?.forEach(({ by }, i) => field(by, [...at, "order", i, "by"]))
+  }
+  body.screen?.forEach((ref, i) => field(ref, ["screen", i]))
+  for (const { at, format } of written)
     format?.forEach(({ when }, i) =>
       field(when.attribute, [...at, "format", i, "when", "attribute"])
     )
-  }
-  body.screen?.forEach((ref, i) => field(ref, ["screen", i]))
   return found
 }
 
@@ -1076,6 +1078,27 @@ export const actingMeasures = (
     ].filter(isMeasure)
   ),
 ]
+
+/**
+ * {@link actingMeasures} of a whole part, those of its fields too: beside the
+ * measures it shows, the part counts these.
+ */
+export const reportActingMeasures = (
+  body: ReportBody,
+  part: number,
+  isMeasure: (ref: string) => boolean
+): string[] => {
+  const { rows, cols } = body.parts[part]!
+  const nodes = [...reportNodes(rows), ...reportNodes(cols)]
+  return [
+    ...new Set(
+      [
+        reportPlace(body, part),
+        ...nodes.map(({ chain }) => chain.at(-1)!),
+      ].flatMap((place) => actingMeasures(place, isMeasure))
+    ),
+  ]
+}
 
 /** What the measures of a report are computed from, in the same naming. */
 export interface ReportMeasureFacts {
@@ -1183,6 +1206,7 @@ export type ReportRefusalReason =
   | typeof LIMIT_REASONS.reportRecorderBalance
   | typeof LIMIT_REASONS.reportBlocksBalance
   | typeof LIMIT_REASONS.reportFilterMixed
+  | typeof LIMIT_REASONS.reportColumnsMeasure
 
 /** Перша з відмов на кожному місці: спільний відбір діє в кількох частинах. */
 const oncePerPath = <T extends { path: Path }>(list: readonly T[]): T[] => {
@@ -1195,10 +1219,11 @@ const oncePerPath = <T extends { path: Path }>(list: readonly T[]): T[] => {
 
 /**
  * Members of valid settings that ask what the report cannot answer: a filter by
- * fields and measures at once, `recorder` where it is not available, a balance
- * held to no one document, and a balance by periods of rows across several
- * branches of columns; each with its path. The compiler and the request refuse
- * by this one list.
+ * fields and measures at once, `recorder` where it is not available, a field of
+ * columns filtered or ordered by a measure, a balance held to no one document, a
+ * balance with a document in the filters of a field, and a balance by periods of
+ * rows across several branches of columns; each with its path. The compiler and the
+ * request refuse by this one list.
  */
 export function refusedReportSettings(
   body: ReportBody,
@@ -1206,14 +1231,15 @@ export function refusedReportSettings(
   recorderAvailable: boolean,
   measures: ReportMeasureFacts
 ): { path: Path; refusal: ReportRefusalReason }[] {
-  const places = body.parts.map((_, p) => reportPlace(body, p))
-  const mixed = places.flatMap(({ filters, at }) =>
-    reportFilterSides(filters, measures.isMeasure).mixed.map((i) => ({
-      path: [...at.filters[i]!, "where"],
+  const { isMeasure } = measures
+  const written = reportWritten(body)
+  const mixed = written.flatMap(({ at, filters }) =>
+    reportFilterSides(filters, isMeasure).mixed.map((i) => ({
+      path: [...at, "filters", i, "where"],
       refusal: LIMIT_REASONS.reportFilterMixed,
     }))
   )
-  if (mixed.length > 0) return oncePerPath(mixed)
+  if (mixed.length > 0) return mixed
   if (!recorderAvailable) {
     const named = reportStandardPlaces(body, standardOf).filter(
       ({ standard }) => standard === "recorder"
@@ -1224,15 +1250,33 @@ export function refusedReportSettings(
         refusal: LIMIT_REASONS.reportRecorderUnavailable,
       }))
   }
-  const balanced = places.flatMap((place, p) =>
-    reportNeedsBalance(
-      [...place.measures, ...actingMeasures(place, measures.isMeasure)],
+  const ofNodes = written.filter(({ at }) => at.length > 2)
+  // Порядок колонок один на всі рядки, а показник у кожному свій; так само нема
+  // одного числа, за яким колонку показати чи ні.
+  const byMeasure = ofNodes
+    .filter(({ at }) => at[2] === "cols")
+    .flatMap(({ at, filters = [], order = [] }) => [
+      ...filters.flatMap(({ where }, i) =>
+        filterFields(where as Filter).some(isMeasure)
+          ? [[...at, "filters", i, "where"]]
+          : []
+      ),
+      ...order.flatMap(({ by }, i) =>
+        isMeasure(by) ? [[...at, "order", i, "by"]] : []
+      ),
+    ])
+    .map((path) => ({ path, refusal: LIMIT_REASONS.reportColumnsMeasure }))
+  const balanced = body.parts.flatMap((part, p) => {
+    const place = reportPlace(body, p)
+    return reportNeedsBalance(
+      [...place.measures, ...reportActingMeasures(body, p, isMeasure)],
       measures
     )
-      ? [{ ...place, p, part: body.parts[p]! }]
+      ? [{ ...place, p, part }]
       : []
-  )
+  })
   return [
+    ...byMeasure,
     ...oncePerPath(
       balanced.flatMap(({ filters, at }) =>
         reportDocumentFilter(filters, standardOf).loose.map(
@@ -1242,6 +1286,24 @@ export function refusedReportSettings(
           })
         )
       )
+    ),
+    // Момент залишку в частини один, а документ поля звузив би лише його рядки.
+    ...balanced.flatMap(({ p }) =>
+      ofNodes
+        .filter(({ at }) => at[1] === p)
+        .flatMap(({ at, filters = [] }) =>
+          filters.flatMap(({ where }, i) =>
+            badLeaves(where, [...at, "filters", i, "where"], (leaf) =>
+              standardOf(leaf.attribute as string) === "recorder"
+                ? "attribute"
+                : undefined
+            )
+          )
+        )
+        .map(({ path }) => ({
+          path,
+          refusal: LIMIT_REASONS.reportRecorderBalance,
+        }))
     ),
     // Рядок періоду показує рух у СВОЄМУ листку колонок. Рухи, що звелися до
     // нуля лише в одному з них, лишили б там порожнечу замість залишку.

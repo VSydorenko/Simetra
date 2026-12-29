@@ -463,7 +463,9 @@ export const en = {
   "report.refusedRecorder":
     "The report cannot name documents: one of their kinds is not available.",
   "report.refusedBalance":
-    "A balance is counted for one document only: leave one condition “equals” on the document.",
+    "A balance is counted for one document only: leave one condition “equals” on the document, in the filters of the report or of the table and not of a field.",
+  "report.refusedColumnsMeasure":
+    "A field of the columns cannot be filtered or ordered by a number: every row has its own. Filter or order a field of the rows, or the whole table.",
   "report.unapplied":
     "You changed the settings, but the report does not use them yet.",
   "report.more": "More actions of the report",
@@ -1073,7 +1075,9 @@ export const uk: Record<MessageKey, string> = {
   "report.refusedRecorder":
     "Звіт не може назвати документи: одного з їхніх видів немає.",
   "report.refusedBalance":
-    "Залишок рахується лише за одним документом: лишіть одну умову «дорівнює» на документ.",
+    "Залишок рахується лише за одним документом: лишіть одну умову «дорівнює» на документ, у відборах звіту чи таблиці, а не поля.",
+  "report.refusedColumnsMeasure":
+    "Поле колонок не можна відібрати чи впорядкувати за числом: у кожному рядку воно своє. Відберіть чи впорядкуйте поле рядків або всю таблицю.",
   "report.unapplied": "Налаштування змінено, але звіт їх ще не застосував.",
   "report.more": "Інші дії зі звітом",
   "report.one": "Звіт",

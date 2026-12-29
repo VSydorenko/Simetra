@@ -59,6 +59,26 @@ it("every refusal is told, each at its own place, in the order of the request", 
   ])
 })
 
+// Мутація: судять лише спільне й частини.
+it("what a field has of its own is judged where it is written", () => {
+  const own = {
+    order: [{ by: GONE, direction: "asc" as const }],
+    filters: [
+      { where: { attribute: CLIENT, op: "contains" as const, value: "a" } },
+    ],
+  }
+  const parts = [
+    { rows: [{ field: PRODUCT, rows: [{ field: CLIENT, ...own }] }] },
+    { rows: [], cols: [{ field: CLIENT, ...own }] },
+  ]
+  expect(paths({ parts })).toEqual([
+    "parts.0.rows.0.rows.0.order.0.by",
+    "parts.1.cols.0.order.0.by",
+    "parts.0.rows.0.rows.0.filters.0.where.op",
+    "parts.1.cols.0.filters.0.where.op",
+  ])
+})
+
 it("a filter by a measure takes a number, stands apart from fields and names a measure of the report", () => {
   const more = (attribute: string, value: unknown) => ({
     where: { attribute, op: "gt" as const, value },

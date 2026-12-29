@@ -401,6 +401,16 @@ describe("report checks", () => {
       ...([SUM_MAX + 1, 1, "part filters"] as const),
       [at("report.limits", "/variants/0/measures")],
     ],
+    // Мутація: лише спільні й частини.
+    [SUM_MAX, 1, "field order", []],
+    [
+      ...([SUM_MAX + 1, 1, "field order"] as const),
+      [at("report.limits", "/variants/0/measures")],
+    ],
+    [
+      ...([SUM_MAX + 1, 1, "field filters"] as const),
+      [at("report.limits", "/variants/0/measures")],
+    ],
   ])(
     "a variant over %i different aggregates, %i of them only in %s",
     async (count, beside, place, expected) => {
@@ -425,7 +435,6 @@ describe("report checks", () => {
             ]
             r.variants[0]!.measures = ["total"]
             const others = names.slice(0, beside)
-            const isPart = place.startsWith("part")
             const own = place.endsWith("order")
               ? { order: others.map((by) => ({ by, direction: "asc" })) }
               : {
@@ -435,7 +444,11 @@ describe("report checks", () => {
                 }
             Object.assign(
               ...([r.variants[0]!, { order: [] }] as const),
-              isPart ? { parts: [{ rows: [], ...own }] } : own
+              place.startsWith("part")
+                ? { parts: [{ rows: [], ...own }] }
+                : place.startsWith("field")
+                  ? { parts: [{ rows: [{ field: "product", ...own }] }] }
+                  : own
             )
           },
           (register) => {
@@ -730,6 +743,47 @@ describe("the period and the document of a variant", () => {
         part({ filters: [{ where: { ...is(), attribute: "a" } }] })
       )
     ).toEqual([at("report.name-unknown", `${own}/filters/0/where/attribute`)])
+  })
+
+  // Мутація: своє поля й правила частини не судять.
+  it("what a field has of its own is judged where it is written", async () => {
+    const own = (more: object, part: object = {}) =>
+      inVariant({
+        ...{ measures: ["opening"], filters: [], order: [] },
+        parts: [
+          {
+            rows: [{ field: "company", rows: [{ field: "product", ...more }] }],
+            ...part,
+          },
+        ],
+      })
+    const at0 = "/variants/0/parts/0"
+    const field = `${at0}/rows/0/rows/0`
+    const rule = (when: object) => ({ format: [{ when, style: "red" }] })
+    const more = { attribute: "opening", op: "gt", value: "0" }
+    expect(
+      await refusals(
+        own(
+          {
+            ...{ filters: [{ where: more }], ...rule(more) },
+            order: [{ by: "opening", direction: "desc" }],
+          },
+          rule(more)
+        )
+      )
+    ).toEqual([])
+    expect(await refusals(own({ filters: [{ where: is() }] }))).toEqual([
+      at("report.recorder-balance", `${field}/filters/0/where/attribute`),
+    ])
+    const wrong = { ...more, value: "x" }
+    expect(await refusals(own(rule(wrong), rule(wrong)))).toEqual([
+      at("interface.condition-value", `${at0}/format/0/when/value`),
+      at("interface.condition-value", `${field}/format/0/when/value`),
+    ])
+    const cols = [{ field: "warehouse", filters: [{ where: more }] }]
+    expect(await refusals(own({}, { cols }))).toEqual([
+      at("report.columns-measure", `${at0}/cols/0/filters/0/where`),
+    ])
   })
 
   it("a refusal of the tree leads to the field and names the one it does not go with", async () => {
