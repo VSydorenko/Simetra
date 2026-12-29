@@ -3,6 +3,7 @@ import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   standardElementId,
   type Filter,
+  type FilterCondition,
   type ReportSettings,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -86,7 +87,7 @@ it("a public register opens a source that is not narrowed", async () => {
 // числа. Мутації: суддя бере лише першу частину; лише спільні відбори; не
 // заходить у `not`; лише відбори частин; лише поля рядків; лише корінь дерева.
 describe("a scope named in a filter of a part or of a field", () => {
-  const scope = (value: unknown): Filter => ({
+  const scope = (value: unknown): FilterCondition => ({
     attribute: catalog.reports![0]!.fields.find(
       ({ name }) => name === "company"
     )!.id,
