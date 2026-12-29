@@ -323,13 +323,21 @@ const nodeOf = (name: string): ReportNode =>
   STEPS.includes(name)
     ? { field: `${REPORT_ID}#period`, step: name as Step }
     : { field: name === "recorder" ? `${REPORT_ID}#recorder` : idOf(name) }
-const branchOf = ([first, ...rest]: readonly string[]): ReportNode[] =>
+/** Поля одне в одному; `own` — відбір найглибшого з них. */
+const branchOf = (
+  [first, ...rest]: readonly string[],
+  own?: Filter
+): ReportNode[] =>
   first === undefined
     ? []
     : [
         {
           ...nodeOf(first),
-          ...(rest.length === 0 ? {} : { rows: branchOf(rest) }),
+          ...(rest.length > 0
+            ? { rows: branchOf(rest, own) }
+            : own === undefined
+              ? {}
+              : { filters: [{ where: own }] }),
         },
       ]
 
@@ -338,10 +346,13 @@ interface Query {
   cols?: readonly string[]
   measures?: readonly string[]
   where?: Filter
+  /** Відбір найглибшого поля рядків чи колонок. */
+  ofRow?: Filter
+  ofCol?: Filter
 }
-const partOf = ({ rows, cols, where }: Query) => ({
-  rows: branchOf(rows),
-  ...(cols === undefined ? {} : { cols: branchOf(cols) }),
+const partOf = ({ rows, cols, where, ofRow, ofCol }: Query) => ({
+  rows: branchOf(rows, ofRow),
+  ...(cols === undefined ? {} : { cols: branchOf(cols, ofCol) }),
   ...(where === undefined ? {} : { filters: [{ where }] }),
 })
 const settingsOf = (...queries: Query[]): ReportSettings => ({
@@ -843,6 +854,75 @@ describe("filters by a field computed by code", () => {
     }
   })
 
+  // Мутації: місця поля з коду — без відборів полів; відбір поля звужує перелік.
+  it.each<[string, () => Filter, Judge]>([
+    ["eq", () => leaf("segment", "eq", "VIP"), isVip],
+    [
+      "not eq",
+      () => ({ not: leaf("segment", "eq", "VIP") }),
+      (value) => isVip(value) === false,
+    ],
+    // Гілка без коду звузила б перелік, а рядки над полем рахують усіх.
+    [
+      "and a path",
+      () => ({ and: [leaf("grade", "eq", 1), leaf("segment", "eq", "VIP")] }),
+      (value) => value("grade") === "1" && isVip(value) === true,
+    ],
+  ])(
+    "%s in a filter of a field of rows or of columns alone: only there, and the list has every object",
+    async (_, own, judge) => {
+      for (const reader of READERS) {
+        const passes = (m: Movement) =>
+          judge((field) => shown(field, reader, m)) === true
+        const list = [goodsOf(reader, (name) => name !== "zero")]
+        // Стан: є і що проходить, і що ні, і приховане.
+        const goods = seenBy(reader).filter((m) => m.good !== null)
+        expect(goods.some(passes)).toBe(true)
+        expect(goods.some((m) => shown("segment", reader, m) === HIDDEN)).toBe(
+          true
+        )
+
+        const above = expected(reader, { rows: ["region"] })
+        const inside = expected(reader, { rows: ["region", "batch"] }, passes)
+        asked = []
+        const rows = await run(
+          sessions[reader],
+          settingsOf({ rows: ["region", "batch"], ofRow: own() })
+        )
+        expect(cellsOf(rows.parts[0]!), reader).toEqual({
+          ...above,
+          ...Object.fromEntries(
+            Object.entries(inside).filter(([at]) => /^[^/]*\|/.test(at))
+          ),
+        })
+        expect(namesAsked("segment"), reader).toEqual(list)
+
+        const across = expected(
+          reader,
+          { rows: ["region"], cols: ["batch"] },
+          passes
+        )
+        asked = []
+        const cols = await run(
+          sessions[reader],
+          settingsOf({ rows: ["region"], cols: ["batch"], ofCol: own() })
+        )
+        const heads = [
+          ...new Set(Object.keys(across).map((at) => at.split(" / ")[1]!)),
+        ].filter((head) => !head.startsWith(" "))
+        expect(cellsOf(cols.parts[0]!), reader).toEqual({
+          ...above,
+          ...Object.fromEntries(
+            [...new Set(Object.keys(above).map((at) => at.split(" / ")[0]!))]
+              .flatMap((row) => heads.map((head) => `${row} / ${head}`))
+              .map((at) => [at, across[at] ?? "?none"])
+          ),
+        })
+        expect(namesAsked("segment"), reader).toEqual(list)
+      }
+    }
+  )
+
   it("with a balance held to a document: a neighbour it never touched has its value", async () => {
     const [before, held] = [randomUUID(), randomUUID()]
     const moved = (
@@ -1162,6 +1242,10 @@ describe("the judge of the objects before the numbers", () => {
     [
       "only in a filter",
       () => ({ rows: ["month"], where: { not: leaf("segment", "isNull") } }),
+    ],
+    [
+      "only in a filter of a field",
+      () => ({ rows: ["month"], ofRow: leaf("segment", "eq", "VIP") }),
     ],
   ])("a visible one without an answer, %s: the report falls", async (_, of) => {
     const by = await started(losing(fromPgPool(env.direct)))
