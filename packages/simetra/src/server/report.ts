@@ -1,5 +1,7 @@
 import {
+  LIMIT_REASONS,
   actingMeasures,
+  canonicalReportSettings,
   columnsOf,
   compileFilter,
   filterCollator,
@@ -9,11 +11,14 @@ import {
   measureClosure,
   reportCellAttribute,
   reportDocumentFilter,
-  reportFieldColumns,
+  reportFields,
+  reportFieldsWithout,
   reportFilterSides,
   reportMeasureFacts,
+  reportNamedRefs,
   reportNeedsBalance,
   reportNodes,
+  reportPathNames,
   reportPlace,
   reportRecorderInCatalog,
   reportRef,
@@ -25,6 +30,8 @@ import {
   standardElementId,
   type CommandError,
   type Filter,
+  type ReportColumns,
+  type ReportFields,
   type ReportNode,
   type ReportPeriodStep,
   type ReportRequestSettings,
@@ -36,7 +43,7 @@ import {
 } from "simetra/model"
 import { z } from "zod"
 import { decidingIssue, issueReason, tableOf } from "./read"
-import type { LevelsThrough } from "./read-balance"
+import type { LevelsRecorder, LevelsThrough } from "./read-balance"
 
 /**
  * Звірка запиту звіту з каталогом, до бази (спека звітів §5.3): варіант за
@@ -110,6 +117,8 @@ export interface ReportPart {
   }
   /** The one document the filters hold the part to. */
   document?: {
+    /** `Document.<name>`, as a filter names it. */
+    type: string
     /** Kind label: the value of the type column of the pair. */
     label: string
     id: string
@@ -131,8 +140,8 @@ export interface ResolvedReport {
   /** In the order of the settings. */
   parts: ReportPart[]
   /** Columns of the fields by `id`, `period` and an available `recorder` too. */
-  columns: ReadonlyMap<string, RuntimeAttribute>
-  /** Attributes of the targets of dimensions that the fields take. */
+  columns: ReportColumns<RuntimeAttribute>
+  /** The fields through references: the declared ones and the named paths. */
   through: readonly LevelsThrough[]
 }
 
@@ -234,6 +243,24 @@ export function turnoversOf({ time, table, register }: ReportCrossing): {
   }
 }
 
+/** The document and its moment in the rows of `turnoversByPeriod`. */
+export function recorderColumns({
+  register,
+}: Pick<ResolvedReport, "register">): LevelsRecorder {
+  const table = register.virtualTables.find(
+    (t) => t.kind === "turnoversByPeriod"
+  )!
+  // За `id`: ім'я колонки міняє стиль імен проєкту.
+  const column = (logicalName: string) => {
+    const id = standardElementId(register.id, { logicalName })
+    return table.columns.find((c) => c.id === id)!
+  }
+  return {
+    attribute: column("recorder").name,
+    moment: column("recorderMoment").column,
+  }
+}
+
 class Refusal {
   constructor(readonly error: CommandError) {}
 }
@@ -256,7 +283,13 @@ const requestSchema = z.strictObject({
 })
 
 /** Відмова схеми: шлях від кореня запиту й причина межі, без значень. */
-function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
+function parsed<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  at: string[],
+  /** Причина, коли сама схема її не каже. */
+  reason?: string
+): T {
   let result: ReturnType<typeof schema.safeParse>
   try {
     result = schema.safeParse(value)
@@ -268,7 +301,7 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, at: string[]): T {
   const path = [...at, ...(decidingIssue(result.error)?.path ?? [])]
   return invalid(
     path.length === 0 ? undefined : path.map(String).join("."),
-    issueReason(result.error)
+    issueReason(result.error) ?? reason
   )
 }
 
@@ -322,29 +355,52 @@ function havingOf(
   }
 }
 
-/** Поля через посилання: де лежить реквізит, який поле бере. */
+/** Поля через посилання: об'єкти на шляху й реквізит, який поле бере. */
 function throughOf(
   { objects }: RuntimeCatalog,
-  report: RuntimeReport,
-  columns: ReadonlyMap<string, RuntimeAttribute>
+  { fields: declared }: RuntimeReport,
+  fields: ReportFields<RuntimeAttribute>,
+  settings: ReportRequestSettings
 ): LevelsThrough[] {
-  return report.fields.flatMap(({ id, from: [from] }) => {
-    if (from?.through === undefined) return []
-    // Ціль і реквізит гарантує схема каталогу.
-    const object = objects.find((o) => o.id === from.through!.object)!
-    const target = object.attributes.find(
-      ({ name }) => name === from.through!.attribute
-    )!
+  const refs = new Set([
+    ...declared.map(({ id }) => id),
+    ...reportNamedRefs(settings),
+  ])
+  return [...refs].flatMap((ref) => {
+    // Показник шляху не має.
+    const path = fields.path(ref)
+    if ("refused" in path || path.steps.length === 0) return []
     return [
       {
-        attribute: columns.get(id)!,
-        dimension: from.column,
-        table: tableOf(object),
-        key: object.key,
-        columns: columnsOf(target),
+        attribute: fields.get(ref)!,
+        dimension: path.root.column,
+        steps: path.steps.map(({ object: id, attribute }) => {
+          const object = objects.find((o) => o.id === id)!
+          return {
+            table: tableOf(object),
+            key: object.key,
+            columns: columnsOf(attribute),
+          }
+        }),
       },
     ]
   })
+}
+
+/** Чому шлях, який називає місце `at`, не веде до поля; інше — не шлях. */
+function pathReason(
+  settings: ReportRequestSettings,
+  at: readonly PropertyKey[],
+  fields: ReportFields<RuntimeAttribute>
+): string | undefined {
+  if (!["field", "attribute", "by"].includes(String(at.at(-1)))) return
+  const ref = at.reduce<unknown>(
+    (value, key) => (value as Record<PropertyKey, unknown>)[key],
+    settings
+  ) as string
+  return reportPathNames(ref).length > 1 && !fields.has(ref)
+    ? LIMIT_REASONS.reportPath
+    : undefined
 }
 
 function resolve(
@@ -352,7 +408,16 @@ function resolve(
   report: RuntimeReport,
   input: unknown
 ): ResolvedReport {
-  const settings = parsed(reportRequestSettingsSchema, input, ["settings"])
+  // Канонічна форма зводить два імені одного поля в одне, і повтор стає видно.
+  const settings = parsed(
+    reportRequestSettingsSchema,
+    canonicalReportSettings(
+      report,
+      parsed(reportRequestSettingsSchema, input, ["settings"])
+    ),
+    ["settings"],
+    LIMIT_REASONS.reportSameField
+  )
   // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
   const source = report.sources[0]!
   const register = catalog.registers!.find((r) => r.id === source.register)!
@@ -360,14 +425,23 @@ function resolve(
     (t) => t.kind === source.virtualTable
   )!
 
-  const columns = reportFieldColumns(report, register, catalog.objects)
+  const fields = reportFields(report, register, catalog.objects)
   const available = reportRecorderInCatalog(catalog, register)
   const [refused] = reportSettingsRefusals(report, settings, {
-    ...{ columns, recorderAvailable: available },
+    ...{ columns: fields, recorderAvailable: available },
     sortLanguage: catalog.sortLanguage,
   })
   if (refused !== undefined)
-    invalid(["settings", ...refused.path].join("."), refused.reason)
+    invalid(
+      ["settings", ...refused.path].join("."),
+      refused.reason ?? pathReason(settings, refused.path, fields)
+    )
+  const columns = available
+    ? fields
+    : reportFieldsWithout(
+        fields,
+        standardElementId(report.id, { logicalName: "recorder" })
+      )
 
   const groupOf = ({ field, step }: ReportNode): ReportGroup => ({
     field,
@@ -409,6 +483,7 @@ function resolve(
         ? {}
         : {
             document: {
+              type: document.type,
               label: recorder.pair!.targets.find(
                 ({ object }) =>
                   `${object.kind}.${object.name}` === document.type
@@ -446,9 +521,6 @@ function resolve(
     }
   })
 
-  const recorderId = standardElementId(report.id, { logicalName: "recorder" })
-  if (!available) columns.delete(recorderId)
-
   return {
     report,
     source,
@@ -457,7 +529,7 @@ function resolve(
     settings,
     parts,
     columns,
-    through: throughOf(catalog, report, columns),
+    through: throughOf(catalog, report, columns, settings),
   }
 }
 

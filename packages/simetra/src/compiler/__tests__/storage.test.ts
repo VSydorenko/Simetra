@@ -59,6 +59,56 @@ describe("catalog storage in the compiler", () => {
     expect(content).not.toContain("file_content_type")
   })
 
+  // Рядок зветься іменем файлу, тож індекси порядку й початку стоять під ним,
+  // а не під найменуванням.
+  describe("the file name represents a row", () => {
+    const attachment = async (extra: Record<string, unknown> = {}) => {
+      const result = await compile(
+        metaFiles(
+          files({
+            [FILE_FILE]: catalog("Attachment", {
+              scope: "none",
+              storage,
+              ...extra,
+            }),
+          })
+        )
+      )
+      expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual(
+        []
+      )
+      const table = result
+        .model!.physical.tables.filter(isObjectTable)
+        .find((t) => t.name === "attachment")!
+      return {
+        searchColumns: table.columns
+          .filter((c) => c.origin.searchOf !== undefined)
+          .map((c) => c.name),
+        keys: table.indexes.map((i) =>
+          i.keys.map((k) => ("column" in k ? k.column : k.expression)).join()
+        ),
+      }
+    }
+
+    it("the order index and the search column are over the file name", async () => {
+      const { searchColumns, keys } = await attachment()
+      expect(searchColumns).toEqual(["file_name_search"])
+      expect(keys).toContain("file_name,id")
+      expect(keys).toContain("file_name_search")
+      expect(keys.filter((k) => k.includes("description"))).toEqual([])
+    })
+
+    it("a declared search by the start of the description keeps its column", async () => {
+      const { searchColumns } = await attachment({
+        search: { fields: ["fileName", "description"], mode: "startsWith" },
+      })
+      expect(searchColumns.sort()).toEqual([
+        "description_search",
+        "file_name_search",
+      ])
+    })
+  })
+
   it("rejects storage on the root of a scope kind", async () => {
     const result = await compile(
       metaFiles(

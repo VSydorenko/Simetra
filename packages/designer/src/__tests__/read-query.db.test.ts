@@ -271,7 +271,7 @@ describe("server read of the second form over the engine target", () => {
       action: "create",
       object: GAUGE,
       id: gauge,
-      values: { org: env.me.org, blob: "\\x00ff" },
+      values: { description: "Gauge", org: env.me.org, blob: "\\x00ff" },
     })
     const page = await read({
       object: GAUGE,
@@ -324,7 +324,7 @@ describe("server read of the second form over the engine target", () => {
       action: "create",
       object: GAUGE,
       id: gauge,
-      values: { org: env.me.org },
+      values: { description: "Gauge", org: env.me.org },
       tabularSections: { lines: [{ ref: line, note: "n0" }] },
     })
     let state = {
@@ -410,7 +410,7 @@ describe("server read of the second form over the engine target", () => {
       action: "create",
       object: GAUGE,
       id: empty,
-      values: { org: env.me.org },
+      values: { description: "Gauge", org: env.me.org },
     })
     expect(
       await rt.read(env.me.session, {

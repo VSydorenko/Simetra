@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  encodeAttributeValue,
   isPlainObject,
   type CommandError,
   type MetadataRef,
@@ -36,7 +37,11 @@ export interface AttachFileInput {
   scope?: string | null
   /** The row id the server generated and wrote the bytes under (`fileObjectKey`). */
   id: string
-  /** The file name; stored in the `file_name` attribute. */
+  /**
+   * The file name; stored in the `file_name` attribute. A name over the
+   * `maxBytes` of that attribute is refused: `command.invalid`, `reason:
+   * "too-large"`, `path: "name"`. Check it before the bytes are stored.
+   */
   name: string
   /** Other attributes of the row, by logical names. */
   fields?: Record<string, unknown>
@@ -129,6 +134,15 @@ export function prepareAttach(
   if (nameAttribute === undefined) {
     throw new CommandFailure({ code: "command.internal" })
   }
+  // Ім'я викликач дає полем `name`, а не реквізитом: місце відмови — там само.
+  const name = encodeAttributeValue(
+    nameAttribute,
+    input.name,
+    "name",
+    "structural",
+    { maxBytes: true }
+  )
+  if ("error" in name) throw new CommandFailure(withObject(name.error, object))
   const scopeAttribute =
     object.scopeColumn === undefined
       ? undefined

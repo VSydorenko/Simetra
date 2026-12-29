@@ -138,7 +138,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
     action: "create",
     object: GAUGE,
     id,
-    values: { org: env.org },
+    values: { description: "Gauge", org: env.org },
     ...(lines.length === 0
       ? {}
       : {
@@ -521,7 +521,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
           action: "create",
           object: GAUGE,
           id,
-          values: { org: env.org },
+          values: { description: "Gauge", org: env.org },
           tabularSections: { lines: [{ ref: randomUUID(), qty: "-1" }] },
         })
       )

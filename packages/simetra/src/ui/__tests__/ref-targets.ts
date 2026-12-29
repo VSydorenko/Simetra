@@ -62,3 +62,7 @@ export const reference = (
     ref: { object, constraint: `task_${name}_id_fkey` },
     ...overrides,
   })
+
+/** What a person reads in the input of a reference: its text, else its hint. */
+export const readIn = (input: HTMLInputElement) =>
+  input.value || input.placeholder

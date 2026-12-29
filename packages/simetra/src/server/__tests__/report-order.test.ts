@@ -132,6 +132,7 @@ async function formed(
     resolved,
     { now: "" },
     { from: null, to: null },
+    new Map(),
     (statement) => {
       sent.push(statement)
       if (!statement.text.includes("count(*)")) {

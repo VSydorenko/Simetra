@@ -1,13 +1,25 @@
 import {
-  reportFieldColumns,
+  reportFieldRef,
+  reportFields,
+  reportFieldsWithout,
+  reportName,
+  reportPathNames,
   reportRecorderAvailable,
   reportStandardFieldOf,
+  standardElementId,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
+  type MetadataRef,
   type ReportDrillGroup,
+  type ReportFields,
 } from "simetra/model"
-import type { MessageKey } from "simetra/ui/model"
+import {
+  resolveText,
+  resolveTitle,
+  type MessageKey,
+  type TextOptions,
+} from "simetra/ui/model"
 
 /*
  * Поля звіту для показу й для дій: оголошені автором і дві стандартні групи,
@@ -19,32 +31,28 @@ export interface ReportOf {
   readonly catalog: CatalogIndex
 }
 
-/** The columns behind the fields of a report, `period` and `recorder` among them. */
-export function reportColumns({
+/** The fields of a report, `period` and `recorder` among them. */
+export const reportColumns = ({
   report,
   catalog,
-}: ReportOf): Map<string, CatalogEntryAttribute> {
-  const register = catalog.registerById.get(report.sources[0]!.register)
-  return register === undefined
-    ? new Map()
-    : reportFieldColumns(report, register, [...catalog.byId.values()])
-}
+}: ReportOf): ReportFields<CatalogEntryAttribute> =>
+  // Регістр джерела гарантує схема каталогу.
+  reportFields(report, catalog.registerById.get(report.sources[0]!.register)!, [
+    ...catalog.byId.values(),
+  ])
 
 /** Ті, за якими звіт можна ще раз групувати й відбирати. */
 export function actionColumns(
   of: ReportOf
-): Map<string, CatalogEntryAttribute> {
-  const columns = reportColumns(of)
-  for (const [id, column] of columns) {
-    if (
-      reportStandardFieldOf(id) === "recorder" &&
-      !reportRecorderAvailable(column, ({ kind, name }) =>
-        of.catalog.byRef.has(`${kind}.${name}`)
-      )
-    )
-      columns.delete(id)
-  }
-  return columns
+): ReportFields<CatalogEntryAttribute> {
+  const fields = reportColumns(of)
+  const recorder = standardElementId(of.report.id, { logicalName: "recorder" })
+  return reportRecorderAvailable(
+    fields.declared.get(recorder)!,
+    ({ kind, name }) => of.catalog.byRef.has(`${kind}.${name}`)
+  )
+    ? fields
+    : reportFieldsWithout(fields, recorder)
 }
 
 const STEPS = {
@@ -54,21 +62,62 @@ const STEPS = {
   year: "report.year",
 } as const satisfies Record<NonNullable<ReportDrillGroup["step"]>, MessageKey>
 
-type Measure = CatalogEntryReport["measures"][number]
+type Element = Pick<CatalogEntryReport["fields"][number], "name" | "title">
 
-/** Назва поля чи групи; період групи зветься своїм кроком. */
-export function fieldTitle(
+/** The title of a field, a measure or a variant the report declares. */
+export const elementTitle = (
   report: CatalogEntryReport,
+  { name, title }: Element,
+  options: TextOptions
+): string =>
+  resolveTitle(`catalog.${reportName(report)}.${name}`, title, name, options)
+
+/** The title of an attribute of an object or of a register. */
+export const attributeTitle = (
+  of: MetadataRef,
+  { name, title }: Element,
+  options: TextOptions
+): string =>
+  resolveTitle(`catalog.${of.kind}.${of.name}.${name}`, title, name, options)
+
+/**
+ * Назва поля чи групи; період групи зветься своїм кроком. Вільний шлях зве
+ * найдовший початок, який звіт оголосив, — його назву дав розробник, — а без
+ * такого вимір; далі назви реквізитів через крапку. Чого звіт не має, зветься
+ * словами: запис поля — це `id`, і людині він нічого не каже.
+ */
+export function fieldTitle(
+  { report, catalog }: ReportOf,
   { field, step }: ReportDrillGroup,
-  words: {
-    title(element: CatalogEntryReport["fields"][number] | Measure): string
-    message(key: MessageKey): string
-  }
+  options: TextOptions
 ): string {
   const standard = reportStandardFieldOf(field)
-  if (standard === "recorder") return words.message("report.recorder")
+  if (standard === "recorder") return resolveText("report.recorder", options)
   if (standard === "period")
-    return words.message(step === undefined ? "report.period" : STEPS[step])
-  const own = report.fields.find(({ id }) => id === field)
-  return own === undefined ? field : words.title(own)
+    return resolveText(
+      step === undefined ? "report.period" : STEPS[step],
+      options
+    )
+  const names = reportPathNames(field)
+  const declaredAt = (length: number) => {
+    const ref = reportFieldRef(report, names.slice(0, length).join("/"))
+    return report.fields.find(({ id }) => id === ref)
+  }
+  const whole = declaredAt(names.length)
+  if (whole !== undefined) return elementTitle(report, whole, options)
+  const path = reportColumns({ report, catalog }).path(field)
+  if ("refused" in path) return resolveText("report.goneAccess", options)
+  const after = path.steps.map(({ object, attribute }) =>
+    attributeTitle(catalog.byId.get(object)!, attribute, options)
+  )
+  for (let length = names.length - 1; length > 0; length--) {
+    const start = declaredAt(length)
+    if (start !== undefined)
+      return [
+        elementTitle(report, start, options),
+        ...after.slice(length - 1),
+      ].join(".")
+  }
+  const register = catalog.registerById.get(report.sources[0]!.register)!
+  return [attributeTitle(register, path.root, options), ...after].join(".")
 }

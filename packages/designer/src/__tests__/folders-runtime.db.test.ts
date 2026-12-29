@@ -36,7 +36,7 @@ const create = (
     action: "create",
     object: o.object ?? WARE,
     id: o.id ?? randomUUID(),
-    values: { org: env.all.org, ...values },
+    values: { description: "Ware", org: env.all.org, ...values },
     ...(o.parts === undefined
       ? {}
       : { tabularSections: { [PARTS]: o.parts as never } }),

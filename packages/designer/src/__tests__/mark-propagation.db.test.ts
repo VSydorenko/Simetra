@@ -727,7 +727,7 @@ describe("mark propagation through run", () => {
         action: "create",
         object: PARTY,
         id,
-        values: { org: env.all.org, ...values },
+        values: { description: "Party", org: env.all.org, ...values },
       })
       const { changes } = await withRuntime(env, (runtime) =>
         runtime.run(

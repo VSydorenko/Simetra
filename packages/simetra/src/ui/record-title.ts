@@ -14,7 +14,7 @@ import { valuesPresentation } from "./fields/ref-presentation"
 import { useTextOptions, useTexts } from "./messages"
 
 /** The title of a row; `undefined` — the row shows no values. */
-type TitleOf = (
+export type TitleOf = (
   row: RowView | undefined,
   entry: CatalogEntry
 ) => string | undefined
@@ -22,7 +22,6 @@ type TitleOf = (
 /** The title of a record by values read without a row of the store. */
 export type TitleOfValues = (
   values: Readonly<Record<string, unknown>>,
-  key: string,
   entry: CatalogEntry
 ) => string
 
@@ -51,7 +50,7 @@ export function useValuesTitle(): TitleOfValues {
         entry.presentation?.attribute !== number.name
       )
         return undefined
-      const own = values[number.name]
+      const own = valuesPresentation(values, entry)
       const moment = values[date.name]
       // Час у назві зайвий: у полі він є.
       const day =
@@ -59,25 +58,25 @@ export function useValuesTitle(): TitleOfValues {
         moment ??
         undefined
       // Непрочитаного номера «Без номера» не називаємо.
-      if (own === undefined || day === undefined) return undefined
+      if (values[number.name] === undefined || day === undefined)
+        return undefined
       const text = valueText({ ...date, type: "Date" }, day, {
         ...options,
         timezone,
       })
       const digits =
-        own === null || own === ""
+        own === undefined
           ? message("card.noNumber")
-          : `${message("card.number")} ${String(own as string | number | bigint)}`
+          : `${message("card.number")} ${own}`
       return text.type === "text"
         ? `${digits} ${message("card.dated")} ${text.text}`
         : digits
     }
-    return (values, key, entry) => {
-      const text =
-        numbered(values, entry) ?? valuesPresentation(values, key, entry)
-      // Ключ людині нічого не каже: запис без представлення — «Без назви».
-      return text === key ? message("card.unnamed") : text
-    }
+    // Ключ людині нічого не каже: запис без представлення — «Без назви».
+    return (values, entry) =>
+      numbered(values, entry) ??
+      valuesPresentation(values, entry) ??
+      message("card.unnamed")
   }, [message, options, timezone])
 }
 
@@ -88,12 +87,56 @@ export function useValuesTitle(): TitleOfValues {
 export function useRecordTitle(): TitleOf {
   const title = useValuesTitle()
   return useCallback(
-    (row, entry) =>
-      row === undefined || row.state === "hidden" || row.state === "removed"
-        ? undefined
-        : title(row.values, row.key, entry),
+    (row, entry) => {
+      const values = valuesOf(row)
+      return values && title(values, entry)
+    },
     [title]
   )
+}
+
+/** Значення рядка; прибраний і схований їх не мають. */
+export const valuesOf = (
+  row: RowView | undefined
+): Readonly<Record<string, unknown>> | undefined =>
+  row === undefined || row.state === "hidden" || row.state === "removed"
+    ? undefined
+    : row.values
+
+/**
+ * The title of a row for a reference to it, stable like {@link useRecordTitle}: the
+ * presentation as it is, so a document is its bare number. The words of a record
+ * without a name are the same.
+ */
+export function useRefTitle(): TitleOf {
+  const { message } = useTexts()
+  return useCallback(
+    (row, entry) => {
+      const values = valuesOf(row)
+      return (
+        values && (valuesPresentation(values, entry) ?? message("card.unnamed"))
+      )
+    },
+    [message]
+  )
+}
+
+/** The words of a {@link RecordTitle}; while the record is being read — nothing. */
+export function useTitleWords(): (title: RecordTitle) => string {
+  const { message } = useTexts()
+  return (title) => {
+    switch (title.state) {
+      case "named":
+        return title.text
+      case "reading":
+        return ""
+      case "unreadable":
+        return message("record.unreadable")
+      case "denied":
+      case "unavailable":
+        return message("value.missing.unavailable")
+    }
+  }
 }
 
 /**
@@ -106,6 +149,11 @@ export type RecordTitle =
   | { readonly state: "named"; readonly text: string }
   | { readonly state: "reading" | "denied" | "unavailable" | "unreadable" }
 
+// Сталі: рядок таблиці порівнює свої цілі й без цього малювався б щоразу.
+const UNREADABLE: RecordTitle = { state: "unreadable" }
+const UNAVAILABLE: RecordTitle = { state: "unavailable" }
+const READING: RecordTitle = { state: "reading" }
+
 /** The read of one record by the `status` of its view. */
 export const READS = {
   loading: "reading",
@@ -115,6 +163,12 @@ export const READS = {
   purged: "closed",
 } as const satisfies Record<string, TargetState["read"]>
 
+/** Рядок прочитано, а назви в нього немає. */
+export function isUnnamed(row: RowView | undefined, entry: CatalogEntry) {
+  const values = valuesOf(row)
+  return values !== undefined && valuesPresentation(values, entry) === undefined
+}
+
 /** Стан назви за рядком і читанням; право вже спитано. */
 export function titleOf(
   { row, read, isStale }: TargetState,
@@ -123,12 +177,11 @@ export function titleOf(
 ): RecordTitle {
   const text = title(row, entry)
   if (text !== undefined) return { state: "named", text }
-  if (read === "failed" || isStale) return { state: "unreadable" }
-  if (row?.state === "removed" || read === "closed")
-    return { state: "unavailable" }
+  if (read === "failed" || isStale) return UNREADABLE
+  if (row?.state === "removed" || read === "closed") return UNAVAILABLE
   // `hidden` — ядро ще перечитує рядок після зміни прав, а не «доступ забрано».
-  if (row !== undefined || read === "reading") return { state: "reading" }
-  return { state: "unavailable" }
+  if (row !== undefined || read === "reading") return READING
+  return UNAVAILABLE
 }
 
 /**

@@ -72,7 +72,15 @@ export interface LevelsBalance {
    * the opening balance, those after it are left out. The filter of the query
    * must not name the document. Needs `recorder`.
    */
-  document?: { label: string; id: string }
+  document?: {
+    label: string
+    id: string
+    /**
+     * Where it stands in time, as `utcText`, whatever else the query filters
+     * by; `null` — it has no movements in the period, and no balance.
+     */
+    moment: string | null
+  }
 }
 
 /**
@@ -89,24 +97,61 @@ export interface LevelsFold {
   balance?: LevelsBalance
 }
 
+/** One object on the way from a dimension to an attribute. */
+export interface LevelsStep {
+  /** The table of the object, rendered, and its key. */
+  table: string
+  key: string
+  /**
+   * Columns of the attribute taken from it: of every step but the last it is the
+   * one column that refers to the object of the next step.
+   */
+  columns: readonly string[]
+}
+
 /**
- * An attribute of the object a dimension refers to, taken as a dimension of the
- * query: `attribute` names it and its columns, `columns` are the same columns
- * in the table of the object.
+ * An attribute that references lead to from a dimension, taken as a dimension of
+ * the query: `attribute` names it and its columns in the folded rows, the columns
+ * of the last step are the same ones in the table of its object.
  */
 export interface LevelsThrough {
   attribute: RuntimeAttribute
   /** Column of the dimension in the source. */
   dimension: string
-  /** The table of the object, rendered, and its key. */
-  table: string
-  key: string
-  columns: readonly string[]
+  /** At least one. */
+  steps: readonly LevelsStep[]
 }
 
-/** Column of the flag that the row behind the value is not visible. */
+/** Column of the flag that a row on the way to the value is not visible. */
 export const hiddenColumn = ({ column }: RuntimeAttribute): string =>
   `${column}_hidden`
+
+/**
+ * The same attributes under short names of their columns, none of `taken`: the
+ * query names such an attribute by its path, and the database cuts a longer name
+ * at 63 bytes, so a value and its flag, or two paths, would become one column.
+ */
+export function shortThrough(
+  through: readonly LevelsThrough[],
+  taken: readonly string[]
+): LevelsThrough[] {
+  return through.map(({ attribute, ...rest }, i) => {
+    const { pair } = attribute
+    // Усі похідні імена починаються з цього, тож вільним мусить бути початок.
+    let column = `f${i}`
+    while (taken.some((name) => name.startsWith(column))) column = `_${column}`
+    return {
+      ...rest,
+      attribute: {
+        ...attribute,
+        column,
+        ...(pair === undefined
+          ? {}
+          : { pair: { ...pair, typeColumn: `${column}_type` } }),
+      },
+    }
+  })
+}
 
 /** The folded rows as the `FROM` of a groups plan, with the alias `t`. */
 export interface LevelRows {
@@ -416,7 +461,7 @@ export function levelRows(
 
   /*
    * Поля через посилання: рухи й залишок спершу згорнуто за вимірами, тоді
-   * кожен вимір раз з'єднано з рядком своєї цілі під RLS читача, відібрано й
+   * кожен крок раз з'єднано з рядком своєї цілі під RLS читача, відібрано й
    * згорнуто за ключами груп. Нуль, межу рядків, сітку й місце документа далі
    * судять над цими групами, як і без таких полів.
    */
@@ -436,28 +481,45 @@ export function levelRows(
       ]),
     ]
     const list = [...dimensionColumns(source, "d"), ...rest]
-    const joins = [...new Set(used.map(({ dimension }) => dimension))]
+    /** З'єднання: спільний початок шляхів — раз, за виміром і колонками кроків. */
+    const joins = new Map<string, { alias: string; sql: string }>()
     /** Місце колонки після з'єднання: за іменем, яким її зве запит. */
     const places = new Map(source.map((name, i) => [name, `d${i}`]))
-    const values = used.flatMap(({ attribute, dimension, key, columns }, i) => {
-      const at = `r${joins.indexOf(dimension)}`
-      const names = columnsOf(attribute)
-      names.forEach((name, n) => places.set(name, `c${i}_${n}`))
+    const values = used.flatMap(({ attribute, dimension, steps }, i) => {
+      let from = `t.${places.get(dimension)!}`
+      let taken: string[] = []
+      const prefix = [dimension]
+      const hidden = steps.map(({ table, key, columns }) => {
+        const id = JSON.stringify(prefix)
+        let join = joins.get(id)
+        if (join === undefined) {
+          const alias = `r${joins.size}`
+          join = {
+            alias,
+            sql: ` LEFT JOIN ${table} ${alias} ON ${alias}.${ident(key)} = ${from}`,
+          }
+          joins.set(id, join)
+        }
+        const { alias } = join
+        // Порожнє посилання рядка не має теж, але ховати там нічого.
+        const flag = `(${from} IS NOT NULL AND ${alias}.${ident(key)} IS NULL)`
+        taken = columns.map((column) => `${alias}.${ident(column)}`)
+        from = taken[0]!
+        prefix.push(columns[0]!)
+        return flag
+      })
+      columnsOf(attribute).forEach((name, n) => places.set(name, `c${i}_${n}`))
       places.set(hiddenColumn(attribute), `h${i}`)
       return [
-        ...names.map((_, n) => `${at}.${ident(columns[n]!)} AS c${i}_${n}`),
-        // Порожнє посилання рядка не має теж, але ховати там нічого.
-        `(t.${places.get(dimension)!} IS NOT NULL AND ${at}.${ident(key)} IS NULL) AS h${i}`,
+        ...taken.map((column, n) => `${column} AS c${i}_${n}`),
+        // Посилання схованого рядка порожнє, тож дальші кроки самі сховали б
+        // його за «порожньо»: досить одного схованого на шляху.
+        `${hidden.length === 1 ? hidden[0]! : `(${hidden.join(" OR ")})`} AS h${i}`,
       ]
     })
     const from =
       `SELECT ${["t.*", ...values].join(", ")} FROM (${foldedFrom(readOf(list), list)}) t` +
-      joins
-        .map((dimension, i) => {
-          const { table, key } = used.find((u) => u.dimension === dimension)!
-          return ` LEFT JOIN ${table} r${i} ON r${i}.${ident(key)} = t.${places.get(dimension)!}`
-        })
-        .join("")
+      [...joins.values()].map(({ sql }) => sql).join("")
     let where = ""
     if (joined !== undefined) {
       const placed = new Map(
@@ -531,21 +593,23 @@ export function levelRows(
   let taken = (resource: LevelsResource) => `(${net(resource)})`
   if (held !== undefined) {
     // Момент — документа, а не руху: сусід, чиї рухи стоять по обидва боки від
-    // цього документа, стоїть перед ним цілим або після нього цілим.
-    const [label, id] = [
+    // цього документа, стоїть перед ним цілим або після нього цілим. Момент
+    // самого документа приходить параметром: серед цих рядків його рухів могло
+    // не лишитись, бо їх прибрав інший відбір.
+    const [label, id, moment] = [
       `${bind(held.label)}::pg_catalog.text`,
       `${bind(held.id)}::pg_catalog.uuid`,
-    ]
+      `${bind(held.moment)}::pg_catalog.timestamptz`,
+    ] as const
     const isHeld = `t.dt = ${label} AND t.di = ${id}`
     source = "x"
     ctes.push(
       `x AS (SELECT t.*, ${isHeld} AS own, ` +
-        `pg_catalog.min(t.m) OVER (PARTITION BY t.dt, t.di) AS first, ` +
-        `pg_catalog.min(t.m) FILTER (WHERE ${isHeld}) OVER () AS held FROM f t)`
+        `pg_catalog.min(t.m) OVER (PARTITION BY t.dt, t.di) AS first FROM f t)`
     )
     const before =
       `(${documentPlace("t.first", "t.dt", "t.di").join(", ")}) < ` +
-      `(${documentPlace("t.held", label, id).join(", ")})`
+      `(${documentPlace(moment, label, id).join(", ")})`
     // Документа немає — місця в часі немає теж: віднімається весь відрізок.
     taken = (resource) => `CASE WHEN ${before} THEN 0 ELSE ${net(resource)} END`
   }
@@ -605,9 +669,9 @@ export function levelRows(
   )
   /*
    * Рядок, чиї рухи дали нуль, показу не дає, а момент його документа лишається:
-   * місце документа в часі — за найранішим з усіх рухів, і документ із самих
-   * нулів у відрізку є. Стоїть поза `s`: сітка не має вважати його рухом. Коли
-   * рухів більше за межу, звіт уже відмовлено, тож решту згорнутого не читаємо.
+   * місце документа в часі — за найранішим з усіх рухів. Стоїть поза `s`: сітка
+   * не має вважати його рухом. Коли рухів більше за межу, звіт уже відмовлено,
+   * тож решту згорнутого не читаємо.
    */
   const shownRows = ["SELECT * FROM s"]
   if (document !== undefined)

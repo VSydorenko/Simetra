@@ -14,6 +14,7 @@ import { createDataRuntime } from "simetra/data"
 import { DataRuntimeProvider, type ReportChoice } from "simetra/data/react"
 import {
   reportLookOf,
+  reportVariantBodySchema,
   reportVariantSettings,
   CommandFailure,
   type CatalogEntry,
@@ -48,13 +49,17 @@ import {
   PRODUCT,
   QUANTITY,
   REPORT,
+  BUYER,
+  BUYER_TITLE,
   RUNTIME_OBJECTS,
+  TARGET,
   STORE,
   SUM,
   catalog as sheet,
   part,
   runtimeRegister,
 } from "./sheet-examples"
+import { ownVariantBody } from "../own-variants"
 import { nested } from "../../../model/__tests__/report-tree"
 
 /*
@@ -86,6 +91,22 @@ const bodyOf = (
   settings: { ...reportVariantSettings(ENTRY.variants[1]!), ...over },
   look: { ...reportLookOf(ENTRY.variants[1]!), ...look },
   names: { [QUANTITY]: "Quantity", [STORE]: "Store", [SUM]: "Old sum" },
+})
+
+// Мутація: назва довша за межу тіла — варіант зі складеною назвою не зберігся б.
+it("a title longer than a variant holds is cut, not refused", () => {
+  const [variant] = ENTRY.variants
+  const body = (name: string) =>
+    ownVariantBody(
+      ...([ENTRY, variant!] as const),
+      { settings: reportVariantSettings(variant!) },
+      () => name
+    )
+  const cut = body(`${"я".repeat(398)}🙂${"я".repeat(300)}`)
+  expect(reportVariantBodySchema.safeParse(cut).success).toBe(true)
+  // Межа впала всередину знака: половини не лишається.
+  expect(cut.names![CLIENT]).toBe(`${"я".repeat(398)}…`)
+  expect(body("я".repeat(400)).names![CLIENT]).toHaveLength(400)
 })
 
 let documents: CatalogEntry
@@ -1182,8 +1203,8 @@ describe("what the report no longer has", () => {
           ...{ id: THROUGH, name: "through", title: { en: "Its name" } },
           from: [
             {
-              ...{ source: ENTRY.sources[0]!.id, attribute: "client" },
-              through: { object: RUNTIME_OBJECTS[0]!.id, attribute: "title" },
+              ...{ source: ENTRY.sources[0]!.id, attribute: "buyer" },
+              through: [{ object: TARGET.id, attribute: BUYER_TITLE }],
             },
           ],
         },
@@ -1221,6 +1242,30 @@ describe("what the report no longer has", () => {
     )
     await lost.press("Take the filter away")
     expect(lastRequest(lost).filters).toEqual([FILTER(THROUGH)])
+  })
+
+  // Мутації: ключ назви без шляху; крок, якого вже немає, лишено в деревах.
+  it("a path is saved with its title, and by it the report names a step that is gone", async () => {
+    const PATH = `${BUYER}/${BUYER_TITLE}`
+    const parts = [{ rows: [{ field: PATH }, { field: STORE }] }]
+    const body = bodyOf({ parts, filters: [] })
+    const o = await mount([[1, "Mine", body]])
+    await o.choose("Mine")
+    expect(lastRequest(o).parts).toEqual(parts)
+    await changePeriod(o)
+    await o.act("save")
+    const saved = o.stored(1).body as ReportVariantBody
+    expect(saved.names).toMatchObject({ [PATH]: "buyer.title" })
+    cleanup()
+
+    const GONE = `${BUYER}/${id(99)}`
+    const text = JSON.stringify(saved).replaceAll(PATH, GONE)
+    const lost = await mount([
+      [1, "Mine", JSON.parse(text) as ReportVariantBody],
+    ])
+    await lost.choose("Mine")
+    expect(lastRequest(lost).parts).toEqual([{ rows: [{ field: STORE }] }])
+    expect(note(lost, "gone")).toContain("«buyer.title»")
   })
 
   // Мутація: показник доданого відбору стає полем екрана.

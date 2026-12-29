@@ -147,7 +147,9 @@ describe("prepareReport: the resolved form", () => {
       report: reportOf(compiled).id,
       variant: variantId(),
     })
-    expect(resolved(byId)).toStrictEqual(resolved(run(variantBody())))
+    // `columns` — функції над тим самим каталогом: рівність їх не порівняє.
+    const formOf = (of: typeof byId) => ({ ...resolved(of), columns: null })
+    expect(formOf(byId)).toStrictEqual(formOf(run(variantBody())))
   })
 
   it("names the source attributes and takes the components of derived measures", () => {
@@ -564,6 +566,7 @@ describe("prepareReport: the period and the document", () => {
       )
     ).parts[0]!
     expect(held.document).toEqual({
+      type: "Document.Sale",
       label: "sale",
       id: REF,
       rest: { and: [eq("item")] },
@@ -572,7 +575,11 @@ describe("prepareReport: the period and the document", () => {
     const alone = resolved(
       run(settings({ filters: [{ where: eq(standard("recorder"), sale()) }] }))
     ).parts[0]!
-    expect(alone.document).toEqual({ label: "sale", id: REF })
+    expect(alone.document).toEqual({
+      type: "Document.Sale",
+      label: "sale",
+      id: REF,
+    })
   })
 
   it.each<[string, () => unknown, string, string?]>([

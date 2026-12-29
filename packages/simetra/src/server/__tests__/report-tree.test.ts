@@ -95,6 +95,7 @@ async function formed(
     resolved,
     { now: "" },
     { from: null, to: null },
+    new Map(),
     (statement) => {
       if (!statement.text.includes("count(*)")) return Promise.resolve([])
       sent.push(statement)

@@ -23,6 +23,5 @@ export {
 } from "./field"
 export { isEnter } from "./enter-key"
 export { useLineTargets } from "./line-targets"
-export { includedTarget, useRefsReading, type HostTarget } from "./ref-label"
-export { refPresentation } from "./ref-presentation"
+export { includedTarget, useRefsRead, type HostTarget } from "./ref-label"
 export { rowScopeOf, type RowScope } from "./ref-search"

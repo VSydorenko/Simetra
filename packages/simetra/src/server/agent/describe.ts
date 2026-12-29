@@ -3,11 +3,12 @@ import {
   isWritableRegister,
   keyColumnAttribute,
   recordKeyOf,
+  REPORT_PATH_MAX,
   REPORT_PERIOD_STEPS,
   REPORT_STANDARD_FIELDS,
   reportRecorderInCatalog,
   reportRef,
-  reportFieldColumns,
+  reportFields,
   reportStandardColumns,
   reportVariantSettings,
   standardElementId,
@@ -86,6 +87,12 @@ export interface AgentAttributeDescription extends AgentColumnDescription {
   description?: LocalizedString
 }
 
+/** An attribute of the header: a path of a report field goes through it. */
+export interface AgentObjectAttribute extends AgentAttributeDescription {
+  /** The name of the attribute in a path of a report field. */
+  id?: string
+}
+
 export interface AgentObjectDescription {
   object: MetadataRef
   kindLabel: string
@@ -101,7 +108,7 @@ export interface AgentObjectDescription {
   search?: { fields: string[]; mode: SearchMode }
   /** Only a catalog with folders: what a folder is and what the server refuses. */
   folders?: string
-  attributes: AgentAttributeDescription[]
+  attributes: AgentObjectAttribute[]
   tabularSections: {
     name: string
     title?: LocalizedString
@@ -196,6 +203,11 @@ export type AgentReportField = AgentReportElement &
     steps?: readonly ReportPeriodStep[]
   }
 
+/** A dimension of the register: the first name of a path to a field. */
+export interface AgentReportRoot extends AgentColumnDescription {
+  id: string
+}
+
 export interface AgentReportMeasure extends AgentReportElement {
   /** The resource it sums and which value of it: `opening`, `receipt`, … */
   resource?: string
@@ -213,6 +225,10 @@ export interface AgentReportDescription {
   /** The registers the numbers come from. */
   registers: MetadataRef[]
   fields: AgentReportField[]
+  /** What a path begins with: a field that is not among `fields`. */
+  roots: AgentReportRoot[]
+  /** How to build a path. */
+  path: string
   measures: AgentReportMeasure[]
   /** `settings` is the value of `settings` of the `report` tool. */
   variants: (AgentReportElement & { settings: ReportRequestSettings })[]
@@ -326,7 +342,10 @@ export function describeObject(
       ? {}
       : { search: { fields: o.search.fields, mode: o.search.mode } }),
     ...(folders === undefined ? {} : { folders }),
-    attributes: o.attributes.map((a) => attributeOf(catalog, a)),
+    attributes: o.attributes.map((a) => ({
+      ...(a.id === undefined ? {} : { id: a.id }),
+      ...attributeOf(catalog, a),
+    })),
     tabularSections: o.tabularSections.map((s) => ({
       name: s.name,
       ...(s.title === undefined ? {} : { title: s.title }),
@@ -449,6 +468,13 @@ export const summarizeReport = (r: RuntimeReport): AgentReportSummary => ({
   ...labelsOf(r),
 })
 
+const PATH_RULE =
+  `Beside \`fields\` a report groups, filters and orders by any path \`<id of a root>/<attribute id>/…\`, 1 to ${REPORT_PATH_MAX} ids joined by "/": ` +
+  "take a root, call describe with the `object` its `ref` names, take the `id` of an attribute there, and go on from that attribute the same way. " +
+  "Every name but the last must have a `ref` (one kind of target); an attribute with `allowedTypes` may only be the last. " +
+  "The value is the present one in the card. `period`, `recorder` and the scope begin no path. " +
+  "A path of a declared field is that field: the answer names it by its `id`."
+
 export function describeReport(
   catalog: RuntimeCatalog,
   r: RuntimeReport
@@ -457,7 +483,7 @@ export function describeReport(
     catalog.registers!.find((x) => x.id === register)!
   )
   // Форма значення — та, за якою запит судить групи й відбори поля.
-  const columns = reportFieldColumns(r, registers[0]!, catalog.objects)
+  const columns = reportFields(r, registers[0]!, catalog.objects)
   const columnForm = ({ id }: RuntimeReport["fields"][number]) => {
     const column = columns.get(id)
     if (column === undefined) return undefined
@@ -495,6 +521,15 @@ export function describeReport(
       }),
       ...standardFields,
     ],
+    // Ресурс, реквізит і вимір, за яким не групують, коренем не є: каже це той
+    // самий розв'язувач, яким запит судить шлях.
+    roots: registers[0]!.fields.flatMap(({ id }) => {
+      const column = id === undefined ? undefined : columns.get(id)
+      return id === undefined || column === undefined
+        ? []
+        : [{ id, ...columnOf(catalog, column) }]
+    }),
+    path: PATH_RULE,
     measures: r.measures.map((measure) => {
       if ("formula" in measure)
         return {

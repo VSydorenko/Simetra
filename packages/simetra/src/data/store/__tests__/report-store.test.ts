@@ -395,6 +395,47 @@ describe("the instances of a report", () => {
   })
 })
 
+// Поле з тими самими кроками — одне поле: рядком воно має бути одним усюди.
+it("a path of a declared field is its id wherever the settings come in", async () => {
+  const [dimension, own] = [id(70), id(6)]
+  const entry = {
+    ...REPORT,
+    fields: [
+      {
+        ...{ id: own, name: "client" },
+        from: [
+          {
+            ...{ source: REPORT.sources[0]!.id, attribute: "client" },
+            dimension,
+          },
+        ],
+      },
+    ],
+  }
+  const by = (attribute: string, value: string) => [
+    { where: { attribute, op: "eq" as const, value } },
+  ]
+  const { store, sent } = await overCore()
+  const { settings } = store.report(entry, "plain").getSnapshot()
+  const named = (ref: string) => ({
+    settings: { ...settings, parts: [{ rows: [{ field: ref }] }] },
+    off: by(ref, "off"),
+    look: { screen: [ref] },
+  })
+  const handle = store.report(entry, "paths", {
+    ...{ initial: named(dimension), fixed: by(dimension, "place") },
+  })
+  handle.subscribe(() => {})
+  expect(handle.getSnapshot()).toMatchObject(named(own))
+  handle.choose(named(dimension))
+  expect(handle.getSnapshot()).toMatchObject(named(own))
+  handle.form()
+  await settle()
+  expect(sent.at(-1)!.settings).toMatchObject({
+    ...{ parts: named(own).settings.parts, filters: by(own, "place") },
+  })
+})
+
 describe("the filters switched off", () => {
   const client = { id: id(6), name: "client", from: [] }
   const empty = (attribute: string) => ({

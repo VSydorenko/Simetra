@@ -50,8 +50,9 @@ const SECRET_FIELD = "secret-field-91bc"
 
 // Реквізити файлу — як у скомпільованому каталозі `camelCase`: ключ рядка —
 // логічне ім'я, а маршрут знаходить його за колонкою
+const NAME_MAX = 1024
 const FILE_ATTRIBUTES = [
-  { name: "fileName", column: "file_name" },
+  { name: "fileName", column: "file_name", type: "Text", maxBytes: NAME_MAX },
   { name: "fileContentType", column: "file_content_type" },
 ]
 const catalog = {
@@ -446,9 +447,54 @@ describe("upload: metadata header (І7)", () => {
 
 describe("upload: metadata header bound", () => {
   it("accepts a header of exactly 8192 characters", async () => {
-    const meta = encode({ name: "a".repeat(6133) })
+    // Довжину дають поля: саме ім'я обмежує межа його реквізиту
+    const meta = encode({ name: "a", fields: { n: "a".repeat(6114) } })
     expect(meta).toHaveLength(8192)
     expect((await fetch(upload({ meta }))).status).toBe(201)
+  })
+})
+
+describe("upload: file name bound", () => {
+  // Дві лапки форми передачі теж у межі
+  const longest = "a".repeat(NAME_MAX - 2)
+
+  it("refuses a longer name before the body, no bytes stored", async () => {
+    const { body, state } = countedBody()
+    const response = await fetch(
+      upload({ meta: encode({ name: `${longest}a` }), body })
+    )
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      ok: false,
+      error: {
+        code: "command.invalid",
+        reason: "too-large",
+        path: "name",
+        pathKind: "structural",
+        object: OBJECT,
+      },
+      requestId: response.headers.get("request-id"),
+    })
+    expect(store.calls.put).toEqual([])
+    expect(attachFile).not.toHaveBeenCalled()
+    expect(state.pulls).toBe(0)
+  })
+
+  it("does not tell a forbidden user about the name", async () => {
+    checkUpload.mockResolvedValue(null)
+    const response = await fetch(
+      upload({ meta: encode({ name: `${longest}a` }) })
+    )
+    expect(response.status).toBe(403)
+  })
+
+  it("stores a name of exactly the limit", async () => {
+    const response = await fetch(upload({ meta: encode({ name: longest }) }))
+    expect(response.status).toBe(201)
+    expect(attachFile).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({ name: longest })
+    )
   })
 })
 

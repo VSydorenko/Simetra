@@ -66,6 +66,12 @@ it.each<[string, CatalogEntry, Record<string, unknown> | undefined, string]>([
     { doc_number: null, doc_date },
     "Without a number dated 2026-12-21",
   ],
+  [
+    "номер із самих пробілів",
+    document,
+    { doc_number: " ", doc_date },
+    "Without a number dated 2026-12-21",
+  ],
   ["номер ще не прочитано", document, { doc_date }, "Untitled"],
   [
     "назву дав застосунок",
@@ -75,6 +81,7 @@ it.each<[string, CatalogEntry, Record<string, unknown> | undefined, string]>([
   ],
   ["довідник", catalogObject, { title: "Bolt" }, "Bolt"],
   ["довідник без назви", catalogObject, { title: null }, "Untitled"],
+  ["назва із самих пробілів", catalogObject, { title: "  " }, "Untitled"],
   ["рядок не показано", document, undefined, "—"],
 ])("%s", (_, entry, values, expected) => {
   expect(named(entry, values)).toBe(expected)

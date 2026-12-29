@@ -8,7 +8,7 @@ import {
 } from "react"
 import { periodDates, type Filter } from "simetra/model"
 import { useTimeZone } from "../../catalog"
-import { useTexts } from "../../messages"
+import { useTextOptions, useTexts } from "../../messages"
 import { useRowFocus } from "../../primitives/row-focus"
 import { PeriodPicker } from "../../result/period-picker"
 import { FilterText } from "../filter-text"
@@ -196,11 +196,11 @@ function OtherFilter(props: {
 }): ReactElement {
   const { screen, filter, action } = props
   const catalog = useCatalogIndex()
-  const { message } = useTexts()
+  const options = useTextOptions()
   const of = { report: screen.entry, catalog }
   const words = createElement(FilterText, {
     filter: filter.where as Filter,
-    fieldOf: (id) => filterMember(of, id, { title: screen.titleOf, message }),
+    fieldOf: (id) => filterMember(of, id, options),
   })
   return createElement(
     "div",

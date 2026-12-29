@@ -1,11 +1,12 @@
 import { z } from "zod"
-import { standardElementId } from "../schemas/element-id"
+import { elementIdSchema, standardElementId } from "../schemas/element-id"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
 import { CommandFailure } from "./errors"
 import { compileFilter, filterCollator } from "./filter-evaluator"
+import { attributeGroupable } from "./filter-operators"
 import { reportCellAttribute } from "./report-cell"
 import {
   FILTER_OPERATORS,
@@ -13,13 +14,16 @@ import {
   conditionTreeSchema,
   type Filter,
 } from "./read"
+import { sameValue } from "./same-value"
 import {
   REPORT_NAMING_BY_ID,
+  REPORT_PATH_MAX,
   REPORT_QUICK_SETTINGS,
   REPORT_STANDARD_FIELDS,
   filterFields,
   reportBodyShape,
   reportLookShape,
+  reportPathNames,
   reportRequestSettings,
   type ReportRequestSettings,
   type ReportSettings,
@@ -99,17 +103,19 @@ const fromShape = {
   source: z.guid(),
   /** Logical name of the column of the source the field takes. */
   attribute: z.string(),
+  /** The `id` of the dimension behind the column; the scope carrier has none. */
+  dimension: z.guid().optional(),
 }
 
 /**
- * The second step of a path: an attribute of the object the column refers to.
- * The value of the field is that attribute of the target row.
+ * One more step of a path: an attribute of the object the step before it refers
+ * to. The value of the field is the attribute of the last step.
  */
 const throughShape = {
   /** The `id` of an entry of the `objects` section. */
   object: z.guid(),
-  /** Logical name of the attribute. */
-  attribute: z.string(),
+  /** The `id` of the attribute. */
+  attribute: elementIdSchema,
 }
 
 const aggregateShape = {
@@ -209,7 +215,7 @@ export const catalogEntryReportSchema = z.strictObject({
       from: z.array(
         z.strictObject({
           ...fromShape,
-          through: z.strictObject(throughShape).optional(),
+          through: z.array(z.strictObject(throughShape)).min(1).optional(),
         })
       ),
     })
@@ -267,7 +273,8 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
           ...fromShape,
           column: z.string(),
           through: z
-            .strictObject({ ...throughShape, column: z.string() })
+            .array(z.strictObject({ ...throughShape, column: z.string() }))
+            .min(1)
             .optional(),
         })
       ),
@@ -343,47 +350,203 @@ function throughColumn<A extends CatalogEntryAttribute>(
   return column
 }
 
+/** One step of a path after its dimension. */
+export interface ReportPathStep<A> {
+  /** The `id` of the object the step before it refers to. */
+  object: string
+  /** The attribute of that object, as the catalog has it. */
+  attribute: A
+}
+
+/** What a field of a report takes, step by step. */
+export interface ReportPath<A> {
+  /** The column of the register the path starts from. */
+  root: A
+  /** Empty for a field that takes the column itself. */
+  steps: readonly ReportPathStep<A>[]
+}
+
 /**
- * The columns that the fields of a report take, by the `id` of the field, with
- * `period` and `recorder` among them. A field that names a dimension takes a
- * column of `turnoversByPeriod` of the source register, which has every key
- * column of the register. A field through a reference takes an attribute of one
- * of `objects`, and the `id` of the field is its name and its column: the name
- * of the attribute may be the name of another dimension. A field whose object
- * is not among `objects` has no column.
+ * Why a reference names no field:
+ * - `length` — more names than {@link REPORT_PATH_MAX};
+ * - `unknown` — the catalog has no such dimension, object or attribute;
+ * - `root` — it starts from a column that is no dimension: `period`, `recorder`
+ *   or a resource;
+ * - `step` — a step before the last refers to no object or to several kinds;
+ * - `type` — nothing can be grouped by the last attribute, or it refers to an
+ *   object outside the catalog, which has neither rights nor a name to show.
+ */
+export type ReportPathRefusal = "length" | "unknown" | "root" | "step" | "type"
+
+/** The fields of a report: every declared one and any path through references. */
+export interface ReportFields<A> {
+  /**
+   * The declared fields that the source has a column for, by `id`, then `period`
+   * and `recorder`. Paths are not in it: there is no end of them.
+   */
+  declared: ReadonlyMap<string, A>
+  /**
+   * The column of a declared field or of a path `<dimension id>/<attribute id>/…`;
+   * `undefined` — the report has no such field.
+   */
+  get(ref: string): A | undefined
+  has(ref: string): boolean
+  /** The steps behind the field, or why there is none. */
+  path(ref: string): ReportPath<A> | { refused: ReportPathRefusal }
+}
+
+/** What the settings, the judge and the sheet ask of the fields of a report. */
+export type ReportColumns<A = CatalogEntryAttribute> = Pick<
+  ReportFields<A>,
+  "get" | "has"
+>
+
+type DeclaredFrom = CatalogEntryReport["fields"][number]["from"][number]
+
+// Джерело одне до Р4б.
+const fromOf = (
+  report: Pick<CatalogEntryReport, "sources">,
+  field: CatalogEntryReport["fields"][number]
+): DeclaredFrom | undefined =>
+  field.from.find((f) => f.source === report.sources[0]!.id)
+
+/**
+ * How the settings name a field: the `id` of the declared one that takes the very
+ * same steps, or the path itself. Two references are one field exactly when this
+ * gives one text for both.
+ */
+export function reportFieldRef(
+  report: Pick<CatalogEntryReport, "sources" | "fields">,
+  path: string
+): string {
+  const names = reportPathNames(path)
+  const same = report.fields.find((field) => {
+    const { dimension, through = [] } = fromOf(report, field) ?? {}
+    return (
+      dimension !== undefined &&
+      sameValue(
+        [dimension, ...through.map(({ attribute }) => attribute)],
+        names
+      )
+    )
+  })
+  return same?.id ?? path
+}
+
+/**
+ * The fields a report may group, filter and order by. A declared field that names
+ * a dimension takes a column of `turnoversByPeriod` of the source register, which
+ * has every key column of the register. A field through references takes an
+ * attribute of one of `objects`, and the reference to the field is its name and
+ * its column: the name of the attribute may be the name of another dimension.
  */
 // Каталог загальний: серверний і клієнтський мають тут ту саму форму.
-export function reportFieldColumns<A extends CatalogEntryAttribute>(
+export function reportFields<A extends CatalogEntryAttribute>(
   report: Pick<CatalogEntryReport, "id" | "sources" | "fields">,
-  register: RegisterColumns<A>,
-  objects: readonly { id: string; attributes: readonly A[] }[]
-): Map<string, A> {
-  // Джерело одне до Р4б.
-  const source = report.sources[0]!.id
+  register: RegisterColumns<A> & {
+    fields: readonly { id?: string | undefined; role: string }[]
+  },
+  objects: readonly (MetadataRef & {
+    id: string
+    attributes: readonly A[]
+  })[]
+): ReportFields<A> {
+  type Found = ReportPath<A> | { refused: ReportPathRefusal }
   const columns = periodColumnsOf(register)
-  const found = new Map<string, A>()
-  for (const field of report.fields) {
-    const from = field.from.find((f) => f.source === source)
-    const through = from?.through
-    if (through !== undefined) {
+  /** Далі йде лише посилання з одним видом цілі на об'єкт каталогу. */
+  const walk = (root: A, names: readonly string[]): Found => {
+    const steps: ReportPathStep<A>[] = []
+    let from = root
+    for (const name of names) {
+      if (from.ref === undefined) return { refused: "step" }
+      const { object } = from.ref
       const attribute = objects
-        .find(({ id }) => id === through.object)
-        ?.attributes.find(({ name }) => name === through.attribute)
-      if (attribute !== undefined)
-        found.set(field.id, throughColumn(field.id, attribute))
-      continue
+        .find(({ id }) => id === object)
+        ?.attributes.find(({ id }) => id === name)
+      if (attribute === undefined) return { refused: "unknown" }
+      steps.push({ object, attribute })
+      from = attribute
     }
-    const column = columns.find(({ name }) => name === from?.attribute)
-    if (column !== undefined) found.set(field.id, column)
+    return { root, steps }
   }
-  const standard = reportStandardColumns(register)
-  for (const logicalName of REPORT_STANDARD_FIELDS) {
-    found.set(
-      standardElementId(report.id, { logicalName }),
-      standard[logicalName]
+  const declaredPath = (field: CatalogEntryReport["fields"][number]): Found => {
+    const { attribute, through = [] } = fromOf(report, field) ?? {}
+    const root = columns.find(({ name }) => name === attribute)
+    return root === undefined
+      ? { refused: "unknown" }
+      : walk(
+          root,
+          through.map((step) => step.attribute)
+        )
+  }
+  const freePath = (ref: string): Found => {
+    const [dimension, ...names] = reportPathNames(ref)
+    if (names.length >= REPORT_PATH_MAX) return { refused: "length" }
+    const root = columns.find(({ id }) => id === dimension)
+    if (root === undefined) return { refused: "unknown" }
+    const isDimension = register.fields.some(
+      ({ id, role }) => id === dimension && role === "dimension"
     )
+    if (!isDimension) return { refused: "root" }
+    const found = walk(root, names)
+    if ("refused" in found) return found
+    const last = lastOf(found)
+    return attributeGroupable(last) && isTargetKnown(last)
+      ? found
+      : { refused: "type" }
   }
-  return found
+  const isTargetKnown = ({ ref, pair }: A) =>
+    (ref === undefined || objects.some(({ id }) => id === ref.object)) &&
+    (pair?.targets ?? []).every(({ object }) =>
+      objects.some((o) => o.kind === object.kind && o.name === object.name)
+    )
+  const lastOf = ({ root, steps }: ReportPath<A>) =>
+    steps.at(-1)?.attribute ?? root
+  const columnOf = (ref: string, found: Found): A | undefined =>
+    "refused" in found
+      ? undefined
+      : found.steps.length === 0
+        ? found.root
+        : throughColumn(ref, lastOf(found))
+
+  // Аркуш питає поле на кожну клітинку, тож кожне розв'язується раз.
+  const known = new Map<string, { path: Found; column: A | undefined }>()
+  const keep = (ref: string, path: Found) => {
+    const one = { path, column: columnOf(ref, path) }
+    known.set(ref, one)
+    return one
+  }
+  const declared = new Map<string, A>()
+  const declare = (id: string, path: Found) => {
+    const { column } = keep(id, path)
+    if (column !== undefined) declared.set(id, column)
+  }
+  for (const field of report.fields) declare(field.id, declaredPath(field))
+  const standard = reportStandardColumns(register)
+  for (const logicalName of REPORT_STANDARD_FIELDS)
+    declare(standardElementId(report.id, { logicalName }), {
+      ...{ root: standard[logicalName], steps: [] },
+    })
+  const of = (ref: string) => known.get(ref) ?? keep(ref, freePath(ref))
+  return {
+    declared,
+    get: (ref) => of(ref).column,
+    has: (ref) => of(ref).column !== undefined,
+    path: (ref) => of(ref).path,
+  }
+}
+
+/** The fields without the one: `recorder` where {@link reportRecorderAvailable} says no. */
+export function reportFieldsWithout<A>(
+  { declared, get, has, path }: ReportFields<A>,
+  id: string
+): ReportFields<A> {
+  return {
+    declared: new Map([...declared].filter(([ref]) => ref !== id)),
+    get: (ref) => (ref === id ? undefined : get(ref)),
+    has: (ref) => ref !== id && has(ref),
+    path: (ref) => (ref === id ? { refused: "unknown" } : path(ref)),
+  }
 }
 
 /**
@@ -445,12 +608,12 @@ export const reportVariantSettings = (
 
 /**
  * What a filter or a rule of look may name, by `id`: the column of a field or the
- * cell of a measure. `columns` — of `reportFieldColumns`.
+ * cell of a measure. `columns` — of `reportFields`.
  */
 export const reportMemberType =
   (
     { measures }: Pick<CatalogEntryReport, "measures">,
-    columns: ReadonlyMap<string, CatalogEntryAttribute>
+    columns: ReportColumns
   ) =>
   (id: string): CatalogEntryAttribute | undefined =>
     measures.some((one) => one.id === id)
@@ -485,11 +648,11 @@ export function reportFilterHolds(
 /**
  * The look without what the report no longer has. A look kept on a device
  * outlives the declaration: a rule for a field of another type now would throw
- * while the sheet is drawn. `columns` — of `reportFieldColumns`.
+ * while the sheet is drawn. `columns` — of `reportFields`.
  */
 export function fittingReportLook(
   report: Pick<CatalogEntryReport, "measures">,
-  columns: ReadonlyMap<string, CatalogEntryAttribute>,
+  columns: ReportColumns,
   { screen, view, format }: ReportLook
 ): ReportLook {
   const typeOf = reportMemberType(report, columns)
@@ -514,7 +677,10 @@ export type RuntimeReport = z.infer<typeof runtimeReportSchema>
 export function reportIssues(
   reports: readonly Pick<CatalogEntryReport, "sources" | "fields">[],
   registers: readonly { id: string }[],
-  objects: readonly { id: string; attributes: readonly { name: string }[] }[],
+  objects: readonly {
+    id: string
+    attributes: readonly { id?: string | undefined }[]
+  }[],
   ctx: z.RefinementCtx
 ): void {
   reports.forEach((report, r) => {
@@ -527,18 +693,19 @@ export function reportIssues(
       })
     })
     report.fields.forEach((field, f) => {
-      field.from.forEach(({ through }, n) => {
-        if (
-          through === undefined ||
-          objects
-            .find(({ id }) => id === through.object)
-            ?.attributes.some(({ name }) => name === through.attribute) === true
-        )
-          return
-        ctx.addIssue({
-          code: "custom",
-          path: ["reports", r, "fields", f, "from", n, "through"],
-          message: "through names no attribute of the objects section",
+      field.from.forEach(({ through = [] }, n) => {
+        through.forEach(({ object, attribute }, step) => {
+          if (
+            objects
+              .find(({ id }) => id === object)
+              ?.attributes.some(({ id }) => id === attribute) === true
+          )
+            return
+          ctx.addIssue({
+            code: "custom",
+            path: ["reports", r, "fields", f, "from", n, "through", step],
+            message: "through names no attribute of the objects section",
+          })
         })
       })
     })

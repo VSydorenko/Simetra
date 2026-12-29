@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   reportDrillSettings,
-  reportFieldColumns,
+  reportFields,
   reportKeyParts,
   type Filter,
   type ReportResult,
@@ -140,7 +140,7 @@ function cellsOf({ columns, rows }: Part): Record<string, string> {
 }
 
 const columnsOf = () =>
-  reportFieldColumns(
+  reportFields(
     report(),
     env.catalog.registers!.find((r) => r.id === report().sources[0]!.register)!,
     env.catalog.objects
@@ -618,9 +618,10 @@ describe("filters by an attribute of the target", () => {
     expect(total!.cells).toEqual(own!.cells)
   })
 
-  // Мутація: момент документа — до відбору. Кейс дописує рухи, тож еталон
-  // засіву після нього не годиться: він останній з тих, що звіряють числа.
-  it("the document stands in time by its movements after the filter", async () => {
+  // Мутація: у читанні моменту документа — відбір звіту. Кейс дописує рухи, тож
+  // еталон засіву після нього не годиться: він останній з тих, що звіряють
+  // числа.
+  it("the document of the filter stands in time by all its movements, whatever the other filters", async () => {
     const [held, neighbour] = [randomUUID(), randomUUID()]
     const [inside, outside] = [goods[0]!.id, goods[2]!.id]
     const batch = 77
@@ -634,8 +635,8 @@ describe("filters by an attribute of the target", () => {
       ...{ document, good, cents, batch, units: 1, type: "Receipt" },
       at: `2025-03-${day}T10:00:00.000Z`,
     })
-    // За товаром поза відбором документ стоїть перед сусідом, а за своїм —
-    // після нього.
+    // Перший рух документа — за товаром поза відбором: за ним документ стоїть
+    // перед сусідом, а за самим відібраним рухом стояв би після нього.
     await seedMovements(env.owner, [
       move(held, "01", outside, 100),
       move(neighbour, "02", inside, 1_000),
@@ -660,9 +661,9 @@ describe("filters by an attribute of the target", () => {
       })
     )
     expect(cellsOf(parts[0]!)).toMatchObject({
-      " /  opening": "10.00",
+      " /  opening": "0.00",
       " /  receipt": "100.00",
-      " /  closing": "110.00",
+      " /  closing": "100.00",
     })
     // Документ під `or` поруч із полем через посилання — лише в оборотах.
     const either = await run(

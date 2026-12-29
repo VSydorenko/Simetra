@@ -8,15 +8,7 @@ import {
   type ReactElement,
 } from "react"
 import { useWriter } from "simetra/data/react"
-import {
-  LIMIT_REASONS,
-  reportName,
-  reportLookOf,
-  reportRequestSettings,
-  reportSettingsRefusals,
-  reportSettingsSchema,
-  type LocalizedString,
-} from "simetra/model"
+import { reportName, reportLookOf, type LocalizedString } from "simetra/model"
 import { draftOwner, type MessageKey } from "simetra/ui/model"
 import { QuestionDialog } from "../../card/question-dialog"
 import { useCatalogIndex } from "../../catalog"
@@ -25,7 +17,6 @@ import { useTexts } from "../../messages"
 import { Button } from "../../primitives/button"
 import { Dialog } from "../../primitives/dialog"
 import { Tabs } from "../../primitives/tabs"
-import { actionColumns, reportColumns } from "../report-fields"
 import { screenOf } from "../screen-filters"
 import type { ReportScreen } from "../use-report-screen"
 import { FiltersTab } from "./filter-tabs"
@@ -37,6 +28,7 @@ import {
   type LookRule,
   type SettingsDraft,
 } from "./settings-draft"
+import { settingsRefusals } from "./settings-refusals"
 import {
   LookTab,
   MeasuresTab,
@@ -59,12 +51,6 @@ import { limitText, StructureTree } from "./structure-tree"
 import { Note, useTableNames } from "./tab-parts"
 import { useFieldChoices, useStructureFaces } from "./use-structure"
 
-const REASONS: Readonly<Record<string, MessageKey>> = {
-  [LIMIT_REASONS.reportBlocksBalance]: "report.blocksBalance",
-  [LIMIT_REASONS.reportRecorderUnavailable]: "report.refusedRecorder",
-  [LIMIT_REASONS.reportRecorderBalance]: "report.refusedBalance",
-}
-
 /** Вкладка, на якій стоїть частина налаштувань усього звіту. */
 const TAB_OF: Readonly<Record<string, string>> = {
   ...{ measures: "measures", order: "order" },
@@ -72,63 +58,18 @@ const TAB_OF: Readonly<Record<string, string>> = {
 const tabOf = ({ path }: SettingsRefusal): string | undefined =>
   path[0] === "parts" ? undefined : (TAB_OF[String(path[0])] ?? "filters")
 
-/** Чого бракує формі, словами: решту вибір людини не дає зібрати. */
-function formText(
-  path: readonly PropertyKey[],
-  rule: unknown
-): readonly [MessageKey, isInPlace?: boolean] {
-  if (rule === "report.part-empty" && path[2] === "cols")
-    return ["report.colsEmpty", true]
-  if (rule === "report.crossings") return ["report.tooManyBranches"]
-  if (rule === "report.variant-empty") return ["report.noMeasures"]
-  if (rule === "report.limits" && path.at(-1) === "measures")
-    return ["report.measuresLimit"]
-  return ["report.refused"]
-}
-
-/** Чому звіт копії не візьме: спершу форма, тоді той самий суд, що в запиті. */
+/** Чому звіт копії не візьме. */
 function useRefusals(
   { entry, fixed }: ReportScreen,
   { settings }: SettingsDraft
 ): readonly SettingsRefusal[] {
   const { message } = useTexts()
   const catalog = useCatalogIndex()
-  return useMemo(() => {
-    const form = reportSettingsSchema.safeParse(settings)
-    const issues =
-      form.error?.issues.map((issue): SettingsRefusal => {
-        const { path } = issue
-        const rule =
-          issue.code === "custom" ? issue.params?.["rule"] : undefined
-        const [text, isInPlace = false] = formText(path, rule)
-        return { path, text: message(text), isInPlace }
-      }) ?? []
-    if (issues.some((one) => one.isInPlace !== true)) return issues
-    const of = { report: entry, catalog }
-    const columns = reportColumns(of)
-    // Закріплений відбір іде в кожен запит, тож судиться з рештою; його місце —
-    // після вибраних, і шлях відмови вказує на вкладку відборів.
-    const asked = {
-      ...settings,
-      // Порожні колонки ще заповнюють, а решту судимо й тим часом.
-      parts: settings.parts.map(({ cols = [], ...part }) => ({
-        ...{ ...part, ...(cols.length === 0 ? {} : { cols }) },
-      })),
-      ...(fixed.length === 0
-        ? {}
-        : { filters: [...(settings.filters ?? []), ...fixed] }),
-    }
-    const judged = reportSettingsRefusals(entry, reportRequestSettings(asked), {
-      columns,
-      recorderAvailable: actionColumns(of).size === columns.size,
-      // Мова не впливає на те, чи прийме умову обчислювач.
-      sortLanguage: "en",
-    }).map(({ path, reason }) => ({
-      path,
-      text: message(REASONS[reason ?? ""] ?? "report.refused"),
-    }))
-    return [...issues, ...judged]
-  }, [entry, catalog, settings, fixed, message])
+  return useMemo(
+    () =>
+      settingsRefusals({ report: entry, catalog }, settings, fixed, message),
+    [entry, catalog, settings, fixed, message]
+  )
 }
 
 /** Як зветься вибір поля: він каже, куди поле стане. */

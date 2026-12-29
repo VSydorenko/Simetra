@@ -1,4 +1,4 @@
-import type { CatalogEntryAttribute, RuntimeAttribute } from "./catalog"
+import type { RuntimeAttribute } from "./catalog"
 import { isStandardField } from "./standard-attribute"
 
 /**
@@ -26,18 +26,21 @@ function isBlank(text: string): boolean {
  * Whether an attribute with this logical value is empty for `required`,
  * `requiredForItem` and `requiredOnPost`: `null` or absent, a polymorphic
  * reference without one of its halves, and a single `String` or `Text` of
- * whitespace only. The last one is a value in a standard attribute that posting
- * does not require: the database has a CHECK against a blank text only on
- * declared attributes, so it stores a file named " ". An array is a value, also
- * an empty one and one of blank texts. The kernels and the CHECKs of the
- * database judge by the same condition and stay the guard.
+ * whitespace only. The last one is a value in a standard attribute, such as a
+ * file named " ", unless posting requires the attribute or a setting of the
+ * object does (`blankIsEmpty`). An array is a value, also an empty one and one
+ * of blank texts.
+ *
+ * The kernels and the CHECKs of the database judge declared attributes by the
+ * same condition and stay the guard. `blankIsEmpty` has no such guard: direct
+ * SQL may store an empty or a blank text there.
  */
 // Пара — до умови ядра «будь-яка колонка NULL» (`emptyCondition` T1). Ядро
 // судить і колонку мітки перерахування як текст, але мітка порожньою не буває.
 export function isAttributeEmpty(
   attribute: Pick<
-    CatalogEntryAttribute,
-    "id" | "type" | "array" | "pair" | "requiredOnPost"
+    RuntimeAttribute,
+    "id" | "type" | "array" | "pair" | "requiredOnPost" | "blankIsEmpty"
   >,
   value: unknown
 ): boolean {
@@ -47,7 +50,11 @@ export function isAttributeEmpty(
     const { type, id } = value as { type?: unknown; id?: unknown }
     return (type ?? null) === null || (id ?? null) === null
   }
-  if (isStandardField(attribute) && attribute.requiredOnPost !== true)
+  if (
+    isStandardField(attribute) &&
+    attribute.requiredOnPost !== true &&
+    attribute.blankIsEmpty !== true
+  )
     return false
   return (
     (attribute.type === "String" || attribute.type === "Text") &&

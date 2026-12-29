@@ -1,11 +1,18 @@
 import { createElement, useMemo, type ReactElement } from "react"
 import { useCanEach } from "simetra/data/react"
+import { REPORT_PATH_MAX } from "simetra/model"
 import { useCatalogIndex } from "../../catalog"
-import { useTexts } from "../../messages"
-import { actionColumns, fieldTitle, reportColumns } from "../report-fields"
+import { useTextOptions, useTexts } from "../../messages"
+import {
+  actionColumns,
+  attributeTitle,
+  elementTitle,
+  fieldTitle,
+  reportColumns,
+} from "../report-fields"
 import type { ReportScreen } from "../use-report-screen"
 import { fieldChoices, type FieldChoices } from "./field-choice"
-import { fieldSign, wayText } from "./field-window"
+import { fieldSign } from "./field-window"
 import { FieldSteps } from "./setting-glyphs"
 import type { SettingsRefusal } from "./settings-tabs"
 import {
@@ -14,17 +21,11 @@ import {
   type StructureParts,
 } from "./structure"
 import { ITEM_SIGNS, type StructureFace } from "./structure-tree"
-import type { TableName } from "./tab-parts"
-
-// TODO(#1716): REPORT_PATH_MAX, щойно вона є в T0.
-const PATH_MAX = 6
+import { useGroupTitles, type TableName } from "./tab-parts"
 
 /** The fields a person may take, by the rights of the moment. */
-export function useFieldChoices({
-  entry,
-  titleOf,
-}: ReportScreen): FieldChoices {
-  const { message } = useTexts()
+export function useFieldChoices({ entry }: ReportScreen): FieldChoices {
+  const options = useTextOptions()
   const catalog = useCatalogIndex()
   const objects = useMemo(() => [...catalog.byId.values()], [catalog])
   const answers = useCanEach(
@@ -37,27 +38,32 @@ export function useFieldChoices({
     const closed = new Set(
       objects.flatMap(({ id }, i) => (answers[i] === "denied" ? id : []))
     )
-    const words = { title: titleOf, message }
+    const columns = reportColumns(of)
     return fieldChoices({
-      ...{ ...of, depth: PATH_MAX, titleOf },
-      hasRecorder: actionColumns(of).size === reportColumns(of).size,
+      ...{ ...of, columns, depth: REPORT_PATH_MAX },
+      titleOf: (one, owner) =>
+        owner === undefined
+          ? elementTitle(entry, one, options)
+          : attributeTitle(owner, one, options),
+      hasRecorder: actionColumns(of).declared.size === columns.declared.size,
       isReadable: ({ id }) => !closed.has(id),
       wordOf: (standard, step) =>
-        fieldTitle(entry, { field: `${entry.id}#${standard}`, step }, words),
+        fieldTitle(of, { field: `${entry.id}#${standard}`, step }, options),
     })
-    // `titleOf` екрана нова на кожен рендер, а каже те саме: мова в `message`.
-  }, [entry, catalog, objects, answers, message])
+  }, [entry, catalog, objects, answers, options])
 }
 
 /** How the tree calls every item, with its sign and its refusal. */
 export function useStructureFaces(
-  { entry, titleOf }: ReportScreen,
+  screen: ReportScreen,
   choices: FieldChoices,
   names: readonly TableName[],
   parts: StructureParts,
   refusals: readonly SettingsRefusal[]
 ): (item: StructureItem) => StructureFace {
+  const { entry } = screen
   const { message } = useTexts()
+  const titleOf = useGroupTitles(screen)
   const refused = new Map<string, string>()
   for (const { path, text } of refusals) {
     if (path[0] !== "parts") continue
@@ -101,7 +107,7 @@ export function useStructureFaces(
             refusal: refusal ?? message("report.unavailable"),
           }
         return {
-          name: declared === undefined ? wayText(choice!) : titleOf(declared),
+          name: titleOf(item.field),
           sign:
             choice?.standard === undefined
               ? createElement(FieldSteps, { size: 15 })

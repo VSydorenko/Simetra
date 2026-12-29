@@ -134,7 +134,7 @@ async function updateKeepsColumn(env: Env) {
     action: "create",
     object: GAUGE,
     id,
-    values: { org: env.org },
+    values: { description: "Gauge", org: env.org },
     tabularSections: {
       lines: [
         {
@@ -251,7 +251,7 @@ describe("data handler: no-right and a missing row look alike", () => {
       action: "create",
       object: GAUGE,
       id,
-      values: { org: env.org },
+      values: { description: "Gauge", org: env.org },
     })
     const stranger = sessionOf((await seedRuntimeActor(env.owner)).user)
 
@@ -403,7 +403,7 @@ describe("data handler: the epoch of expectedVersion", () => {
       action: "create",
       object: GAUGE,
       id,
-      values: { org: env.org, reading: 1 },
+      values: { description: "Gauge", org: env.org, reading: 1 },
     })
     const version = created.operations[0]!.writtenVersion!
     const epoch = created.epoch!
@@ -527,7 +527,7 @@ describe("data handler: the epoch of expectedVersion", () => {
       action: "create",
       object: GAUGE_LOG,
       id: randomUUID(),
-      values: { org: env.org },
+      values: { description: "Log", org: env.org },
     })
     const exists = async (log: string) =>
       (

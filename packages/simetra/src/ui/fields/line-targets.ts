@@ -1,7 +1,10 @@
-import { useTargets, type RowView } from "simetra/data/react"
+import { useCanEach, useTargetStates } from "simetra/data/react"
 import { useCatalogIndex } from "../catalog"
 import { isObjectRef, type FieldColumn } from "./columns"
+import { titleOf, valuesOf } from "../record-title"
 import type { HostTarget } from "./ref-label"
+
+const DENIED: HostTarget = { state: "denied" }
 
 /**
  * The targets of the references in the rows of a table, read by the table: a
@@ -27,27 +30,37 @@ export function useLineTargets(
   }
   const keyOf = (value: unknown) =>
     typeof value === "string" && value !== "" ? value : undefined
-  const targetOf = useTargets(
-    columns.flatMap((column) => {
-      const object = objectOf(column)
-      return object === undefined
-        ? []
-        : [
-            {
-              object,
-              keys: lines.flatMap(
-                ({ values }) => keyOf(values[column.name]) ?? []
-              ),
-            },
-          ]
-    })
+  const input = columns.flatMap((column) => {
+    const object = objectOf(column)
+    return object === undefined
+      ? []
+      : [
+          {
+            object,
+            keys: lines.flatMap(
+              ({ values }) => keyOf(values[column.name]) ?? []
+            ),
+          },
+        ]
+  })
+  const stateOf = useTargetStates(input)
+  // Читання права не чекає; право лише каже, чому рядка немає.
+  const rights = useCanEach("read", input)
+  const denied = new Set(
+    input.flatMap(({ object }, i) => (rights[i] === "denied" ? [object] : []))
   )
   return (column, values) => {
     const object = objectOf(column)
     const key = keyOf(values[column.name])
     if (object === undefined || key === undefined) return undefined
-    const row: RowView | null | "reading" = targetOf(object, key)
-    // `null` сказав би полю читати ціль самому.
-    return row ?? "absent"
+    if (denied.has(object)) return DENIED
+    const state = stateOf(object, key)
+    // Колонки цього читання не названо: про ціль тут ніхто нічого не знає.
+    if (state === undefined) return undefined
+    // Прочитаний рядок віддаємо як є, решту — станом: `null` сказав би полю
+    // читати ціль самому.
+    return valuesOf(state.row) === undefined
+      ? titleOf(state, catalog.byRef.get(object)!, () => undefined)
+      : state.row
   }
 }

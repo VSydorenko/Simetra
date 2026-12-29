@@ -31,6 +31,8 @@ interface Judged {
   action: RowAction
   forPosting: boolean
   folder: boolean
+  /** Порожнє вже лежить у базі, і цей запис його не чіпав. */
+  kept?: boolean
 }
 
 /**
@@ -40,12 +42,16 @@ interface Judged {
 function lackOf(
   attribute: RuntimeAttribute,
   row: LogicalRow,
-  { action, forPosting, folder }: Judged
+  { action, forPosting, folder, kept = false }: Judged
 ): string | undefined {
   const { name, required, requiredForItem, requiredOnPost } = attribute
   const code =
-    // Обов'язкове порожнім у базі не лежить: окреме проведення його не міняє.
-    action !== "post" && (required || (requiredForItem === true && !folder))
+    // Проведення значень не міняє, тож про обов'язкове питають лише запис; а
+    // запис відповідає за те, що дав сам: інакше старий рядок із порожнім не
+    // зберігся б, хоч міняють у ньому інше. Проведення судить увесь документ.
+    action !== "post" &&
+    !kept &&
+    (required || (requiredForItem === true && !folder))
       ? FILL_REQUIRED
       : forPosting && requiredOnPost === true
         ? FILL_REQUIRED_ON_POST
@@ -194,6 +200,24 @@ async function linesOf(
   }
 }
 
+/**
+ * Чи порожнє в шапці лишилось від збереженого рядка. Чернетка хука не доводить,
+ * що реквізит змінено: хук повертає з `candidate.values` і те, чого не міняв,
+ * тож порожнє поверх порожнього судять, лише коли його назвав сам вхід.
+ */
+function keptEmpty(
+  { phase: { op }, draft, stored }: FillCheckInput,
+  attribute: RuntimeAttribute
+): boolean {
+  if (op.action !== "update" || stored === undefined) return false
+  const { name } = attribute
+  if (!Object.hasOwn(draft.values ?? {}, name)) return true
+  return (
+    !Object.hasOwn(op.values ?? {}, name) &&
+    isAttributeEmpty(attribute, stored.values[name])
+  )
+}
+
 /** Порожні реквізити: шапка, далі ТЧ, за порядком каталогу. */
 async function emptyOnes(input: FillCheckInput): Promise<Found[]> {
   const { phase, draft, candidate, forPosting } = input
@@ -203,7 +227,12 @@ async function emptyOnes(input: FillCheckInput): Promise<Found[]> {
   const folder = isFolder(object, values)
   const found: Found[] = []
   for (const attribute of headerOf(object, action)) {
-    const code = lackOf(attribute, values, { action, forPosting, folder })
+    const code = lackOf(attribute, values, {
+      action,
+      forPosting,
+      folder,
+      kept: keptEmpty(input, attribute),
+    })
     if (code !== undefined)
       found.push({ problem: { code }, place: { attribute: attribute.name } })
   }
