@@ -478,6 +478,12 @@ export const en = {
     "The table has too many cells. Remove some of its measures or a group of its rows or columns.",
   "report.tooManyBranches":
     "There are too many blocks. In every table each block of rows is counted with each block of columns, and all tables together may have 16 such pairs. Remove a field beside others, a block of columns or a table.",
+  "report.computedObjects":
+    "The field “{field}” can be worked out for at most {limit} records, and the report has more. Add a filter by “{object}” or remove this field. A filter by the field itself does not lower this number.",
+  "report.computedFields":
+    "The application can work out at most {limit} different fields in one report, and “{field}” is one more. Remove this field or another one like it.",
+  "report.computedFailed":
+    "The field “{field}” could not be worked out: an error in the application. Remove this field from the report or ask the developer.",
   "report.blocksBalance":
     "A balance by periods in the rows cannot stand beside several blocks of columns. Keep one block of columns or remove the balance measures, also from the order and the filters.",
   "report.timeout":
@@ -1087,6 +1093,12 @@ export const uk: Record<MessageKey, string> = {
     "У таблиці забагато клітинок. Приберіть частину показників або групу з її рядків чи колонок.",
   "report.tooManyBranches":
     "Забагато блоків. У кожній таблиці кожен блок рядків рахується з кожним блоком колонок, а в усіх таблицях разом таких пар може бути 16. Приберіть поле поруч з іншими, блок колонок або таблицю.",
+  "report.computedObjects":
+    "Поле «{field}» можна порахувати щонайбільше для {limit} записів, а у звіті їх більше. Додайте відбір за «{object}» або приберіть це поле. Відбір за самим полем цього числа не зменшує.",
+  "report.computedFields":
+    "Застосунок може порахувати щонайбільше {limit} різні поля в одному звіті, а «{field}» — ще одне. Приберіть це поле або інше таке саме.",
+  "report.computedFailed":
+    "Поле «{field}» не вдалося порахувати: помилка в застосунку. Приберіть це поле зі звіту або зверніться до розробника.",
   "report.blocksBalance":
     "Залишок за періодами в рядках не можна показати поруч із кількома блоками колонок. Залиште один блок колонок або приберіть показники залишку, зокрема з порядку й відборів.",
   "report.timeout":

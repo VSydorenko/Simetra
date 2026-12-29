@@ -2,15 +2,19 @@ import { createElement, Fragment, useMemo, type ReactElement } from "react"
 import type { UseReportResult } from "simetra/data/react"
 import {
   LIMIT_REASONS,
+  REPORT_COMPUTED_FAILED,
+  REPORT_COMPUTED_FIELDS_MAX,
+  REPORT_COMPUTED_OBJECTS_MAX,
   momentToZonedTime,
   reportName,
   reportRef,
+  type CatalogEntryReport,
   type CommandError,
   type Filter,
   type MetadataRef,
   type ReportApplied,
 } from "simetra/model"
-import type { MessageKey } from "simetra/ui/model"
+import { numberText, type MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useCatalogReport, useTimeZone } from "../catalog"
 import { useTextOptions, useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -35,6 +39,7 @@ import {
   type SheetContext,
 } from "./sheet-part"
 import type { SheetPart, SheetPlace } from "./types"
+import { fieldTitle } from "./report-fields"
 import { ReportNotes } from "./report-notes"
 import type { ReportScreen } from "./use-report-screen"
 
@@ -73,6 +78,38 @@ function tooBig({
       }
 }
 
+/** Відмови поля, яке рахує код: слова й межа, яку вони називають. */
+const COMPUTED: ReadonlyMap<unknown, readonly [MessageKey, number?]> = new Map<
+  unknown,
+  readonly [MessageKey, number?]
+>([
+  [
+    LIMIT_REASONS.reportComputedObjects,
+    ["report.computedObjects", REPORT_COMPUTED_OBJECTS_MAX],
+  ],
+  [
+    LIMIT_REASONS.reportComputedFields,
+    ["report.computedFields", REPORT_COMPUTED_FIELDS_MAX],
+  ],
+  [REPORT_COMPUTED_FAILED, ["report.computedFailed"]],
+])
+
+/** Поле звіту, яке називає місце відмови; налаштування могли відтоді змінитись. */
+function computedAt(
+  { path }: CommandError,
+  settings: unknown,
+  report: CatalogEntryReport
+) {
+  const ref = path
+    ?.split(".")
+    .reduce<unknown>(
+      (at, key) => (at as Record<string, unknown> | undefined)?.[key],
+      { settings }
+    )
+  const field = report.fields.find(({ id }) => id === ref)
+  return field !== undefined && "computed" in field ? field : undefined
+}
+
 const refusalKey = ({ code, reason }: CommandError): MessageKey | undefined =>
   (code === "command.invalid" ? REASONS.get(reason) : undefined) ??
   REFUSALS[code]
@@ -85,7 +122,20 @@ function Refusal(props: {
   const { report, entry, name } = props.screen
   const { error, result } = report
   const { message, title } = useTexts()
+  const options = useTextOptions()
   const catalog = useCatalogIndex()
+  /** Слова про поле з коду; без самого поля лишається загальний текст. */
+  const aboutField = (given: CommandError): string | undefined => {
+    const [words, limit] = COMPUTED.get(given.reason) ?? []
+    const field = computedAt(given, report.settings, entry)
+    if (words === undefined || field === undefined) return undefined
+    const named = (ref: string) =>
+      fieldTitle({ report: entry, catalog }, { field: ref }, options)
+    return message(words, {
+      ...{ field: named(field.id), object: named(field.computed.of) },
+      limit: numberText({ type: "Integer" }, limit ?? 0, options),
+    })
+  }
   /** Звіт чи регістр, на який бракує права. */
   const denied = (object: MetadataRef | undefined): string => {
     if (object === undefined || object.kind === reportRef(entry).kind)
@@ -96,6 +146,7 @@ function Refusal(props: {
   }
   const big = error && tooBig(error)
   const key = big?.key ?? (error && refusalKey(error))
+  const field = error && aboutField(error)
   // Котра з кількох таблиць завелика: єдину називає сам звіт.
   const part =
     big === undefined || report.settings.parts.length < 2
@@ -124,9 +175,11 @@ function Refusal(props: {
             "span",
             { "data-error": error.code },
             part === undefined ? null : `${part}: `,
-            key === undefined
-              ? createElement(RefusalText, { error })
-              : message(key),
+            field !== undefined
+              ? field
+              : key === undefined
+                ? createElement(RefusalText, { error })
+                : message(key),
             key === "report.forbidden" ? ` «${denied(error.object)}».` : null,
             result === undefined ? null : ` ${message("report.previousKept")}`
           )

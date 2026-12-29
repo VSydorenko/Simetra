@@ -14,6 +14,7 @@ import {
 import { uuid } from "../../compiler/__tests__/helpers"
 import { prepareReport } from "../report"
 import { createCommandRuntime, type CommandRuntimeOptions } from "../runtime"
+import { commandFailureToWire } from "../wire-failure"
 import { recordingSink } from "./diagnostics-support"
 import { failureOf, fakeDatabase, type Answer } from "./fake-database"
 import { USER, answer, session } from "./harness"
@@ -314,6 +315,12 @@ describe("the call of the code", () => {
     ...{ path: PLACE, pathKind: "structural" },
     object: { kind: "Report", name: "StockFlow" },
   }
+  it("the failure reaches the client with its reason and place, by the id of the report", () => {
+    expect(
+      commandFailureToWire(catalog, new CommandFailure(FAILED as never))
+    ).toEqual({ ...FAILED, object: report().id })
+  })
+
   const valued = (value: unknown): ReportFieldFunction => {
     return ({ ids }) => new Map(ids.map((id) => [id, value]))
   }
