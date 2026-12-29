@@ -774,7 +774,7 @@ describe("a tabular section", () => {
     const r = build(models, [
       {
         table: { schema: "public", name: "olds" },
-        values: [ID, { column, expression: "watcher" }],
+        values: [{ column, expression: "watcher" }],
       },
     ])
     expect(r.ok).toBe(false)
