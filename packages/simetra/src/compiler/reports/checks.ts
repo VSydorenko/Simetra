@@ -10,6 +10,7 @@ import {
   measureClosure,
   parseExpression,
   refusedReportSettings,
+  reportComputedBeyond,
   reportPlace,
   reportWritten,
   reportCellAttribute,
@@ -24,6 +25,7 @@ import {
   type MetadataRef,
   type ReferenceRole,
   type Report,
+  type ReportField,
   type ReportRefusalReason,
   type RuntimeAttribute,
   type RuntimeCatalog,
@@ -34,7 +36,11 @@ import { referencesByFile, type FileReferences } from "../canonical"
 import type { CompiledModel, CompiledScopeKind, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { conditionProblems } from "../interface/condition-checks"
-import { inCatalogOf, registerDescriptions } from "../runtime-catalog"
+import {
+  computedAttributes,
+  inCatalogOf,
+  registerDescriptions,
+} from "../runtime-catalog"
 import { hasRightsFunctions } from "../rights/functions"
 import { reportTableOf, throughOf } from "./catalog"
 
@@ -283,6 +289,24 @@ function componentScaleDiagnostics(
   })
 }
 
+/** Різних полів, які рахує код, варіант називає не більше за запит. */
+function computedLimitDiagnostics(file: string, report: Report): Diagnostic[] {
+  const computed = new Set(
+    report.fields.flatMap((field) => (field.computed ? [field.name] : []))
+  )
+  return report.variants.flatMap((variant, v) =>
+    reportComputedBeyond(variant, (name) => computed.has(name)).map(
+      ({ path, ref }) =>
+        diagnostic(
+          "report.computed-fields",
+          file,
+          toPointer(["variants", v, ...(path as (string | number)[])]),
+          { name: ref }
+        )
+    )
+  )
+}
+
 /** Межа різних агрегатів варіанта разом зі складниками формул (§5.3). */
 function aggregateLimitDiagnostics(
   file: string,
@@ -332,7 +356,7 @@ function aggregateLimitDiagnostics(
  * Р8 додає сюди одиницю періоду.
  */
 export function reportFieldKey(field: {
-  from: Record<string, string | string[]>
+  from: NonNullable<ReportField["from"]>
 }): string {
   // Порядок джерел у `from` — справа автора, не зміст ключа.
   return JSON.stringify(
@@ -344,7 +368,9 @@ export function reportFieldKey(field: {
 function duplicateFieldDiagnostics(file: string, report: Report): Diagnostic[] {
   const first = new Map<string, string>()
   return report.fields.flatMap((field, i) => {
-    const key = reportFieldKey(field)
+    // Два поля з коду над одним об'єктом рахують різне: клас і менеджера.
+    if (field.from === undefined) return []
+    const key = reportFieldKey({ from: field.from })
     const earlier = first.get(key)
     if (earlier === undefined) {
       first.set(key, field.name)
@@ -408,6 +434,7 @@ function fieldDiagnostics(
   register: RuntimeRegister,
   objects: readonly RuntimeObject[],
   outsideOf: (attribute: RuntimeAttribute) => string | undefined,
+  valueOf: ReturnType<typeof computedAttributes>,
   scope: CompiledScopeKind | undefined,
   collator: FilterCollator
 ): Diagnostic[] {
@@ -416,16 +443,22 @@ function fieldDiagnostics(
   const describe = (
     name: string,
     attribute: RuntimeAttribute,
-    pointer: string
+    pointer: string,
+    isComputed = false
   ) => {
     described.set(name, { type: attribute.type, attribute })
-    if (!attributeGroupable(attribute)) {
+    // Значення з коду колонки не має, тож у відмові його зве саме поле.
+    const label = isComputed ? name : attribute.name
+    // Реквізит без межі вже лежить у таблиці, а межу коду називає автор.
+    const isUnbounded = isComputed && attribute.type === "Text"
+    if (!attributeGroupable(attribute) || isUnbounded) {
       found.push(
         diagnostic("report.field-type", object.file, pointer, {
-          name: attribute.name,
+          name: label,
           type:
             attribute.array === true ? `${attribute.type}[]` : attribute.type,
           ...(attribute.load === "lazy" ? { lazy: "true" } : {}),
+          ...(isUnbounded ? { unbounded: "true" } : {}),
         })
       )
       return
@@ -435,46 +468,44 @@ function fieldDiagnostics(
     if (outside !== undefined)
       found.push(
         diagnostic("report.field-unknown", object.file, pointer, {
-          name: attribute.name,
+          name: label,
           outside,
         })
       )
   }
-  const source = report.sources[0]!.name
-  report.fields.forEach((field, i) => {
-    const at = `/fields/${i}/from`
-    // Імена джерел дає автор: `toString` без власного ключа взяв би прототип.
-    if (!Object.hasOwn(field.from, source)) {
-      found.push(
-        diagnostic("report.field-unknown", object.file, at, { source })
-      )
-      return
-    }
-    const own = toPointer(["fields", i, "from", source])
-    const path = field.from[source]!
-    const pointer = Array.isArray(path) ? `${own}/0` : own
+  const columnAt = (pointer: string, name: string): RuntimeAttribute => {
     const [target] = targets(pointer, "report.dimension")
     // Вимір каталог називає id, носій скоупу — видом скоупу.
     const attribute =
       target === scope?.id
         ? register.movements!.columns.find((c) => c.name === scope?.name)
         : register.fields.find((f) => f.id === target)
-    if (attribute === undefined) {
-      throw new Error(
-        `internal: no field ${String(field.from[source])} in ${register.name}`
-      )
-    }
-    if (!Array.isArray(path)) return describe(field.name, attribute, pointer)
-    let last = attribute
+    if (attribute === undefined)
+      throw new Error(`internal: no field ${name} in ${register.name}`)
+    return attribute
+  }
+  /** Крок далі за реквізитом, що не веде до одного об'єкта. */
+  const refuseStep = (
+    pointer: string,
+    name: string,
+    { pair }: RuntimeAttribute
+  ) =>
+    void found.push(
+      diagnostic("report.path-length", object.file, pointer, {
+        name,
+        reason: pair === undefined ? "value" : "pair",
+      })
+    )
+  /** Реквізит в кінці шляху; `undefined` — шлях обірвався, причину названо. */
+  const lastOf = (
+    own: string,
+    path: readonly string[]
+  ): RuntimeAttribute | undefined => {
+    let last = columnAt(`${own}/0`, path[0]!)
     for (const [i, name] of path.entries()) {
       if (i === 0) continue
       if (last.ref === undefined) {
-        found.push(
-          diagnostic("report.path-length", object.file, `${own}/${i - 1}`, {
-            name: path[i - 1]!,
-            reason: last.pair === undefined ? "value" : "pair",
-          })
-        )
+        refuseStep(`${own}/${i - 1}`, path[i - 1]!, last)
         return
       }
       // Без функцій прав каталог порожній, і звіту в ньому немає.
@@ -504,7 +535,45 @@ function fieldDiagnostics(
       }
       last = through.attribute
     }
-    describe(field.name, last, `${own}/${path.length - 1}`)
+    return last
+  }
+  const source = report.sources[0]!.name
+  report.fields.forEach((field, i) => {
+    if (field.computed !== undefined) {
+      const { of, type } = field.computed
+      const at = `/fields/${i}/computed`
+      const last = lastOf(`${at}/of`, of)
+      if (last !== undefined) {
+        const end = `${at}/of/${of.length - 1}`
+        const outside = outsideOf(last)
+        if (last.ref === undefined) refuseStep(end, of.at(-1)!, last)
+        else if (outside !== undefined)
+          found.push(
+            diagnostic("report.field-unknown", object.file, end, {
+              name: of.at(-1)!,
+              outside,
+            })
+          )
+      }
+      describe(field.name, valueOf(field.id!, type), `${at}/type`, true)
+      return
+    }
+    const at = `/fields/${i}/from`
+    const { from = {} } = field
+    // Імена джерел дає автор: `toString` без власного ключа взяв би прототип.
+    if (!Object.hasOwn(from, source)) {
+      found.push(
+        diagnostic("report.field-unknown", object.file, at, { source })
+      )
+      return
+    }
+    const own = toPointer(["fields", i, "from", source])
+    const path = from[source]!
+    if (!Array.isArray(path))
+      return describe(field.name, columnAt(own, path), own)
+    const last = lastOf(own, path)
+    if (last !== undefined)
+      describe(field.name, last, `${own}/${path.length - 1}`)
   })
   // Без опису кожного поля лист нема чим судити: відмова на полі вже є.
   if (described.size !== report.fields.length) return found
@@ -565,6 +634,7 @@ function reportOf(
     ...measureDiagnostics(file, report, components),
     ...standardNameDiagnostics(file, report),
     ...aggregateLimitDiagnostics(file, report, targets, components),
+    ...computedLimitDiagnostics(file, report),
     ...duplicateFieldDiagnostics(file, report),
     ...replacesDiagnostics(file, report),
   ]
@@ -624,6 +694,7 @@ function reportOf(
       register,
       objects,
       outsideCatalog(model, objects),
+      computedAttributes(model),
       source.scopeKindId === undefined
         ? undefined
         : scopeKind(source.scopeKindId),

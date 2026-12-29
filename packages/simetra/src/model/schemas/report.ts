@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { ExprForm } from "../posting"
+import { REPORT_COMPUTED_OF_MAX } from "../runtime/report-computed"
 import {
   REPORT_PATH_MAX,
   REPORT_QUICK_SETTINGS,
@@ -18,6 +19,7 @@ import {
 import { localizedStringSchema } from "./localized-string"
 import { metadataRefSchema } from "./metadata-ref"
 import { objectHeaderShape } from "./object-header"
+import { refineValueType, valueTypeShape } from "./value-type"
 
 // Ідентичність елемента: на неї посилаються налаштування запиту й зліпок
 // результату. Обов'язковість `id` дає стадія 2.
@@ -70,14 +72,63 @@ const fromSchema = z
     }
   })
 
-export const reportFieldSchema = z.strictObject({
-  ...elementShape,
-  ...captionShape,
-  ...replacesShape,
-  from: z.record(elementNameSchema, fromSchema).meta({
-    description: `For each source (by name): the dimension or the scope carrier the field takes, or a path of 2 to ${REPORT_PATH_MAX} names through references, [<dimension>, <attribute of its target>, …].`,
-  }),
+// Шлях веде до об'єкта, а не до реквізиту: останнє ім'я шляху — саме поле.
+const computedOfSchema = z.array(elementNameSchema).superRefine((of, ctx) => {
+  if (of.length < 1 || of.length > REPORT_COMPUTED_OF_MAX) {
+    ctx.addIssue({
+      code: "custom",
+      message: `a path to an object is a dimension and references after it, 1 to ${REPORT_COMPUTED_OF_MAX} names together`,
+      params: { rule: "report.path-length" },
+    })
+  }
 })
+
+// Масиву й посилання на кілька видів форма не має: за масивом не групують, а
+// код вертає одне значення на об'єкт. Решту судить компілятор.
+const computedTypeSchema = z
+  .strictObject(
+    z
+      .object(valueTypeShape)
+      .omit({ array: true, allowedTypes: true, crossScope: true }).shape
+  )
+  .superRefine(refineValueType)
+
+export const reportFieldSchema = z
+  .strictObject({
+    ...elementShape,
+    ...captionShape,
+    ...replacesShape,
+    from: z
+      .record(elementNameSchema, fromSchema)
+      .optional()
+      .meta({
+        description: `For each source (by name): the dimension or the scope carrier the field takes, or a path of 2 to ${REPORT_PATH_MAX} names through references, [<dimension>, <attribute of its target>, …]. Exclusive with computed.`,
+      }),
+    computed: z
+      .strictObject({
+        of: computedOfSchema.meta({
+          description: `The object the value belongs to: a dimension of the source and references after it, 1 to ${REPORT_COMPUTED_OF_MAX} names, [<dimension>, <reference of its target>, …].`,
+        }),
+        type: computedTypeSchema.meta({
+          description:
+            "Type of the value: one a report can group by, so no array, no reference to several kinds and no text without a length. A Ref to an enumeration gives the person a list to choose from.",
+        }),
+      })
+      .optional()
+      .meta({
+        description:
+          "The value comes from the code of the application: the function of the same name in fields of defineReportModule, in the module file beside the report. Exclusive with from.",
+      }),
+  })
+  .superRefine(({ from, computed }, ctx) => {
+    if ((from === undefined) === (computed === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "a field has either from or computed",
+        params: { rule: "report.field-value" },
+      })
+    }
+  })
 
 /** Forms a formula of a report measure may use (spec of reports §5.2). */
 export const REPORT_FORMULA_FORMS: ReadonlySet<ExprForm> = new Set([

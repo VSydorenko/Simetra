@@ -17,6 +17,7 @@ import {
   type RuntimeObject,
   type RuntimeRegister,
   type RuntimeReport,
+  type ValueType,
 } from "simetra/model"
 import {
   canonicalExpr,
@@ -261,6 +262,8 @@ export interface CatalogFacts {
   ) => unknown
   /** Чи є об'єкт записом каталогу. */
   inCatalog: (ref: MetadataRef) => boolean
+  /** Опис значення, яке рахує код застосунку, а не дає колонка. */
+  valueOf: (id: string, type: ValueType) => RuntimeAttribute
   /** Записи розділу `objects`: реквізити цілей полів через посилання. */
   objects: readonly RuntimeObject[]
 }
@@ -284,13 +287,15 @@ export function throughOf(
  * результату він не міняє. Період і документ входять, бо
  * звіт має їх без оголошення: документ — лише коли його можна взяти. Версія
  * форми входить, бо за тим самим оголошенням стара вкладка складає налаштування
- * старої форми. Поле через посилання несе ціль і форму її реквізиту. Назви, підписи, розміщення швидких налаштувань і варіанти з
+ * старої форми. Поле через посилання несе ціль і форму її реквізиту, поле з
+ * коду — шлях до об'єкта, форму значення й ціль посилання. Назви, підписи, розміщення швидких налаштувань і варіанти з
  * їхнім виглядом не входять: варіант — лише пропозиція налаштувань, застосовані
  * вертаються в результаті.
  */
 function reportReadHashOf(
   report: Omit<RuntimeReport, "readHash">,
   standard: Readonly<Record<string, unknown>>,
+  shapeOf: ShapeOf,
   columnOf: (source: string, column: string) => unknown,
   throughShapeOf: (object: string, attribute: string) => unknown,
   resourceOf: (source: string, resource: string) => unknown
@@ -308,20 +313,31 @@ function reportReadHashOf(
         virtualTable: s.virtualTable,
         ...present("scopeColumn", s.scopeColumn),
       })),
-      fields: byId(report.fields).map((field) => ({
-        id: field.id,
-        from: field.from.map((f) => ({
-          source: f.source,
-          shape: columnOf(f.source, f.column),
-          ...present(
-            "through",
-            f.through?.map(({ object, attribute }) => ({
-              object,
-              shape: throughShapeOf(object, attribute),
-            }))
-          ),
-        })),
-      })),
+      fields: byId(report.fields).map((field) =>
+        "computed" in field
+          ? {
+              id: field.id,
+              computed: {
+                of: field.computed.of,
+                shape: shapeOf(field.computed.attribute),
+                ...present("ref", field.computed.attribute.ref?.object),
+              },
+            }
+          : {
+              id: field.id,
+              from: field.from.map((f) => ({
+                source: f.source,
+                shape: columnOf(f.source, f.column),
+                ...present(
+                  "through",
+                  f.through?.map(({ object, attribute }) => ({
+                    object,
+                    shape: throughShapeOf(object, attribute),
+                  }))
+                ),
+              })),
+            }
+      ),
       measures: byId(report.measures).map((m) =>
         "formula" in m
           ? {
@@ -380,10 +396,33 @@ function reportOf(
   })
   const sourceOf = (id: string) => known(sources.find((s) => s.id === id))
 
+  /** Шлях до об'єкта, за `id`: чи веде він до об'єкта, судять перевірки. */
+  const computedOf = (i: number, names: readonly string[]) =>
+    names
+      .map((_, step) =>
+        target(
+          ["fields", i, "computed", "of", step],
+          step === 0 ? "report.dimension" : "report.targetAttribute"
+        )
+      )
+      .join("/")
   const fields = report.fields.map((field, i) => {
+    const { computed, from: taken = {} } = field
+    if (computed !== undefined)
+      return {
+        id: field.id!,
+        name: field.name,
+        ...present("title", field.title),
+        ...present("description", field.description),
+        ...present("replaces", field.replaces),
+        computed: {
+          of: computedOf(i, computed.of),
+          attribute: facts.valueOf(field.id!, computed.type),
+        },
+      }
     const from = sources.flatMap((source) => {
       const at = ["fields", i, "from", source.name]
-      const names = field.from[source.name]
+      const names = taken[source.name]
       const isPath = Array.isArray(names)
       const element = targetAt(
         references,
@@ -529,6 +568,7 @@ function reportOf(
           ? { recorder: facts.shapeOf(recorder) }
           : {}),
       },
+      facts.shapeOf,
       (source, column) =>
         facts.shapeOf(
           known(sourceOf(source).table.columns.find((c) => c.column === column))

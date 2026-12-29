@@ -10,10 +10,12 @@ import {
   formulaMeasures,
   measureClosure,
   reportCellAttribute,
+  reportComputedPlaces,
   reportDocumentFilter,
   reportFields,
   reportFieldsWithout,
   reportFilterSides,
+  reportIsComputed,
   reportMeasureFacts,
   reportNamedRefs,
   reportNeedsBalance,
@@ -369,7 +371,8 @@ function throughOf(
   return [...refs].flatMap((ref) => {
     // Показник шляху не має.
     const path = fields.path(ref)
-    if ("refused" in path || path.steps.length === 0) return []
+    // Значення, яке рахує код, таблиці цілі не читає.
+    if ("refused" in path || "of" in path || path.steps.length === 0) return []
     return [
       {
         attribute: fields.get(ref)!,
@@ -435,6 +438,13 @@ function resolve(
     invalid(
       ["settings", ...refused.path].join("."),
       refused.reason ?? pathReason(settings, refused.path, fields)
+    )
+  // Рушій значень із коду ще не бере, а без поля числа були б іншими.
+  const [computed] = reportComputedPlaces(settings, reportIsComputed(report))
+  if (computed !== undefined)
+    invalid(
+      ["settings", ...computed.path].join("."),
+      LIMIT_REASONS.reportComputedHost
     )
   const columns = available
     ? fields

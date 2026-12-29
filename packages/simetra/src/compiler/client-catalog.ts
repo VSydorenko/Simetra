@@ -164,18 +164,27 @@ const reportOf = (r: RuntimeReport): CatalogEntryReport => ({
     name: f.name,
     ...present("title", f.title),
     ...present("replaces", f.replaces),
-    from: f.from.map(({ source, attribute, dimension, through }) => ({
-      source,
-      attribute,
-      ...present("dimension", dimension),
-      ...present(
-        "through",
-        through?.map((step) => ({
-          object: step.object,
-          attribute: step.attribute,
-        }))
-      ),
-    })),
+    ...("computed" in f
+      ? {
+          computed: {
+            of: f.computed.of,
+            attribute: attributeOf(f.computed.attribute),
+          },
+        }
+      : {
+          from: f.from.map(({ source, attribute, dimension, through }) => ({
+            source,
+            attribute,
+            ...present("dimension", dimension),
+            ...present(
+              "through",
+              through?.map((step) => ({
+                object: step.object,
+                attribute: step.attribute,
+              }))
+            ),
+          })),
+        }),
   })),
   measures: r.measures.map((m) =>
     "formula" in m

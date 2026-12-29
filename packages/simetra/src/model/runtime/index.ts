@@ -11,10 +11,15 @@ export * from "./read"
 export * from "./period-selection"
 export * from "./report"
 export { reportCellAttribute } from "./report-cell"
+export * from "./report-computed"
 export * from "./report-drill"
 export {
+  reportComputedBeyond,
+  reportComputedPlaces,
+  reportIsComputed,
   reportMeasureFacts,
   reportSettingsRefusals,
+  type ReportComputedPlace,
   type ReportJudgeOptions,
   type ReportSettingsRefusal,
 } from "./report-judge"
@@ -45,6 +50,7 @@ export {
   type CatalogEntryReport,
   type CatalogReportFormula,
   type ReportColumns,
+  type ReportComputedPath,
   type ReportFields,
   type ReportLook,
   type ReportPath,

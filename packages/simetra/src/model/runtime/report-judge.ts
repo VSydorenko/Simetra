@@ -4,7 +4,7 @@ import {
   type CatalogEntryReport,
   type ReportColumns,
 } from "./catalog-report"
-import { CommandFailure } from "./errors"
+import { CommandFailure, LIMIT_REASONS } from "./errors"
 import { compileFilter, filterCollator } from "./filter-evaluator"
 import { conditionLeaves } from "../kinds/presentation"
 import type { Filter, FilterCondition } from "./read"
@@ -19,9 +19,11 @@ import {
   reportStandardPlaces,
   reportWritten,
   withinAggregateLimit,
+  type ReportBody,
   type ReportMeasureFacts,
   type ReportRequestSettings,
 } from "./report"
+import { REPORT_COMPUTED_FIELDS_MAX } from "./report-computed"
 import { isDate } from "../schemas/value-type"
 
 /*
@@ -68,9 +70,73 @@ export function reportMeasureFacts({
   }
 }
 
+/** A place of the settings that names a field computed by code. */
+export interface ReportComputedPlace {
+  readonly path: readonly PropertyKey[]
+  /** How the settings name the field: by name in a file, by `id` elsewhere. */
+  readonly ref: string
+}
+
+/**
+ * Every place of the numbers that names a field computed by code: the groups,
+ * then the filters and the order of the whole and of the parts. The look of a
+ * variant is not among them: it computes nothing.
+ */
+export function reportComputedPlaces(
+  body: ReportBody,
+  isComputed: (ref: string) => boolean
+): ReportComputedPlace[] {
+  const found: ReportComputedPlace[] = []
+  const add = (ref: string, path: readonly PropertyKey[]) => {
+    if (isComputed(ref)) found.push({ path, ref })
+  }
+  body.parts.forEach((part, p) => {
+    for (const side of ["rows", "cols"] as const)
+      for (const { node, chain } of reportNodes(part[side]))
+        add(chain.at(-1)!.field, [
+          ...["parts", p, side],
+          ...reportNodePath(node),
+          "field",
+        ])
+  })
+  for (const { at, filters = [], order = [] } of reportWritten(body)) {
+    filters.forEach(({ where }, i) => {
+      for (const { leaf, pointer } of conditionLeaves<FilterCondition>(
+        where as Filter,
+        [...at, "filters", i, "where"].join("/")
+      ))
+        add(leaf.attribute, [...pointer.split("/"), "attribute"])
+    })
+    order.forEach(({ by }, i) => add(by, [...at, "order", i, "by"]))
+  }
+  return found
+}
+
+/**
+ * The places beyond the first {@link REPORT_COMPUTED_FIELDS_MAX} different
+ * fields computed by code: one rule for a file, a request and the window.
+ */
+export function reportComputedBeyond(
+  body: ReportBody,
+  isComputed: (ref: string) => boolean
+): ReportComputedPlace[] {
+  const places = reportComputedPlaces(body, isComputed)
+  const taken = [...new Set(places.map(({ ref }) => ref))].slice(
+    0,
+    REPORT_COMPUTED_FIELDS_MAX
+  )
+  return places.filter(({ ref }) => !taken.includes(ref))
+}
+
+/** Whether a reference names a field of the report that code computes. */
+export const reportIsComputed =
+  ({ fields }: { fields: readonly { id: string }[] }) =>
+  (ref: string): boolean =>
+    fields.some((field) => field.id === ref && "computed" in field)
+
 /** Every refusal, the one a request is refused with first. */
 export function reportSettingsRefusals(
-  report: Pick<CatalogEntryReport, "id" | "measures" | "variants">,
+  report: Pick<CatalogEntryReport, "id" | "fields" | "measures" | "variants">,
   settings: ReportRequestSettings,
   { columns, recorderAvailable, sortLanguage }: ReportJudgeOptions
 ): ReportSettingsRefusal[] {
@@ -102,6 +168,11 @@ export function reportSettingsRefusals(
         if (!columns.has(chain.at(-1)!.field))
           add(["parts", p, side, ...reportNodePath(node), "field"])
   })
+  for (const { path } of reportComputedBeyond(
+    settings,
+    reportIsComputed(report)
+  ))
+    add(path, LIMIT_REASONS.reportComputedFields)
   const measures = new Map(report.measures.map((one) => [one.id, one]))
   // Назване судять скрізь, де його написано, також там, де воно не діє.
   const written = reportWritten(settings)

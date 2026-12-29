@@ -6,6 +6,7 @@ import {
   LIMIT_REASONS,
   POSTING_IN_PROGRESS,
   RECORD_KEY_TAKEN,
+  REPORT_COMPUTED_FIELDS_MAX,
   SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
@@ -191,6 +192,20 @@ const EXACT_HINTS: readonly {
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.reportSameField },
     hint: "The place named in `path` repeats a field that already stands there under another name (report-same-field): the path of a declared field is that field, and a branch, a part across `rows` and `cols`, or an `order` takes a field once. Remove one of the two.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportComputedFields,
+    },
+    hint: `The report names too many different fields that the code of the application computes (report-computed-fields): a report takes at most ${REPORT_COMPUTED_FIELDS_MAX}, all parts, filters and orders together. Remove the field at the place named in \`path\`, or put there one the report already names.`,
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportComputedHost,
+    },
+    hint: "The code of the application computes the field at the place named in `path`, and this host does not run that code (report-computed-host). Remove the field from the settings, or ask the user to open the report in the application.",
   },
   {
     where: {

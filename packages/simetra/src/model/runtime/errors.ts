@@ -111,6 +111,18 @@ export const LIMIT_REASONS = {
    * declared field takes. Keep one of them.
    */
   reportSameField: "report-same-field",
+  /**
+   * Report settings name more than `REPORT_COMPUTED_FIELDS_MAX` different fields
+   * computed by the code of the application, all parts, filters and orders
+   * together. Remove the field at the path, or take one that is named already.
+   */
+  reportComputedFields: "report-computed-fields",
+  /**
+   * Report settings name a field computed by the code of the application, and
+   * this host does not run that code. Open the report in the application, or
+   * remove the field.
+   */
+  reportComputedHost: "report-computed-host",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */

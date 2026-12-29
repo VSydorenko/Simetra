@@ -70,6 +70,7 @@ export const SCHEMA_RULES = [
   "report.filter-period",
   "report.variant-empty",
   "report.path-length",
+  "report.field-value",
   "report.formula-scale",
   "report.limits",
   "report.crossings",

@@ -2,6 +2,8 @@ import {
   BATCH_MAX,
   FILTER_OPERATORS,
   ORDER_BY_MAX,
+  REPORT_COMPUTED_FIELDS_MAX,
+  REPORT_COMPUTED_OF_MAX,
   REPORT_CROSSINGS_MAX,
   REPORT_DEPTH_MAX,
   REPORT_LEAVES_MAX,
@@ -1794,9 +1796,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Поле бере "${p.name}" типу ${p.type}, а за ним групувати не можна`,
     hint: {
       en: (p) =>
-        `A field is what a report groups and filters by, so ${p.lazy === undefined ? 'its value takes "eq": no Bytes, Json, RichText, arrays or keys' : "it is not a lazy attribute (load: lazy)"}. Take another dimension or attribute, or remove the field.`,
+        `A field is what a report groups and filters by, so ${p.unbounded !== undefined ? 'code gives it a text of a limited length: write { "type": "String", "length": 50 }' : p.lazy === undefined ? 'its value takes "eq": no Bytes, Json, RichText, arrays or keys' : "it is not a lazy attribute (load: lazy)"}. Take another dimension, attribute or type, or remove the field.`,
       uk: (p) =>
-        `За полем звіт групує й відбирає, тож ${p.lazy === undefined ? 'його значення приймає "eq": без Bytes, Json, RichText, масивів і ключів' : "лінивим (load: lazy) воно не буває"}. Візьміть інший вимір чи реквізит або приберіть поле.`,
+        `За полем звіт групує й відбирає, тож ${p.unbounded !== undefined ? 'код дає йому текст обмеженої довжини: пишіть { "type": "String", "length": 50 }' : p.lazy === undefined ? 'його значення приймає "eq": без Bytes, Json, RichText, масивів і ключів' : "лінивим (load: lazy) воно не буває"}. Візьміть інший вимір, реквізит чи тип або приберіть поле.`,
     },
   },
   "report.measure-value": {
@@ -2044,7 +2046,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `The path of the field goes on after "${p.name}", which refers to objects of several kinds`
           : p.reason === "value"
             ? `The path of the field goes on after "${p.name}", which refers to no object`
-            : `The path of the field from source "${p.field ?? "?"}" is not 2 to ${REPORT_PATH_MAX} names`,
+            : p.field === "of"
+              ? `The path of the field to its object is not 1 to ${REPORT_COMPUTED_OF_MAX} names`
+              : `The path of the field from source "${p.field ?? "?"}" is not 2 to ${REPORT_PATH_MAX} names`,
     uk: (p) =>
       p.reason === "carrier"
         ? `Шлях поля починається з "${p.name}", а це носій скоупу, не вимір`
@@ -2052,10 +2056,52 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `Шлях поля йде далі після "${p.name}", а він посилається на об'єкти кількох видів`
           : p.reason === "value"
             ? `Шлях поля йде далі після "${p.name}", а він ні на що не посилається`
-            : `Шлях поля з джерела "${p.field ?? "?"}" — не від 2 до ${REPORT_PATH_MAX} імен`,
+            : p.field === "of"
+              ? `Шлях поля до його об'єкта — не від 1 до ${REPORT_COMPUTED_OF_MAX} імен`
+              : `Шлях поля з джерела "${p.field ?? "?"}" — не від 2 до ${REPORT_PATH_MAX} імен`,
     hint: {
-      en: `The first name of a path is a dimension of the register, each next one is an attribute of the object the name before it refers to; only the last may refer to several kinds or to none. Write "from": { "<source>": ["<dimension>", "<attribute>", …] } with 2 to ${REPORT_PATH_MAX} names, or the dimension alone as "<dimension>".`,
-      uk: `Перше ім'я шляху — вимір регістра, кожне наступне — реквізит об'єкта, на який посилається попереднє; посилатись на кілька видів чи ні на що може лише останнє. Пишіть "from": { "<джерело>": ["<вимір>", "<реквізит>", …] }, від 2 до ${REPORT_PATH_MAX} імен, або сам вимір — "<вимір>".`,
+      en: `The first name of a path is a dimension of the register, each next one is an attribute of the object the name before it refers to; only the last may refer to several kinds or to none. Write "from": { "<source>": ["<dimension>", "<attribute>", …] } with 2 to ${REPORT_PATH_MAX} names, or the dimension alone as "<dimension>". "of" of a field computed by code is a path to an object: 1 to ${REPORT_COMPUTED_OF_MAX} names, and each of them, the last too, refers to one object.`,
+      uk: `Перше ім'я шляху — вимір регістра, кожне наступне — реквізит об'єкта, на який посилається попереднє; посилатись на кілька видів чи ні на що може лише останнє. Пишіть "from": { "<джерело>": ["<вимір>", "<реквізит>", …] }, від 2 до ${REPORT_PATH_MAX} імен, або сам вимір — "<вимір>". "of" поля, яке рахує код, — шлях до об'єкта: від 1 до ${REPORT_COMPUTED_OF_MAX} імен, і кожне, також останнє, посилається на один об'єкт.`,
+    },
+  },
+  "report.field-value": {
+    en: () => "A field has either from or computed, exactly one of them",
+    uk: () => "Поле має або from, або computed — рівно одне з них",
+    hint: {
+      en: 'A field takes its value from the register, "from": { "<source>": "<dimension>" }, or from the code of the application, "computed": { "of": ["<dimension>"], "type": { "type": "String", "length": 50 } }. Keep one of the two.',
+      uk: 'Поле бере значення або з регістра, "from": { "<джерело>": "<вимір>" }, або з коду застосунку, "computed": { "of": ["<вимір>"], "type": { "type": "String", "length": 50 } }. Лишіть одне з двох.',
+    },
+  },
+  "report.computed-fields": {
+    en: (p) =>
+      `The variant names more than ${REPORT_COMPUTED_FIELDS_MAX} different fields computed by code: "${p.name}" is over`,
+    uk: (p) =>
+      `Варіант називає понад ${REPORT_COMPUTED_FIELDS_MAX} різних полів, які рахує код: "${p.name}" зайве`,
+    hint: {
+      en: `Each such field runs code of the application, so a report takes at most ${REPORT_COMPUTED_FIELDS_MAX} of them in the groups, filters and orders of all its parts together. Remove "computed" fields from the variant, or move a part to a variant of its own.`,
+      uk: `Кожне таке поле виконує код застосунку, тож звіт бере їх щонайбільше ${REPORT_COMPUTED_FIELDS_MAX} у групах, відборах і порядку всіх частин разом. Приберіть із варіанта поля з "computed" або перенесіть частину в окремий варіант.`,
+    },
+  },
+  "report.module-missing": {
+    en: (p) =>
+      `Field "${p.name}" of report "${p.report}" is computed by code, and the report has no module file`,
+    uk: (p) =>
+      `Поле "${p.name}" звіту "${p.report}" рахує код, а файлу модуля звіт не має`,
+    hint: {
+      en: (p) =>
+        `Each field with computed has a function of the same name in the module of the report. Add ${p.file} with "export default defineReportModule({ fields: { ${p.name}({ ctx, ids }) { … } } })", or give the field a from.`,
+      uk: (p) =>
+        `Кожне поле з computed має функцію з тим самим іменем у модулі звіту. Додайте ${p.file} з "export default defineReportModule({ fields: { ${p.name}({ ctx, ids }) { … } } })" або дайте полю from.`,
+    },
+  },
+  "report.module-unused": {
+    en: (p) =>
+      `Report "${p.report}" has a module file, but no field of it is computed by code`,
+    uk: (p) =>
+      `Звіт "${p.report}" має файл модуля, а жодного його поля код не рахує`,
+    hint: {
+      en: 'The module of a report holds only the functions of its fields with computed, so this file would never run. Declare such a field, { "name": "<field>", "computed": { "of": ["<dimension>"], "type": { … } } }, or delete the file.',
+      uk: 'Модуль звіту тримає лише функції його полів з computed, тож цей файл не виконався б ніколи. Оголосіть таке поле, { "name": "<поле>", "computed": { "of": ["<вимір>"], "type": { … } } }, або видаліть файл.',
     },
   },
   "report.limits": {

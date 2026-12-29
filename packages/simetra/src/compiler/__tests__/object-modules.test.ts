@@ -79,9 +79,7 @@ describe("object-modules.server.ts", () => {
   it("is an empty map without modules", async () => {
     const file = emitObjectModules(await modelOf({ ...RIGHTS, ...OBJECTS }))
     expect(file).not.toContain("#metadata/catalogs")
-    expect(file).toContain(
-      "export const objectModules: Readonly<Record<string, ObjectModule<object>>> = {}\n"
-    )
+    expect(file).toContain("export const objectModules: ObjectModules = {}\n")
   })
 
   // Без функцій прав каталог порожній, і компілятор мовчить: мапа з модулем
@@ -89,7 +87,7 @@ describe("object-modules.server.ts", () => {
   it("is an empty map while the project has no rights roles", async () => {
     const model = await modelOf({ ...OBJECTS, ...MODULES })
     expect(buildRuntimeCatalog(model).objects).toEqual([])
-    expect(emitObjectModules(model)).toContain("ObjectModule<object>>> = {}\n")
+    expect(emitObjectModules(model)).toContain("ObjectModules = {}\n")
   })
 
   // Модуль — код хоста: ні база, ні клієнт про нього не знають.

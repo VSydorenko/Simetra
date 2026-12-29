@@ -1,14 +1,15 @@
+import { KIND_REGISTRY, type Report } from "simetra/model"
 import { isAdoptedTable } from "./adopted-table"
 import { GENERATED_HEADER } from "./codegen"
 import type { CompiledModel } from "./compile"
+import { buildRuntimeCatalog } from "./runtime-catalog"
 import { compareStrings, diagnostic, type Diagnostic } from "./diagnostics"
 import type { ParsedObject, FilesStageResult } from "./stages/files"
 
-const DECLARATION =
-  "export const objectModules: Readonly<Record<string, ObjectModule<object>>>"
+const DECLARATION = "export const objectModules: ObjectModules"
 
 /**
- * `object-modules.server.ts`: the module of every object that has a
+ * `object-modules.server.ts`: the module of every object and report that has a
  * `<Name>.module.ts`, which the host passes to `createCommandRuntime`. It
  * imports by `#metadata/*`, so the `imports` key of the application's
  * `package.json` maps that to its metadata directory.
@@ -21,7 +22,10 @@ export function emitObjectModules(model: CompiledModel): string {
   )
   // Ті самі об'єкти, що несуть `hasModule` у каталозі рантайму: старт звіряє
   // мапу з ним.
-  const listed = new Set(model.catalogCommands.map((c) => c.objectId))
+  const listed = new Set([
+    ...model.catalogCommands.map((c) => c.objectId),
+    ...reportsOf(model),
+  ])
   const entries = model.objects
     .flatMap(({ id, kind, name }) => {
       const file = listed.has(id) ? fileOf.get(id) : undefined
@@ -31,15 +35,16 @@ export function emitObjectModules(model: CompiledModel): string {
   return [
     GENERATED_HEADER,
     "",
-    'import type { ObjectModule } from "simetra/model"',
+    'import type { ObjectModules } from "simetra/model"',
     ...entries.map(
       ({ file }, index) =>
         `import module${index} from ${JSON.stringify(`#metadata/${file}`)}`
     ),
     "",
     "/**",
-    " * The modules of the objects, for `objectModules` of `createCommandRuntime`.",
-    " * Each module file has a default export: `export default defineObjectModule…`.",
+    " * The modules of the objects and reports, for `objectModules` of",
+    " * `createCommandRuntime`. Each module file has a default export:",
+    " * `export default defineObjectModule…` or `defineReportModule…`.",
     " * The `#metadata/*` paths need this in the application's package.json, with",
     " * your metadata directory on the right:",
     ' * `"imports": { "#metadata/*": "./metadata/*" }`',
@@ -52,6 +57,17 @@ export function emitObjectModules(model: CompiledModel): string {
     ...(entries.length === 0 ? [] : ["}"]),
     "",
   ].join("\n")
+}
+
+/** Звіти каталогу рантайму, де є модуль: іншого звіту старт не знає. */
+function reportsOf(model: CompiledModel): string[] {
+  const owners = new Set(model.moduleFiles.map((m) => m.ownerObjectId))
+  const reports = model.objects.filter(
+    ({ id, kind }) => KIND_REGISTRY[kind].report === true && owners.has(id)
+  )
+  return reports.length === 0
+    ? []
+    : (buildRuntimeCatalog(model).reports ?? []).map(({ id }) => id)
 }
 
 /**
@@ -70,7 +86,9 @@ export function checkModuleOwners(
     const owner = owners.get(ownerFile)
     return owner === undefined ||
       listed.has(owner.id ?? "") ||
-      isAdoptedTable(owner.kind)
+      isAdoptedTable(owner.kind) ||
+      // Модуль звіту судить `checkReportModules`: хуків у нього немає.
+      KIND_REGISTRY[owner.kind].report === true
       ? []
       : [
           diagnostic("module.object-without-hooks", file, "", {
@@ -78,5 +96,40 @@ export function checkModuleOwners(
             object: owner.name,
           }),
         ]
+  })
+}
+
+/**
+ * Поле, яке рахує код, без модуля нічого не дало б, а модуль звіту без такого
+ * поля ніколи не виконався б. Коду компілятор не читає, як і подій об'єкта: чи
+ * функції звуться полями, звіряє старт хоста, в обидва боки.
+ */
+export function checkReportModules(
+  objects: readonly ParsedObject[],
+  moduleFiles: FilesStageResult["moduleFiles"]
+): Diagnostic[] {
+  const modules = new Map(moduleFiles.map((m) => [m.ownerFile, m.file]))
+  return objects.flatMap((object) => {
+    if (KIND_REGISTRY[object.kind].report !== true) return []
+    const { fields } = object.data as Report
+    const at = fields.findIndex(({ computed }) => computed !== undefined)
+    const module = modules.get(object.file)
+    if ((at === -1) === (module === undefined)) return []
+    return [
+      module === undefined
+        ? diagnostic(
+            "report.module-missing",
+            object.file,
+            `/fields/${at}/computed`,
+            {
+              name: fields[at]!.name,
+              report: object.name,
+              file: object.file.replace(/\.meta\.json$/, ".module.ts"),
+            }
+          )
+        : diagnostic("report.module-unused", module, "", {
+            report: object.name,
+          }),
+    ]
   })
 }

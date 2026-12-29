@@ -101,9 +101,15 @@ export function fieldTitle(
       ...[one.title, one.name, options]
     )
   const whole = declaredAt(names.length)
-  if (whole !== undefined) return elementTitle(report, whole, options)
+  if (whole !== undefined) {
+    const own = elementTitle(report, whole, options)
+    // Значення з коду зветься як реквізит об'єкта, до якого належить.
+    return "computed" in whole
+      ? `${fieldTitle({ report, catalog }, { field: whole.computed.of }, options)}.${own}`
+      : own
+  }
   const path = reportColumns({ report, catalog }).path(field)
-  if ("refused" in path) return field
+  if ("refused" in path || "of" in path) return field
   const after = path.steps.map(({ object, attribute }) =>
     titled(catalog.byId.get(object)!, attribute)
   )

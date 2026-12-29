@@ -98,3 +98,23 @@ it("what the report does not have is said as it is written", () => {
   expect(titleOf(way(id(99)))).toBe(way(id(99)))
   expect(titleOf(id(99))).toBe(id(99))
 })
+
+// Мутація: назва без об'єкта — «Segment» клієнта й товару не розрізнити.
+it("a field computed by code is named after its object", () => {
+  const computed = (...steps: string[]): CatalogEntryReport => {
+    const report = declared()
+    report.fields.push({
+      ...{ id: id(66), name: "segment", title: { en: "Segment" } },
+      computed: {
+        of: way(...steps),
+        attribute: catalogEntryAttribute({ name: "segment" }),
+      },
+    })
+    return report
+  }
+  expect(titleOf(id(66), computed())).toBe("Family.Segment")
+  expect(titleOf(id(66), computed(GROUP))).toBe("Family.Group.Segment")
+  expect(
+    titleOf(id(66), { ...computed(), fields: [computed().fields[1]!] })
+  ).toMatch(/^[^.]+\.Segment$/)
+})

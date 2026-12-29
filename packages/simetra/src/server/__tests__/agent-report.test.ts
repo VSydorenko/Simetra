@@ -403,6 +403,8 @@ describe("refusals", () => {
     [LIMIT_REASONS.reportFilterMixed, "into two"],
     [LIMIT_REASONS.reportPath, "`roots` of describe"],
     [LIMIT_REASONS.reportSameField, "Remove one of the two"],
+    [LIMIT_REASONS.reportComputedFields, "at most 4"],
+    [LIMIT_REASONS.reportComputedHost, "Remove the field"],
     [LIMIT_REASONS.reportCrossings, "a branch of `cols` or a part"],
     [LIMIT_REASONS.tooManyGroups, "remove a field there"],
   ])("%s says what to change", async (reason, hint) => {

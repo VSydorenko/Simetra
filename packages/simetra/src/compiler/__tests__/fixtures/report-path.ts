@@ -1,3 +1,4 @@
+import type { RuntimeReport } from "simetra/model"
 import { uuid } from "../helpers"
 import { kitchenSink } from "./kitchen-sink"
 
@@ -17,4 +18,12 @@ export function reportPathFiles(
   const report = JSON.parse(files.get(REPORT_FILE)!) as { fields: object[] }
   report.fields.push({ id: PATH_FIELD, name: "through", from: { stock: path } })
   return files.set(REPORT_FILE, JSON.stringify(report))
+}
+
+type Field = RuntimeReport["fields"][number]
+
+/** Що поле каталогу бере з регістра; поле, яке рахує код, не бере нічого. */
+export function takenBy(field: Field) {
+  if (!("from" in field)) throw new Error(`${field.name} is computed by code`)
+  return field.from
 }
