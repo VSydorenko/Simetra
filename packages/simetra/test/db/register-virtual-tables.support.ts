@@ -64,15 +64,12 @@ export function registersK5a(): Map<string, string> {
   const path = "accumulation-registers/Stock/Stock.meta.json"
   const stock = JSON.parse(files.get(path)!) as {
     resources: unknown[]
-    recorderTypes: unknown[]
   }
   stock.resources.push(
     attribute("cost", { type: "Numeric", precision: 15, scale: 2 })
   )
-  stock.recorderTypes.push({ kind: "Document", name: "Act" })
   files.set(path, JSON.stringify(stock))
-  // Зв'язок документ ↔ регістр — в обидва боки: обидва реєстратори пишуть і
-  // новий ресурс `cost` (рухи постійні, таблиць регістрів не читають).
+  // Обидва реєстратори пишуть і новий ресурс `cost` (рухи постійні, таблиць регістрів не читають).
   const salePath = "documents/Sale/Sale.meta.json"
   const sale = JSON.parse(files.get(salePath)!) as {
     posting: { movements: { register: { name: string }; fields: object }[] }

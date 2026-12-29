@@ -7,7 +7,6 @@ import {
   registerFieldSchema,
 } from "./attribute"
 import { physicalNameSchema } from "./identity"
-import { metadataRefSchema } from "./metadata-ref"
 import {
   objectHeaderShape,
   standardAttributeOverridesSchema,
@@ -53,9 +52,6 @@ export const informationRegisterSchema = z
         description:
           "Whether records are written independently or by a recorder document.",
       }),
-    recorderTypes: z.array(metadataRefSchema).default([]).meta({
-      description: "Document kinds allowed to write records of this register.",
-    }),
 
     publicRead: publicReadSchema,
     customActions: customActionsSchema,

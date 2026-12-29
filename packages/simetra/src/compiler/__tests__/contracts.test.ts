@@ -20,7 +20,7 @@ import {
 } from "./helpers"
 import { WALLET_ID, registersK4 } from "./fixtures/registers-k4"
 
-/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+/** Документи з `writtenBy` регістра пишуть у нього рухи. */
 const metaFiles = (entries: Record<string, unknown>) =>
   plainMetaFiles(withMovements(entries))
 
@@ -886,7 +886,7 @@ describe("posting and register contracts", () => {
       kindLabel: "rates",
       periodicity: "Day",
       writeMode: "RecorderSubordinate",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
+      writtenBy: [{ kind: "Document", name: "Sale" }],
       resources: [
         attribute("rate", { type: "Numeric", precision: 15, scale: 4 }),
       ],
@@ -975,7 +975,7 @@ describe("posting and register contracts", () => {
         name,
         physicalName: name.toLowerCase(),
         kindLabel: name.toLowerCase(),
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
+        writtenBy: [{ kind: "Document", name: "Sale" }],
         ...extra,
       },
     })
@@ -1053,7 +1053,7 @@ describe("posting and register contracts", () => {
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
-          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          writtenBy: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", resource)],
         },
         "accumulation-registers/Sales/Sales.meta.json": {
@@ -1063,7 +1063,7 @@ describe("posting and register contracts", () => {
           physicalName: "sales",
           kindLabel: "sales",
           registerType: "Turnover",
-          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          writtenBy: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", resource)],
         },
       })
@@ -1198,7 +1198,7 @@ describe("posting and register contracts", () => {
         physicalName: "sales",
         kindLabel: "sales",
         registerType: "Turnover",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
+        writtenBy: [{ kind: "Document", name: "Sale" }],
         resources: [
           attribute("amount", { type: "Numeric", precision: 15, scale: 2 }),
         ],
@@ -1323,7 +1323,7 @@ describe("posting and register contracts", () => {
     })
     delete entries[SALE_FILE]
     Object.assign(entries[STOCK_FILE] as object, {
-      recorderTypes: [
+      writtenBy: [
         { kind: "Document", name: `${prefix}Aa` },
         { kind: "Document", name: `${prefix}Bb` },
       ],

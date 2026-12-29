@@ -141,10 +141,10 @@ export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
 export const SCOPE_FUNCTIONS_FILE = "sql/public/scope-functions.sql"
 
 /**
- * Доповнює документи-реєстратори файлів рухами в регістри, що називають їх у
- * `recorderTypes`: зв'язок документ ↔ регістр — один факт в обидва боки
- * (`posting.recorder-movements-undeclared`). Для тестів, чий предмет — не
- * проведення: рух постійний (`1` у кожен ресурс, без читання таблиць).
+ * `writtenBy` регістра — скорочення фікстури, а не ключ метаданих: помічник
+ * знімає його й дописує названим документам рухи в цей регістр. Для тестів, чий
+ * предмет — не проведення: рух постійний (`1` у кожен ресурс, без читання
+ * таблиць).
  */
 interface AttributeLike {
   id: string
@@ -156,7 +156,7 @@ interface RecorderLink {
   kind: string
   name: string
   registerType?: string
-  recorderTypes?: { kind: string; name: string }[]
+  writtenBy?: { kind: string; name: string }[]
   resources?: { name: string; type: string }[]
   dimensions?: AttributeLike[]
   attributes?: AttributeLike[]
@@ -178,7 +178,7 @@ export function withMovements(
     Boolean: "true",
   }
   for (const register of objects) {
-    for (const recorder of register.recorderTypes ?? []) {
+    for (const recorder of register.writtenBy ?? []) {
       const doc = objects.find(
         (o) => o.kind === recorder.kind && o.name === recorder.name
       )
@@ -224,6 +224,7 @@ export function withMovements(
         ],
       }
     }
+    delete register.writtenBy
   }
   return files
 }
@@ -521,7 +522,6 @@ export function salesDocument(
       name: "Stock",
       physicalName: "stock",
       kindLabel: "stock",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
       dimensions: [
         attribute("item", {
           physicalName: "item_id",

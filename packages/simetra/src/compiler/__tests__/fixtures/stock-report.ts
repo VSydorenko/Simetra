@@ -119,7 +119,7 @@ export function stockReportFiles(
         kindLabel: "stock",
         scope: "org",
         registerType: "Balance",
-        recorderTypes: [{ kind: "Document", name: "Receipt" }],
+        writtenBy: [{ kind: "Document", name: "Receipt" }],
         dimensions: [
           field(700_021, "warehouse", { type: "String", length: 8 }),
           field(700_022, "product", { type: "String", length: 8 }),

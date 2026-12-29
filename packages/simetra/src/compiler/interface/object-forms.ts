@@ -1,8 +1,6 @@
 import { GENERATED_HEADER } from "../codegen"
-import { FORM_SUFFIX } from "../companion-files"
 import type { CompiledModel } from "../compile"
 import { compareStrings } from "../diagnostics"
-import type { Presentation } from "../../model"
 
 /**
  * `object-forms.ts`: the lazy imports of the object form code, which the
@@ -14,16 +12,15 @@ export function emitObjectForms(model: CompiledModel): string {
   // Ті самі об'єкти, що й у клієнтському каталозі: `simetraApp` звіряє перелік
   // із ним в обидва боки.
   const listed = new Set(model.catalogCommands.map((c) => c.objectId))
+  const files = new Map(model.formFiles.map((f) => [f.ownerObjectId, f.file]))
   const entries = model.objects
-    .filter((object) => {
-      const { presentation } = object.data as { presentation?: Presentation }
-      return listed.has(object.id) && presentation?.changeHandler === true
-    })
-    .map((object) => ({
-      key: `${object.kind}.${object.name}`,
+    .flatMap((object) => {
+      const file = files.get(object.id)
+      if (file === undefined || !listed.has(object.id)) return []
       // Не відносний шлях: де лежить `generated/`, компілятор не знає.
-      path: `#metadata/${object.file.replace(/\.meta\.json$/, FORM_SUFFIX)}`,
-    }))
+      const path = `#metadata/${file}`
+      return [{ key: `${object.kind}.${object.name}`, path }]
+    })
     .sort((a, b) => compareStrings(a.key, b.key))
   const lines = entries.map(
     ({ key, path }) =>
@@ -35,7 +32,7 @@ export function emitObjectForms(model: CompiledModel): string {
     'import type { ObjectForms } from "simetra/ui/model"',
     "",
     "/**",
-    " * The form code of the objects that declare `presentation.changeHandler`.",
+    " * The form code of the objects: `<Name>.form.ts` beside the metadata file.",
     " * The `#metadata/*` paths need this in the application's package.json, with",
     " * your metadata directory on the right:",
     ' * `"imports": { "#metadata/*": "./metadata/*" }`',

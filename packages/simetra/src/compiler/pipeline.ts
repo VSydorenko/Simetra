@@ -1606,6 +1606,13 @@ export async function runStages(
       diagnostics: sortDiagnostics([...diagnostics, ...ordered.diagnostics]),
     }
   }
+  const ownedFiles = (files: FilesStageResult["moduleFiles"]) =>
+    files
+      .map(({ file, ownerFile }) => ({
+        file,
+        ownerObjectId: ownerId(ownerFile),
+      }))
+      .sort((a, b) => compareStrings(a.file, b.file))
   const model: Omit<CompiledModel, "hash"> = {
     project: stage1.project,
     objects,
@@ -1618,12 +1625,8 @@ export async function runStages(
       .sort((a, b) => compareStrings(a.objectId, b.objectId)),
     scopeKinds,
     references: stage2.references,
-    moduleFiles: stage1.moduleFiles
-      .map(({ file, ownerFile }) => ({
-        file,
-        ownerObjectId: ownerId(ownerFile),
-      }))
-      .sort((a, b) => compareStrings(a.file, b.file)),
+    moduleFiles: ownedFiles(stage1.moduleFiles),
+    formFiles: ownedFiles(stage1.formFiles),
     physical,
     sqlUnits,
     catalogCommands,

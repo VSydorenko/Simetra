@@ -122,7 +122,7 @@ beforeAll(async () => {
   expectClean(withMovements, { allow: ["rights.scope-kind-unread"] })
   posting = of(withMovements.model!)
   const withoutMovements = await compileRights(declarationFiles())
-  expectClean(withoutMovements)
+  expectClean(withoutMovements, { allow: ["interface.not-shown-yet"] })
   plain = of(withoutMovements.model!)
 })
 

@@ -1,6 +1,5 @@
 import {
   APPLIED_RUNTIME_CATALOG_FUNCTION_NAME,
-  BATCH_MAX,
   CENTRIFUGO_CHANNEL_MAX,
   LIMIT_REASONS,
   MODEL_MISMATCH_REASONS,
@@ -23,7 +22,6 @@ import {
   RIGHTS_MY_SCOPES_FUNCTION_NAME,
   SIGNAL_MERGE_THRESHOLD,
   SIGNAL_TOPIC_ALLOWED_FUNCTION_NAME,
-  TABULAR_LINES_MAX,
   invitationIssueSchema,
   judgeCatalogCompatibility,
   reportName,
@@ -210,20 +208,6 @@ export interface CommandRuntimeOptions {
    * over it rejects with `command.busy` before a connection is taken.
    */
   maxConcurrentTrials?: number
-  /**
-   * Operations of one `run` batch (integer 1…`BATCH_MAX`); default
-   * `BATCH_MAX`. A longer batch rejects with `command.invalid`
-   * `reason: "batch-too-large"`. Phases started by `ctx.run` are not counted:
-   * they stay bound by `BATCH_MAX`.
-   */
-  maxBatch?: number
-  /**
-   * Rows of one tabular section of an operation, of `run` and of every
-   * `ctx.run` phase (integer 1…`TABULAR_LINES_MAX`); default
-   * `TABULAR_LINES_MAX`. More rows reject with `command.invalid`
-   * `reason: "tabular-too-large"`. Reads keep the `TABULAR_LINES_MAX` ceiling.
-   */
-  maxTabularLines?: number
   /**
    * `lock_timeout` of a command transaction in milliseconds (integer ≥ 1);
    * default 5 000. A lock wait past it rejects with `command.busy`.
@@ -906,10 +890,6 @@ const APPLIED_CATALOG = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(APPLIED_RUNTIM
 // Межі повтору, глибини й часу читання — помилка конфігурації host-а, як і
 // каталог; 0 для часу вимкнув би межу, тож теж відмова.
 const limitSchema = z.int().min(1).optional()
-// Зменшені межі входу — лише вниз від сталих T0: понад сталу вхід відмовила б
-// ще схема, тож така опція була б оманою конфігурації.
-const maxBatchSchema = z.int().min(1).max(BATCH_MAX).optional()
-const maxTabularLinesSchema = z.int().min(1).max(TABULAR_LINES_MAX).optional()
 // Бюджет менший за секунду не вміщує й одного кругового запиту з запасом.
 const budgetSchema = z.int().min(1000).optional()
 
@@ -1093,9 +1073,6 @@ export async function createCommandRuntime(
   const lockTimeoutMs = limitSchema.parse(options.lockTimeoutMs) ?? 5_000
   const signalMergeThreshold =
     limitSchema.parse(options.signalMergeThreshold) ?? SIGNAL_MERGE_THRESHOLD
-  const maxBatch = maxBatchSchema.parse(options.maxBatch) ?? BATCH_MAX
-  const maxTabularLines =
-    maxTabularLinesSchema.parse(options.maxTabularLines) ?? TABULAR_LINES_MAX
   const sink = options.diagnostics ?? defaultSink
   const startRequest =
     options.startRequest === undefined
@@ -1109,8 +1086,6 @@ export async function createCommandRuntime(
       start(options.database, options, catalog, checked, {
         maxAttempts,
         maxDepth,
-        maxBatch,
-        maxTabularLines,
         readTimeout,
         readBudgetMs,
         budgetMs,
@@ -1134,8 +1109,6 @@ type Limits = Pick<
   RuntimeState,
   | "maxAttempts"
   | "maxDepth"
-  | "maxBatch"
-  | "maxTabularLines"
   | "readTimeout"
   | "readBudgetMs"
   | "budgetMs"

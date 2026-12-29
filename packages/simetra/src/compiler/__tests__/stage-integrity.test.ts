@@ -500,42 +500,6 @@ describe("stage 4: integrity", () => {
     ])
   })
 
-  it("register recorder must be a document", async () => {
-    const result = await compileWith({
-      "enumerations/Status/Status.meta.json": ENUMERATION,
-      "documents/Invoice/Invoice.meta.json": document("Invoice"),
-      "catalogs/Owner/Owner.meta.json": catalog("Owner"),
-      "information-registers/Log/Log.meta.json": register("Log", {
-        writeMode: "RecorderSubordinate",
-        resources: [attribute("amount", { type: "Integer" })],
-        recorderTypes: [
-          { kind: "Document", name: "Invoice" },
-          { kind: "Enumeration", name: "Status" },
-          // Uuid-ключ довідника реєстратором його не робить: рухи пише проведення.
-          { kind: "Catalog", name: "Owner" },
-        ],
-      }),
-    })
-    expect(result.diagnostics.map((d) => [d.code, d.file, d.pointer])).toEqual([
-      // Invoice — документ, але регістра в registerMovements не називає.
-      [
-        "posting.recorder-movements-undeclared",
-        "information-registers/Log/Log.meta.json",
-        "/recorderTypes/0",
-      ],
-      [
-        "register.recorder-kind",
-        "information-registers/Log/Log.meta.json",
-        "/recorderTypes/1",
-      ],
-      [
-        "register.recorder-kind",
-        "information-registers/Log/Log.meta.json",
-        "/recorderTypes/2",
-      ],
-    ])
-  })
-
   // Ключ — за правилом ідентичності (спека П2 §3): `"a.b".c` і `a."b.c"` — дві
   // таблиці, а не одна.
   it("tables across a quoted dot are not a duplicate", async () => {

@@ -150,7 +150,6 @@ const documentWithRegister = (id: number, name: string): Layer => {
       kindLabel: `${table}_moves`,
       scope: "org",
       registerType: "Balance",
-      recorderTypes: [ref("Document", name)],
       resources: [field(id + 3, "qty", "Integer")],
     },
   }
@@ -186,7 +185,6 @@ const documentWithNotes: Layer = {
     kindLabel: "fact_notes",
     scope: "org",
     writeMode: "RecorderSubordinate",
-    recorderTypes: [ref("Document", "Fact")],
     resources: [text(9888, "note")],
   },
 }

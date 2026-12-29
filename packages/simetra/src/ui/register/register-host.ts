@@ -86,7 +86,7 @@ function registerOf(catalog: CatalogIndex, name: string): CatalogEntryRegister {
   if (register === undefined)
     throw new TypeError(
       `RegisterHost: the client catalog has no register "${name}". ` +
-        "A screen shows a register of the client catalog; a register written by documents is there when one of its recorderTypes is. " +
+        "A screen shows a register of the client catalog; a register written by documents is there when a document that writes it is. " +
         'Pass its logical name, for example "AccumulationRegister.Stock", or declare the register and regenerate the client catalog. ' +
         "(ui.register-unknown)"
     )

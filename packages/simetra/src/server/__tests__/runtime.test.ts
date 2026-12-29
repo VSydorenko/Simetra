@@ -1,9 +1,4 @@
-import {
-  BATCH_MAX,
-  TABULAR_LINES_MAX,
-  runtimeCatalogSchema,
-  type RuntimeObject,
-} from "simetra/model"
+import { runtimeCatalogSchema, type RuntimeObject } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
   batchesOf,
@@ -764,10 +759,6 @@ describe("createCommandRuntime", () => {
     ["maxConcurrentTrials", 0],
     ["maxConcurrentTrials", 1.5],
     ["lockTimeoutMs", 0],
-    ["maxBatch", 0],
-    ["maxBatch", BATCH_MAX + 1],
-    ["maxTabularLines", 0],
-    ["maxTabularLines", TABULAR_LINES_MAX + 1],
   ])("rejects %s = %s before the database", async (option, value) => {
     const db = fakeDatabase({ query: () => ({}) })
     await expect(

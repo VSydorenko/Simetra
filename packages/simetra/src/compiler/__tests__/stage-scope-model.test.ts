@@ -18,7 +18,7 @@ import {
   uuid,
 } from "./helpers"
 
-/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+/** Документи з `writtenBy` регістра пишуть у нього рухи. */
 const metaFiles = (entries: Record<string, unknown>) =>
   plainMetaFiles(withMovements(entries))
 
@@ -543,7 +543,7 @@ describe("stage 3: scope", () => {
         physicalName: "stock",
         kindLabel: "stock",
         scope: "org",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
+        writtenBy: [{ kind: "Document", name: "Sale" }],
         dimensions: [
           attribute("counterparty", {
             physicalName: "counterparty_id",
@@ -1066,7 +1066,7 @@ describe("stage 3: scope indexes", () => {
         physicalName: "stock",
         kindLabel: "stock",
         scope: "org",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
+        writtenBy: [{ kind: "Document", name: "Sale" }],
         dimensions: [
           attribute("counterparty", {
             physicalName: "counterparty_id",
@@ -1219,7 +1219,7 @@ describe("stage 3: uniqueness within scope", () => {
         physicalName: "stock",
         kindLabel: "stock",
         scope: "org",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
+        writtenBy: [{ kind: "Document", name: "Sale" }],
         resources: [attribute("qty", { type: "Integer" })],
         attributes: [uniqueText("ticket", "ticket")],
       },

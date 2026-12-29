@@ -42,8 +42,8 @@ async function read(object: string, loader: ObjectFormLoader): Promise<void> {
     throw Object.assign(
       new TypeError(
         `The form code of "${object}" has no change in its default export. ` +
-          "The form file of an object with presentation.changeHandler exports a form with change. " +
-          "Write `export default defineObjectForm<…>({ change({ change, draft }) { … } })`, or remove presentation.changeHandler and the file. (ui.object-form-no-change)"
+          "<Name>.form.ts beside the metadata file exports a form with change. " +
+          "Write `export default defineObjectForm<…>({ change({ change, draft }) { … } })`, or delete the file and compile again. (ui.object-form-no-change)"
       ),
       { code: "ui.object-form-no-change" }
     )

@@ -438,7 +438,7 @@ describe("the recorder pair of a movement (К3-26, К3-27)", () => {
 
   describe.each(REGISTERS)("$table", (register) => {
     it.each([
-      ["a label of a document outside recorderTypes", "task"],
+      ["a label of a document that does not write the register", "task"],
       ["an unknown label", "no_such_document"],
     ] as const)("%s is refused", async (_, label) => {
       await scenario(async () => {

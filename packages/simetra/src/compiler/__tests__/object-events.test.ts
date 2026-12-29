@@ -134,11 +134,10 @@ describe("events diagnostics", () => {
     ).toEqual([])
   })
 
-  it("довідник зі збереженням кнопкою приймає description і code", async () => {
+  it("довідник за типовим режимом (кнопка) приймає description і code", async () => {
     expect(
       await errorsOf({
         [PARTY]: catalog("Party", {
-          saveMode: "explicit",
           events: [filling(["description", "code"])],
         }),
         [PARTY_MODULE]: "",
@@ -166,23 +165,17 @@ describe("events diagnostics", () => {
     ])
   })
 
-  it.each([
-    ["типовий режим виду", {}],
-    ["явний", { saveMode: "autosave" }],
-  ])(
-    "whenChanged на autosave (%s) — events.when-changed-autosave",
-    async (_case, overrides) => {
-      expect(
-        await errorsOf({
-          [PARTY]: catalog("Party", {
-            ...overrides,
-            events: [filling(["description"])],
-          }),
-          [PARTY_MODULE]: "",
-        })
-      ).toEqual([`events.when-changed-autosave ${PARTY} /events/0/whenChanged`])
-    }
-  )
+  it("whenChanged на autosave — events.when-changed-autosave", async () => {
+    expect(
+      await errorsOf({
+        [PARTY]: catalog("Party", {
+          saveMode: "autosave",
+          events: [filling(["description"])],
+        }),
+        [PARTY_MODULE]: "",
+      })
+    ).toEqual([`events.when-changed-autosave ${PARTY} /events/0/whenChanged`])
+  })
 
   // Платформну колонку «Користувачів» пише вставка провізії, а не людина.
   it("довідник ролі users: userKind не змінює людина", async () => {
@@ -191,7 +184,6 @@ describe("events diagnostics", () => {
         [PARTY]: catalog("Party", {
           role: "users",
           scope: "none",
-          saveMode: "explicit",
           events: [filling(["userKind"])],
         }),
         [PARTY_MODULE]: "",
@@ -202,7 +194,10 @@ describe("events diagnostics", () => {
   it("filling без whenChanged на autosave дозволено", async () => {
     expect(
       await errorsOf({
-        [PARTY]: catalog("Party", { events: [filling()] }),
+        [PARTY]: catalog("Party", {
+          saveMode: "autosave",
+          events: [filling()],
+        }),
         [PARTY_MODULE]: "",
       })
     ).toEqual([])
@@ -213,7 +208,6 @@ describe("whenChanged of a standard section", () => {
   it("колонка стандартної ТЧ — events.when-changed, а не відмова форми", async () => {
     const files = policyDomain(writeRoles(), adminRoles(), {
       [ORG_ROLES_FILE]: {
-        saveMode: "explicit",
         events: [filling(["delta.action"])],
       },
     })

@@ -207,8 +207,8 @@ an issue takes more than there is or an undone receipt is already issued.
 The amounts of a goods issue have one formula, `goods-issue-amounts.ts` next to
 the document, used in two places. `beforeWrite` in `GoodsIssue.module.ts` counts
 the amounts on every write of the lines and ignores the ones it was sent.
-`GoodsIssue.form.ts`, declared by `presentation.changeHandler`, is the form code
-that counts them from the entered values. The formula goes to the browser, so
+`GoodsIssue.form.ts`, beside the metadata file, is the form code that counts them
+from the entered values. The formula goes to the browser, so
 keep server imports out of both files.
 
 ## Refuse a write from a `beforeWrite` hook

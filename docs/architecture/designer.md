@@ -84,7 +84,7 @@ WITH (FORCE)` і звичайного `DROP`. `FORCE` зупиняє бекен�
   будь-якому плані, `delete:`/`update:`/`remove:`/`repair:` у промоції — і кроки з походженням та
   класом перетворення. `allow` у `apply` приймає `s<N>`, `drift`,
   `access:<schema>.<relation>`, `access:function:<schema>.<name>`, `access:schema:<name>`,
-  `access:type:<schema>.<name>`, `delete:<schema>.<table>.<constraint>`,
+  `access:type:<schema>.<name>`, `access:fullAccess:<хеш>`, `delete:<schema>.<table>.<constraint>`,
   `update:<schema>.<table>.<constraint>`, `remove:<schema>.<table>`,
   `repair:<schema>.<table>`; CLI
   `--allow` ділить за комою, тож імена з комою — лише масивом через MCP.

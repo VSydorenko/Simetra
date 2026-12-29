@@ -15,7 +15,7 @@ import {
 } from "./fixtures/rights"
 import { postingK3Layer } from "./fixtures/posting-k3"
 
-// Довідник з явним explicit; решта довідників — без поля; документ TaskReport.
+// Довідник з явним autosave; решта довідників — без поля; документ TaskReport.
 const OVERRIDDEN = "Project"
 
 let runtime: RuntimeCatalog
@@ -26,7 +26,7 @@ beforeAll(async () => {
   expect(meta.saveMode).toBeUndefined()
   files.set(
     PROJECT_CATALOG_FILE,
-    JSON.stringify({ ...meta, saveMode: "explicit" })
+    JSON.stringify({ ...meta, saveMode: "autosave" })
   )
   const { model, diagnostics } = await compileRights(files)
   expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
@@ -38,14 +38,14 @@ const modeOf = (c: RuntimeCatalog | ClientCatalog, name: string) =>
   c.objects.find((o) => o.name === name)?.saveMode
 
 describe("saveMode у записі каталогу", () => {
-  it("довідник без поля — autosave (факт виду), не явне поле об'єкта", () => {
-    expect(modeOf(runtime, "TaskComment")).toBe("autosave")
-    expect(modeOf(client, "TaskComment")).toBe("autosave")
+  it("довідник без поля — explicit (факт виду), не явне поле іншого об'єкта", () => {
+    expect(modeOf(runtime, "TaskComment")).toBe("explicit")
+    expect(modeOf(client, "TaskComment")).toBe("explicit")
   })
 
-  it("довідник з явним explicit — explicit, а не факт виду", () => {
-    expect(modeOf(runtime, OVERRIDDEN)).toBe("explicit")
-    expect(modeOf(client, OVERRIDDEN)).toBe("explicit")
+  it("довідник з явним autosave — autosave, а не факт виду", () => {
+    expect(modeOf(runtime, OVERRIDDEN)).toBe("autosave")
+    expect(modeOf(client, OVERRIDDEN)).toBe("autosave")
   })
 
   it("документ без поля — explicit", () => {

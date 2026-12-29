@@ -53,7 +53,6 @@ const layer = (): Layer => {
     ...register(99310, SPOT_RATES.name, "spot_rates"),
     ...register(99320, DOC_RATES.name, "doc_rates", {
       writeMode: "RecorderSubordinate",
-      recorderTypes: [QUOTE],
     }),
     "documents/Quote/Quote.meta.json": {
       id: uuid(99330),

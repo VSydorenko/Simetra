@@ -3,7 +3,7 @@
 import type { ObjectForms } from "simetra/ui/model"
 
 /**
- * The form code of the objects that declare `presentation.changeHandler`.
+ * The form code of the objects: `<Name>.form.ts` beside the metadata file.
  * The `#metadata/*` paths need this in the application's package.json, with
  * your metadata directory on the right:
  * `"imports": { "#metadata/*": "./metadata/*" }`

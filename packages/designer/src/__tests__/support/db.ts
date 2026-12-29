@@ -23,6 +23,7 @@ import {
 import {
   buildPlan,
   executePlan,
+  type PromotionInput,
   PROVIDER_SHADOW_TEMPLATES,
   renderDesiredState,
   type EngineScope,
@@ -234,7 +235,11 @@ export async function withTemplateTarget<T>(
  * real target is changed): the outcome of `buildPlan`, for a test that wants
  * the refusal or the artifact.
  */
-export function planOn(url: string, model: CompiledModel) {
+export function planOn(
+  url: string,
+  model: CompiledModel,
+  promotions: readonly PromotionInput[] = []
+) {
   return buildPlan(
     defaultEngine,
     {
@@ -243,7 +248,7 @@ export function planOn(url: string, model: CompiledModel) {
     },
     model,
     { target: { url: ownerLoginOf(url) } },
-    []
+    promotions
   )
 }
 
@@ -273,7 +278,10 @@ export function applyPlanned(
   artifact: Extract<
     Awaited<ReturnType<typeof planOn>>,
     { status: "planned" }
-  >["artifact"]
+  >["artifact"],
+  // Готує базу, а не судить гейт: зайвий пункт дозволу тут не видно. Точність
+  // правила тримають тести з дослівним `allow`
+  allow: readonly string[] = artifact.requiredPermissions
 ) {
   return executePlan(
     createApplyDatabase({ readOnly: false }),
@@ -282,9 +290,7 @@ export function applyPlanned(
     {
       mode: "apply",
       planHash: artifact.planHash,
-      // Готує базу, а не судить гейт: зайвий пункт дозволу тут не видно. Точність
-      // правила тримають тести з дослівним `allow`
-      allow: artifact.requiredPermissions,
+      allow,
       snapshot: canonicalSnapshot(model),
       runtimeCatalog: buildRuntimeCatalog(model),
     }

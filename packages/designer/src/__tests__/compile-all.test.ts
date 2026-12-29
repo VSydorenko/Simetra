@@ -126,7 +126,7 @@ describe("compile --all / --staged", TOOL_PIPELINE, () => {
     )
     expectClean(
       { diagnostics: JSON.parse(json.stdout) },
-      { allow: ["rights.scope-kind-unread"] }
+      { allow: ["interface.not-shown-yet", "rights.scope-kind-unread"] }
     )
   })
 

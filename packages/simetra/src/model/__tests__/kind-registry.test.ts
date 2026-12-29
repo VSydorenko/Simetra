@@ -815,7 +815,6 @@ describe("references()", () => {
       kind: "InformationRegister",
       name: "Prices",
       writeMode: "RecorderSubordinate",
-      recorderTypes: [{ kind: "Document", name: "PriceSetup" }],
       dimensions: [
         {
           name: "product",
@@ -825,13 +824,6 @@ describe("references()", () => {
       ],
     })
     expect(KIND_REGISTRY.InformationRegister.references(register)).toEqual([
-      {
-        pointer: "/recorderTypes/0",
-        ref: { kind: "Document", name: "PriceSetup" },
-        role: "register.recorder",
-        pair: true,
-        polymorphic: true,
-      },
       {
         pointer: "/dimensions/0/ref",
         ref: { kind: "Catalog", name: "Product" },
@@ -878,16 +870,6 @@ describe("references()", () => {
       ["catalog.owner", true, true],
       ["catalog.owner", true, true],
     ])
-
-    // Реєстратор — пара за будь-якої кількості цілей.
-    const register = accumulationRegisterSchema.parse({
-      kind: "AccumulationRegister",
-      name: "Stock",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
-    })
-    expect(
-      pairsOf(KIND_REGISTRY.AccumulationRegister.references(register))
-    ).toEqual([["register.recorder", true, true]])
 
     const constant = (value: Record<string, unknown>) =>
       constantSchema.parse({

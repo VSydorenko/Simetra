@@ -207,7 +207,9 @@ describe("simetra-metadata skill", TOOL_PIPELINE, () => {
     const dir = await project()
     await addAdoptedTag(dir)
     const r = await run("promote", dir, JSON.parse(body!))
-    expectClean(r, { allow: ["rights.scope-kind-unread"] })
+    expectClean(r, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     expect(r.written).toBe(true)
   })
 

@@ -627,7 +627,6 @@ export function kitchenSink(): Map<string, string> {
     // Регістр мапить доступ лише на свій вимір (`docs/architecture/rights.md`
     // «Копії носіїв»): шлях — на об'єктах.
     access: [{ attribute: "item", dimension: "item" }],
-    recorderTypes: [ref("Document", "Sale")],
     standardAttributeOverrides: overrides("period"),
     dimensions: [
       {
@@ -657,7 +656,6 @@ export function kitchenSink(): Map<string, string> {
     ...header("AccumulationRegister", "Stock", "stock"),
     publicRead: "authenticated",
     registerType: "Balance",
-    recorderTypes: [ref("Document", "Sale")],
     // Регістр накопичення пишуть лише рухи: кастомна дія без ефектів.
     customActions: customActions("read", [], false),
     // Регістр мапить доступ лише на свій вимір (`docs/architecture/rights.md`

@@ -60,7 +60,7 @@ export function openNewDocument(
   root of a scope kind, take no `scope`.
 - `open` must name every tabular section of the object. A reader that leaves one
   out is an error, `ui.new-record-section-not-read`.
-- An object with `presentation.changeHandler` also needs `handler`,
+- An object with form code (`<Name>.form.ts`) also needs `handler`,
   `handlerReady()` and `commit()`: "A form of your own" in the reference on form
   code (`SKILL.md`).
 - An object that declares the `filling` event also needs the port `fill` and

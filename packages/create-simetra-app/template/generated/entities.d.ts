@@ -494,7 +494,7 @@ export declare namespace AccumulationRegisters {
     /** Period */
     period: string
     /** Recorder */
-    recorder: { type: "Document.GoodsIssue" | "Document.Payment"; id: string }
+    recorder: { type: "Document.Payment" | "Document.GoodsIssue"; id: string }
     /** Line number */
     lineNumber: number
     /** Active */
