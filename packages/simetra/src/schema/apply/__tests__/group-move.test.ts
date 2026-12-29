@@ -524,6 +524,33 @@ describe("a tabular section", () => {
     )
   })
 
+  it("reads a source of the group in its old name and does not lock it twice", async () => {
+    const [items_, rows] = (
+      await steps(
+        moved(await items(), [
+          ITEMS,
+          {
+            ...ROWS,
+            values: [ID, { column: "note", expression: "i.title" }],
+            joins: [
+              {
+                alias: "i",
+                schema: "app",
+                table: "items",
+                on: [{ column: "id", expression: "item_id" }],
+              },
+            ],
+          },
+        ])
+      )
+    ).filter((s) => s.data === "compute")
+    expect(items_!.lockedTables).toEqual([at("folders")])
+    expect(rows!.sql).toContain(
+      " FROM app.a_rows AS a_rows LEFT JOIN app.items AS i ON i.id OPERATOR(pg_catalog.=) (\nitem_id\n)"
+    )
+    expect(rows!.lockedTables).toEqual([])
+  })
+
   it("takes the scope by the owner the same update writes", async () => {
     const models = await items([])
     const move = moved(models, [
@@ -546,16 +573,16 @@ describe("a tabular section", () => {
 
   const owner = { column: "parent_id", expression: "item_id" }
   it.each([
-    ["one key", [ROW_KEY], true],
-    ["no key", [], false],
+    ["one key", true, [ROW_KEY]],
+    ["no key", false, []],
     [
       "two keys",
-      [ROW_KEY, foreignKey("item_rows_other_fk", "id", "Item")],
       false,
+      [ROW_KEY, foreignKey("item_rows_other_fk", "id", "Item")],
     ],
   ])(
     "the owner reference with %s to the owner: refused = %s",
-    async (_, keys, refused) => {
+    async (_, refused, keys) => {
       const models = await items(keys)
       const given = { ...ROWS, values: [...ROWS.values, owner] }
       const r = build(models, [ITEMS, given])
