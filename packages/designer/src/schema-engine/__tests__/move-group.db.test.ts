@@ -714,3 +714,85 @@ it("drops every old rule, keeps the old values aside and lets a new attribute ta
     ])
   })
 }, 300_000)
+
+it("gives one content hash on a copy and on its target, another one for another plan", async () => {
+  const adopted = (n: number, name: string, physicalName: string) =>
+    customTable(name, {
+      id: uuid(n),
+      physicalName,
+      kindLabel: name.toLowerCase(),
+      columns: [
+        idCol(n * 10),
+        col(n * 10 + 1, "title", "title", { type: "Text", notNull: true }),
+        col(n * 10 + 2, "rank", "rank", { type: "Integer" }),
+      ],
+      primaryKey: { name: `${physicalName}_pkey`, columns: ["id"] },
+    })
+  const kind = (n: number, name: string, physicalName: string) =>
+    catalog(name, {
+      id: uuid(n),
+      physicalName,
+      kindLabel: name.toLowerCase(),
+      descriptionLength: 100,
+      attributes: [col(n * 10 + 2, "rank", "rank", { type: "Integer" })],
+    })
+  const old = {
+    [ct("Case")]: adopted(7501, "Case", "cases"),
+    [ct("Tray")]: adopted(7502, "Tray", "trays"),
+  }
+  const before = await compiled({ ...anchor, ...old })
+  const onlyCase = await compiled({
+    ...anchor,
+    [cat("Case")]: kind(7501, "Case", "case_file"),
+    [ct("Tray")]: old[ct("Tray")],
+  })
+  const both = await compiled({
+    ...anchor,
+    [cat("Case")]: kind(7501, "Case", "case_file"),
+    [cat("Tray")]: kind(7502, "Tray", "tray"),
+  })
+  const table = (name: string, rank = "rank") =>
+    moved(name, { id: "id", code: "'C-' || rank", description: "title", rank })
+  const group = [table("cases"), table("trays")]
+  /** План групи на своїй базі з `rows` рядками. */
+  const planOn = (
+    rows: number,
+    more: (url: string) => Promise<void> = async () => {}
+  ) =>
+    inTarget(EMPTY, async (url) => {
+      await establish(url, before)
+      await query(
+        url,
+        `insert into app.cases select gen_random_uuid(), 'case ' || n, n from generate_series(1, ${rows}) n;
+         insert into app.trays select gen_random_uuid(), 'tray ' || n, n from generate_series(2, ${rows}) n;`
+      )
+      await more(url)
+      return fromFile(await planGroup(url, both, group))
+    })
+
+  const target = await planOn(40)
+  const copy = await planOn(1, async (url) => {
+    const base = await planGroup(url, both, group)
+    const hash = fromFile(base).contentHash
+    const other = async (
+      model: CompiledModel,
+      tables: typeof group
+    ): Promise<string> =>
+      fromFile(await planGroup(url, model, tables)).contentHash
+    expect(await other(both, [table("cases", "rank + 1"), group[1]!])).not.toBe(
+      hash
+    )
+    expect(await other(onlyCase, [group[0]!])).not.toBe(hash)
+  })
+  // Кроки, що читають номери, версії й рядки цілі, у плані справді є
+  expect([...new Set(target.steps.map((s) => s.origin))]).toEqual([
+    "group",
+    "engine",
+    "numbering",
+    "versions",
+  ])
+  expect(copy.ledgerHead).not.toBeNull()
+  expect(copy.ledgerHead).not.toBe(target.ledgerHead)
+  expect(copy.planHash).not.toBe(target.planHash)
+  expect(copy.contentHash).toBe(target.contentHash)
+}, 300_000)

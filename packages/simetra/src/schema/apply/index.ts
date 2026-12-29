@@ -293,6 +293,7 @@ export {
   verifyPlanHash,
   type ParsedPlan,
   type PlanArtifact,
+  type PlanDraft,
   type PreservedTable,
   type PromotionSection,
   type SectionTable,
