@@ -202,6 +202,24 @@ describe("deferredColumns", () => {
     })
   })
 
+  it("a group table that keeps its name is listed once, by the group", () => {
+    // Marker ще описує стару форму таблиці під тією самою назвою
+    const state = applied(both, { unit: [column("simetra_old_code")] })
+    const [table] = move([
+      {
+        from: "simetra_old_code",
+        to: "simetra_old_code",
+        type: "text",
+        use: "unused",
+        releases: {},
+      },
+    ]).tables
+    const group = { tables: [{ ...table!, from: "unit", to: "unit" }] }
+    expect(listed(deferredColumns(state, both, group))).toEqual([
+      "app.unit.simetra_old_code",
+    ])
+  })
+
   it("a dropped table and a column the model describes again give none", async () => {
     const state = applied(both, {
       party: [column("simetra_old_code"), column("code_again")],
