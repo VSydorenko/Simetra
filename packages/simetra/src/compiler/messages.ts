@@ -3354,6 +3354,20 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Fill expression ${p.expression} is not allowed: ${fillProblem(p.reason)}`,
     hint: "A fill expression is one deterministic scalar expression over the columns of its own table, in old names: no subqueries, aggregates without OVER, or other tables, and a window ordered by the table key; the table needs a single-column key. It calls only IMMUTABLE functions of pg_catalog and functions of the model declared IMMUTABLE, the latter qualified with their schema: the step runs with search_path = pg_catalog, pg_temp. Transaction time (now(), current_timestamp, 'now'::timestamptz) is allowed except in a repair, that is, a mapped target written other than coalesce(<its column>, <value>), and a repair casts to a date or time type only a plain string literal.",
   },
+  "promote.owner-value-derived": {
+    message: (p) =>
+      `The group description gives a value to ${p.column} of the tabular section from ${p.table}, and the platform derives that value itself: ${
+        p.value === "scope"
+          ? "a row takes its scope from the new row of its owner"
+          : p.value === "owner"
+            ? "the table has exactly one foreign key to the primary key of the owner's table, and that key names the owner"
+            : "it numbers the rows of each owner"
+      }`,
+    hint: (p) =>
+      p.value === "lineNumber"
+        ? "A derived value has one source. Remove the value from the description and name the order of the rows instead: the old columns with a direction."
+        : "A derived value has one source. Remove the value from the description.",
+  },
   "promote.debt-text-reference": {
     message: (p) =>
       `${p.identity} at line ${p.line} is verbatim SQL that reads a promoted table, and its text does not follow the promotion`,

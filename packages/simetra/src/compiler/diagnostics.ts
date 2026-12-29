@@ -384,6 +384,7 @@ export const COMPILER_RULES = [
   "promote.default-unplaced",
   "promote.fill-missing",
   "promote.expression-invalid",
+  "promote.owner-value-derived",
   "promote.debt-text-reference",
   "promote.text-conflict",
   "promote.property-not-equivalent",
