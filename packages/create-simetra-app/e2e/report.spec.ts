@@ -904,10 +904,12 @@ for (const width of [1280, 390])
       await tab("Порядок")
       await choose("+ Поле чи показник…", "Кількість")
       await tab("Відбір")
-      await window.getByRole("button", { name: /^Товар: / }).click()
-      await page.getByRole("combobox", { name: "Умова" }).click()
+      await window.getByRole("combobox", { name: /^Умова: Товар/ }).click()
       await page.getByRole("option", { name: "крім" }).click()
-      await page.getByRole("combobox", { name: "Товар" }).fill("Гайка")
+      await window.getByRole("button", { name: /^Товар: / }).click()
+      await page
+        .getByRole("combobox", { name: "Товар", exact: true })
+        .fill("Гайка")
       await page.getByRole("option", { name: "Гайка" }).click()
       await page.getByRole("button", { name: "Застосувати" }).click()
       await tab("Оформлення")
@@ -935,7 +937,7 @@ for (const width of [1280, 390])
       await open()
       await tab("Відбір")
       await expect(window.getByRole("button", { name: /^Товар: / })).toHaveText(
-        "Товар: крім Гайка"
+        "Товар: Гайка"
       )
       // «Назад» закриває вікно, а не звіт; зі зміною — спершу питає.
       const address = page.url()
@@ -1146,9 +1148,78 @@ for (const width of [1280, 390])
     }
   })
 
+for (const width of [1280, 390])
+  test(`what a field has of its own: an order and a filter; any field for a number (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(
+      browser,
+      app,
+      app.users.b.cookie,
+      width < 760 ? { hasTouch: true, isMobile: true } : {}
+    )
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await choosePeriod(page, "01.03.2025", "31.12.2025")
+      const structure = structureOf(page)
+      const { window, choice } = structure
+      await page.getByRole("button", { name: "Налаштування…" }).click()
+      await structure.select("Клієнт")
+      await window
+        .getByRole("combobox", { name: "Упорядкувати «Клієнт»" })
+        .click()
+      await page
+        .getByRole("option", { name: "Кількість: спершу більші" })
+        .click()
+      await structure.select("Товар")
+      await window.getByRole("tab", { name: "Відбір" }).click()
+      await window
+        .locator('[data-action="add-filter"]')
+        .filter({ visible: true })
+        .click()
+      await structure.take("Товар")
+      await window
+        .getByRole("button", { name: /^Товар: / })
+        .filter({ visible: true })
+        .click()
+      await page
+        .getByRole("combobox", { name: "Товар", exact: true })
+        .fill("Болт")
+      await page.getByRole("option", { name: "Болт" }).click()
+      await page.getByRole("button", { name: "Застосувати" }).click()
+      await window.getByRole("button", { name: "Сформувати" }).click()
+      await expect(window).toHaveCount(0)
+      // Відбір поля звужує лише його рядки: число клієнта те саме.
+      await expect
+        .poll(async () => (await lines(page)).slice(0, 2))
+        .toEqual(["ТОВ «Гранд-Буд»|12,000", "Болт|7,000"])
+      expect((await lines(page)).join()).not.toContain("Гайка")
+
+      await page
+        .locator("[data-scroll=sheet] [data-row-key]")
+        .first()
+        .getByText("12,000")
+        .click()
+      await page.getByRole("menuitem", { name: /^Розшифрувати/ }).click()
+      await page.getByRole("button", { name: "Інше поле…" }).click()
+      await choice.getByRole("searchbox").fill("країна клієнт")
+      await structure.take("Клієнт.Країна")
+      await expect
+        .poll(() => lines(page))
+        .toEqual(["Україна|12,000", "Разом|12,000"])
+    } finally {
+      await context.close()
+    }
+  })
+
 /** Чистить за собою: збережений варіант бачать і сусідні перевірки. */
 for (const width of [1280, 390])
-  test(`a field behind a reference: found, formed, saved (${width} px)`, async ({
+  test(`a field behind a reference: found, formed, saved, filtered by (${width} px)`, async ({
     app,
     browser,
   }) => {
@@ -1199,6 +1270,27 @@ for (const width of [1280, 390])
       await page.waitForSelector("html[data-hydrated]")
       await form(page)
       await expect.poll(sorted).toEqual(ALL.toSorted())
+
+      // Відбір за тим самим шляхом: значення вибирають із довідника за ним.
+      await page.getByRole("button", { name: "Налаштування…" }).click()
+      await window
+        .locator('[data-action="add-filter"]')
+        .filter({ visible: true })
+        .click()
+      await choice.getByRole("searchbox").fill("країна клієнт")
+      await structure.take("Клієнт.Країна")
+      await window
+        .getByRole("button", { name: /^Клієнт\.Країна: / })
+        .filter({ visible: true })
+        .click()
+      await page
+        .getByRole("combobox", { name: "Клієнт.Країна", exact: true })
+        .fill("Укр")
+      await page.getByRole("option", { name: "Україна" }).click()
+      await page.getByRole("button", { name: "Застосувати" }).click()
+      await window.getByRole("button", { name: "Сформувати" }).click()
+      await expect(window).toHaveCount(0)
+      await expect.poll(sorted).toEqual([...UKRAINE, "Разом|12,000"].toSorted())
       await more("Видалити варіант…")
       await page.getByRole("button", { name: "Видалити", exact: true }).click()
     } finally {

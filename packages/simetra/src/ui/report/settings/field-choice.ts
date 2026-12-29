@@ -19,6 +19,8 @@ import type { StructureField } from "./structure"
  * для розгорнутого поля, тож кола посилань не шкодять.
  */
 
+const WAY = "/"
+
 /** One line of the choice of a field. */
 export interface FieldChoice {
   /** The place in the tree: the ids of the way, or the standard field. */
@@ -39,6 +41,10 @@ export interface FieldChoice {
   /** Whether there is something inside; the period opens its steps. */
   readonly isOpenable: boolean
 }
+
+/** Whether the field is an attribute behind a reference, not a dimension itself. */
+export const isThrough = ({ key }: Pick<FieldChoice, "key">) =>
+  key.includes(WAY)
 
 export interface FieldChoiceOptions extends ReportOf {
   /** `reportColumns` of the report. */
@@ -75,7 +81,6 @@ export interface FieldChoices {
 
 // Місяць — найчастіший, день — найрідший: порядок макета.
 const STEPS: readonly ReportPeriodStep[] = ["month", "quarter", "year", "day"]
-const WAY = "/"
 // Чим запис називають — спершу, що про нього веде система, — наприкінці.
 const FIRST: readonly string[] = ["code", "number", "date", "description"]
 const LAST: readonly string[] = ["deletionMark", "createdAt", "updatedAt"]

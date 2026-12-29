@@ -1,12 +1,19 @@
 import {
+  reportGroupKey,
   reportNodes,
   reportPlace,
-  reportStandardFieldOf,
+  reportTimeNode,
   type ReportLook,
+  type ReportNode,
   type ReportSettings,
 } from "simetra/model"
 import type { ReportChoice } from "simetra/data/react"
-import { structureOf, type StructureChange } from "./structure"
+import {
+  structureOf,
+  withNode,
+  type StructureChange,
+  type StructureItem,
+} from "./structure"
 
 /*
  * Копія налаштувань, яку міняє вікно: чисті функції без React. Звіт дістає її
@@ -20,7 +27,7 @@ export interface SettingsDraft {
   readonly look: Required<ReportLook>
 }
 
-type Order = NonNullable<ReportSettings["order"]>
+export type Order = NonNullable<ReportSettings["order"]>
 
 /** Без порожнього переліку: варіант його теж не має, і текст був би іншим. */
 function withOrder(settings: ReportSettings, order: Order): ReportSettings {
@@ -41,15 +48,18 @@ export const setOrder = (
 })
 
 type Part = ReportSettings["parts"][number]
-/** The fields of every table, each once: what can be ordered by. */
-export const groupedFields = ({ settings }: SettingsDraft): string[] => [
+/** The fields of one table, each once. */
+export const fieldsOf = ({ rows, cols }: Pick<Part, "rows" | "cols">) => [
   ...new Set(
-    settings.parts.flatMap(({ rows, cols }) =>
-      [...reportNodes(rows), ...reportNodes(cols)].map(
-        ({ chain }) => chain.at(-1)!.field
-      )
+    [...reportNodes(rows), ...reportNodes(cols)].map(
+      ({ chain }) => chain.at(-1)!.field
     )
   ),
+]
+
+/** The fields of every table, each once: what can be ordered by. */
+export const groupedFields = ({ settings }: SettingsDraft): string[] => [
+  ...new Set(settings.parts.flatMap(fieldsOf)),
 ]
 
 /** Порядок за полем, за яким уже не групує жодна таблиця, нічого не впорядковує. */
@@ -103,19 +113,91 @@ function changePart(
 export function setStructure(
   draft: SettingsDraft,
   { parts, selected }: StructureChange,
-  isNew: boolean
+  /** Given when the selected field has just come: what is a measure. */
+  isMeasure?: (id: string) => boolean
 ): SettingsDraft {
   const next = setParts(draft, parts)
-  const item = isNew ? structureOf(parts).get(selected) : undefined
-  // Рядки періоду й документа стоять за часом: у ньому наростає залишок. Колонок
-  // показник не впорядковує, а порядок спільний для всіх таблиць; власного
-  // порядку частини він не міняв би.
-  return item?.kind === "field" &&
-    item.side === "rows" &&
-    reportStandardFieldOf(item.field.field) !== undefined &&
-    parts[item.at]!.order === undefined
-    ? setOrder(next, [])
-    : next
+  if (isMeasure === undefined) return next
+  const item = structureOf(parts).get(selected)
+  if (
+    item?.kind !== "field" ||
+    item.side !== "rows" ||
+    item.field.order !== undefined
+  )
+    return next
+  // Рядки періоду й документа стоять за часом: у ньому наростає залишок. Порядок
+  // людини лишається, свій дістає лише нове поле.
+  // Порядок поля, у якому стоїть нове, діє лише на рядки того поля.
+  const { order } = reportPlace(next.settings, item.at)
+  const timed = reportTimeNode(item.field, order, isMeasure)
+  return timed === item.field
+    ? next
+    : setParts(next, withNode(parts, item, timed))
+}
+
+type Filters = readonly SettingsDraft["off"][number][]
+
+const some = <T>(list: readonly T[]): T[] | undefined =>
+  list.length === 0 ? undefined : [...list]
+
+/** The filters of the whole report, in force and switched off. */
+export function setFilters(
+  draft: SettingsDraft,
+  filters: Filters,
+  off: Filters
+): SettingsDraft {
+  const { filters: before, order, ...settings } = draft.settings
+  void before
+  return {
+    ...draft,
+    // Порядок ключів — як у `reportStartSettings`: налаштування рівняють текстом.
+    settings: {
+      ...settings,
+      ...(filters.length === 0 ? {} : { filters: [...filters] }),
+      ...(order === undefined ? {} : { order }),
+    },
+    off: [...off],
+  }
+}
+
+/** The filters of one table, added to those of the whole report. */
+export const setPartFilters = (
+  draft: SettingsDraft,
+  part: number,
+  filters: Filters,
+  off: Filters
+): SettingsDraft =>
+  changePart(draft, part, { filters: some(filters), off: some(off) })
+
+/** The order of one table; `undefined` — the shared one again. */
+export const setPartOrder = (
+  draft: SettingsDraft,
+  part: number,
+  order: Order | undefined
+): SettingsDraft => changePart(draft, part, { order: order && [...order] })
+
+/** The rules of one table, over those of the whole report. */
+export const setPartRules = (
+  draft: SettingsDraft,
+  part: number,
+  format: readonly LookRule[]
+): SettingsDraft => changePart(draft, part, { format: some(format) })
+
+/** What a field has of its own; `undefined` takes it away. */
+export type FieldOwn = {
+  readonly [K in "order" | "filters" | "off" | "format"]?:
+    NonNullable<ReportNode[K]> | undefined
+}
+
+export const setFieldOwn = (
+  draft: SettingsDraft,
+  item: Extract<StructureItem, { kind: "field" }>,
+  own: FieldOwn
+): SettingsDraft => {
+  const next: ReportNode = { ...item.field, ...own }
+  for (const key of ["order", "filters", "off", "format"] as const)
+    if (next[key]?.length === 0) delete next[key]
+  return setParts(draft, withNode(draft.settings.parts, item, next))
 }
 
 /** The title of one table; an empty one gives the name of its fields back. */
@@ -158,31 +240,7 @@ export const setView = (
   look: { ...draft.look, view: { ...draft.look.view, ...view } },
 })
 
-type Filters = SettingsDraft["off"]
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-
-/** The settings without one filter, in force or switched off. */
-export function removeFilter(
-  draft: SettingsDraft,
-  filter: Filters[number]
-): SettingsDraft {
-  const { filters = [], order, ...settings } = draft.settings
-  const without = (list: Filters) => {
-    const at = list.findIndex((one) => same(one, filter))
-    return at < 0 ? list : list.filter((_, i) => i !== at)
-  }
-  const kept = without(filters)
-  return {
-    ...draft,
-    // Порядок ключів — як у `reportStartSettings`: налаштування рівняють текстом.
-    settings: {
-      ...settings,
-      ...(kept.length === 0 ? {} : { filters: kept }),
-      ...(order === undefined ? {} : { order }),
-    },
-    off: kept === filters ? without(draft.off) : draft.off,
-  }
-}
 
 /** `usual` — the order of the screen without a change: a field comes back to it. */
 export const setScreen = (
@@ -242,6 +300,79 @@ export function withRule(
   return setRule(format, rule, !format.some((one) => sameRule(one, rule)))
 }
 
-/** The copy with the rule in force. */
-export const addRule = (draft: SettingsDraft, rule: LookRule): SettingsDraft =>
-  setRules(draft, setRule(draft.look.format, rule, true))
+/**
+ * Where rules are kept: the path of a table or of a field in the settings, such as
+ * `["parts", 0, "rows", 1]`; `[]` — the look of the whole report.
+ */
+export type RulesPlace = readonly PropertyKey[]
+
+/** The settings with other rules in one table or in one field. */
+export function withRulesIn(
+  settings: ReportSettings,
+  at: RulesPlace,
+  change: (rules: readonly LookRule[]) => readonly LookRule[]
+): ReportSettings {
+  const walk = (one: unknown, [key, ...rest]: RulesPlace): unknown => {
+    if (key === undefined) {
+      const { format, ...own } = one as Pick<ReportNode, "format">
+      const next = change(rulesOf({ format }))
+      return next.length === 0 ? own : { ...own, format: [...next] }
+    }
+    return Array.isArray(one)
+      ? one.map((each, i) => (i === key ? walk(each, rest) : each))
+      : {
+          ...(one as object),
+          [key]: walk((one as Record<PropertyKey, unknown>)[key], rest),
+        }
+  }
+  return walk(settings, at) as ReportSettings
+}
+
+/**
+ * Whether the place is the same in both: the same fields in the whole table, for a
+ * list and a table have no name to be told by.
+ */
+export function hasSamePlace(
+  a: ReportSettings,
+  b: ReportSettings,
+  at: RulesPlace
+): boolean {
+  const shape = ({ parts }: ReportSettings) => {
+    const part = parts[Number(at[1])]
+    return (
+      part &&
+      JSON.stringify(
+        [part.rows, part.cols].map(
+          (nodes) =>
+            nodes &&
+            reportNodes(nodes).map(({ node, chain }) => [
+              node,
+              reportGroupKey(chain.at(-1)!),
+            ])
+        )
+      )
+    )
+  }
+  return at.length === 0 || (!!shape(a) && shape(a) === shape(b))
+}
+
+/** Правила місця: схема їх уже судила, а тип значення в ній ширший. */
+export const rulesOf = ({
+  format = [],
+}: Pick<ReportNode, "format">): readonly LookRule[] =>
+  format as readonly LookRule[]
+
+/** The copy with the rule in force for the item: the report, a table or a field. */
+export function withRuleAt(
+  draft: SettingsDraft,
+  item: StructureItem | undefined,
+  rule: LookRule
+): SettingsDraft {
+  if (item?.kind === "part")
+    return setPartRules(draft, item.at, setRule(rulesOf(item.part), rule, true))
+  if (item?.kind === "field")
+    return setFieldOwn(draft, item, {
+      format: setRule(rulesOf(item.field), rule, true),
+    })
+  return setRules(draft, setRule(draft.look.format, rule, true))
+}

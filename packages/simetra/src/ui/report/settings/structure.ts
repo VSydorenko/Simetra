@@ -173,11 +173,25 @@ export interface StructureChange {
   readonly selected: string
 }
 
+/** Ключі вузла в порядку схеми: збережене налаштування рівняють і текстом. */
+function inOrder(node: ReportNode): ReportNode {
+  const { field, step, rows, order, filters, off, format, ...own } = node
+  return {
+    field,
+    ...(step === undefined ? {} : { step }),
+    ...(rows === undefined ? {} : { rows }),
+    ...(order === undefined ? {} : { order }),
+    ...(filters === undefined ? {} : { filters }),
+    ...(off === undefined ? {} : { off }),
+    ...(format === undefined ? {} : { format }),
+    // Ключ місця в дереві — символ: він їде далі з вузлом.
+    ...own,
+  }
+}
+
 /** Поле без дітей не має й ключа `rows`: форма листка одна. */
 function withRows(node: ReportNode, rows: readonly ReportNode[]): ReportNode {
-  const next = { ...node, rows: [...rows] }
-  if (rows.length === 0) delete (next as Partial<ReportNode>).rows
-  return next
+  return inOrder({ ...node, rows: rows.length === 0 ? undefined : [...rows] })
 }
 
 /** Сусіди з місцем `node`, змінені на `change`; решта дерева та сама. */
@@ -212,6 +226,16 @@ function inPart(
       : part
   )
 }
+
+/** The same tree with another field in the place of the item, its children too. */
+export const withNode = (
+  parts: StructureParts,
+  item: Pick<FieldItem, "at" | "side" | "node">,
+  node: ReportNode
+): StructureParts =>
+  inPart(parts, item, item.node.slice(0, -1), (list) =>
+    list.map((one, i) => (i === item.node.at(-1) ? inOrder(node) : one))
+  )
 
 /** Поле й те, у якому воно стоїть, міняються місцями; діти лишаються на рівнях. */
 const exchanged = (outer: ReportNode, at: number): ReportNode => {
@@ -366,9 +390,21 @@ export function structureWith(
         if (i !== at) return one
         if (insert === "above") return withRows(node, [one])
         // Ключ і діти лишаються: замінюють поле, а не місце в дереві.
-        const { step: before, ...kept } = one
-        void before
-        return { ...kept, ...group }
+        const next = { ...one, field, step }
+        if (field === one.field) return inOrder(next)
+        // Порядок і правила за полем, якого тут уже немає, нічого не роблять, а
+        // відбір далі звужує рядки: його лишаємо людині.
+        const order = one.order?.filter(({ by }) => by !== one.field)
+        const format = one.format?.filter(
+          ({ when }) => when.attribute !== one.field
+        )
+        delete next.order
+        delete next.format
+        return inOrder({
+          ...next,
+          ...(order?.length ? { order } : {}),
+          ...(format?.length ? { format } : {}),
+        })
       })
     ),
     selected: insert === "above" ? selected : key,

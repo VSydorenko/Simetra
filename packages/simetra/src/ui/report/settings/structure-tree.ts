@@ -228,6 +228,10 @@ export function StructureTree(props: {
                     : "report.hintAddTable"
                 )
       case "remove": {
+        if (item.kind === "part" && parts.length === 1)
+          return message("report.lastPart")
+        if (item.kind === "report" || item.kind === "side")
+          return message(WORDS.remove)
         const inside =
           item.kind === "field"
             ? fieldsInside(item.field)

@@ -23,7 +23,9 @@ import { ITEM_SIGNS, type StructureFace } from "./structure-tree"
 import { useGroupTitles, useReportOf, type TableName } from "./tab-parts"
 
 /** The fields a person may take, by the rights of the moment. */
-export function useFieldChoices({ entry }: ReportScreen): FieldChoices {
+export function useFieldChoices({
+  entry,
+}: Pick<ReportScreen, "entry">): FieldChoices {
   const options = useTextOptions()
   const of = useReportOf({ entry })
   return useMemo(() => {
@@ -43,7 +45,7 @@ export function useFieldChoices({ entry }: ReportScreen): FieldChoices {
 
 /** How the tree calls every item, with its sign and its refusal. */
 export function useStructureFaces(
-  screen: ReportScreen,
+  screen: Pick<ReportScreen, "entry">,
   choices: FieldChoices,
   names: readonly TableName[],
   parts: StructureParts,

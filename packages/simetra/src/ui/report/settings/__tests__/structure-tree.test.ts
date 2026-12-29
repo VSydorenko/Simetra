@@ -130,6 +130,17 @@ describe("the structure", () => {
     expect(o.status()).toBe("Taken away: Product")
   })
 
+  it("the only list or table is not taken away, and that is said", async () => {
+    const o = open([{ rows: [node(1)] }])
+    await wait()
+    fireEvent.click(o.row("Part 1"))
+    await wait()
+    expect(o.button("remove").getAttribute("aria-disabled")).toBe("true")
+    expect(o.button("remove").getAttribute("aria-label")).toBe(
+      en["report.lastPart"]
+    )
+  })
+
   it("a move the report would not take is off and says why", async () => {
     // Сусіди з тим самим полем — можна, а одне в одному вже ні.
     const o = open([{ rows: [node(1), node(1)] }])
@@ -217,6 +228,7 @@ describe("the choice of a field", () => {
   }
   async function choose() {
     const taken: string[] = []
+    const asked: string[] = []
     let closed = 0
     render(
       createElement(
@@ -224,7 +236,10 @@ describe("the choice of a field", () => {
         { locale: "en" },
         createElement(FieldWindow, {
           ...{ title: "Add a field", choices: CHOICES },
-          refusalOf: ({ key }) => (key === "product" ? "Taken." : undefined),
+          refusalOf: ({ key }) => {
+            asked.push(key)
+            return key === "product" ? "Taken." : undefined
+          },
           onTake: ({ key }) => void taken.push(key),
           onClose: () => void closed++,
         })
@@ -236,7 +251,7 @@ describe("the choice of a field", () => {
     )!
     const input = window.querySelector("input")!
     return {
-      ...{ window, input, taken, closed: () => closed },
+      ...{ window, input, taken, asked, closed: () => closed },
       take: window.querySelector<HTMLElement>('[data-action="take"]')!,
       rows: () =>
         [...window.querySelectorAll(".simetra-tree__name")].map(
@@ -265,6 +280,8 @@ describe("the choice of a field", () => {
       await wait()
     }
     expect(o.taken).toEqual(["client/country"])
+    // Причину рахують раз на рядок, а не на кожен крок стрілки.
+    expect(o.asked).toHaveLength(new Set(o.asked).size)
   })
 
   it("the search shows the whole way and says when there is nothing", async () => {
