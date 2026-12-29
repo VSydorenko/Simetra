@@ -379,7 +379,13 @@ describe("mode codeSnapshot", () => {
       field(tx, () => new Promise(() => {}))
     )
     await vi.advanceTimersByTimeAsync(15_000)
-    expect(await failureOf(result)).toEqual({ code: "command.timeout" })
+    // Завислий виклик — «pending», а не завислий тест.
+    const pending = new Promise((resolve) =>
+      setImmediate(() => resolve("pending"))
+    )
+    expect(await Promise.race([failureOf(result), pending])).toEqual({
+      code: "command.timeout",
+    })
     expect(db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
   })
 })
