@@ -3135,16 +3135,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `An agent session never reaches an adopted table, and the policy that closes it to agents works only with row-level security on. Fix every such table in the database, in one of two ways. To keep the access of everyone who has it now, run this transaction: ${p.fix} Policies already on the table start to act as well. Never enable row-level security without a policy: people lose every row of the table. If these roles do not need the table, revoke their privileges instead: ${p.revoke} Then run simetra introspect, simetra plan and simetra apply. Only after that apply can simetra promote turn the table into a kind, one table at a time.`,
   },
   "customTable.reference-unreadable": {
-    en: (p) =>
+    message: (p) =>
       `Commands cannot see any row of ${p.table}, so every new value of ${p.references} is refused with command.invalid`,
-    uk: (p) =>
-      `Команди не бачать жодного рядка ${p.table}, тож кожне нове значення ${p.references} дістане відмову command.invalid`,
-    hint: {
-      en: (p) =>
-        `A command checks a reference as the role simetra_command, and no permissive SELECT policy of the table applies to that role. The platform grants SELECT itself; the application decides which rows are visible. ${p.policies === "" ? `Add a policy with the condition that people read the table by: ${p.create}` : `Add simetra_command to the TO list of the policy people read the table by: ${p.policies}. Or add a separate one: ${p.create}`} If the condition reads another table, put that query into a policy function: simetra_command has no SELECT on the other table.`,
-      uk: (p) =>
-        `Команда перевіряє посилання роллю simetra_command, а жодна дозвільна політика SELECT таблиці цієї ролі не стосується. SELECT платформа дає сама; які рядки видно, вирішує застосунок. ${p.policies === "" ? `Додайте політику з умовою, за якою таблицю читають люди: ${p.create}` : `Додайте simetra_command до переліку TO політики, за якою таблицю читають люди: ${p.policies}. Або додайте окрему: ${p.create}`} Якщо умова читає іншу таблицю, винесіть цей запит у функцію політики: SELECT на іншу таблицю simetra_command не має.`,
-    },
+    hint: (p) =>
+      `A command checks a reference as the role simetra_command, and no permissive SELECT policy of the table applies to that role. The platform grants SELECT itself; the application decides which rows are visible. ${p.policies === "" ? `Add a policy with the condition that people read the table by: ${p.create}` : `Add simetra_command to the TO list of the policy people read the table by: ${p.policies}. Or add a separate one: ${p.create}`} If the condition reads another table, put that query into a policy function: simetra_command has no SELECT on the other table.`,
   },
   "customTable.sql-form": {
     message: (p) =>
