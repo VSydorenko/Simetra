@@ -824,6 +824,7 @@ interface Written<F, O, R> {
 }
 
 interface PlacedNode<F, O, R> extends Omit<Written<F, O, R>, "measures"> {
+  field?: string | undefined
   rows?: readonly PlacedNode<F, O, R>[] | undefined
 }
 
@@ -922,15 +923,23 @@ export function reportPlace<F, O, R>(
 /**
  * Every list of measures, filters, order and rules of look the settings write, also
  * one that acts nowhere: the shared ones with an empty path, then those of each
- * part followed by those of its fields, of the rows first.
+ * part followed by those of its fields, of the rows first. `field` — the field
+ * whose own they are.
  */
 export function reportWritten<F, O, R>(
   body: PlacedBody<F, O, R>
-): (Written<F, O, R> & { at: Path })[] {
+): (Written<F, O, R> & { at: Path; field?: string | undefined })[] {
   const lists = (
-    { measures, filters, off, order, format }: Written<F, O, R>,
+    {
+      measures,
+      filters,
+      off,
+      order,
+      format,
+      field,
+    }: Written<F, O, R> & { field?: string | undefined },
     at: Path
-  ) => ({ at, measures, filters, off, order, format })
+  ) => ({ at, field, measures, filters, off, order, format })
   return [
     lists(body, []),
     ...body.parts.flatMap((part, p) => [

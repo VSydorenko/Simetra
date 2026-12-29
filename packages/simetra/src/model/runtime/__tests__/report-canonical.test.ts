@@ -43,6 +43,12 @@ const eq = (attribute: string) => ({
   op: "eq" as const,
   value: "a",
 })
+/** Своє поля, де кожен перелік називає поле `ref`. */
+const ownOf = (ref: string) => ({
+  order: [{ by: ref, direction: "asc" as const }],
+  off: [{ where: { not: eq(ref) } }],
+  format: [{ when: eq(ref), style: "green" as const }],
+})
 /** Вибране, де кожен перелік називає поле `ref`. */
 const choiceOf = (ref: string) => ({
   settings: {
@@ -51,12 +57,18 @@ const choiceOf = (ref: string) => ({
     parts: [
       {
         title: "Kept",
-        rows: [{ field: STORE, rows: [{ field: ref }] }],
+        rows: [
+          {
+            field: STORE,
+            rows: [{ field: ref, ...ownOf(ref) }],
+          },
+        ],
+        format: ownOf(ref).format,
         filters: [{ where: { and: [eq(STORE), { not: eq(ref) }] } }],
         order: [{ by: ref, direction: "asc" as const }],
         off: [{ where: eq(ref) }],
       },
-      { rows: [], cols: [{ field: ref }], measures: [SUM] },
+      { rows: [], cols: [{ field: ref, ...ownOf(ref) }], measures: [SUM] },
     ],
     measures: [SUM],
     filters: [{ where: { or: [eq(ref), eq(STORE)] } }],

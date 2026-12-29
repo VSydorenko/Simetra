@@ -6,11 +6,14 @@ import { fittingReportChoice, type ReportVariantBody } from "../report-variant"
 import { catalogEntryAttribute } from "./entries"
 // Тіло, яке вже лежить у базах: новий вигляд форми мусить його читати.
 import sample from "./samples/report-variant.1.json"
+import sampleOfOwn from "./samples/report-variant.1.own.json"
 
 const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
 const [CLIENT, DAY, STORE, MANAGER] = [id(1), id(2), id(3), id(4)]
 const [SUM, COUNT] = [id(5), id(6)]
 const BODY = sample as ReportVariantBody
+/** Своє в кожного поля й правила частини; старе тіло вище лишається, як було. */
+const OWN = sampleOfOwn as ReportVariantBody
 
 type Part = ReportVariantBody["settings"]["parts"][number]
 type Report = Pick<
@@ -70,6 +73,16 @@ describe("a saved body", () => {
       ...{ settings: BODY.settings, off: BODY.off, look: BODY.look },
     })
     expect(rest).toEqual({
+      ...{ gone: [], moved: new Map(), stuck: [], isEmpty: false },
+    })
+  })
+
+  it("is read whole with what its fields have of their own", () => {
+    expect(judgeDocumentBody(sampleOfOwn)).toEqual({ ok: true })
+    const { settings, ...rest } = read(undefined, undefined, OWN)
+    // Текстом: налаштування рівняють текстом.
+    expect(JSON.stringify(settings)).toBe(JSON.stringify(OWN.settings))
+    expect(rest).toMatchObject({
       ...{ gone: [], moved: new Map(), stuck: [], isEmpty: false },
     })
   })
@@ -182,6 +195,146 @@ describe("what the report no longer has", () => {
     const { settings, gone } = read(reportOf(FIELDS, MEASURES, id(11)))
     expect(settings).toEqual({ ...BODY.settings, variant: id(11) })
     expect(gone).toEqual([])
+  })
+})
+
+describe("what a gone field has of its own", () => {
+  type Node = Part["rows"][number]
+  const [PART] = OWN.settings.parts as [Part]
+  const [ROOT] = PART.rows as [Node]
+  const [INNER, CLIENTS] = ROOT.rows as [Node, Node]
+  const [COLUMN] = PART.cols as [Node]
+  /** Тіло з однією частиною: `rows` — її поля. */
+  const withRows = (rows: Node[]): ReportVariantBody => ({
+    ...OWN,
+    settings: { ...OWN.settings, parts: [{ rows }] },
+  })
+  const without = <K extends keyof Node>(node: Node, ...keys: K[]) => {
+    const own = { ...node }
+    for (const key of keys) delete own[key]
+    return own
+  }
+
+  // Мутації (Е6): відбір зникає з вузлом; діти піднялись, і звіт не спинився;
+  // спиняє лише відбір за зниклим полем.
+  it("a filter in force stops the report, whatever it names, and keeps the field", () => {
+    const other = { where: { attribute: CLIENT, op: "isNull" as const } }
+    const node = { ...ROOT, filters: [other] }
+    const got = read(undefined, lacking(STORE), withRows([node]))
+    expect(got.stuck).toEqual([other])
+    const [kept] = got.settings.parts[0]!.rows
+    expect(kept).toMatchObject({ field: STORE, rows: ROOT.rows })
+    expect(got.stuck[0]).toBe(kept!.filters![0])
+    expect([got.gone, got.isEmpty]).toEqual([[STORE], false])
+    // Ще раз над уже прочитаним: сховище судить вибране щоразу наново.
+    const again = fittingReportChoice(reportOf(), lacking(STORE), got)
+    expect(again.stuck).toEqual([other])
+    expect(again.settings).toEqual(got.settings)
+  })
+
+  it("without one the fields inside take its place, each with its own", () => {
+    const node = without(ROOT, "filters")
+    const got = read(undefined, lacking(STORE), withRows([node]))
+    expect(got.settings.parts[0]!.rows).toEqual([INNER, CLIENTS])
+    // Вимкнені відбори зниклого поля чисел не міняли: пішли разом із ним.
+    expect([got.stuck, got.gone]).toEqual([[], [STORE]])
+    const empty = { ...ROOT, filters: [] }
+    expect(read(undefined, lacking(STORE), withRows([empty])).settings).toEqual(
+      got.settings
+    )
+  })
+
+  it("so in the columns", () => {
+    const got = read(undefined, lacking(DAY), OWN)
+    expect(got.stuck).toEqual(COLUMN.filters)
+    expect(got.settings.parts[0]!.cols![0]).toMatchObject({ field: DAY })
+  })
+
+  // Мутація: своє в полі читають як є.
+  it("a gone member leaves the order, the look and the switched off filters of a field", () => {
+    const columns = lacking(MANAGER, DAY)
+    const node = {
+      ...without(ROOT, "rows", "filters"),
+      order: [...ROOT.order!, { by: MANAGER, direction: "asc" as const }],
+    }
+    const { settings, gone, stuck } = read(
+      reportOf(FIELDS, [MEASURES[1]!]),
+      columns,
+      {
+        ...OWN,
+        settings: {
+          ...OWN.settings,
+          parts: [{ rows: [node], format: PART.format! }],
+        },
+      }
+    )
+    expect(settings.parts).toEqual([
+      {
+        rows: [
+          {
+            field: STORE,
+            order: [{ by: STORE, direction: "asc" }],
+            off: [ROOT.off![0]],
+            format: [ROOT.format![1]],
+          },
+        ],
+        format: [],
+      },
+    ])
+    expect(new Set(gone)).toEqual(new Set([SUM, MANAGER, DAY]))
+    expect(stuck).toEqual([])
+  })
+
+  it("a filter of a field that does not hold stops the report in its place", () => {
+    const { stuck, settings } = read(undefined, lacking(MANAGER), {
+      ...withRows([without(ROOT, "rows")]),
+    })
+    expect(stuck).toEqual([ROOT.filters![0]])
+    expect(settings.parts[0]!.rows).toEqual([
+      { ...without(ROOT, "rows"), off: ROOT.off },
+    ])
+  })
+
+  it("a replaced field and measure take all of it along", () => {
+    const [NEW, AREA] = [id(7), id(8)]
+    const report = reportOf(
+      [
+        ...FIELDS.filter(({ id: one }) => one !== STORE),
+        { id: AREA, name: "area", replaces: [STORE] },
+      ],
+      [{ id: NEW, name: "sum", replaces: [SUM] }, MEASURES[1]!]
+    )
+    const columns = new Map(lacking(STORE)).set(AREA, COLUMNS.get(STORE)!)
+    const { settings, stuck, gone } = read(report, columns, OWN)
+    const moved = JSON.parse(
+      JSON.stringify(OWN.settings).replaceAll(STORE, AREA).replaceAll(SUM, NEW)
+    ) as unknown
+    expect(settings).toEqual(moved)
+    expect([stuck, gone]).toEqual([[], []])
+  })
+
+  // Мутація: повтор предка зникає разом зі своїм відбором.
+  it("a field that repeats the one above after a replacement keeps its filter in sight", () => {
+    const report = reportOf([
+      { id: STORE, name: "store", replaces: [MANAGER] },
+      ...FIELDS.slice(0, 2),
+    ])
+    const inner = { field: MANAGER, rows: [{ field: DAY }] }
+    const rowsOf = (more: Partial<Node>) =>
+      read(
+        report,
+        lacking(MANAGER),
+        withRows([{ field: STORE, rows: [{ ...inner, ...more }] }])
+      )
+    const { filters } = COLUMN
+    const held = rowsOf({ filters })
+    expect([held.stuck, held.isEmpty]).toEqual([filters, false])
+    expect(held.settings.parts[0]!.rows).toEqual([
+      { field: STORE, rows: [{ ...inner, filters }] },
+    ])
+    expect(rowsOf({}).settings.parts[0]!.rows).toEqual([
+      { field: STORE, rows: [{ field: DAY }] },
+    ])
   })
 })
 
