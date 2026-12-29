@@ -14,8 +14,7 @@ export {
 } from "./diagnostics"
 export {
   MESSAGES,
-  localize,
-  type Locale,
+  renderMessage,
   type MessageEntry,
   type OutOfScopeReason,
 } from "./messages"

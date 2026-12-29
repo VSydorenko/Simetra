@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, type CompiledModel } from "simetra/compiler"
 import type { LockAction } from "simetra/model"
-import { hasEmptySearchPath, pinnedSettingProblem } from "../sql/closed-forms"
+import { hasEmptySearchPath } from "../sql/closed-forms"
+import { pinnedSettingsClause } from "../sql/head-settings"
 import { executeGrants } from "../sql/execute-grants"
 import { sha256HexSync } from "../sha256"
 import { publicReadPublishedLayer } from "../../../test/db/public-read-published.support"
@@ -172,7 +173,7 @@ describe("<t>_lock: the shell", () => {
     for (const unit of functionsOf()) {
       expect(unit.sql, unit.name).toContain("SECURITY INVOKER")
       expect(hasEmptySearchPath(unit.tree as never), unit.name).toBe(true)
-      expect(pinnedSettingProblem(unit, []), unit.name).toBeUndefined()
+      expect(unit.sql, unit.name).toContain(pinnedSettingsClause())
       const own = grants.filter((g) => g.includes(`.${unit.name}(`))
       expect(own.sort(), unit.name).toEqual(
         executeGrants(

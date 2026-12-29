@@ -80,7 +80,6 @@ import { buildClientSnapshotUnits } from "./rights/client-snapshot"
 import { buildRequireUnits } from "./rights/require-units"
 import { buildExplainUnits } from "./rights/explain-units"
 import { buildRightsGuardUnits } from "./rights/guard-units"
-import { snapshotExemptWriters } from "./rights/snapshot-exempt-writers"
 import { snapshotSources } from "./rights/snapshot-sources"
 import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
 import {
@@ -184,11 +183,9 @@ import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser } from "./sql/plpgsql"
 import { checkDeclaredForms } from "./sql/declared-forms"
-import { PLATFORM_READ_FUNCTIONS } from "./platform/names"
 import { qualifiedName } from "./sql/identity"
 import { callSites } from "./sql/call-sites"
 import { checkFunctionCallers } from "./sql/function-callers"
-import { checkGeneratedAttributes } from "./sql/generated-calls"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
 import { embedRowRules } from "./sql/row-rule"
@@ -1187,11 +1184,6 @@ export async function runStages(
         { ...entry }
       )
     ),
-    // Винятки знімка стереже лише знімок актора: без нього запис у
-    // виняток фактів транзакції не зсуває.
-    ...(actorSnapshot
-      ? snapshotExemptWriters(snapshot, sql.units, parse, plpgsql)
-      : []),
   ]
   if (snapshotProblems.length > 0) {
     return {
@@ -1575,20 +1567,6 @@ export async function runStages(
     sqlUnits.filter((unit) => !grants.flagged.has(unit)),
     (unit) => describeGenerated[must(unit.generator)](unit)
   )
-  // Підписи згенерованих функцій відомі лише тут, тож запис `x.f`, що їх
-  // кличе, судиться після генерації; прямий виклик — у стадіях 4 і 5.
-  const attributes = checkGeneratedAttributes(
-    sites,
-    sqlUnits,
-    new Set(
-      [
-        ...PLATFORM_READ_FUNCTIONS,
-        ...(derived ?? []).filter(
-          (f) => f.reads === true || f.membership === true
-        ),
-      ].map((f) => qualifiedName(f.schema, f.name))
-    )
-  )
   // Без функцій прав каталог рантайму порожній для всіх об'єктів: хоста такий
   // проєкт ще не має, тож і губити нічого.
   const modules = rightsFunctions
@@ -1602,7 +1580,6 @@ export async function runStages(
     triggerConflicts.length > 0 ||
     grants.diagnostics.length > 0 ||
     collisions.length > 0 ||
-    attributes.length > 0 ||
     modules.length > 0
   ) {
     return {
@@ -1612,7 +1589,6 @@ export async function runStages(
         ...triggerConflicts,
         ...grants.diagnostics,
         ...collisions,
-        ...attributes,
         ...modules,
       ]),
     }

@@ -40,7 +40,6 @@ import {
   renderCondition,
   rightsPredicates,
 } from "../../src/compiler/rights/predicates"
-import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
 import {
   expectEquivalent,
@@ -532,7 +531,7 @@ describe("dimension value function of a service user", () => {
     )
     files.set(
       "sql/public/region.sql",
-      `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT r.id FROM public.region r $$;`
+      `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT r.id FROM public.region r $$;`
     )
     const result = await compileRights(files)
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])

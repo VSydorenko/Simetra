@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile, localize, type Diagnostic } from "simetra/compiler"
+import { compile, renderMessage, type Diagnostic } from "simetra/compiler"
 import {
   attribute,
   catalog,
@@ -382,7 +382,7 @@ describe("stage 1: files", () => {
         pointer: "/standardAttributeOverrides/a\udc00",
       }),
     ])
-    expect(localize(inKey.diagnostics[0]!, "en").message).toBe(
+    expect(renderMessage(inKey.diagnostics[0]!).message).toBe(
       "Invalid JSON: lone surrogate (RFC 7493 I-JSON)"
     )
   })
@@ -774,34 +774,6 @@ describe("stage 1: strict schemas", () => {
         "/attributes/0/$schema",
         "$schema",
       ],
-    ])
-  })
-
-  it("unknown keys do not shift the Ukrainian text of other schema issues", async () => {
-    // Issue з двома ключами (title) іде перед іншими issue схеми й дає дві
-    // діагностики: український текст має братися за індексом issue.
-    const result = await compile(
-      metaFiles({
-        "project.meta.json": project(),
-        "catalogs/Contract/Contract.meta.json": catalog("Contract", {
-          title: { uk: "Договір", a: 1, b: 2 },
-          descriptionLength: "nine",
-          hierarchyType: "Hex",
-        }),
-      })
-    )
-    const uk = Object.fromEntries(
-      result.diagnostics
-        .filter((d) => d.code === "file.schema")
-        .map((d) => [d.pointer, localize(d, "uk").message])
-    )
-    expect(uk["/descriptionLength"]).toMatch(/очікується число/)
-    expect(uk["/hierarchyType"]).toMatch(
-      /"None"\|"FoldersAndItems"\|"ItemsOnly"/
-    )
-    expect(unknownKeys(result.diagnostics)).toEqual([
-      ["catalogs/Contract/Contract.meta.json", "/title/a", "a"],
-      ["catalogs/Contract/Contract.meta.json", "/title/b", "b"],
     ])
   })
 

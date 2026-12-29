@@ -6,8 +6,6 @@ import {
   buildClientCatalog,
   buildRuntimeCatalog,
   compile,
-  MESSAGES,
-  type Locale,
 } from "simetra/compiler"
 import { renderDesiredState } from "simetra/schema"
 import { readMetadataDir } from "../io/metadata-dir"
@@ -43,7 +41,7 @@ async function outDir(): Promise<string> {
 // Команда компіляції через адаптер, зокрема над цілим референсним доменом — бюджет `TOOL_PIPELINE`
 describe("simetra compile", TOOL_PIPELINE, () => {
   it("reference domain compiles", async () => {
-    const r = await compileCli({ _: [REFERENCE], locale: "en", format: "text" })
+    const r = await compileCli({ _: [REFERENCE], format: "text" })
     expect(r.exitCode).toBe(0)
     expect(r.stdout).toContain("0 error(s)")
   })
@@ -57,7 +55,7 @@ describe("simetra compile", TOOL_PIPELINE, () => {
 
   it("errors give exit code 1 with file:line:col", async () => {
     const dir = await brokenCopy()
-    const r = await compileCli({ _: [dir], locale: "en", format: "text" })
+    const r = await compileCli({ _: [dir], format: "text" })
     expect(r.exitCode).toBe(1)
     const line = r.stdout
       .split("\n")
@@ -73,7 +71,7 @@ describe("simetra compile", TOOL_PIPELINE, () => {
 
   it("json format is the diagnostic list", async () => {
     const dir = await brokenCopy()
-    const r = await compileCli({ _: [dir], locale: "en", format: "json" })
+    const r = await compileCli({ _: [dir], format: "json" })
     const list = JSON.parse(r.stdout) as Record<string, unknown>[]
     expect(Array.isArray(list)).toBe(true)
     const d = list.find((x) => x.code === "identity.id-missing")
@@ -81,25 +79,9 @@ describe("simetra compile", TOOL_PIPELINE, () => {
     expect(d?.range).toBeDefined()
   })
 
-  it("uk locale", async () => {
-    const dir = await brokenCopy()
-    const r = await compileCli({ _: [dir], locale: "uk", format: "json" })
-    const list = JSON.parse(r.stdout) as {
-      code: string
-      message: string
-      params?: Record<string, string | number>
-    }[]
-    const d = list.find((x) => x.code === "identity.id-missing")!
-    expect(d.message).toBe(MESSAGES["identity.id-missing"].uk(d.params ?? {}))
-    expect(d.message).not.toBe(
-      MESSAGES["identity.id-missing"].en(d.params ?? {})
-    )
-  })
-
   it("missing dir gives exit code 2", async () => {
     const r = await compileCli({
       _: [join(await project(), "nope")],
-      locale: "en",
       format: "text",
     })
     expect(r.exitCode).toBe(2)
@@ -111,7 +93,6 @@ describe("simetra compile", TOOL_PIPELINE, () => {
     const r = await compileCli({
       _: [REFERENCE],
       out,
-      locale: "en",
       format: "text",
     })
     expect(r.exitCode).toBe(0)
@@ -137,18 +118,8 @@ describe("simetra compile", TOOL_PIPELINE, () => {
   it("no --out writes nothing", async () => {
     const dir = await project()
     const before = await snapshotOf(dir)
-    await compileCli({ _: [dir], locale: "en", format: "text" })
+    await compileCli({ _: [dir], format: "text" })
     expect(await snapshotOf(dir)).toEqual(before)
-  })
-
-  it("invalid locale gives exit code 2", async () => {
-    const r = await compileCli({
-      _: [REFERENCE],
-      locale: "xx" as Locale,
-      format: "text",
-    })
-    expect(r.exitCode).toBe(2)
-    expect(r.stderr).toContain("--locale")
   })
 
   it("--out with several dirs gives exit code 2 and writes nothing", async () => {
@@ -156,7 +127,6 @@ describe("simetra compile", TOOL_PIPELINE, () => {
     const r = await compileCli({
       _: [REFERENCE, REFERENCE],
       out,
-      locale: "en",
       format: "text",
     })
     expect(r.exitCode).toBe(2)
@@ -167,7 +137,6 @@ describe("simetra compile", TOOL_PIPELINE, () => {
   it("trailing slash does not double the separator", async () => {
     const r = await compileCli({
       _: [`${REFERENCE}/`],
-      locale: "en",
       format: "text",
     })
     expect(r.stdout).not.toContain("//")

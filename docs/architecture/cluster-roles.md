@@ -26,17 +26,17 @@ ADR-0068 (роль входу рантайму, домен довіри), ADR-00
 
 ## Склад
 
-| Роль | Атрибути | Входить у | Призначення |
-| --- | --- | --- | --- |
-| `simetra_command` | `NOLOGIN NOINHERIT` | — | запис і функції ядра |
-| `simetra_files` | `NOLOGIN NOINHERIT` | — | функції сховища файлів |
-| `simetra_signal_consumer` | `NOLOGIN NOINHERIT` | — | читання й очищення outbox |
-| `simetra_user` | `NOLOGIN NOINHERIT` | — | запит із сесією користувача |
-| `simetra_anon` | `NOLOGIN NOINHERIT` | — | запит без сесії |
-| `simetra_runtime` | `LOGIN NOINHERIT` | `simetra_command`, `simetra_files`, `simetra_user`, `simetra_anon` — кожне парою | вхід рантайму |
-| `simetra_signals` | `LOGIN NOINHERIT` | `simetra_signal_consumer` — парою | вхід Centrifugo |
-| `simetra_auth` | `LOGIN NOINHERIT` | — | вхід провайдера ідентичності |
-| `simetra_owner` | `LOGIN NOINHERIT BYPASSRLS CREATEDB` | — | власник бази й об'єктів застосунку |
+| Роль                      | Атрибути                             | Входить у                                                                        | Призначення                        |
+| ------------------------- | ------------------------------------ | -------------------------------------------------------------------------------- | ---------------------------------- |
+| `simetra_command`         | `NOLOGIN NOINHERIT`                  | —                                                                                | запис і функції ядра               |
+| `simetra_files`           | `NOLOGIN NOINHERIT`                  | —                                                                                | функції сховища файлів             |
+| `simetra_signal_consumer` | `NOLOGIN NOINHERIT`                  | —                                                                                | читання й очищення outbox          |
+| `simetra_user`            | `NOLOGIN NOINHERIT`                  | —                                                                                | запит із сесією користувача        |
+| `simetra_anon`            | `NOLOGIN NOINHERIT`                  | —                                                                                | запит без сесії                    |
+| `simetra_runtime`         | `LOGIN NOINHERIT`                    | `simetra_command`, `simetra_files`, `simetra_user`, `simetra_anon` — кожне парою | вхід рантайму                      |
+| `simetra_signals`         | `LOGIN NOINHERIT`                    | `simetra_signal_consumer` — парою                                                | вхід Centrifugo                    |
+| `simetra_auth`            | `LOGIN NOINHERIT`                    | —                                                                                | вхід провайдера ідентичності       |
+| `simetra_owner`           | `LOGIN NOINHERIT BYPASSRLS CREATEDB` | —                                                                                | власник бази й об'єктів застосунку |
 
 Решта атрибутів (`SUPERUSER`, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`,
 `REPLICATION`) вимкнена в кожної ролі, крім названих у власника.
@@ -169,12 +169,12 @@ T0 ділить ролі за тим, що з ними можна робити:
 
 ## Хто звіряє
 
-| Коли | Що звіряється |
-| --- | --- |
-| `roles` | усі наявні ролі таблиці, кожна за своєю формою; брак членства ролі входу — не відмова |
-| `plan`, `diff`, `apply --rehearse` (`platform-roles.ts::checkRoles`) | ролі, які називає бажаний SQL, до створення тіні |
-| `plan`, `apply`, зокрема репетиція (`owner-gate.ts::checkOwnerAttributes`) | роль сесії як власник: профіль postgres §3.3 |
-| старт рантайму | факти ролі входу й членства: [Команда сервера](server-command.md) «Старт рантайму» |
+| Коли                                                                       | Що звіряється                                                                         |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `roles`                                                                    | усі наявні ролі таблиці, кожна за своєю формою; брак членства ролі входу — не відмова |
+| `plan`, `diff`, `apply --rehearse` (`platform-roles.ts::checkRoles`)       | ролі, які називає бажаний SQL, до створення тіні                                      |
+| `plan`, `apply`, зокрема репетиція (`owner-gate.ts::checkOwnerAttributes`) | роль сесії як власник: профіль postgres §3.3                                          |
+| старт рантайму                                                             | факти ролі входу й членства: [Команда сервера](server-command.md) «Старт рантайму»    |
 
 `checkRoles` судить так:
 
@@ -199,15 +199,15 @@ T0 ділить ролі за тим, що з ними можна робити:
 `plan.platform-role-shape` дають і `roles`, і `checkRoles`. Поле `violation` називає
 перше порушення ролі:
 
-| `violation` | Що не так |
-| --- | --- |
-| `login`, `inherit`, `superuser`, `bypassRls`, `createRole`, `createDb`, `replication` | атрибут не той, що в таблиці «Склад» |
-| `member-of:<роль>` | входить у роль, у яку не повинна |
-| `member:<роль>` | має члена, якого не дозволено, або член-роль входу не в формі пари |
-| `membership-option:<роль>` | членство ролі входу — не пара |
-| `request-role:<роль>` | прямий зв'язок із роллю запиту |
-| `request-path:<роль>` | з ролі запиту досяжна названа роль, що керує цією чи є `SUPERUSER` |
-| `setting:role` | інше чи відсутнє налаштування `role` ролі входу |
+| `violation`                                                                           | Що не так                                                          |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `login`, `inherit`, `superuser`, `bypassRls`, `createRole`, `createDb`, `replication` | атрибут не той, що в таблиці «Склад»                               |
+| `member-of:<роль>`                                                                    | входить у роль, у яку не повинна                                   |
+| `member:<роль>`                                                                       | має члена, якого не дозволено, або член-роль входу не в формі пари |
+| `membership-option:<роль>`                                                            | членство ролі входу — не пара                                      |
+| `request-role:<роль>`                                                                 | прямий зв'язок із роллю запиту                                     |
+| `request-path:<роль>`                                                                 | з ролі запиту досяжна названа роль, що керує цією чи є `SUPERUSER` |
+| `setting:role`                                                                        | інше чи відсутнє налаштування `role` ролі входу                    |
 
 Виправляє людина: `ALTER ROLE`, `REVOKE` чи
 `GRANT … WITH INHERIT FALSE, SET TRUE`; підказка коду

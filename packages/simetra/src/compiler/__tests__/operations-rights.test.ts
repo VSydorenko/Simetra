@@ -29,7 +29,6 @@ import type { Diagnostic } from "../diagnostics"
 import { formPolicies } from "../compile"
 import { toPlatformForms } from "../operations/platform-forms"
 import { uuid } from "./helpers"
-import { pinnedSettingsClause } from "../sql/head-settings"
 
 type Json = Record<string, unknown>
 type Files = ReadonlyMap<string, string>
@@ -408,10 +407,10 @@ describe("a declared function becomes a platform form", () => {
   const TEAM_FUNCTIONS = "sql/public/team.functions.json"
   const REGION_SQL = "sql/public/region.sql"
   const REGION_FUNCTIONS = "sql/public/region.functions.json"
-  const TEAM_IDS = `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid $$;\n`
+  const TEAM_IDS = `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT NULL::uuid $$;\n`
   const OTHER =
     "CREATE FUNCTION public.team_count() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;\n"
-  const REGION_IDS = `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid $$;\n`
+  const REGION_IDS = `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT NULL::uuid $$;\n`
 
   const declared = (name: string, callers: string[], n: number) => ({
     id: uuid(n),

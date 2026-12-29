@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { localize } from "simetra/compiler"
+import { renderMessage } from "simetra/compiler"
 import {
   ApplyDbError,
   CheckNameTaken,
@@ -575,18 +575,13 @@ describe("isRetryable", () => {
 describe("plan.plpgsql-check-unavailable hint", () => {
   // На копії розширення бракує серверу копій доказу, а не цілі
   it("names the server of the copies for the copy and the database for the target", () => {
-    const hint = (on: string, locale: "en" | "uk") =>
-      localize(
-        {
-          code: "plan.plpgsql-check-unavailable",
-          params: { on, sqlstate: "58P01", error: "x" },
-        },
-        locale
-      ).hint
-    expect(hint("copy", "en")).toContain("proof copies")
-    expect(hint("copy", "uk")).toContain("копій доказу")
-    expect(hint("target", "en")).toContain("on the database")
-    expect(hint("target", "en")).not.toContain("proof copies")
-    expect(hint("target", "uk")).not.toContain("копій доказу")
+    const hint = (on: string) =>
+      renderMessage({
+        code: "plan.plpgsql-check-unavailable",
+        params: { on, sqlstate: "58P01", error: "x" },
+      }).hint
+    expect(hint("copy")).toContain("proof copies")
+    expect(hint("target")).toContain("on the database")
+    expect(hint("target")).not.toContain("proof copies")
   })
 })

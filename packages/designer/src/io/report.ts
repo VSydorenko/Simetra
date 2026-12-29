@@ -2,10 +2,8 @@ import type {
   Diagnostic,
   Explanation,
   FunctionExplanation,
-  Locale,
   PromotionRecord,
 } from "simetra/compiler"
-import { localize } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
 import { LOCK_MODE_SQL } from "simetra/schema"
 import type {
@@ -18,24 +16,13 @@ import type { DiffData } from "../tools/database-tools"
 
 export interface ReportOptions {
   dir: string
-  locale: Locale
   format: "text" | "json"
 }
 
-/** Діагностика з текстом потрібною мовою; саме її віддають обидва формати. */
-function localized(d: Diagnostic, locale: Locale): Diagnostic {
-  const { message, hint } = localize(d, locale)
-  // Англійську підказку самої діагностики замінює локалізована.
-  const rest = { ...d }
-  delete rest.hint
-  return { ...rest, message, ...(hint === undefined ? {} : { hint }) }
-}
-
 export function formatDiagnostics(
-  diagnostics: readonly Diagnostic[],
-  { dir, locale, format }: ReportOptions
+  items: readonly Diagnostic[],
+  { dir, format }: ReportOptions
 ): string {
-  const items = diagnostics.map((d) => localized(d, locale))
   if (format === "json") {
     return JSON.stringify(
       items.map((d) => ({ ...d, dir })),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile, localize } from "simetra/compiler"
+import { compile, renderMessage } from "simetra/compiler"
 import { PROVIDER_IDENTITY_SOURCES } from "simetra/model"
 import {
   catalog,
@@ -65,7 +65,7 @@ describe("identityTableRefusal", () => {
           : { usage: true, exists: true, trigger: false, triggers: [] }
       const refusal = identityTableRefusal(facts, TABLE)!
       expect(refusal.message).toContain(TABLE)
-      const { hint } = localize(refusal, "en")
+      const { hint } = renderMessage(refusal)
       // Порада залежить від причини: виправлення різні, тож і поради
       expect(hint).toContain(
         reason === "table" ? "Better Auth migration" : "as superuser"

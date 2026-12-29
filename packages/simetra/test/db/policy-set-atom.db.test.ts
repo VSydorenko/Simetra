@@ -12,7 +12,6 @@ import {
   project,
   uuid,
 } from "../../src/compiler/__tests__/helpers"
-import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
 import {
   asRole,
@@ -37,7 +36,7 @@ import { deploy, insert } from "./rights-seed"
 
 const USER_ROLE = PROVIDER_API_ROLES.user
 const ACTOR = "(SELECT simetra.current_user_id())"
-const SHELL = `LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`
+const SHELL = `LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''`
 
 const column = (
   n: number,
@@ -633,50 +632,6 @@ describe("set atoms over a reference carrier in Postgres", () => {
         [node]
       )
       expect(inserted.rows).toEqual([{ inherited: true }])
-    })
-  })
-
-  // Запис атрибута — теж виклик: `(NEW).teams[1]` кличе `teams(NEW)`. Тригер
-  // виконує власник, тож закрита функція віддала б акторові команду, якої він
-  // не бачить. Іншої відмови варіант не має: під мутацією судді він
-  // розгортається, і рядок переїжджає.
-  it("a definer trigger calls a closed function as an attribute: refused, or the row stays in its team", async () => {
-    const result = await compile(
-      await selfFiles(
-        NODES_READ +
-          policy(
-            "nodes_upd",
-            "nodes",
-            "UPDATE",
-            "USING (parent_id IN (SELECT sets.g()))"
-          ) +
-          `CREATE FUNCTION sets.teams(c public.nodes, extra int DEFAULT 0) RETURNS uuid[] LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT ARRAY(SELECT n.team_id FROM public.nodes n WHERE n.team_id <> c.team_id) $$;\n` +
-          "CREATE FUNCTION public.take_team() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = sets AS $$ BEGIN NEW.team_id := (NEW).teams[1]; RETURN NEW; END $$;\n" +
-          "CREATE TRIGGER nodes_team BEFORE UPDATE ON public.nodes FOR EACH ROW EXECUTE FUNCTION public.take_team();\n"
-      )
-    )
-    const errors = refusals(result)
-    if (errors.length > 0) {
-      expect(errors).toEqual([
-        ["sql.closed-function-call", "sets.teams", undefined, undefined],
-      ])
-      return
-    }
-    await withRollback(async (client) => {
-      await deploy(client, result.model!)
-      const ids = await seedSelf(client)
-      await asRole(client, "user", claimsFor("user", ids.member))
-      const written = await client.query(
-        "UPDATE public.nodes SET parent_id = $1",
-        [ids.root]
-      )
-      await restoreOwnerRole(client)
-      expect(written.rowCount).toBe(1)
-      const { rows } = await client.query(
-        "SELECT c.team_id = p.team_id AS stays FROM public.nodes c JOIN public.nodes p ON p.id = $1 WHERE c.id = $2",
-        [ids.root, ids.child]
-      )
-      expect(rows).toEqual([{ stays: true }])
     })
   })
 

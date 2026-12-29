@@ -10,9 +10,8 @@ import { isSecurityDefiner } from "./definer-reads"
 import { unitCalls } from "./dependencies"
 import { callersOfRole } from "./execute-grants"
 import { isExternalRole } from "./external-roles"
-import { checkHeadSettings } from "./function-settings-shell"
+import { checkSessionTime } from "./session-time"
 import { PUBLIC } from "./grant-facts"
-import { attributeNames, callableAsAttribute } from "./attribute-names"
 import { headDiagnostic, judgeQueryFunction, type HeadScope } from "./heads"
 import { functionIdentity } from "./identity"
 import type { KindTables } from "./kind-tables"
@@ -189,7 +188,7 @@ function expressions(policy: Policy): unknown[] {
 /**
  * Функції моделі, які вираз кличе прямо: виклик за `схема.ім'я`
  * (некваліфікований — у будь-якій схемі: вираз політики зв'язано за шляхом
- * сесії) і запис `x.f` — виклик функції, що має параметр.
+ * сесії).
  */
 function calledFunctions(
   expr: unknown,
@@ -197,15 +196,13 @@ function calledFunctions(
   parse: SqlParser
 ): VerbatimUnit[] {
   const calls = unitCalls({ tree: expr }, parse)
-  const attributes = new Set(attributeNames(expr))
   return units.filter(
     (u) =>
       u.class === "function" &&
-      (calls.some(
+      calls.some(
         (c) =>
           c.name === u.name && (c.schema === undefined || c.schema === u.schema)
-      ) ||
-        (attributes.has(u.name) && callableAsAttribute(u)))
+      )
   )
 }
 
@@ -552,21 +549,23 @@ function checksOwnKey(
 
 /**
  * `sql.head-not-allowed` на кожній функції політики: голову судить той самий
- * суддя Правила 3, що й функцію множини скоупу; функція політики — корінь
- * голови, тож і її оболонка фіксує налаштування сесії (`sql.head-settings`).
+ * суддя Правила 3, що й функцію множини скоупу; порада про часову зону
+ * (`sql.head-settings`) — та сама.
  */
 export function checkPolicyFunctionHeads(
   functions: readonly PolicyFunction[],
   scope: HeadScope
 ): Diagnostic[] {
   return [
-    ...checkHeadSettings(
+    ...checkSessionTime(
       functions.map((f) => f.unit),
-      scope.units
+      scope.units,
+      scope.parse,
+      scope.plpgsql
     ),
     ...functions.flatMap(({ unit }) => {
       const head = `${unit.schema}.${unit.name}`
-      const judgement = judgeQueryFunction(unit, scope, [head], true)
+      const judgement = judgeQueryFunction(unit, scope, [head])
       return judgement.findings.map((finding) =>
         headDiagnostic(unit.file, head, unit.line, finding, scope.foreign)
       )

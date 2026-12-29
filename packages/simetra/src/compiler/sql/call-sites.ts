@@ -8,15 +8,13 @@ import { declaredExpressions } from "./custom-table-sql"
 import { unitCalls, type ReferencedName } from "./dependencies"
 import { isExpressionUnit } from "./expression-calls"
 import { routineBody } from "./function-body"
-import { attributeNames } from "./attribute-names"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { VerbatimUnit } from "./units"
 
 /*
  * Що таке виклик у SQL застосунку — один перелік для суддів, які питають, кого
- * кличе місце: виклик `f(x)` і запис `x.f`, яким Postgres теж кличе `f`. Місця —
- * одиниці, блоки рухів і вирази прийнятих таблиць.
+ * кличе місце. Місця — одиниці, блоки рухів і вирази прийнятих таблиць.
  */
 
 /**
@@ -129,9 +127,8 @@ function textSources(
   })
 }
 
-/** Один виклик місця; кваліфікованим `x.f` не буває. */
+/** Один виклик місця. */
 export interface SiteCall extends ReferencedName {
-  form: "call" | "attribute"
   /** Некваліфікований виклик з іменем вбудованої функції. */
   builtin: boolean
 }
@@ -150,22 +147,15 @@ export interface CallSite {
 }
 
 function callsIn(sources: readonly Source[], parse: SqlParser): SiteCall[] {
-  return sources.flatMap(({ tree, unqualified }) => [
-    ...unitCalls({ tree }, parse).flatMap((call): SiteCall[] => {
+  return sources.flatMap(({ tree, unqualified }) =>
+    unitCalls({ tree }, parse).flatMap((call): SiteCall[] => {
       const builtin = call.schema === undefined && isBuiltin(call.name)
       return call.schema === undefined &&
         (unqualified === "none" || (unqualified === "builtin" && !builtin))
         ? []
-        : [{ ...call, form: "call", builtin }]
-    }),
-    ...(unqualified === "none"
-      ? []
-      : attributeNames(tree).map((name): SiteCall => ({
-          name,
-          form: "attribute",
-          builtin: false,
-        }))),
-  ])
+        : [{ ...call, builtin }]
+    })
+  )
 }
 
 /** Кожне місце, де SQL застосунку кличе функції. */

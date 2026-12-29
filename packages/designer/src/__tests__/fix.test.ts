@@ -95,8 +95,7 @@ describe("simetra fix", TOOL_PIPELINE, () => {
         await runFix({
           dir: REFERENCE,
           dryRun: true,
-          format: "text",
-          locale: "xx" as "en",
+          format: "xx",
         })
       ).exitCode
     ).toBe(2)

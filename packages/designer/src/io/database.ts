@@ -1,4 +1,4 @@
-import { diagnostic, localize, type Diagnostic } from "simetra/compiler"
+import { diagnostic, renderMessage, type Diagnostic } from "simetra/compiler"
 import { ApplyConnectionLost, ApplyDbError } from "simetra/schema"
 import { parse as parseConnectionString } from "pg-connection-string"
 import {
@@ -245,10 +245,10 @@ export function connectionErrorMessage(
 ): string {
   const c = classifyDatabaseError(error, { target: describe })
   if (c.kind === "refusal") return c.message
-  const failed = localize(
-    { code: "database.failed", params: { tool, ...c.params } },
-    "en"
-  ).message
+  const failed = renderMessage({
+    code: "database.failed",
+    params: { tool, ...c.params },
+  }).message
   return c.shadowDrop === undefined
     ? failed
     : `${failed} ${c.shadowDrop.message}`

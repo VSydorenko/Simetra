@@ -1,4 +1,4 @@
-import { localize } from "simetra/compiler"
+import { renderMessage } from "simetra/compiler"
 import type { EngineDiagnostic } from "./port"
 
 /**
@@ -120,7 +120,7 @@ function diagnostic(
   return {
     code,
     severity,
-    message: localize({ code, params }, "en").message,
+    message: renderMessage({ code, params }).message,
     params,
   }
 }

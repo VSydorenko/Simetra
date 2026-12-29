@@ -1,4 +1,4 @@
-import { z, type ZodType } from "zod"
+import type { ZodType } from "zod"
 import {
   FUNCTIONS_FILE_SUFFIX,
   PLATFORM_SCHEMA,
@@ -604,8 +604,6 @@ function isSchemaRule(value: unknown): value is SchemaRule {
   return (SCHEMA_RULES as readonly unknown[]).includes(value)
 }
 
-const UK_LOCALE = z.locales.uk()
-
 /**
  * Власні перевірки T0 несуть код у `params.rule` — він і стає кодом
  * діагностики; решта проблем Zod іде під `file.schema` зі своїм текстом.
@@ -617,15 +615,8 @@ function zodDiagnostics(
   /** Вид файлу об'єкта; файли проєкту виду не мають. */
   kind?: MetadataKind
 ): Diagnostic[] {
-  // Другий розбір з українською локаллю лише для тексту: завершені issue вже
-  // без `input`, тож локаль не може відтворити «отримано …» з них. Локаль
-  // передано в розбір, а не в `z.config`: глобальна конфігурація зачепила б
-  // усіх споживачів бібліотеки. Порядок issue однаковий, бо схема та сама.
   const issues = schema.safeParse(value).error?.issues ?? []
-  const ukIssues =
-    schema.safeParse(value, { error: UK_LOCALE.localeError }).error?.issues ??
-    []
-  return issues.flatMap((issue, index): Diagnostic[] => {
+  return issues.flatMap((issue): Diagnostic[] => {
     // Строгі схеми: кожен невідомий ключ — окрема діагностика з pointer на
     // сам ключ, щоб редактор підсвітив одруківку, а не весь об'єкт.
     if (issue.code === "unrecognized_keys") {
@@ -673,13 +664,9 @@ function zodDiagnostics(
         }),
       ]
     }
-    // Індекс — вихідний індекс issue, а не діагностики: ключі вище
-    // розгортаються в кілька діагностик, а списки issue обох розборів рівні.
-    const detailUk = ukIssues[index]?.message
     return [
       diagnostic("file.schema", file, pointer, {
         detail: issue.message,
-        ...(detailUk === undefined ? {} : { detailUk }),
       }),
     ]
   })

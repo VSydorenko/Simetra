@@ -136,29 +136,29 @@ model they call, by an allowlist (`sql.head-not-allowed`):
   `onWrite` or `onDelete` subscription with `RAISE`.
 - **Everything else is a query function.** `LANGUAGE sql`, a string body of
   exactly one `SELECT` (no `INTO`, no `FOR UPDATE`, no data-modifying `WITH`),
-  `SET search_path = ''` and no other `SET` option except the pinned session
-  settings below. It reads only qualified
+  `SET search_path = ''` and no other `SET` option except a literal value of a
+  date, number or text format setting such as `TimeZone`. It reads only qualified
   tables of kinds, adopted tables and views of the model, and calls only query
   functions of the model, generated functions that read,
   `simetra.current_user_id()`, the listed provider functions and allowlisted
   builtins. A function of a kind module that is not of this form belongs in
   a shared `sql/` file, called by nothing inside a command.
-- **A scope set function, an access dimension values function and a policy
-  function pin the session settings** the client could choose (time zone,
-  date, interval, number, money, `bytea` and XML styles, text search
-  configuration) with `SET` options of their `CREATE FUNCTION`; the hint of
-  `sql.head-settings` lists the exact options (`fix` does not add them). A
-  function they call sets none of these to another value.
+- **A head that computes a day or a time sets its zone.** The platform sets UTC
+  in its own transactions, but an external login sets its own zone. A scope set
+  function, an access dimension values function or a policy function that
+  computes a day or a time, itself or through a function
+  it calls, gets the warning `sql.head-settings`: add `SET "TimeZone" = 'UTC'`
+  (or the zone the day is counted in) to its `CREATE FUNCTION`.
+  The warning knows a list of names (`current_date`, a cast to `date`,
+  `date_trunc`, …), not every form.
 - **A policy only judges the row.** Keep no action (a write, a message to
   another system) and no secret in a policy of a `CustomTable` or in a function
   it calls: Postgres may evaluate the expression for a session that gets no
   rows, and an error text can carry a value.
-- **A verbatim policy expression runs in the client's settings**, and so does
-  what it reads: a view and a function that does not pin the settings itself.
-  There `current_date`, `localtime` and a conversion to `date`, `time`,
-  `timetz` or `timestamp` without `now() AT TIME ZONE '<zone>'`, or to
-  `timestamptz` from a value without a zone, is `sql.head-not-allowed`
-  (`setting`, `TimeZone`).
+- **Where an external login reads, name the zone in the expression.** In a policy
+  and in a rights function that an external login reads, count a day with
+  `now() AT TIME ZONE '<zone>'`: the warning does not see `current_date` in a
+  policy condition, nor a date compared with `now()`.
 - **A cast to a `reg*` type** names an object by text; only a string literal
   cast to `regclass` (read as that relation) is allowed in a head.
 
@@ -167,16 +167,16 @@ model they call, by an allowlist (`sql.head-not-allowed`):
 The diagnostic names the head, the chain from the head to the construct, and
 `construct` (with `detail`: the statement kind, function or relation):
 
-| `construct` | Fix |
-| --- | --- |
-| `call` | Schema-qualify the call, or replace it with an allowlisted builtin, a query function or a reading function of the platform |
-| `unqualified` | Qualify the name: `pg_catalog.<name>` for a builtin in a view or a policy, `<schema>.<name>` for your own relation or function |
-| `relation` | Read a table of a kind, an adopted table or a view of the model instead |
-| `statement` | Move the write, `EXECUTE`, `CALL` or `SET` into a command or a TypeScript hook |
-| `query` | Make the body one plain `SELECT` |
-| `language`, `searchPath`, `setting`, `sqlBody` | Fix the shell: `LANGUAGE sql`, `SET search_path = ''`, no other `SET` option, an `AS $$ … $$` body |
-| `operator` | Use an operator of `pg_catalog` |
-| `unread` | Simplify the part the compiler could not read |
+| `construct`                                    | Fix                                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `call`                                         | Schema-qualify the call, or replace it with an allowlisted builtin, a query function or a reading function of the platform     |
+| `unqualified`                                  | Qualify the name: `pg_catalog.<name>` for a builtin in a view or a policy, `<schema>.<name>` for your own relation or function |
+| `relation`                                     | Read a table of a kind, an adopted table or a view of the model instead                                                        |
+| `statement`                                    | Move the write, `EXECUTE`, `CALL` or `SET` into a command or a TypeScript hook                                                 |
+| `query`                                        | Make the body one plain `SELECT`                                                                                               |
+| `language`, `searchPath`, `setting`, `sqlBody` | Fix the shell: `LANGUAGE sql`, `SET search_path = ''`, no other `SET` option, an `AS $$ … $$` body                             |
+| `operator`                                     | Use an operator of `pg_catalog`                                                                                                |
+| `unread`                                       | Simplify the part the compiler could not read                                                                                  |
 
 ## Session settings
 
@@ -240,7 +240,7 @@ is closed by its own rule:
 - **Extensions** — `CREATE EXTENSION … SCHEMA extensions` (a schema of the
   provider); without `SCHEMA` or with another schema it is the error
   `sql.debt-extension-schema`. Fix it with `ALTER EXTENSION … SET SCHEMA
-  extensions` in the database and `SCHEMA extensions` in the statement:
+extensions` in the database and `SCHEMA extensions` in the statement:
   Postgres picks an overload by argument types, so a name match with a model
   function would not make a call safe.
 

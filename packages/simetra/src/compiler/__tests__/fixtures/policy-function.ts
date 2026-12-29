@@ -1,4 +1,3 @@
-import { pinnedSettingsClause } from "../../sql/head-settings"
 import { formatSqlFunctionsFile, type GrantPurpose } from "simetra/model"
 import { catalog, customTable, metaFiles, project, uuid } from "../helpers"
 
@@ -21,7 +20,7 @@ const column = (n: number, physicalName: string) => ({
 })
 
 /** Оболонка функції політики: закрита, з налаштуваннями сесії голови. */
-export const POLICY_SHELL = `STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`
+export const POLICY_SHELL = `STABLE SECURITY DEFINER SET search_path = ''`
 
 /** Функція політики `sets.<name>`; `where` — додаткові кон'юнкти тіла. */
 export const POLICY_FUNCTION = ({

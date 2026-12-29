@@ -1,5 +1,5 @@
 import type { SchemaRule } from "simetra/model"
-import { MESSAGES } from "./messages"
+import { renderMessage } from "./messages"
 
 export type Severity = "error" | "warning"
 
@@ -289,7 +289,6 @@ export const COMPILER_RULES = [
   "project.self-sign-up-role",
   "project.self-sign-up-stale",
   "rights.snapshot-source-unknown",
-  "rights.snapshot-exempt-writer",
   "rights.signal-source-unknown",
   "reference.not-referenceable",
   "reference.custom-table-key",
@@ -676,6 +675,7 @@ export interface Diagnostic {
  * запрошень §8).
  */
 const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
+  "sql.head-settings",
   "physical.reserved-word",
   "scope.cross-scope-redundant",
   "scope.custom-table-cross-tenant",
@@ -722,7 +722,6 @@ export const REPAIR_CLASS: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "sql.closed-function-call",
   "sql.scope-set-direct-call",
   "sql.dimension-values-direct-call",
-  "sql.head-settings",
   "sql.declaration-check-missing",
   "sql.declaration-check-not-applied",
   "sql.declaration-platform-form",
@@ -785,21 +784,12 @@ export function diagnostic(
   pointer: string,
   params: DiagnosticParams = {}
 ): Diagnostic {
-  const entry = MESSAGES[code]
   return {
     code,
     severity: WARNING_RULES.has(code) ? "warning" : "error",
     file,
     pointer,
-    message: entry.en(params),
-    ...(entry.hint !== undefined
-      ? {
-          hint:
-            typeof entry.hint.en === "string"
-              ? entry.hint.en
-              : entry.hint.en(params),
-        }
-      : {}),
+    ...renderMessage({ code, params }),
     ...(Object.keys(params).length > 0 ? { params } : {}),
   }
 }

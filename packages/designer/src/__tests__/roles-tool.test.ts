@@ -120,7 +120,7 @@ describe("roles: the project file", () => {
     const text = renderResult(
       toolByName("roles")!,
       { ok: true, changes: [], diagnostics: [], data, written: false },
-      { dir: ".", locale: "en", format: "text" }
+      { dir: ".", format: "text" }
     ).stdout
     expect(text.split("\n")).toEqual([
       "target: better_auth.user: TRIGGER not granted yet — run the Better Auth migration, then simetra roles again",
@@ -142,7 +142,7 @@ describe("roles: the project file", () => {
     const text = renderResult(
       toolByName("roles")!,
       { ok: true, changes: [], diagnostics: [], data, written: false },
-      { dir: ".", locale: "en", format: "text" }
+      { dir: ".", format: "text" }
     ).stdout
     expect(text.split("\n")).toEqual([
       `target: ${RUNTIME} present; added membership in simetra_anon`,
@@ -171,7 +171,7 @@ describe("roles: the project file", () => {
     const text = renderResult(
       toolByName("roles")!,
       { ok: true, changes: [], diagnostics: [], data, written: false },
-      { dir: ".", locale: "en", format: "text" }
+      { dir: ".", format: "text" }
     ).stdout
     expect(text.split("\n")).toEqual([
       `target: ${RUNTIME} present; added membership in ${PLATFORM_ROLES.files}`,
@@ -445,7 +445,7 @@ describe("roles: dev passwords", () => {
     const text = renderResult(
       toolByName("roles")!,
       { ok: true, changes: [], diagnostics: [], data, written: false },
-      { dir: "meta", locale: "en", format: "text" }
+      { dir: "meta", format: "text" }
     ).stdout
     expect(text.split("\n")).toContain(
       `target: ${DEV_PASSWORD_VARIABLES[0]!.role} password set from SIMETRA_OWNER_DEV_PASSWORD`

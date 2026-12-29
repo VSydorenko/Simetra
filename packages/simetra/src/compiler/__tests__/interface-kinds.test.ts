@@ -5,7 +5,7 @@ import {
   interfaceComponentSchema,
   subsystemSchema,
 } from "simetra/model"
-import { localize } from "../messages"
+import { renderMessage } from "../messages"
 import { metaFiles, project } from "./helpers"
 
 // Види без сховища інтерфейсу й частина `interface` проєкту в стадії 1
@@ -254,7 +254,7 @@ describe("project interface part", () => {
     expect(found.map((d) => `${d.code} ${d.pointer}`)).toEqual([
       "interface.name-duplicate /interface/handlers/1",
     ])
-    const text = localize(found[0]!, "en")
+    const text = renderMessage(found[0]!)
     expect(text.message).toContain('"openCard"')
     expect(text.hint).toContain("remove the repeated entry")
   })
@@ -270,7 +270,7 @@ describe("project interface part", () => {
     expect(found.map((d) => `${d.code} ${d.pointer}`)).toEqual([
       "interface.name-duplicate /interface/listViews/0",
     ])
-    const text = localize(found[0]!, "en")
+    const text = renderMessage(found[0]!)
     expect(text.message).toContain("built in")
     expect(text.hint).toContain('Remove "table"')
   })

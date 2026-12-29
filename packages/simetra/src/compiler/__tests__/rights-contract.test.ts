@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { applyChanges, compile, fixFiles, localize } from "simetra/compiler"
+import { applyChanges, compile, fixFiles } from "simetra/compiler"
 import type { RightsAction } from "../contracts"
 import { uniformExtents } from "../rights/contracts"
 import { kitchenSink } from "./fixtures/kitchen-sink"
@@ -312,9 +312,6 @@ describe("rights contract", () => {
         { action: "approve", reason: "noTabularSections" },
       ],
     ])
-    expect(localize(errors(result)[0]!, "uk").message).not.toBe(
-      localize(errors(result)[0]!, "en").message
-    )
   })
 
   it("accepts header effects on an independent information register", async () => {
@@ -530,9 +527,6 @@ describe("rights contract", () => {
           { action: "stamp", reason: "transitionColumn" },
         ],
       ])
-      expect(localize(errors(result)[0]!, "uk").message).not.toBe(
-        localize(errors(result)[0]!, "en").message
-      )
     })
 
     it("a custom action may not name the columns a transition action writes", async () => {

@@ -28,7 +28,7 @@ export interface BuiltinExclusion {
    * Порада діагностики тіла функції для класу з `outlivesTransaction`: чому
    * стан небезпечний і чим його замінити (одне джерело для повідомлення).
    */
-  advice?: { en: string; uk: string }
+  advice?: string
 }
 
 /**
@@ -41,20 +41,6 @@ FROM pg_proc
 WHERE pronamespace = 'pg_catalog'::regnamespace AND oid < 16384
   AND ('regclass'::regtype = ANY (proargtypes::oid[])
     OR 'regclass'::regtype = ANY (coalesce(proallargtypes, '{}')))
-GROUP BY proname`
-
-/**
- * Вбудовані initdb, які Postgres кличе й записом `x.f`: вхідний параметр є, а
- * обов'язкових не більше одного (`DEFAULT` і `VARIADIC` доповнюють решту) — те
- * саме правило, що `callableAsAttribute` для функцій моделі. `volatile` — чи
- * таке перевантаження буває `VOLATILE`. Один запит для генератора й DB-тесту.
- */
-export const ATTRIBUTE_BUILTIN_QUERY = `SELECT proname AS name, bool_or(provolatile = 'v') AS volatile
-FROM pg_proc
-WHERE pronamespace = 'pg_catalog'::regnamespace AND oid < 16384
-  AND prokind <> 'p' AND pronargs > 0
-  AND pronargs - pronargdefaults - (provariadic <> 0)::int <= 1
-  AND NOT ('internal'::regtype = ANY (proargtypes::oid[]))
 GROUP BY proname`
 
 // Текст, який функція виконає, статично не відомий, тож її виклик —
@@ -91,10 +77,8 @@ export const BUILTIN_EXCLUSIONS: readonly BuiltinExclusion[] = [
       "pg_try_advisory_lock",
     ],
     outlivesTransaction: true,
-    advice: {
-      en: "A session-level advisory lock outlives the transaction, so in a connection of the command pool the next command of another user would inherit it. Take a transaction-level advisory lock (pg_advisory_xact_lock, pg_try_advisory_xact_lock), which Postgres releases with the command.",
-      uk: "Сесійний advisory-замок переживає транзакцію, тож у з'єднанні пулу команд його успадкувала б наступна команда іншого користувача. Беріть транзакційний advisory-замок (pg_advisory_xact_lock, pg_try_advisory_xact_lock), який Postgres знімає разом із командою.",
-    },
+    advice:
+      "A session-level advisory lock outlives the transaction, so in a connection of the command pool the next command of another user would inherit it. Take a transaction-level advisory lock (pg_advisory_xact_lock, pg_try_advisory_xact_lock), which Postgres releases with the command.",
   },
   // Зерно генератора `random()` і сесія походження реплікації належать
   // сесії, а не транзакції: відкат команди їх не повертає, і в сесії пулу їх
@@ -108,10 +92,8 @@ export const BUILTIN_EXCLUSIONS: readonly BuiltinExclusion[] = [
     ],
     prefixes: [],
     outlivesTransaction: true,
-    advice: {
-      en: "The seed of random() and the replication origin of a session outlive the transaction, so the next command of another user in the same pooled connection would inherit them. Do not seed random() or set a replication origin in a function body.",
-      uk: "Зерно random() і походження реплікації сесії переживають транзакцію, тож у тому самому з'єднанні пулу їх успадкувала б наступна команда іншого користувача. Не задавайте зерно random() і походження реплікації в тілі функції.",
-    },
+    advice:
+      "The seed of random() and the replication origin of a session outlive the transaction, so the next command of another user in the same pooled connection would inherit them. Do not seed random() or set a replication origin in a function body.",
   },
   // Файли сервера (конфігурація, керуючий файл, підсумки WAL), журнали,
   // каталог даних і пам'ять сервера — поза межею даних застосунку.
@@ -192,10 +174,8 @@ export const BUILTIN_EXCLUSIONS: readonly BuiltinExclusion[] = [
     names: ["currval", "lastval"],
     prefixes: [],
     outlivesTransaction: true,
-    advice: {
-      en: "currval() and lastval() would hand the caller the value of an earlier query of the same pooled connection. Read a generated value with INSERT … RETURNING instead.",
-      uk: "currval() і lastval() віддали б виклику значення попереднього запиту того самого з'єднання пулу. Читайте згенероване значення через INSERT … RETURNING.",
-    },
+    advice:
+      "currval() and lastval() would hand the caller the value of an earlier query of the same pooled connection. Read a generated value with INSERT … RETURNING instead.",
   },
   // Сповіщення, знімок для інших сесій, стан чужих сесій (замки й хто кого
   // блокує), знімок і скидання статистики сесії, позиція й файли WAL, стан
@@ -242,6 +222,183 @@ export const BUILTIN_EXCLUSIONS: readonly BuiltinExclusion[] = [
 ]
 
 /**
+ * Класи, які голові заборонено понад `BUILTIN_EXCLUSIONS`
+ * (`docs/architecture/application-sql.md` «Голови»): голова відповідає лише з
+ * рядків, аргументів і поточного користувача платформи. Поза головою ці
+ * вбудовані дозволено.
+ */
+export const HEAD_EXCLUSIONS: readonly BuiltinExclusion[] = [
+  // Права судить платформа за claims, а роль сесії в пулі спільна.
+  {
+    reason: "tells who the session is or what its role may do",
+    names: [
+      "current_user",
+      "session_user",
+      "system_user",
+      "getpgusername",
+      "current_database",
+      "current_schema",
+      "current_schemas",
+      "row_security_active",
+      "pg_has_role",
+    ],
+    prefixes: ["has_"],
+  },
+  {
+    reason: "reads the state of the connection, the server or the cluster",
+    names: [
+      "current_query",
+      "version",
+      "getdatabaseencoding",
+      "get_current_ts_config",
+      "pg_client_encoding",
+      "pg_conf_load_time",
+      "pg_postmaster_start_time",
+      "pg_is_in_recovery",
+      "pg_is_other_temp_schema",
+      "pg_my_temp_schema",
+      "pg_cursor",
+      "pg_jit_available",
+      "pg_settings_get_flags",
+      "pg_split_walfile_name",
+      "pg_stat_have_stats",
+      "pg_trigger_depth",
+      "pg_extension_update_paths",
+    ],
+    prefixes: [
+      "inet_client_",
+      "inet_server_",
+      "pg_available_extension",
+      "pg_database_",
+      "pg_event_trigger_",
+      "pg_listening_",
+      "pg_notification_",
+      "pg_prepared_",
+      "pg_show_",
+      "pg_tablespace_",
+      "pg_timezone_",
+    ],
+  },
+  // Такий об'єкт не бачать ні судження відношень, ні судження викликів.
+  {
+    reason: "names a database object by text or oid",
+    names: [
+      "regclass",
+      "currtid2",
+      "aclexplode",
+      "aclitemin",
+      "aclitemout",
+      "amvalidate",
+      "col_description",
+      "obj_description",
+      "shobj_description",
+      "format_type",
+      "oidvectortypes",
+      "pg_basetype",
+      "pg_collation_actual_version",
+      "pg_describe_object",
+      "pg_filenode_relation",
+      "pg_indexam_has_property",
+      "pg_options_to_table",
+      "pg_sequence_parameters",
+      "pg_collation_is_visible",
+      "pg_conversion_is_visible",
+      "pg_function_is_visible",
+      "pg_opclass_is_visible",
+      "pg_operator_is_visible",
+      "pg_opfamily_is_visible",
+      "pg_statistics_obj_is_visible",
+      "pg_table_is_visible",
+      "pg_type_is_visible",
+      "regclassin",
+      "regcollationin",
+      "regcollationout",
+      "regconfigin",
+      "regconfigout",
+      "regdictionaryin",
+      "regdictionaryout",
+      "regnamespacein",
+      "regnamespaceout",
+      "regoperatorin",
+      "regoperatorout",
+      "regoperin",
+      "regoperout",
+      "regprocedurein",
+      "regprocedureout",
+      "regprocin",
+      "regprocout",
+      "regrolein",
+      "regroleout",
+      "regtypein",
+      "regtypeout",
+    ],
+    prefixes: [
+      "fmgr_",
+      "pg_get_",
+      "pg_identify_object",
+      "pg_ts_",
+      "plpgsql_",
+      "to_reg",
+    ],
+  },
+  // Замки команди бере платформа в сталому порядку.
+  {
+    reason: "takes a transaction-level advisory lock",
+    names: [],
+    prefixes: ["pg_advisory_xact_lock", "pg_try_advisory_xact_lock"],
+  },
+  // Читання стану транзакцій; `*_current_*` ще й виділяє номер транзакції.
+  {
+    reason: "reads or assigns transaction state",
+    names: ["mxid_age", "pg_last_committed_xact", "txid_status"],
+    prefixes: ["pg_current_", "pg_xact_", "txid_current"],
+  },
+  // Голова на тих самих рядках мусить дати ту саму відповідь.
+  {
+    reason: "answers differently on every call",
+    names: [
+      "array_sample",
+      "array_shuffle",
+      "random",
+      "random_normal",
+      "timeofday",
+    ],
+    prefixes: [],
+  },
+  // Ввід і вивід значення виконує CHECK домену й функції його типу.
+  {
+    reason: "reads or writes a value of a type the compiler does not see",
+    names: [
+      "array_in",
+      "array_out",
+      "array_recv",
+      "array_send",
+      "cstring_recv",
+      "cstring_send",
+      "domain_in",
+      "domain_recv",
+      "enum_in",
+      "enum_out",
+      "enum_recv",
+      "enum_send",
+      "multirange_in",
+      "multirange_out",
+      "multirange_recv",
+      "multirange_send",
+      "range_in",
+      "range_out",
+      "range_recv",
+      "range_send",
+      "record_in",
+      "record_out",
+      "record_recv",
+      "record_send",
+    ],
+    prefixes: [],
+  },
+]
+
+/**
  * Імена класу `regclassParameter`: генератор — свіжі з каталогу, решта —
  * `REGCLASS_BUILTINS` згенерованого переліку. Модуль без імпортів, тож
  * імена приходять параметром.
@@ -282,9 +439,7 @@ export function outlivesTransaction(name: string): boolean {
 }
 
 /** Порада для вбудованої класу `outlivesTransaction` (діагностика тіла функції). */
-export function outlivesAdvice(
-  name: string
-): { en: string; uk: string } | undefined {
+export function outlivesAdvice(name: string): string | undefined {
   return BUILTIN_EXCLUSIONS.find(
     (exclusion) =>
       exclusion.outlivesTransaction === true &&
@@ -298,4 +453,11 @@ export function outlivesAdvice(
  */
 export function executesSqlText(name: string): boolean {
   return matches(SQL_TEXT, name, new Set())
+}
+
+/** Чи заборонено голові вбудовану загального переліку (`HEAD_EXCLUSIONS`). */
+export function excludedFromHeads(name: string): boolean {
+  return HEAD_EXCLUSIONS.some((exclusion) =>
+    matches(exclusion, name, new Set())
+  )
 }

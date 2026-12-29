@@ -32,7 +32,7 @@ import type { DefaultPrivilege } from "../default-privileges"
 import type { ForeignExecuteRow } from "../foreign-execute"
 import { RAISE_SYNCHRONOUS_COMMIT_SQL } from "../settings"
 import {
-  localize,
+  renderMessage,
   promotionRecordHash,
   type PromotionRecord,
 } from "simetra/compiler"
@@ -960,15 +960,12 @@ describe("executePlan", () => {
     expect(rehearsed.diagnostics[0]!.message).toBe(
       "This database is not a copy of the plan's target; the server facts differ: collate, ctype"
     )
-    const hint = localize(rehearsed.diagnostics[0]!, "en").hint
+    const hint = renderMessage(rehearsed.diagnostics[0]!).hint
     expect(hint).toContain(
       "Make the copy from the target after the plan was built, on a server with the same major version, encoding and collation"
     )
     expect(hint).not.toContain("Plan again")
     expect(hint).not.toContain("separate applies")
-    expect(localize(rehearsed.diagnostics[0]!, "uk").message).toBe(
-      "Ця база — не копія цілі плану; різняться факти сервера: collate, ctype"
-    )
     // Копія доказу — інша база: її факти план не записував
     const proof = fakeDb({ server: { collate: "C" } })
     expect(
@@ -1046,7 +1043,7 @@ describe("executePlan", () => {
     expect(rehearsed.diagnostics[0]!.message).toBe(
       "This database is not a copy of the plan's target; the ledger head differs"
     )
-    expect(localize(rehearsed.diagnostics[0]!, "en").hint).toContain(
+    expect(renderMessage(rehearsed.diagnostics[0]!).hint).toContain(
       "received the same plans by separate applies is not a copy"
     )
     const applied = await executePlan(

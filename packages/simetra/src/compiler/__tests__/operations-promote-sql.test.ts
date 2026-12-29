@@ -28,7 +28,6 @@ import {
   promotableTaskNote,
   taskNoteMapping,
 } from "./fixtures/rights"
-import { pinnedSettingsClause } from "../sql/head-settings"
 import {
   acceptDebt,
   attribute,
@@ -1497,7 +1496,7 @@ GRANT EXECUTE ON FUNCTION public.add_note() TO app_bridge;
  */
 describe("promoteObject: functions are judged after the rewrite", () => {
   const POLICIES = "sql/app/note-policies.sql"
-  const HEAD = `RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`
+  const HEAD = `RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''`
   const ACTOR = "(SELECT simetra.current_user_id())"
   const column = (n: number, name: string, physicalName: string) => ({
     id: uuid(n),

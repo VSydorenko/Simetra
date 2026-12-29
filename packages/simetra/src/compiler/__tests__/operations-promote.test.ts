@@ -10,7 +10,7 @@ import {
   derivePromotionFacts,
   fillCalls,
   loadSqlParser,
-  localize,
+  renderMessage,
   modelFunctions,
   promoteInput,
   promoteObject,
@@ -1471,15 +1471,10 @@ describe("promoteObject: NOT NULL, RLS, comments (спека промоції §
       reason: "implied",
       class: "metadata",
     })
-    expect(localize(first!, "en")).toEqual({
+    expect(renderMessage(first!)).toEqual({
       message:
         "The promotion input at /conversions/Counterparty#comment classifies a subject that promote records itself with class metadata",
       hint: "Remove the key: a comment carried over verbatim into a description is recorded by promote itself; the input classifies only what needs a decision.",
-    })
-    expect(localize(first!, "uk")).toEqual({
-      message:
-        "Вхід промоції в /conversions/Counterparty#comment класифікує предмет, клас якого promote записує сам: metadata",
-      hint: "Приберіть ключ: дослівно перенесений в опис коментар promote записує сам; вхід класифікує лише те, що потребує рішення.",
     })
   })
 

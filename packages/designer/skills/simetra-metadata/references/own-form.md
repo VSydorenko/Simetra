@@ -139,14 +139,14 @@ without an `error` is refused as `command.invalid` at the cell.
 
 `state.sections[name]` is one section:
 
-| Field | What to show |
-| --- | --- |
-| `lines` | the lines in this order; `key` names a line, `values` holds it by logical names |
-| `edited` | the entered lines are not saved yet: leaving the form would lose them |
-| `blocked` | why no line can be edited now; disable the inputs and show `lines.<reason>` |
-| `lineErrors` | the refusals of your parser: `lineErrors[key]?.[attribute]`, beside the cell |
-| `error` | the refusal of the server about the section, above it; with reasons only the one about the whole section ([Show a refusal](#show-a-refusal)) |
-| `server` | in `conflict`: the server lines beside the entered ones |
+| Field        | What to show                                                                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lines`      | the lines in this order; `key` names a line, `values` holds it by logical names                                                              |
+| `edited`     | the entered lines are not saved yet: leaving the form would lose them                                                                        |
+| `blocked`    | why no line can be edited now; disable the inputs and show `lines.<reason>`                                                                  |
+| `lineErrors` | the refusals of your parser: `lineErrors[key]?.[attribute]`, beside the cell                                                                 |
+| `error`      | the refusal of the server about the section, above it; with reasons only the one about the whole section ([Show a refusal](#show-a-refusal)) |
+| `server`     | in `conflict`: the server lines beside the entered ones                                                                                      |
 
 `readOnly` of a `field` or a `column` in the declared form is for the view: your
 form shows the value without an input. `formLayout` from `simetra/ui/model` names
@@ -154,13 +154,13 @@ them in `readOnly` beside `names` and `columns`; the controller does not refuse
 an input there. A value the form code wrote and the field does not take stays in
 `fieldErrors` or `lineErrors` and holds the save: show it beside the value.
 
-| `blocked` | Meaning |
-| --- | --- |
-| `"root"` | a new root of a scope takes no lines: save it first |
-| `"filling"` | a new record waits for its first values from the server; its header takes no input either |
-| `"saving"` | a save left, and the lines it wrote are not read yet: `beforeWrite` may have changed any of them |
-| `"unread"` | the lines of the shown version are not read whole yet |
-| `"ahead"` | the edits began over an older version than the shown one: only `cancel` opens the lines |
+| `blocked`   | Meaning                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `"root"`    | a new root of a scope takes no lines: save it first                                              |
+| `"filling"` | a new record waits for its first values from the server; its header takes no input either        |
+| `"saving"`  | a save left, and the lines it wrote are not read yet: `beforeWrite` may have changed any of them |
+| `"unread"`  | the lines of the shown version are not read whole yet                                            |
+| `"ahead"`   | the edits began over an older version than the shown one: only `cancel` opens the lines          |
 
 `"root"`, `"filling"` and `"saving"` close every section. `"unread"` and `"ahead"` close one
 section, never one the user has edited already. A `change` call with a change of
@@ -252,13 +252,13 @@ const fill: FillPorts["fill"] = ({ key, cause, content }, options) =>
   )
 ```
 
-| `state.fill` | What to do |
-| --- | --- |
-| `opening` | the new record is not filled yet: show the fields without inputs (`change` answers `"filling"`) and no save |
-| `status: "asking"` | with `opening`, `waits` or `retrying` say that the values are on the way (`state.filling`) |
-| `waits` | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again. A failure, a new edit or a hidden row drops it, and nothing is saved: the person presses again |
-| `dropped` | a save that waited was dropped: say that nothing is saved yet (`state.notSaved`), until the next press |
-| `status: "failed"` | say `error` and offer `retry`; after `opening` it is the only way on, otherwise the next save writes at once |
+| `state.fill`       | What to do                                                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `opening`          | the new record is not filled yet: show the fields without inputs (`change` answers `"filling"`) and no save                                                                                                        |
+| `status: "asking"` | with `opening`, `waits` or `retrying` say that the values are on the way (`state.filling`)                                                                                                                         |
+| `waits`            | the save or the post pressed meanwhile: it leaves with the answer; show that button at work, do not press it again. A failure, a new edit or a hidden row drops it, and nothing is saved: the person presses again |
+| `dropped`          | a save that waited was dropped: say that nothing is saved yet (`state.notSaved`), until the next press                                                                                                             |
+| `status: "failed"` | say `error` and offer `retry`; after `opening` it is the only way on, otherwise the next save writes at once                                                                                                       |
 
 An answer never overwrites what the person changed after the request: the form
 drops it and asks again. A value that has arrived stays in the form as if it was
@@ -294,7 +294,9 @@ const names = entry.tabularSections
     resolveTitle(`catalog.${object}.${name}`, title, name, { locale })
   )
 if (names.length > 0)
-  show(`${resolveText("lines.transferBlocked", { locale })} ${names.join(", ")}`)
+  show(
+    `${resolveText("lines.transferBlocked", { locale })} ${names.join(", ")}`
+  )
 ```
 
 ## Known limits

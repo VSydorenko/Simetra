@@ -21,13 +21,13 @@ it("bin runs under node", async () => {
 it("usage errors exit with code 2", async () => {
   for (const args of [
     ["bogus"],
-    ["compile", "--locale", "xx"],
-    ["fix", "../../examples/reference/metadata", "--dry-run", "--locale", "xx"],
+    ["compile", "--format", "xx"],
+    ["fix", "../../examples/reference/metadata", "--dry-run", "--format", "xx"],
     [
       "explain",
       "Catalog.Currency",
       "../../examples/reference/metadata",
-      "--locale",
+      "--format",
       "xx",
     ],
   ]) {

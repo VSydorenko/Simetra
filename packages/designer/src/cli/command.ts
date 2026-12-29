@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { defineCommand, type ArgsDef, type CommandDef } from "citty"
-import type { CompiledModel, Locale } from "simetra/compiler"
+import type { CompiledModel } from "simetra/compiler"
 import { ATTRIBUTE_CASES } from "simetra/model"
 import { DEFAULT_APPLY_TIMEOUTS } from "simetra/schema"
 import { checkEnvName, dataResource, parseDataLaunch } from "../io/data"
@@ -41,10 +41,6 @@ const fail = (message: string): RunResult => ({
   stderr: `error: ${message}\n`,
 })
 
-function isLocale(v: string): v is Locale {
-  return v === "en" || v === "uk"
-}
-
 function isFormat(v: string): v is "text" | "json" {
   return v === "text" || v === "json"
 }
@@ -63,11 +59,7 @@ export async function runTool(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<RunResult> {
   try {
-    const locale = argv.locale ?? "en"
     const format = argv.format ?? "text"
-    if (!isLocale(locale)) {
-      throw new UsageError(`Invalid --locale "${locale}". Expected en or uk.`)
-    }
     if (!isFormat(format)) {
       throw new UsageError(
         `Invalid --format "${format}". Expected text or json.`
@@ -219,7 +211,6 @@ export async function runTool(
             (result.data as DiffData | undefined)?.empty !== true)
         const rendered = renderResult(tool, result, {
           dir: shown[i] ?? dir,
-          locale,
           format,
         })
         if (rendered.json !== undefined) allJson.push(...rendered.json)
@@ -445,12 +436,6 @@ function argsFor(tool: Tool): ArgsDef {
       description: "Confirm a destructive change",
     }
   }
-  args.locale = {
-    type: "enum",
-    options: ["en", "uk"],
-    default: "en",
-    description: "Diagnostic language",
-  }
   args.format = {
     type: "enum",
     options: ["text", "json"],
@@ -472,7 +457,6 @@ export function toCliArgs(
     input: str(args.input),
     out: str(args.out),
     format: str(args.format),
-    locale: str(args.locale),
     "dry-run": args["dry-run"] === true,
     yes: args.yes === true,
     all: args.all === true,

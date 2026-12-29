@@ -367,7 +367,7 @@ describe("debt ratchet: policy functions", () => {
 
   it("a policy function outside the closed shell is no debt but sql.closed-shell", async () => {
     const open = POLICY_FUNCTION({
-      shell: POLICY_SHELL.replace("SET search_path = '' ", ""),
+      shell: POLICY_SHELL.replace(" SET search_path = ''", ""),
     })
     expect(
       await codes(open + CALLERS, [...POLICY_DEBT(), FUNCTION].sort())

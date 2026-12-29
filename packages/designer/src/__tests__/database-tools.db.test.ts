@@ -180,7 +180,6 @@ describe("introspect", () => {
           expect(
             renderResult(toolByName("introspect")!, r, {
               dir,
-              locale: "uk",
               format,
             }).stdout,
             format

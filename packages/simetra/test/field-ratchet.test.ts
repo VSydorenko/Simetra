@@ -20,7 +20,6 @@ import {
   canonicalSnapshot,
   emitEntityTypes,
   emitInterfaceNames,
-  localize,
 } from "simetra/compiler"
 import { engineScope } from "simetra/schema"
 // Внутрішній шов компілятора: з `simetra/compiler` навмисно не експортується.
@@ -394,9 +393,7 @@ async function unreadPaths(
   expect(
     result.diagnostics
       .filter((d) => d.severity === "error")
-      .map(
-        (d) => `${d.file}${d.pointer}: ${d.code} ${localize(d, "en").message}`
-      )
+      .map((d) => `${d.file}${d.pointer}: ${d.code} ${d.message}`)
   ).toEqual([])
   const model = result.model!
   emitEntityTypes(model)

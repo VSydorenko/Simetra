@@ -5,7 +5,8 @@ import { objectTable, type Dml } from "simetra/model"
 import { rightsCheck } from "../catalog-command/rights-check"
 import { HIERARCHY_LOCK_SPACE } from "../hierarchy-units"
 import { executeGrants } from "../sql/execute-grants"
-import { hasEmptySearchPath, pinnedSettingProblem } from "../sql/closed-forms"
+import { hasEmptySearchPath } from "../sql/closed-forms"
+import { pinnedSettingsClause } from "../sql/head-settings"
 import {
   ORG_KIND_ID,
   REGION_FILE,
@@ -547,7 +548,7 @@ describe("функції за роллю довідника", () => {
       ).toEqual({ Boolean: { boolval: false } })
       expect(hasEmptySearchPath(unit.tree as never)).toBe(true)
       // Кожне налаштування `PINNED_SESSION_SETTINGS` — в опціях оболонки (спека П4 §6.6).
-      expect(pinnedSettingProblem(unit, [])).toBeUndefined()
+      expect(unit.sql).toContain(pinnedSettingsClause())
       expect(
         bodyShape(unit.sql).filter((s) => s.type === "dynexecute")
       ).toEqual([])
