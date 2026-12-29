@@ -306,15 +306,43 @@ export function graftPresentation(stage1: FilesStageResult): void {
     ...{ id: id(), name: "stockSale", physicalName: "stock_sale_id" },
     ref: ref("Document", "Sale"),
   })
-  const { fields, measures } = find("Report", "StockFlow") as {
+  const { fields, measures, variants } = find("Report", "StockFlow") as {
     fields: Json[]
     measures: Json[]
+    variants: Json[]
   }
   fields.push({
     ...{ id: id(), name: "sale", from: { stock: "stockSale" } },
     replaces: [id()],
   })
   for (const measure of measures) measure.replaces = [id()]
+  // Своє в поля кожного боку й оформлення частини. Умова кожної форми — на
+  // верхньому рівні: ратчет читає шлях даних.
+  const own = {
+    filters: [
+      {
+        where: {
+          attribute: "company",
+          op: "in",
+          value: ["00000000-0000-4000-8000-000000000001"],
+        },
+      },
+      { where: { and: [{ attribute: "item", op: "isNull" }] } },
+      { where: { or: [{ attribute: "item", op: "isNull" }] } },
+      { where: { not: { attribute: "company", op: "isNull" } } },
+    ],
+    format: [
+      { when: { attribute: "growth", op: "lt", value: "0" }, style: "red" },
+    ],
+  }
+  const ordered = (by: string) => [{ by, direction: "asc" }]
+  ;(variants[0]!.parts as Json[]).push(
+    unshared({
+      rows: [{ field: "item", ...own, order: ordered("closing") }],
+      cols: [{ field: "company", ...own, order: ordered("company") }],
+      format: own.format,
+    })
+  )
   sale.presentation = unshared(
     presentationFor(
       "sale",
