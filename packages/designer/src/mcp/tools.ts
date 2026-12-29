@@ -114,7 +114,6 @@ function toResponse(
   }
   const report = formatDiagnostics(diagnostics, {
     dir: o.dir,
-    locale: "en",
     format: "text",
   })
   const view: PresentationView = {

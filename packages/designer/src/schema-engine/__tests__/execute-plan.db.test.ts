@@ -2,7 +2,7 @@ import pg from "pg"
 import { describe, expect, it } from "vitest"
 import {
   loadSqlParser,
-  localize,
+  renderMessage,
   promotionRecordHash,
   type PromotionRecord,
 } from "simetra/compiler"
@@ -2345,10 +2345,7 @@ describe.concurrent("executePlan", () => {
               expect(refusal!.message).toContain(
                 "the owners of the copy differ from the target"
               )
-              expect(localize(refusal!, "en").hint).toContain(
-                "pg_restore --no-owner"
-              )
-              expect(localize(refusal!, "uk").hint).toContain(
+              expect(renderMessage(refusal!).hint).toContain(
                 "pg_restore --no-owner"
               )
               // Та сама різниця на застосуванні — ціль змінилась

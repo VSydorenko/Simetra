@@ -10,7 +10,7 @@ const call = (name: string, unit: string) =>
     unit,
   })
 const text = (calls: ReturnType<typeof call>[]) =>
-  formatDiagnostics(calls, { dir: "metadata", locale: "en", format: "text" })
+  formatDiagnostics(calls, { dir: "metadata", format: "text" })
 
 describe("summary of sql.closed-function-call", () => {
   it("counts the calls of each function after the full list", () => {

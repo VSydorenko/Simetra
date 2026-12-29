@@ -656,7 +656,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           diagnostics: [],
           data,
         },
-        { dir: "metadata", locale: "en", format: "text" }
+        { dir: "metadata", format: "text" }
       )
       const drift = stdout.indexOf("drift (drift)")
       const step = stdout.indexOf("s1 engine destructive")
@@ -793,7 +793,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           diagnostics: [],
           data,
         },
-        { dir: "metadata", locale: "en", format: "text" }
+        { dir: "metadata", format: "text" }
       )
       const lines = stdout.split("\n")
       expect(lines).toContain("plpgsql_check: installed")
@@ -879,7 +879,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
             diagnostics: [],
             data,
           },
-          { dir: "metadata", locale: "en", format: "text" }
+          { dir: "metadata", format: "text" }
         ).stdout
 
       it("prints no trigger line for a table without triggers", () => {
@@ -963,7 +963,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           diagnostics: [],
           data,
         },
-        { dir: "metadata", locale: "en", format: "text" }
+        { dir: "metadata", format: "text" }
       )
       const lines = stdout.split("\n")
       const steps = lines.indexOf("steps (2):")
@@ -1002,7 +1002,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       const { stdout } = renderResult(
         tool("apply"),
         { ok: true, written: false, changes: [], diagnostics: [], data },
-        { dir: "metadata", locale: "en", format: "text" }
+        { dir: "metadata", format: "text" }
       )
       expect(stdout.split("\n").slice(0, 3)).toEqual([
         "apply: committed in 1 attempt(s)",
@@ -1057,7 +1057,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
             diagnostics: [],
             data,
           },
-          { dir: "metadata", locale: "en", format: "text" }
+          { dir: "metadata", format: "text" }
         )
         expect(stdout.split("\n")).toContain(line)
       }
@@ -1089,7 +1089,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       }
       const text = renderResult(tool("plan"), result, {
         dir: "metadata",
-        locale: "en",
         format: "text",
       }).stdout
       expect(text.split("\n")[0]).toBe(
@@ -1098,7 +1097,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       const json = JSON.parse(
         renderResult(tool("plan"), result, {
           dir: "metadata",
-          locale: "en",
           format: "json",
         }).stdout
       ) as Record<string, unknown>
@@ -1126,7 +1124,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
             hostCompatibility: { status: "compatible" },
           },
         },
-        { dir: "metadata", locale: "en", format: "text" }
+        { dir: "metadata", format: "text" }
       )
       expect(stdout).toContain("took the plan's locks")
       expect(stdout).toContain("rolled back")
@@ -1147,7 +1145,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           diagnostics: [],
           data: { status: "rolledBack", attempts: 1, report: REPORT },
         },
-        { dir: "metadata", locale: "en", format: "json" }
+        { dir: "metadata", format: "json" }
       )
       expect(JSON.parse(stdout)).toMatchObject({
         artifacts: [REPORT],

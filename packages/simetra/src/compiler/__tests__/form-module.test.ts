@@ -3,7 +3,7 @@ import {
   buildClientCatalog,
   buildRuntimeCatalog,
   compile,
-  localize,
+  renderMessage,
 } from "simetra/compiler"
 import { INTERFACE, interfaceProject } from "./fixtures/interface"
 import {
@@ -71,9 +71,7 @@ describe("the change handler of a form and its file", () => {
     })
     expect(rest).toEqual([])
     expect(found!.code).toBe("form.module-undeclared")
-    for (const locale of ["en", "uk"] as const) {
-      expect(localize(found!, locale).hint).not.toContain("changeHandler")
-    }
+    expect(renderMessage(found!).hint).not.toContain("changeHandler")
   })
 
   it("a file without its object is an orphan, as a module is", async () => {
@@ -93,11 +91,9 @@ describe("the change handler of a form and its file", () => {
     expect(found.map((d) => `${d.code} ${d.file} ${d.pointer}`)).toEqual([
       `form.change-autosave ${PARTY} /presentation/changeHandler`,
     ])
-    for (const locale of ["en", "uk"] as const) {
-      const { hint } = localize(found[0]!, locale)
-      expect(hint).toContain('"saveMode": "explicit"')
-      expect(hint).toContain("beforeWrite")
-    }
+    const { hint } = renderMessage(found[0]!)
+    expect(hint).toContain('"saveMode": "explicit"')
+    expect(hint).toContain("beforeWrite")
   })
 })
 

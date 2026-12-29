@@ -1,5 +1,5 @@
 import {
-  localize,
+  renderMessage,
   type DiagnosticParams,
   type RuleCode,
   type Severity,
@@ -19,7 +19,7 @@ export function applyDiagnostic(
   return {
     code,
     severity,
-    message: localize({ code, params }, "en").message,
+    message: renderMessage({ code, params }).message,
     params,
   }
 }

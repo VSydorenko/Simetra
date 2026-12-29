@@ -381,7 +381,6 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
     })
     const { stdout } = renderResult(dataReadTool, r, {
       dir: warned.dir,
-      locale: "en",
       format: "text",
     })
     expect(stdout).toContain("data-read: 1 row")

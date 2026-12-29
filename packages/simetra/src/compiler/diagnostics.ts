@@ -1,5 +1,5 @@
 import type { SchemaRule } from "simetra/model"
-import { MESSAGES } from "./messages"
+import { renderMessage } from "./messages"
 
 export type Severity = "error" | "warning"
 
@@ -782,21 +782,12 @@ export function diagnostic(
   pointer: string,
   params: DiagnosticParams = {}
 ): Diagnostic {
-  const entry = MESSAGES[code]
   return {
     code,
     severity: WARNING_RULES.has(code) ? "warning" : "error",
     file,
     pointer,
-    message: entry.en(params),
-    ...(entry.hint !== undefined
-      ? {
-          hint:
-            typeof entry.hint.en === "string"
-              ? entry.hint.en
-              : entry.hint.en(params),
-        }
-      : {}),
+    ...renderMessage({ code, params }),
     ...(Object.keys(params).length > 0 ? { params } : {}),
   }
 }

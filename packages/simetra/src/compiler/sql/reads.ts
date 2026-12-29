@@ -99,9 +99,7 @@ export function queryReads(
   parse: SqlParser,
   plpgsql: PlpgsqlParser
 ): Pick<UnitReads, "relations" | "calls"> {
-  const refs = treeReferences(tree, parse, true).filter(
-    (ref) => ref.space !== "attribute"
-  )
+  const refs = treeReferences(tree, parse, true)
   const reached = unitsFrom(refs, false, new Set(), units, parse, plpgsql).map(
     (unit) => unitReads(unit, units, parse, plpgsql)
   )

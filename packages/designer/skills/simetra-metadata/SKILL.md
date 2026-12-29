@@ -5,7 +5,7 @@ description: "Use when you create, change, validate or explain Simetra metadata 
 
 # Simetra metadata — compile, explain, fix, create, add, rename, delete, promote, introspect, diff, plan, apply
 
-Covers: a compiler diagnostic (`file:line:col`, `--format json`, `--locale`);
+Covers: a compiler diagnostic (`file:line:col`, `--format json`);
 the compiled picture of an object; missing ids and `physicalName`; creating,
 adding, renaming, deleting elements and promoting an adopted table through
 checked operations; `diff`, `plan`, `apply`; `simetra mcp` (`--read-only`),
@@ -192,8 +192,6 @@ offending field (for example `target.kind`); nothing is written.
   match on message text.
 - `--format json` carries the same diagnostics as data; use it when a program,
   not a human, reads the output.
-- `--locale en|uk` picks the message language (default `en`); code and
-  location are identical in both.
 - Start from the first error: one root cause often produces several follow-ups.
 - Artifacts (`snapshot.json`, `desired-state.sql`, `entities.d.ts`,
   `interface-names.d.ts`, `object-forms.ts`, `object-modules.server.ts`,

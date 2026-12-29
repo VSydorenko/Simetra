@@ -9,7 +9,6 @@ export interface CliArgs {
   input?: string
   out?: string
   format?: string
-  locale?: string
   "dry-run"?: boolean
   yes?: boolean
   all?: boolean

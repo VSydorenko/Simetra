@@ -1,4 +1,3 @@
-import type { Locale } from "simetra/compiler"
 import { formatDiagnostics } from "../io/report"
 import {
   presentation,
@@ -12,7 +11,7 @@ import {
 export function renderResult(
   tool: Tool,
   r: ToolResult,
-  o: { dir: string; locale: Locale; format: "text" | "json" }
+  o: { dir: string; format: "text" | "json" }
 ): { stdout: string; json?: unknown[] } {
   const report = formatDiagnostics(r.diagnostics, o)
   // Усі відмінності між інструментами — у `tool.present`, не в гілках за іменем

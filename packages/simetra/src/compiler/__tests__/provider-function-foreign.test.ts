@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { compile, type Diagnostic } from "simetra/compiler"
 import { SUPABASE_NAMES } from "simetra/model"
-import { MESSAGES, localize } from "../messages"
+import { MESSAGES, renderMessage } from "../messages"
 import { policyDomain, promotableTaskNote } from "./fixtures/rights"
 import { acceptDebt } from "./helpers"
 
@@ -97,29 +97,26 @@ describe("sql.provider-function-foreign (спека маршруту §5.5)", ()
 
 describe("hints of the general codes (спека маршруту §5.5)", () => {
   const all = SUPABASE_NAMES.sessionFunctions
-  const hintOf = (code: keyof typeof MESSAGES, locale: "en" | "uk") =>
-    localize({ code, params: {} }, locale).hint ?? ""
+  const hintOf = (code: keyof typeof MESSAGES) =>
+    renderMessage({ code, params: {} }).hint ?? ""
 
-  it.each(["en", "uk"] as const)(
-    "expression-call-not-allowed and head-not-allowed name no provider function without the caveat (%s)",
-    (locale) => {
-      for (const code of [
-        "sql.expression-call-not-allowed",
-        "sql.head-not-allowed",
-      ] as const) {
-        const hint = hintOf(code, locale)
-        for (const name of all)
-          if (hint.includes(name))
-            expect(hint, `${code} names ${name}`).toContain(
-              "sql.provider-function-foreign"
-            )
-        expect(hint).toContain("sql.provider-function-foreign")
-      }
+  it("expression-call-not-allowed and head-not-allowed name no provider function without the caveat", () => {
+    for (const code of [
+      "sql.expression-call-not-allowed",
+      "sql.head-not-allowed",
+    ] as const) {
+      const hint = hintOf(code)
+      for (const name of all)
+        if (hint.includes(name))
+          expect(hint, `${code} names ${name}`).toContain(
+            "sql.provider-function-foreign"
+          )
+      expect(hint).toContain("sql.provider-function-foreign")
     }
-  )
+  })
 
   it("function-body-statement hint names no provider function", () => {
     for (const name of all)
-      expect(hintOf("sql.function-body-statement", "en")).not.toContain(name)
+      expect(hintOf("sql.function-body-statement")).not.toContain(name)
   })
 })

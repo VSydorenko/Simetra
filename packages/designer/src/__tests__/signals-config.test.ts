@@ -314,9 +314,9 @@ describe("the signals-config tool", () => {
     } satisfies SignalsConfigData)
     expect(tool.description).toContain(SIGNAL_CONSUMER_ENV.dsn)
     expect(tool.description).toContain(SIGNAL_CONSUMER_ENV.notificationDsn)
-    const text = renderResult(tool, r, { dir, locale: "en", format: "text" })
+    const text = renderResult(tool, r, { dir, format: "text" })
     expect(JSON.parse(text.stdout)).toEqual(centrifugoConfig(INPUT))
-    const json = renderResult(tool, r, { dir, locale: "en", format: "json" })
+    const json = renderResult(tool, r, { dir, format: "json" })
     expect(JSON.parse(json.stdout)).toMatchObject({
       ok: true,
       environment: [

@@ -3,7 +3,7 @@ import {
   compile,
   diagnostic,
   loadSqlParser,
-  localize,
+  renderMessage,
   type CompiledModel,
   type Diagnostic,
   identityParts,
@@ -79,7 +79,7 @@ export function fromEngine(d: EngineDiagnostic): Diagnostic {
     ...(d.engineCode === undefined ? {} : { engineCode: d.engineCode }),
     ...d.params,
   }
-  const { hint } = localize({ code: d.code, params }, "en")
+  const { hint } = renderMessage({ code: d.code, params })
   return {
     code: d.code,
     severity: d.severity,

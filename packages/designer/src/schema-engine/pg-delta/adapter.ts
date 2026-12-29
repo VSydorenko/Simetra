@@ -16,7 +16,7 @@ import {
 } from "@supabase/pg-delta"
 import { resolveView } from "@supabase/pg-delta/policy"
 import pg from "pg"
-import { loadSqlParser, localize, type RuleCode } from "simetra/compiler"
+import { loadSqlParser, renderMessage, type RuleCode } from "simetra/compiler"
 import {
   ENGINE_PREAMBLE_ALLOWED,
   PROVIDER_SHADOW_TEMPLATES,
@@ -134,7 +134,7 @@ function engineDiagnostic(
   return {
     code,
     severity,
-    message: localize({ code, params }, "en").message,
+    message: renderMessage({ code, params }).message,
     params,
     ...(subject === undefined ? {} : { object: encodeId(subject) }),
     ...(engineCode === undefined ? {} : { engineCode }),
