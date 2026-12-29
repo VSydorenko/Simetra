@@ -1620,7 +1620,7 @@
       },
       "kindLabel": "stock_report",
       "quickSettings": "panel",
-      "readHash": "79da043eada1a4e6a2b048017f023d4972fcee1b3a593bf117bdafa563d03c71",
+      "readHash": "ac99692e98f17f756c7fbec1ddd3f50a27ff2af52a859c5955388dc92e87702c",
       "sources": [
         {
           "id": "0c079537-1e13-459e-8d29-996f11353ee7",
@@ -1831,7 +1831,7 @@
       },
       "kindLabel": "sales_report",
       "quickSettings": "panel",
-      "readHash": "075a65feeb7e2d0c2a35083aa58d71e220b27dd2bbaf30a8ea8015f529a85a6c",
+      "readHash": "17ed59b54ef84cbf176b99d920b7a7e866939f0d68f36de9900e6cbe2c6fe5ad",
       "sources": [
         {
           "id": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
