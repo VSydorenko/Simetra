@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-29
 Decided by: architect (головна архітекторка); міра згоди й відмова судити старі права — owner
-Supersedes in part: [ADR-0034](0034-promotion-mapping-is-input.md) (нерозміщена колонка — відмова; дані не рухаються ніколи; кожне послаблення дозволяється окремо); [ADR-0036](0036-plan-is-data-with-rehearsal.md) (дозвіл на кожне послаблення й видалення промоції; некласифіковане видалення — відмова; копію готує лише оператор); [ADR-0042](0042-write-path-gate.md) (гейт шляху запису); [ADR-0193](0193-writer-judged-from-files-target-proven-equal.md) (письменника судить `promote`; рівність усієї бази застосованому стану)
+Supersedes in part: [ADR-0034](0034-promotion-mapping-is-input.md) (нерозміщена колонка — відмова; дані не рухаються ніколи; кожне послаблення дозволяється окремо); [ADR-0036](0036-plan-is-data-with-rehearsal.md) (дозвіл на кожне послаблення й видалення промоції; некласифіковане видалення — відмова; копію готує лише оператор); [ADR-0042](0042-write-path-gate.md) (гейт шляху запису); [ADR-0193](0193-writer-judged-from-files-target-proven-equal.md) (письменника судить `promote`; рівність усієї бази застосованому стану); [ADR-0040](0040-adoption-is-introspect-empty-plan.md) (клас конверсії кожного видалення)
 Spec: [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §4, §5, §7, §8
 
 ## Context
