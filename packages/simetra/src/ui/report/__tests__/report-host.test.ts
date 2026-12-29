@@ -1366,6 +1366,29 @@ describe("the menu of a cell", () => {
       )
     })
 
+    // Мутація: місце вищої назви — за довжиною ключа, і поле йде під чужий рядок.
+    it("the name of such a row over another is about its own place", async () => {
+      const rows = [{ ...PAIR, rows: [{ field: CLIENT }] }]
+      const o = await withMenu({}, part(rows, [], [QUANTITY]).result, {
+        ...ENTRY,
+        variants: [
+          {
+            ...BY_CLIENT,
+            view: { ...BY_CLIENT.view, layout: "columns" },
+            parts: [{ rows }],
+          },
+        ],
+      })
+      const under = o.cell("Master").closest("tr")!
+      fireEvent.contextMenu(under.querySelector("[data-place]")!)
+      await later()
+      await press('[data-do="group"]')
+      await press('[data-do="group:0"]')
+      const [root] = o.started[0]!.choice.settings.parts[0]!.rows
+      expect(root!.rows).toHaveLength(2)
+      expect(root!.rows![0]).toEqual({ field: CLIENT })
+    })
+
     // Мутація: «немає доступу» судять за всіма полями рядка.
     it("a closed attribute of a seen record leaves the actions, and is no filter", async () => {
       const buyer = { field: BUYER, with: [{ field: BUYER_PATH }] }

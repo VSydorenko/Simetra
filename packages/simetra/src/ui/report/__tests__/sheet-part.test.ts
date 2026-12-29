@@ -286,6 +286,16 @@ describe("several fields in one row", () => {
     }
   })
 
+  it("in the columns a field stands inside them, before their total", () => {
+    const wide = { ...pair(PRODUCT, STORE), rows: [{ field: CLIENT }] }
+    const sales = SALES.filter(([, product]) => product === "Anchor")
+    const sheet = make(part([[CLIENT]], [wide], [SUM], sales))
+    expect(headOf(sheet)).toEqual([
+      ["Anchor, North 3×1", "Anchor, South 2×1", "Total 1×2"],
+      ["Master 1×1", "Vector 1×1", "Total 1×1", "Master 1×1", "Total 1×1"],
+    ])
+  })
+
   it("a part is named by all of them, a neighbour through «and»", () => {
     const both = part([pair(PRODUCT, STORE), [CLIENT]], [], [SUM]).settings
     const other = part([[CLIENT, PRODUCT]], [], [SUM]).settings
