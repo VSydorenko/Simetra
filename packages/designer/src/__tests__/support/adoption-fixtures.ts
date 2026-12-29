@@ -16,6 +16,7 @@ import {
   grant,
   languagesLayer,
   policyDomain,
+  refAttribute,
   role,
   rootCreationDomain,
   withSql,
@@ -70,12 +71,47 @@ export const rightsStorageFolder = (...layers: Layer[]) =>
   )
 
 /**
+ * A kind with a reference to an adopted table: the platform grants the command
+ * role SELECT on its key.
+ */
+const adoptedReferenceLayer = (): Layer => ({
+  "custom-tables/Archive/Archive.meta.json": customTable("Archive", {
+    id: uuid(9993),
+    physicalName: "archive",
+    scope: "none",
+    rowLevelSecurity: "enabled",
+    columns: [
+      {
+        id: uuid(9994),
+        name: "id",
+        physicalName: "id",
+        type: "UUID",
+        notNull: true,
+      },
+    ],
+    primaryKey: { name: "archive_pkey", columns: ["id"] },
+  }),
+  [ATTACHMENT_FILE]: {
+    attributes: [
+      refAttribute(9995, "archive", "archive_id", {
+        kind: "CustomTable",
+        name: "Archive",
+      }),
+    ],
+  },
+})
+
+/**
  * The rights folder with a subscription handler that reads an adopted table:
- * its source catalog carries the agent guard trigger.
+ * its source catalog carries the agent guard trigger. A catalog of the folder
+ * references another adopted table.
  */
 function agentGuardFolder(): Map<string, string> {
   const reader = adoptedReaderHandler()
-  return withSql(rightsStorageFolder(reader.layer), reader)
+  return withSql(
+    rightsStorageFolder(reader.layer, adoptedReferenceLayer()),
+    reader
+  )
 }
 
 /** A model with only the Users catalog. */

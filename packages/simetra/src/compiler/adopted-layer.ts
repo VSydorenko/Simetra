@@ -47,7 +47,9 @@ type AdoptedTable = Pick<PhysicalTable, "schema" | "name" | "rowLevelSecurity">
  * unit is added only here. Today it is one policy: a session with the `act`
  * claim (an agent) neither reads nor writes the table
  * (`docs/architecture/rights.md` "Act-as і закріплення"). Without row-level
- * security a policy does nothing, so such a table has no layer.
+ * security a policy does nothing, so such a table has no layer. The grant that
+ * follows from references to the table depends on the model, not on the table,
+ * so it is not here (`buildAdoptedReferenceUnits`).
  */
 export function adoptedLayer(
   table: AdoptedTable,

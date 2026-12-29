@@ -212,6 +212,12 @@ is closed by its own rule:
 - **Domain `CHECK`** — follows the rules of a query function: allowlisted
   builtins as `pg_catalog.<name>`, query functions of the model
   (`sql.domain-check-not-allowed`).
+- **Reference from a kind to a `CustomTable`** — a command checks it as the role
+  `simetra_command`. The platform grants that role `SELECT` on the key itself, so
+  write no grant for it. With row-level security on, name `simetra_command` in
+  `TO` of the policy people read the table by; otherwise
+  `customTable.reference-unreadable` warns, and every new reference is refused.
+  If the condition reads another table, put that query into a policy function.
 - **Foreign key from a `CustomTable` to a table of a kind** — `onDelete` and
   `onUpdate` are only `restrict` or `noAction`
   (`customTable.fk-action-on-kind-table`): a cascade would write the child
