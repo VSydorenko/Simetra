@@ -25,14 +25,15 @@ import {
   snapshotOf,
 } from "./rights-support"
 import { S, said } from "./store-support"
-import { seen, type Observation } from "./verdict-divergences"
 import {
   expectMarks,
   placeMarks,
+  seen,
   titleOf as verdictTitle,
   type Entry,
   type Input as VerdictInput,
   type MarkName,
+  type Observation,
 } from "./verdict-oracle"
 
 /*
@@ -348,8 +349,12 @@ interface Outcome {
   readonly hint?: true
   /** The only places of the input; default every one that reaches it. */
   readonly only?: readonly (PlaceName | "target")[]
+  /**
+   * The places that see something else (`docs/architecture/client-data.md`
+   * «Відомі обмеження»).
+   */
   readonly on?: readonly {
-    readonly divergence: number
+    readonly sees: Observation
     readonly at: readonly (PlaceName | "target")[]
   }[]
 }
@@ -369,6 +374,7 @@ const DEMANDS = [...PAGES, "readCard", ...WITHOUT, "target"] as const
 const own = (title: number, more: Partial<Observation> = {}) =>
   seen({ values: { title }, owned: true, ...more })
 const GONE = seen({ removed: true, owned: true })
+const GONE_WITH_TARGET = { ...GONE, values: { target: 20 } }
 const none = { entry: "none", marks: [] } as const
 const live = { entry: "live", marks: [] } as const
 
@@ -407,20 +413,19 @@ export const OUTCOMES: readonly Outcome[] = [
     ...{ verdict: "reject marker-hidden", only: ["readFull"] },
     ...{ sees: own(10, { hidden: true }), target: true },
   },
-  // Є запис — гоїть хвіст, хоч `since` і відомий (Р15); цілей немає (Р12).
+  // Є запис — гоїть хвіст, хоч `since` і відомий; цілі бере лише перечитування.
   {
     input: { entry: "RS>R", marks: [] },
     ...{ verdict: "reject absent-newer 45", sees: GONE },
     on: [
-      { divergence: 42, at: ["readFull"] },
-      { divergence: 36, at: ["readFullAgain"] },
-      { divergence: 37, at: WINDOWS },
+      { sees: { ...GONE, required: 45 }, at: ["readFull"] },
+      { sees: GONE_WITH_TARGET, at: ["readFullAgain", ...WINDOWS] },
     ],
   },
   {
     input: { ...none, marks: ["K"] },
     ...{ verdict: "reject buried 25", sees: seen({ required: 25 }) },
-    on: [{ divergence: 38, at: ["writeAgain card"] }],
+    on: [{ sees: seen({}), at: ["writeAgain card"] }],
   },
   // Р18: зсув епохи між надгробком і відповіддю.
   {
@@ -438,7 +443,8 @@ export const OUTCOMES: readonly Outcome[] = [
   },
   {
     ...{ input: { ...live, absent: true }, verdict: "removed divergent" },
-    ...{ sees: GONE, on: [{ divergence: 37, at: ["readWindowAgain"] }] },
+    sees: GONE,
+    on: [{ sees: GONE_WITH_TARGET, at: ["readWindowAgain"] }],
   },
 ]
 
@@ -448,7 +454,6 @@ export interface Cell {
   readonly role: Role
   readonly outcome: Outcome
   readonly expected: Observation
-  readonly divergence?: number
 }
 
 /** The input of the verdict oracle that gives this outcome. */
@@ -502,8 +507,7 @@ export const CELLS: readonly Cell[] = Object.keys(PLACES).flatMap((name) =>
         return {
           title: [place, role, input, ...later].join("; "),
           ...{ place, role, outcome },
-          expected: expectedOf(place, role, outcome),
-          ...(found && { divergence: found.divergence }),
+          expected: found?.sees ?? expectedOf(place, role, outcome),
         }
       }
     )

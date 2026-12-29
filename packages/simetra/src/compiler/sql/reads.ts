@@ -6,7 +6,6 @@ import {
   literalText,
 } from "./command-context"
 import { unitCalls, unitRelations, type ReferencedName } from "./dependencies"
-import { attributeNames, callableAsAttribute } from "./attribute-names"
 import { expressionTexts } from "./heads"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
@@ -38,10 +37,9 @@ const TEMP_SCHEMA = "pg_temp"
  * Посилання одиниці. `bound` — ім'я зв'язано під час створення з
  * `search_path` сесії (значення аргументів за замовчуванням, тіло `BEGIN
  * ATOMIC`, подання), а не з `search_path` функції під час виконання.
- * `attribute` — запис `x.f`, яким Postgres кличе `f(x)`.
  */
 interface Reference extends ReferencedName {
-  space: "proc" | "rel" | "attribute"
+  space: "proc" | "rel"
   bound: boolean
 }
 
@@ -52,8 +50,6 @@ interface Analysis {
    * її тілі некваліфіковане ім'я розв'язується вже не за шляхом `CREATE`.
    */
   pathWrite: boolean
-  /** Дерева прочитаних операторів: тексту тіла чи самої одиниці без тіла. */
-  statements: unknown[]
   /**
    * Розбір прочитав усе, що виконується: тіло іншої мови, нерозбірний текст,
    * нелітеральний `EXECUTE` чи нерозбірна межа присвоєння — `false`. Обхід
@@ -70,7 +66,7 @@ interface FunctionTree {
 
 /**
  * Функції, процедури, агрегати й подання моделі, яких одиниця досягає
- * викликами (зокрема записом `x.f`) і читанням подань; сама одиниця не
+ * викликами й читанням подань; сама одиниця не
  * входить. Некваліфіковане ім'я з ефективним порожнім шляхом одиниці — лише
  * вбудоване, інакше — кожна одиниця моделі з таким ім'ям (fail-closed).
  */
@@ -94,9 +90,8 @@ export function reachableUnits(
 /**
  * Відношення й виклики запиту і кожної одиниці моделі, якої він досягає, —
  * тим самим розбором і обходом, що `reachableUnits` і `unitReads`. Запит —
- * тіло обгортки з порожнім `search_path`, тож запис `x.f` у ньому функції
- * моделі не кличе; некваліфіковане ім'я — збіг у будь-якій схемі
- * (fail-closed).
+ * тіло обгортки з порожнім `search_path`; некваліфіковане ім'я — збіг у будь-якій
+ * схемі (fail-closed).
  */
 export function queryReads(
   tree: unknown,
@@ -104,9 +99,7 @@ export function queryReads(
   parse: SqlParser,
   plpgsql: PlpgsqlParser
 ): Pick<UnitReads, "relations" | "calls"> {
-  const refs = treeReferences(tree, parse, true).filter(
-    (ref) => ref.space !== "attribute"
-  )
+  const refs = treeReferences(tree, parse, true)
   const reached = unitsFrom(refs, false, new Set(), units, parse, plpgsql).map(
     (unit) => unitReads(unit, units, parse, plpgsql)
   )
@@ -142,8 +135,7 @@ function unitsFrom(
       for (const target of pool) {
         if (
           target.name === ref.name &&
-          (ref.schema === undefined || target.schema === ref.schema) &&
-          (ref.space !== "attribute" || callableAsAttribute(target))
+          (ref.schema === undefined || target.schema === ref.schema)
         ) {
           if (visited.has(target.identity)) continue
           visited.add(target.identity)
@@ -203,13 +195,11 @@ export interface UnitReads {
   /** Відношення — як `relationReads`. */
   relations: ReferencedName[]
   /**
-   * Виклики функцій, процедур і агрегатів (простір `proc`; запис `x.f` сюди
-   * не входить). Некваліфіковане ім'я з ефективним порожнім шляхом одиниці — лише
+   * Виклики функцій, процедур і агрегатів (простір `proc`).
+   * Некваліфіковане ім'я з ефективним порожнім шляхом одиниці — лише
    * вбудоване, тож його немає, як і в обході `reachableUnits`.
    */
   calls: ReferencedName[]
-  /** Дерева прочитаних операторів — для суду форми запиту, а не лише імен. */
-  statements: unknown[]
   /** Чи розбір прочитав усе, що виконується (`Analysis.complete`). */
   complete: boolean
 }
@@ -247,7 +237,6 @@ export function unitReads(
   return {
     relations,
     calls,
-    statements: analysis.statements,
     complete: analysis.complete,
   }
 }
@@ -261,7 +250,6 @@ function analyze(
   return {
     refs: treeReferences(unit.tree, parse, true),
     pathWrite: writesSearchPath(unit.tree),
-    statements: [unit.tree],
     complete: true,
   }
 }
@@ -273,8 +261,7 @@ function analyzeBody(
 ): Analysis {
   const fn = (unit.tree as { CreateFunctionStmt?: FunctionTree })
     .CreateFunctionStmt
-  if (fn === undefined)
-    return { refs: [], pathWrite: false, statements: [], complete: false }
+  if (fn === undefined) return { refs: [], pathWrite: false, complete: false }
   const options = fn.options ?? []
   // Усе, крім рядкового тіла, зв'язано під час створення: значення
   // аргументів за замовчуванням і тіло `BEGIN ATOMIC` (`sql_body`).
@@ -290,8 +277,7 @@ function analyzeBody(
   )
   let pathWrite = false
   let complete = true
-  const statements: unknown[] = []
-  const done = () => ({ refs, pathWrite, statements, complete })
+  const done = () => ({ refs, pathWrite, complete })
   // Текст тіла, що виконується з `search_path` функції; нерозбірний текст
   // уже відмовляє ранній блок (`docs/architecture/application-sql.md`
   // «Дозволені оператори тіла»).
@@ -304,15 +290,11 @@ function analyzeBody(
     for (const s of parsed.statements) {
       refs.push(...treeReferences(s.stmt, parse, false))
       pathWrite ||= writesSearchPath(s.stmt)
-      statements.push(s.stmt)
     }
   }
   const language = routineLanguage(unit.tree as Node)
   if (language === "sql") {
-    if (fn.sql_body !== undefined) {
-      statements.push(fn.sql_body)
-      return done()
-    }
+    if (fn.sql_body !== undefined) return done()
     const body = (
       options.find((o) => o.DefElem?.defname === "as")?.DefElem?.arg as
         { List?: { items?: { String?: { sval?: string } }[] } } | undefined
@@ -384,11 +366,6 @@ function treeReferences(
     ...unitRelations(unit, parse).map((r): Reference => ({
       ...r,
       space: "rel",
-      bound,
-    })),
-    ...attributeNames(tree).map((name): Reference => ({
-      name,
-      space: "attribute",
       bound,
     })),
   ]

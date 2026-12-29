@@ -95,11 +95,11 @@ database judges the result again.
 
 Where to move a write:
 
-| `beforeWrite` wrote | Now |
-| --- | --- |
-| another object: a log row, a total, a linked record | `ctx.run` in `onWrite`, in the same transaction |
-| an object this row must refer to | the caller sends a batch: its first operation creates the target, the next one names its `id` |
-| a mail or a call after the commit | `ctx.afterCommit` in `onWrite` |
+| `beforeWrite` wrote                                 | Now                                                                                           |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| another object: a log row, a total, a linked record | `ctx.run` in `onWrite`, in the same transaction                                               |
+| an object this row must refer to                    | the caller sends a batch: its first operation creates the target, the next one names its `id` |
+| a mail or a call after the commit                   | `ctx.afterCommit` in `onWrite`                                                                |
 
 ```ts
 export default defineObjectModule<Catalogs.Client>({
@@ -124,11 +124,11 @@ of rows in every scope wait too.
 An operation names only what changes. `beforeWrite` gets the whole object beside it, so
 do not read the object yourself:
 
-| | Header: `values` | Lines |
-| --- | --- | --- |
-| `draft` — what the operation names | `draft.values` | `draft.tabularSections?.lines` |
-| `stored` — what stands in the database | `stored?.values` | `await stored?.rows("lines")` |
-| `candidate` — both together | `candidate.values` | `await candidate.rows("lines")` |
+|                                        | Header: `values`   | Lines                           |
+| -------------------------------------- | ------------------ | ------------------------------- |
+| `draft` — what the operation names     | `draft.values`     | `draft.tabularSections?.lines`  |
+| `stored` — what stands in the database | `stored?.values`   | `await stored?.rows("lines")`   |
+| `candidate` — both together            | `candidate.values` | `await candidate.rows("lines")` |
 
 ```ts
 export default defineObjectModule<Documents.GoodsIssue>({
@@ -216,10 +216,10 @@ async fillCheck({ candidate, forPosting }) {
 - A `post` sent alone holds `FOR UPDATE` of the document while the check runs: nobody can
   create a record that refers to it until then. Make no external call.
 
-| The rule | Put it in |
-| --- | --- |
-| a value that can be computed (a total, a price) | `beforeWrite`: it counts |
-| the object must not be saved or posted like this | `fillCheck`: it judges |
+| The rule                                                                             | Put it in                               |
+| ------------------------------------------------------------------------------------ | --------------------------------------- |
+| a value that can be computed (a total, a price)                                      | `beforeWrite`: it counts                |
+| the object must not be saved or posted like this                                     | `fillCheck`: it judges                  |
 | stock and other balances; a rule that must hold also after `onWrite` changed the row | `posting`: only there is `ctx.balances` |
 
 A `requiredOnPost` attribute that only `onWrite` fills is empty for the check of a write that
@@ -276,7 +276,10 @@ move a write».
   ```ts
   ctx.reject("price-missing", {
     path: `goods.${index}.price`, // the index counts from 0
-    message: { uk: "Вкажіть ціну: без неї товар не продати", en: "Enter a price: goods cannot be sold without one" },
+    message: {
+      uk: "Вкажіть ціну: без неї товар не продати",
+      en: "Enter a price: goods cannot be sold without one",
+    },
   })
   ```
 
@@ -315,6 +318,7 @@ person changes an attribute you name. It writes nothing.
    and `<section>.<attribute>`; leave it out to fill only a new record. It is not
    allowed with `saveMode: "autosave"` (`events.when-changed-autosave`): count
    the value in `beforeWrite` there.
+
 2. Put the function into `<Name>.module.ts` beside the metadata file. Without the file the
    compiler refuses (`events.module-missing`).
 3. Regenerate the catalogs: the generated map takes the module.
@@ -346,7 +350,9 @@ export default defineObjectModule<Documents.GoodsIssue>({
       return { ...line, price, amount: lineAmount(line.quantity, price) }
     })
     return {
-      values: { amount: documentAmount(filled.map(({ amount }) => amount ?? null)) },
+      values: {
+        amount: documentAmount(filled.map(({ amount }) => amount ?? null)),
+      },
       tabularSections: { lines: filled },
     }
   },
@@ -408,7 +414,8 @@ export default defineObjectModule<Documents.Payment>({
   async filling({ ctx, cause, source }) {
     if (cause.type !== "new" || source === undefined) return {}
     const { rows } = await ctx.read({ object: source.object, id: source.id })
-    const { client, contract, amount } = rows[0] as Partial<Documents.GoodsIssue>
+    const { client, contract, amount } =
+      rows[0] as Partial<Documents.GoodsIssue>
     return {
       values: {
         client: client ?? null,
@@ -436,11 +443,11 @@ export default defineObjectModule<Documents.Payment>({
 `ctx.at(value)` turns a document date into the moment to read registers at. It is
 synchronous and works in `filling` and `beforeWrite`:
 
-| `value` | The moment |
-| --- | --- |
-| a full moment | the same |
+| `value`           | The moment                                                    |
+| ----------------- | ------------------------------------------------------------- |
+| a full moment     | the same                                                      |
 | today, or nothing | now, one value for the whole attempt, from the database clock |
-| another day | the last instant of that day in the project time zone |
+| another day       | the last instant of that day in the project time zone         |
 
 A value that is no date is an error of the hook (`command.internal`).
 
@@ -564,6 +571,7 @@ transaction, and a failure rolls back everything, movements included.
 
   The read runs in the command's transaction under the lock of the document, so
   it sees the lines the same command saved before posting. It applies the rights of the user; to check stock, use `ctx.balances`.
+
 - `ctx.balances(register, { at? })` is available only in `posting` and
   `undoPosting`. `register` is a balance register from the document's
   `registerMovements` (its logical name or a `MetadataRef`), otherwise the
@@ -574,7 +582,7 @@ transaction, and a failure rolls back everything, movements included.
   document touched, with dimensions and resources by logical names; sums of
   `Integer` resources are `bigint`, `Numeric` ones strings.
 - `ctx.reject(code, { path?, shortage?, message? })` with `shortage: { register,
-  resource, key }` reports a negative balance in a structured way (`register`
+resource, key }` reports a negative balance in a structured way (`register`
   is a `MetadataRef`, `resource` a logical name, `key` the key columns by
   logical names); the platform puts no balance values into the error.
 - `ctx.run` in `posting` must not `update` the document being posted, also not

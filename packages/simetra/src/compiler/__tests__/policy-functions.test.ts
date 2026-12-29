@@ -2,8 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import type { PhysicalTable } from "simetra/model"
 import { repairKeys } from "../diagnostics"
 import type { PlatformFormSource } from "../sql/closed-forms"
-import { HEAD_BUILTINS } from "../sql/head-builtins"
-import { pinnedSettingsClause } from "../sql/head-settings"
+import { HEAD_BUILTINS } from "../sql/heads"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import {
@@ -162,8 +161,7 @@ const TABLES = [
 ]
 
 /** Налаштування сесії, які корінь голови фіксує в оболонці (`sql.head-settings`). */
-const PINNED = pinnedSettingsClause()
-const SHELL = `STABLE SECURITY DEFINER SET search_path = '' ${PINNED}`
+const SHELL = `STABLE SECURITY DEFINER SET search_path = ''`
 const JOIN = "FROM public.docs d JOIN public.members m ON m.team_id = d.team_id"
 const ACTOR = "m.user_id = (SELECT simetra.current_user_id())"
 
@@ -274,21 +272,6 @@ describe("policyFunctions: the form", () => {
       sql:
         fn(undefined, { args: "p uuid" }) +
         policy("id IN (SELECT sets.f(team_id))"),
-      reason: "parameters",
-    },
-    // Запис атрибута — виклик `f(docs)`: пропущена функція лишилася б без суду.
-    {
-      name: "a call written as an attribute",
-      sql:
-        fn(undefined, { args: "d public.docs" }) +
-        policy("EXISTS (SELECT 1 WHERE docs.f IS NOT NULL)"),
-      reason: "parameters",
-    },
-    {
-      name: "a call inside a chain of attributes, with a DEFAULT parameter",
-      sql:
-        fn(undefined, { args: "d public.docs, n int DEFAULT 1" }) +
-        policy("(docs).f[1] IS NOT NULL"),
       reason: "parameters",
     },
     {
@@ -880,7 +863,7 @@ describe("policyFunctions: recognition", () => {
       sql:
         fn("SELECT d.status FROM public.docs d", {
           returns: "SETOF text",
-          shell: `STABLE SET search_path = '' ${PINNED}`,
+          shell: `STABLE SET search_path = ''`,
         }) +
         policy(undefined, { cmd: "ALL", to: "PUBLIC" }) +
         "GRANT USAGE ON SCHEMA sets TO simetra_user;\n",
@@ -912,7 +895,7 @@ describe("checkPolicyFunctionHeads", () => {
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
       trusted: new Set(["simetra.current_user_id"]),
       foreign: new Set<string>(),
-      builtins: new Set(HEAD_BUILTINS),
+      builtins: HEAD_BUILTINS,
       wrappers: new Map(),
       sets: new Map(),
       parse,
@@ -925,64 +908,6 @@ describe("checkPolicyFunctionHeads", () => {
         d.params?.detail,
       ])
     ).toEqual([["sql.head-not-allowed", "call", "pg_catalog.inet_client_addr"]])
-  })
-
-  it("requires the pinned session settings in the shell of a policy function", () => {
-    const base = input(
-      fn(undefined, {
-        shell: `STABLE SECURITY DEFINER SET search_path = '' ${PINNED.replace("'UTC'", "'Europe/Kyiv'")}`,
-      }) + POLICY
-    )
-    const { functions } = policyFunctions(base)
-    const scope = {
-      units: base.units,
-      readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
-      trusted: new Set(["simetra.current_user_id"]),
-      foreign: new Set<string>(),
-      builtins: new Set(HEAD_BUILTINS),
-      wrappers: new Map(),
-      sets: new Map(),
-      parse,
-      plpgsql,
-    }
-    const diagnostics = checkPolicyFunctionHeads(functions, scope)
-    expect(
-      diagnostics.map((d) => [
-        d.code,
-        d.params?.setting ?? d.params?.detail,
-        d.params?.actual,
-      ])
-    ).toEqual([["sql.head-settings", "TimeZone", "Europe/Kyiv"]])
-    expect(repairKeys(diagnostics)).toEqual([
-      { code: "sql.head-settings", schema: "sets", name: "f" },
-    ])
-  })
-  // Порядку одиниць компілятор не моделює: окремий `ALTER FUNCTION`, що
-  // зачіпає зафіксоване налаштування, — проблема оболонки й з тим самим
-  // значенням.
-  it("refuses a separate ALTER FUNCTION of a pinned setting", () => {
-    const base = input(
-      fn() + "ALTER FUNCTION sets.f() SET TimeZone = 'UTC';\n" + POLICY
-    )
-    const { functions } = policyFunctions(base)
-    const scope = {
-      units: base.units,
-      readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
-      trusted: new Set(["simetra.current_user_id"]),
-      foreign: new Set<string>(),
-      builtins: new Set(HEAD_BUILTINS),
-      wrappers: new Map(),
-      sets: new Map(),
-      parse,
-      plpgsql,
-    }
-    expect(
-      checkPolicyFunctionHeads(functions, scope).map((d) => [
-        d.code,
-        d.params?.setting,
-        d.params?.problem,
-      ])
-    ).toEqual([["sql.head-settings", "TimeZone", "alter"]])
   })
 })
 
@@ -1004,14 +929,13 @@ describe("policy functions in a compile", () => {
     ).toEqual([["sql.policy-helper-correlated", "sets.f"]])
   })
 
-  it("a policy function without the pinned session settings is sql.head-settings", async () => {
-    expect(
-      await compiled(
-        POLICY_FUNCTION({
-          shell: "STABLE SECURITY DEFINER SET search_path = ''",
-        })
-      )
-    ).toEqual([["sql.head-settings", "sets.f"]])
+  it("a policy function that computes a day without a zone gets the advice sql.head-settings", async () => {
+    const day = (shell: string) =>
+      compiled(POLICY_FUNCTION({ shell, where: ["current_date IS NOT NULL"] }))
+    const shell = "STABLE SECURITY DEFINER SET search_path = ''"
+    expect(await day(shell)).toEqual([["sql.head-settings", "sets.f"]])
+    expect(await day(`${shell} SET timezone = 'UTC'`)).toEqual([])
+    expect(await compiled(POLICY_FUNCTION({ shell }))).toEqual([])
   })
 
   it("a policy function head that reads the connection is sql.head-not-allowed", async () => {

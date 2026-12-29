@@ -1,7 +1,7 @@
 import {
   extensionSchema,
   loadSqlParser,
-  localize,
+  renderMessage,
   triggerFunctionCalls,
   unitPlacement,
   unitTargets,
@@ -203,7 +203,7 @@ function outOfScope(
   return {
     code: "engine.out-of-scope",
     severity: "error",
-    message: localize({ code: "engine.out-of-scope", params: all }, "en")
+    message: renderMessage({ code: "engine.out-of-scope", params: all })
       .message,
     params: all,
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile, localize } from "simetra/compiler"
+import { compile, renderMessage } from "simetra/compiler"
 import {
   MEMBER_REGION_FILE,
   MEMBER_REGION_ID,
@@ -10,7 +10,6 @@ import {
   rightsFiles,
 } from "./fixtures/rights"
 import { catalog, metaFiles, project, uuid } from "./helpers"
-import { pinnedSettingsClause } from "../sql/head-settings"
 
 type Files = ReturnType<typeof rightsFiles>
 
@@ -64,7 +63,7 @@ async function codes(files: Files) {
 function withValuesFunction(files: Files, name: string): Files {
   files.set(
     "sql/public/access-dimensions.sql",
-    `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid $$;`
+    `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT NULL::uuid $$;`
   )
   return files
 }
@@ -384,7 +383,7 @@ describe("access dimensions", () => {
     expect(found.map((d) => [d.pointer, d.params])).toEqual([
       ["/access/0/attribute", { attribute: "region", host: "unscoped" }],
     ])
-    expect(localize(found[0]!, "en").message).toBe(
+    expect(renderMessage(found[0]!).message).toBe(
       'Rights carrier "region" is not a reference within the scope: its object is not scoped'
     )
   })

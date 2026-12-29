@@ -3,7 +3,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { parseFinding } from "../../../scripts/model-search/report.mts"
 import { runsFromEnv, seedModeFromEnv } from "./property-run"
 
 /** The module reads the switch once, at import: every case imports it anew. */
@@ -50,7 +49,7 @@ describe("the switch of the property runs", () => {
     expect(searching).toBe(true)
   })
 
-  it("replays the seed of an issue", async () => {
+  it("replays the seed of a finding", async () => {
     const { propertyRun, searching } = await withEnv({ CORE_MODEL_SEED: "42" })
     expect(propertyRun("p", PIN).seed).toBe(42)
     expect(searching).toBe(true)
@@ -142,8 +141,6 @@ describe("the finding of a search", () => {
       error: "too big: 100",
       counterexample: "[100]",
     })
-    // Скрипт issue приймає рівно те, що пише помічник.
-    expect(parseFinding("f", JSON.stringify(found))).toEqual(found)
     const { seed, path } = found
     const replay = fc.check(small, { seed, path, endOnFailure: true })
     expect(replay.counterexample).toEqual([100])

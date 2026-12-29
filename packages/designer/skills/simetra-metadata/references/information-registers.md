@@ -73,7 +73,7 @@ others `recorder` is refused with `register.source-parameter`.
   the value in `CROSS JOIN LATERAL (SELECT … WHERE <scope and dimensions> LIMIT 1)`:
   a plain join on the keys reads the whole history of the register each time.
 - In a server event (`beforeWrite`, `onWrite`, `posting`): `ctx.read` with `source: { virtualTable: "sliceLast",
-  at: <date of the document>, recorder: { object, id } }`. It runs with the rights
+at: <date of the document>, recorder: { object, id } }`. It runs with the rights
   of the user: a hidden record looks absent. No record of the document itself is
   in the result, whatever date it had; `inclusive: true` adds them.
 - In `filling` and `beforeWrite` of a new document `at` alone is enough.
@@ -294,11 +294,9 @@ function PriceEditor({
   const row = view.rows[0]
 
   const begin = () =>
-    row &&
-    setEdit({ price: String(row.values.price), expected: [row.values] })
+    row && setEdit({ price: String(row.values.price), expected: [row.values] })
 
-  const refused =
-    status?.state === "conflict" || status?.state === "unknown"
+  const refused = status?.state === "conflict" || status?.state === "unknown"
   // Someone deleted the record while it was edited: say so and write nothing.
   // `merge` with `expected: []` would create it again with the price alone.
   const removed = refused && confirmed && !row
@@ -348,13 +346,13 @@ The views keep the previous values until the answer, and two writes of one
 record do not wait for each other, so disable Save while `status?.state` is
 `"pending"`. The status after the answer:
 
-| `state` | Meaning | What the screen does |
-| --- | --- | --- |
-| `settled` | written | close the editor |
-| `conflict` | the record differs from `expected`, nothing is written | wait for `confirmed`, show that value next to the typed one; only when the person saves again, `cancel()` and write with the shown row as `expected`. No row: the record was deleted; say so and do not write |
-| `unknown` | the answer is lost, the write may stand | wait for `confirmed` and compare; if the typed value is not there, the person saves again as after `conflict` (`dismiss()`); no row means the same as there |
-| `failed` | refused, nothing is written; the views are not read again | show `status.error`, `cancel()` |
-| `dropped` | the runtime closed before the answer | nothing to repeat on this runtime |
+| `state`    | Meaning                                                   | What the screen does                                                                                                                                                                                          |
+| ---------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `settled`  | written                                                   | close the editor                                                                                                                                                                                              |
+| `conflict` | the record differs from `expected`, nothing is written    | wait for `confirmed`, show that value next to the typed one; only when the person saves again, `cancel()` and write with the shown row as `expected`. No row: the record was deleted; say so and do not write |
+| `unknown`  | the answer is lost, the write may stand                   | wait for `confirmed` and compare; if the typed value is not there, the person saves again as after `conflict` (`dismiss()`); no row means the same as there                                                   |
+| `failed`   | refused, nothing is written; the views are not read again | show `status.error`, `cancel()`                                                                                                                                                                               |
+| `dropped`  | the runtime closed before the answer                      | nothing to repeat on this runtime                                                                                                                                                                             |
 
 To bring a deleted record back, add a new one: `merge` with `expected: []`
 and every field in `records`, not only the edited one.

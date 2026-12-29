@@ -1,7 +1,6 @@
 import type { Project, SqlUnitClass } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import type { CallSite } from "./call-sites"
-import { callableAsAttribute } from "./attribute-names"
 import { qualifiedName } from "./identity"
 import type { PolicyFunctions } from "./policy-functions"
 import {
@@ -40,11 +39,8 @@ interface Callee {
 /** Заборонений виклик, знайдений у деревах. */
 interface Call {
   callee: Callee
-  /**
-   * Чим іще міг бути збіг за голим іменем: вбудованою функцією чи колонкою
-   * (запис `x.f`). Підказка називає вихід для хибного збігу.
-   */
-  bare?: "builtin" | "attribute"
+  /** Збіг за голим іменем вбудованої: підказка називає вихід. */
+  bare?: "builtin"
 }
 
 export interface FunctionCallersInput {
@@ -98,20 +94,10 @@ export function checkFunctionCallers(
   const refused = (site: CallSite): Iterable<Call> => {
     const found = new Map<string, Call>()
     for (const call of site.calls) {
-      const attribute = call.form === "attribute"
-      const match = attribute
-        ? "attribute"
-        : call.builtin
-          ? "builtin"
-          : undefined
+      const match = call.builtin ? "builtin" : undefined
       for (const callee of byName.get(call.name) ?? []) {
         const { unit } = callee
-        if (
-          attribute
-            ? !callableAsAttribute(unit)
-            : call.schema !== undefined && unit.schema !== call.schema
-        )
-          continue
+        if (call.schema !== undefined && unit.schema !== call.schema) continue
         if (callee.allows(site.caller)) continue
         const key = qualifiedName(unit.schema, unit.name)
         const bare = found.get(key)?.bare ?? match

@@ -7,7 +7,6 @@ import {
   type DiagnosticParams,
   type RuleCode,
 } from "../diagnostics"
-import { pinnedSettingsClause } from "../sql/head-settings"
 import {
   CHECKLIST_TABLE,
   COMMENT_COUNTER_FILE,
@@ -45,7 +44,6 @@ import {
 
 const SHARED = "sql/public/shared.sql"
 const PROJECT_MODULE = PROJECT_CATALOG_FILE.replace(".meta.json", ".sql")
-const PINNED = pinnedSettingsClause()
 const DIRECT = "public.team_ids()"
 /** Виклик обгортки тим самим текстом, що пише межа тенанта (`scopeSetCall`). */
 const WRAPPER = `simetra.rights_scope_set('${TEAM_KIND_ID}'::uuid)`
@@ -84,11 +82,7 @@ const FORMS: Form[] = [
   {
     name: "dimension value function body (head)",
     sql: (set) => ({
-      [SHARED]: query(
-        "public.region_ids",
-        set,
-        `STABLE SECURITY DEFINER ${PINNED}`
-      ),
+      [SHARED]: query("public.region_ids", set, `STABLE SECURITY DEFINER`),
     }),
     layers: () => [dimensionFunction()],
     file: SHARED,
@@ -98,8 +92,8 @@ const FORMS: Form[] = [
     name: "head link",
     sql: (set) => ({
       [SHARED]:
-        `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED} AS $$ SELECT public.region_link() $$;\n` +
-        query("public.region_link", set, `STABLE ${PINNED}`),
+        `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT public.region_link() $$;\n` +
+        query("public.region_link", set, `STABLE`),
     }),
     layers: () => [dimensionFunction()],
     file: SHARED,
@@ -152,7 +146,7 @@ const FORMS: Form[] = [
     name: "policy function in a closed schema",
     sql: (set) => ({
       [SHARED]:
-        query("sets.mine", set, `STABLE SECURITY DEFINER ${PINNED}`) +
+        query("sets.mine", set, `STABLE SECURITY DEFINER`) +
         `CREATE POLICY team_notes ON public.task_notes FOR SELECT TO simetra_user USING (org_id IN (SELECT sets.mine()));\n`,
     }),
     layers: () => [RLS_ON],
@@ -665,8 +659,8 @@ describe("sql.scope-set-direct-call in repair mode: one error per call site", ()
 // голову, що її кличе, інакше режим ремонту лишався б без моделі.
 describe("a head calling a set function is not charged with its body", () => {
   const ORG_ASSIGNMENTS = "public.org_role_assignments"
-  const teamIds = (body: string, pinned = PINNED) =>
-    `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinned} AS $$ ${body} $$;\n`
+  const teamIds = (body: string) =>
+    `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ ${body} $$;\n`
 
   it.each([
     {
@@ -674,21 +668,9 @@ describe("a head calling a set function is not charged with its body", () => {
       set: teamIds(`SELECT a.id FROM ${ORG_ASSIGNMENTS} a`),
       own: [],
     },
-    {
-      name: "a shell with another TimeZone",
-      set: teamIds(
-        "SELECT NULL::uuid",
-        PINNED.replace("'UTC'", "'Europe/Kyiv'")
-      ),
-      own: [{ code: "sql.head-settings", file: SCOPE_FUNCTIONS_FILE }],
-    },
   ])("$name", async ({ set, own }) => {
     const sql = {
-      [SHARED]: query(
-        "public.region_ids",
-        DIRECT,
-        `STABLE SECURITY DEFINER ${PINNED}`
-      ),
+      [SHARED]: query("public.region_ids", DIRECT, `STABLE SECURITY DEFINER`),
       [SCOPE_FUNCTIONS_FILE]: set,
     }
     const layers = [dimensionFunction()]
@@ -701,30 +683,6 @@ describe("a head calling a set function is not charged with its body", () => {
       (await compiledPolicyDomain(sql, all, { repair: true })).model
     ).toBeDefined()
     expect((await compiledPolicyDomain(sql, all)).model).toBeUndefined()
-  })
-
-  // Запис `r.team_ids` кличе перевантаження з параметром: місце відмовляє
-  // збирач, а тіло перевантаження голові не належить.
-  it("an overload called as a column: r.team_ids", async () => {
-    const sql = {
-      [SHARED]:
-        `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED} AS $$ SELECT t.v FROM public.region_teams t $$;\n` +
-        "CREATE VIEW public.region_teams WITH (security_invoker = true) AS SELECT r.team_ids AS v FROM public.region r;\n" +
-        `CREATE FUNCTION public.team_ids(r public.region) RETURNS uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT a.id FROM ${ORG_ASSIGNMENTS} a $$;\n`,
-    }
-    const layers = [dimensionFunction()]
-    expect(await findings(sql, layers, { repair: true })).toEqual([
-      refusal(SHARED, "view:public.region_teams"),
-    ])
-    expect(
-      (
-        await compiledPolicyDomain(
-          sql,
-          [teamScopeKind(), promotableTaskNote(), ...layers],
-          { repair: true }
-        )
-      ).model
-    ).toBeDefined()
   })
 })
 
@@ -811,7 +769,7 @@ describe("a set function the metadata names but no file creates", () => {
 
 describe("a set function has no allowed caller", () => {
   const TEAM_IDS = (set: string) =>
-    query("public.team_ids", set, `STABLE SECURITY DEFINER ${PINNED}`)
+    query("public.team_ids", set, `STABLE SECURITY DEFINER`)
 
   // Сусід, що сам є функцією політики у відкритій схемі, іншу функцію політики
   // тієї самої схеми кликати може, а функцію множини — ні.
@@ -820,7 +778,7 @@ describe("a set function has no allowed caller", () => {
       await findings(
         {
           [SHARED]:
-            query("public.mine", DIRECT, `STABLE SECURITY DEFINER ${PINNED}`) +
+            query("public.mine", DIRECT, `STABLE SECURITY DEFINER`) +
             `CREATE POLICY team_notes ON public.task_notes FOR SELECT TO simetra_user USING (org_id IN (SELECT public.mine()));\n`,
         },
         [RLS_ON]
@@ -860,11 +818,7 @@ describe("a set function has no allowed caller", () => {
         {
           [SCOPE_FUNCTIONS_FILE]:
             TEAM_IDS("(VALUES (NULL::uuid))") +
-            query(
-              "public.crew_ids",
-              DIRECT,
-              `STABLE SECURITY DEFINER ${PINNED}`
-            ),
+            query("public.crew_ids", DIRECT, `STABLE SECURITY DEFINER`),
         },
         [org]
       )
@@ -877,11 +831,7 @@ describe("a set function has no allowed caller", () => {
  * мусить судити з самих метаданих.
  */
 describe("sql.dimension-values-direct-call: a project with a dimension only", () => {
-  const DIMS = query(
-    "tools.dims",
-    "public.docs",
-    `STABLE SECURITY DEFINER ${PINNED}`
-  )
+  const DIMS = query("tools.dims", "public.docs", `STABLE SECURITY DEFINER`)
     .replace("t.v", "t.id")
     .replace("AS t(v)", "t")
   const dimensionOnly = async (
@@ -930,11 +880,8 @@ describe("sql.dimension-values-direct-call: a project with a dimension only", ()
       // Голова: обхід у тіло `tools.dims` не заходить, відмовляє лише збирач.
       name: "a policy function (head)",
       sql:
-        query(
-          "sets.mine",
-          "tools.dims()",
-          `STABLE SECURITY DEFINER ${PINNED}`
-        ) + POLICY.replace("tools.dims()", "sets.mine()"),
+        query("sets.mine", "tools.dims()", `STABLE SECURITY DEFINER`) +
+        POLICY.replace("tools.dims()", "sets.mine()"),
       unit: "function:sets.mine()",
     },
     {

@@ -1671,7 +1671,6 @@ describe("the table of refusals of a write (client-write.md «Помилки»)"
       await settle()
       expect(h.inspect.mutations()).toEqual([])
       expect(h.inspect.keyBusy(TASK, K)).toBe(false)
-      expect(coreInternals(h.core).pendingWrites(TASK)).toBe(0)
     }
   )
 

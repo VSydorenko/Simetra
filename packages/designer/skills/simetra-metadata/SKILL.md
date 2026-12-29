@@ -5,7 +5,7 @@ description: "Use when you create, change, validate or explain Simetra metadata 
 
 # Simetra metadata — compile, explain, fix, create, add, rename, delete, promote, introspect, diff, plan, apply
 
-Covers: a compiler diagnostic (`file:line:col`, `--format json`, `--locale`);
+Covers: a compiler diagnostic (`file:line:col`, `--format json`);
 the compiled picture of an object; missing ids and `physicalName`; creating,
 adding, renaming, deleting elements and promoting an adopted table through
 checked operations; `diff`, `plan`, `apply`; `simetra mcp` (`--read-only`),
@@ -24,26 +24,26 @@ diagnostics themselves.
 
 ## Which tool when
 
-| Task                                                                              | Tool         | CLI                                      | MCP call                                    |
-| --------------------------------------------------------------------------------- | ------------ | ---------------------------------------- | ------------------------------------------- |
-| Is the metadata accepted by the compiler?                                         | `compile`    | `simetra compile [dirs...]`              | `compile` with `{}`                         |
-| What does the compiler derive for one object (tables, columns, keys, queries)?    | `explain`    | `simetra explain <Kind>.<Name> [dir]`    | `explain` with `{kind, name}`               |
-| New elements miss `id` / `physicalName` / `kindLabel`                             | `fix`        | `simetra fix [dir]`                      | `fix` with `{}`                             |
-| New object                                                                        | `create`     | `simetra create '<json>' [dir]`          | `create` with `{kind, name, data?}`         |
-| New element in a collection of an object or of the project root                   | `add`        | `simetra add '<json>' [dir]`             | `add` with `{target, collection, element}`  |
-| Declare who may execute a SQL function and which rights check it applies             | `declare-function` | `simetra declare-function '<json>' [dir]` | `declare-function` with `{function, callers, check?}` |
-| Rename an object or a nested element                                              | `rename`     | `simetra rename '<json>' [dir]`          | `rename` with `{target, newName}`           |
-| Remove an object or a nested element                                              | `delete`     | `simetra delete '<json>' [dir] --yes`    | `delete` with `{target, confirm}`           |
-| Turn an adopted `CustomTable` into a Catalog, Document or InformationRegister     | `promote`    | `simetra promote <json\|-> [dir]`        | `promote` with `{target, into, columns, …}` |
-| Read a live database into metadata                                                | `introspect` | `simetra introspect [dir] --schemas a,b` | `introspect` with `{schemas?, project?}`    |
-| Does the database match the metadata?                                             | `diff`       | `simetra diff [dir] --tables a,b`        | `diff` with `{tables?}`                     |
-| Plan bringing the database to the metadata (writes `plans/…plan.json`)            | `plan`       | `simetra plan [dir]`                     | `plan` with `{}`                            |
-| Apply a reviewed plan to the database                                             | `apply`      | `simetra apply <plan> [dir] --plan-hash <hex> --yes` | `apply` with `{plan, planHash, allow?, confirm}` |
-| Create the platform's cluster roles once per server (before the first `plan`); reads the project file | `roles`      | `simetra roles`                          | `roles` with `{}`                           |
-| Restore rights access outside commands: the first global assignment, a global or tenant `fullAccess` owner nobody holds (as the migrator) | `rights-maintenance` | `simetra rights-maintenance '<json>' [dir] --yes` | not available: command line only |
-| Generate the Centrifugo config of the project's signals (no secret in it) | `signals-config` | `simetra signals-config '<json>' [dir]` | `signals-config` with `{origin, issuer, jwksUrl}` |
-| Read application data of the development database as a user, with that user's rights | `data-read` | `simetra data-read '<json>' [dir] --data-url-env <VAR> --as <uuid>` | `data-read` with `{query}` |
-| Change application data of the development database as a user (seed test data, reproduce a bug) | `data-command` | `simetra data-command '<json>' [dir] --data-url-env <VAR> --as <uuid>` | `data-command` with `{operations}` |
+| Task                                                                                                                                      | Tool                 | CLI                                                                    | MCP call                                              |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------- |
+| Is the metadata accepted by the compiler?                                                                                                 | `compile`            | `simetra compile [dirs...]`                                            | `compile` with `{}`                                   |
+| What does the compiler derive for one object (tables, columns, keys, queries)?                                                            | `explain`            | `simetra explain <Kind>.<Name> [dir]`                                  | `explain` with `{kind, name}`                         |
+| New elements miss `id` / `physicalName` / `kindLabel`                                                                                     | `fix`                | `simetra fix [dir]`                                                    | `fix` with `{}`                                       |
+| New object                                                                                                                                | `create`             | `simetra create '<json>' [dir]`                                        | `create` with `{kind, name, data?}`                   |
+| New element in a collection of an object or of the project root                                                                           | `add`                | `simetra add '<json>' [dir]`                                           | `add` with `{target, collection, element}`            |
+| Declare who may execute a SQL function and which rights check it applies                                                                  | `declare-function`   | `simetra declare-function '<json>' [dir]`                              | `declare-function` with `{function, callers, check?}` |
+| Rename an object or a nested element                                                                                                      | `rename`             | `simetra rename '<json>' [dir]`                                        | `rename` with `{target, newName}`                     |
+| Remove an object or a nested element                                                                                                      | `delete`             | `simetra delete '<json>' [dir] --yes`                                  | `delete` with `{target, confirm}`                     |
+| Turn an adopted `CustomTable` into a Catalog, Document or InformationRegister                                                             | `promote`            | `simetra promote <json\|-> [dir]`                                      | `promote` with `{target, into, columns, …}`           |
+| Read a live database into metadata                                                                                                        | `introspect`         | `simetra introspect [dir] --schemas a,b`                               | `introspect` with `{schemas?, project?}`              |
+| Does the database match the metadata?                                                                                                     | `diff`               | `simetra diff [dir] --tables a,b`                                      | `diff` with `{tables?}`                               |
+| Plan bringing the database to the metadata (writes `plans/…plan.json`)                                                                    | `plan`               | `simetra plan [dir]`                                                   | `plan` with `{}`                                      |
+| Apply a reviewed plan to the database                                                                                                     | `apply`              | `simetra apply <plan> [dir] --plan-hash <hex> --yes`                   | `apply` with `{plan, planHash, allow?, confirm}`      |
+| Create the platform's cluster roles once per server (before the first `plan`); reads the project file                                     | `roles`              | `simetra roles`                                                        | `roles` with `{}`                                     |
+| Restore rights access outside commands: the first global assignment, a global or tenant `fullAccess` owner nobody holds (as the migrator) | `rights-maintenance` | `simetra rights-maintenance '<json>' [dir] --yes`                      | not available: command line only                      |
+| Generate the Centrifugo config of the project's signals (no secret in it)                                                                 | `signals-config`     | `simetra signals-config '<json>' [dir]`                                | `signals-config` with `{origin, issuer, jwksUrl}`     |
+| Read application data of the development database as a user, with that user's rights                                                      | `data-read`          | `simetra data-read '<json>' [dir] --data-url-env <VAR> --as <uuid>`    | `data-read` with `{query}`                            |
+| Change application data of the development database as a user (seed test data, reproduce a bug)                                           | `data-command`       | `simetra data-command '<json>' [dir] --data-url-env <VAR> --as <uuid>` | `data-command` with `{operations}`                    |
 
 `fix`, `create`, `add`, `declare-function`, `rename`, `delete`, `promote`, `introspect` change files;
 `plan` writes only its plan file; others only read files. `introspect`, `diff`,
@@ -192,8 +192,6 @@ offending field (for example `target.kind`); nothing is written.
   match on message text.
 - `--format json` carries the same diagnostics as data; use it when a program,
   not a human, reads the output.
-- `--locale en|uk` picks the message language (default `en`); code and
-  location are identical in both.
 - Start from the first error: one root cause often produces several follow-ups.
 - Artifacts (`snapshot.json`, `desired-state.sql`, `entities.d.ts`,
   `interface-names.d.ts`, `object-forms.ts`, `object-modules.server.ts`,

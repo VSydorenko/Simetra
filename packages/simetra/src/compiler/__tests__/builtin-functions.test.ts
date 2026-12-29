@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { BUILTIN_EXCLUSIONS, excludedBuiltin } from "../sql/builtin-exclusions"
+import {
+  BUILTIN_EXCLUSIONS,
+  HEAD_EXCLUSIONS,
+  excludedBuiltin,
+} from "../sql/builtin-exclusions"
 import { BUILTIN_FUNCTIONS, REGCLASS_BUILTINS } from "../sql/builtin-functions"
-import { HEAD_BUILTINS, HEAD_REVIEWED_BUILTINS } from "../sql/head-builtins"
+import { HEAD_BUILTINS } from "../sql/heads"
 
 const REGCLASS = new Set(REGCLASS_BUILTINS)
 
@@ -50,21 +54,22 @@ describe("builtin function allowlist", () => {
   })
 })
 
-// Перелік голови — позитивний і ручний (`docs/architecture/application-sql.md`
-// «Голови»): лише назви загального переліку, кожна раз, без класів стану сесії
-// й відношень текстом.
+// Перелік голови — загальний без класів `HEAD_EXCLUSIONS`
+// (`docs/architecture/application-sql.md` «Голови»): стану сесії, замків і
+// об'єктів, названих текстом, голова не читає.
 describe("head builtin allowlist", () => {
-  it("is a subset of BUILTIN_FUNCTIONS without duplicates", () => {
-    const all = new Set(BUILTIN_FUNCTIONS)
-    expect(HEAD_BUILTINS.filter((name) => !all.has(name))).toEqual([])
-    expect(new Set(HEAD_BUILTINS).size).toBe(HEAD_BUILTINS.length)
-    expect(HEAD_BUILTINS).toEqual(
-      expect.arrayContaining([...HEAD_REVIEWED_BUILTINS])
-    )
+  // Опечатка у класі нічого не виключила б.
+  it("every name and prefix of a class excludes a builtin", () => {
+    for (const { names, prefixes } of HEAD_EXCLUSIONS) {
+      expect(names.filter((n) => !BUILTIN_FUNCTIONS.includes(n))).toEqual([])
+      expect(
+        prefixes.filter((p) => !BUILTIN_FUNCTIONS.some((n) => n.startsWith(p)))
+      ).toEqual([])
+    }
   })
 
   it("keeps pure builtins and drops session, connection and text-named relation state", () => {
-    expect(HEAD_BUILTINS).toEqual(
+    expect([...HEAD_BUILTINS]).toEqual(
       expect.arrayContaining([
         "count",
         "lower",
@@ -72,6 +77,13 @@ describe("head builtin allowlist", () => {
         "jsonb_build_object",
         "current_setting",
         "timezone",
+        "to_char",
+        "to_date",
+        "to_number",
+        "to_timestamp",
+        "make_timestamptz",
+        "age",
+        "to_tsvector",
       ])
     )
     for (const name of [
@@ -94,8 +106,21 @@ describe("head builtin allowlist", () => {
       "timeofday",
       "random",
       "setseed",
+      "version",
+      "pg_has_role",
+      "pg_current_xact_id",
+      "txid_current",
+      "pg_try_advisory_xact_lock_shared",
+      "currtid2",
+      "regclassin",
+      "domain_in",
+      "record_in",
+      "fmgr_c_validator",
+      "plpgsql_inline_handler",
+      "set_config",
+      "nextval",
     ]) {
-      expect(HEAD_BUILTINS, name).not.toContain(name)
+      expect(HEAD_BUILTINS.has(name), name).toBe(false)
     }
   })
 })

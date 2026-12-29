@@ -1,5 +1,4 @@
 import type { DefectFlag } from "../defects"
-import type { WriteLease } from "../source"
 import type { HeldTarget } from "../subsets"
 import type { Scope } from "../session"
 import type { GenerationToken, ObjectName, ServerRow } from "../types"
@@ -17,8 +16,8 @@ import type {
 /*
  * Політ читання і шлюз, що його видає (спека ядра синхронізації §5.3,
  * `docs/architecture/client-data.md` «Політ читання»). Політ — походження
- * (причина, ціль, код рядка Додатка Б) плюс запитувач і оренда запису; бренд
- * робить його типом, якого не підміниш літералом. Подію `watchReads` будують із
+ * (причина, ціль, код рядка Додатка Б) плюс запитувач; бренд робить
+ * його типом, якого не підміниш літералом. Подію `watchReads` будують із
  * запису реєстру шлюзу за тотожністю польоту, а не з його полів.
  */
 
@@ -39,14 +38,11 @@ export type ReadRecord = ReadCause & {
 }
 
 /**
- * Політ читання: запис шлюзу плюс `caller` і `lease` ядра. `caller` — вигляд,
- * що читає (правило першого знімка перечитує саме його); `lease` — оренда
- * запису польоту, яку читання видає на об'єкти частин (`realtime.md` «Свіжість після розриву»). До
- * дроту політ не йде.
+ * Політ читання: запис шлюзу плюс `caller` ядра — вигляд, що читає (правило
+ * першого знімка перечитує саме його). До дроту політ не йде.
  */
 export type Flight = ReadRecord & {
   readonly caller?: HeldTarget
-  readonly lease?: WriteLease
   /**
    * Вид польоту з `FLIGHT_KIND_RULES` (ядро даних «Осідання»); ставить шлях,
    * що знає свій вид.
@@ -128,7 +124,6 @@ export interface FlightExtras {
   readonly epoch?: number
   readonly attempt?: number
   readonly caller?: HeldTarget
-  readonly lease?: WriteLease
   readonly kind?: FlightKind
   readonly token?: GenerationToken
   readonly purgeBarrier?: ReadonlyMap<string, number>
@@ -154,7 +149,7 @@ declare const PERMIT: unique symbol
 
 /**
  * Дозвіл шлюзу: рішення «читати», ухвалене в мить, де шлях вирішує читати.
- * Політ він видає там, де шлях уже має запитувача, оренду й номер спроби
+ * Політ він видає там, де шлях уже має запитувача й номер спроби
  * (рішення архітекторки 25.11): між ними немає `await`, і дозвіл ніде не
  * зберігається. Одноразовий: друге `flight()` кидає.
  */
@@ -290,7 +285,7 @@ function issue(
   extras: FlightExtras,
   start: { readonly epoch?: number; readonly startedAt?: number } = {}
 ): Flight {
-  const { attempt, caller, lease, ...rest } = extras
+  const { attempt, caller, ...rest } = extras
   const record: ReadRecord = {
     ...cause,
     target,
@@ -301,7 +296,6 @@ function issue(
   const flight = Object.freeze({
     ...record,
     ...(caller === undefined ? {} : { caller }),
-    ...(lease === undefined ? {} : { lease }),
     // Поля, яких шлях не дав, у польоті відсутні, а не `undefined`.
     ...Object.fromEntries(
       Object.entries(rest).filter(([, value]) => value !== undefined)

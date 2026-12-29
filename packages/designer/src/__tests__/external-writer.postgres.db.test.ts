@@ -33,7 +33,6 @@ import {
   type Layer,
 } from "../../../simetra/test/support"
 import { acceptDebt } from "../../../simetra/src/compiler/__tests__/helpers"
-import { pinnedSettingsClause } from "../../../simetra/src/compiler/sql/head-settings"
 import { createApplyDatabase, createPgDeltaEngine } from "../schema-engine"
 import { dropRoles, seedMarker, withRuntimeLogin } from "./support/db"
 
@@ -144,7 +143,7 @@ CREATE SEQUENCE ${SEQUENCE};
 CREATE VIEW public.feed_view WITH (security_invoker = true) AS SELECT id, payload FROM ${TABLE};
 CREATE FUNCTION public.feed_size() RETURNS bigint LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT count(*) FROM ${TABLE} $$;
 REVOKE EXECUTE ON FUNCTION public.feed_size() FROM PUBLIC;
-CREATE FUNCTION ${POLICY_FN}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT d.id FROM public.bridge_docs d WHERE d.owner_id = (SELECT simetra.current_user_id()) $$;
+CREATE FUNCTION ${POLICY_FN}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT d.id FROM public.bridge_docs d WHERE d.owner_id = (SELECT simetra.current_user_id()) $$;
 CREATE POLICY bridge_read ON public.bridge_docs FOR SELECT TO ${role} USING (id IN (SELECT ${POLICY_FN}()));
 CREATE POLICY bridge_own ON public.bridge_docs FOR DELETE TO ${role} USING (owner_id = (SELECT simetra.current_user_id()));
 GRANT SELECT, INSERT ON TABLE ${TABLE} TO ${role};

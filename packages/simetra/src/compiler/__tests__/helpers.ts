@@ -15,7 +15,6 @@ import { loadSqlParser } from "../sql/parse"
 import { RICH_TEXT_IS_EMPTY_FUNCTION } from "../platform/names"
 import { loadPlpgsqlParser } from "../sql/plpgsql"
 import type { SqlUnit } from "../sql/units"
-import { pinnedSettingsClause } from "../sql/head-settings"
 
 /**
  * Одиниці без грантів і політик таблиць виду: їх дає кожна таблиця виду з RLS,
@@ -272,7 +271,7 @@ export function metaFiles(
     const sql = [...new Set(names)]
       .map(
         (name) =>
-          `CREATE FUNCTION ${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid WHERE false $$;`
+          `CREATE FUNCTION ${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT NULL::uuid WHERE false $$;`
       )
       .join("\n")
     if (sql !== "") files.set(SCOPE_FUNCTIONS_FILE, sql)

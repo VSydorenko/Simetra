@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile, loadSqlParser, localize } from "simetra/compiler"
+import { compile, loadSqlParser, renderMessage } from "simetra/compiler"
 import { PLATFORM_LOGIN_ROLES, PLATFORM_ROLES } from "simetra/model"
 import {
   desiredForApply,
@@ -919,7 +919,7 @@ describe("checkRoles", () => {
       },
     })
     expect(d?.message).toContain("simetra_user, zeta_writer")
-    const hint = localize({ code: d!.code, params: d!.params }, "en").hint
+    const hint = renderMessage({ code: d!.code, params: d!.params }).hint
     // Роль запиту API провайдера — `roles`, інша — оператор
     expect(hint).toContain("`simetra roles`")
     expect(hint).toContain("create simetra_user,")
@@ -932,7 +932,7 @@ describe("checkRoles", () => {
       "postgres://target": [...OK, "simetra_user", "zeta_writer"],
     })
     const [d] = outcome.refusal!
-    const hint = localize({ code: d!.code, params: d!.params }, "en").hint
+    const hint = renderMessage({ code: d!.code, params: d!.params }).hint
     expect(d?.params).toMatchObject({
       roles: "app_writer",
       providerRoles: "",
@@ -947,7 +947,7 @@ describe("checkRoles", () => {
       "postgres://target": [...OK, "app_writer", "zeta_writer"],
     })
     const [d] = outcome.refusal!
-    const hint = localize({ code: d!.code, params: d!.params }, "en").hint
+    const hint = renderMessage({ code: d!.code, params: d!.params }).hint
     expect(hint).toContain("`simetra roles`")
     expect(hint).not.toContain("external-writer")
   })

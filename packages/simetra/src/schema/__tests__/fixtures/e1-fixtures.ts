@@ -14,7 +14,6 @@ import {
   scopedProject,
   uuid,
 } from "../../../compiler/__tests__/helpers"
-import { pinnedSettingsClause } from "../../../compiler/sql/head-settings"
 
 const ORG = "catalogs/Organization/Organization.meta.json"
 
@@ -522,10 +521,10 @@ export function movementQuery(): Map<string, string> {
     // дає поіменна функція провайдера.
     [SCOPE_FUNCTIONS_FILE]: [
       "CREATE FUNCTION app.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE",
-      `  SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`,
+      `  SECURITY DEFINER SET search_path = ''`,
       "  AS $$ SELECT id FROM app.organization $$;",
       "CREATE FUNCTION app.user_ids() RETURNS SETOF uuid LANGUAGE sql STABLE",
-      `  SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`,
+      `  SECURITY DEFINER SET search_path = ''`,
       `  AS $$ SELECT ${currentSubject} $$;`,
     ].join("\n"),
     [MOVEMENTS_SQL]: [

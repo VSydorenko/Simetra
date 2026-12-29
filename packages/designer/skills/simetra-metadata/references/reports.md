@@ -21,23 +21,47 @@ SQL, view or totals in application code for it.
   "scope": "org",
   "title": { "en": "Stock flow" },
   "sources": [
-    { "name": "stock", "object": { "kind": "AccumulationRegister", "name": "Stock" } }
+    {
+      "name": "stock",
+      "object": { "kind": "AccumulationRegister", "name": "Stock" }
+    }
   ],
   "fields": [
     { "name": "warehouse", "from": { "stock": "warehouse" } },
     { "name": "product", "from": { "stock": "product" } }
   ],
   "measures": [
-    { "name": "opening", "title": { "en": "Opening" }, "source": "stock", "resource": "quantity", "value": "opening", "onlyBy": ["product"] },
-    { "name": "closing", "title": { "en": "Closing" }, "source": "stock", "resource": "quantity", "value": "closing", "onlyBy": ["product"] },
-    { "name": "growth", "title": { "en": "Growth, %" }, "formula": "(closing - opening) / opening * 100", "scale": 1 }
+    {
+      "name": "opening",
+      "title": { "en": "Opening" },
+      "source": "stock",
+      "resource": "quantity",
+      "value": "opening",
+      "onlyBy": ["product"]
+    },
+    {
+      "name": "closing",
+      "title": { "en": "Closing" },
+      "source": "stock",
+      "resource": "quantity",
+      "value": "closing",
+      "onlyBy": ["product"]
+    },
+    {
+      "name": "growth",
+      "title": { "en": "Growth, %" },
+      "formula": "(closing - opening) / opening * 100",
+      "scale": 1
+    }
   ],
   "variants": [
     {
       "name": "main",
       "title": { "en": "By warehouse" },
       "period": { "named": "thisMonth" },
-      "parts": [{ "rows": [{ "field": "warehouse", "rows": [{ "field": "product" }] }] }],
+      "parts": [
+        { "rows": [{ "field": "warehouse", "rows": [{ "field": "product" }] }] }
+      ],
       "measures": ["opening", "closing", "growth"],
       "order": [{ "by": "closing", "direction": "desc" }]
     }
@@ -64,24 +88,28 @@ SQL, view or totals in application code for it.
   attributes, own or standard (`["product", "parent", "code"]`):
 
 ```json
-{ "name": "productGroup", "title": { "en": "Product group" }, "from": { "stock": ["product", "parent"] } }
+{
+  "name": "productGroup",
+  "title": { "en": "Product group" },
+  "from": { "stock": ["product", "parent"] }
+}
 ```
 
-  - It groups, filters and orders like any field, by the value the object has
-    now: move a product to another group and the past months move with it.
-  - Every name but the last must refer to one kind of object. A path of another
-    length, one that starts with the scope, or goes on after a name with several
-    kinds of target or with none, is `report.path-length`. A name the register or a target
-    does not have, and a target outside the runtime catalog (an adopted table), also
-    of the last name or of a plain dimension, is `report.field-unknown`; a type that cannot be grouped by (`Json`, an array, a
-    lazy attribute, the key, the version) is `report.field-type`.
-  - A row the reader may not see keeps its numbers, in one group `noAccess` for
-    all such rows, on whatever step of the path it stands. No condition by this
-    field is true for it, not even under `not`. So give the readers of the report
-    `read` of every object on the path.
-  - A person and an agent may take any such path without a declaration (see "The
-    request and the answer"), so declare a field for a name, a description or a
-    variant, not to allow it. Rights decide what they see.
+- It groups, filters and orders like any field, by the value the object has
+  now: move a product to another group and the past months move with it.
+- Every name but the last must refer to one kind of object. A path of another
+  length, one that starts with the scope, or goes on after a name with several
+  kinds of target or with none, is `report.path-length`. A name the register or a target
+  does not have, and a target outside the runtime catalog (an adopted table), also
+  of the last name or of a plain dimension, is `report.field-unknown`; a type that cannot be grouped by (`Json`, an array, a
+  lazy attribute, the key, the version) is `report.field-type`.
+- A row the reader may not see keeps its numbers, in one group `noAccess` for
+  all such rows, on whatever step of the path it stands. No condition by this
+  field is true for it, not even under `not`. So give the readers of the report
+  `read` of every object on the path.
+- A person and an agent may take any such path without a declaration (see "The
+  request and the answer"), so declare a field for a name, a description or a
+  variant, not to allow it. Rights decide what they see.
 - An aggregate names `source`, `resource` and `value`. A register of balances
   has `opening`, `receipt`, `expense` and `closing`; a register of turnovers
   has `turnover` (`report.measure-value`).
@@ -130,7 +158,10 @@ export default defineReportModule({
         sum: ["amount"],
       })
       const sold = groups
-        .map(({ key, sum }) => ({ id: String(key.product), amount: Number(sum?.amount) }))
+        .map(({ key, sum }) => ({
+          id: String(key.product),
+          amount: Number(sum?.amount),
+        }))
         .sort((a, b) => b.amount - a.amount || (a.id < b.id ? -1 : 1))
       const total = sold.reduce((sum, { amount }) => sum + amount, 0)
       const classes = new Map<string, string>()
@@ -207,7 +238,12 @@ To fix a wrong formula, make it a new measure in the same place: remove its
 which gives the new `id`:
 
 ```json
-{ "name": "growth", "replaces": ["<old id>"], "formula": "(closing - opening) / opening * 100", "scale": 1 }
+{
+  "name": "growth",
+  "replaces": ["<old id>"],
+  "formula": "(closing - opening) / opening * 100",
+  "scale": 1
+}
 ```
 
 - A computed measure over a measure with a new `id` needs a new `id` too.
@@ -246,7 +282,7 @@ which gives the new `id`:
   - One inside another: `[{ "field": "warehouse", "rows": [{ "field": "product" }] }]`
     — products under each warehouse.
   - Side by side: `[{ "field": "warehouse", "rows": [{ "field": "product" },
-    { "field": "period", "step": "month" }] }]` — under each warehouse all its
+{ "field": "period", "step": "month" }] }]` — under each warehouse all its
     products, then all its months.
   - In one row: `{ "field": "product", "with": [{ "field": "unit" }] }` — "Bolt M8, pcs". There is
     a row for every set of their values and none for `product` alone. The order, filters, look and
@@ -268,14 +304,22 @@ which gives the new `id`:
 
 ```json
 {
-  "rows": [{
-    "field": "warehouse",
-    "rows": [{
-      "field": "product",
-      "filters": [{ "where": { "attribute": "product", "op": "ne", "value": "<uuid>" } }],
-      "order": [{ "by": "closing", "direction": "asc" }]
-    }]
-  }]
+  "rows": [
+    {
+      "field": "warehouse",
+      "rows": [
+        {
+          "field": "product",
+          "filters": [
+            {
+              "where": { "attribute": "product", "op": "ne", "value": "<uuid>" }
+            }
+          ],
+          "order": [{ "by": "closing", "direction": "asc" }]
+        }
+      ]
+    }
+  ]
 }
 ```
 
@@ -354,9 +398,21 @@ Balances by year, then by month:
 {
   "name": "byMonth",
   "period": { "from": "2025-01-01", "to": "2026-12-31" },
-  "parts": [{ "rows": [{ "field": "period", "step": "year", "rows": [{ "field": "period", "step": "month" }] }] }],
+  "parts": [
+    {
+      "rows": [
+        {
+          "field": "period",
+          "step": "year",
+          "rows": [{ "field": "period", "step": "month" }]
+        }
+      ]
+    }
+  ],
   "measures": ["opening", "closing"],
-  "filters": [{ "where": { "attribute": "product", "op": "eq", "value": "<uuid>" } }]
+  "filters": [
+    { "where": { "attribute": "product", "op": "eq", "value": "<uuid>" } }
+  ]
 }
 ```
 
@@ -366,9 +422,21 @@ By month, then by document:
 {
   "name": "byDocument",
   "period": { "named": "thisQuarter" },
-  "parts": [{ "rows": [{ "field": "period", "step": "month", "rows": [{ "field": "recorder" }] }] }],
+  "parts": [
+    {
+      "rows": [
+        {
+          "field": "period",
+          "step": "month",
+          "rows": [{ "field": "recorder" }]
+        }
+      ]
+    }
+  ],
   "measures": ["opening", "closing"],
-  "filters": [{ "where": { "attribute": "product", "op": "eq", "value": "<uuid>" } }]
+  "filters": [
+    { "where": { "attribute": "product", "op": "eq", "value": "<uuid>" } }
+  ]
 }
 ```
 
@@ -392,7 +460,13 @@ goods (`onlyBy`):
     {
       "title": { "en": "Goods by warehouse and by month" },
       "rows": [
-        { "field": "product", "rows": [{ "field": "warehouse" }, { "field": "period", "step": "month" }] }
+        {
+          "field": "product",
+          "rows": [
+            { "field": "warehouse" },
+            { "field": "period", "step": "month" }
+          ]
+        }
       ],
       "order": [{ "by": "product", "direction": "desc" }]
     }
@@ -402,7 +476,7 @@ goods (`onlyBy`):
 ```
 
 - A filter on `recorder` in a request is `{ "attribute": "<id of recorder>",
-  "op": "eq", "value": { "type": "Document.GoodsReceipt", "id": "<uuid>" } }`.
+"op": "eq", "value": { "type": "Document.GoodsReceipt", "id": "<uuid>" } }`.
   With opening or closing balances (also inside a formula or an `order` member)
   it must be exactly one `eq` joined only by "and", in the filters of the variant or of
   a part, never of a field (`report.recorder-balance`). The balances are then those at that document:
@@ -422,7 +496,12 @@ not get it.
 {
   "screen": ["warehouse"],
   "view": { "palette": "green", "layout": "columns", "total": "top" },
-  "format": [{ "when": { "attribute": "growth", "op": "lt", "value": "0" }, "style": "red" }]
+  "format": [
+    {
+      "when": { "attribute": "growth", "op": "lt", "value": "0" },
+      "style": "red"
+    }
+  ]
 }
 ```
 
@@ -444,7 +523,12 @@ not get it.
 Put the report on the form of the object it is about, in `presentation.form`:
 
 ```json
-{ "type": "report", "report": { "kind": "Report", "name": "StockFlow" }, "field": "warehouse", "variant": "main" }
+{
+  "type": "report",
+  "report": { "kind": "Report", "name": "StockFlow" },
+  "field": "warehouse",
+  "variant": "main"
+}
 ```
 
 - It is a tab of a saved record, for a person who may `use` the report. The numbers
@@ -511,7 +595,11 @@ export const app = simetraApp(clientCatalog, {
           id: "sales",
           label: "Sales of the product",
           onSelect: () =>
-            openReport("Report.Sales", { filters: { product: product.key }, period, form: true }),
+            openReport("Report.Sales", {
+              filters: { product: product.key },
+              period,
+              form: true,
+            }),
         },
       ]
     },
@@ -542,7 +630,13 @@ export const app = simetraApp(clientCatalog, {
 - The right is the action `use`, extent `any`:
 
 ```json
-{ "grant": { "objects": [{ "kind": "Report", "name": "StockFlow" }], "actions": ["use"], "extent": "any" } }
+{
+  "grant": {
+    "objects": [{ "kind": "Report", "name": "StockFlow" }],
+    "actions": ["use"],
+    "extent": "any"
+  }
+}
 ```
 
 - Add the grant to the role file by hand: `add` does not take `grants`.
@@ -565,9 +659,20 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 {
   "variant": "<variant id>",
   "period": { "from": "2026-01-01", "to": null },
-  "parts": [{ "rows": [{ "field": "<outer field id>", "rows": [{ "field": "<inner field id>" }] }] }],
+  "parts": [
+    {
+      "rows": [
+        {
+          "field": "<outer field id>",
+          "rows": [{ "field": "<inner field id>" }]
+        }
+      ]
+    }
+  ],
   "measures": ["<measure id>"],
-  "filters": [{ "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }],
+  "filters": [
+    { "where": { "attribute": "<field id>", "op": "eq", "value": "<uuid>" } }
+  ],
   "order": [{ "by": "<measure id>", "direction": "desc" }]
 }
 ```
@@ -644,27 +749,27 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 
 ## Refusals
 
-| Refusal | Meaning and fix |
-| --- | --- |
-| `command.forbidden`, `object` is the report | no `use`, or a filter, one of a field too, names a tenant without it: grant `use` |
-| `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
-| `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
-| `command.invalid`, `report-path` | a path leads to no field: an unknown id, a start that is no dimension, a step from an attribute that does not refer to one kind of object, or an end that cannot be grouped by. Build it again from the ids |
-| `command.invalid`, `report-same-field` | a declared field stands beside its own path: remove one of the two |
-| `command.invalid`, `report-pair-field` | `period` shares a row with other fields, or `recorder` stands in `with`: give `period` a node of its own, write `recorder` as `field` |
-| `command.invalid`, `report-computed-fields` | more than 4 different fields that code computes: remove the one at `path`, or repeat one already named |
-| `command.invalid`, `report-computed-objects` | such a field has over 5 000 objects: filter the report or the part by its object or by an attribute of it, or remove the field. A filter by the field itself, one of a field in the tree or a shorter period does not help |
-| `command.invalid`, `report-computed-host` | this host does not run the code of the application (`objectModules: "none"`): form the report in the application, or remove the field |
-| `command.internal`, `report-computed-failed` | the function of the field at `path` failed: the cause is in the technical journal, `runtime.hook-error` with the id of the report |
-| `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`, or stands in `filters` of a field: change the filter, move it to the part, or remove the balance measures |
-| `command.invalid`, `report-columns-measure` | a field of `cols` is filtered or ordered by a measure: name a field there, or move the field to `rows` |
-| `command.invalid`, `report-filter-mixed` | one filter names a field and a measure: split it into two members of `filters` |
-| `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several branches of columns: keep one branch in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |
-| `command.invalid`, `report-crossings` | more than 16 crossings in all parts together: remove a field beside others, a branch of `cols` or a part |
-| `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder` |
-| `command.invalid`, `too-many-groups` | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter by a field (a filter by a measure works after this limit), remove a field of the tree, take a longer step, for cells also remove measures |
-| `command.invalid`, `response-too-large` | the answer does not fit the response limit: the same fix |
-| `catalog.result-too-large` | the same limit of an agent tool, much lower: the same fix |
-| `command.timeout` | the time of a read ran out for the whole report: narrow the period or the filters, remove a part, a branch of `cols` or a field beside others |
+| Refusal                                          | Meaning and fix                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command.forbidden`, `object` is the report      | no `use`, or a filter, one of a field too, names a tenant without it: grant `use`                                                                                                                                                                                                                                                                                                                                                        |
+| `command.forbidden`, `object` is the register    | no `read` of the register: grant `read`                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `command.invalid` with `path`                    | a field, measure, variant or operator outside the declaration                                                                                                                                                                                                                                                                                                                                                                            |
+| `command.invalid`, `report-path`                 | a path leads to no field: an unknown id, a start that is no dimension, a step from an attribute that does not refer to one kind of object, or an end that cannot be grouped by. Build it again from the ids                                                                                                                                                                                                                              |
+| `command.invalid`, `report-same-field`           | a declared field stands beside its own path: remove one of the two                                                                                                                                                                                                                                                                                                                                                                       |
+| `command.invalid`, `report-pair-field`           | `period` shares a row with other fields, or `recorder` stands in `with`: give `period` a node of its own, write `recorder` as `field`                                                                                                                                                                                                                                                                                                    |
+| `command.invalid`, `report-computed-fields`      | more than 4 different fields that code computes: remove the one at `path`, or repeat one already named                                                                                                                                                                                                                                                                                                                                   |
+| `command.invalid`, `report-computed-objects`     | such a field has over 5 000 objects: filter the report or the part by its object or by an attribute of it, or remove the field. A filter by the field itself, one of a field in the tree or a shorter period does not help                                                                                                                                                                                                               |
+| `command.invalid`, `report-computed-host`        | this host does not run the code of the application (`objectModules: "none"`): form the report in the application, or remove the field                                                                                                                                                                                                                                                                                                    |
+| `command.internal`, `report-computed-failed`     | the function of the field at `path` failed: the cause is in the technical journal, `runtime.hook-error` with the id of the report                                                                                                                                                                                                                                                                                                        |
+| `command.invalid`, `report-recorder-balance`     | a balance with a filter on `recorder` that is not one `eq`, or stands in `filters` of a field: change the filter, move it to the part, or remove the balance measures                                                                                                                                                                                                                                                                    |
+| `command.invalid`, `report-columns-measure`      | a field of `cols` is filtered or ordered by a measure: name a field there, or move the field to `rows`                                                                                                                                                                                                                                                                                                                                   |
+| `command.invalid`, `report-filter-mixed`         | one filter names a field and a measure: split it into two members of `filters`                                                                                                                                                                                                                                                                                                                                                           |
+| `command.invalid`, `report-blocks-balance`       | a balance by periods of rows across several branches of columns: keep one branch in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters`                                                                                                                                                                                                                                           |
+| `command.invalid`, `report-crossings`            | more than 16 crossings in all parts together: remove a field beside others, a branch of `cols` or a part                                                                                                                                                                                                                                                                                                                                 |
+| `command.invalid`, `report-recorder-unavailable` | a document kind is outside the catalog: remove `recorder`                                                                                                                                                                                                                                                                                                                                                                                |
+| `command.invalid`, `too-many-groups`             | `path` ends in `rows`: the data gives over 10 000 pairs of a row and a column (in a list, rows) with the totals, all parts together; in `cols`: a part has over 100 columns; in the part: the cells (rows by columns) of the parts up to this one are over 100 000. Shorten the period, filter by a field (a filter by a measure works after this limit), remove a field of the tree, take a longer step, for cells also remove measures |
+| `command.invalid`, `response-too-large`          | the answer does not fit the response limit: the same fix                                                                                                                                                                                                                                                                                                                                                                                 |
+| `catalog.result-too-large`                       | the same limit of an agent tool, much lower: the same fix                                                                                                                                                                                                                                                                                                                                                                                |
+| `command.timeout`                                | the time of a read ran out for the whole report: narrow the period or the filters, remove a part, a branch of `cols` or a field beside others                                                                                                                                                                                                                                                                                            |
 
 A result is whole or refused, never cut.

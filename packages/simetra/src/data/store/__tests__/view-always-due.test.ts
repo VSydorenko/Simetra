@@ -32,6 +32,7 @@ import {
   task,
   taskValues,
   watch,
+  unconfirmed,
 } from "./core-support"
 import {
   EPOCH,
@@ -484,7 +485,7 @@ describe("a re-read of a requirement that failed", () => {
     await advance(INTERVAL)
     await failPending(h)
     expect(view.getSnapshot()).toMatchObject({ status: "error" })
-    expect(view.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, view)).toBe(false)
     h.fake.mode = "auto"
     const from = readsOf(h.fake, TASK).length
     await advance(0.1 * INTERVAL - 1)

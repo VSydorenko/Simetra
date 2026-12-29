@@ -33,7 +33,6 @@ import {
   project,
   uuid,
 } from "./helpers"
-import { pinnedSettingsClause } from "../sql/head-settings"
 
 const SQL = "sql/public/fns.sql"
 /** Тека без функцій політик: предмет цих тестів — форми метаданих. */
@@ -366,7 +365,7 @@ describe("sql.declaration-platform-form", () => {
       name: "team_ids",
       file: SCOPE_FUNCTIONS_FILE,
       sql: {
-        [SCOPE_FUNCTIONS_FILE]: `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid $$;\n`,
+        [SCOPE_FUNCTIONS_FILE]: `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT NULL::uuid $$;\n`,
       },
       layers: [teamScopeKind()],
     },

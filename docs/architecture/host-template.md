@@ -20,19 +20,19 @@ host». Рішення й причини:
 
 ## Будова
 
-| Частина | Де (`template/src/`) |
-| --- | --- |
-| серверний entry: адреса клієнта, межа тіла, заголовки; вхід агента й OAuth перед Start | `server.ts` |
-| відмови старту | `server/config.ts`, `start-checks.ts`, `startup-plugin.ts` |
-| форма HTTP-відмови сирого маршруту (статус, тіло, `Request-Id`, подія) | `server/route-refusal.ts` |
-| зв'язування рантайму команд: пул `simetra_runtime`, `createCommandRuntime`, `createDataHandler` | `server/runtime.ts` |
-| вартовий запиту й транспорт даних (`dataFn`, `ssrTransport`) | `server/request-guard.ts`, `data-fn.ts`, `data-request.ts`, `ssr-transport.ts` |
-| сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR, людина для рамки | `server/auth.ts`, `auth-db.ts`, `session.ts`, `session-user.ts` |
-| сервер авторизації агентів: зв'язування ядра `simetra/shell/agent-oauth` | `server/agent-oauth.ts`, `agent-tenants.ts` |
-| сигнали: маршрути токенів і JWKS, клієнт токенів | `server/signal-routes.ts`, `routes/simetra/signals/`, `signal-tokens-client.ts` |
+| Частина                                                                                                                                                                                                                                                                                                                | Де (`template/src/`)                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| серверний entry: адреса клієнта, межа тіла, заголовки; вхід агента й OAuth перед Start                                                                                                                                                                                                                                 | `server.ts`                                                                                                                                                                         |
+| відмови старту                                                                                                                                                                                                                                                                                                         | `server/config.ts`, `start-checks.ts`, `startup-plugin.ts`                                                                                                                          |
+| форма HTTP-відмови сирого маршруту (статус, тіло, `Request-Id`, подія)                                                                                                                                                                                                                                                 | `server/route-refusal.ts`                                                                                                                                                           |
+| зв'язування рантайму команд: пул `simetra_runtime`, `createCommandRuntime`, `createDataHandler`                                                                                                                                                                                                                        | `server/runtime.ts`                                                                                                                                                                 |
+| вартовий запиту й транспорт даних (`dataFn`, `ssrTransport`)                                                                                                                                                                                                                                                           | `server/request-guard.ts`, `data-fn.ts`, `data-request.ts`, `ssr-transport.ts`                                                                                                      |
+| сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR, людина для рамки                                                                                                                                                                                                                                    | `server/auth.ts`, `auth-db.ts`, `session.ts`, `session-user.ts`                                                                                                                     |
+| сервер авторизації агентів: зв'язування ядра `simetra/shell/agent-oauth`                                                                                                                                                                                                                                               | `server/agent-oauth.ts`, `agent-tenants.ts`                                                                                                                                         |
+| сигнали: маршрути токенів і JWKS, клієнт токенів                                                                                                                                                                                                                                                                       | `server/signal-routes.ts`, `routes/simetra/signals/`, `signal-tokens-client.ts`                                                                                                     |
 | файли: обробники двох маршрутів і `fileResponse`; ліміти host-а на завантаження; `FileStore` процесу; клієнт S3 (єдине місце шаблону з `@aws-sdk/*`); скрипти оператора `files:bind`, `files:reconcile` (`scripts/files-*.mjs`, обгортки над командами CLI `simetra files-bind` / `files-reconcile`); Garage у compose | `server/file-routes.ts`, `routes/api/files/`, `server/file-limits.ts`, `server/files.ts`, `server/s3-store.ts`; compose стенда розробки (профіль `files`, `pnpm db:dev up --files`) |
-| SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts` |
-| рамка: проводка `AppFrame`, меню й іконки, головна, сторінка без рамки (вхід, запрошення) | `root-view.tsx`, `frame.ts`, `demo-config.ts`, `routes/index.tsx`, `entry-page.tsx` |
+| SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок                                                                                                                                                                                                                                         | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts`                                                                                                     |
+| рамка: проводка `AppFrame`, меню й іконки, головна, сторінка без рамки (вхід, запрошення)                                                                                                                                                                                                                              | `root-view.tsx`, `frame.ts`, `demo-config.ts`, `routes/index.tsx`, `entry-page.tsx`                                                                                                 |
 
 Ціль збірки — Nitro `node-server`; демо host знає лише через `demo-config.ts` і генеровані файли;
 шов інструментування — порожній модуль `#instrument`. `template/` не залежить
@@ -83,7 +83,7 @@ production-збірка лишається production і без змінної `
   звіряє й після виклику Start, бо Start може проковтнути виняток читання.
 - **Заголовки** неасетної відповіді: `Cache-Control: no-store`, HTML —
   `private, no-store` і `Vary: Cookie`; `nosniff`, `Referrer-Policy:
-  same-origin`; успішний вихід — `Clear-Site-Data: "cache"`. Власний
+same-origin`; успішний вихід — `Clear-Site-Data: "cache"`. Власний
   `Cache-Control` маршруту лишається, якщо містить `no-store` (відповідь файлу;
   `no-cache` не лишається). `frame-ancestors 'none'` додається окремою
   політикою `Content-Security-Policy` поруч із політикою маршруту, а не
@@ -283,11 +283,11 @@ endpoint-ів для них немає. Права на байти судить 
 `FILE_LIMIT_DEFAULTS` у `config.ts`, найдовше вікно —
 `FILES_ATTACH_WINDOW_MAX_SECONDS`):
 
-| Змінна | Що обмежує |
-| --- | --- |
-| `SIMETRA_FILES_CONCURRENT_UPLOADS` | одночасних завантажень одного користувача |
-| `SIMETRA_FILES_BUFFER_BUDGET_BYTES` | сума піків буфера завантажень у польоті; пік одного — `uploadPeakBytes` від розміру спроби (один множник на слот і бюджет) |
-| `SIMETRA_FILES_ATTACH_WINDOW_SECONDS` | вікно від початку `put` до `attachFile`: сплило — обрив потоку, видалення байтів, відмова |
+| Змінна                                | Що обмежує                                                                                                                 |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `SIMETRA_FILES_CONCURRENT_UPLOADS`    | одночасних завантажень одного користувача                                                                                  |
+| `SIMETRA_FILES_BUFFER_BUDGET_BYTES`   | сума піків буфера завантажень у польоті; пік одного — `uploadPeakBytes` від розміру спроби (один множник на слот і бюджет) |
+| `SIMETRA_FILES_ATTACH_WINDOW_SECONDS` | вікно від початку `put` до `attachFile`: сплило — обрив потоку, видалення байтів, відмова                                  |
 
 **Розмір спроби** — одне правило резерву: заявлений `Content-Length` (уже не
 більший за `maxBytes`), без нього — `maxBytes`. Від нього беруться і пік буфера
@@ -370,7 +370,7 @@ compose), пише змінні S3 у `.env.dev`, створює ключ і б�
   сесією — розділи меню. Поведінка рамки — [модель інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.6.
 - **Клієнт.** `hydrate` створює рантайм суб'єкта знімка через
   `holder.hydrateFrom` до першого рендера: транспорт `dataFn`, `visible:
-  !document.hidden`, сигнали — лише за адресою зі знімка. Ефект кореня раз
+!document.hidden`, сигнали — лише за адресою зі знімка. Ефект кореня раз
   кличе `endHydration()`; звірку робить T4 ([Ядро даних клієнта](client-data.md)
   «Звірка сумісності й контракт сесії»). `suspend()`/`resume()` поточного
   рантайму host кличе на `visibilitychange` і `focus`, пар не рахує.
@@ -421,29 +421,29 @@ compose), пише змінні S3 у `.env.dev`, створює ключ і б�
   вживає сталі у виразі, а не через `createServerOnlyFn` (його тіло компілятор
   вирізає), і вимагає кожного маркера.
 
-| Подія | Рівень | Коли |
-| --- | --- | --- |
-| `host.runtime-pool` | `error` | помилка пулу `simetra_runtime` |
-| `host.auth-pool` | `error` | помилка пулу бази Better Auth |
-| `host.session` | `error` | збій читання сесії |
-| `host.data-function` | `error` | необроблений виняток Server Function даних |
-| `host.data-refusal` | `info` | відмова вартового походження чи межі тіла; відповідь, не збій |
-| `host.route-refusal` | `info` | відмова сирого маршруту зі статусом нижче 500 (`http.status`, `attributes.reason`); відповідь, не збій |
-| `host.files-busy` | `warn` | завантаження відмовлено лімітом host-а (503); 5xx за задумом, `route-refusal` її не журналює |
-| `host.file-upload` | `error` | збій завантаження файлу (виняток сховища чи рантайму) |
-| `host.file-delete` | `error` | збій компенсаційного видалення байтів; їх прибере звірка |
-| `host.file-read` | `error` | збій читання файлу |
-| `host.file-missing` | `error` | рядок файлу є, байтів у сховищі немає; лише ідентифікатори об'єкта й рядка |
-| `host.signal-tokens-unavailable` | `warn` | маршрут токенів сигналів відповів 503: див. нижче |
-| `host.signal-route` | `error` | інший збій маршруту сигналів |
-| `host.invitation` | `error` | збій запрошення; лише ім'я класу помилки, секрет запрошення не потрапляє й у повному режимі |
-| `host.agent-oauth-revoke` | `error` | збій відкликання в OAuth агентів |
-| `host.agent-oauth-sweep` | `error` | збій очищення сховища OAuth агентів |
-| `host.agent-oauth-ephemeral-keys` | `warn` | див. нижче |
-| `host.deferred` | `error` | збій відкладеного завдання `defer` |
-| `host.signals-key` | `warn` | ключі сигналів у перехідній фазі чи з вадою (`attributes.problem`) |
-| `host.route-error` | `error` | помилка збігу маршруту під SSR |
-| `host.oauth-link-refused` | `warn` | охоронець прив'язки відмовив: користувач уже має обліковий запис цього провайдера (`attributes.provider_id`) |
+| Подія                             | Рівень  | Коли                                                                                                         |
+| --------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
+| `host.runtime-pool`               | `error` | помилка пулу `simetra_runtime`                                                                               |
+| `host.auth-pool`                  | `error` | помилка пулу бази Better Auth                                                                                |
+| `host.session`                    | `error` | збій читання сесії                                                                                           |
+| `host.data-function`              | `error` | необроблений виняток Server Function даних                                                                   |
+| `host.data-refusal`               | `info`  | відмова вартового походження чи межі тіла; відповідь, не збій                                                |
+| `host.route-refusal`              | `info`  | відмова сирого маршруту зі статусом нижче 500 (`http.status`, `attributes.reason`); відповідь, не збій       |
+| `host.files-busy`                 | `warn`  | завантаження відмовлено лімітом host-а (503); 5xx за задумом, `route-refusal` її не журналює                 |
+| `host.file-upload`                | `error` | збій завантаження файлу (виняток сховища чи рантайму)                                                        |
+| `host.file-delete`                | `error` | збій компенсаційного видалення байтів; їх прибере звірка                                                     |
+| `host.file-read`                  | `error` | збій читання файлу                                                                                           |
+| `host.file-missing`               | `error` | рядок файлу є, байтів у сховищі немає; лише ідентифікатори об'єкта й рядка                                   |
+| `host.signal-tokens-unavailable`  | `warn`  | маршрут токенів сигналів відповів 503: див. нижче                                                            |
+| `host.signal-route`               | `error` | інший збій маршруту сигналів                                                                                 |
+| `host.invitation`                 | `error` | збій запрошення; лише ім'я класу помилки, секрет запрошення не потрапляє й у повному режимі                  |
+| `host.agent-oauth-revoke`         | `error` | збій відкликання в OAuth агентів                                                                             |
+| `host.agent-oauth-sweep`          | `error` | збій очищення сховища OAuth агентів                                                                          |
+| `host.agent-oauth-ephemeral-keys` | `warn`  | див. нижче                                                                                                   |
+| `host.deferred`                   | `error` | збій відкладеного завдання `defer`                                                                           |
+| `host.signals-key`                | `warn`  | ключі сигналів у перехідній фазі чи з вадою (`attributes.problem`)                                           |
+| `host.route-error`                | `error` | помилка збігу маршруту під SSR                                                                               |
+| `host.oauth-link-refused`         | `warn`  | охоронець прив'язки відмовив: користувач уже має обліковий запис цього провайдера (`attributes.provider_id`) |
 
 Рівень `error` — лише збій, якого клієнт не може викликати сам; відмову
 запиту чи тиск ліміту він не виправдовує (`info`, `warn`). Ім'я й поля файлу

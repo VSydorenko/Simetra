@@ -58,7 +58,6 @@ import {
   type SignalStand,
 } from "../../../simetra/test/db/signal-stand"
 import { runtimeHandleOf } from "../../../simetra/src/data/runtime/handle"
-import { coreInternals } from "../../../simetra/src/data/store/core"
 import { REJOIN_JITTER_MS } from "../../../simetra/src/data/store/receiver"
 import type { ViewSnapshot } from "../../../simetra/src/data/store/types"
 import {
@@ -199,16 +198,13 @@ const readsRights = (request: DataRequest) =>
   )
 
 /**
- * Транспорт, що записує кожну подію, яку дістає приймач. `handled` кличеться
- * синхронно після того, як приймач обробив відмову чи приєднання: стан ядра
- * цієї миті не змагається з читанням хвилі. `lostRights` —
+ * Транспорт, що записує кожну подію, яку дістає приймач. `lostRights` —
  * сигнали каналів прав і користувача губляться до приймача: кейс доводить шлях
  * транспорту (відмову токена), а не реакцію приймача на сигнал прав.
  */
 function recorded(
   inner: SignalTransport,
   log: PortEvent[],
-  handled: (event: PortEvent) => void,
   lostRights = false
 ): SignalTransport {
   const lost = (channel: string) => {
@@ -229,18 +225,14 @@ function recorded(
           onSignal(channel, payload)
         },
         (error) => {
-          const event: PortEvent = { type: "error", error }
-          logged(log, event)
+          logged(log, { type: "error", error })
           onError(error)
-          handled(event)
         }
       ),
     onSubscribed: (handler) =>
       inner.onSubscribed((event) => {
-        const joined: PortEvent = { type: "subscribed", ...event }
-        logged(log, joined)
+        logged(log, { type: "subscribed", ...event })
         handler(event)
-        handled(joined)
       }),
     refreshTokens: (channels) => inner.refreshTokens(channels),
     close: () => inner.close(),
@@ -251,8 +243,6 @@ function recorded(
 interface Client {
   readonly runtime: DataRuntime
   readonly port: PortEvent[]
-  /** Слухачі миті після обробки події приймачем (див. `recorded`). */
-  readonly handled: Set<(event: PortEvent) => void>
   /** Канали кожного виклику `getChannelToken`, по порядку. */
   readonly channelCalls: string[]
   readonly requests: DataRequest[]
@@ -426,7 +416,6 @@ export function describeSignalReceiver(
       } = {}
     ): Client {
       const port: PortEvent[] = []
-      const handled: Client["handled"] = new Set()
       const channelCalls: string[] = []
       const requests: DataRequest[] = []
       const requestedAt: number[] = []
@@ -485,9 +474,6 @@ export function describeSignalReceiver(
               },
             }),
             port,
-            (event) => {
-              for (const listener of handled) listener(event)
-            },
             o.lostRights
           )
           return transport
@@ -497,7 +483,6 @@ export function describeSignalReceiver(
       return {
         runtime: data,
         port,
-        handled,
         channelCalls,
         requests,
         requestedAt,
@@ -528,65 +513,14 @@ export function describeSignalReceiver(
     }
     const versionIn = (c: Card, key: string) => rowOf(c.current(), key)?.version
 
-    // Позначка розриву — внутрішній факт сховища, вигляд її не показує. Той
-    // самий вираз, що `rowGapMarked` у `core-support.ts` ядра: імпорт того
-    // файлу реєструє тут `afterEach` його оракулів. Спільне місце — #1312
-    const gapMarked = (c: Client, key: string) =>
-      coreInternals(runtimeHandleOf(c.runtime).core)
-        .objects.get(`${TICKET.kind}.${TICKET.name}`)
-        ?.rows.get(key)?.stale.disconnect !== undefined
-
-    /**
-     * Позначка й версія рядка одразу після кожної відмови й приєднання каналу
-     * `ch` (чи з'єднання), від цієї миті. Спершу чекає рядка без
-     * позначки: її дає й перше завантаження до першого приєднання, а кейс
-     * доводить позначку від розриву.
-     */
-    async function watchGap(c: Client, view: Card, key: string, ch: string) {
-      await until(
-        () => !gapMarked(c, key),
-        CONVERGE_MS,
-        `the row ${key} is marked before the gap`
+    /** Читання, що почалось після повторного приєднання: його дає хвиля. */
+    const readAfterRejoin = (c: Client, ch: string) =>
+      until(
+        () =>
+          (c.requestedAt.at(-1) ?? 0) > arrivals.get(subscribedOf(c, ch)[1]!)!,
+        CONVERGE_MS + WAVE_MS,
+        `no read after the rejoin of ${ch}`
       )
-      const seen: {
-        type: PortEvent["type"]
-        marked: boolean
-        version: number | undefined
-      }[] = []
-      c.handled.add((event) => {
-        const channel =
-          event.type === "error" ? event.error.channel : event.channel
-        if (channel !== undefined && channel !== ch) return
-        seen.push({
-          type: event.type,
-          marked: gapMarked(c, key),
-          version: versionIn(view, key),
-        })
-      })
-      return seen
-    }
-
-    /**
-     * Рядок стояв позначеним від розриву на старій версії й до приєднання
-     * включно, а позначку зняло читання, що почалось після приєднання.
-     */
-    async function expectGapLifted(
-      c: Client,
-      seen: Awaited<ReturnType<typeof watchGap>>,
-      key: string,
-      ch: string,
-      before: number
-    ) {
-      await until(
-        () => !gapMarked(c, key),
-        CONVERGE_MS,
-        `the gap mark of ${key} was never lifted`
-      )
-      expect(seen[0]).toEqual({ type: "error", marked: true, version: before })
-      expect(seen.find((e) => e.type === "subscribed")?.marked).toBe(true)
-      const joinedAt = arrivals.get(subscribedOf(c, ch)[1]!)!
-      expect(c.requestedAt.at(-1)).toBeGreaterThan(joinedAt)
-    }
 
     const subscribedOf = (c: Client, channel: string) =>
       c.port.filter(
@@ -782,7 +716,7 @@ export function describeSignalReceiver(
       )
     }, 60_000)
 
-    it("a short disconnect with 50 changes of 50 rows: onSubscribed again with recovered: true, all 50 signals reach the receiver, every card shows its new version and no row stays marked", async () => {
+    it("a short disconnect with 50 changes of 50 rows: onSubscribed again with recovered: true, all 50 signals reach the receiver, every card shows its new version", async () => {
       const COUNT = 50
       const reader = a.people.reader!
       const tickets: { id: string; version: number }[] = []
@@ -829,7 +763,6 @@ export function describeSignalReceiver(
           CONVERGE_MS,
           "the receiver never saw the connection cut"
         )
-        expect(tickets.filter((t) => !gapMarked(c, t.id))).toEqual([])
         const changed = await Promise.all(
           tickets.map((t) => updateTicket(a.people.writer!, t, "in the gap"))
         )
@@ -878,14 +811,12 @@ export function describeSignalReceiver(
         )
         for (const t of tickets) expect(signalsAbout(c, t.id)).toHaveLength(1)
         // Шар сховища: свіжість не залежить від `recovered` (ядро ставиться до
-        // true як до false, #328) — після приєднання й першої хвилі жоден
-        // рядок не позначений, а кожна картка показує нову версію
+        // true як до false, #328) — після приєднання й першої хвилі кожна
+        // картка показує нову версію
         await until(
           () =>
             changed.every(
-              (ch, i) =>
-                versionIn(views[i]!, ch.id) === ch.version &&
-                !gapMarked(c, ch.id)
+              (ch, i) => versionIn(views[i]!, ch.id) === ch.version
             ),
           CONVERGE_MS + WAVE_MS,
           "a card never showed the change of the gap fresh"
@@ -989,7 +920,6 @@ export function describeSignalReceiver(
       const view = card(c, ticket.id)
       await ready(c, view, ticket.id, channelOf(a))
       let changed: { id: string; version: number } | undefined
-      const gap = await watchGap(c, view, ticket.id, channelOf(a))
       await stand.restart(async () => {
         changed = await updateTicket(a.people.writer!, ticket, "while down")
       })
@@ -1012,19 +942,19 @@ export function describeSignalReceiver(
       expect(rowOf(view.current(), ticket.id)?.values.description).toBe(
         "while down"
       )
-      // Значення може принести й читання, що стартувало до приєднання: позначку
-      // розриву знімає лише перше читання після нього (`realtime.md` «Свіжість після розриву»)
-      await expectGapLifted(c, gap, ticket.id, channelOf(a), ticket.version)
+      // Значення може принести й читання, що стартувало до приєднання; хвиля
+      // читає після нього (`realtime.md` «Свіжість після розриву»)
+      await readAfterRejoin(c, channelOf(a))
     }, 90_000)
 
-    // Втрата на живому з'єднанні (передумова правила епох, `realtime.md` «Свіжість після розриву»): у Memory
+    // Втрата на живому з'єднанні (`realtime.md` «Свіжість після розриву»): у Memory
     // engine одного вузла публікація потоку завжди доходить до хаба, тож
     // відтворюється лише втрата стану потоку — метадані спливли, наступна
     // публікація відкрила нову епоху й не дійшла. Окремий контейнер прогону
     // з конфігом генератора, де скорочено лише TTL історії простору
     // `simetra`; основний стенд на цей час зупинено — два споживачі одного
     // outbox ділили б його рядки
-    it("a lost stream state on a live connection: 2500 gives transport for the channel and onSubscribed with recovered: false; the row is marked until the first read after the join", async () => {
+    it("a lost stream state on a live connection: 2500 gives transport for the channel and onSubscribed with recovered: false; a read after the join shows the change", async () => {
       const ticket = await createTicket(a.people.writer!, a)
       await stand.stop()
       let gapStand: SignalStand | undefined
@@ -1043,7 +973,6 @@ export function describeSignalReceiver(
         await ready(c, view, ticket.id, channelOf(a))
         await sleep(META_IDLE_MS)
         const from = c.port.length
-        const gap = await watchGap(c, view, ticket.id, channelOf(a))
         const changed = await updateTicket(a.people.writer!, ticket, "lost")
         await until(
           () => subscribedOf(c, channelOf(a)).length >= 2,
@@ -1063,8 +992,7 @@ export function describeSignalReceiver(
           CONVERGE_MS,
           `the read after the join never came: ${JSON.stringify(view.current())}`
         )
-        // Позначка — від 2500, а не з першого завантаження вигляду
-        await expectGapLifted(c, gap, ticket.id, channelOf(a), ticket.version)
+        await readAfterRejoin(c, channelOf(a))
         expect(rowOf(view.current(), ticket.id)).toMatchObject({
           version: changed.version,
           values: { description: "lost" },

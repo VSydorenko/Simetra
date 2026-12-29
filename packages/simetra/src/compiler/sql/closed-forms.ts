@@ -272,75 +272,35 @@ function setValueText(set: SetOption): string | undefined {
     : parts.join(", ")
 }
 
-/** Чи опція `SET` ставить зафіксоване головою налаштування в його значення. */
-export function setsPinnedValue(set: SetOption): boolean {
-  const pinned = PINNED_SESSION_SETTINGS.find(
-    (s) => s.name.toLowerCase() === set.name?.toLowerCase()
+/** Чи опція ставить літералом налаштування з `PINNED_SESSION_SETTINGS`. */
+export function fixesPinnedSetting(set: SetOption): boolean {
+  return (
+    PINNED_SESSION_SETTINGS.some(
+      (s) => s.name.toLowerCase() === set.name?.toLowerCase()
+    ) && setValueText(set) !== undefined
   )
-  return pinned !== undefined && setValueText(set) === pinned.value
-}
-
-/** Перше зафіксоване налаштування, якого оболонка кореня голови не ставить. */
-export interface PinnedSettingProblem {
-  setting: string
-  expected: string
-  /**
-   * Чому налаштування не зафіксовано: не задане (`missing`), задане іншим
-   * літеральним значенням (`value`, текст — `actual`), задане без
-   * фіксованого значення (`notFixed`: `FROM CURRENT`, `TO DEFAULT`) чи
-   * зачеплене окремим `ALTER FUNCTION` (`alter`).
-   */
-  problem: "missing" | "value" | "notFixed" | "alter"
-  actual?: string
 }
 
 /**
- * Перше налаштування `PINNED_SESSION_SETTINGS`, якого `CREATE FUNCTION` кореня
- * голови після згортання опцій (як `foldedEmptySearchPath`: ім'я без
- * регістру, `RESET ALL` прибирає задане до нього, перемагає останнє) не
- * ставить рівно в його значення. Окремий `ALTER FUNCTION`, що зачіпає
- * налаштування чи скидає всі, — теж проблема (fail-closed, як
- * `hasEffectiveEmptySearchPath`): порядку одиниць компілятор не моделює.
+ * Чи `CREATE FUNCTION` ставить налаштування `name` літералом: опції
+ * згортаються, як у `foldedEmptySearchPath`, — перемагає остання.
  */
-export function pinnedSettingProblem(
-  unit: Pick<VerbatimUnit, "class" | "schema" | "name" | "tree">,
-  units: readonly Pick<VerbatimUnit, "class" | "tree">[]
-): PinnedSettingProblem | undefined {
+export function fixesSetting(
+  unit: Pick<VerbatimUnit, "tree">,
+  name: string
+): boolean {
   const fn = createFunction(unit.tree as Node)
-  // `null` — опція без фіксованого значення (`FROM CURRENT`, `TO DEFAULT`).
-  const folded = new Map<string, string | null>()
-  for (const option of fn === undefined ? [] : functionOptions(fn).options) {
-    const set =
-      option.defname === "set" ? option.arg?.VariableSetStmt : undefined
-    if (set === undefined) continue
-    if (set.kind === "VAR_RESET_ALL") folded.clear()
-    else if (set.kind === "VAR_RESET")
-      folded.delete(set.name?.toLowerCase() ?? "")
-    else folded.set(set.name?.toLowerCase() ?? "", setValueText(set) ?? null)
-  }
-  const altered = functionSettingsOf(unit, units).flatMap(
-    (settings) => alterFunction(settings.tree)?.actions ?? []
-  )
-  for (const pinned of PINNED_SESSION_SETTINGS) {
-    const key = pinned.name.toLowerCase()
-    const alteredHere = altered.some((action) => {
-      const set =
-        action.DefElem?.defname === "set"
-          ? action.DefElem.arg?.VariableSetStmt
-          : undefined
-      return (
-        set !== undefined &&
-        (set.kind === "VAR_RESET_ALL" || set.name?.toLowerCase() === key)
-      )
-    })
-    const base = { setting: pinned.name, expected: pinned.value }
-    if (alteredHere) return { ...base, problem: "alter" }
-    const actual = folded.get(key)
-    if (actual === undefined) return { ...base, problem: "missing" }
-    if (actual === null) return { ...base, problem: "notFixed" }
-    if (actual !== pinned.value) return { ...base, problem: "value", actual }
-  }
-  return undefined
+  const last = (fn === undefined ? [] : functionOptions(fn).options)
+    .flatMap((option) =>
+      option.defname === "set" ? (option.arg?.VariableSetStmt ?? []) : []
+    )
+    .filter(
+      (set) =>
+        set.kind === "VAR_RESET_ALL" ||
+        set.name?.toLowerCase() === name.toLowerCase()
+    )
+    .at(-1)
+  return last !== undefined && setValueText(last) !== undefined
 }
 
 /**

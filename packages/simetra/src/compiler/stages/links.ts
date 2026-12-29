@@ -48,7 +48,7 @@ import {
   headScope,
   queryHeads,
 } from "../sql/heads"
-import { checkHeadSettings } from "../sql/function-settings-shell"
+import { checkSessionTime } from "../sql/session-time"
 import type { SqlParser } from "../sql/parse"
 import { nonContentStandardNames } from "../mechanics-units"
 import type { PlpgsqlFunction, PlpgsqlParser } from "../sql/plpgsql"
@@ -142,14 +142,16 @@ export function checkLinks(
   const diagnostics = [
     ...shells,
     // Голова з діагностикою підпису чи оболонки (`skip`) не судиться далі.
-    ...checkHeadSettings(
+    ...checkSessionTime(
       units.filter(
         (u) =>
           u.class === "function" &&
           queries.has(u.identity) &&
           !skip.has(u.identity)
       ),
-      units
+      units,
+      parse,
+      plpgsql
     ),
     ...checkPolicyCurrentUser(units),
     ...checkHeads(objects, project, units, scope, skip),

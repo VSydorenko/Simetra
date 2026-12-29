@@ -1,326 +1,199 @@
+import { PLATFORM_SCHEMA } from "simetra/model"
 import type { CompiledModel } from "../compile"
 import type { SqlParser } from "../sql/parse"
-import { functionBodyText, type PlpgsqlParser } from "../sql/plpgsql"
-import { unitReads } from "../sql/reads"
+import type { PlpgsqlParser } from "../sql/plpgsql"
+import { unitReads, type UnitReads } from "../sql/reads"
 import type { SqlUnit, VerbatimUnit } from "../sql/units"
-import { readerKey } from "./reader-key"
-import { prepareServiceLevel } from "./reader-service-level"
-import {
-  EXEMPT_REASONS,
-  type BodyNames,
-  type KeyCheck,
-  type ModelReads,
-  type ReaderKey,
-  type ReaderObservation,
-  type KeyContext,
-  type ReaderRow,
-  type RelationKind,
-  type RowShape,
-  type UnitParse,
-  type Verdict,
-} from "./reader-types"
+import { readerKey, verbatimSetFunctions } from "./reader-key"
 
-/** Перевірки вмісту — закрита мапа на ключ. */
-export const KEY_CHECKS: Record<ReaderKey, KeyCheck> = {
-  serviceLevel: { prepare: prepareServiceLevel },
+/** Читач: одиниця чи запит, що називає відношення прав. */
+export interface RightsReader {
+  reader: string
+  identity: string
+  /** Відношення й функції прав; порожньо — тіло не прочитано до кінця. */
+  relations: readonly string[]
 }
 
-// --- Спостереження моделі -------------------------------------------------
+/**
+ * Класи одиниць, чиї запити виконуються: тіло, подання, вираз політики.
+ * Грант, коментар чи тригер лише називають об'єкт — це не читання.
+ */
+const EXECUTED: ReadonlySet<string> = new Set([
+  "function",
+  "procedure",
+  "view",
+  "materializedView",
+  "policy",
+])
 
-/** Читачі моделі: кожна одиниця з домену хоч одного ключа. */
-export function observeReaders(
+/** Читачі прав серед одиниць моделі. */
+export function modelReaders(
   model: CompiledModel,
   parse: SqlParser,
   plpgsql: PlpgsqlParser
-): ReaderObservation[] {
-  const reads = modelReads(model, parse, plpgsql)
-  const contexts = keyContexts(model, reads)
-  return model.sqlUnits.flatMap((unit): ReaderObservation[] => {
-    const observed = observeUnit(
+): RightsReader[] {
+  // Без «Користувачів» службових користувачів немає (спека М9 §5.2).
+  if (model.contracts.users === undefined) return []
+  const names = rightsNames(model)
+  const verbatim = verbatimUnits(model)
+  const transitions = transitionTables(model.sqlUnits)
+  return verbatim.flatMap((unit, i) => {
+    if (!EXECUTED.has(unit.class)) return []
+    const found = readerOf(
       unit,
-      reads.read(unit),
-      readerKey(unit, model),
-      contexts
+      unitReads(unit, verbatim, parse, plpgsql),
+      names,
+      transitions.get(`${unit.schema}.${unit.name}`)
     )
-    return observed === undefined ? [] : [observed]
+    return found === undefined
+      ? []
+      : [
+          {
+            reader: readerKey(model.sqlUnits[i]!, model),
+            identity: unit.identity,
+            relations: found,
+          },
+        ]
   })
 }
 
 /**
- * Суд запитів застосування (T2) тим самим розбором і тими самими
- * перевірками ключів, що й одиниць моделі: кожен виданий оператор
- * судиться як запит, що виконується як є (тіла й `search_path` функції в
- * нього немає), під ключем читача `reader`. Нерозбірний текст чи кілька
- * операторів — неповний розбір у кожному ключі (fail-closed).
+ * Те саме для запиту застосування (T2): відношення прав, які він читає, чи
+ * `undefined`, коли не читає жодного. Нерозбірний текст — читач (fail-closed).
  */
-export function statementObserver(
+export function statementReads(
   model: CompiledModel,
   parse: SqlParser,
   plpgsql: PlpgsqlParser
-): (reader: string, sql: string) => ReaderObservation | undefined {
-  const reads = modelReads(model, parse, plpgsql)
-  const contexts = keyContexts(model, reads)
-  return (reader, sql) => {
-    const identity = `statement:${reader}`
+): (sql: string) => readonly string[] | undefined {
+  const names = rightsNames(model)
+  const verbatim = verbatimUnits(model)
+  return (sql) => {
     const parsed = parse(sql)
-    if (!parsed.ok || parsed.statements.length !== 1) {
-      const keys: ReaderObservation["keys"] = {}
-      for (const [key] of contexts) keys[key] = { relations: [] }
-      return { reader, identity, complete: false, keys }
-    }
+    if (!parsed.ok || parsed.statements.length !== 1) return []
     const unit: VerbatimUnit = {
       class: "view",
-      identity,
+      identity: "statement",
       schema: "",
-      name: reader,
+      name: "statement",
       file: "",
       line: 0,
       sql,
       tree: parsed.statements[0]!.stmt,
     }
-    const read = unitReads(unit, reads.verbatim, parse, plpgsql)
-    return observeUnit({ ...unit, module: "" }, read, reader, contexts)
+    return readerOf(unit, unitReads(unit, verbatim, parse, plpgsql), names)
   }
 }
 
-type KeyContexts = readonly (readonly [ReaderKey, KeyContext])[]
-
-function keyContexts(model: CompiledModel, reads: ModelReads): KeyContexts {
-  return (Object.keys(KEY_CHECKS) as ReaderKey[]).flatMap((key) => {
-    const ctx = KEY_CHECKS[key].prepare(model, reads)
-    return ctx === undefined ? [] : [[key, ctx] as const]
-  })
+/** Читачі без рядка переліку й рядки без читача; порожньо — сходиться. */
+export function readerProblems(
+  seen: readonly RightsReader[],
+  rows: readonly string[]
+): string[] {
+  const readers = new Map(seen.map((r) => [r.reader, r]))
+  return [
+    ...rows
+      .filter((row, i) => rows.indexOf(row) !== i)
+      .map((row) => `duplicate row ${row}`),
+    ...rows
+      .filter((row) => !readers.has(row))
+      .map((row) => `stale row ${row}: no reader in any model`),
+    ...[...readers.values()]
+      .filter((r) => !rows.includes(r.reader))
+      .map(
+        (r) =>
+          `unlisted reader ${r.reader}: ${r.identity} [${r.relations.join(", ")}]`
+      ),
+  ]
 }
 
-function observeUnit(
-  unit: SqlUnit,
-  parsed: UnitParse,
-  reader: string,
-  contexts: KeyContexts
-): ReaderObservation | undefined {
-  const keys: ReaderObservation["keys"] = {}
-  for (const [key, ctx] of contexts) {
-    const observed = ctx.observe(unit, parsed, reader)
-    if (observed !== undefined) keys[key] = observed
+/** Таблиці членства, призначень і їхніх джерел та функції межі тенанта. */
+function rightsNames(model: CompiledModel): ReadonlySet<string> {
+  const c = model.contracts
+  return new Set([
+    ...[
+      ...c.membership.map((m) => m.table),
+      ...c.rightsCatalogs.map((r) => r.assignments.table),
+      ...c.membershipSources.map((s) => s.table),
+      ...c.assignmentSources.map((s) => s.table),
+      ...verbatimSetFunctions(model),
+      ...c.accessDimensions.flatMap((d) =>
+        "function" in d.values ? [d.values.function] : []
+      ),
+    ].map((q) => `${q.schema}.${q.name}`),
+    `${PLATFORM_SCHEMA}.rights_scope_set`,
+    `${PLATFORM_SCHEMA}.rights_scope_set_live`,
+    // Знімок множин межі: його читач — теж читач межі.
+    `${PLATFORM_SCHEMA}.rights_tx_scope_sets`,
+  ])
+}
+
+/** Ціль політики чи вставки: оператор її називає, але не читає. */
+function targetOf(tree: unknown): string | undefined {
+  const node = tree as {
+    CreatePolicyStmt?: { table?: { schemaname?: string; relname?: string } }
+    InsertStmt?: { relation?: { schemaname?: string; relname?: string } }
   }
-  if (Object.keys(keys).length === 0) return undefined
-  return { reader, identity: unit.identity, complete: parsed.complete, keys }
+  const target = node.CreatePolicyStmt?.table ?? node.InsertStmt?.relation
+  return target && `${target.schemaname}.${target.relname}`
 }
 
-/** Розбір одиниць моделі з кешем — спільний для одиниць і запитів T2. */
-function modelReads(
-  model: CompiledModel,
-  parse: SqlParser,
-  plpgsql: PlpgsqlParser
-): ModelReads & { verbatim: readonly VerbatimUnit[] } {
-  const verbatim = model.sqlUnits.map((u): VerbatimUnit => ({
+function readerOf(
+  unit: VerbatimUnit,
+  reads: UnitReads,
+  names: ReadonlySet<string>,
+  transitions?: ReadonlyMap<string, string>
+): readonly string[] | undefined {
+  const relations = reads.relations.map(
+    (r) => transitions?.get(r.name) ?? `${r.schema ?? "?"}.${r.name}`
+  )
+  // Лише одна згадка: підзапит до тієї самої таблиці — читання.
+  const target = relations.indexOf(targetOf(unit.tree) ?? "")
+  const found = new Set(
+    [
+      ...relations.filter((_, i) => i !== target),
+      ...reads.calls.map((r) => `${r.schema ?? "?"}.${r.name}`),
+    ].filter((name) => names.has(name))
+  )
+  return found.size === 0 && reads.complete ? undefined : [...found].sort()
+}
+
+/**
+ * Перехідні таблиці тригерних функцій (`REFERENCING NEW TABLE AS …`): у тілі
+ * функції ім'я — рядки таблиці тригера.
+ */
+function transitionTables(
+  units: readonly SqlUnit[]
+): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>()
+  for (const unit of units) {
+    const trigger = (
+      unit.tree as {
+        CreateTrigStmt?: {
+          funcname?: { String?: { sval?: string } }[]
+          relation?: { schemaname?: string; relname?: string }
+          transitionRels?: { TriggerTransition?: { name?: string } }[]
+        }
+      }
+    ).CreateTrigStmt
+    if (trigger === undefined) continue
+    const fn = (trigger.funcname ?? []).map((n) => n.String?.sval).join(".")
+    const names = out.get(fn) ?? new Map<string, string>()
+    for (const { TriggerTransition: t } of trigger.transitionRels ?? [])
+      if (t?.name !== undefined)
+        names.set(
+          t.name,
+          `${trigger.relation?.schemaname}.${trigger.relation?.relname}`
+        )
+    out.set(fn, names)
+  }
+  return out
+}
+
+function verbatimUnits(model: CompiledModel): VerbatimUnit[] {
+  return model.sqlUnits.map((u) => ({
     ...u,
     file: u.file ?? "",
     line: u.line ?? 0,
   }))
-  const byIdentity = new Map(verbatim.map((u) => [u.identity, u]))
-  const cache = new Map<string, UnitParse>()
-  const names = new Map<string, BodyNames>()
-  return {
-    verbatim,
-    units: model.sqlUnits,
-    read: (unit) => {
-      let found = cache.get(unit.identity)
-      if (found === undefined) {
-        found = unitReads(
-          byIdentity.get(unit.identity)!,
-          verbatim,
-          parse,
-          plpgsql
-        )
-        cache.set(unit.identity, found)
-      }
-      return found
-    },
-    names: (unit) => {
-      let found = names.get(unit.identity)
-      if (found === undefined) {
-        found = unitNames(unit, plpgsql)
-        names.set(unit.identity, found)
-      }
-      return found
-    },
-  }
-}
-
-/**
- * Суд таблиці класів над спостереженнями кількох моделей: читач без рядка,
- * рядок без читача, вердикт поза доменом ключа, вміст, що суперечить
- * вердикту, неповний розбір не `exempt`. Порожній результат — таблиця
- * сходиться.
- */
-export function classificationProblems(
-  observations: readonly ReaderObservation[],
-  rows: readonly ReaderRow[]
-): string[] {
-  const problems: string[] = []
-  const byReader = new Map<string, ReaderObservation[]>()
-  for (const o of observations) {
-    const list = byReader.get(o.reader) ?? []
-    list.push(o)
-    byReader.set(o.reader, list)
-  }
-  const rowOf = new Map<string, ReaderRow>()
-  for (const row of rows) {
-    if (rowOf.has(row.reader)) problems.push(`duplicate row ${row.reader}`)
-    rowOf.set(row.reader, row)
-  }
-  for (const row of rows) {
-    const seen = byReader.get(row.reader)
-    if (seen === undefined) {
-      problems.push(`stale row ${row.reader}: no reader in any model`)
-      continue
-    }
-    for (const key of Object.keys(row.verdicts) as ReaderKey[]) {
-      if (!seen.some((o) => o.keys[key] !== undefined))
-        problems.push(`${row.reader}: ${key} verdict outside the key's domain`)
-    }
-  }
-  for (const [reader, seen] of byReader) {
-    const row = rowOf.get(reader)
-    for (const key of Object.keys(KEY_CHECKS) as ReaderKey[]) {
-      const inDomain = seen.filter((o) => o.keys[key] !== undefined)
-      if (inDomain.length === 0) continue
-      const verdict = row?.verdicts[key]
-      if (verdict === undefined) {
-        problems.push(
-          `unclassified reader ${reader} (${key}): ${describe(inDomain)}`
-        )
-        continue
-      }
-      problems.push(...judgeVerdict(reader, key, verdict, inDomain))
-    }
-  }
-  return problems
-}
-
-function judgeVerdict(
-  reader: string,
-  key: ReaderKey,
-  verdict: Verdict<ReaderKey>,
-  seen: readonly ReaderObservation[]
-): string[] {
-  const reasons: Record<
-    string,
-    {
-      level: string
-      shapes?: readonly RowShape[]
-      kinds?: readonly RelationKind[]
-      readers?: readonly string[]
-    }
-  > = EXEMPT_REASONS[key]
-  if (verdict.class === "exempt") {
-    const reason = reasons[verdict.reason]
-    if (reason?.level !== "reader")
-      return [
-        `${reader}: ${String(verdict.reason)} is not a reader-level reason`,
-      ]
-    // Причина з закритим переліком читачів — лише для них.
-    if (reason.readers !== undefined && !reason.readers.includes(reader))
-      return [
-        `${reader}: ${String(verdict.reason)} is not allowed for this reader`,
-      ]
-    // Виняток читача — лише для повного розбору й відношень форми причини.
-    return seen.flatMap((o) => [
-      ...(o.complete ? [] : [`${reader} (${o.identity}): incomplete parse`]),
-      ...o.keys[key]!.relations.filter(
-        (r) => r.kind === undefined || !reason.kinds!.includes(r.kind)
-      ).map(
-        (r) =>
-          `${reader} (${o.identity}): ${r.name} is outside the shape of ${String(verdict.reason)}`
-      ),
-    ])
-  }
-  const problems: string[] = []
-  const declared = verdict.relations ?? []
-  for (const reason of declared)
-    if (reasons[reason]?.level !== "relation")
-      problems.push(
-        `${reader}: ${String(reason)} is not a relation-level reason`
-      )
-  const used = new Set<string>()
-  let readTime = false
-  for (const o of seen) {
-    if (!o.complete)
-      problems.push(`${reader} (${o.identity}): incomplete parse`)
-    for (const r of o.keys[key]!.relations) {
-      if (r.judgedBy === undefined) {
-        // Причина відношення звільняє лише відношення своєї форми.
-        const covering = declared.filter(
-          (reason) =>
-            r.role !== undefined &&
-            reasons[reason]?.shapes?.includes(r.role) === true
-        )
-        if (covering.length > 0) {
-          for (const reason of covering) used.add(reason)
-          continue
-        }
-        problems.push(
-          `${reader} (${o.identity}): ${r.name} is not judged (${verdict.class})`
-        )
-      } else if (r.judgedBy !== "writeRule") {
-        readTime = true
-        if (verdict.class === "writeJudged")
-          problems.push(
-            `${reader} (${o.identity}): ${r.name} judged by ${r.judgedBy}, not a write rule`
-          )
-      }
-    }
-  }
-  for (const reason of declared)
-    if (!used.has(reason))
-      problems.push(
-        `${reader}: relation exemption ${String(reason)} matches no relation`
-      )
-  // `readJudged` — рядки судяться при читанні хоч в одній моделі; інакше
-  // вердикт — `writeJudged`.
-  if (verdict.class === "readJudged" && !readTime)
-    problems.push(`${reader}: readJudged reads only write-judged tables`)
-  return problems
-}
-
-function describe(seen: readonly ReaderObservation[]): string {
-  const parts = new Set<string>()
-  for (const o of seen)
-    for (const k of Object.values(o.keys))
-      for (const r of k.relations)
-        parts.add(`${r.name}=${r.judgedBy ?? "unjudged"}`)
-  return `${seen[0]!.identity} [${[...parts].sort().join(", ")}]`
-}
-
-/**
- * Зовнішні імена тіла (`BodyNames`). Директива `#variable_conflict
- * use_column` віддає перевагу колонці, тож жодне ім'я тіла не зовнішнє.
- */
-function unitNames(unit: SqlUnit, plpgsql: PlpgsqlParser): BodyNames {
-  const none: BodyNames = { variables: new Set(), params: new Set() }
-  const fn = (unit.tree as { CreateFunctionStmt?: Record<string, unknown> })
-    .CreateFunctionStmt
-  if (fn === undefined) return none
-  const params = new Set<string>()
-  for (const p of (fn.parameters ?? []) as {
-    FunctionParameter?: { name?: string }
-  }[]) {
-    const name = p.FunctionParameter?.name
-    if (name !== undefined) params.add(name)
-  }
-  const body = plpgsql(unit.sql)
-  if (!body.ok || body.fn === undefined)
-    return { variables: new Set(), functionName: unit.name, params }
-  if (
-    /^\s*#variable_conflict\s+use_column\b/i.test(
-      functionBodyText(unit.sql) ?? ""
-    )
-  )
-    return none
-  return {
-    variables: new Set(body.fn.variables.map((v) => v.name)),
-    functionName: unit.name,
-    params,
-  }
 }

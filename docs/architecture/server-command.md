@@ -79,11 +79,11 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
   таблиці marker роль не читає (`packages/simetra/src/schema/apply/state.ts`).
 - Відмова — `command.model-mismatch` з `hashes` і `reason`:
 
-| `reason` | Коли |
-| --- | --- |
-| `not-applied` | немає схеми `simetra` чи рядка marker |
-| `catalog-not-recorded` | рядок marker без каталогу або в базі немає функції каталогу |
-| `incompatible` | застосований каталог не покриває каталогу хоста; `section` і `id` називають перше місце, лише в процесі, не на дроті |
+| `reason`               | Коли                                                                                                                 |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `not-applied`          | немає схеми `simetra` чи рядка marker                                                                                |
+| `catalog-not-recorded` | рядок marker без каталогу або в базі немає функції каталогу                                                          |
+| `incompatible`         | застосований каталог не покриває каталогу хоста; `section` і `id` називають перше місце, лише в процесі, не на дроті |
 
 - `catalog-not-recorded` виправляє повторне застосування метаданих, але помилка
   цього не каже (#1102).
@@ -127,12 +127,12 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 Межі перевіряються до бази; кожна відмова — `command.invalid` з причиною з
 `LIMIT_REASONS` (`packages/simetra/src/model/runtime/errors.ts`).
 
-| Межа | Що обмежує | Де перевіряється | Відмова |
-| --- | --- | --- | --- |
-| `BATCH_MAX` (`model/runtime/operation.ts`) | операції одного пакета | схема пакета T0, конверт, MCP `data-command`; зменшена `maxBatch` — `runtime.run` на вході пакета | `batch-too-large` |
-| `TABULAR_LINES_MAX` (`model/runtime/read.ts`) | рядки однієї ТЧ операції | схема операції T0, MCP `data-command`; зменшена `maxTabularLines` — `runtime.run` на кожному вході, зокрема у фазі `ctx.run` | `tabular-too-large` з `path` ТЧ |
-| ті самі `TABULAR_LINES_MAX` і `maxTabularLines` | `records` і `expected` операції `write`, кожен окремо | схема операції T0 і `prepareWrite` (`server/register-write.ts`) | `tabular-too-large` з `path` `records` чи `expected` |
-| `maxBytes` реквізиту | значення `Text`, `Json`, `RichText`, `Bytes` чи масиву (рахується весь масив): явне чи типове за типом (`effectiveMaxBytes`, `model/schemas/attribute.ts`) | вхід команди: `values`, `expectedValues`, рядки ТЧ, `creatorMember`, а в операції `write` — `filter` і `records`, без `expected` (`encodeAttributeValue` з `maxBytes`, `model/runtime/values.ts`); читання ним не відмовляє | `too-large` |
+| Межа                                            | Що обмежує                                                                                                                                                 | Де перевіряється                                                                                                                                                                                                            | Відмова                                              |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `BATCH_MAX` (`model/runtime/operation.ts`)      | операції одного пакета                                                                                                                                     | схема пакета T0, конверт, MCP `data-command`; зменшена `maxBatch` — `runtime.run` на вході пакета                                                                                                                           | `batch-too-large`                                    |
+| `TABULAR_LINES_MAX` (`model/runtime/read.ts`)   | рядки однієї ТЧ операції                                                                                                                                   | схема операції T0, MCP `data-command`; зменшена `maxTabularLines` — `runtime.run` на кожному вході, зокрема у фазі `ctx.run`                                                                                                | `tabular-too-large` з `path` ТЧ                      |
+| ті самі `TABULAR_LINES_MAX` і `maxTabularLines` | `records` і `expected` операції `write`, кожен окремо                                                                                                      | схема операції T0 і `prepareWrite` (`server/register-write.ts`)                                                                                                                                                             | `tabular-too-large` з `path` `records` чи `expected` |
+| `maxBytes` реквізиту                            | значення `Text`, `Json`, `RichText`, `Bytes` чи масиву (рахується весь масив): явне чи типове за типом (`effectiveMaxBytes`, `model/schemas/attribute.ts`) | вхід команди: `values`, `expectedValues`, рядки ТЧ, `creatorMember`, а в операції `write` — `filter` і `records`, без `expected` (`encodeAttributeValue` з `maxBytes`, `model/runtime/values.ts`); читання ним не відмовляє | `too-large`                                          |
 
 - **`deleteIds`** однієї ТЧ теж має не більше id, ніж `TABULAR_LINES_MAX`, але
   тримає це лише схема операції: відмова — `command.invalid` без `reason`, з
@@ -193,11 +193,11 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 `create`. Вхід команди приймає для нього три форми; інші `DateTime` дня без часу
 не приймають.
 
-| Дата у вході | Що означає |
-| --- | --- |
-| немає | у `create` — зараз; у `update` — лишити |
-| `РРРР-ММ-ДД` | цей день, час обирає база ([Ядро запису](write-core.md) «Момент документа») |
-| момент із поясом | як є, також `00:00` |
+| Дата у вході     | Що означає                                                                  |
+| ---------------- | --------------------------------------------------------------------------- |
+| немає            | у `create` — зараз; у `update` — лишити                                     |
+| `РРРР-ММ-ДД`     | цей день, час обирає база ([Ядро запису](write-core.md) «Момент документа») |
+| момент із поясом | як є, також `00:00`                                                         |
 
 `null`, день, якого немає, і день в `expectedValues` чи у відборі — відмова.
 
@@ -272,14 +272,14 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 [ADR-0204](../adr/0204-lock-and-right-before-application-code.md). Чим починається
 фаза, вирішує одна функція `gateOf`:
 
-| Фаза | Перша дія |
-| --- | --- |
+| Фаза                                                                                                                             | Перша дія                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `create`: `beforeWrite` чи `fillCheck` має об'єкт (для кореня скоупу — хоч один з учасників) або вхід лишає обов'язкове порожнім | `<t>_admit('create')` у скоупі рядка; для кореня — раз на обох, без скоупу |
-| `update` об'єкта з `beforeWrite` чи `fillCheck` або з входом, що лишає обов'язкове порожнім | `<t>_lock` |
-| `update` чи позначка `mark: true` документа з рухами, також без хука | `<t>_lock`: проведеність судять під ним |
-| `markDeletion`, `publish`, `unpublish` об'єкта з `beforeWrite`, також фаза цілі позначки | `<t>_lock` |
-| окремий `post` документа з `fillCheck` чи `requiredOnPost` | `<t>_lock('post')` |
-| решта, зокрема `post`, який пакет уже перевірив | одразу ядро операції: воно саме замикає й судить право |
+| `update` об'єкта з `beforeWrite` чи `fillCheck` або з входом, що лишає обов'язкове порожнім                                      | `<t>_lock`                                                                 |
+| `update` чи позначка `mark: true` документа з рухами, також без хука                                                             | `<t>_lock`: проведеність судять під ним                                    |
+| `markDeletion`, `publish`, `unpublish` об'єкта з `beforeWrite`, також фаза цілі позначки                                         | `<t>_lock`                                                                 |
+| окремий `post` документа з `fillCheck` чи `requiredOnPost`                                                                       | `<t>_lock('post')`                                                         |
+| решта, зокрема `post`, який пакет уже перевірив                                                                                  | одразу ядро операції: воно саме замикає й судить право                     |
 
 «Вхід лишає обов'язкове порожнім» (`mayLack`,
 `packages/simetra/src/server/fill-check.ts`) — `required` чи `requiredForItem`, порожні
@@ -380,7 +380,7 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
   ігнорується;
 - сувора перевірка типова (fail-closed) для `runtime.run` і `ctx.run`.
   Вимикає її лише опція виклику `runtime.run(session, input, {
-  fullTabularArrays: true })`, яку ставить `createDataHandler`: ядро T4 шле
+fullTabularArrays: true })`, яку ставить `createDataHandler`: ядро T4 шле
   повні масиви з чернетки чи підмножини «ТЧ власника» з `expectedVersion`.
   `ctx.run` опції не має. Форма передачі `deleteIds` не несе; операція з
   `deleteIds` під цією опцією — `command.invalid` з `path` `deleteIds` до
@@ -519,17 +519,17 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 
 Новий ключ модуля додається без зміни наявних: усі ключі необов'язкові.
 
-| Подія 1С | Simetra |
-| --- | --- |
-| `ПередЗаписью` | `beforeWrite` |
-| `ПриЗаписи` | `onWrite` (не `ПослеЗаписи` форми) |
-| `ПослеЗаписиНаСервере` | `ctx.afterCommit` |
-| `ДополнительныеСвойства` | `ctx.additionalProperties` |
-| `РежимЗаписи`, `ЭтоНовый()` | `ctx.action`, `ctx.isNew` |
-| `Отказ` | `ctx.reject`, але фаза переривається одразу |
-| `ОбработкаПроведения`, `ОбработкаУдаленияПроведения` | `posting`, `undoPosting` ([posting.md](posting.md)) |
+| Подія 1С                                             | Simetra                                                   |
+| ---------------------------------------------------- | --------------------------------------------------------- |
+| `ПередЗаписью`                                       | `beforeWrite`                                             |
+| `ПриЗаписи`                                          | `onWrite` (не `ПослеЗаписи` форми)                        |
+| `ПослеЗаписиНаСервере`                               | `ctx.afterCommit`                                         |
+| `ДополнительныеСвойства`                             | `ctx.additionalProperties`                                |
+| `РежимЗаписи`, `ЭтоНовый()`                          | `ctx.action`, `ctx.isNew`                                 |
+| `Отказ`                                              | `ctx.reject`, але фаза переривається одразу               |
+| `ОбработкаПроведения`, `ОбработкаУдаленияПроведения` | `posting`, `undoPosting` ([posting.md](posting.md))       |
 | `ПриУстановкеНовогоКода`, `ПриУстановкеНовогоНомера` | не хук: номер дає база, префікс — `numberPrefix` чернетки |
-| `ПодпискаНаСобытие` | вид `EventSubscription` ([глосарій](../GLOSSARY.md)) |
+| `ПодпискаНаСобытие`                                  | вид `EventSubscription` ([глосарій](../GLOSSARY.md))      |
 
 ## Виклик `fill`
 
@@ -559,17 +559,17 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
   типові значення, на `change` — порожню.
 - **Відповідь понад бюджет** відмовляє цілою (`response-too-large`), як звіт.
 
-| Вхід | Відмова |
-| --- | --- |
-| `new` з ключем наявного рядка | `command.invalid`, `path` `cause` |
-| скоуп у `values` інший, ніж `target.scope` | `command.invalid` |
-| ТЧ для нового кореня скоупу | `command.invalid` |
-| ключ рядка ТЧ повторено | `command.invalid`, `path` `<ТЧ>.<номер>.<ключ>` |
-| джерело поза `basedOn` цілі або з причиною `change` | `command.invalid`, `path` `source` |
-| понад `FILL_CHANGED_MAX` місць у `changed` | `payload-too-large` |
+| Вхід                                                          | Відмова                                                                          |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `new` з ключем наявного рядка                                 | `command.invalid`, `path` `cause`                                                |
+| скоуп у `values` інший, ніж `target.scope`                    | `command.invalid`                                                                |
+| ТЧ для нового кореня скоупу                                   | `command.invalid`                                                                |
+| ключ рядка ТЧ повторено                                       | `command.invalid`, `path` `<ТЧ>.<номер>.<ключ>`                                  |
+| джерело поза `basedOn` цілі або з причиною `change`           | `command.invalid`, `path` `source`                                               |
+| понад `FILL_CHANGED_MAX` місць у `changed`                    | `payload-too-large`                                                              |
 | реквізит, якого операція не пише; невідоме каталогові джерело | на дроті — `command.stale-client`; у `runtime.fill` — `command.invalid` з `path` |
-| хост без модулів, а `filling` оголошено | `filling-without-modules` |
-| рядка, скоупу чи джерела немає, не видно або без права | `command.forbidden` `no-right` |
+| хост без модулів, а `filling` оголошено                       | `filling-without-modules`                                                        |
+| рядка, скоупу чи джерела немає, не видно або без права        | `command.forbidden` `no-right`                                                   |
 
 `previous` зміни — підказка форми: її кодує той самий кодек, але `maxBytes` і
 права за нею не судять. У журнал іде `runtime.call` з методом `fill`, об'єктом,
@@ -850,13 +850,13 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 **Фаза цілі позначки** («Фази цілей позначки»). Кожна відмова відкочує всю
 команду.
 
-| Причина | Відмова |
-| --- | --- |
-| ціль невидима чи без права — у переліку чи у фазі | `command.forbidden`, `subordinate` |
-| цілей понад залишок меж | `command.invalid`, `subordinates-too-many` |
-| предвизначена ціль, позначка | `command.invalid`, `predefined` |
-| `ctx.reject` хука цілі | `command.rejected` з кодом застосунку, без `problems` |
-| решта помилок фази цілі | власний код |
+| Причина                                           | Відмова                                               |
+| ------------------------------------------------- | ----------------------------------------------------- |
+| ціль невидима чи без права — у переліку чи у фазі | `command.forbidden`, `subordinate`                    |
+| цілей понад залишок меж                           | `command.invalid`, `subordinates-too-many`            |
+| предвизначена ціль, позначка                      | `command.invalid`, `predefined`                       |
+| `ctx.reject` хука цілі                            | `command.rejected` з кодом застосунку, без `problems` |
+| решта помилок фази цілі                           | власний код                                           |
 
 - Фаза цілі віддає лише `code` і `reason`: без `object`, `path`, `attributes`,
   нестачі й поточної версії — клієнт узяв би їх за стан кореня, а без права на

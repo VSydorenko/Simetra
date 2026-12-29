@@ -55,7 +55,7 @@ describe("simetra explain", () => {
         await runExplain({
           ...base,
           target: "Catalog.Currency",
-          locale: "xx" as "en",
+          format: "xx",
         })
       ).exitCode
     ).toBe(2)

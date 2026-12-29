@@ -938,10 +938,9 @@ describe("core: the epoch switch", () => {
   /** Перечитування списку рядків 1 і 2, а не одного ключа. */
   const isWholeList = (read: FakeRead) => keysOf(read.query).length === 2
 
-  it("a discarded re-read stands as a requirement with the end of the pause as its deadline; a subscriber is told", async () => {
+  it("a discarded re-read stands as a requirement with the end of the pause as its deadline", async () => {
     const h = await proven()
     h.fake.epoch = EA
-    const seen = h.sub.seen.length
     void h.core.revalidate(TASK, { visibleOnly: false })
     await deliver(h)
     const state = viewState(h)
@@ -953,9 +952,6 @@ describe("core: the epoch switch", () => {
     })
     // `retry` — лише пауза завантаження, чий політ ще стоїть.
     expect(state.dueCause).toBeUndefined()
-    // Вимогу ставить `commit` осідання: знімок не змінюється мовчки.
-    expect(h.sub.seen.length).toBeGreaterThan(seen)
-    expect(h.sub.seen.at(-1)).toEqual(h.handle.getSnapshot())
   })
 
   // У5: база відповідає з покинутої епохи, а інтервал прострочено. Без паузи

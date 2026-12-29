@@ -14,7 +14,6 @@ import {
   salesDocument,
   scopedProject,
 } from "./helpers"
-import { pinnedSettingsClause } from "../sql/head-settings"
 
 const SALE_SQL = "documents/Sale/Sale.sql"
 const BLOCK = "-- @movements Stock\nSELECT 1 ORDER BY 1\n-- @end\n"
@@ -422,16 +421,6 @@ CREATE FUNCTION public.leaf_fn() RETURNS int LANGUAGE sql STABLE SET search_path
   // Кожен вид посилання, яким запит рухів досягає регістра через код моделі.
   it.each([
     [
-      "a function called as an attribute in a view",
-      "SELECT v.total FROM public.v_items v ORDER BY 1",
-      `${LEAF}\nCREATE VIEW public.v_items AS SELECT i.leaf_fn AS total FROM public.item i;`,
-    ],
-    [
-      "a function called as an attribute of a composite in a view",
-      "SELECT v.total FROM public.v_items v ORDER BY 1",
-      `${LEAF}\nCREATE VIEW public.v_items AS SELECT (i).leaf_fn AS total FROM public.item i;`,
-    ],
-    [
       "an aggregate over a function",
       "SELECT public.agg_fn(i.id) FROM public.item i ORDER BY 1",
       `CREATE FUNCTION public.step_fn(s numeric, i uuid) RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS ${READS};
@@ -456,14 +445,6 @@ CREATE FUNCTION public.outer_fn(n numeric DEFAULT public.inner_fn()) RETURNS num
   ])("read through %s", async (_name, query, shared) => {
     const found = await reads(query, shared)
     expect(found.map((d) => d.params?.register)).toEqual(["Stock"])
-  })
-
-  it("a view column named like a function that reads the register is refused (fail-closed)", async () => {
-    const found = await reads(
-      "SELECT v.leaf_fn FROM public.v_items v ORDER BY 1",
-      `${LEAF}\nCREATE VIEW public.v_items AS SELECT i.leaf_fn FROM (SELECT 1 AS leaf_fn) i;`
-    )
-    expect(found).toHaveLength(1)
   })
 
   it("every overload of a called name is judged (fail-closed)", async () => {
@@ -590,7 +571,7 @@ describe("stage 5: scope set functions", () => {
   const FUNCTIONS = SCOPE_FUNCTIONS_FILE
   const create = (
     name: string,
-    tail = `RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`,
+    tail = `RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''`,
     body = "SELECT NULL::uuid"
   ) => `CREATE FUNCTION public.${name}${tail} AS $$ ${body} $$;\n`
   const good = (name: string) => create(`${name}()`)
@@ -683,13 +664,13 @@ describe("stage 5: scope set functions", () => {
     // під час CREATE, тож перевірка відношень рядкового тіла його не бачить.
     [
       "a BEGIN ATOMIC body",
-      `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} BEGIN ATOMIC SELECT id FROM org; END;\n`,
+      `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' BEGIN ATOMIC SELECT id FROM org; END;\n`,
       "sqlBody",
       undefined,
     ],
     [
       "a RETURN body",
-      `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} RETURN (SELECT id FROM org LIMIT 1);\n`,
+      `CREATE FUNCTION public.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' RETURN (SELECT id FROM org LIMIT 1);\n`,
       "sqlBody",
       undefined,
     ],

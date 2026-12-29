@@ -52,8 +52,7 @@ import {
 import type { ReadCollector } from "./oracles"
 import { T, grant, orgRoot, readRow, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
-import { seen } from "./verdict-divergences"
-import { writeBackTo } from "./verdict-oracle"
+import { seen, writeBackTo } from "./verdict-oracle"
 import { CHANNEL, openWorld } from "./verdict-world"
 import {
   budgetFor,

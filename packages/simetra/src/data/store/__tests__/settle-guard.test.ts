@@ -16,7 +16,7 @@ import { STORE, dataProgram, inlineProgram } from "./guard-program"
  * `settlePass`, а його кроки — єдині місця своїх дій. Правила — за символами
  * type checker-а, не за іменами: псевдонім, деструктуризація, передача функції
  * значенням і помічник в іншому модулі не обходять їх. Виняток — перелік
- * мутаторів правила `widen` (7): він за текстом виклику, тож псевдонім мутатора
+ * мутаторів правила `widen` (6): він за текстом виклику, тож псевдонім мутатора
  * його обходить; зміну на місці тоді зупиняє freeze.
  *
  * Крок гачка — властивість об'єкта, чий контекстний тип є `SettleHooks`
@@ -35,9 +35,8 @@ import { STORE, dataProgram, inlineProgram } from "./guard-program"
  *     старт, межа відкинутих, `Writer.markViews`, замикання запису читача) —
  *     у переліку винятків, точних до функції й поля. Не тримається: що саме
  *     пише такий виняток — перелік судить місце, не значення.
- * (5) `settle(lease, …)` не існує.
- * (6) Кожна точка проходу осідання знайдена й досягає проходу.
- * (7) Запис цілі: значення `TargetState` будує лише
+ * (5) Кожна точка проходу осідання знайдена й досягає проходу.
+ * (6) Запис цілі: значення `TargetState` будує лише
  *     `sync/target-state.ts`. Поза ним червоні:
  *     - `literal` — об'єктний літерал із контекстним типом запису;
  *     - `spread` — spread значення запису (і без контексту);
@@ -90,8 +89,7 @@ const STEP_OF_HOOK: Readonly<Record<string, string>> = {
   settled: "9",
 }
 
-type Kind =
-  "accept" | "write" | "sweep" | "seam" | "field" | "record" | "settle-lease"
+type Kind = "accept" | "write" | "sweep" | "seam" | "field" | "record"
 
 /** Дозволені кроки за видом; `seam`, `field` — лише єдина функція шва. */
 const ALLOWED_STEPS: Readonly<Record<string, readonly string[]>> = {
@@ -953,29 +951,6 @@ function analyze(
     }
   }
 
-  // `settle(lease, …)` не існує: ні члена, ні функції з таким підписом.
-  for (const file of files) {
-    const visit = (n: ts.Node): void => {
-      if (
-        (ts.isMethodSignature(n) ||
-          ts.isMethodDeclaration(n) ||
-          ts.isFunctionDeclaration(n)) &&
-        n.name !== undefined &&
-        ts.isIdentifier(n.name) &&
-        n.name.text === "settle" &&
-        ts.isIdentifier(n.parameters[0]?.name ?? n) &&
-        (n.parameters[0]?.name as ts.Identifier | undefined)?.text === "lease"
-      )
-        findings.push({
-          place: `${label(file)}::settle`,
-          kind: "settle-lease",
-          line: lineOf(n),
-        })
-      ts.forEachChild(n, visit)
-    }
-    visit(source(file)!)
-  }
-
   // ------------------------------------------------------ точки й прохід
   const functionNodes = (file: string, name: string) => {
     const out: ts.Node[] = []
@@ -1736,7 +1711,7 @@ export const reset = (s: Subset) => { s.failures = 0 }
 
   it("a seam helper from another module (the record transition) is called only in the seam", () => {
     // Перехід — у файлі запису, а значення йому дає поле власника: літерал
-    // запису поза файлом запису червонить уже правило (7).
+    // запису поза файлом запису червонить уже правило (6).
     const transition = {
       "/v/target-state.ts": `${WORLD["/v/target-state.ts"]}export function settleFlight(s: TargetState): TargetState { return s }
 `,
@@ -1778,15 +1753,6 @@ export const sneak = (s: Subset) => settleFlight(s.targetState)
 `,
       })
     ).toEqual(["/v/a.ts::sneak seam"])
-  })
-
-  it("settle(lease, …) is red wherever it is declared", () => {
-    expect(
-      flagged({
-        "/v/source.ts": `export interface Source { settle(lease: unknown, x: number): void }
-`,
-      })
-    ).toEqual(["/v/source.ts::settle settle-lease"])
   })
 
   it("a point that does not reach the pass is reported, and so is a missing one", () => {
@@ -2019,7 +1985,7 @@ export function fresh(): TargetState { return { failures: 0, flight: undefined }
 })
 
 // Мутація стража (рішення архітекторки 28.11) — його самотест: по
-// одному червоному випадку на кожну заборонену форму правила (7) і один
+// одному червоному випадку на кожну заборонену форму правила (6) і один
 // зелений для іменованого винятку `adopt`.
 describe("settle guard self-test: mutation, one case per forbidden form", () => {
   const pre = `import type { Subset } from "./subsets.ts"

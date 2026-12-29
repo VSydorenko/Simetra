@@ -43,8 +43,8 @@ export interface SettleResult<D = unknown> {
 /**
  * Гачки шляху за кроками ядро даних «Осідання». Крок 1 — `invalid`, 2 —
  * `barrier`, 3 — `refused` і `failureDetail`, 4 — `gate`, 5 — `apply`, 6 —
- * `marks`, 7 — `settleTarget`, 8 — `sweep`, 9 — `settled` і зняття оренди
- * проходом. Гачок, якого шлях не дає, — крок без дії.
+ * `marks`, 7 — `settleTarget`, 8 — `sweep`, 9 — `settled`.
+ * Гачок, якого шлях не дає, — крок без дії.
  */
 export interface SettleHooks<E extends SettleEntry, D = unknown> {
   /** Токен області запису: дочірній токен польоту чи токен сесії пачки. */
@@ -61,7 +61,7 @@ export interface SettleHooks<E extends SettleEntry, D = unknown> {
   /**
    * Тихий вихід до області запису: шлях уже зупинено (приймач після `stop`,
    * токен ключа недійсний), і область з її журналом пізньої відповіді не
-   * відкривається, як на `main`. Наслідок `closed`; оренда знімається.
+   * відкривається, як на `main`. Наслідок `closed`.
    */
   quiet?(entry: E): boolean
   /** Крок 1: чому політ уже не може писати; `undefined` — може. */
@@ -122,7 +122,7 @@ export interface SettleHooks<E extends SettleEntry, D = unknown> {
    * кроку 3 (позначка сторінки), у тому числі після збою читання.
    */
   finish?(entry: E, outcome: SettleOutcome, scope: Scope): void
-  /** Крок 9: наслідок названо; оренда ще тримається (подія спроби). */
+  /** Крок 9: наслідок названо (подія спроби). */
   settled?(entry: E, outcome: SettleOutcome, detail: D | undefined): void
 }
 
@@ -189,8 +189,7 @@ const WRITELESS_SCOPE: Scope = {
 }
 
 /**
- * Один прохід: синхронний, коли жоден політ не чекає залежності. Оренда
- * кожного польоту знімається рівно раз — і тоді, коли гачок кидає.
+ * Один прохід: синхронний, коли жоден політ не чекає залежності.
  */
 export function settlePass<E extends SettleEntry, D = unknown>(
   session: Pick<Session, "commit">,
@@ -199,44 +198,33 @@ export function settlePass<E extends SettleEntry, D = unknown>(
 ): SettleResult<D>[] {
   const outcomes: (SettleOutcome | undefined)[] = entries.map(() => undefined)
   const details: (D | undefined)[] = entries.map(() => undefined)
-  const leases = new Set(
-    entries.flatMap(({ flight }) =>
-      flight.lease === undefined ? [] : [flight.lease]
+  const live: number[] = []
+  entries.forEach((entry, i) => {
+    if (
+      hooks.quiet?.(entry) === true ||
+      (entry.failure !== undefined && hooks.refused?.(entry.failure.error))
     )
-  )
-  try {
-    const live: number[] = []
-    entries.forEach((entry, i) => {
-      if (
-        hooks.quiet?.(entry) === true ||
-        (entry.failure !== undefined && hooks.refused?.(entry.failure.error))
-      )
-        outcomes[i] = "closed"
-      else live.push(i)
-    })
-    if (live.length > 0 && hooks.writeless === true) {
-      // Область без запису: токен судить сам прохід, журналу пізньої
-      // відповіді тут немає (відповідь уже застосована).
-      if (hooks.token.valid) region(WRITELESS_SCOPE, live)
-      else
-        for (const i of live)
-          outcomes[i] = hooks.lost?.(entries[i]!) ?? "closed"
-    } else if (live.length > 0) {
-      const ran = session.commit(
-        (scope) => region(scope, live),
-        hooks.token,
-        hooks.what
-      )
-      if (!ran)
-        for (const i of live)
-          outcomes[i] = hooks.lost?.(entries[i]!) ?? "closed"
-    }
-    entries.forEach((entry, i) =>
-      hooks.settled?.(entry, outcomes[i]!, details[i])
+      outcomes[i] = "closed"
+    else live.push(i)
+  })
+  if (live.length > 0 && hooks.writeless === true) {
+    // Область без запису: токен судить сам прохід, журналу пізньої
+    // відповіді тут немає (відповідь уже застосована).
+    if (hooks.token.valid) region(WRITELESS_SCOPE, live)
+    else
+      for (const i of live) outcomes[i] = hooks.lost?.(entries[i]!) ?? "closed"
+  } else if (live.length > 0) {
+    const ran = session.commit(
+      (scope) => region(scope, live),
+      hooks.token,
+      hooks.what
     )
-  } finally {
-    for (const lease of leases) lease.release()
+    if (!ran)
+      for (const i of live) outcomes[i] = hooks.lost?.(entries[i]!) ?? "closed"
   }
+  entries.forEach((entry, i) =>
+    hooks.settled?.(entry, outcomes[i]!, details[i])
+  )
   return entries.map((_, i) => ({
     outcome: outcomes[i]!,
     ...(details[i] === undefined ? {} : { detail: details[i] }),

@@ -20,6 +20,7 @@ import {
   setup,
   task,
   taskValues,
+  unconfirmed,
 } from "./core-support"
 
 /*
@@ -329,10 +330,10 @@ describe("settlement of a key read: step 9 and the single flight", () => {
     })
     // Перечитування B те саме й досі летить; вимогу знімає його відповідь.
     expect(h.fake.pending.map((r) => r.object)).toEqual([B])
-    expect(whole.getSnapshot().staleComposition).toBe(true)
+    expect(unconfirmed(h.core, whole)).toBe(true)
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
-    expect(whole.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(h.core, whole)).toBe(false)
   })
 })

@@ -5,8 +5,7 @@ import { PLACES, stageOf } from "./apply-oracle"
 import { TASK, isKeys, isSection, settle, taskValues } from "./core-support"
 import { T, scopes } from "./rights-support"
 import { K1, K2, S } from "./store-support"
-import { seen } from "./verdict-divergences"
-import { expectMarks, placeMarks, type MarkName } from "./verdict-oracle"
+import { expectMarks, placeMarks, seen, type MarkName } from "./verdict-oracle"
 import { openRow, type OpenRow } from "./verdict-world"
 
 /*
