@@ -92,7 +92,7 @@ describe("a list", () => {
 
   it("two fields side by side: a gap before the second, one total of the part", () => {
     const sheet = make(part([[CLIENT, PRODUCT], [STORE]], [], [QUANTITY]))
-    expect(sheet.corner).toEqual([["Client, Store", "Product"]])
+    expect(sheet.corner).toEqual([["Client and Store", "Product"]])
     expect(lines(sheet).slice(-4)).toEqual([
       ["Bolt", "1,240.000"],
       ["North", "1,295.000"],
@@ -147,10 +147,12 @@ describe("fields side by side inside a field", () => {
 
   it("the header names every field of a level", () => {
     const made = part([SIBLINGS])
-    expect(make(made).corner).toEqual([["Client", "Product, Store", "Store"]])
+    expect(make(made).corner).toEqual([
+      ["Client", "Product and Store", "Store"],
+    ])
     const view = { layout: "columns", total: "bottom" } as const
     expect(make(made, { view }).corner).toEqual([
-      ...[["Client"], ["Product, Store"], ["Store"]],
+      ...[["Client"], ["Product and Store"], ["Store"]],
     ])
   })
 
@@ -294,6 +296,35 @@ describe("several fields in one row", () => {
       ["Anchor, North 3×1", "Anchor, South 2×1", "Total 1×2"],
       ["Master 1×1", "Vector 1×1", "Total 1×1", "Master 1×1", "Total 1×1"],
     ])
+  })
+
+  // Мутації: сусіда й пару зшиває кома; залежне зветься повним шляхом.
+  it("the header tells a neighbour from a field of the row, and names a dependent one shortly", () => {
+    const goods = pair(BUYER, TITLE)
+    for (const [inside, steps, columns] of [
+      [[{ field: STORE }, goods], "Store and buyer, title", "Store and buyer"],
+      [[goods, { field: STORE }], "buyer, title and Store", "buyer and Store"],
+    ] as const) {
+      const { settings, result } = part([[CLIENT]], [], [SUM])
+      const made = {
+        result: { ...result, rows: [] },
+        settings: {
+          ...settings,
+          rows: [{ field: CLIENT, rows: [...inside] }],
+        },
+      }
+      const sheet = (layout: "steps" | "columns") =>
+        make(made, { ...withTarget, view: { layout, total: "bottom" } })
+      expect(sheet("steps").corner).toEqual([["Client", steps]])
+      expect(sheet("columns").corner).toEqual([
+        ...[["Client"], [columns], ["title"]],
+      ])
+      const names = partNames(
+        [{ ...made.settings, rows: [...inside] }, settings],
+        context(withTarget)
+      )
+      expect(names[0]).toBe(steps)
+    }
   })
 
   it("a part is named by all of them, a neighbour through «and»", () => {

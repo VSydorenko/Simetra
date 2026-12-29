@@ -994,23 +994,29 @@ function Names(props: { cells: readonly SheetCell[] }) {
     {
       className: "simetra-sheet__names",
       title: cells.map((cell) => textOf(cell)).join(", "),
+      style: { "--sheet-beside": cells.length - 1 } as object,
     },
     cells.map((cell, i) =>
       createElement(
         Fragment,
         { key: i },
         i === 0 ? null : createElement("span", { "data-and": "" }, ", "),
-        createElement(Content, { cell, plain: i !== opens })
+        createElement(Content, { cell, plain: i !== opens, isPart: true })
       )
     )
   )
 }
 
-function Content(props: { cell: SheetCell; plain: boolean }) {
-  const { cell, plain } = props
+function Content(props: {
+  cell: SheetCell
+  plain: boolean
+  /** One of several names of a row: the hint says them all, so it has none. */
+  isPart?: boolean
+}) {
+  const { cell, plain, isPart = false } = props
   const text = useCellText()(cell)
   if (cell.type === "ref" && cell.target !== null && !plain)
-    return createElement(OpenName, { target: cell.target, text })
+    return createElement(OpenName, { target: cell.target, text, isPart })
   // Пари рядка й колонки в даних немає: риска, а слова — у підказці.
   const isNone = cell.type === "missing" && cell.reason === "none"
   return createElement(
@@ -1018,7 +1024,7 @@ function Content(props: { cell: SheetCell; plain: boolean }) {
     {
       className: "simetra-sheet__text",
       "data-cell": cell.type,
-      title: text,
+      ...hintOf(text, isPart),
       "aria-label": isNone ? text : undefined,
       role: isNone ? "img" : undefined,
     },
@@ -1026,8 +1032,17 @@ function Content(props: { cell: SheetCell; plain: boolean }) {
   )
 }
 
+const hintOf = (text: string, isPart: boolean) =>
+  isPart
+    ? { style: { "--sheet-chars": text.length } as object }
+    : { title: text }
+
 // Окремий компонент: адаптер навігації потрібен лише там, де є що відкрити.
-function OpenName(props: { target: ResultTarget; text: string }) {
+function OpenName(props: {
+  target: ResultTarget
+  text: string
+  isPart: boolean
+}) {
   const { openCard } = useNavigation()
   const { object, key } = props.target
   return createElement(
@@ -1037,7 +1052,7 @@ function OpenName(props: { target: ResultTarget; text: string }) {
       className: "simetra-sheet__text",
       // Клавіша та сама, що в клітинки: `Enter`.
       tabIndex: -1,
-      title: props.text,
+      ...hintOf(props.text, props.isPart),
       onClick: () => openCard(object, key),
     },
     props.text

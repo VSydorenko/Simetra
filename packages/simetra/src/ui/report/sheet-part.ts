@@ -5,7 +5,6 @@ import {
   reportFilterSides,
   reportKeyLevels,
   reportKeyParts,
-  reportNodeFields,
   reportNodes,
   reportPlace,
   type CatalogEntry,
@@ -16,7 +15,6 @@ import {
   type ReportFieldPaths,
   type ReportKeyPart,
   type ReportNode,
-  type ReportNodeField,
   type ReportResultPart,
   type ReportRule,
   type ReportSettings,
@@ -30,8 +28,8 @@ import {
   type ValueTextOptions,
 } from "simetra/ui/model"
 import {
-  fieldTitle,
   nodeTitle,
+  nodeTitles,
   reportColumns,
   type ReportOf,
 } from "./report-fields"
@@ -631,9 +629,9 @@ function sheetPart(
   const hasNoRows = settings.rows.length > 0 && rest.length === 0
   const ordered =
     view.total === "top" ? [...totals, ...rest] : [...rest, ...totals]
-  const nameColumns = nameColumnsOf(settings.rows, (one) =>
-    fieldTitle(context, one, options)
-  )
+  const titlesOf = (node: ReportNode) => nodeTitles(context, node, options)
+  const and = ` ${resolveText("report.and", options)} `
+  const nameColumns = nameColumnsOf(settings.rows, titlesOf, and)
   const isSteps = view.layout === "steps" || nameColumns.length === 0
   /** Що з ланцюга рядка стоїть у кожній колонці назв. */
   const namesOf = (
@@ -685,9 +683,7 @@ function sheetPart(
     }
   })
 
-  const levels = levelsOf(settings.rows, (one) =>
-    fieldTitle(context, one, options)
-  )
+  const levels = levelsOf(settings.rows, titlesOf, and)
   // Дані є, коли підсумок має число, крім нуля, або є колонки груп: їх дають дані до
   // відбору. Самі нулі сервер віддає й тоді, коли рухів немає.
   const isFiltered =
@@ -754,17 +750,20 @@ const lastLevel = (path: Path): number[] => {
   return Array.from({ length }, (_, i) => path.length - length + i)
 }
 
-/** Поля кожного рівня рядків одним текстом: сусіди через кому, кожна назва раз. */
+/** Сусіди через «і», кожна назва раз: кома стоїть між полями одного рядка. */
+const beside = (titles: readonly string[], and: string) =>
+  [...new Set(titles)].join(and)
+
+/** Поля кожного рівня рядків одним текстом. */
 function levelsOf(
   nodes: readonly ReportNode[],
-  titleOf: (field: ReportNodeField) => string
+  titlesOf: (node: ReportNode) => string[],
+  and: string
 ): string[] {
   const levels: string[][] = []
   for (const { node, chain } of reportNodes(nodes))
-    (levels[node.length - 1] ??= []).push(
-      ...reportNodeFields(chain.at(-1)!).map(titleOf)
-    )
-  return levels.map((titles) => [...new Set(titles)].join(", "))
+    (levels[node.length - 1] ??= []).push(titlesOf(chain.at(-1)!).join(", "))
+  return levels.map((titles) => beside(titles, and))
 }
 
 /**
@@ -773,18 +772,17 @@ function levelsOf(
  */
 function nameColumnsOf(
   nodes: readonly ReportNode[],
-  titleOf: (field: ReportNodeField) => string
+  titlesOf: (node: ReportNode) => string[],
+  and: string
 ): { level: number; field: number; title: string }[] {
   const levels: string[][][] = []
   for (const { node, chain } of reportNodes(nodes)) {
     const level = (levels[node.length - 1] ??= [])
-    reportNodeFields(chain.at(-1)!).forEach((one, i) =>
-      (level[i] ??= []).push(titleOf(one))
-    )
+    titlesOf(chain.at(-1)!).forEach((title, i) => (level[i] ??= []).push(title))
   }
   return levels.flatMap((fields, level) =>
     fields.map((titles, field) => ({
-      ...{ level, field, title: [...new Set(titles)].join(", ") },
+      ...{ level, field, title: beside(titles, and) },
     }))
   )
 }
