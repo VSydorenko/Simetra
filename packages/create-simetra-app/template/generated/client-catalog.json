@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "1543b448fdb3617dae87170f42a172f517d4debb6900ee1934ec4c41ceea16bf",
+  "snapshotHash": "718a4eee28224572eb27acc0e6da3be3e0b0677725b3d6fad0d2163c3576c21a",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -5372,13 +5372,7 @@
           {
             "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#command:create",
             "operation": "create",
-            "right": "create",
-            "placement": "bar",
-            "title": {
-              "uk": "Новий клієнт",
-              "en": "New client"
-            },
-            "icon": "plus"
+            "right": "create"
           },
           {
             "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#command:update",

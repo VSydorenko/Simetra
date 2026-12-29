@@ -23,6 +23,7 @@ import {
   relatedListDiagnostics,
   reportElementDiagnostics,
 } from "./form-checks"
+import { notShownDiagnostics } from "./not-shown"
 import { incomingReferences, isUnreadRegister } from "./related-lists"
 
 // Перевірки оголошень подання, які видно лише з каталогу рантайму: перелік
@@ -284,7 +285,10 @@ function subsystemCycles(
   return found
 }
 
-/** Діагностики команд, форм, умов і порядку, пунктів підсистем і імен коду. */
+/**
+ * Діагностики команд, форм, умов і порядку, пунктів підсистем і імен коду; і
+ * попередження про оголошене, якого екран ще не показує.
+ */
 export function interfaceDiagnostics(
   model: CompiledModel,
   runtime: RuntimeCatalog
@@ -312,5 +316,6 @@ export function interfaceDiagnostics(
       subsystemDiagnostics(model, object, entries, registers)
     ),
     ...subsystemCycles(model, subsystems),
+    ...notShownDiagnostics(model),
   ]
 }

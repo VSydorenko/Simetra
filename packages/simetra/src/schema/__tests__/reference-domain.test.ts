@@ -14,7 +14,7 @@ describe("reference domain", () => {
   it("the reference domain compiles clean", async () => {
     const result = await compile(readReferenceDomain())
     // Жодної діагностики, зокрема попереджень: зразок не вчить поганого.
-    expectClean(result)
+    expectClean(result, { allow: ["interface.not-shown-yet"] })
     expect(result.ok).toBe(true)
   })
 

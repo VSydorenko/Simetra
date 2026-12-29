@@ -139,6 +139,7 @@ export const COMPILER_RULES = [
   "interface.sort-field",
   "interface.group-field",
   "interface.query-key-attribute",
+  "interface.not-shown-yet",
   "customTable.column-unknown",
   "customTable.index-derived-column",
   "customTable.rls-off-reachable",
@@ -670,6 +671,7 @@ export interface Diagnostic {
  * запрошень §8).
  */
 const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
+  "interface.not-shown-yet",
   "sql.head-settings",
   "physical.reserved-word",
   "scope.cross-scope-redundant",

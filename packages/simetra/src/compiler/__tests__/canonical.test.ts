@@ -128,7 +128,9 @@ async function compileModel(
   files: ReadonlyMap<string, string>
 ): Promise<CompiledModel> {
   const result = await compile(files)
-  expectClean(result, { allow: ["rights.scope-kind-unread"] })
+  expectClean(result, {
+    allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+  })
   return result.model!
 }
 

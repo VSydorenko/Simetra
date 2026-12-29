@@ -327,7 +327,7 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
 Whether a screen offers an action — `useCan` and its answers (`allowed`, `denied`, `awaiting-snapshot`,
 `server-decides`): `references/people-and-rights.md` § "Rights in the client: `useCan`".
 Your own form instead of the standard card, with lines: `references/own-form.md`. The standard register screen edits the records of an independent information register; your own screen over `writeRecords`: `references/information-registers.md`. Totals of an accumulation register for a period (`Report`): `references/reports.md`.
-Dependent values while a person edits (`<Name>.form.ts` beside the metadata file) and a field or column a person only sees (`"readOnly": true` in `presentation.form`; a view, not a protection): `references/form-code.md`.
+Dependent values while a person edits (`<Name>.form.ts` beside the metadata file) and a field or column a person only sees (`"readOnly": true` in `presentation.form`; a view, not a protection): `references/form-code.md`. The warning `interface.not-shown-yet` names a declaration the compiler checks and no screen shows yet: remove it, or leave it until the issue it names is done.
 
 ```json simetra:add
 {

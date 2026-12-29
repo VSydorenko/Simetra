@@ -1836,6 +1836,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `${p.kind} "${p.name}" is not in the client catalog: no document that writes it is there, so the subsystem item would open nothing`,
     hint: "A subsystem names only a register the client catalog carries. Name the register in registerMovements of a document of the client catalog (a project without roles has none there: declare a role), or remove the item.",
   },
+  "interface.not-shown-yet": {
+    message: (p) => {
+      const [path, type] = String(p.key).split(/\[|\]/)
+      const owner =
+        p.kind === undefined ? "The project" : `${p.kind} "${p.name}"`
+      return p.key === undefined
+        ? `${owner} is declared, but no screen shows an object of this kind yet`
+        : `${owner} declares ${type === undefined ? path : `an element of type "${type}" in ${path}`}, but no screen shows it yet: the value has no effect`
+    },
+    hint: (p) =>
+      `The compiler checks the value, and it starts to act when #${p.issue} is done (https://github.com/VSydorenko/Simetra/issues/${p.issue}). Remove ${p.key === undefined ? "the object" : "it from the file"}, or leave it until then.`,
+  },
   "interface.code-name-undeclared": {
     message: (p) =>
       `"${p.name}" is not declared in project.interface.${p.list}`,

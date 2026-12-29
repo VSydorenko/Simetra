@@ -15,7 +15,7 @@ async function emit(
       ...objects,
     })
   )
-  expectClean(result)
+  expectClean(result, { allow: ["interface.not-shown-yet"] })
   return emitInterfaceNames(result.model!)
 }
 
@@ -86,7 +86,7 @@ describe("emitInterfaceNames", () => {
 
   it("unions the icons of the catalog objects, sorted and unique, and the subsystems", async () => {
     const result = await compile(interfaceProject())
-    expectClean(result)
+    expectClean(result, { allow: ["interface.not-shown-yet"] })
     const lines = emitInterfaceNames(result.model!).split("\n")
     // `Party` оголошує свою іконку, решта довідників і документ — іконку виду.
     expect(lines).toContain('  icons: "book" | "file-text" | "users"')

@@ -95,7 +95,7 @@ describe("changeHandler in the client catalog", () => {
     const path = [...files.keys()].find((p) => p.endsWith("/Order.meta.json"))!
     files.set(path.replace(".meta.json", ".form.ts"), FORM)
     const result = await compile(files)
-    expectClean(result)
+    expectClean(result, { allow: ["interface.not-shown-yet"] })
     const model = result.model!
     const { objects } = buildClientCatalog(
       buildRuntimeCatalog(model),
