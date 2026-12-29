@@ -204,7 +204,7 @@ const EXACT_HINTS: readonly {
       code: "command.invalid",
       reason: LIMIT_REASONS.reportRecorderBalance,
     },
-    hint: "The report cannot give a balance for this filter by `recorder` (report-recorder-balance). A balance is taken at the moment of one document: in filters use `eq` of one document, not under `or` or `not`, or remove the opening and closing measures and those computed from them.",
+    hint: "The report cannot give a balance for this filter by `recorder` (report-recorder-balance). A balance is taken at the moment of one document, the same for the whole part: name it by `eq` of one document, not under `or` or `not`, in `filters` of the report or of the part and never in those of a field, or remove the opening and closing measures and those computed from them.",
   },
   {
     where: {
@@ -212,6 +212,13 @@ const EXACT_HINTS: readonly {
       reason: LIMIT_REASONS.reportBlocksBalance,
     },
     hint: "The report cannot give a balance by periods of rows across several branches of columns (report-blocks-balance): a row of a period is there where something moved, and each branch has its own movements. Keep one branch in `cols` of the part named in path, or remove the opening and closing measures and those computed from them from `measures`, `order` and `filters`, or move the field `period` to `cols`.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportColumnsMeasure,
+    },
+    hint: "A field of `cols` is filtered or ordered by a measure (report-columns-measure): a column has a number of its own in every row, so there is no one number to judge it by. Remove the member of `filters` or `order` named in path, or name a field in it, or move this field to `rows`.",
   },
   {
     where: {
