@@ -217,7 +217,7 @@ const GOODS: Record<GoodName, GoodSeed> = {
   second: { parent: "hidden", segment: "VIP" },
   // Лише залишок: рухів у періоді немає.
   still: { grade: 2, parent: "parent", segment: "залишок" },
-  // Два рухи одного місяця, що разом дають нуль.
+  // Два рухи одного дня, що разом дають нуль.
   zero: { grade: 2, segment: "нуль" },
   silent: { grade: 2, parent: "parent" },
   textNull: { grade: 1, segment: "NULL" },
@@ -513,7 +513,7 @@ beforeAll(async () => {
     base("still", "2024-12-05T10:00:00.000Z"),
     { ...base("zero", "2025-02-03T10:00:00.000Z"), document: randomUUID() },
     {
-      ...base("zero", "2025-02-20T10:00:00.000Z"),
+      ...base("zero", "2025-02-03T11:00:00.000Z"),
       ...{ document: randomUUID(), cents: -700, units: -1 },
     },
     { ...base("far", "2025-02-03T10:00:00.000Z"), region: regions[1] },
@@ -609,6 +609,7 @@ describe("groups by a field computed by code", () => {
     ["beside a path of the same object", { rows: ["segment", "grade"] }],
     ["a reference as the value", { rows: ["leader"], cols: ["month"] }],
     ["by documents", { rows: ["segment", "recorder"] }],
+    ["by days, where one object comes to zero", { rows: ["segment", "day"] }],
   ])("%s: the sums of the movements, for every reader", async (_, query) => {
     for (const reader of READERS) {
       const { parts } = await run(sessions[reader], settingsOf(query))
@@ -708,6 +709,22 @@ describe("the objects the code is asked about", () => {
       expect(cellsOf(parts[i]!)).toEqual(
         expected("full", query, (m) => shown("grade", "full", m) === `${i + 1}`)
       )
+  })
+
+  // Повтор `id` у параметрах подвоїв би рухи без жодної відмови.
+  it("an object of two parts, of several movements and of the balance is asked about once", async () => {
+    const queries: Query[] = [
+      { rows: ["segment"], cols: ["family"] },
+      { rows: ["family", "month"] },
+    ]
+    const { parts } = await run(sessions.full, settingsOf(...queries))
+    expect(namesAsked("segment")).toEqual([
+      goodsOf("full", (name) => name !== "zero"),
+    ])
+    // Батько кількох товарів: повтор дало б саме з'єднання.
+    expect(namesAsked("family")).toEqual([["first", "parent"]])
+    for (const [i, query] of queries.entries())
+      expect(cellsOf(parts[i]!)).toEqual(expected("full", query))
   })
 
   it("a branch with a field of code narrows no list, its own or another's", async () => {
