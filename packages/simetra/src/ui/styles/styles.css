@@ -4308,19 +4308,10 @@
   }
 
   .simetra-settings__choice {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
     align-items: center;
     gap: calc(var(--spacing) * 2) calc(var(--spacing) * 4);
-  }
-
-  .simetra-settings__choice > :first-child {
-    flex: 1 1 calc(var(--spacing) * 40);
-  }
-
-  .simetra-settings__choice > :last-child {
-    flex: 2 1 calc(var(--spacing) * 72);
-    min-width: 0;
   }
 
   .simetra-settings__check {
@@ -5468,6 +5459,10 @@
       width: 100%;
       height: min(calc(var(--spacing) * 140), 90%);
       border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    }
+
+    .simetra-settings__choice {
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .simetra-structure {

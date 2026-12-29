@@ -33,6 +33,9 @@ export type FieldItem = Extract<StructureItem, { kind: "field" }>
 
 export const FIELD_TABS = ["filters", "order", "format"] as const
 
+/** Не порожнє: порожнє значення список показує як невибране. */
+const INHERITED = "inherited"
+
 const TIMES: readonly string[] = ["Date", "DateTime"]
 
 /** Слова порядку за самим полем: час, назва чи число. */
@@ -73,7 +76,7 @@ function OrderChoice(
   const found = new Map<string, { label: string; order: Order | undefined }>()
   const add = (by: string, direction: "asc" | "desc", label: string) =>
     found.set(`${by} ${direction}`, { label, order: [{ by, direction }] })
-  found.set("", {
+  found.set(INHERITED, {
     label: message(isTable ? "report.orderAsTable" : "report.orderAsList"),
     order: undefined,
   })
@@ -86,7 +89,8 @@ function OrderChoice(
       add(one.id, "desc", message("report.moreFirst", title))
       add(one.id, "asc", message("report.lessFirst", title))
     }
-  const value = order.map(({ by, direction }) => `${by} ${direction}`).join()
+  const value =
+    order.map(({ by, direction }) => `${by} ${direction}`).join() || INHERITED
   if (!found.has(value))
     found.set(value, {
       label: order
