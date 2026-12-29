@@ -9,6 +9,7 @@ import type {
 import {
   PATH_FIELD,
   reportPathFiles,
+  takenBy,
 } from "../../compiler/__tests__/fixtures/report-path"
 import { uuid } from "../../compiler/__tests__/helpers"
 import type { ReadStatement } from "../read"
@@ -34,7 +35,7 @@ beforeAll(async () => {
   )
   const { fields } = catalog.reports![0]!
   const path = fields.find(({ id }) => id === PATH_FIELD)!
-  const [through] = path.from[0]!.through!
+  const [through] = takenBy(path)[0]!.through!
   const target = catalog.objects.find(({ id }) => id === through!.object)!
   for (const [id, attribute, column] of [
     [PARENT, "parent", "parent_id"],
@@ -45,7 +46,7 @@ beforeAll(async () => {
       ...{ id, name: attribute },
       from: [
         {
-          ...path.from[0]!,
+          ...takenBy(path)[0]!,
           through: [
             {
               ...{ object: target.id, column },
@@ -121,7 +122,7 @@ const attributeId = (object: string, name: string) =>
 /** Шлях від товару іменами реквізитів самого товару. */
 const itemPath = (...names: string[]) =>
   [
-    report().fields.find(({ id }) => id === SKU)!.from[0]!.dimension!,
+    takenBy(report().fields.find(({ id }) => id === SKU)!)[0]!.dimension!,
     ...names.map((name) => attributeId("Item", name)),
   ].join("/")
 
@@ -378,7 +379,10 @@ describe("names", () => {
               column.column = "parent_id"
             }
       const own = report(c).fields.find(({ name }) => name === "company")!
-      Object.assign(own.from[0]!, { attribute: "parent", column: "parent_id" })
+      Object.assign(takenBy(own)[0]!, {
+        attribute: "parent",
+        column: "parent_id",
+      })
       for (const { virtualTables } of c.registers!)
         for (const table of virtualTables)
           if ("key" in table)
@@ -421,7 +425,7 @@ describe("names", () => {
       const attribute = item.attributes.find(({ name }) => name === "itemOrg")!
       Object.assign(attribute, { name: "org", column: "org_id" })
       const path = report(c).fields.find(({ id }) => id === PATH_FIELD)!
-      Object.assign(path.from[0]!.through![0]!, {
+      Object.assign(takenBy(path)[0]!.through![0]!, {
         attribute: attribute.id,
         column: "org_id",
       })

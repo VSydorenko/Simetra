@@ -42,8 +42,10 @@ import {
   isWithin,
   reportCrossing,
   type ReportGroup,
+  type ReportHaving,
   type ReportPart,
   type ReportSide,
+  type ReportSideNode,
   type ResolvedReport,
 } from "./report"
 
@@ -282,13 +284,12 @@ function fieldSteps(
 }
 
 /**
- * Порівняння братів рівня, який додає групу `group`. Показник упорядковує лише
+ * Порівняння рядків вузла під одним батьком. Показник упорядковує лише
  * рядки: колонки періодів мусять іти за часом.
  */
 function siblings(
   resolved: ResolvedReport,
-  { order }: ReportPart,
-  group: ReportGroup,
+  { group, order }: ReportSideNode,
   collator: FilterCollator,
   targets: Targets
 ): Comparator {
@@ -354,7 +355,6 @@ const lineId = (
  */
 function inOrder(
   resolved: ResolvedReport,
-  part: ReportPart,
   { nodes }: ReportSide,
   lines: readonly Line[],
   targets: Targets,
@@ -373,9 +373,9 @@ function inOrder(
     if (siblings === undefined) children.set(at, [line])
     else siblings.push(line)
   }
-  const sorted = nodes.map(({ node, group }) => ({
-    node,
-    compare: siblings(resolved, part, group, collator, targets),
+  const sorted = nodes.map((one) => ({
+    node: one.node,
+    compare: siblings(resolved, one, collator, targets),
   }))
   const out: Line[] = []
   const visit = (line: Line) => {
@@ -396,28 +396,49 @@ function inOrder(
   return out
 }
 
-/**
- * Рядки, які лишає відбір за показниками: підсумок завжди, решта — коли умова
- * діє над підсумковою колонкою рядка або під ним стоїть показаний рядок. Чисел
- * він не міняє: підсумок дорівнює своїй розшифровці, а не сумі показаного.
- */
-function passing({ having }: ReportPart, lines: Line[]): Line[] {
-  if (having === undefined) return lines
-  const kept: Line[] = []
-  const holds = ({ cell: cellOf }: Line) =>
-    having.holds(
-      Object.fromEntries(
-        having.measures.map((id) => {
-          const cell = cellOf!(id)
-          return [id, "value" in cell ? cell.value : null]
-        })
-      )
+/** Чи діє відбір за показниками над підсумковою колонкою рядка. */
+const holds = ({ measures, holds }: ReportHaving, { cell: cellOf }: Line) =>
+  holds(
+    Object.fromEntries(
+      measures.map((id) => {
+        const cell = cellOf!(id)
+        return [id, "value" in cell ? cell.value : null]
+      })
     )
+  )
+
+/**
+ * Рядки, які лишають відбори за показниками. Спершу відбір поля: його рядок
+ * відпадає з усім, що під ним. Тоді відбір частини: підсумок є завжди, решта —
+ * коли умова діє або під рядком стоїть показаний. Чисел вони не міняють:
+ * підсумок дорівнює своїй розшифровці, а не сумі показаного.
+ */
+function passing(
+  { having, rows: { nodes } }: ReportPart,
+  lines: readonly Line[]
+): Line[] {
+  // Рядки йдуть обходом, тож усе під відкинутим стоїть одразу за ним.
+  let dropped = Infinity
+  const left = lines.filter((line) => {
+    const level = line.key.length
+    if (level > dropped) return false
+    const own = nodes.find(
+      ({ node }) => node.length === level && isWithin(line.node, node)
+    )?.having
+    dropped = own === undefined || holds(own, line) ? Infinity : level
+    return dropped === Infinity
+  })
+  if (having === undefined) return left
+  const kept: Line[] = []
   // Знизу вгору: батько стоїть перед дітьми, тож останній показаний, коли він
   // глибший, — під цим рядком.
-  for (const line of [...lines].reverse()) {
+  for (const line of left.reverse()) {
     const level = line.key.length
-    if (level === 0 || level < (kept.at(-1)?.key.length ?? 0) || holds(line))
+    if (
+      level === 0 ||
+      level < (kept.at(-1)?.key.length ?? 0) ||
+      holds(having, line)
+    )
       kept.push(line)
   }
   return kept.reverse()
@@ -532,7 +553,6 @@ function partOf(
   const heads: Pick<Line, "node" | "key">[] = isTable
     ? inOrder(
         resolved,
-        part,
         part.cols,
         [...cols.values()].map(({ node, pair }) => ({
           ...{ node, raw: pair.raw, key: naming(pair.col) },
@@ -549,7 +569,6 @@ function partOf(
   )
   const ordered = inOrder(
     resolved,
-    part,
     part.rows,
     [...rows.values()].map(({ node, pair }) => ({
       ...{ node, raw: pair.raw, key: naming(pair.row) },

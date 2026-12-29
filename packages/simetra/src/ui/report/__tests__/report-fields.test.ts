@@ -98,3 +98,38 @@ it("what the report does not have is said in words, not by its id", () => {
   expect(titleOf(way(id(99)))).toBe("Unavailable field")
   expect(titleOf(id(99))).toBe("Unavailable field")
 })
+
+const computed = (...steps: string[]): CatalogEntryReport => {
+  const report = declared()
+  report.fields.push({
+    ...{ id: id(66), name: "segment", title: { en: "Segment" } },
+    computed: {
+      of: way(...steps),
+      attribute: catalogEntryAttribute({ name: "segment" }),
+    },
+  })
+  return report
+}
+
+// Мутація: назва без об'єкта — «Segment» клієнта й товару не розрізнити.
+it("a field computed by code is named after its object", () => {
+  expect(titleOf(id(66), computed())).toBe("Family.Segment")
+  expect(titleOf(id(66), computed(GROUP))).toBe("Family.Group.Segment")
+  expect(
+    titleOf(id(66), { ...computed(), fields: [computed().fields[1]!] })
+  ).toMatch(/^[^.]+\.Segment$/)
+})
+
+// Мутація: закритість судять за кроками до об'єкта, без нього самого.
+it("a field computed by code is unavailable when its object is closed, as a path through it", () => {
+  const closed = (report: CatalogEntryReport, field: string) =>
+    fieldTitle(
+      { report, catalog: index, isReadable: ({ id }) => id !== TARGET.id },
+      { field },
+      { locale: "en" }
+    )
+  expect(closed(computed(), way(CODE))).toBe("Unavailable field")
+  expect(closed(computed(), id(66))).toBe("Unavailable field")
+  // Сам вимір людина бачить у числах.
+  expect(closed(computed(), BUYER)).toBe("Family")
+})

@@ -174,11 +174,17 @@ export interface StructureChange {
 }
 
 /** Ключі вузла в порядку схеми: збережене налаштування рівняють і текстом. */
-function inOrder({ field, step, rows, ...own }: ReportNode): ReportNode {
+function inOrder(node: ReportNode): ReportNode {
+  const { field, step, rows, order, filters, off, format, ...own } = node
   return {
     field,
     ...(step === undefined ? {} : { step }),
     ...(rows === undefined ? {} : { rows }),
+    ...(order === undefined ? {} : { order }),
+    ...(filters === undefined ? {} : { filters }),
+    ...(off === undefined ? {} : { off }),
+    ...(format === undefined ? {} : { format }),
+    // Ключ місця в дереві — символ: він їде далі з вузлом.
     ...own,
   }
 }
@@ -384,13 +390,20 @@ export function structureWith(
         if (i !== at) return one
         if (insert === "above") return withRows(node, [one])
         // Ключ і діти лишаються: замінюють поле, а не місце в дереві.
-        const order = one.order?.map((member) =>
-          // Порядок за самим полем далі за тим, що стало на його місце.
-          member.by === one.field ? { ...member, by: field } : member
+        const next = { ...one, field, step }
+        if (field === one.field) return inOrder(next)
+        // Порядок і правила за полем, якого тут уже немає, нічого не роблять, а
+        // відбір далі звужує рядки: його лишаємо людині.
+        const order = one.order?.filter(({ by }) => by !== one.field)
+        const format = one.format?.filter(
+          ({ when }) => when.attribute !== one.field
         )
+        delete next.order
+        delete next.format
         return inOrder({
-          ...{ ...one, field, step },
-          ...(order === undefined ? {} : { order }),
+          ...next,
+          ...(order?.length ? { order } : {}),
+          ...(format?.length ? { format } : {}),
         })
       })
     ),

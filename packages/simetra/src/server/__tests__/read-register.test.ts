@@ -1,4 +1,5 @@
 import {
+  HOOK_READ_LIMITS,
   READ_COUNT_CAP,
   SOURCE_PARAMETER_UNKNOWN,
   runtimeCatalogSchema,
@@ -823,6 +824,19 @@ describe("groups of a register", () => {
     expect(await run(byRecorder, rows)).toEqual(
       invalid("groupBy", "too-many-groups")
     )
+  })
+
+  // Мутація: план груп регістра бере межу мережі й для хука.
+  it("a hook asks a register for its own bound of groups", () => {
+    const prepared = prepareRead(
+      registerCatalog,
+      byRecorder,
+      undefined,
+      HOOK_READ_LIMITS
+    )
+    if ("error" in prepared) throw new Error("the read was refused")
+    expect(prepared.plan.groups?.max).toBe(HOOK_READ_LIMITS.groups)
+    expect(prepared.plan.statement.params).toContain("5001")
   })
 })
 

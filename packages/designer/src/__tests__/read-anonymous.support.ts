@@ -25,6 +25,7 @@ import {
   type Layer,
 } from "../../../simetra/test/support"
 import {
+  endPool,
   commandRefusal,
   heldResource,
   seedMarker,
@@ -123,7 +124,7 @@ const heldEnv = () =>
                 members,
               })
             } finally {
-              await pool.end()
+              await endPool(pool)
             }
           }
         )

@@ -365,6 +365,28 @@ test("the variant by the group of the product: a field through a reference", asy
   }
 })
 
+test("the variant by a field the code of the application computes", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto(`${app.origin}/reports/sales`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.getByRole("button", { name: "За класами ABC" }).click()
+    await choosePeriod(page, "01.03.2025", "31.03.2025")
+    await form(page)
+    // Клас — за всіма продажами: 31 болт із 48 штук, гайки починаються з 65 %.
+    await expect
+      .poll(() => lines(page))
+      .toEqual(["A|12,000", "Болт|7,000", "Гайка|5,000", "Разом|12,000"])
+  } finally {
+    await context.close()
+  }
+})
+
 for (const width of [1280, 390])
   test(`the report on the cards of two clients and of a product (${width} px)`, async ({
     app,

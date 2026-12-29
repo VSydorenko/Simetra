@@ -9,6 +9,7 @@ import {
   type CommandError,
   type CommandResult,
   type ObjectModule,
+  type ReportModule,
   type RunOperationResult,
   type RuntimeCatalog,
   type SessionClaims,
@@ -58,6 +59,11 @@ export interface RuntimeState {
   database: CommandDatabase
   catalog: RuntimeCatalog
   objectModules: Readonly<Record<string, ObjectModule<object>>>
+  /**
+   * The modules of the reports, keyed `"Report.<name>"`; `undefined` — a host
+   * without application code, which computes no field of a report.
+   */
+  reportModules: Readonly<Record<string, ReportModule>> | undefined
   defer: ((work: Promise<unknown>) => void) | undefined
   maxAttempts: number
   maxDepth: number
@@ -126,6 +132,15 @@ export const CURRENT_USER = statement(
   `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(CURRENT_USER_FUNCTION_NAME)}() AS user_id`
 )
 
+/** The user of {@link CURRENT_USER}, before any code of the application runs. */
+export async function currentUser(tx: TransactionHandle): Promise<string> {
+  const { rows } = await tx.send(CURRENT_USER)
+  const user = rows[0]?.user_id
+  if (user == null) tx.abort({ code: "command.unauthenticated" })
+  if (typeof user !== "string") tx.anomaly(new Error("user id is not text"))
+  return user
+}
+
 /**
  * Вкладення файлу в спробі `attachFile`: запис про розмір і тип
  * (`file_attach`) до фази `create` і перевірка, що його забрав тригер.
@@ -172,12 +187,8 @@ async function commandTransaction(
       const ops = structuredClone(snapshot)
       tx.act = act
       tx.actClaim = actClaim
-      const { rows: users } = await tx.send(CURRENT_USER)
-      const user = users[0]?.user_id
       // Без дійсного користувача — жодної фази (Рт8).
-      if (user == null) tx.abort({ code: "command.unauthenticated" })
-      if (typeof user !== "string") tx.anomaly(new Error("user id is not text"))
-      tx.user = user
+      tx.user = await currentUser(tx)
       if (attach !== undefined) {
         // Роль сховища — лише на цей оператор (Р17): фаза `create` і хуки
         // виконуються під роллю команд. Відмова закриває чергу, і далі йде

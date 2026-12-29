@@ -31,6 +31,7 @@ import {
   testRoleFor,
 } from "../../../simetra/test/support"
 import {
+  endPool,
   heldResource,
   seedMarker,
   seedRuntimeActor,
@@ -139,7 +140,7 @@ export const heldEnv = (values: Layer = runtimeValuesLayer()) =>
                     foreign,
                   })
                 } finally {
-                  await direct.end()
+                  await endPool(direct)
                 }
               },
               "runtime_cmd"

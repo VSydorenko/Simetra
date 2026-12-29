@@ -593,6 +593,51 @@ describe("no numbers", () => {
     }
   )
 
+  // Мутація: місце відбору не розібрано — людина не знає, що прибрати.
+  it.each([
+    [
+      "command.invalid",
+      "report-computed-objects",
+      "The field “buyer.Segment” can be worked out for at most 5,000 records, and the report has more. Add a filter by “buyer” to the whole report or to the table, or remove this field. A filter by the field itself, or one of a field, does not lower this number.",
+    ],
+    [
+      "command.invalid",
+      "report-computed-fields",
+      "The application can work out at most 4 different fields in one report, and “buyer.Segment” is one more.",
+    ],
+    [
+      "command.internal",
+      "report-computed-failed",
+      "The field “buyer.Segment” could not be worked out: an error in the application. Remove this field from the report or ask the developer.",
+    ],
+  ] as const)(
+    "a field computed by code is named with what to do: %s %s",
+    async (code, reason, words) => {
+      const SEGMENT = id(66)
+      const attribute = catalogEntryAttribute({ name: "segment" })
+      const field = {
+        ...{ id: SEGMENT, name: "segment", title: { en: "Segment" } },
+        computed: { of: BUYER, attribute },
+      }
+      const filters = [
+        { where: { not: { attribute: SEGMENT, op: "isNull" as const } } },
+      ]
+      const o = open({
+        ...ENTRY,
+        fields: [...ENTRY.fields, field],
+        variants: [{ ...BY_CLIENT, filters }],
+      })
+      await o.form()
+      await sent.at(-1)!.answer(
+        failed({
+          ...{ code, reason, pathKind: "structural" },
+          path: "settings.filters.0.where.not.attribute",
+        })
+      )
+      expect(screen.getByRole("alert").textContent).toContain(words)
+    }
+  )
+
   it("a lost right names what is denied and removes the numbers", async () => {
     const o = await formed()
     const [register] = catalog.registerById.values()
@@ -2080,6 +2125,70 @@ describe("the settings window", () => {
     await press("Form")
     await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
     expect(o.region.querySelectorAll('[data-style="green"]').length).toBe(2)
+  })
+
+  describe("a field with rules of its own", () => {
+    const RED = {
+      when: { attribute: QUANTITY, op: "gt" as const, value: "0" },
+      style: "red" as const,
+    }
+    const own = async () => {
+      const inside = { field: PRODUCT, format: [RED] }
+      const o = open({
+        ...ENTRY,
+        variants: [
+          {
+            ...BY_CLIENT,
+            parts: [{ rows: [{ field: CLIENT, rows: [inside] }] }],
+          },
+        ],
+      })
+      await o.form()
+      await sent[0]!.answer(answer(sent[0]!.settings, byClient()))
+      return o
+    }
+    const styleOf = (o: Awaited<ReturnType<typeof own>>, text: string) =>
+      cell(o, text).closest("[data-style]")?.getAttribute("data-style") ??
+      cell(o, text).querySelector("[data-style]")?.getAttribute("data-style")
+
+    // Мутація: правило стає спільним, а своє поля діє після нього.
+    it("takes the rule about its number, so the press is seen", async () => {
+      const o = await own()
+      expect(styleOf(o, "165.000")).toBe("red")
+      await styleNumber(o)
+      expect(item("Product").getAttribute("aria-selected")).toBe("true")
+      await press("Form")
+      await sent[1]!.answer(answer(sent[1]!.settings, byClient()))
+      // Набране правило — «менше за натиснуте»: діє на сусідів того самого рівня.
+      expect(styleOf(o, "15.000")).toBe("green")
+      expect(styleOf(o, "165.000")).toBe("red")
+      // Число іншого рівня правила поля не чує.
+      expect(styleOf(o, "180.000")).toBeUndefined()
+    })
+
+    it("takes the rule about its name at once, and gives it back", async () => {
+      const o = await own()
+      const toggle = async () => {
+        fireEvent.contextMenu(cell(o, "Anchor"))
+        await later()
+        fireEvent.click(document.querySelector('[data-do="style"]')!)
+        await later()
+        fireEvent.click(document.querySelector('[data-do="style:green"]')!)
+        await later()
+      }
+      await toggle()
+      expect(styleOf(o, "Anchor")).toBe("green")
+      expect(sent).toHaveLength(1)
+      await settle(o)
+      await choose("Product")
+      await tab("Formatting")
+      expect(
+        inWindow().getAllByRole("button", { name: /^Remove: / })
+      ).toHaveLength(2)
+      await press(en["action.cancel"])
+      await toggle()
+      expect(styleOf(o, "Anchor")).toBeUndefined()
+    })
   })
 
   it("the window a number opened stays when the numbers it left arrive", async () => {

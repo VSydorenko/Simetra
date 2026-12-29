@@ -8,6 +8,7 @@ import {
   effectiveSaveMode,
   isObjectTable,
   operationFactsOf,
+  pgTypeOf,
   quoteIdent,
   type EnumValue,
   type LocalizedString,
@@ -28,6 +29,7 @@ import {
   type RuntimeRootCreate,
   type RuntimeSection,
   type ObjectTable,
+  type ValueType,
   filterOperatorAllowed,
   sortLanguageOf,
   recorderMomentColumn,
@@ -165,6 +167,14 @@ export function registerDescriptions(
   return registersOf(model, factsOf(model), () => true).registers ?? []
 }
 
+/** Описи значень, які рахує код застосунку: ті самі, що в розділі звітів. */
+export function computedAttributes(
+  model: CompiledModel
+): (id: string, type: ValueType) => RuntimeAttribute {
+  const facts = factsOf(model)
+  return (id, type) => computedAttribute(id, type, facts)
+}
+
 /** Чи є об'єкт записом каталогу рантайму: запис дає контракт ядра команд. */
 export function inCatalogOf(
   model: CompiledModel
@@ -203,6 +213,7 @@ function factsOf(model: CompiledModel): Facts {
         ...(v.tone === undefined ? {} : { tone: v.tone }),
       }))
     },
+    objectId: (ref) => must(byRef.get(refKey(ref)), refKey(ref)).id,
     objectRef: (table) => {
       const object = must(byId.get(table.origin.objectId), table.name)
       return { kind: object.kind, name: object.name }
@@ -265,6 +276,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
         publicReadOf(model, objectId, table).publicRead,
       inCatalog,
       objects,
+      valueOf: (id, type) => computedAttribute(id, type, facts),
     }),
     objects,
   }
@@ -794,6 +806,7 @@ interface Facts {
   checkColumns: ReadonlyMap<string, readonly string[]>
   /** Значення перерахування-цілі `Ref`; `undefined` — ціль не перерахування. */
   enumValues: (ref: MetadataRef) => RuntimeAttribute["enumValues"]
+  objectId: (ref: MetadataRef) => string
   objectRef: (table: ObjectTable) => MetadataRef
   /** Основна таблиця об'єкта за іменем; `undefined` — таблиця не основна. */
   mainTable: (schema: string, name: string) => ObjectTable | undefined
@@ -1600,6 +1613,39 @@ function attributes(
       ),
     }
   })
+}
+
+/**
+ * Значення, яке дає код застосунку, а не колонка: опис — як у реквізиту того
+ * самого типу, а зветься воно своїм `id`, тож форми читання не міняє
+ * перейменування.
+ */
+function computedAttribute(
+  id: string,
+  type: ValueType,
+  facts: Facts
+): RuntimeAttribute {
+  const { ref } = type
+  const enumValues = ref && facts.enumValues(ref)
+  const pgType = pgTypeOf(type, ref?.kind)
+  return {
+    name: id,
+    column: id,
+    pgType,
+    castType: castTypeOf(pgType),
+    type: type.type,
+    required: false,
+    ...present("maxLength", type.length),
+    ...present("precision", type.precision),
+    ...present("scale", type.scale),
+    insert: false,
+    update: false,
+    ...present("enumValues", enumValues),
+    // FK код не має: ім'я лише заповнює форму, `include` за ним не йде.
+    ...(ref === undefined || enumValues !== undefined
+      ? {}
+      : { ref: { object: facts.objectId(ref), constraint: "computed" } }),
+  }
 }
 
 /**

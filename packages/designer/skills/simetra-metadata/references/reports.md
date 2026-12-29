@@ -1,6 +1,6 @@
 # Reports: `Report`
 
-Contents: when to declare one; the file; fields and measures; formulas;
+Contents: when to declare one; the file; fields and measures; a field your code computes; formulas;
 changing a report in use;
 variants; period and document; the look of a variant; on a card and on your own screen; the menu of a number; scope and rights; the request and the answer; refusals.
 
@@ -90,6 +90,84 @@ SQL, view or totals in application code for it.
   field answers `notApplicable`, unless the filters hold the field to one value
   (`eq`, `isNull` or `in` with one value, joined by "and"). A computed measure inherits it.
 
+## A field your code computes
+
+A value no attribute holds (a class ABC, a segment by the last purchase) is a field with
+`computed` instead of `from`. People and agents group, filter, order and drill down by it as by an
+attribute of its object.
+
+```json
+{
+  "name": "abcClass",
+  "title": { "en": "ABC class" },
+  "computed": { "of": ["product"], "type": { "type": "String", "length": 1 } }
+}
+```
+
+`of` is the path to the object the value belongs to: a dimension and references after it, 1 to 5
+names. `type` is one a report can group by: no array, no reference to several kinds, no text without a
+length. A `Ref` to an enumeration gives the person a list to filter by. The screen shows
+the field as "Product.ABC class", so do not repeat the object in `title`. A path does not go on after it.
+
+The function of the same name stands in `<Name>.module.ts` beside the report:
+
+```ts
+import { defineReportModule } from "simetra/model"
+
+export default defineReportModule({
+  fields: {
+    async abcClass({ ctx, ids }) {
+      // Every product, not only `ids`: see the rule below.
+      const { groups } = await ctx.read({
+        register: { kind: "AccumulationRegister", name: "Sales" },
+        source: { virtualTable: "turnovers", from: null, to: null },
+        groupBy: [{ attribute: "product" }],
+        sum: ["amount"],
+      })
+      const sold = groups
+        .map(({ key, sum }) => ({ id: String(key.product), amount: Number(sum?.amount) }))
+        .sort((a, b) => b.amount - a.amount || (a.id < b.id ? -1 : 1))
+      const total = sold.reduce((sum, { amount }) => sum + amount, 0)
+      const classes = new Map<string, string>()
+      let before = 0
+      for (const { id, amount } of sold) {
+        const share = before / total
+        classes.set(id, share < 0.8 ? "A" : share < 0.95 ? "B" : "C")
+        before += amount
+      }
+      return new Map(ids.map((id) => [id, classes.get(id) ?? "C"]))
+    },
+  },
+})
+```
+
+- **The value depends on the object alone.** `ids` says whom the report asks about, not who there
+  is: a filter, a drill-down and the rights of the person make it shorter. A class counted among
+  `ids` would be A for the one product of a drill-down, and its number would differ from
+  the cell. Read the whole with `ctx.read`, as above.
+- The function gets neither the period nor the filters of the report, for the same reason. Take
+  a period of your own, such as the last 12 months from `ctx.at()`.
+- Return a `Map` from the asked id to a value of `type`: `Numeric` is a text, a value of an
+  enumeration is its name, a reference is an id. No key, or `null`, is an empty value. Another key or
+  type fails the report (`report-computed-failed`).
+- `ctx` only reads: `user`, `act`, `read`, `at`, `diagnose`. `read` gives what the person may read, a
+  pinned agent only what is in its scopes: an object closed to the person comes without rows. It
+  may give more than the report: a tenant the person reads without `use` of this report. What you return
+  is shown as it is, so return nothing closed.
+- One `ctx.read` with `in` takes all the `ids`. With `groupBy` it gives at most 5 000 groups, more
+  is refused: over more objects sum in parts with `in`, or keep the value in the catalog.
+- A report takes at most 4 such fields, and one `of` leads to at most 5 000 objects: fields with the
+  same `of` share the list. The time of the code is of the budget of the report.
+- Several reports share a value through an ordinary function their modules call.
+- Under one `id` the content is fixed: `of` and `type`. The code may change.
+- After adding the field generate the catalogs; the host passes the generated `objectModules`.
+  Apply the database first, then start the host at once: the old host does not read the new catalog.
+
+`report.field-value` — both `from` and `computed`, or neither; `report.module-missing` — no module
+file beside the report; `report.module-unused` — a module without such a field;
+`report.computed-fields` — a variant names more than 4. The start of the host checks the functions against
+the fields: `object-modules.report-field-missing`, `object-modules.report-field-undeclared`.
+
 ## Formulas
 
 - Names of measures of this report, computed ones too (`result / income * 100`),
@@ -114,7 +192,7 @@ under an `id` never changes: another number would show under the old title.
 `report.content-changed`. A change that is already committed is seen only with
 `simetra compile --base origin/main`, so CI runs that.
 
-- Fixed: `object` of a source; every value in `from` of a field; `source`,
+- Fixed: `object` of a source; every value in `from` of a field, `of` and `type` in `computed`; `source`,
   `resource` and `value` of an aggregate; the formula of a computed measure.
 - Free: names, titles, order, `scale`, `onlyBy`, the variants; a rename with
   `simetra rename`, also of the register, its dimensions and resources.
@@ -156,16 +234,39 @@ which gives the new `id`:
   measure or a filter you add to a variant later does not reach it. Put a
   condition without which a number is wrong into the register, or into a
   right — not into `filters` of a variant.
-- A node of a tree is `{ "field": "<name>", "step"?, "rows"? }`. `rows` are the
+- A node of a tree is `{ "field": "<name>", "step"?, "rows"?, "order"?, "filters"?, "format"? }`. `rows` are the
   fields inside this one, next to each other, in the columns too. A node without
-  fields inside has no `rows`; an empty list there is `report.part-empty`. A
-  node has no `order`, `filters` or look of its own, and `field` names a declared
-  field, `period` or `recorder`.
+  fields inside has no `rows`; an empty list there is `report.part-empty`.
+  `field` names a declared field, `period` or `recorder`.
   - One inside another: `[{ "field": "warehouse", "rows": [{ "field": "product" }] }]`
     — products under each warehouse.
   - Side by side: `[{ "field": "warehouse", "rows": [{ "field": "product" },
     { "field": "period", "step": "month" }] }]` — under each warehouse all its
     products, then all its months.
+- What a field has of its own:
+  - `filters` narrow its rows and everything inside it. The rows above it still
+    count all the data, so a warehouse stays with its whole number over only the
+    products that pass; put a filter that must narrow every number into the part.
+    A filter by a measure drops a row of the field with all under it.
+  - `order` stands instead of the order of the part, for the rows of this field
+    alone; fields inside it keep that of the part.
+  - `format` adds rules of look for the rows (in `cols`, the columns) of this field.
+  - In `cols` neither `filters` nor `order` of a field names a measure
+    (`report.columns-measure`): a column has a number of its own in every row.
+
+```json
+{
+  "rows": [{
+    "field": "warehouse",
+    "rows": [{
+      "field": "product",
+      "filters": [{ "where": { "attribute": "product", "op": "ne", "value": "<uuid>" } }],
+      "order": [{ "by": "closing", "direction": "asc" }]
+    }]
+  }]
+}
+```
+
 - A group by `period` takes `step` (`report.period-step`), see "Period and
   document".
 - A group by `period` in the rows, a balance and two or more branches of `cols`
@@ -192,7 +293,8 @@ which gives the new `id`:
   inside) in `rows` and 4 in `cols`, and 6 fields one inside another, rows and
   columns together; 4 order members, 16 measures and, separately, 16 different
   aggregates with the components of formulas. The limits of a condition tree hold
-  for the shared filters together with those of a part (`condition.limits`).
+  for all the filters that act in one place together: the shared ones, those of the
+  part and of the fields on the way (`condition.limits`).
 - At most 16 crossings in a report (`report.crossings`): in each part leaves of
   `rows` by leaves of `cols` (no fields count as one), summed over the parts.
   Each one reads the register again and costs time: over millions of movements a
@@ -286,8 +388,8 @@ goods (`onlyBy`):
 - A filter on `recorder` in a request is `{ "attribute": "<id of recorder>",
   "op": "eq", "value": { "type": "Document.GoodsReceipt", "id": "<uuid>" } }`.
   With opening or closing balances (also inside a formula or an `order` member)
-  it must be exactly one `eq` joined only by "and"
-  (`report.recorder-balance`). The balances are then those at that document:
+  it must be exactly one `eq` joined only by "and", in the filters of the variant or of
+  a part, never of a field (`report.recorder-balance`). The balances are then those at that document:
   documents before it go into `opening`, later ones are left out.
 - A report cannot name `recorder` when some document kind that writes the
   register is outside the runtime catalog (`report.recorder-unavailable`);
@@ -316,7 +418,8 @@ not get it.
   `columns`; `total` — `bottom` (default) or `top`.
 - `format`: one condition on a measure or a field, and a `style`: `red` and
   `green` colour the cell, `highlight` the row. A value of a measure is decimal
-  text. The last rule that holds wins.
+  text. The last rule that holds wins: those of the part stand after the shared ones,
+  those of a field after both.
 - `quickSettings` of the report, beside `variants`: `panel` (default) at the side,
   or `strip` above the sheet.
 
@@ -524,12 +627,17 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 
 | Refusal | Meaning and fix |
 | --- | --- |
-| `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
+| `command.forbidden`, `object` is the report | no `use`, or a filter, one of a field too, names a tenant without it: grant `use` |
 | `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
 | `command.invalid`, `report-path` | a path leads to no field: an unknown id, a start that is no dimension, a step from an attribute that does not refer to one kind of object, or an end that cannot be grouped by. Build it again from the ids |
 | `command.invalid`, `report-same-field` | a declared field stands beside its own path: remove one of the two |
-| `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
+| `command.invalid`, `report-computed-fields` | more than 4 different fields that code computes: remove the one at `path`, or repeat one already named |
+| `command.invalid`, `report-computed-objects` | such a field has over 5 000 objects: filter the report or the part by its object or by an attribute of it, or remove the field. A filter by the field itself, one of a field in the tree or a shorter period does not help |
+| `command.invalid`, `report-computed-host` | this host does not run the code of the application (`objectModules: "none"`): form the report in the application, or remove the field |
+| `command.internal`, `report-computed-failed` | the function of the field at `path` failed: the cause is in the technical journal, `runtime.hook-error` with the id of the report |
+| `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`, or stands in `filters` of a field: change the filter, move it to the part, or remove the balance measures |
+| `command.invalid`, `report-columns-measure` | a field of `cols` is filtered or ordered by a measure: name a field there, or move the field to `rows` |
 | `command.invalid`, `report-filter-mixed` | one filter names a field and a measure: split it into two members of `filters` |
 | `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several branches of columns: keep one branch in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |
 | `command.invalid`, `report-crossings` | more than 16 crossings in all parts together: remove a field beside others, a branch of `cols` or a part |

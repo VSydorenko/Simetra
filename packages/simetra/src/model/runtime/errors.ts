@@ -66,7 +66,7 @@ export const LIMIT_REASONS = {
    * than `TABULAR_LINES_MAX`.
    */
   tabularTooLarge: "tabular-too-large",
-  /** A read with `groupBy` over `READ_GROUPS_MAX` groups. */
+  /** A read with `groupBy` over the groups of its entrance (`ReadLimits`). */
   tooManyGroups: "too-many-groups",
   /**
    * Report settings name `recorder`, and a document kind that writes the
@@ -118,6 +118,25 @@ export const LIMIT_REASONS = {
    * declared field takes. Keep one of them.
    */
   reportSameField: "report-same-field",
+  /**
+   * Report settings name more than `REPORT_COMPUTED_FIELDS_MAX` different fields
+   * computed by the code of the application, all parts, filters and orders
+   * together. Remove the field at the path, or take one that is named already.
+   */
+  reportComputedFields: "report-computed-fields",
+  /**
+   * Report settings name a field computed by the code of the application, and
+   * this host does not run that code. Open the report in the application, or
+   * remove the field.
+   */
+  reportComputedHost: "report-computed-host",
+  /**
+   * A field of a report computed by the code of the application belongs to more
+   * than `REPORT_COMPUTED_OBJECTS_MAX` objects the person sees under the filters
+   * of the report. Filter the report by that object or by its attributes, or
+   * remove the field: a filter by the field itself does not lower the number.
+   */
+  reportComputedObjects: "report-computed-objects",
   /** A value over its attribute's `maxBytes`. */
   tooLarge: "too-large",
   /** A request body over `PAYLOAD_MAX_BYTES`. */
@@ -157,6 +176,15 @@ export const LIMIT_REASONS = {
 // Одна стала для трьох: рання відмова T3, мапінг `23503` відкладеного FK
 // реєстратора й фейк сервера T4.
 export const REOPEN_WITHOUT_POST = "reopen-without-post"
+
+/**
+ * The `reason` of `command.internal` when the code of the application failed to
+ * compute a field of a report: it threw, asked `ctx.read` a wrong query or returned
+ * something else than a map of values of the declared type. `path` is the place of
+ * the settings that names the field, and the cause is in the technical journal.
+ * Remove the field from the report, or correct its function.
+ */
+export const REPORT_COMPUTED_FAILED = "report-computed-failed"
 
 /**
  * The `reason` of `command.constraint` when a movement of a posted document

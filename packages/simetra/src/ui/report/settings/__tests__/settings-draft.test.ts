@@ -159,6 +159,12 @@ describe("what a table has of its own", () => {
   const own = {
     ...{ measures: [SUM], order: [{ by: SUM, direction: "asc" as const }] },
     ...{ filters: [by(CLIENT)], title: "Mine", off: [by(PRODUCT)] },
+    format: [
+      {
+        when: { attribute: SUM, op: "lt" as const, value: "0" },
+        style: "red" as const,
+      },
+    ],
   }
 
   it("a change of one leaves the others and the rest of it as they were", () => {

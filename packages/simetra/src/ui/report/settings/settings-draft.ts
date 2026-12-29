@@ -194,13 +194,8 @@ export const setFieldOwn = (
   own: FieldOwn
 ): SettingsDraft => {
   const next: ReportNode = { ...item.field, ...own }
-  for (const key of ["order", "filters", "off", "format"] as const) {
-    const value = next[key]
-    // Наново в кінець: ключі вузла стоять у порядку схеми.
-    delete next[key]
-    if (value !== undefined && value.length > 0)
-      Object.assign(next, { [key]: value })
-  }
+  for (const key of ["order", "filters", "off", "format"] as const)
+    if (next[key]?.length === 0) delete next[key]
   return setParts(draft, withNode(draft.settings.parts, item, next))
 }
 
@@ -302,6 +297,49 @@ export function withRule(
   rule: LookRule
 ): LookRule[] {
   return setRule(format, rule, !format.some((one) => sameRule(one, rule)))
+}
+
+/** Where rules are kept: the path of a table or of a field; `[]` — the look. */
+export type RulesPlace = readonly PropertyKey[]
+
+/** The settings with other rules in one table or in one field. */
+export function withRulesIn(
+  settings: ReportSettings,
+  at: RulesPlace,
+  change: (rules: readonly LookRule[]) => readonly LookRule[]
+): ReportSettings {
+  const walk = (one: unknown, [key, ...rest]: RulesPlace): unknown => {
+    if (key === undefined) {
+      const { format, ...own } = one as Pick<ReportNode, "format">
+      const next = change(rulesOf({ format }))
+      return next.length === 0 ? own : { ...own, format: [...next] }
+    }
+    return Array.isArray(one)
+      ? one.map((each, i) => (i === key ? walk(each, rest) : each))
+      : {
+          ...(one as object),
+          [key]: walk((one as Record<PropertyKey, unknown>)[key], rest),
+        }
+  }
+  return walk(settings, at) as ReportSettings
+}
+
+/** Whether the same fields stand on the way to the place in both. */
+export function hasSamePlace(
+  a: ReportSettings,
+  b: ReportSettings,
+  at: RulesPlace
+): boolean {
+  const way = (settings: ReportSettings) => {
+    let one: unknown = settings
+    return at.map((key) => {
+      one = (one as Record<PropertyKey, unknown> | undefined)?.[key]
+      const { field, step } = (one ?? {}) as Partial<ReportNode>
+      return one === undefined ? null : [field, step]
+    })
+  }
+  const text = JSON.stringify(way(a))
+  return !way(a).includes(null) && text === JSON.stringify(way(b))
 }
 
 /** Правила місця: схема їх уже судила, а тип значення в ній ширший. */

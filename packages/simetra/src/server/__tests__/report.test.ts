@@ -8,6 +8,7 @@ import {
   type RuntimeReport,
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
+import { takenBy } from "../../compiler/__tests__/fixtures/report-path"
 import { uuid } from "../../compiler/__tests__/helpers"
 import { prepareReport, reportCrossing } from "../report"
 import { nested } from "../../model/__tests__/report-tree"
@@ -100,6 +101,14 @@ const run = (input: unknown, catalog: RuntimeCatalog = compiled) =>
 const resolved = (result: ReturnType<typeof prepareReport>) => {
   if ("error" in result) throw new Error(JSON.stringify(result.error))
   return result
+}
+
+/** Той самий звіт без жодного залишку. */
+const turnovers = () => {
+  const catalog = structuredClone(compiled)
+  for (const m of reportOf(catalog).measures)
+    if ("value" in m) m.value = "receipt"
+  return catalog
 }
 
 /** Те, що читає оператор чисел: перетин перших ланцюгів рядків і колонок. */
@@ -227,47 +236,85 @@ describe("prepareReport: the resolved form", () => {
   })
 })
 
-// Доки рушій їх не рахує (#1716): мовчки знехтуване дало б ширші числа. Мутації:
-// судять лише рядки; лише корінь дерева; лише налаштування, а не варіант.
-describe("prepareReport: filters and an order of a field", () => {
+// Мутації: відбір поля колонок губиться; у читання йде відбір за показником;
+// документ у відборі поля не міняє джерела.
+describe("prepareReport: a filter of a field by a field", () => {
   const item = () => ({ field: field("item") })
-  const own = {
-    filters: () => [{ where: eq(field("company")) }],
-    order: () => [{ by: field("item"), direction: "asc" as const }],
-  }
-
-  it.each(["filters", "order"] as const)("own %s are refused", (key) => {
-    const node = { ...item(), [key]: own[key]() }
-    const inside = [{ field: field("company"), rows: [node] }]
-    expect(run(settings({ parts: [{ rows: inside }] }))).toEqual(
-      refusal(`settings.parts.0.rows.0.rows.0.${key}`)
+  const sale = { type: "Document.Sale", id: REF }
+  const formed = (node: Partial<ReportNode>, catalog = compiled) =>
+    run(
+      settings({
+        parts: [
+          {
+            rows: [{ field: field("company"), rows: [{ ...item(), ...node }] }],
+            cols: [{ field: standard("period"), step: "month", ...node }],
+          },
+        ],
+      }),
+      catalog
     )
-    expect(
-      run(settings({ parts: [{ rows: [] }, { rows: [], cols: [node] }] }))
-    ).toEqual(refusal(`settings.parts.1.cols.0.${key}`))
+
+  it("stands in its group of the crossing over names of the source, not in the filter of the part", () => {
+    const { groups, where } = crossed(
+      formed({
+        filters: [
+          { where: eq(field("company")) },
+          { where: { not: { attribute: field("item"), op: "isNull" } } },
+        ],
+      })
+    )
+    const own = {
+      and: [eq("org"), { not: { attribute: "item", op: "isNull" } }],
+    }
+    expect(groups).toEqual([
+      { field: field("company"), attribute: "org" },
+      { ...item(), attribute: "item", where: own },
+      {
+        ...{ field: standard("period"), attribute: "period", step: "month" },
+        where: own,
+      },
+    ])
+    expect(where).toBeUndefined()
   })
 
-  it("so are those of a declared variant; its look goes to no request", () => {
-    const answer = (more: Partial<ReportNode>) => {
-      const catalog = structuredClone(compiled)
-      const [variant] = reportOf(catalog).variants
-      variant!.parts = [{ rows: [{ ...item(), ...more }] }]
-      return prepareReport(runtimeCatalogSchema.parse(catalog), "user", {
-        report: reportOf(compiled).id,
-        variant: variantId(),
-      })
-    }
-    expect(answer({ filters: own.filters() })).toEqual(
-      refusal("settings.parts.0.rows.0.filters")
+  it("one by a measure alone is no condition of the numbers", () => {
+    const by = { where: eq(measure("closing"), "1") }
+    const rows = [{ ...item(), filters: [by] }]
+    const { groups } = crossed(run(settings({ parts: [{ rows }] })))
+    expect(groups).toEqual([{ ...item(), attribute: "item" }])
+  })
+
+  it("the document in it cuts the numbers by documents, and refuses a balance wherever it stands", () => {
+    const filters = [{ where: { not: eq(standard("recorder"), sale) } }]
+    const { time } = crossed(formed({ filters }, turnovers()))
+    expect(time!.periodicity).toBe("recorder")
+    expect(formed({ filters })).toEqual(
+      refusal(
+        "settings.parts.0.rows.0.rows.0.filters.0.where.not.attribute",
+        "report-recorder-balance"
+      )
     )
+  })
+
+  it("those of a declared variant act; its look goes to no request", () => {
+    const catalog = structuredClone(compiled)
+    const [variant] = reportOf(catalog).variants
     const when = {
-      attribute: measure("closing"),
-      op: "lt" as const,
+      ...{ attribute: measure("closing"), op: "lt" as const },
       value: "0",
     }
+    const filters = [{ where: eq(field("company")) }]
+    variant!.parts = [
+      { rows: [{ ...item(), filters, format: [{ when, style: "red" }] }] },
+    ]
     expect(
-      resolved(answer({ format: [{ when, style: "red" }] })).settings.parts
-    ).toEqual([{ rows: [item()] }])
+      resolved(
+        prepareReport(runtimeCatalogSchema.parse(catalog), "user", {
+          report: reportOf(compiled).id,
+          variant: variantId(),
+        })
+      ).settings.parts
+    ).toEqual([{ rows: [{ ...item(), filters }] }])
   })
 })
 
@@ -418,8 +465,9 @@ describe("prepareReport: refusals before the database", () => {
 
   it("refuses a field that takes nothing from the source", () => {
     const catalog = structuredClone(compiled)
-    reportOf(catalog).fields.find((f) => f.name === "item")!.from[0]!.source =
-      UNKNOWN
+    takenBy(
+      reportOf(catalog).fields.find((f) => f.name === "item")!
+    )[0]!.source = UNKNOWN
     const item = field("item")
     for (const [change, path] of [
       [{ parts: [{ rows: groups(item) }] }, "settings.parts.0.rows.0.field"],
@@ -546,13 +594,6 @@ describe("prepareReport: the period and the document", () => {
     ({ parts: [{ rows: nested(...of) }] }) as Partial<ReportSettings>
   const sale = (id = REF) => ({ type: "Document.Sale", id })
   /** `receipt` фікстура не має: оборот тут — `opening` з іншим значенням. */
-  const turnovers = () => {
-    const catalog = structuredClone(compiled)
-    for (const m of reportOf(catalog).measures)
-      if ("value" in m) m.value = "receipt"
-    return catalog
-  }
-
   it("groups by a field with its step, over the turnovers by period", () => {
     const result = crossed(
       run(settings(list(step("year"), { field: field("item") }, step("month"))))
@@ -711,12 +752,14 @@ describe("prepareReport: what a part has of its own", () => {
       )
     ).parts
     expect(first).toMatchObject({
-      ...{ where: eq("org"), order: [{ by: measure("closing") }] },
+      ...{ where: eq("org") },
+      rows: { nodes: [{ order: [{ by: measure("closing") }] }] },
       acting: [measure("closing")],
     })
     expect(first).not.toHaveProperty("having")
     expect(second).toMatchObject({
-      ...{ where: { and: [eq("org"), eq("item")] }, order },
+      where: { and: [eq("org"), eq("item")] },
+      rows: { nodes: [{ order }] },
       having: { measures: [measure("closing")] },
     })
   })

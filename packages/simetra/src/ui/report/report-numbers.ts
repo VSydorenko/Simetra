@@ -18,6 +18,7 @@ import { Notice } from "../primitives/notice"
 import { RefusalText } from "../refusal"
 import { usePeriodText } from "../result/period-picker"
 import { useCellMenu } from "./cell-menu"
+import { computedRefusal } from "./computed-refusal"
 import { FilterText } from "./filter-text"
 import { FormedAt } from "./formed-at"
 import {
@@ -87,7 +88,19 @@ function Refusal(props: {
   const { report, entry, name } = props.screen
   const { error, result } = report
   const { message, title } = useTexts()
+  const options = useTextOptions()
   const catalog = useCatalogIndex()
+  /** Слова про поле з коду; без самого поля лишається загальний текст. */
+  const aboutField = ({ reason, path = "" }: CommandError) =>
+    computedRefusal(
+      { report: entry, catalog },
+      {
+        ...{ reason, path: path.split(".") },
+        body: { settings: report.settings },
+      },
+      message,
+      options
+    )
   /** Звіт чи регістр, на який бракує права. */
   const denied = (object: MetadataRef | undefined): string => {
     if (object === undefined || object.kind === reportRef(entry).kind)
@@ -98,6 +111,7 @@ function Refusal(props: {
   }
   const big = error && tooBig(error)
   const key = big?.key ?? (error && refusalKey(error))
+  const field = error && aboutField(error)
   // Котра з кількох таблиць завелика: єдину називає сам звіт.
   const part =
     big === undefined || report.settings.parts.length < 2
@@ -126,9 +140,11 @@ function Refusal(props: {
             "span",
             { "data-error": error.code },
             part === undefined ? null : `${part}: `,
-            key === undefined
-              ? createElement(RefusalText, { error })
-              : message(key),
+            field !== undefined
+              ? field
+              : key === undefined
+                ? createElement(RefusalText, { error })
+                : message(key),
             key === "report.forbidden" ? ` «${denied(error.object)}».` : null,
             result === undefined ? null : ` ${message("report.previousKept")}`
           )
@@ -208,7 +224,7 @@ export function ReportNumbers(props: { screen: ReportScreen }): ReactElement {
     ...([report.resultLook, props.screen.fixed] as const),
     {
       toggle: props.screen.toggleRule,
-      ask: (rule) => props.screen.settings.open({ rule }),
+      ask: (rule, at) => props.screen.settings.open({ rule, at }),
     }
   )
   return createElement(

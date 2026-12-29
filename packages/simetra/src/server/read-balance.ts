@@ -1,5 +1,6 @@
 import {
   PAIR_LABEL_COLLATION,
+  REPORT_PERIOD_STEPS,
   columnsOf,
   conditionLeaves,
   finestPeriodStep,
@@ -8,7 +9,7 @@ import {
   type FilterCondition,
   type RuntimeAttribute,
 } from "simetra/model"
-import { ident, literal, utcText, type GroupBy } from "./read"
+import { ident, literal, textArray, utcText, type GroupBy } from "./read"
 import { renderFilter, type FilterColumn } from "./read-filter"
 
 /**
@@ -120,6 +121,20 @@ export interface LevelsThrough {
   dimension: string
   /** At least one. */
   steps: readonly LevelsStep[]
+  /**
+   * The code of the application gives the value for the object the steps lead
+   * to: the last step takes the key of its own row. Without `values` the
+   * attribute is that key, empty for a row the reader may not see.
+   */
+  computed?: { values?: ComputedValues }
+}
+
+/** What the code gave, by position: an empty value is `null`. */
+export interface ComputedValues {
+  /** Every object it was asked about, also one without a value. */
+  ids: readonly string[]
+  /** The value as the text of a parameter of the type of the attribute. */
+  values: readonly (string | null)[]
 }
 
 /** Column of the flag that a row on the way to the value is not visible. */
@@ -153,6 +168,55 @@ export function shortThrough(
   })
 }
 
+/** Поле з коду в рядках після з'єднань: `at` — `id` видимого об'єкта. */
+interface CodedColumn {
+  attribute: RuntimeAttribute
+  given: ComputedValues
+  at: string
+  value: string
+}
+
+/**
+ * Рядки `rows`, з'єднані зі значеннями з коду. `OFFSET 0` не дає базі злити їхній
+ * відбір із судом {@link judgedComputed}: рядок, який відбір прибрав, у переліку
+ * кода не стоїть, і суд, узятий першим, відмовив би правильному звітові.
+ */
+const withComputed = (
+  rows: string,
+  coded: readonly CodedColumn[],
+  bind: Bind
+): string =>
+  `SELECT ${[
+    "t.*",
+    ...coded.flatMap(({ attribute, at, value }) => [
+      `${value}.value::${attribute.castType} AS ${value}`,
+      `(t.${at} IS NOT NULL AND ${value}.id IS NULL) AS ${value}_lost`,
+    ]),
+  ].join(", ")} FROM (${rows} OFFSET 0) t` +
+  coded
+    .map(
+      ({ given, at, value }) =>
+        ` LEFT JOIN unnest(${bind(textArray(given.ids), "uuid[]")}, ${bind(textArray(given.values), "text[]")}) ${value}(id, value) ON ${value}.id = t.${at}`
+    )
+    .join("")
+
+/**
+ * Відбір `condition` за значеннями з коду, а перед ним — суд: видимий об'єкт, про
+ * який код не питали, — вада платформи, і оператор падає. Порожнє значення сховало
+ * б її, а умова мовчки прибрала б рядок. Колонка в аргументі — щоб база не
+ * порахувала помилки ще в плані; значення її в текст помилки не йде.
+ */
+const judgedComputed = (
+  coded: readonly CodedColumn[],
+  condition: string
+): string =>
+  `CASE ${coded
+    .map(
+      ({ at, value }) =>
+        `WHEN t.${value}_lost THEN pg_catalog.encode(pg_catalog.uuid_send(t.${at}), 'report-computed-lost') IS NULL `
+    )
+    .join("")}ELSE ${condition} END`
+
 /** The folded rows as the `FROM` of a groups plan, with the alias `t`. */
 export interface LevelRows {
   from: string
@@ -166,12 +230,20 @@ export interface LevelRows {
   across?: string
   /** Column of the opening balance by `balance` of its resource. */
   openings: ReadonlyMap<string, string>
+  /**
+   * Column of the flag of each group with a `where` of its own: whether the row
+   * passed it and those above it on its side. A key of the group: a row that did
+   * not pass has no key of it and of the groups inside, and only a group whose
+   * flags are all true is shown.
+   */
+  passed: ReadonlyMap<GroupBy, string>
 }
 
 /** `FROM` і `WHERE` одного читання, з аліасом `t`. */
 interface Selection {
   from: string
   where: string
+  filterColumns: ReadonlyMap<string, FilterColumn>
 }
 
 /** Реквізити, які називають листи відбору. */
@@ -193,14 +265,22 @@ const INTERVALS: Record<ReportPeriodStep, string> = {
 const intervalOf = (step: ReportPeriodStep) =>
   `${literal(INTERVALS[step])}::pg_catalog.interval`
 
+/** Крок періоду як SQL: у рядках за відбором поля він у кожного свій. */
+interface Step {
+  unit: string
+  interval: string
+}
+
 // Через `timestamp`: `date_trunc` над самою датою бере `timestamptz`, і день
 // залежав би від поясу сесії.
-const startMoment = (date: string, step: ReportPeriodStep) =>
-  `pg_catalog.date_trunc(${literal(step)}, ${date}::pg_catalog.timestamp)`
+const startMoment = (date: string, unit: string) =>
+  `pg_catalog.date_trunc(${unit}, ${date}::pg_catalog.timestamp)`
+const startDate = (date: string, unit: string) =>
+  `${startMoment(date, unit)}::pg_catalog.date`
 
 /** The first day of the step that `date` lies in. */
 export const periodStart = (date: string, step: ReportPeriodStep): string =>
-  `${startMoment(date, step)}::pg_catalog.date`
+  startDate(date, literal(step))
 
 const byLabel = (label: string) =>
   `${label} COLLATE pg_catalog.${ident(PAIR_LABEL_COLLATION.name)}`
@@ -256,7 +336,7 @@ function freeName(name: string, taken: ReadonlySet<string>): string {
  * Своє ім'я (`name`) вона дістає лише в зовнішньому переліку.
  */
 type Column = { name: string; as: string } & (
-  | { role: "dimension" | "period" | "document" | "moment" }
+  | { role: "dimension" | "period" | "document" | "moment" | "passed" }
   | { role: "measure"; of: string }
 )
 
@@ -290,8 +370,15 @@ const steadyLength = (
  * the columns of the source that the plan names; with a balance or a document
  * also the service ones of {@link LevelRows}. `turnovers` and `closing` are the two reads, each
  * with its own filter and narrowing; `joined` is the rest of the filter, the one
- * that needs an attribute of `through`. The groups after the first `rowGroups` are
+ * that needs an attribute of `through`, and `computed` the branches of it that name
+ * a value of the code. Without `measures` nothing says what a movement is, and
+ * every folded row stays, also one that comes to zero. The groups after the first `rowGroups` are
  * those of columns.
+ *
+ * A group with a `where` of its own narrows itself and the groups inside it alone:
+ * a row that does not pass stays for the levels above. Its keys from that group on
+ * are emptied and its period is cut to the step above before the fold, so it is one
+ * row of the answer there and the bound counts no row nobody sees.
  */
 export function levelRows(
   {
@@ -313,7 +400,8 @@ export function levelRows(
   turnovers: Selection,
   closing: Selection | undefined,
   joined: Filter | undefined,
-  bind: Bind
+  bind: Bind,
+  computed?: Filter
 ): LevelRows {
   const attributeOf = (name: string): RuntimeAttribute => {
     const attribute = attributes.get(name)?.attribute
@@ -341,8 +429,35 @@ export function levelRows(
     ),
   ]
   const dimensions = dimensionsOf(groupBy)
-  const keysOf = (groups: readonly GroupBy[]) =>
-    dimensionsOf(groups).map((name) => `t.k${dimensions.indexOf(name)}`)
+
+  /** Відбір поля разом з усіма над ним на його боці й колонка його ознаки. */
+  const passing = new Map<GroupBy, { as: string; where: Filter }>()
+  /** Найближча ознака групи: своя або та, що над нею. */
+  const guards = new Map<GroupBy, string>()
+  for (const side of [rowSide, colSide]) {
+    const above: Filter[] = []
+    let guard: string | undefined
+    for (const group of side) {
+      if (group.where !== undefined) {
+        above.push(group.where)
+        const as = `q${passing.size}`
+        guard = `t.${as}`
+        passing.set(group, {
+          as,
+          where: above.length === 1 ? above[0]! : { and: [...above] },
+        })
+      }
+      if (guard !== undefined) guards.set(group, guard)
+    }
+  }
+  /** Нечасові ключі груп і ознаки: ознака часової групи — теж ключ. */
+  const keysOf = (groups: readonly GroupBy[]) => [
+    ...dimensionsOf(groups).map((name) => `t.k${dimensions.indexOf(name)}`),
+    ...groups.flatMap((group) => {
+      const own = passing.get(group)
+      return own === undefined ? [] : [`t.${own.as}`]
+    }),
+  ]
 
   const period = groupBy.find(({ step }) => step !== undefined)
   const step = finestPeriodStep(groupBy)
@@ -386,7 +501,13 @@ export function levelRows(
       of: name,
     })),
   ]
-  const columns = [...dimensionColumns(dimensions, "k"), ...rest]
+  const unjudged = [...dimensionColumns(dimensions, "k"), ...rest]
+  const physical = new Set(unjudged.map(({ name }) => name))
+  const flags = [...passing.values()].map(({ as }, i): Column => ({
+    name: freeName(`passed_${i}`, physical),
+    ...{ as, role: "passed" },
+  }))
+  const columns = [...unjudged, ...flags]
   /** Значення колонок за місцем: гілки `UNION ALL` мають один перелік. */
   const row = (of: (column: Column) => string, list = columns) =>
     list.map((column) => `${of(column)} AS ${column.as}`)
@@ -404,7 +525,74 @@ export function levelRows(
   const each = (of: (resource: LevelsResource, i: number) => string) =>
     resources.map(of)
 
-  const readOf = (list: Column[]) =>
+  /** Ознаки рядка; `IS TRUE`: порожнє й сховане не третя група, а «ні». */
+  const flagsOver = (of: ReadonlyMap<string, FilterColumn>) =>
+    [...passing.values()].map(({ as, where }) => {
+      const rendered = renderFilter(where, of, bind, "where")
+      if ("error" in rendered)
+        throw new Error("a filter of a group was not judged before it")
+      return `(${rendered.sql}) IS TRUE AS ${as}`
+    })
+  /** Значення ключа, який мають групи з такими ознаками, у решті рядків порожнє. */
+  const guarded = (value: string, by: readonly (string | undefined)[]) =>
+    by.includes(undefined)
+      ? value
+      : `CASE WHEN ${by.join(" OR ")} THEN ${value} END`
+  /** Те, що дає найдрібніший крок періоду, який рядок ще має; інакше `NULL`. */
+  const byStep = (
+    groups: readonly GroupBy[],
+    of: (step: ReportPeriodStep) => string
+  ): string => {
+    const cases: string[] = []
+    const written = () => cases.join(" ")
+    for (const one of REPORT_PERIOD_STEPS)
+      for (const group of groups) {
+        if (group.step !== one) continue
+        const guard = guards.get(group)
+        if (guard !== undefined) cases.push(`WHEN ${guard} THEN ${of(one)}`)
+        else
+          return cases.length === 0
+            ? of(one)
+            : `CASE ${written()} ELSE ${of(one)} END`
+      }
+    return `CASE ${written()} END`
+  }
+  /** Ключ рядка, який не пройшов відбору поля: від цього поля вглиб його немає. */
+  const cut = (column: Column, value: string): string => {
+    if (passing.size === 0) return value
+    switch (column.role) {
+      case "dimension":
+        return guarded(
+          value,
+          groupBy
+            .filter(
+              (group) =>
+                !isTimed(group) &&
+                keyColumnsOf(group.attribute).includes(column.name)
+            )
+            .map((group) => guards.get(group))
+        )
+      case "period":
+        return byStep(groupBy, (one) =>
+          one === step ? value : periodStart(value, one)
+        )
+      case "document":
+      case "moment":
+        // За документом, який тримає залишок частини, ділять час усі рядки.
+        return held !== undefined
+          ? value
+          : guarded(
+              value,
+              groupBy
+                .filter(({ attribute }) => attribute === recorder?.attribute)
+                .map((group) => guards.get(group))
+            )
+      default:
+        return value
+    }
+  }
+
+  const readOf = (list: Column[], isLast = false) =>
     [
       `SELECT ${[
         ...row(
@@ -415,6 +603,7 @@ export function levelRows(
           list
         ),
         ...each(({ receipt }, i) => `${zeroOf(receipt)} AS b${i}`),
+        ...(isLast ? flagsOver(turnovers.filterColumns) : []),
       ].join(", ")} FROM ${turnovers.from}${turnovers.where}`,
       ...(closing === undefined
         ? []
@@ -428,20 +617,28 @@ export function levelRows(
                 list
               ),
               ...each(({ balance: name }, i) => `t.${ident(name)} AS b${i}`),
+              ...(isLast ? flagsOver(closing.filterColumns) : []),
             ].join(", ")} FROM ${closing.from}${closing.where}`,
           ]),
     ].join(" UNION ALL ")
   const groupedBy = (keys: readonly string[]) =>
     keys.length === 0 ? "" : ` GROUP BY ${keys.join(", ")}`
-  /** Рядки `from`, згорнуті за всім, крім мір і моменту документа. */
+  /**
+   * Рядки `from`, згорнуті за всім, крім мір і моменту документа. Ключі ріже лише
+   * останнє згортання, за `columns`: перед ним рядок ще має все, що судять ознаки.
+   */
   const foldedFrom = (
     from: string,
     list = columns,
     dimension: (column: Column) => string = own,
     where = ""
   ) => {
-    const value = (column: Column) =>
-      column.role === "dimension" ? dimension(column) : own(column)
+    const isLast = list === columns
+    const value = (column: Column) => {
+      const whole =
+        column.role === "dimension" ? dimension(column) : own(column)
+      return isLast ? cut(column, whole) : whole
+    }
     const folding = list
       .filter(({ role }) => role !== "measure" && role !== "moment")
       .map(value)
@@ -451,11 +648,15 @@ export function levelRows(
           column.role === "measure"
             ? sumOf(own(column), column.of)
             : column.role === "moment"
-              ? `pg_catalog.min(${own(column)})`
+              ? `pg_catalog.min(${value(column)})`
               : value(column),
         list
       ),
       ...each(({ receipt }, i) => `${sumOf(`t.b${i}`, receipt)} AS b${i}`),
+      // Кінець відкритого періоду — з усіх рухів, а період тут уже обрізано.
+      ...(isLast && passing.size > 0 && period !== undefined
+        ? ["pg_catalog.max(t.p) AS e"]
+        : []),
     ].join(", ")} FROM (${from}) t${where}${groupedBy(folding)}`
   }
 
@@ -466,7 +667,13 @@ export function levelRows(
    * судять над цими групами, як і без таких полів.
    */
   const joinedRows = () => {
-    const leaves = joined === undefined ? [] : filterAttributes(joined)
+    const leaves = [
+      joined,
+      computed,
+      ...[...passing.values()].map(({ where }) => where),
+    ].flatMap((filter) =>
+      filter === undefined ? [] : filterAttributes(filter)
+    )
     const used = through.filter(({ attribute: { name } }) =>
       [...groupBy.map(({ attribute }) => attribute), ...leaves].includes(name)
     )
@@ -520,9 +727,8 @@ export function levelRows(
     const from =
       `SELECT ${["t.*", ...values].join(", ")} FROM (${foldedFrom(readOf(list), list)}) t` +
       [...joins.values()].map(({ sql }) => sql).join("")
-    let where = ""
-    if (joined !== undefined) {
-      const placed = new Map(
+    const placedColumns = () =>
+      new Map(
         leaves.map((name): [string, FilterColumn] => {
           const column = attributes.get(name)!
           const { pair } = column.attribute!
@@ -549,24 +755,66 @@ export function levelRows(
           ]
         })
       )
-      const rendered = renderFilter(joined, placed, bind, "where")
+    const conditionOf = (filter: Filter) => {
+      const rendered = renderFilter(filter, placedColumns(), bind, "where")
       if ("error" in rendered)
         throw new Error("a filter after the join was not judged before it")
-      where = ` WHERE ${rendered.sql}`
+      return rendered.sql
     }
-    return foldedFrom(
-      from,
-      columns,
-      ({ name }) => `t.${places.get(name)!}`,
-      where
+    const where = joined === undefined ? "" : ` WHERE ${conditionOf(joined)}`
+    const coded = used.flatMap(({ attribute, computed: code }, i) =>
+      code?.values === undefined
+        ? []
+        : [{ attribute, given: code.values, at: `c${i}_0`, value: `g${i}` }]
+    )
+    // Тут видно все: рухи, посилання, значення з коду й ознаки «не видно», тож
+    // тут судять і відбори полів. Їхні ознаки — колонки рядків перед згортанням:
+    // за ними воно ріже кожен ключ.
+    const fold = (rows: string, where: string) => {
+      const isJudged = passing.size > 0
+      return foldedFrom(
+        isJudged
+          ? `SELECT ${["t.*", ...flagsOver(placedColumns())].join(", ")} FROM (${rows}) t${where}`
+          : rows,
+        columns,
+        ({ name }) => `t.${places.get(name)!}`,
+        isJudged ? "" : where
+      )
+    }
+    if (coded.length === 0) return fold(from, where)
+    for (const { attribute, value } of coded)
+      places.set(attribute.column, value)
+    return fold(
+      withComputed(`SELECT * FROM (${from}) t${where}`, coded, bind),
+      ` WHERE ${judgedComputed(coded, computed === undefined ? "true" : conditionOf(computed))}`
     )
   }
   const isThrough = (name: string) => attributes.get(name)?.hidden !== undefined
   const folded =
     joined === undefined &&
-    !groupBy.some(({ attribute }) => isThrough(attribute))
-      ? foldedFrom(readOf(columns))
+    computed === undefined &&
+    !groupBy.some(({ attribute, where }) =>
+      [attribute, ...(where === undefined ? [] : filterAttributes(where))].some(
+        isThrough
+      )
+    )
+      ? foldedFrom(readOf(unjudged, true))
       : joinedRows()
+
+  const listed = (of: (column: Column) => string, rest: readonly string[]) =>
+    [
+      ...columns.map((column) => `${of(column)} AS ${ident(column.name)}`),
+      ...rest,
+    ].join(", ")
+  const passed = new Map(
+    [...passing.keys()].map((group, i) => [group, flags[i]!.name])
+  )
+  if (measures.length === 0)
+    return {
+      from: `(SELECT ${listed(own, [])} FROM (${folded}) t) t`,
+      openings: new Map(),
+      passed,
+    }
 
   // Рух — рядок, де хоч одна міра таблиці не нуль. Кожен такий рядок —
   // найдрібніший рядок відповіді, тож межа спиняє оператор ще до рівнів.
@@ -574,15 +822,11 @@ export function levelRows(
     .map((name, i) => `t.v${i} <> ${zeroOf(name)}`)
     .join(" OR ")})`
   const limit = () => ` LIMIT ${bind(String(max + 1))}`
-  const listed = (of: (column: Column) => string, rest: readonly string[]) =>
-    [
-      ...columns.map((column) => `${of(column)} AS ${ident(column.name)}`),
-      ...rest,
-    ].join(", ")
   if (balance === undefined && document === undefined) {
     return {
       from: `(SELECT ${listed(own, [])} FROM (${folded}) t WHERE ${moved}${limit()}) t`,
       openings: new Map(),
+      passed,
     }
   }
 
@@ -655,7 +899,9 @@ export function levelRows(
         ? ""
         : ` UNION ALL (SELECT ${[
             ...row((column) =>
-              column.role === "dimension" ? own(column) : noMovement(column)
+              column.role === "dimension" || column.role === "passed"
+                ? own(column)
+                : noMovement(column)
             ),
             ...openings,
             ...reaching(openingReach(outerRows), openingReach(outerCols)),
@@ -701,6 +947,7 @@ export function levelRows(
       ...(across === undefined ? [] : [`t.across AS ${ident(across)}`]),
     ])} FROM (${shownRows.join(" UNION ALL ")}) t) t`,
     openings: openingNames,
+    passed,
     reach,
     ...(across === undefined ? {} : { across }),
   })
@@ -716,34 +963,44 @@ export function levelRows(
    * рядках — лише над нечасовою групою. Глибший рядок періоду показує рух хоч в
    * одній колонці, а залишок такий рядок має в кожній: сітки `h` дописують його
    * пари, рядка не додаючи.
+   *
+   * Рядки, що не пройшли відбору поля, мають свою сітку — кроком, який їм
+   * лишився над цим полем; без такого кроку її немає зовсім.
    */
   const rowsAt = beforeDocument(rowSide, recorder)
   const colsAt = beforeDocument(colSide, recorder)
   const steady = rowsAt.slice(0, steadyLength(rowSide, recorder))
-  // Глибше за `steady` стоять самі періоди, тож ключі в обох сіток одні.
-  const gridKeys = keysOf([...steady, ...colsAt])
+  const gridGroups = [...steady, ...colsAt]
+  const gridKeys = keysOf(gridGroups)
   const rowKeys = keysOf(steady)
-  const gridStep = finestPeriodStep([...steady, ...colsAt])
   const isRanked =
     rowsAt.length > steady.length && colsAt.length > 0 && rowKeys.length > 0
 
-  const partition =
-    gridKeys.length === 0 ? "" : `PARTITION BY ${gridKeys.join(", ")} `
   const { dates } = balance
   const nonZero = each((_, i) => `t.n${i} <> ${ZERO}`).join(" OR ")
+  /** Крок сітки груп: в обрізаних рядках — той, що їм лишився. */
+  const stepOf = (groups: readonly GroupBy[]): Step => ({
+    unit: byStep(groups, literal),
+    interval: byStep(groups, intervalOf),
+  })
   /** Залишок за ключами сітки від одного періоду з рухами до наступного. */
-  const runs = (name: string, by: ReportPeriodStep) => {
-    const cut = periodStart("t.p", by)
+  const runs = (name: string, keys: readonly string[], { unit }: Step) => {
+    const start = startDate("t.p", unit)
+    const partition =
+      keys.length === 0 ? "" : `PARTITION BY ${keys.join(", ")} `
     ctes.push(
       `${name} AS (SELECT ${[
-        ...gridKeys,
+        ...keys,
         "t.p",
         "pg_catalog.lead(t.p) OVER w AS next",
         // Останній період, спільний сусіднім ланцюгам, — з усіх рухів, також
-        // тих, що звелися до нуля: нуль у кожного ланцюга свій.
-        colSide.length === 0 && balance.sharesPeriods !== true
-          ? "pg_catalog.max(t.p) OVER () AS last"
-          : `(SELECT ${periodStart("pg_catalog.max(t.p)", by)} FROM f t) AS last`,
+        // тих, що звелися до нуля: нуль у кожного ланцюга свій. За відбору поля
+        // кінець теж один: рядки над полем і під ним мають ті самі місяці.
+        passing.size > 0
+          ? `${startDate("(SELECT pg_catalog.max(t.e) FROM f t)", unit)} AS last`
+          : colSide.length === 0 && balance.sharesPeriods !== true
+            ? "pg_catalog.max(t.p) OVER () AS last"
+            : `(SELECT ${startDate("pg_catalog.max(t.p)", unit)} FROM f t) AS last`,
         ...each((_, i) => `pg_catalog.sum(t.n${i}) OVER w AS n${i}`),
         // Номер замість ключів: порожній ключ рівний порожньому, а за
         // `IS NOT DISTINCT FROM` база хешем не з'єднує.
@@ -753,21 +1010,21 @@ export function levelRows(
             ]
           : []),
       ].join(", ")} FROM (SELECT ${[
-        ...gridKeys,
-        `${cut} AS p`,
+        ...keys,
+        `${start} AS p`,
         ...each(
           (resource, i) => `pg_catalog.sum(t.o${i} + ${net(resource)}) AS n${i}`
         ),
-      ].join(", ")} FROM s t GROUP BY ${[...gridKeys, cut].join(", ")}) t ` +
+      ].join(", ")} FROM s t GROUP BY ${[...keys, start].join(", ")}) t ` +
         `WINDOW w AS (${partition}ORDER BY t.p NULLS FIRST ROWS UNBOUNDED PRECEDING))`
     )
   }
   /** Періоди без рухів між двома періодами з рухами: перший і останній. */
-  const gapOf = (by: ReportPeriodStep): [string, string] => {
+  const gapOf = ({ unit, interval }: Step): [string, string] => {
     const bound = (date: string | null) =>
-      startMoment(`${bind(date)}::pg_catalog.date`, by)
-    const next = `t.p::pg_catalog.timestamp + ${intervalOf(by)}`
-    const last = `t.next::pg_catalog.timestamp - ${intervalOf(by)}`
+      startMoment(`${bind(date)}::pg_catalog.date`, unit)
+    const next = `t.p::pg_catalog.timestamp + ${interval}`
+    const last = `t.next::pg_catalog.timestamp - ${interval}`
     const end = dates.to === null ? "t.last" : bound(dates.to)
     return [
       `coalesce(${next}, ${bound(dates.from)})`,
@@ -777,7 +1034,8 @@ export function levelRows(
   /** Рядки сітки `name` за періодами `gap` і їхня глибина. */
   const unfold = (
     name: string,
-    by: ReportPeriodStep,
+    keys: readonly string[],
+    { interval }: Step,
     source: string,
     [first, last]: [string, string],
     reached: readonly string[],
@@ -787,15 +1045,15 @@ export function levelRows(
     // до того, як межа його спинить.
     ctes.push(
       `${name} AS (SELECT ${[
-        ...gridKeys,
+        ...keys,
         `pg_catalog.generate_series(${first}, ` +
-          `${last}, ${intervalOf(by)})::pg_catalog.date AS p`,
+          `${last}, ${interval})::pg_catalog.date AS p`,
       ].join(", ")} FROM ${source} WHERE ${where}${limit()})`
     )
     shownRows.push(
       `SELECT ${[
         ...row((column) =>
-          column.role === "period" || gridKeys.includes(own(column))
+          column.role === "period" || keys.includes(own(column))
             ? own(column)
             : noMovement(column)
         ),
@@ -804,22 +1062,31 @@ export function levelRows(
       ].join(", ")} FROM ${name} t`
     )
   }
-  // Крок → згорнутий за ним залишок: сітки одного кроку мають його спільним.
-  const folds = new Map<ReportPeriodStep, string>()
-  const foldedBy = (by: ReportPeriodStep): string => {
-    let name = folds.get(by)
+  const gridStep =
+    finestPeriodStep(gridGroups) === undefined ? undefined : stepOf(gridGroups)
+  // Крок і ключі → згорнутий за ними залишок: такі самі сітки мають його спільним.
+  const folds = new Map<string, string>()
+  const foldId = (keys: readonly string[], { unit }: Step) =>
+    [unit, ...keys].join()
+  const foldedBy = (keys: readonly string[], by: Step): string => {
+    const id = foldId(keys, by)
+    let name = folds.get(id)
     if (name === undefined) {
-      name = by === gridStep ? "e" : `e${folds.size}`
-      folds.set(by, name)
-      runs(name, by)
+      name =
+        gridStep !== undefined && id === foldId(gridKeys, gridStep)
+          ? "e"
+          : `e${folds.size}`
+      folds.set(id, name)
+      runs(name, keys, by)
     }
     return name
   }
   if (gridStep !== undefined)
     unfold(
       "g",
+      gridKeys,
       gridStep,
-      `${foldedBy(gridStep)} t`,
+      `${foldedBy(gridKeys, gridStep)} t`,
       gapOf(gridStep),
       reaching(steady.length, colsAt.length)
     )
@@ -830,28 +1097,34 @@ export function levelRows(
   for (let depth = steady.length + 1; depth <= rowsAt.length; depth++) {
     const own = rowsAt.slice(0, depth)
     const rowStep = finestPeriodStep(own)!
-    const fillStep = finestPeriodStep([...own, ...colsAt])!
-    const balances = foldedBy(fillStep)
+    const fillStep = stepOf([...own, ...colsAt])
+    // Глибше за `steady` стоять самі періоди, тож додаються лише їхні ознаки.
+    const keys = keysOf([...own, ...colsAt])
+    const balances = foldedBy(keys, fillStep)
+    // Рядки цієї глибини мають лише ті, хто пройшов відбори полів до неї.
+    const guard = guards.get(own.at(-1)!)
+    const passes = guard === undefined ? "" : ` AND ${guard}`
     const shown = `d${depth}`
     ctes.push(
       `${shown} AS (SELECT DISTINCT ${[
         ...(isRanked ? ["t.r"] : []),
-        `${startMoment("t.p", rowStep)} AS p`,
-      ].join(", ")} FROM ${balances} t WHERE t.p IS NOT NULL)`
+        `${startMoment("t.p", literal(rowStep))} AS p`,
+      ].join(", ")} FROM ${balances} t WHERE t.p IS NOT NULL${passes})`
     )
     const [first, last] = gapOf(fillStep)
     unfold(
       `h${depth}`,
+      keys,
       fillStep,
       `${balances} t ${isRanked ? `JOIN ${shown} d ON d.r = t.r` : `CROSS JOIN ${shown} d`}`,
       [
         `greatest(${first}, d.p)`,
-        `least(${last}, d.p + ${intervalOf(rowStep)} - ${intervalOf(fillStep)})`,
+        `least(${last}, d.p + ${intervalOf(rowStep)} - ${fillStep.interval})`,
       ],
       reaching(depth, colsAt.length),
       // Проміжок без жодного періоду відпадає ще до з'єднання з показаними:
       // ряд відкинув би його аж на кожній парі, а в щільних даних такі всі.
-      `(${nonZero}) AND ${first} <= ${last}`
+      `(${nonZero})${passes} AND ${first} <= ${last}`
     )
   }
   return result()

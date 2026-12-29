@@ -19,6 +19,7 @@ import {
   PATH_FIELD,
   REPORT_FILE,
   reportPathFiles,
+  takenBy,
 } from "./fixtures/report-path"
 import { uuid } from "./helpers"
 
@@ -272,7 +273,8 @@ const columnsOf = (catalog: RuntimeCatalog) =>
 
 describe("a path in the catalog", () => {
   it("keeps the dimension and names the attribute of the target", () => {
-    const { from, title } = fieldOf(server)
+    const { title } = fieldOf(server)
+    const from = takenBy(fieldOf(server))
     expect(from).toEqual([
       expect.objectContaining({
         attribute: "item",
@@ -293,10 +295,10 @@ describe("a path in the catalog", () => {
 
   it("the client takes the same column as the server, without SQL names", () => {
     const client = buildClientCatalog(server, model)
-    expect(fieldOf(client as never).from[0]).toEqual({
-      source: fieldOf(server).from[0]!.source,
+    expect(takenBy(fieldOf(client as never))[0]).toEqual({
+      source: takenBy(fieldOf(server))[0]!.source,
       attribute: "item",
-      dimension: fieldOf(server).from[0]!.dimension,
+      dimension: takenBy(fieldOf(server))[0]!.dimension,
       through: [{ object: item().id, attribute: attributeId("itemSku") }],
     })
     const own = reportFields(
@@ -335,7 +337,7 @@ describe("a path in the catalog", () => {
 
   it("the schema refuses an attribute the target does not have", () => {
     const broken = structuredClone(server)
-    fieldOf(broken).from[0]!.through![0]!.attribute = uuid(1)
+    takenBy(fieldOf(broken))[0]!.through![0]!.attribute = uuid(1)
     expect(
       runtimeCatalogSchema
         .safeParse(broken)
@@ -374,7 +376,7 @@ describe("a path of several steps", () => {
     const own = await modelOf(reportPathFiles(LONG))
     const catalog = buildRuntimeCatalog(own)
     const parent = { object: item().id, attribute: `${item().id}#parent` }
-    const [from] = fieldOf(catalog).from
+    const [from] = takenBy(fieldOf(catalog))
     expect(from!.through).toEqual([
       ...Array(4).fill({ ...parent, column: "parent_id" }),
       {
@@ -382,7 +384,9 @@ describe("a path of several steps", () => {
         column: "item_sku",
       },
     ])
-    const client = fieldOf(buildClientCatalog(catalog, own) as never).from[0]!
+    const client = takenBy(
+      fieldOf(buildClientCatalog(catalog, own) as never)
+    )[0]!
     expect(client.through).toEqual(
       from!.through!.map(({ object, attribute }) => ({ object, attribute }))
     )
@@ -399,7 +403,7 @@ describe("a path of several steps", () => {
   ])("a step takes its attribute from %s", async (name, path) => {
     const catalog = buildRuntimeCatalog(await modelOf(reportPathFiles(path)))
     const target = catalog.objects.find((o) => o.name === name)!
-    expect(fieldOf(catalog).from[0]!.through!.at(-1)).toMatchObject({
+    expect(takenBy(fieldOf(catalog))[0]!.through!.at(-1)).toMatchObject({
       object: target.id,
       attribute: target.attributes.find((a) => a.name === "code")!.id,
     })

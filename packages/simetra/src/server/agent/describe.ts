@@ -3,6 +3,8 @@ import {
   isWritableRegister,
   keyColumnAttribute,
   recordKeyOf,
+  REPORT_COMPUTED_FIELDS_MAX,
+  REPORT_COMPUTED_OBJECTS_MAX,
   REPORT_PATH_MAX,
   REPORT_PERIOD_STEPS,
   REPORT_STANDARD_FIELDS,
@@ -201,6 +203,11 @@ export type AgentReportField = AgentReportElement &
   Omit<AgentColumnDescription, "name"> & {
     /** Of `period`: a group by it names one of these as its `step`. */
     steps?: readonly ReportPeriodStep[]
+    /**
+     * The code of the application computes the value for the object at `of`, a
+     * field or a path; no path goes on after this field.
+     */
+    computed?: { of: string; rule: string }
   }
 
 /** A dimension of the register: the first name of a path to a field. */
@@ -475,6 +482,10 @@ const PATH_RULE =
   "The value is the present one in the card. `period`, `recorder` and the scope begin no path. " +
   "A path of a declared field is that field: the answer names it by its `id`."
 
+const COMPUTED_RULE =
+  `The code of the application computes this field for each object the path \`of\` leads to. A report takes at most ${REPORT_COMPUTED_FIELDS_MAX} such fields and ${REPORT_COMPUTED_OBJECTS_MAX} objects for each: ` +
+  "with more objects filter the report or the part by `of` or by a path that goes on from it; a filter by this field, or one of a field in the tree, does not lower the number. No path goes on after it."
+
 export function describeReport(
   catalog: RuntimeCatalog,
   r: RuntimeReport
@@ -517,7 +528,12 @@ export function describeReport(
       // Поле без колонки в джерелі запит відхиляє, тож його й не названо.
       ...r.fields.flatMap((field) => {
         const form = columnForm(field)
-        return form === undefined ? [] : [{ ...form, ...element(field) }]
+        if (form === undefined) return []
+        const computed =
+          "computed" in field
+            ? { computed: { of: field.computed.of, rule: COMPUTED_RULE } }
+            : {}
+        return [{ ...form, ...element(field), ...computed }]
       }),
       ...standardFields,
     ],

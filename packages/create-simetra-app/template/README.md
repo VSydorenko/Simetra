@@ -176,8 +176,10 @@ global role of your own first.
 The sample is the `Product` catalog, the documents `GoodsReceipt` and
 `GoodsIssue` with lines, the balance register `Stock` and the turnover register
 `Sales`, a report over each of them, and the information register
-`ProductPrices` — a price per product and day. The menu opens each register as a
-list of its records or movements. `pnpm seed` adds a few products with prices and
+`ProductPrices` — a price per product and day. The sales report has a
+field the code of the application computes, the ABC class of a product
+(`Sales.module.ts`). The menu opens each register as a list of its records or
+movements. `pnpm seed` adds a few products with prices and
 two contracts for every client, and no stock: stock comes only from a posted
 receipt. A goods issue has a `contract` field with
 `"choice": { "owner": "client" }`: once a client is chosen, the field offers only

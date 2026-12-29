@@ -5,6 +5,7 @@ import {
   LIMIT_REASONS,
   MODEL_MISMATCH_REASONS,
   OBJECT_MODULE_KEYS,
+  REPORT_MODULE_KEYS,
   PLATFORM_ROLES,
   PLATFORM_SCHEMA,
   PRIVILEGED_LOGIN_REASONS,
@@ -25,10 +26,11 @@ import {
   TABULAR_LINES_MAX,
   invitationIssueSchema,
   judgeCatalogCompatibility,
+  reportName,
   runtimeCatalogSchema,
   type CommandError,
   type CommandResult,
-  type ObjectModule,
+  type ObjectModules,
   type Operation,
   type ServerReadPart,
   type ReadPartValue,
@@ -36,11 +38,13 @@ import {
   type ReadResultOf,
   type ReadRightsPart,
   type ReportResult,
+  type ReportModule,
   type ReportRequestSettings,
   type RequestRolePurpose,
   type RightsSnapshot,
   type RuntimeCatalog,
   type RuntimeObject,
+  type RuntimeReport,
   type SessionClaims,
   CommandFailure,
   type CallContext,
@@ -89,8 +93,15 @@ import {
   type ReadPlan,
   type ReadStatementRunner,
 } from "./read"
-import { prepareReport } from "./report"
-import { documentMoments, judgeReport, reportMoments } from "./report-access"
+import { prepareReport, type ResolvedReport } from "./report"
+import {
+  documentMoments,
+  judgeReport,
+  reportMoments,
+  type ReportAccess,
+  type ReportMoments,
+} from "./report-access"
+import { reportModuleOf, withComputedValues } from "./report-computed"
 import { reportResult } from "./report-result"
 import {
   ANONYMOUS_SNAPSHOT,
@@ -145,15 +156,17 @@ export interface CommandRuntimeOptions {
   /** The runtime catalog object (`runtime-catalog.json`); validated here. */
   catalog: unknown
   /**
-   * Object modules keyed `"<kind>.<name>"`, e.g. `"Catalog.Client"`: pass
-   * `objectModules` of the generated `object-modules.server.ts`. The start
-   * refuses when an object has a module file and no module is given for it, and
-   * when an object declares the event `filling` and its module has no such
-   * function, or the other way round. `"none"` is for a host that has no
-   * application code on purpose (a developer tool): it starts, reads and writes
-   * without hooks.
+   * Object and report modules keyed `"<kind>.<name>"`, e.g. `"Catalog.Client"`
+   * or `"Report.Sales"`: pass `objectModules` of the generated
+   * `object-modules.server.ts`. The start refuses when an object has a module
+   * file and no module is given for it, when an object declares the event
+   * `filling` and its module has no such function, or a report a field with
+   * `computed` and its module no function of that name, or the other way round.
+   * `"none"` is for a host that has no application code on purpose (a developer
+   * tool): it starts, reads and writes without hooks, and refuses only a report
+   * whose settings name a field computed by code.
    */
-  objectModules?: Readonly<Record<string, ObjectModule<object>>> | "none"
+  objectModules?: ObjectModules | "none"
   /** Hands `afterCommit` work to the platform (`waitUntil`); without it `run` awaits that work. */
   defer?: (work: Promise<unknown>) => void
   /**
@@ -685,16 +698,26 @@ function checkedKind(session: SessionClaims): "user" | "anonymous" {
  * мусить мати його в мапі: забутий модуль інакше мовчки не виконувався б.
  * Зайвий у мапі виконується, тож правила не губить. Подія `filling` звіряється
  * в обидва боки: без функції форма мовчки лишилась би порожньою, а функція без
- * оголошення ніколи не виконалась би.
+ * оголошення ніколи не виконалась би. Так само поля звіту, які рахує код:
+ * `checkReportModule`. Модулі об'єктів і звітів вертає нарізно: хуки фази шукають
+ * лише серед перших.
  */
 function checkModules(
   catalog: RuntimeCatalog,
-  modules: Readonly<Record<string, ObjectModule<object>>>
-): void {
-  for (const [name, module] of Object.entries(modules)) {
+  modules: ObjectModules
+): Pick<RuntimeState, "objectModules" | "reportModules"> {
+  const reports = catalog.reports ?? []
+  for (const report of reports) checkReportModule(report, modules)
+  const names = new Set(reports.map(reportName))
+  const given = (isOfReport: boolean) =>
+    Object.fromEntries(
+      Object.entries(modules).filter(([name]) => names.has(name) === isOfReport)
+    )
+  const own = given(false) as RuntimeState["objectModules"]
+  for (const [name, module] of Object.entries(own)) {
     if (!catalog.objects.some((o) => `${o.kind}.${o.name}` === name)) {
       throw new Error(
-        `objectModules: unknown object "${name}". A key is "<kind>.<name>" of an object of the runtime catalog. ` +
+        `objectModules: unknown object "${name}". A key is "<kind>.<name>" of an object or a report of the runtime catalog. ` +
           "Correct the key, or generate the catalogs from the current metadata. [object-modules.unknown-object]"
       )
     }
@@ -719,7 +742,7 @@ function checkModules(
   }
   for (const object of catalog.objects) {
     const name = `${object.kind}.${object.name}`
-    if (object.hasModule === true && !Object.hasOwn(modules, name)) {
+    if (object.hasModule === true && !Object.hasOwn(own, name)) {
       throw new Error(
         `objectModules: "${name}" has a module file, and no module is given for it. ` +
           "A host runs every hook the application has; without the module its rules would be skipped silently. " +
@@ -727,7 +750,7 @@ function checkModules(
       )
     }
     const declared = object.filling !== undefined
-    if (declared === (modules[name]?.filling !== undefined)) continue
+    if (declared === (own[name]?.filling !== undefined)) continue
     throw new Error(
       declared
         ? `objectModules: "${name}" declares the event "filling", and no function handles it. ` +
@@ -738,6 +761,67 @@ function checkModules(
             `Add { "event": "filling" } to "events" of "${name}" and generate the catalogs, or remove the function. [object-modules.filling-undeclared]`
     )
   }
+  return {
+    objectModules: own,
+    reportModules: given(true) as RuntimeState["reportModules"],
+  }
+}
+
+/**
+ * Поля звіту, які рахує код, і функції його модуля — один перелік імен: без
+ * функції поле відмовило б уже людині, а зайва ніколи не виконалась би.
+ */
+function checkReportModule(
+  report: RuntimeReport,
+  modules: ObjectModules
+): void {
+  const name = reportName(report)
+  const fields = report.fields.flatMap((field) =>
+    "computed" in field ? [field.name] : []
+  )
+  if (!Object.hasOwn(modules, name)) {
+    if (fields.length === 0) return
+    throw new Error(
+      `objectModules: "${name}" has the field "${fields[0]}" computed by code, and no module is given for the report. ` +
+        "A host computes every field with computed that its reports declare. " +
+        `Pass objectModules of the generated object-modules.server.ts; a host without application code passes objectModules: "none". [object-modules.module-missing]`
+    )
+  }
+  const module: unknown = modules[name]
+  if (typeof module !== "object" || module === null)
+    throw new Error(
+      `objectModules: the module of "${name}" is not an object. The generated map takes the default export of the module file. ` +
+        `Write "export default defineReportModule({ fields: { … } })" in the module file of "${name}". [object-modules.no-default]`
+    )
+  const { fields: given = {} } = module as Partial<ReportModule>
+  const wrong =
+    Object.keys(module).find(
+      (key) => !(REPORT_MODULE_KEYS as readonly string[]).includes(key)
+    ) ??
+    (typeof given !== "object" || given === null
+      ? "fields"
+      : Object.entries(given)
+          .filter(([, code]) => typeof code !== "function")
+          .map(([key]) => `fields.${key}`)[0])
+  if (wrong !== undefined)
+    throw new Error(
+      `objectModules: "${name}.${wrong}" is not a function of a field. The module of a report holds only { fields: { <field>({ ctx, ids }) { … } } }. ` +
+        "Rename or remove the key. [object-modules.unknown-hook]"
+    )
+  const missing = fields.find((field) => !Object.hasOwn(given, field))
+  if (missing !== undefined)
+    throw new Error(
+      `objectModules: the field "${missing}" of "${name}" is computed by code, and the module has no function for it. ` +
+        "Every field with computed has a function of the same name in fields of the module. " +
+        `Add ${missing}({ ctx, ids }) { … } to fields of defineReportModule, or remove the field and generate the catalogs. [object-modules.report-field-missing]`
+    )
+  const extra = Object.keys(given).find((field) => !fields.includes(field))
+  if (extra !== undefined)
+    throw new Error(
+      `objectModules: the module of "${name}" computes "${extra}", and the report has no such field with computed. ` +
+        "A function runs only for a field the metadata declares. " +
+        `Add { "name": "${extra}", "computed": { "of": ["<dimension>"], "type": { … } } } to fields of "${name}" and generate the catalogs, or remove the function. [object-modules.report-field-undeclared]`
+    )
 }
 
 // Читання частин: один знімок на всі; транзакція лише для читання на цьому
@@ -992,8 +1076,10 @@ export async function createCommandRuntime(
     structuredClone(runtimeCatalogSchema.parse(options.catalog))
   )
   const modules = options.objectModules ?? {}
-  if (modules !== "none") checkModules(catalog, modules)
-  const objectModules = modules === "none" ? {} : modules
+  const checked =
+    modules === "none"
+      ? { objectModules: {}, reportModules: undefined }
+      : checkModules(catalog, modules)
   const maxAttempts = limitSchema.parse(options.maxAttempts) ?? 3
   const maxDepth = limitSchema.parse(options.maxDepth) ?? 8
   const readTimeout =
@@ -1020,7 +1106,7 @@ export async function createCommandRuntime(
   const state = await inCall(
     sink,
     () =>
-      start(options.database, options, catalog, objectModules, {
+      start(options.database, options, catalog, checked, {
         maxAttempts,
         maxDepth,
         maxBatch,
@@ -1064,7 +1150,7 @@ async function start(
   database: CommandDatabase,
   options: Pick<CommandRuntimeOptions, "defer" | "readFallback">,
   catalog: RuntimeCatalog,
-  objectModules: Readonly<Record<string, ObjectModule<object>>>,
+  modules: Pick<RuntimeState, "objectModules" | "reportModules">,
   limits: Limits
 ): Promise<RuntimeState> {
   const roles = {
@@ -1090,7 +1176,7 @@ async function start(
   const state: RuntimeState = {
     database,
     catalog,
-    objectModules,
+    ...modules,
     defer: options.defer,
     ...limits,
     readRoles: {
@@ -1965,7 +2051,8 @@ async function readParts(
 /**
  * Звіт (спека звітів §5.4 «Виконання»): та сама оболонка, роль, бюджет і подія
  * журналу, що в {@link readParts}. Суд, моменти періоду й числа — один знімок;
- * кожен наступний оператор над ним іде тут же, до кінця тіла.
+ * кожен наступний оператор над ним іде тут же, до кінця тіла. Поле, яке рахує код
+ * застосунку, міняє лише режим оболонки: код потребує кадру, годинника й відкату.
  */
 async function report(
   state: RuntimeState,
@@ -1979,33 +2066,50 @@ async function report(
   const role = readRoleFor(state, session)
   const resolved = prepareReport(state.catalog, checkedKind(session), request)
   if ("error" in resolved) throw new CommandFailure(resolved.error)
-  const result = await inTransaction(
-    state,
-    "snapshot",
-    { claims, role },
-    async ({ send }) => {
-      const run: ReadStatementRunner = async (statement, target) =>
-        (await send(statement, { kind: "read", object: target })).rows
-      const access = await judgeReport(resolved, run)
-      if ("error" in access) return access
-      const moments = await reportMoments(state.catalog, resolved, access, run)
-      const documents = await documentMoments(
-        state.catalog,
-        resolved,
-        access,
-        moments,
-        run
-      )
-      return reportResult(
-        state.catalog,
-        resolved,
-        access,
-        moments,
-        documents,
-        run
-      )
-    }
-  ).then(valueOrThrow)
+  const { catalog } = state
+  /** Тіло звіту; `counted` дає ту саму форму зі значеннями полів із коду. */
+  const formed = async (
+    send: Send,
+    counted: (
+      access: ReportAccess,
+      moments: ReportMoments,
+      run: ReadStatementRunner
+    ) => Promise<ResolvedReport | { error: CommandError }>
+  ) => {
+    const run: ReadStatementRunner = async (statement, target) =>
+      (await send(statement, { kind: "read", object: target })).rows
+    const access = await judgeReport(resolved, run)
+    if ("error" in access) return access
+    const moments = await reportMoments(catalog, resolved, access, run)
+    const documents = await documentMoments(
+      catalog,
+      resolved,
+      access,
+      moments,
+      run
+    )
+    const whole = await counted(access, moments, run)
+    if ("error" in whole) return whole
+    return reportResult(catalog, whole, access, moments, documents, run)
+  }
+  const config = { claims, role }
+  const module = reportModuleOf(state, resolved)
+  const result = valueOrThrow(
+    module === undefined
+      ? await inTransaction(state, "snapshot", config, ({ send }) =>
+          formed(send, async () => resolved)
+        )
+      : await inTransaction(state, "codeSnapshot", config, (tx) => {
+          tx.act =
+            typeof session.act?.sub === "string"
+              ? { sub: session.act.sub }
+              : undefined
+          tx.actClaim = hasActClaim(claims)
+          return formed(tx.send, (access, moments, run) =>
+            withComputedValues(tx, module, resolved, access, moments, run)
+          )
+        })
+  )
   // Відмова без помилки бази транзакції не рве, як і в частини читання.
   if ("error" in result) throw new CommandFailure(result.error)
   return result

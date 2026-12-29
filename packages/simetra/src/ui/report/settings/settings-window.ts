@@ -16,9 +16,8 @@ import {
 } from "simetra/model"
 import { draftOwner, type MessageKey } from "simetra/ui/model"
 import { QuestionDialog } from "../../card/question-dialog"
-import { useCatalogIndex } from "../../catalog"
 import { useExitQuestion } from "../../exit-question"
-import { useTexts } from "../../messages"
+import { useTextOptions, useTexts } from "../../messages"
 import { Button } from "../../primitives/button"
 import { Dialog } from "../../primitives/dialog"
 import { Tabs } from "../../primitives/tabs"
@@ -34,6 +33,7 @@ import {
   withRuleAt,
   setStructure,
   type LookRule,
+  type RulesPlace,
   type SettingsDraft,
 } from "./settings-draft"
 import { settingsRefusals } from "./settings-refusals"
@@ -56,7 +56,7 @@ import {
   type StructureItem,
 } from "./structure"
 import { StructureTree } from "./structure-tree"
-import { Note, useTableNames } from "./tab-parts"
+import { Note, useReportOf, useTableNames } from "./tab-parts"
 import { useFieldChoices, useStructureFaces } from "./use-structure"
 
 const PART_TABS = ["filters", "measures", "order", "format"]
@@ -73,11 +73,11 @@ function useRefusals(
   { settings }: SettingsDraft
 ): readonly SettingsRefusal[] {
   const { message } = useTexts()
-  const catalog = useCatalogIndex()
+  const of = useReportOf({ entry })
+  const options = useTextOptions()
   return useMemo(
-    () =>
-      settingsRefusals({ report: entry, catalog }, settings, fixed, message),
-    [entry, catalog, settings, fixed, message]
+    () => settingsRefusals(of, settings, fixed, message, options),
+    [of, settings, fixed, message, options]
   )
 }
 
@@ -96,6 +96,8 @@ function insertTitle(insert: StructureInsert, item: StructureItem): MessageKey {
 /** What the window opens with, when an action on a cell opened it. */
 export interface SettingsStart {
   readonly rule: RuleStart
+  /** Where the rule goes: a table or a field with rules of its own. */
+  readonly at: RulesPlace
 }
 
 /**
@@ -132,6 +134,16 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     },
   }))
   const [draft, setDraft] = useState(initial)
+  /** Правило, з яким вікно відкрила дія, і пункт дерева, де воно стоятиме. */
+  const [asking, setAsking] = useState(
+    () =>
+      start && {
+        rule: start.rule,
+        key: structureKeyAt(initial.settings.parts, start.at),
+      }
+  )
+  const startOf = (key: string) =>
+    asking?.key === key ? asking.rule : undefined
   const [tab, setTab] = useState(start === undefined ? "filters" : "rules")
   const all = useRefusals(screen, draft)
   // Щойно додане ще не помилка: чого йому бракує, сказано на місці, а відмовою це
@@ -141,9 +153,9 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     setAsked(false)
   const refusals = isAsked ? all : all.filter((one) => one.isInPlace !== true)
   const names = useTableNames(screen, draft)
-  const [chosen, setChosen] = useState(REPORT_KEY)
-  const [partTab, setPartTab] = useState("measures")
-  const [fieldTab, setFieldTab] = useState("order")
+  const [chosen, setChosen] = useState(asking?.key ?? REPORT_KEY)
+  const [partTab, setPartTab] = useState(asking ? "format" : "measures")
+  const [fieldTab, setFieldTab] = useState(asking ? "format" : "order")
   /** Куди людина зараз добирає поле. */
   const [inserting, setInserting] = useState<StructureInsert>()
   const region = useRef<HTMLDivElement>(null)
@@ -183,10 +195,13 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const pending = waiting?.rule
   const pendingAt =
     (at: string): RulePending =>
-    (rule) =>
+    (rule) => {
+      // Додане чи стерте вдруге не починається, коли людина вернеться сюди.
+      if (rule === undefined && asking?.key === at) setAsking(undefined)
       setWaiting((now) =>
         rule !== undefined ? { at, rule } : now?.at === at ? undefined : now
       )
+    }
   const isChanged =
     // Порядок ключів не важить: поле, замінене туди й назад, — те саме.
     pending !== undefined || !sameValue(draft, initial)
@@ -213,7 +228,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
       "rules",
       "report.rules",
       createElement(RulesTab, {
-        ...{ screen, start: start?.rule, note: "report.rulesNote" },
+        ...{ screen, start: startOf(REPORT_KEY), note: "report.rulesNote" },
         rules: draft.look.format,
         onRules: (rules) => setDraft(setRules(draft, rules)),
         measures: measuresOf(draft, 0),
@@ -328,6 +343,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
                   ...{ tab: partTab, onTab: setPartTab, choices },
                   aside: aside.current,
                   titles: titles.current,
+                  start: startOf(item.key),
                   onPending: pendingAt(item.key),
                 })
               : item.kind === "field"
@@ -336,6 +352,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
                     ...{ name: chosenName, refusal: chosenRefusal },
                     ...{ tab: fieldTab, onTab: setFieldTab },
                     onInsert: () => setInserting("instead"),
+                    start: startOf(item.key),
                     onPending: pendingAt(item.key),
                   })
                 : createElement(SidePane, {
@@ -410,6 +427,14 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
               )
             )
             setChosen(next.selected)
+            const now = structureOf(next.parts).get(next.selected)
+            // Відбір заміненого поля лишився: його показуємо, а не лише діємо.
+            if (
+              inserting === "instead" &&
+              now?.kind === "field" &&
+              (now.field.filters ?? now.field.off) !== undefined
+            )
+              setFieldTab("filters")
             setInserting(undefined)
           },
           onClose: () => setInserting(undefined),

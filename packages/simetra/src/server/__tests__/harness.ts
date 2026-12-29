@@ -87,6 +87,17 @@ export const commandClaims = (
     ` 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS now`,
   params: [JSON.stringify(session), statement, lock, idle],
 })
+/** Налаштування режиму `codeSnapshot`: як у команди, а роль — останньою. */
+export const codeSnapshotSetup = (
+  role: string,
+  ...limits: Parameters<typeof commandClaims>
+) => {
+  const { text, params } = commandClaims(...limits)
+  return {
+    text: `${text}, pg_catalog.set_config('role', $5, true)`,
+    params: [...params, role],
+  }
+}
 /** `BEGIN` транзакції серверного читання: один знімок на всі частини. */
 export const READ_BEGIN = {
   text: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",

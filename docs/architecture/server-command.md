@@ -32,8 +32,12 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
 - Подію `filling` звірено в обидва боки з каталогом хоста: оголошено без функції
   (`object-modules.filling-missing`) чи функція без оголошення
   (`object-modules.filling-undeclared`) — старту немає.
+- Модуль звіту має ключ `Report.<name>` у тій самій мапі. Поля, які рахує код, і функції в `fields`
+  звірено в обидва боки (`checkReportModule`): поле без функції —
+  `object-modules.report-field-missing`, функція без поля — `object-modules.report-field-undeclared`.
 - `objectModules: "none"` — хост без коду застосунку (інструменти designer). Старт,
-  читання й запис — як без хуків; відмовляє лише `fill` об'єкта з `filling`.
+  читання й запис — як без хуків; відмовляє лише `fill` об'єкта з `filling` і звіт, який називає
+  поле з коду (`report-computed-host`, до бази).
 
 **Одна транзакція перевірки** (`inspect`, режим `start` —
 [server-transaction.md](server-transaction.md)). Відсутні ролі запиту й сховища,

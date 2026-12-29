@@ -262,12 +262,17 @@ function flowLayer(): Layer {
   }
 }
 
-/** `extend` дає тестові модель, більшу за спільну. */
+/** `extend` дає тестові модель, більшу за спільну, `code` — файли модулів. */
 export const heldFlowTarget = (
-  extend: (flow: Layer) => Layer = (flow) => flow
+  extend: (flow: Layer) => Layer = (flow) => flow,
+  code: Readonly<Record<string, string>> = {}
 ) =>
   heldTarget(
-    () => policyDomain(extend(flowLayer()), principalsLayer()),
+    () =>
+      new Map([
+        ...policyDomain(extend(flowLayer()), principalsLayer()),
+        ...Object.entries(code),
+      ]),
     async () => ({})
   )
 

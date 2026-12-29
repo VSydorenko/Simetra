@@ -36,6 +36,8 @@ These tools form no reports. An agent of the application does it with its own to
 `describe` and `report`. A field the report does not declare it names by a path
 `<dimension id>/<attribute id>/…`: `describe` of the report gives the first ids
 (`roots`) and the rule (`path`), `describe` of an object the `id` of its attributes.
+A field of the tree it sends may have `order` and `filters` of its own: they act on the
+rows of that field, `filters` on everything inside it too, and the rows above count all.
 
 The owner turns them on by adding flags to the server's `args` in the MCP
 client config; `simetra init` does not add them, because the user and the
@@ -118,7 +120,7 @@ Groups give totals without reading the rows:
   name is `command.invalid` with `path` (`groupBy.<i>.attribute`, `sum.<i>`),
   and reason `lazy` for a lazy attribute.
 - Groups come whole or the read is refused with `command.invalid`, reason
-  `too-many-groups`, past 1000 groups: narrow `where` or group by fewer
+  `too-many-groups`, past 1000 groups (5000 for `ctx.read` in a module): narrow `where` or group by fewer
   attributes. There is no order, offset or limit: sort the result yourself.
 - `key` holds the grouped values as a row would, `null` being a group of its
   own. `count` is exact, without the cap of a count. `sum` comes only when

@@ -343,7 +343,7 @@ it("id приходять малими за типом реквізиту, те�
   })
 })
 
-describe("`ctx.read` бере довгі переліки", () => {
+describe("`ctx.read` бере довгі переліки й більше груп", () => {
   const many = (n: number) => Array.from({ length: n }, () => OTHER)
   const query = (attribute: string, value: unknown[]) => ({
     object: ORDER,
@@ -371,6 +371,43 @@ describe("`ctx.read` бере довгі переліки", () => {
         o.runtime.read(session, { ...query("link", many(201)), limit: 1 })
       )
     ).toMatchObject({ code: "command.invalid", path: "where.value" })
+  })
+
+  // Мутації: межа входу одна на всіх; у журналі немає межі груп.
+  it("групи: з мережі 1 000, у хуку 5 000, одна понад межу — відмова", async () => {
+    const query = { object: ORDER, groupBy: [{ attribute: "code" }] }
+    const answered = (n: number) =>
+      ran(
+        update(),
+        async ({ ctx }) => {
+          expect((await ctx.read(query)).groups).toHaveLength(n)
+        },
+        (text, params) =>
+          text.includes(" AS key,")
+            ? {
+                rows: Array.from({ length: n }, (_, i) => ({
+                  key: JSON.stringify({ code: `c${i}` }),
+                  n: "1",
+                })),
+              }
+            : answers(text, params)
+      )
+    const refused = {
+      ...{ code: "command.invalid", path: "groupBy" },
+      reason: "too-many-groups",
+    }
+
+    const small = await answered(1_001)
+    await small.result
+    expect(await failureOf(small.runtime.read(session, query))).toMatchObject(
+      refused
+    )
+    await (
+      await answered(5_000)
+    ).result
+    const big = await answered(5_001)
+    expect(await failureOf(big.result)).toMatchObject(refused)
+    expect(JSON.stringify(recordsOf(big.log))).toContain("up to 5000 groups")
   })
 
   it("поліморфне посилання лишається при 200", async () => {

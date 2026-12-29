@@ -130,6 +130,7 @@ const REF_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
   "constant.allowedType",
   "customTable.foreignKey",
   "component.parameterRef",
+  "report.computedRef",
 ])
 
 /**

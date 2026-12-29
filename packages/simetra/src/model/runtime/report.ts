@@ -85,7 +85,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 6
+export const REPORT_FORM_VERSION = 7
 
 type Path = (string | number)[]
 
@@ -1303,7 +1303,8 @@ export function refusedReportSettings(
         .flatMap(({ at, filters = [] }) =>
           filters.flatMap(({ where }, i) =>
             badLeaves(where, [...at, "filters", i, "where"], (leaf) =>
-              standardOf(leaf.attribute as string) === "recorder"
+              typeof leaf.attribute === "string" &&
+              standardOf(leaf.attribute) === "recorder"
                 ? "attribute"
                 : undefined
             )

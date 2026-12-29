@@ -27,7 +27,7 @@ import {
 } from "./settings-tabs"
 import type { StructureItem } from "./structure"
 import { Note, PlaceRefusal, Refusals } from "./tab-parts"
-import { RulesTab, type RulePending } from "./rules-tab"
+import { RulesTab, type RulePending, type RuleStart } from "./rules-tab"
 
 /*
  * Нижня частина вікна: налаштування того, що вибрано в дереві. Чого не задано, те
@@ -61,6 +61,7 @@ export function PartPane(
     choices: FieldChoices
     /** Own measures and order switched off while the window is open, by the key of the part. */
     aside: Map<string, PartAside>
+    start: RuleStart | undefined
     onPending: RulePending
   }
 ): ReactElement {
@@ -232,6 +233,7 @@ export function PartPane(
           ...{ id: "format", title: message("report.rules") },
           content: createElement(RulesTab, {
             ...{ screen, note: "report.placeRules", onPending },
+            start: props.start,
             rules: rulesOf(part),
             onRules: (rules) => onChange(setPartRules(draft, at, rules)),
             measures: measuresOf(draft, at),

@@ -12,7 +12,7 @@ import { Tabs } from "../../primitives/tabs"
 import { filterAttribute } from "../record-names"
 import type { FieldChoices } from "./field-choice"
 import { FilterLines } from "./filter-lines"
-import { RulesTab, type RulePending } from "./rules-tab"
+import { RulesTab, type RulePending, type RuleStart } from "./rules-tab"
 import {
   measuresOf,
   rulesOf,
@@ -130,6 +130,7 @@ export function FieldPane(
     tab: string
     onTab(this: void, tab: string): void
     onInsert(this: void): void
+    start: RuleStart | undefined
     onPending: RulePending
   }
 ): ReactElement {
@@ -206,7 +207,7 @@ export function FieldPane(
             },
             onRules: (rules) => set({ format: [...rules] }),
             measures: measuresOf(draft, item.at),
-            onPending: props.onPending,
+            ...{ start: props.start, onPending: props.onPending },
           }),
         },
       ],

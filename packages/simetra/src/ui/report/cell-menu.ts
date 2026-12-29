@@ -51,7 +51,7 @@ import { shownRows } from "./screen-filters"
 import { fieldRefusal } from "./settings/field-refusal"
 import { OtherField } from "./settings/other-field"
 import { STYLE_WORDS, type RuleStart } from "./settings/rules-tab"
-import type { LookRule } from "./settings/settings-draft"
+import type { LookRule, RulesPlace } from "./settings/settings-draft"
 import { structureKeyAt, withKeys } from "./settings/structure"
 import { groupWords, type SheetContext } from "./sheet-part"
 import { columnTitle } from "./report-sheet"
@@ -149,9 +149,9 @@ export function useCellMenu(
   fixed: NonNullable<ReportSettings["filters"]> = [],
   format?: {
     /** Adds the rule, or takes the same one away. */
-    toggle(this: void, rule: LookRule): void
+    toggle(this: void, rule: LookRule, at: RulesPlace): void
     /** Opens the settings with a rule about a number. */
-    ask(this: void, rule: RuleStart): void
+    ask(this: void, rule: RuleStart, at: RulesPlace): void
   }
 ): {
   readonly menuOf: ReportSheetProps["menuOf"]
@@ -246,12 +246,12 @@ export function useCellMenu(
     ...{ part: Number(part.key), col: part.columns[column ?? -1]?.node ?? [] },
     row: column === undefined ? row.node.slice(0, path.length) : row.node,
   })
-  const heldBy = (press: SheetPress) => {
+  const wayOf = (press: SheetPress) => {
     const { part, row, col } = placeAt(press)
-    return reportHeldFields(
-      reportPlace(applied!.settings, part, row, col).filters
-    )
+    return [part, row, col] as const
   }
+  const heldBy = (press: SheetPress) =>
+    reportHeldFields(reportPlace(applied!.settings, ...wayOf(press)).filters)
   const drillBy = (press: SheetPress, group: ReportDrillGroup) =>
     reportDrillSettings({
       ...{ ...place(press.path), ...placeAt(press) },
@@ -421,7 +421,12 @@ export function useCellMenu(
   /** «Оформити»: число — правилом із межею, назва групи — правилом «дорівнює». */
   const stylesOf = (press: SheetPress): SheetMenuItem[] => {
     const { path, column, part, row } = press
-    if (format === undefined || press.cell?.type === "missing") return []
+    if (
+      format === undefined ||
+      applied === undefined ||
+      press.cell?.type === "missing"
+    )
+      return []
     const last = path.at(-1)
     const value = column === undefined ? undefined : row.valueAt(column)
     const own = last && columns.get(last.field)
@@ -430,6 +435,12 @@ export function useCellMenu(
       column !== undefined || own === undefined || last?.step !== undefined
         ? undefined
         : (reportKeyCondition(last!, own) as LookRule["when"] | undefined)
+    // Діє останнє правило, а своє поля чи таблиці стоїть після спільних: нове стає
+    // поруч із ним, інакше натиск нічого не змінив би.
+    const at: RulesPlace =
+      reportPlace(applied.settings, ...wayOf(press))
+        .at.format.at(-1)
+        ?.slice(0, -2) ?? []
     return branch(
       "style",
       message("report.styleBy"),
@@ -438,11 +449,12 @@ export function useCellMenu(
         const onSelect =
           value !== undefined
             ? () =>
-                format.ask({
-                  ...{ measure: part.columns[column!]!.measure, value, style },
-                })
+                format.ask(
+                  { measure: part.columns[column!]!.measure, value, style },
+                  at
+                )
             : when !== undefined
-              ? () => format.toggle({ when, style })
+              ? () => format.toggle({ when, style }, at)
               : undefined
         return onSelect === undefined
           ? []

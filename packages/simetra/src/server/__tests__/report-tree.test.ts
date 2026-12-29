@@ -439,6 +439,164 @@ describe("what a part has of its own", () => {
   })
 })
 
+describe("what a field has of its own", () => {
+  const by = (attribute: string, direction: "asc" | "desc" = "desc") => [
+    { by: attribute, direction },
+  ]
+  const closing = () => measure("closing")
+  const over = (value: string) => ({
+    where: { attribute: closing(), op: "gt" as const, value },
+  })
+  const { company, item } = {
+    company: (own: Partial<ReportNode>, ...rows: ReportNode[]) => ({
+      ...node("company", ...rows),
+      ...own,
+    }),
+    item: (own: Partial<ReportNode> = {}) => ({ ...node("item"), ...own }),
+  }
+  const pair = (one: string, inside: string, value: string): Row => [
+    { company: one, item: inside },
+    value,
+  ]
+  /** `A` — 10 з 6, 3 і 1; `B` — 4 з 9 і −5. */
+  const rows: Row[] = [
+    [{}, "14"],
+    [{ company: A }, "10"],
+    [{ company: B }, "4"],
+    ...[pair(A, A, "1"), pair(A, B, "6"), pair(A, C, "3")],
+    ...[pair(B, A, "-5"), pair(B, C, "9")],
+  ]
+  const shown = async (
+    part: ReportSettings["parts"][number],
+    change: Partial<ReportSettings> = {}
+  ) => {
+    const { result } = await formed(
+      [part],
+      [[["company", "item"], rows]],
+      change
+    )
+    return sheet(result)
+  }
+  const keysOf = async (...args: Parameters<typeof shown>) =>
+    (await shown(...args)).rows.map(([, key]) => key)
+
+  // Мутації: порядок поля йде вглиб; порядок частини лишається й у полі.
+  it("an order is of the rows of the field alone, instead of the order above", async () => {
+    const order = by(closing())
+    expect(await keysOf({ rows: [company({}, item())] }, { order })).toEqual([
+      ...["", "1", "1/2", "1/3", "1/1"],
+      ...["2", "2/3", "2/1"],
+    ])
+    expect(
+      await keysOf(
+        { rows: [company({ order: by(closing(), "asc") }, item())] },
+        { order }
+      )
+    ).toEqual(["", "2", "2/3", "2/1", "1", "1/2", "1/3", "1/1"])
+    expect(
+      await keysOf(
+        { rows: [company({}, item({ order: by(closing(), "asc") }))] },
+        { order }
+      )
+    ).toEqual(["", "1", "1/1", "1/3", "1/2", "2", "2/1", "2/3"])
+  })
+
+  // Мутація: колонку впорядковує порядок частини.
+  it("so is the order of a field of columns", async () => {
+    const headsOf = async (own: Partial<ReportNode>) => {
+      const period = field("month").field
+      const { result } = await formed(
+        [
+          {
+            rows: [],
+            cols: [node("company", { ...node("month"), ...own })],
+            order: by(period, "asc"),
+          },
+        ],
+        [
+          [
+            ["company", "month"],
+            [
+              [{}, "3"],
+              [{ company: A }, "3"],
+              [{ company: A, month: JAN }, "1"],
+              [{ company: A, month: FEB }, "2"],
+            ],
+          ],
+        ]
+      )
+      return sheet(result).columns.map(([, key]) => key)
+    }
+    expect(await headsOf({})).toEqual(["", "1", `1/${JAN}`, `1/${FEB}`])
+    expect(await headsOf({ order: by(field("month").field) })).toEqual([
+      ...["", "1", `1/${FEB}`, `1/${JAN}`],
+    ])
+  })
+
+  // Мутації: рядок лишається над показаним, як за відбору частини; відбір поля
+  // судить і рядки під ним; батько без рядків відпадає.
+  it("a filter by a measure drops rows of the field with all under them, and no number changes", async () => {
+    expect(
+      (await shown({ rows: [company({ filters: [over("5")] }, item())] })).rows
+    ).toEqual([
+      ["", "", "14"],
+      ["0", "1", "10"],
+      ["0.0", "1/1", "1"],
+      ["0.0", "1/2", "6"],
+      ["0.0", "1/3", "3"],
+    ])
+    expect(
+      (await shown({ rows: [company({}, item({ filters: [over("6")] }))] }))
+        .rows
+    ).toEqual([
+      ["", "", "14"],
+      ["0", "1", "10"],
+      ["0", "2", "4"],
+      ["0.0", "2/3", "9"],
+    ])
+    expect(
+      await keysOf({ rows: [company({ filters: [over("99")] }, item())] })
+    ).toEqual([""])
+  })
+
+  // Мутація: відбір частини судить раніше, і батька тримає вже відкинутий рядок.
+  it("a filter of the part judges what the filters of the fields left", async () => {
+    const part = (own: Partial<ReportNode>) => ({
+      rows: [company({}, item(own))],
+      filters: [over("5")],
+    })
+    expect(await keysOf(part({}))).toEqual(["", "1", "1/2", "2", "2/3"])
+    const under = { attribute: closing(), op: "lt" as const, value: "9" }
+    expect(await keysOf(part({ filters: [{ where: under }] }))).toEqual([
+      ...["", "1", "1/2"],
+    ])
+  })
+
+  it("its measure is counted and has no column", () => {
+    const resolved = prepareReport(catalog, "user", {
+      report: report().id,
+      settings: {
+        variant: report().variants[0]!.id,
+        period: { from: null, to: null },
+        measures: [measure("opening")],
+        parts: [
+          { rows: [item({ filters: [over("1")] })] },
+          { rows: [item({ order: by(closing()) })] },
+          { rows: [item()] },
+        ],
+      },
+    })
+    if ("error" in resolved) throw new Error(JSON.stringify(resolved.error))
+    expect(resolved.parts.map(({ acting }) => acting)).toEqual([
+      ...[[closing()], [closing()], []],
+    ])
+    expect(
+      resolved.parts.map(({ measures }) => measures.map(({ name }) => name))
+    ).toEqual([["opening", "closing"], ["opening", "closing"], ["opening"]])
+    expect(resolved.parts[0]!.shown).toEqual([measure("opening")])
+  })
+})
+
 it("columns are a tree too: a child stands under its parent, siblings one after another", async () => {
   const { result } = await formed(
     [{ rows: [], cols: [node("company", node("item"), node("month"))] }],

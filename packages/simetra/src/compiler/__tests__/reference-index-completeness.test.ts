@@ -10,6 +10,7 @@ import {
 } from "simetra/model"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import { kitchenSink } from "./fixtures/kitchen-sink"
+import { reportComputedFiles } from "./fixtures/report-computed"
 import { reportPathFiles } from "./fixtures/report-path"
 import { REPORT_FILE, stockReportFiles } from "./fixtures/stock-report"
 import { catalog, metaFiles, project, uuid } from "./helpers"
@@ -326,11 +327,19 @@ function missing(
   )
 }
 
+/** Шлях до об'єкта з двох імен і посилання в типі значення. */
+const computedFiles = () =>
+  reportComputedFiles({
+    ...{ of: ["item", "itemItem"] },
+    type: { type: "Ref", ref: { kind: "Catalog", name: "Partner" } },
+  })
+
 const FIXTURES: [string, () => Map<string, string>][] = [
   ["reference domain", readReferenceDomain],
   ["kitchen sink", kitchenSink],
   ["stock report", stockReportFiles],
   ["report path", reportPathFiles],
+  ["report computed by code", computedFiles],
 ]
 
 describe("reference index completeness", () => {

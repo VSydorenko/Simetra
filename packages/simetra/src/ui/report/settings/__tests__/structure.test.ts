@@ -204,19 +204,32 @@ it("a field replaced there and back is written as it was", () => {
   )
 })
 
-it("another field in the place of one is ordered by itself where the old one was", () => {
+// Мутації: порядок чи правило за заміненим полем лишились; відбір зник.
+it("another field in the place of one drops the order and the rules by the old one; the filters stay", () => {
+  const [a, b, f] = ["a", "b", "f"].map((name) => FIELD[name]!)
   const order = [
-    { by: FIELD["a"]!, direction: "desc" as const },
-    { by: FIELD["f"]!, direction: "asc" as const },
+    { by: a!, direction: "desc" as const },
+    { by: f!, direction: "asc" as const },
   ]
-  const parts = withKeys([{ rows: [{ field: FIELD["a"]!, order }] }])
-  const at = structureOf(parts).get(REPORT_KEY)!.children[0]!
-  const [key] = structureOf(parts).get(at)!.children
-  const next = structureWith(parts, key!, "instead", { field: FIELD["b"]! })!
-  expect(next.parts[0]!.rows[0]!.order).toEqual([
-    { by: FIELD["b"], direction: "desc" },
-    order[1],
-  ])
+  const rule = (attribute: string) => ({
+    when: { attribute, op: "eq" as const, value: "x" },
+    style: "red" as const,
+  })
+  const filters = [{ where: { attribute: a!, op: "eq" as const, value: "x" } }]
+  const own = { order, filters, format: [rule(a!), rule(f!)] }
+  const replaced = (node: ReportNode, field: string) => {
+    const parts = withKeys([{ rows: [node] }])
+    const at = structureOf(parts).get(REPORT_KEY)!.children[0]!
+    const [key] = structureOf(parts).get(at)!.children
+    const next = structureWith(parts, key!, "instead", { field })!
+    return withoutKeys(next.parts)[0]!.rows[0]
+  }
+  expect(replaced({ field: a!, ...own }, b!)).toEqual({
+    ...{ field: b, filters, order: [order[1]], format: [rule(f!)] },
+  })
+  expect(replaced({ field: a!, order: [order[0]!] }, b!)).toEqual({ field: b })
+  // Те саме поле свого не губить.
+  expect(replaced({ field: a!, ...own }, a!)).toEqual({ field: a, ...own })
 })
 
 it("the keys are not in the settings: text and data are the same as without them", () => {

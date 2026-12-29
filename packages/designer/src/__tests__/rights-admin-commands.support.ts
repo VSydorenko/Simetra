@@ -54,6 +54,7 @@ import {
   signUp,
 } from "../../../simetra/test/support"
 import {
+  endPool,
   heldResource,
   recordingDatabase,
   seedUnderMaintenance,
@@ -258,7 +259,7 @@ export const heldLogin = (url: () => string) =>
         try {
           await use({ direct })
         } finally {
-          await direct.end()
+          await endPool(direct)
         }
       }
     )

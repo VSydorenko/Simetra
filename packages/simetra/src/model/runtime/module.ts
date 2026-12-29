@@ -107,10 +107,13 @@ export interface HookContext {
    */
   run(operation: HookOperation): Promise<Record<string, unknown> | null>
   /**
-   * Reads under the command role with the user's claims, in the command's
-   * transaction: object forms and register forms. `in` takes up to
+   * Reads with the user's claims in the transaction of the hook: under the
+   * command role in a command and in `filling`, under the role of the request in
+   * the code of a report field. Object forms and register forms. `in` takes up to
    * `TABULAR_LINES_MAX` values (200 for a polymorphic reference), and `limit`
    * up to as many rows: one read finds the rows for all lines of a document.
+   * `groupBy` gives up to as many groups; more are refused with
+   * `too-many-groups`, never cut.
    */
   read<Q extends ServerReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**
@@ -426,3 +429,64 @@ export function defineObjectModule<E extends object>(
 ): ObjectModule<E> {
   return module
 }
+
+/**
+ * What the code of a report field may do: read, and nothing else. The report is
+ * one read-only snapshot, so `ctx` has no method that writes, refuses or starts
+ * another operation.
+ *
+ * `read` gives only the rows the person may read, a pinned agent only those of
+ * its scopes. It may give more than the report shows: a scope the person reads
+ * without the right to use this report there. `at()` without a value is the
+ * "now" of the report, the same for every field.
+ */
+export type ReportFieldContext = Pick<
+  HookContext,
+  "user" | "act" | "read" | "at" | "diagnose"
+>
+
+/**
+ * Gives the value of a report field for each object: a map from `id` to the
+ * value, of the type `computed.type` declares.
+ *
+ * **The value of an object depends on that object alone.** `ids` only says whom
+ * the report asks about: it is not the whole, and it is narrower in a drill-down
+ * and for a person with fewer rights. So never compare the `ids` with each
+ * other: for a class ABC read the turnover of all objects with `ctx.read` and
+ * rank by that. The function gets neither the period nor the filters of the
+ * report, because a value that followed them would differ between a cell and its
+ * drill-down: choose a period of your own, such as the last 12 months from
+ * `ctx.at()`.
+ *
+ * `ids` has no repeats and only objects the person may read, at most
+ * `REPORT_COMPUTED_OBJECTS_MAX`; one `ctx.read` with `in` takes them all. An
+ * object without a key in the map, or with `null`, has an empty value. A key
+ * outside `ids` or a value of another type fails the report. The person sees the
+ * value as it is: return nothing that is closed to them.
+ */
+export type ReportFieldFunction = (args: {
+  ctx: ReportFieldContext
+  ids: readonly string[]
+}) => ReadonlyMap<string, unknown> | Promise<ReadonlyMap<string, unknown>>
+
+/** The code of a report: one function for each field with `computed`, by its name. */
+export interface ReportModule {
+  fields: Readonly<Record<string, ReportFieldFunction>>
+}
+
+/** Keys a report module may define. */
+export const REPORT_MODULE_KEYS = ["fields"] as const
+
+/** Types the module of a report, `<Name>.module.ts` beside it; returns it as is. */
+export function defineReportModule(module: ReportModule): ReportModule {
+  return module
+}
+
+/**
+ * The modules of an application, keyed `"<kind>.<name>"`: of the objects and of
+ * the reports (`"Report.<name>"`). The generated `object-modules.server.ts` has
+ * this map.
+ */
+export type ObjectModules = Readonly<
+  Record<string, ObjectModule<object> | ReportModule>
+>

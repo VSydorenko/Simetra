@@ -41,6 +41,7 @@ import {
   type Layer,
 } from "../../../simetra/test/support"
 import {
+  endPool,
   commandRefusal as refusal,
   committed,
   heldResource,
@@ -162,7 +163,7 @@ export const heldLogin = (url: () => string, label: string) =>
         try {
           await use({ login, direct })
         } finally {
-          await direct.end()
+          await endPool(direct)
         }
       },
       label

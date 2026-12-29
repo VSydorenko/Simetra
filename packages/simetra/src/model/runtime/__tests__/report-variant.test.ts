@@ -252,6 +252,25 @@ describe("what a gone field has of its own", () => {
   })
 
   // Мутація: своє в полі читають як є.
+  // Мутація: порожній порядок лишається й вимикає порядок частини.
+  it("an own order without a member left gives way to the one above, an empty one stays", () => {
+    const own = [{ by: SUM, direction: "asc" as const }]
+    const withOwn = (order: typeof own) => ({
+      ...BODY,
+      settings: {
+        ...BODY.settings,
+        parts: [{ rows: [{ field: CLIENT, order }], order }],
+      },
+    })
+    const report = reportOf(FIELDS, [MEASURES[1]!])
+    const { settings, gone } = read(report, COLUMNS, withOwn(own))
+    expect(settings.parts).toEqual([{ rows: [{ field: CLIENT }] }])
+    expect(gone).toContain(SUM)
+    expect(read(report, COLUMNS, withOwn([])).settings.parts).toEqual([
+      { rows: [{ field: CLIENT, order: [] }], order: [] },
+    ])
+  })
+
   it("a gone member leaves the order, the look and the switched off filters of a field", () => {
     const columns = lacking(MANAGER, DAY)
     const node = {
@@ -382,7 +401,7 @@ describe("a replaced one", () => {
     ])
     expect([moved.stuck, moved.gone]).toEqual([[], []])
     const lost = read(reportOf(FIELDS, [MEASURES[1]!]), undefined, body)
-    expect(lost.settings.parts[0]!.order).toEqual([])
+    expect(lost.settings.parts[0]).not.toHaveProperty("order")
     expect(lost.stuck).toEqual(own.filters)
   })
 

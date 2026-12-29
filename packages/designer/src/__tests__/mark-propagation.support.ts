@@ -26,6 +26,7 @@ import {
 } from "../../../simetra/test/support"
 import { REQUEST_ROLE } from "./command-runtime.support"
 import {
+  endPool,
   committed,
   heldResource,
   seedMarker,
@@ -116,7 +117,7 @@ export async function withRuntime<T>(
       })
     )
   } finally {
-    await pool.end()
+    await endPool(pool)
   }
 }
 
