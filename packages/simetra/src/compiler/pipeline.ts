@@ -1244,15 +1244,6 @@ export async function runStages(
         plpgsql,
       })
     : []
-  const adoptedReferences = adoptedReferenceTargets(catalogCommands)
-  diagnostics = sortDiagnostics([
-    ...diagnostics,
-    ...checkAdoptedReferences(
-      adoptedReferences,
-      sql.units,
-      (id) => stage1.objects.find((o) => o.id === id)?.file ?? ""
-    ),
-  ])
   const registerWrites = rightsFunctions
     ? registerWriteContracts({
         access,
@@ -1263,6 +1254,18 @@ export async function runStages(
         attributeCase: stage1.project.naming.attributeCase,
       })
     : []
+  const adoptedReferences = adoptedReferenceTargets([
+    ...catalogCommands,
+    ...registerWrites,
+  ])
+  diagnostics = sortDiagnostics([
+    ...diagnostics,
+    ...checkAdoptedReferences(
+      adoptedReferences,
+      sql.units,
+      (id) => stage1.objects.find((o) => o.id === id)?.file ?? ""
+    ),
+  ])
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією самою
   // умовою, що ядро: сигнали шле лише воно (реалтайм «Ядро команди»). Першими:
   // ядро об'єкта кличе `simetra.signal`, а ядро запису регістра й функції

@@ -17,6 +17,7 @@ import {
 import { POLICY_SHELL } from "../../src/compiler/__tests__/fixtures/policy-function"
 import { acceptDebt, uuid } from "../../src/compiler/__tests__/helpers"
 import { signUp } from "./auth"
+import { writeAs } from "./register-write.support"
 import { claimsFor, commandAs, queryAs, type Refusal } from "./connection"
 import {
   assignmentRow,
@@ -146,6 +147,22 @@ const layer = (): Layer => ({
       },
     ],
   }),
+  // FK довідника на `Binder` складений, тож ядро об'єкта скоупу не читає, а ядро
+  // запису регістра читає завжди
+  "information-registers/BinderNote/BinderNote.meta.json": {
+    id: uuid(9770),
+    kind: "InformationRegister",
+    name: "BinderNote",
+    physicalName: "binder_note",
+    kindLabel: "binder_note",
+    scope: "org",
+    dimensions: [
+      refAttribute(9771, "binder", "binder_id", {
+        kind: "CustomTable",
+        name: "Binder",
+      }),
+    ],
+  },
   [ROLE_FILE("MemoWriter")]: role(
     MEMO_WRITER_ID,
     "MemoWriter",
@@ -158,6 +175,11 @@ const layer = (): Layer => ({
           "any"
         ),
         grant(objects(["Catalog", "Memo"]), ["create"], "any"),
+        grant(
+          objects(["InformationRegister", "BinderNote"]),
+          ["read", "append", "write"],
+          "any"
+        ),
       ],
     }
   ),
@@ -328,6 +350,25 @@ describe("scope of a single reference in the command core", () => {
     ).toEqual(INVALID("vault_id"))
   })
 
+  it("a register record references a visible row of its own tenant", async () => {
+    const write = async (user: string, binder: string) => {
+      const result = await writeAs(tx.client(), id(user), {
+        filter: { org_id: id("A") },
+        records: [{ binder_id: id(binder) }],
+        mode: "merge",
+        table: "binder_note",
+      })
+      return "rows" in result ? "saved" : result
+    }
+    expect(await write("both", "binder@A")).toBe("saved")
+    // `both` рядок B бачить, `single` — ні: відмова та сама
+    for (const user of ["both", "single"])
+      expect(await write(user, "binder@B")).toMatchObject({
+        code: COMMAND_CORE_ERRORS.invalid.errcode,
+        message: COMMAND_CORE_ERRORS.invalid.message,
+      })
+  })
+
   it("the command role reads only the columns the check names", async () => {
     const { rows } = await tx.client().query<{ c: string }>(
       `SELECT c.oid::regclass || '.' || a.attname AS c
@@ -336,9 +377,11 @@ describe("scope of a single reference in the command core", () => {
          AND has_column_privilege('simetra_command', c.oid, a.attnum, 'SELECT')
        ORDER BY 1`
     )
-    // `binder` і `dossier` тримає складений FK, тож скоуп ядро не читає
+    // `dossier` тримає складений FK, тож скоуп ядро не читає; у `binder` його
+    // читає ядро регістра
     expect(rows.map((r) => r.c)).toEqual([
       "binder.id",
+      "binder.org_id",
       "dossier.id",
       "ledger.id",
       "ledger.org_id",

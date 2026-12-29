@@ -27,13 +27,16 @@ export interface AdoptedReferenceTarget {
   from: string[]
 }
 
-type Contracts = readonly Pick<
+/** Контракт ядра об'єкта чи регістра; ТЧ має лише об'єкт. */
+type Contracts = readonly (Pick<
   CatalogCommandContract,
-  "table" | "references" | "tabularSections"
->[]
+  "table" | "references"
+> &
+  Partial<Pick<CatalogCommandContract, "tabularSections">>)[]
 
 /**
- * Прийняті таблиці, видимість яких перевіряє ядро команд. Джерело — ті самі
+ * Прийняті таблиці, видимість яких перевіряють ядра команд об'єкта й
+ * запису регістра. Джерело — ті самі
  * контракти, з яких рендериться перевірка, тож грант і умова не розходяться.
  */
 export function adoptedReferenceTargets(
@@ -62,7 +65,7 @@ export function adoptedReferenceTargets(
   }
   for (const contract of contracts) {
     collect(contract.table, contract.references)
-    for (const section of contract.tabularSections)
+    for (const section of contract.tabularSections ?? [])
       collect(section.table, section.references)
   }
   return [...found]

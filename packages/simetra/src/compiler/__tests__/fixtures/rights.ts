@@ -1007,7 +1007,7 @@ export function scopeRootCarrier(): Layer {
   }
 }
 
-const REGION_NOTES_FILE =
+export const REGION_NOTES_FILE =
   "information-registers/RegionNotes/RegionNotes.meta.json"
 export const REGION_NOTES_TABLE = "region_notes"
 export const REGION_NOTES_ID = uuid(6730)

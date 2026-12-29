@@ -1,10 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { loadShapeParsers, tree } from "./fixtures/sql-shape"
 import {
+  REGION_NOTES_FILE,
   catalog,
   compileRights,
   policyDomain,
   refAttribute,
+  writableRegister,
   type Layer,
 } from "./fixtures/rights"
 import { acceptDebt, uuid } from "./helpers"
@@ -99,6 +101,21 @@ describe("grants of the command role that follow from a reference", () => {
 
   it("the same for a table without RLS", async () => {
     expect(await grantsOf(layer([REF], "off"))).toHaveLength(expected().length)
+  })
+
+  // Контракти регістрів окремі від контрактів об'єктів
+  it("the same for a reference of a register alone", async () => {
+    const files = { ...layer([]), ...writableRegister() }
+    files[REGION_NOTES_FILE] = {
+      ...files[REGION_NOTES_FILE],
+      attributes: [REF],
+    }
+    const grants = await grantsOf(files)
+    expect(grants).toHaveLength(expected().length)
+    expect(grants).toEqual(expect.arrayContaining(expected()))
+    expect((await unreadable(files)).map((d) => d.params?.references)).toEqual([
+      "region_notes.ledger_id",
+    ])
   })
 
   it("nothing without a reference", async () => {
