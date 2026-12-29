@@ -1997,12 +1997,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.recorder-balance": {
-    en: () => 'A balance needs a filter by "recorder" that holds one document',
+    en: () =>
+      'A balance needs a filter by "recorder" that holds one document for the whole report or part',
     uk: () =>
-      'Залишок вимагає відбору за "recorder", який закріплює один документ',
+      'Залишок вимагає відбору за "recorder", який закріплює один документ на весь звіт або частину',
     hint: {
-      en: 'The balance is taken at the moment of one document: write { "attribute": "recorder", "op": "eq", "value": … }, not under "or" or "not", or remove the measures with "opening" and "closing" and the formulas, order and filters over them.',
-      uk: 'Залишок береться на момент одного документа: пишіть { "attribute": "recorder", "op": "eq", "value": … } не під "or" чи "not" або приберіть показники з "opening" і "closing" та формули, порядок і відбори над ними.',
+      en: 'The balance is taken at the moment of one document: write { "attribute": "recorder", "op": "eq", "value": … }, not under "or" or "not", in "filters" of the variant or of the part, not of a field in "rows" or "cols", or remove the measures with "opening" and "closing" and the formulas, order and filters over them.',
+      uk: 'Залишок береться на момент одного документа: пишіть { "attribute": "recorder", "op": "eq", "value": … } не під "or" чи "not" і в "filters" варіанта або частини, а не поля в "rows" чи "cols", або приберіть показники з "opening" і "closing" та формули, порядок і відбори над ними.',
     },
   },
   "report.blocks-balance": {
@@ -2021,6 +2022,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "A filter by fields holds before the numbers are counted, a filter by measures after: write two members of filters, one with the conditions on fields and one with those on measures. The members are joined by and; an or between a field and a measure is not possible.",
       uk: "Відбір за полями діє до підрахунку чисел, а за показниками — після: пишіть два члени filters, один з умовами на поля, другий — на показники. Члени з'єднує «і»; «або» між полем і показником неможливе.",
+    },
+  },
+  "report.columns-measure": {
+    en: () => "A field of columns is filtered or ordered by a measure",
+    uk: () => "Поле колонок відібрано чи впорядковано за показником",
+    hint: {
+      en: 'A column has a number of its own in every row, so a measure neither hides nor orders columns: name a field here, or move the filter or the order to a field of "rows" or to the part.',
+      uk: 'Колонка має в кожному рядку своє число, тож показник колонок не ховає і не впорядковує: назвіть тут поле або перенесіть відбір чи порядок до поля в "rows" або до частини.',
     },
   },
   "report.variant-empty": {

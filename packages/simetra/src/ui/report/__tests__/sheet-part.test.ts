@@ -19,6 +19,7 @@ import {
   STORE,
   SUM,
   context,
+  keyPart,
   part,
 } from "./sheet-examples"
 
@@ -469,6 +470,128 @@ describe("the rules of the format", () => {
         result: { ...made.result, rows },
       })
     ).toEqual(["- - -", "- - -", "- -"])
+  })
+})
+
+// Мутації: правило поля діє й на вкладені; поле колонок — на весь рядок; правила
+// частини йдуть після власних; спільні не діють поруч із власними.
+describe("the rules of a part and of a field", () => {
+  const less = (
+    value: string,
+    style: SheetRule["style"],
+    attribute = QUANTITY
+  ) => ({
+    ...{ when: { attribute, op: "lt" as const, value }, style },
+  })
+  const is = (
+    [attribute, name]: [string, string],
+    style: SheetRule["style"]
+  ): SheetRule => {
+    const { value } = keyPart(attribute, name)
+    const operand = value.type === "ref" ? value.id : name
+    return { when: { attribute, op: "eq", value: operand }, style }
+  }
+  const painted = (
+    made: ReturnType<typeof part>,
+    { format = [], shared = [] }: Record<string, SheetRule[]> = {}
+  ) =>
+    make(
+      { ...made, settings: { ...made.settings, format } },
+      { format: shared }
+    ).rows.map(({ groups, cells }) =>
+      [...groups.slice(-1), ...cells].map(({ style }) => style ?? "-").join(" ")
+    )
+
+  it("a rule of a field paints the rows of that field alone", () => {
+    const rule = less("2000", "red")
+    const outer = { field: CLIENT, format: [rule], rows: [{ field: PRODUCT }] }
+    const inner = { field: CLIENT, rows: [{ field: PRODUCT, format: [rule] }] }
+    expect(painted(part([outer], [], [QUANTITY]))).toEqual([
+      ...["- red", "- -", "- -", "- red", "- -", "- -", "-"],
+    ])
+    expect(painted(part([inner], [], [QUANTITY]))).toEqual([
+      ...["- -", "- red", "- red", "- -", "- red", "- red", "-"],
+    ])
+    const byName = [is([CLIENT, "Vector"], "highlight")]
+    expect(
+      painted(part([{ ...outer, format: byName }], [], [QUANTITY]))
+    ).toEqual([
+      ...["- -", "- -", "- -", "highlight highlight", "- -", "- -", "-"],
+    ])
+  })
+
+  it("shared, of the part, of the field: the last that holds wins", () => {
+    const [all, some, few] = [
+      less("9999", "red"),
+      less("500", "green"),
+      less("20", "highlight"),
+    ]
+    const rows = [{ field: CLIENT, rows: [{ field: PRODUCT, format: [few] }] }]
+    const made = part(rows, [], [QUANTITY])
+    expect(painted(made, { shared: [all], format: [some] })).toEqual([
+      ...["- green", "- green", "highlight highlight"],
+      ...["- red", "highlight highlight", "- red", "red"],
+    ])
+    // Вужче правило стоїть останнім, хоч би чого воно торкалось.
+    const own = [{ field: CLIENT, format: [all] }]
+    expect(
+      painted(part(own, [], [QUANTITY]), { shared: [few], format: [some] })
+    ).toEqual(["- red", "- red", "-"])
+  })
+
+  it("a rule of a field of columns paints its columns alone, over the rules of the row", () => {
+    const table = (format: SheetRule[], ofRow: SheetRule[] = []) =>
+      painted(
+        part(
+          [{ field: CLIENT, format: ofRow }],
+          [{ field: STORE, rows: [{ field: PRODUCT }], format }],
+          [QUANTITY],
+          SALES.filter(([client]) => client === "Master")
+        )
+      )
+    // North: Anchor, разом; South: Anchor, Bolt, разом; усього.
+    expect(table([less("100", "red")])).toEqual([
+      "- - red - - - -",
+      "- red - - - -",
+    ])
+    expect(table([less("100", "red")], [less("9999", "green")])[0]).toBe(
+      "- green red green green green green"
+    )
+    expect(table([is([STORE, "South"], "green")])[0]).toBe("- - - - - green -")
+  })
+
+  it("a highlight of a field of columns takes every measure under its column", () => {
+    const cols = [{ field: STORE, format: [less("100", "highlight")] }]
+    const made = part([[CLIENT]], cols, [QUANTITY, SUM])
+    // Числа немає — умова не діє.
+    expect(painted(made)).toEqual([
+      "- highlight highlight - - - -",
+      "- - - - - - -",
+      "- - - - - -",
+    ])
+  })
+})
+
+it("the filters of the fields stand by the part, each with the title of its field", () => {
+  const filters = [{ where: { attribute: STORE, op: "isNull" as const } }]
+  const rows = [
+    { field: CLIENT, filters: [], rows: [{ field: PRODUCT, filters }] },
+  ]
+  const sheet = make(part(rows, [{ field: STORE, filters }]))
+  expect(sheet.fields).toEqual([
+    { title: "Product", filters },
+    { title: "Store", filters },
+  ])
+  expect(sheet.filters).toEqual([])
+})
+
+// Мутація: сховати всі рядки може лише відбір за показником.
+it("a filter of the outer field leaves the total: it is not an empty report", () => {
+  const filters = [{ where: { attribute: STORE, op: "isNull" as const } }]
+  const made = part([{ field: CLIENT, filters, rows: [{ field: PRODUCT }] }])
+  const rows = made.result.rows.filter(({ node }) => node.length === 0)
+  expect(make({ ...made, result: { ...made.result, rows } })).toMatchObject({
+    ...{ isFiltered: true, isEmpty: false, rows: [{ level: 0 }] },
   })
 })
 

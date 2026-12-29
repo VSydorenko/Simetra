@@ -452,20 +452,87 @@ describe("reportDrillSettings: the rest of the settings", () => {
     ])
   })
 
-  it("drops the order for a drill by the period or the document", () => {
-    const by = (group: ReportDrill["group"]) =>
-      drill([], { order: order() }, group)
+  // Мутації: порядок стирають; поле часу лишають під порядком за показником.
+  it("a drill by the period or the document keeps the order and gives the field its own", () => {
+    const by = (group: ReportDrill["group"], change = {}) =>
+      drill([], { order: order(), ...change }, group)
     const period = { field: field("period"), step: "month" as const }
-    expect(by(period)).toMatchObject({
-      parts: [{ rows: [period] }],
-    })
     for (const group of [period, { field: field("recorder") }]) {
-      expect(by(group)).not.toHaveProperty("order")
+      const own = [{ by: group.field, direction: "asc" }]
+      expect(by(group)).toMatchObject({
+        parts: [{ rows: [{ ...group, order: own }] }],
+        order: order(),
+      })
       expect(prepared(by(group))).toMatchObject({
+        parts: [{ rows: { nodes: [{ group, order: own }] } }],
+      })
+      const fields = by(group, { order: own })
+      expect(fields).toMatchObject({ parts: [{ rows: [group] }], order: own })
+      expect(prepared(fields)).toMatchObject({
         parts: [{ rows: { chains: [{ groups: [group] }] } }],
       })
     }
-    expect(by({ field: field("item") })).toHaveProperty("order")
+    const item = { field: field("item") }
+    expect(by(item)).toMatchObject({ parts: [{ rows: [item] }] })
+  })
+
+  // Мутації: відбори полів рядка чи колонки губляться; береться порядок поля (Е5);
+  // відбори поля стоять у вузлі нового звіту.
+  it("the filters of the fields of the cell stand in the new report, their order does not", () => {
+    const by = (attribute: string, value: unknown = 1) => ({
+      where: { attribute, op: "gt" as const, value },
+    })
+    const inside = {
+      field: field("item"),
+      filters: [by(measure("closing"), "0"), by(field("count"), 3)],
+    }
+    const document = { type: "Document.Sale", id: ID }
+    const rows = [
+      { field: field("item"), filters: [by(field("count"), 9)] },
+      {
+        ...{ field: field("company"), filters: [by(field("count"), 2)] },
+        order: [{ by: measure("growth"), direction: "asc" as const }],
+        off: [by(field("count"), 8)],
+        rows: [inside],
+      },
+    ]
+    const where = {
+      attribute: field("recorder"),
+      op: "eq" as const,
+      value: document,
+    }
+    const cols = [{ field: field("active"), filters: [{ where }] }]
+    const format = [
+      { when: by(measure("opening")).where, style: "red" as const },
+    ]
+    const change = {
+      parts: [{ rows, cols, format, filters: [by(field("count"), 1)] }],
+      order: order(),
+    }
+    const settingsAt = (row?: number[], col?: number[]) =>
+      reportDrillSettings({
+        ...placeOf([], change),
+        ...{ group: { field: field("item") }, part: 0 },
+        ...{ ...(row && { row }), ...(col && { col }) },
+      })
+    const [part, outer] = [by(field("count"), 1), by(field("count"), 2)]
+    const [own, ofColumn] = [by(field("count"), 3), { where }]
+    for (const [row, col, filters] of [
+      [undefined, undefined, [part]],
+      [[1], undefined, [part, outer]],
+      [[1, 0], undefined, [part, outer, own]],
+      [[1, 0], [0], [part, outer, own, ofColumn]],
+      [undefined, [0], [part, ofColumn]],
+    ] as const)
+      expect(settingsAt(row && [...row], col && [...col])).toMatchObject({
+        settings: {
+          ...{ filters, order: order() },
+          parts: [{ rows: [{ field: field("item") }], format }],
+        },
+      })
+    expect(settingsAt([1, 0], [0])).toHaveProperty("settings.parts.0", {
+      ...{ rows: [{ field: field("item") }], format },
+    })
   })
 
   it("refuses what makes no settings", () => {
@@ -538,7 +605,8 @@ describe("reportCellSettings and reportGroupSettings", () => {
     const part = { rows: [{ field: first, rows: [active] }, { field: second }] }
     const two = { ...settings(), parts: [part, part] }
     const rowsOf = (node: number[], group: ReportDrill["group"] = item) => {
-      const result = reportGroupSettings(two, group, { part: 1, node })
+      const place = { part: 1, node }
+      const result = reportGroupSettings(two, group, place, report().measures)
       if ("refused" in result) return result.refused.code
       expect(result.settings).toEqual({
         ...two,
@@ -561,25 +629,44 @@ describe("reportCellSettings and reportGroupSettings", () => {
     expect(rowsOf([1], { field: first })).toHaveLength(2)
   })
 
-  it("the order does not outlive a time field: that of the part, or the shared one it hears", () => {
+  // Мутації: стирається спільний порядок чи порядок частини; береться порядок
+  // поля вище — він не діє на рядки всередині.
+  it("a time field takes an order of its own, and every other order stays", () => {
     const period = { field: field("period"), step: "month" as const }
+    const time = (direction: "asc" | "desc") => ({
+      ...{ ...period, order: [{ by: period.field, direction }] },
+    })
     const [part] = settings().parts
-    const own = {
-      ...settings(),
-      parts: [{ ...part!, order: settings().order }],
+    const rowsUnder = (change: Partial<ReportSettings>, node = [0]) => {
+      const before = { ...settings(), ...change }
+      const result = reportGroupSettings(
+        ...([before, period, { part: 0, node }] as const),
+        report().measures
+      )
+      if ("refused" in result) throw new Error(result.refused.message)
+      const { rows } = result.settings.parts[0]!
+      expect(result.settings).toEqual({
+        ...before,
+        parts: [{ ...before.parts[0], rows }],
+      })
+      return node.length === 0 ? rows.at(-1) : rows[0]!.rows!.at(-1)
     }
-    expect(reportGroupSettings(own, period, { part: 0, node: [0] })).toEqual({
-      settings: {
-        // Спільний тут не діяв, а іншим частинам він потрібен.
-        ...settings(),
-        parts: [{ ...part, rows: [{ field: field("count"), rows: [period] }] }],
-      },
-    })
-    const shared = reportGroupSettings(settings(), period, {
-      ...{ part: 0, node: [0] },
-    })
-    expect(settings()).toHaveProperty("order")
-    expect(shared).not.toHaveProperty("settings.order")
+    expect(rowsUnder({})).toEqual(time("asc"))
+    expect(rowsUnder({}, [])).toEqual(time("asc"))
+    const own = [
+      ...settings().order!,
+      { by: period.field, direction: "desc" as const },
+    ]
+    expect(rowsUnder({ parts: [{ ...part!, order: own }] })).toEqual(
+      time("desc")
+    )
+    // Порядок частини за полем часу не заважає, хоч спільний — за показником.
+    const byField = [{ by: field("count"), direction: "asc" as const }]
+    expect(rowsUnder({ parts: [{ ...part!, order: byField }] })).toEqual(period)
+    const above = { ...part!.rows[0]!, order: settings().order }
+    expect(rowsUnder({ order: byField, parts: [{ rows: [above] }] })).toEqual(
+      period
+    )
   })
 
   it("a cell is refused when its condition with the filters of a part is over the limits", () => {
@@ -597,5 +684,11 @@ describe("reportCellSettings and reportGroupSettings", () => {
     expect(cell([{ where: wide }])).toMatchObject({
       refused: { code: "report.drill-limits" },
     })
+    const rows = [{ field: field("item"), filters: [{ where: wide }] }]
+    expect(
+      reportCellSettings(
+        placeOf([at("count", text("7"))], { parts: [{ rows }] })
+      )
+    ).toMatchObject({ refused: { code: "report.drill-limits" } })
   })
 })

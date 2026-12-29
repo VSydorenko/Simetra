@@ -332,6 +332,41 @@ describe("reports section of the runtime catalog", () => {
     expect((await reportOf(NO_LOOK)).quickSettings).toBe("panel")
   })
 
+  // Мутації: каталог губить своє поля; лише корінь дерева; правила частини.
+  it("carries what a part and a field have of their own over ids", async () => {
+    const own = (by: string, attribute: string) => ({
+      order: [{ by, direction: "desc" }],
+      filters: [{ where: { not: { attribute, op: "isNull" } } }],
+      format: [{ when: { attribute, op: "isNull" }, style: "highlight" }],
+    })
+    const partOf = (name: (one: string) => string) => ({
+      rows: [
+        {
+          field: name("company"),
+          rows: [
+            { field: name("item"), ...own(name("opening"), name("item")) },
+          ],
+          ...own(name("closing"), name("company")),
+        },
+      ],
+      format: own(name("item"), name("growth")).format,
+    })
+    const { server, client } = await catalogs(
+      files({
+        report: (r) => {
+          r.variants[0]!.parts = [partOf((name) => name)]
+        },
+      })
+    )
+    const parts = [
+      partOf((name) =>
+        ["company", "item"].includes(name) ? field(name) : measure(name)
+      ),
+    ]
+    for (const { reports } of [server, client])
+      expect(reports![0]!.variants[0]!.parts).toEqual(parts)
+  })
+
   it("leaves the flag off a register that is not read publicly", async () => {
     const closed = await reportOf({
       stock: (s) => {

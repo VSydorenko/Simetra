@@ -43,11 +43,19 @@ async function renamed(
 const STOCK = { kind: "AccumulationRegister", name: "Stock" } as const
 const REPORT = { kind: "Report", name: "StockFlow" } as const
 
+/** Своє поля чи частини; кожен перелік називає показник і поле. */
+interface Own {
+  order?: { by: string }[]
+  filters?: { where: { attribute: string } }[]
+  format: { when: { attribute: string } }[]
+}
 type Look = StockReport & {
   variants: {
     parts: {
+      rows: [Own & { rows: [Own] }]
       measures: string[]
-      cols: { rows: { field: string }[] }[]
+      cols: (Own & { rows: { field: string }[] })[]
+      format: Own["format"]
       filters: { where: { not: { attribute: string } } }[]
       order: { by: string }[]
     }[]
@@ -55,7 +63,33 @@ type Look = StockReport & {
     format: { when: { attribute: string } }[]
   }[]
 }
-/** Варіант, що називає імена й у вигляді, і у власному частини. */
+const ownOfField = (...names: string[]) => ({
+  order: names.map((by) => ({ by, direction: "asc" })),
+  filters: names.map((attribute) => ({
+    where: { attribute, op: "isNull" },
+  })),
+  format: names.map((attribute) => ({
+    when: { attribute, op: "isNull" },
+    style: "red",
+  })),
+})
+/** Усі місця, де {@link withLook} кладе своє поля й правила частини. */
+const placesOf = (report: StockReport): [Pick<Own, "format">, ...Own[]] => {
+  const [first, second] = lookOf(report).parts
+  return [first!, first!.rows[0], first!.rows[0].rows[0], second!.cols[0]!]
+}
+/** Перейменовує в кожному з них член `at`: 0 — показник, 1 — поле. */
+const renameOwn = (report: StockReport, at: 0 | 1, name: string) => {
+  const [part, ...fields] = placesOf(report)
+  part.format[at]!.when.attribute = name
+  for (const { order, filters, format } of fields) {
+    const [one] = filters!.splice(at, 1)
+    filters!.splice(at, 0, { where: { ...one!.where, attribute: name } })
+    order![at]!.by = name
+    format[at]!.when.attribute = name
+  }
+}
+/** Варіант, що називає імена й у вигляді, і у власному частини та її полів. */
 const withLook = (report: StockReport) => {
   const variant = report.variants[0]!
   variant.parts.push({
@@ -75,6 +109,12 @@ const withLook = (report: StockReport) => {
       { by: "warehouse", direction: "asc" },
     ],
   })
+  const [part, ...fields] = placesOf(report)
+  const own = ownOfField("opening", "warehouse")
+  part.format = structuredClone(own.format)
+  // Показник поля колонок не впорядковує й не відбирає, а імена судять і там.
+  for (const field of fields) Object.assign(field, structuredClone(own))
+  Object.assign(fields.at(-1)!, ownOfField("company", "warehouse"))
   Object.assign(variant, {
     screen: ["warehouse"],
     format: [
@@ -146,6 +186,7 @@ describe("rename cascade in a report", () => {
         r.fields[0]!.name = "depot"
         const variant = r.variants[0]!
         variant.parts[0]!.rows[0]!.field = "depot"
+        renameOwn(r, 1, "depot")
         const { filters, order } = lookOf(r).parts[0]!
         filters[0]!.where.not.attribute = "depot"
         order[1]!.by = "depot"
@@ -178,6 +219,9 @@ describe("rename cascade in a report", () => {
         r.measures[3]!.formula =
           "( first  +openingCost )*2 - first / -(closing)"
         r.variants[0]!.measures[0] = "first"
+        const inCols = structuredClone(placesOf(r).at(-1)!)
+        renameOwn(r, 0, "first")
+        Object.assign(placesOf(r).at(-1)!, inCols)
         lookOf(r).parts[0]!.measures[0] = "first"
         lookOf(r).parts[0]!.order[0]!.by = "first"
         lookOf(r).format[0]!.when.attribute = "first"

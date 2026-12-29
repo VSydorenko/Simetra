@@ -186,6 +186,43 @@ describe("the settings that name a field computed by code", () => {
     }
   )
 
+  // Мутація: місця — без відборів полів, і числа пішли б без значень.
+  it.each(["rows", "cols"] as const)(
+    "a filter of a field of %s names it, and no filter of the part does",
+    (side) => {
+      const own = {
+        field: fieldNamed("item"),
+        filters: [
+          { where: { attribute: COMPUTED_FIELD, op: "isNull" as const } },
+        ],
+      }
+      const of = prepared({
+        parts: [{ rows: [] }, { rows: [], ...{ [side]: [own] } }],
+      })
+      expect(of).toMatchObject({
+        computed: [
+          {
+            id: COMPUTED_FIELD,
+            path: `settings.parts.1.${side}.0.filters.0.where.attribute`,
+            parts: [1],
+          },
+        ],
+        through: [{ attribute: { name: COMPUTED_FIELD }, computed: {} }],
+      })
+      expect(of).not.toHaveProperty("parts.1.where")
+    }
+  )
+
+  it("the order of a field names it as the order of a part does", () => {
+    const own = {
+      field: fieldNamed("item"),
+      order: [{ by: COMPUTED_FIELD, direction: "asc" as const }],
+    }
+    expect(prepared({ parts: [{ rows: [] }, { rows: [own] }] })).toMatchObject({
+      computed: [{ path: "settings.parts.1.rows.0.order.0.by", parts: [1] }],
+    })
+  })
+
   // Мутація: спільний порядок діє і в частині зі своїм.
   it("the shared order acts only in the parts without their own", () => {
     const order = [{ by: COMPUTED_FIELD, direction: "asc" as const }]
@@ -235,6 +272,35 @@ describe("the settings that name a field computed by code", () => {
     expect(prepared(settings(ids[4]!), of)).toEqual(
       refusal("parts.2.order.0.by", LIMIT_REASONS.reportComputedFields)
     )
+    // Поле, що стоїть лише у відборі поля, теж лічиться.
+    for (const side of ["rows", "cols"] as const)
+      expect(
+        prepared(
+          {
+            ...settings(ids[0]!),
+            parts: [
+              ...settings(ids[0]!).parts!,
+              {
+                rows: [],
+                [side]: [
+                  {
+                    field: ids[0]!,
+                    filters: [
+                      { where: { not: { attribute: ids[4]!, op: "isNull" } } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          of
+        )
+      ).toEqual(
+        refusal(
+          `parts.3.${side}.0.filters.0.where.not.attribute`,
+          LIMIT_REASONS.reportComputedFields
+        )
+      )
     expect(prepared(settings(ids[0]!), of)).toMatchObject({
       computed: ids.slice(0, 4).map((id) => ({ id })),
     })

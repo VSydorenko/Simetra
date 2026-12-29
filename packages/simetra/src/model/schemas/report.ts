@@ -198,7 +198,10 @@ export const reportVariantSchema = z
     ...captionShape,
     ...reportBodyShape(naming, {
       filters: reportFiltersSchema(naming),
-      own: { title: captionShape.title },
+      own: {
+        part: { title: captionShape.title, format: look.format.optional() },
+        node: { format: look.format.optional() },
+      },
     }),
     screen: look.screen.optional(),
     view: look.view.partial().optional().meta({

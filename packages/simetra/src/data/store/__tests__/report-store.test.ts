@@ -306,12 +306,22 @@ describe("the instances of a report", () => {
   })
 
   // Типи пропущеного `reportRequestSettings` не бачать, а сервер відмовить.
-  it("asks without the title and the filters switched off of a part; what was formed keeps them", async () => {
+  it("asks without the title, the look and the switched off filters of a part and a field; what was formed keeps them", async () => {
     const { store, sent } = await overCore()
     const { settings } = store.report(REPORT, "a").getSnapshot()
     const where = { attribute: id(6), op: "isNull" as const }
-    const bare = { rows: [], filters: [{ where }] }
-    const parts = [{ ...bare, title: "Mine", off: [{ where }] }]
+    const field = {
+      ...{ field: id(6), order: [{ by: id(6), direction: "asc" as const }] },
+      filters: [{ where }],
+    }
+    const bare = { rows: [field], filters: [{ where }] }
+    const kept = {
+      off: [{ where }],
+      format: [{ when: where, style: "red" as const }],
+    }
+    const parts = [
+      { ...bare, rows: [{ ...field, ...kept }], title: "Mine", ...kept },
+    ]
     const fixed = [
       { where: { attribute: id(6), op: "ne" as const, value: "x" } },
     ]
@@ -393,6 +403,43 @@ describe("the instances of a report", () => {
       expect(sent.splice(0)).toHaveLength(1)
     }
   })
+})
+
+// Мутація: знявши відбір, зникле поле лишають у дереві — сервер йому відмовив би.
+it("a gone field stands while its filter stops the report, and goes with it", async () => {
+  const { store, sent } = await overCore()
+  const { settings } = store.report(REPORT, "a").getSnapshot()
+  const filters = [{ where: { attribute: id(6), op: "isNull" as const } }]
+  const inside = {
+    field: id(6),
+    order: [{ by: id(5), direction: "asc" as const }],
+  }
+  const gone = { field: id(99), rows: [inside] }
+  const of = (node: object) =>
+    ({
+      ...settings,
+      parts: [{ rows: [node] }],
+    }) as ReportSettings
+  const handle = store.report(REPORT, "gone", {
+    initial: { settings: of({ ...gone, filters }) },
+  })
+  handle.subscribe(() => {})
+  expect(handle.getSnapshot()).toMatchObject({
+    ...{ settings: of({ ...gone, filters }), gone: [id(99)] },
+    ...{ stuck: filters, stuckAt: [["parts", 0, "rows", 0, "filters", 0]] },
+  })
+  // Інша зміна його не зачіпає.
+  handle.choose({ settings: { ...of({ ...gone, filters }), period: YEAR } })
+  handle.form()
+  await settle()
+  expect([sent.length, handle.getSnapshot().stuck]).toEqual([0, filters])
+  handle.choose({ settings: of(gone) })
+  expect(handle.getSnapshot()).toMatchObject({
+    ...{ settings: of(inside), stuck: [] },
+  })
+  handle.form()
+  await settle()
+  expect(sent.at(-1)!.settings).toStrictEqual(of(inside))
 })
 
 // Поле з тими самими кроками — одне поле: рядком воно має бути одним усюди.

@@ -88,15 +88,16 @@ export interface ReportSnapshot
   extends
     ReportChoice,
     // Чому `form` нічого не робить: рішення за людиною.
-    Pick<FittingReportChoice, "stuck" | "isEmpty"> {
+    Pick<FittingReportChoice, "stuck" | "stuckAt" | "isEmpty"> {
   /** The ids of what the report no longer had when it was opened. */
   readonly gone: readonly string[]
   readonly status: ReportStatus
   readonly result: ReportResult | undefined
   /**
    * What `result` was formed with, the fixed filters among them: as in its
-   * `applied.settings`, and with what no request carries — `title` and `off` of
-   * the parts. A report made from these numbers starts with it.
+   * `applied.settings`, and with what no request carries — `title` of the parts,
+   * `off` and `format` of the parts and of the fields. A report made from these
+   * numbers starts with it.
    */
   readonly resultSettings: ReportSettings | undefined
   /**
@@ -253,7 +254,7 @@ export function createReportStore(deps: ReportStoreDeps): ReportStore {
   }
 }
 
-/** Те, що міняє числа: назва частини й вимкнене нового формування не просять. */
+/** Те, що міняє числа: назва, вимкнене й оформлення нового формування не просять. */
 const textOf = (settings: ReportSettings) =>
   JSON.stringify(reportRequestSettings(settings))
 
@@ -290,6 +291,15 @@ function createInstance(
           own: start.initial?.own,
         }
   const judged = () => fittingReportChoice(entry, columns, choice)
+  /**
+   * Зникле поле стоїть у дереві, лише доки має відбір, що спиняє звіт: людина його
+   * зняла — поле йде, а його діти стають на його місце.
+   */
+  const settled = (next: ReportChoice): ReportChoice => {
+    if (judged().stuck.length === 0) return next
+    const { settings, off, look } = fittingReportChoice(entry, columns, next)
+    return { ...next, settings, off, look }
+  }
   let formed: Formed | undefined
   let kept: unknown
   let closed = false
@@ -413,10 +423,11 @@ function createInstance(
   const handle: ReportHandle = {
     getSnapshot() {
       if (snapshot !== undefined) return snapshot
-      const { stuck, isEmpty } = judged()
+      const { stuck, stuckAt, isEmpty } = judged()
       return (snapshot = {
         status: status(),
-        ...{ ...choice, isNew, stuck, isEmpty, gone: opened?.gone ?? NOTHING },
+        ...{ ...choice, isNew, stuck, stuckAt, isEmpty },
+        gone: opened?.gone ?? NOTHING,
         ...{ result: formed?.value, resultSettings: formed?.asked },
         ...{ resultLook: formed?.look, resultOwn: formed?.own },
         error: status() === "failed" ? (last as CommandError) : undefined,
@@ -434,7 +445,7 @@ function createInstance(
       }
     },
     choose(chosen) {
-      const next = canonicalReportChoice(entry, chosen)
+      const next = settled(canonicalReportChoice(entry, chosen))
       // Відмова була про попередні налаштування: з новими це просто старі числа.
       const text = textOf(next.settings)
       const isSame = text === textOf(choice.settings)

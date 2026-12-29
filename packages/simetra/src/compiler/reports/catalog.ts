@@ -147,17 +147,6 @@ function periodOf(
     : { from: period.from, to: period.to }
 }
 
-const nodesOf = (
-  nodes: readonly ReportNode[],
-  path: (string | number)[],
-  target: Lookup
-): ReportNode[] =>
-  nodes.map(({ step, rows }, i) => ({
-    field: target([...path, i, "field"], "report.group"),
-    ...present("step", step),
-    ...present("rows", rows && nodesOf(rows, [...path, i, "rows"], target)),
-  }))
-
 const filtersOf = (
   filters: ReportVariant["filters"],
   path: (string | number)[],
@@ -182,6 +171,43 @@ const orderOf = (
       direction,
     }))
   )
+
+const formatOf = (
+  format: ReportVariant["format"],
+  path: (string | number)[],
+  target: Lookup
+) =>
+  present(
+    "format",
+    format?.map(({ when, style }, i) => ({
+      when: {
+        attribute: target(
+          [...path, "format", i, "when", "attribute"],
+          "report.format"
+        ),
+        op: when.op,
+        ...present("value", when.value as FormatValue),
+      },
+      style,
+    }))
+  )
+
+const nodesOf = (
+  nodes: readonly ReportNode[],
+  path: (string | number)[],
+  target: Lookup
+): ReportNode[] =>
+  nodes.map(({ step, rows, order, filters, format }, i) => {
+    const at = [...path, i]
+    return {
+      field: target([...at, "field"], "report.group"),
+      ...present("step", step),
+      ...present("rows", rows && nodesOf(rows, [...at, "rows"], target)),
+      ...orderOf(order, at, target),
+      ...filtersOf(filters, at, target),
+      ...formatOf(format, at, target),
+    }
+  })
 
 function variantOf(
   variant: ReportVariant,
@@ -212,6 +238,7 @@ function variantOf(
         ),
         ...orderOf(part.order, inPart, target),
         ...filtersOf(part.filters, inPart, target),
+        ...formatOf(part.format, inPart, target),
       }
     }),
     measures: variant.measures.map((_, i) =>
@@ -227,17 +254,7 @@ function variantOf(
       layout: variant.view?.layout ?? "steps",
       total: variant.view?.total ?? "bottom",
     },
-    format: (variant.format ?? []).map(({ when, style }, i) => ({
-      when: {
-        attribute: target(
-          [...at, "format", i, "when", "attribute"],
-          "report.format"
-        ),
-        op: when.op,
-        ...present("value", when.value as FormatValue),
-      },
-      style,
-    })),
+    ...{ format: [], ...formatOf(variant.format, at, target) },
   }
 }
 

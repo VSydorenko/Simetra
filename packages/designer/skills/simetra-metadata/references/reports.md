@@ -234,16 +234,39 @@ which gives the new `id`:
   measure or a filter you add to a variant later does not reach it. Put a
   condition without which a number is wrong into the register, or into a
   right — not into `filters` of a variant.
-- A node of a tree is `{ "field": "<name>", "step"?, "rows"? }`. `rows` are the
+- A node of a tree is `{ "field": "<name>", "step"?, "rows"?, "order"?, "filters"?, "format"? }`. `rows` are the
   fields inside this one, next to each other, in the columns too. A node without
-  fields inside has no `rows`; an empty list there is `report.part-empty`. A
-  node has no `order`, `filters` or look of its own, and `field` names a declared
-  field, `period` or `recorder`.
+  fields inside has no `rows`; an empty list there is `report.part-empty`.
+  `field` names a declared field, `period` or `recorder`.
   - One inside another: `[{ "field": "warehouse", "rows": [{ "field": "product" }] }]`
     — products under each warehouse.
   - Side by side: `[{ "field": "warehouse", "rows": [{ "field": "product" },
     { "field": "period", "step": "month" }] }]` — under each warehouse all its
     products, then all its months.
+- What a field has of its own:
+  - `filters` narrow its rows and everything inside it. The rows above it still
+    count all the data, so a warehouse stays with its whole number over only the
+    products that pass; put a filter that must narrow every number into the part.
+    A filter by a measure drops a row of the field with all under it.
+  - `order` stands instead of the order of the part, for the rows of this field
+    alone; fields inside it keep that of the part.
+  - `format` adds rules of look for the rows (in `cols`, the columns) of this field.
+  - In `cols` neither `filters` nor `order` of a field names a measure
+    (`report.columns-measure`): a column has a number of its own in every row.
+
+```json
+{
+  "rows": [{
+    "field": "warehouse",
+    "rows": [{
+      "field": "product",
+      "filters": [{ "where": { "attribute": "product", "op": "ne", "value": "<uuid>" } }],
+      "order": [{ "by": "closing", "direction": "asc" }]
+    }]
+  }]
+}
+```
+
 - A group by `period` takes `step` (`report.period-step`), see "Period and
   document".
 - A group by `period` in the rows, a balance and two or more branches of `cols`
@@ -270,7 +293,8 @@ which gives the new `id`:
   inside) in `rows` and 4 in `cols`, and 6 fields one inside another, rows and
   columns together; 4 order members, 16 measures and, separately, 16 different
   aggregates with the components of formulas. The limits of a condition tree hold
-  for the shared filters together with those of a part (`condition.limits`).
+  for all the filters that act in one place together: the shared ones, those of the
+  part and of the fields on the way (`condition.limits`).
 - At most 16 crossings in a report (`report.crossings`): in each part leaves of
   `rows` by leaves of `cols` (no fields count as one), summed over the parts.
   Each one reads the register again and costs time: over millions of movements a
@@ -364,8 +388,8 @@ goods (`onlyBy`):
 - A filter on `recorder` in a request is `{ "attribute": "<id of recorder>",
   "op": "eq", "value": { "type": "Document.GoodsReceipt", "id": "<uuid>" } }`.
   With opening or closing balances (also inside a formula or an `order` member)
-  it must be exactly one `eq` joined only by "and"
-  (`report.recorder-balance`). The balances are then those at that document:
+  it must be exactly one `eq` joined only by "and", in the filters of the variant or of
+  a part, never of a field (`report.recorder-balance`). The balances are then those at that document:
   documents before it go into `opening`, later ones are left out.
 - A report cannot name `recorder` when some document kind that writes the
   register is outside the runtime catalog (`report.recorder-unavailable`);
@@ -394,7 +418,8 @@ not get it.
   `columns`; `total` — `bottom` (default) or `top`.
 - `format`: one condition on a measure or a field, and a `style`: `red` and
   `green` colour the cell, `highlight` the row. A value of a measure is decimal
-  text. The last rule that holds wins.
+  text. The last rule that holds wins: those of the part stand after the shared ones,
+  those of a field after both.
 - `quickSettings` of the report, beside `variants`: `panel` (default) at the side,
   or `strip` above the sheet.
 
@@ -602,16 +627,17 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 
 | Refusal | Meaning and fix |
 | --- | --- |
-| `command.forbidden`, `object` is the report | no `use`, or a filter names a tenant without it: grant `use` |
+| `command.forbidden`, `object` is the report | no `use`, or a filter, one of a field too, names a tenant without it: grant `use` |
 | `command.forbidden`, `object` is the register | no `read` of the register: grant `read` |
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
 | `command.invalid`, `report-path` | a path leads to no field: an unknown id, a start that is no dimension, a step from an attribute that does not refer to one kind of object, or an end that cannot be grouped by. Build it again from the ids |
 | `command.invalid`, `report-same-field` | a declared field stands beside its own path: remove one of the two |
 | `command.invalid`, `report-computed-fields` | more than 4 different fields that code computes: remove the one at `path`, or repeat one already named |
-| `command.invalid`, `report-computed-objects` | such a field has over 5 000 objects: filter by its object or by an attribute of it, or remove the field. A filter by the field itself or a shorter period does not help |
+| `command.invalid`, `report-computed-objects` | such a field has over 5 000 objects: filter the report or the part by its object or by an attribute of it, or remove the field. A filter by the field itself, one of a field in the tree or a shorter period does not help |
 | `command.invalid`, `report-computed-host` | this host does not run the code of the application (`objectModules: "none"`): form the report in the application, or remove the field |
 | `command.internal`, `report-computed-failed` | the function of the field at `path` failed: the cause is in the technical journal, `runtime.hook-error` with the id of the report |
-| `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
+| `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`, or stands in `filters` of a field: change the filter, move it to the part, or remove the balance measures |
+| `command.invalid`, `report-columns-measure` | a field of `cols` is filtered or ordered by a measure: name a field there, or move the field to `rows` |
 | `command.invalid`, `report-filter-mixed` | one filter names a field and a measure: split it into two members of `filters` |
 | `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several branches of columns: keep one branch in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |
 | `command.invalid`, `report-crossings` | more than 16 crossings in all parts together: remove a field beside others, a branch of `cols` or a part |

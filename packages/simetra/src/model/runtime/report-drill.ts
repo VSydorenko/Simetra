@@ -7,13 +7,15 @@ import {
   periodStepDates,
   type PeriodDates,
 } from "./period-selection"
-import { filterWithinLimits, type Filter, type FilterCondition } from "./read"
+import type { Filter, FilterCondition } from "./read"
 import {
   filterFields,
   reportFilterSides,
+  reportFiltersOverLimits,
   reportPlace,
   reportSettingsSchema,
   reportStandardFieldOf,
+  reportTimeNode,
   type ReportApplied,
   type ReportKeyPart,
   type ReportNode,
@@ -52,8 +54,11 @@ export interface ReportDrillRefusal {
 
 /** A cell of a report and what its key is read with. */
 export interface ReportCellPlace {
-  /** `applied` of the result the cell stands in. */
-  applied: ReportApplied
+  /**
+   * `applied` of the result the cell stands in; its `settings` may be those the
+   * report was formed with, with what no request carries.
+   */
+  applied: Omit<ReportApplied, "settings"> & { settings: ReportSettings }
   /** `timezone` of the catalog. */
   timezone: string
   /**
@@ -85,6 +90,9 @@ export interface ReportDrill extends ReportCellPlace {
   group: ReportDrillGroup
   /** The place of the part of the cell in `parts`: each has its own measures. */
   part: number
+  /** `node` of the row and of the column: the filters of their fields go along. */
+  row?: readonly number[]
+  col?: readonly number[]
   /** The measures of the report: a filter by them does not go along. */
   measures: readonly { id: string }[]
 }
@@ -208,32 +216,17 @@ export function reportCellSettings({
     period: dates,
     ...(joined.length === 0 ? {} : { filters: joined }),
   }
-  const isWithin = narrowed.parts.every((_, p) => {
-    const trees = reportPlace(narrowed, p).filters.map(({ where }) => where)
-    return trees.length < 2 || filterWithinLimits({ and: trees })
-  })
-  return isWithin ? { settings: narrowed } : refuse("report.drill-limits")
+  return reportFiltersOverLimits(narrowed).length === 0
+    ? { settings: narrowed }
+    : refuse("report.drill-limits")
 }
 
-/** Налаштування з новою групою в частині `part`; дерево — уже з нею. */
-function grouped(
+/** Налаштування, дерево яких уже має нову групу. */
+function judged(
   settings: ReportSettings,
-  { field }: ReportDrillGroup,
-  part = 0
+  { field }: ReportDrillGroup
 ): ReportDrillResult {
-  const all = {
-    ...settings,
-    parts: settings.parts.map((one) => ({ ...one })),
-  }
-  // Порядок рядків періоду й документа — часовий: у ньому наростає залишок.
-  // Власний порядок частини стоїть замість спільного: тоді спільний тут не діяв, а
-  // іншим частинам він потрібен.
-  if (reportStandardFieldOf(field) !== undefined) {
-    const own = all.parts[part]!
-    if (own.order === undefined) delete all.order
-    else delete own.order
-  }
-  const result = reportSettingsSchema.safeParse(all)
+  const result = reportSettingsSchema.safeParse(settings)
   return result.success
     ? { settings: result.data }
     : refuse("report.drill-group", field)
@@ -241,25 +234,34 @@ function grouped(
 
 /**
  * The settings that break one cell of a report down by another field: those of
- * {@link reportCellSettings} with this field as the only group. The filters, the
- * measures and the order are those of the place of the cell. A filter by measures
- * chose the rows of the report and said nothing of the movements under them, so
- * the new report does not have it. The total of the formed report is the cell.
+ * {@link reportCellSettings} with this field as the only group. The filters are
+ * those of the place of the cell, of its fields too, and all of them stand in the
+ * new report itself; the measures, the order and the rules of look are of the part.
+ * A filter by measures chose the rows of the report and said nothing of the
+ * movements under them, so the new report does not have it. The total of the formed
+ * report is the cell.
  */
 export function reportDrillSettings({
   group,
   part,
+  row,
+  col,
   measures,
   ...place
 }: ReportDrill): ReportDrillResult {
   if (!place.columns.has(group.field))
     return refuse("report.drill-field", group.field)
-  const { variant, period } = place.applied.settings
-  const acting = reportPlace(place.applied.settings, part)
+  const { settings } = place.applied
+  const { variant, period } = settings
+  const isMeasure = (id: string) => measures.some((one) => one.id === id)
+  // Порядок — частини: порядок поля стосувався рядків, яких тут немає.
+  const acting = reportPlace(settings, part)
+  const { format } = settings.parts[part]!
   // За переліком показників, а не за колонками: поле, якого в колонках немає,
   // мовчки зникло б, і числа стали б ширші за клітинку.
-  const { fields } = reportFilterSides(acting.filters, (id) =>
-    measures.some((one) => one.id === id)
+  const { fields } = reportFilterSides(
+    reportPlace(settings, part, row, col).filters,
+    isMeasure
   )
   const cell = reportCellSettings({
     ...place,
@@ -267,13 +269,18 @@ export function reportDrillSettings({
       ...place.applied,
       settings: {
         ...{ variant, period, measures: acting.measures },
-        parts: [{ rows: [group] }],
+        parts: [
+          {
+            rows: [reportTimeNode(group, acting.order, isMeasure)],
+            ...(format === undefined ? {} : { format }),
+          },
+        ],
         ...(fields.length === 0 ? {} : { filters: fields }),
         ...(acting.order.length === 0 ? {} : { order: acting.order }),
       },
     },
   })
-  return "refused" in cell ? cell : grouped(cell.settings, group)
+  return "refused" in cell ? cell : judged(cell.settings, group)
 }
 
 /** A place of the rows of a report. */
@@ -287,29 +294,34 @@ export interface ReportRowPlace {
 /**
  * The settings of the same report with one more field inside the field of a row,
  * after those it already has; from the row of the total — beside the first ones.
+ * What the report, its parts and its fields have of their own stays.
+ * `measures` — of the report.
  */
 export function reportGroupSettings(
   settings: ReportSettings,
   group: ReportDrillGroup,
-  { part: at, node }: ReportRowPlace
+  { part: at, node }: ReportRowPlace,
+  measures: readonly { id: string }[]
 ): ReportDrillResult {
+  const added = reportTimeNode(group, reportPlace(settings, at).order, (id) =>
+    measures.some((one) => one.id === id)
+  )
   const under = (
     nodes: readonly ReportNode[],
     [index, ...rest]: readonly number[]
   ): ReportNode[] =>
     index === undefined
-      ? [...nodes, group]
+      ? [...nodes, added]
       : nodes.map((one, i) =>
           i === index ? { ...one, rows: under(one.rows ?? [], rest) } : one
         )
-  return grouped(
+  return judged(
     {
       ...settings,
       parts: settings.parts.map((part, i) =>
         i === at ? { ...part, rows: under(part.rows, node) } : part
       ),
     },
-    group,
-    at
+    group
   )
 }

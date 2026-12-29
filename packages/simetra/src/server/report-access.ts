@@ -64,13 +64,19 @@ const forbidden = (object: MetadataRef): { error: CommandError } => ({
 })
 
 /**
- * Скоупи, названі у відборах УСІХ частин: лист із носієм, хоч де він стоїть у
- * дереві. Один скоуп без `use` відмовляє всьому звіту, до першого числа.
+ * Скоупи, названі у відборах УСІХ частин і всіх їхніх полів, рядків і колонок:
+ * лист із носієм, хоч де він стоїть у дереві. Відбір поля читання не звужує, тож
+ * названий там скоуп видно лише тут. Один скоуп без `use` відмовляє всьому звіту,
+ * до першого числа.
  */
 function namedScopes({ source, table, parts }: ResolvedReport): string[] {
   const carrier = table.columns.find((c) => c.column === source.scopeColumn)
   return parts
-    .flatMap(({ where }) =>
+    .flatMap(({ where, rows, cols }) => [
+      where,
+      ...[...rows.nodes, ...cols.nodes].map(({ group }) => group.where),
+    ])
+    .flatMap((where) =>
       where === undefined ? [] : conditionLeaves<FilterCondition>(where, "")
     )
     .filter(({ leaf }) => leaf.attribute === carrier?.name)

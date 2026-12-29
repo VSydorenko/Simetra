@@ -164,19 +164,26 @@ const filtersSchema = z.array(
   z.strictObject({ where: conditionTreeSchema(conditionSchema) })
 )
 
+const look = reportLookShape(REPORT_NAMING_BY_ID)
+const rules = z.array(look.format.element.extend({ when: conditionSchema }))
 const body = reportBodyShape(REPORT_NAMING_BY_ID, {
   filters: filtersSchema,
-  // Назва — усіма мовами: вона не їде в запит, мову обирає екран.
-  own: { title: localizedStringSchema.optional() },
+  own: {
+    // Назва — усіма мовами: вона не їде в запит, мову обирає екран.
+    part: {
+      title: localizedStringSchema.optional(),
+      format: rules.optional(),
+    },
+    node: { format: rules.optional() },
+  },
 })
-const look = reportLookShape(REPORT_NAMING_BY_ID)
 
 // Вигляд каталог несе повний: типових значень екран не вигадує.
 const variantShape = {
   ...elementShape,
   screen: look.screen,
   view: look.view,
-  format: z.array(look.format.element.extend({ when: conditionSchema })),
+  format: rules,
   period: body.period,
   parts: body.parts,
   measures: body.measures,
@@ -660,7 +667,8 @@ export const reportName = (report: { name: string }): string =>
 
 /**
  * The settings a person starts from: those of a declared variant without its name
- * and look; each part keeps the title the developer gave it.
+ * and look; each part keeps the title and the rules of look the developer gave it, a
+ * field its rules.
  */
 export function reportStartSettings({
   id,
@@ -680,7 +688,7 @@ export function reportStartSettings({
   }
 }
 
-/** The same settings as a request takes them: without the titles of the parts. */
+/** The same settings as a request takes them: `reportRequestSettings`. */
 export const reportVariantSettings = (
   variant: CatalogEntryReport["variants"][number]
 ): ReportRequestSettings => reportRequestSettings(reportStartSettings(variant))

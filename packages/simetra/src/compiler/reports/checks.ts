@@ -3,13 +3,13 @@ import {
   KIND_REGISTRY,
   REPORT_FORMULA_FORMS,
   REPORT_STANDARD_FIELDS,
-  actingMeasures,
   attributeGroupable,
   conditionLeaves,
   filterCollator,
   measureClosure,
   parseExpression,
   refusedReportSettings,
+  reportActingMeasures,
   reportComputedBeyond,
   reportPlace,
   reportWritten,
@@ -184,6 +184,7 @@ const REFUSAL_CODES: Record<ReportRefusalReason, Diagnostic["code"]> = {
   "report-recorder-balance": "report.recorder-balance",
   "report-blocks-balance": "report.blocks-balance",
   "report-filter-mixed": "report.filter-mixed",
+  "report-columns-measure": "report.columns-measure",
 }
 
 /** Чого звіт не дасть за налаштуваннями вірної форми: та сама відмова, що в запиті. */
@@ -329,8 +330,8 @@ function aggregateLimitDiagnostics(
         ),
         // Порядок і відбір за показником поза `measures` теж вимагають його
         // агрегата.
-        ...actingMeasures(place, (name) => byName.has(name)).map((name) =>
-          byName.get(name)!
+        ...reportActingMeasures(variant, p, (name) => byName.has(name)).map(
+          (name) => byName.get(name)!
         ),
       ]
       const within = withinAggregateLimit(
@@ -596,18 +597,18 @@ function fieldDiagnostics(
   ])
   report.variants.forEach((variant, v) => {
     const leaves = [
-      ...reportWritten(variant).flatMap(({ at, filters = [] }) =>
-        filters.flatMap(({ where }, i) =>
+      ...reportWritten(variant).flatMap(({ at, filters = [], format = [] }) => [
+        ...filters.flatMap(({ where }, i) =>
           conditionLeaves(
             where,
             toPointer(["variants", v, ...at, "filters", i, "where"])
           )
-        )
-      ),
-      ...(variant.format ?? []).map(({ when }, i) => ({
-        leaf: when,
-        pointer: `/variants/${v}/format/${i}/when`,
-      })),
+        ),
+        ...format.map(({ when }, i) => ({
+          leaf: when,
+          pointer: toPointer(["variants", v, ...at, "format", i, "when"]),
+        })),
+      ]),
     ]
     for (const { leaf, pointer } of leaves) {
       found.push(...conditionProblems(object, members, collator, leaf, pointer))

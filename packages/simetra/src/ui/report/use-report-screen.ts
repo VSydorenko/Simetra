@@ -139,7 +139,10 @@ export interface ReportScreen {
   }
   /** Takes what the settings window has made and forms the report. */
   apply(draft: SettingsDraft): ReportChoice
-  /** Takes away a filter the report cannot take any more and forms the report. */
+  /**
+   * Takes away a filter the report cannot take any more, a member of `stuck` of
+   * `useReport`, from the place where it stands, and forms the report.
+   */
   dropFilter(filter: ReportFilter): void
   /** The title of a field or a measure by its id, also of one that is gone. */
   nameOf(id: string): string | undefined
@@ -393,18 +396,11 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       return applied
     },
     dropFilter(filter) {
-      // За змістом: сховище судить вибране щоразу наново, і об'єкт уже інший. Той
-      // самий відбір може стояти в кількох місцях, і тоді зупиняє в кожному: котрий
-      // з них натиснуто, каже його черга.
-      const { stuck } = report
-      const text = JSON.stringify(filter)
-      const nth = stuck
-        .slice(0, stuck.indexOf(filter))
-        .filter((one) => JSON.stringify(one) === text).length
-      report.choose({
-        ...choice,
-        settings: withoutFilter(settings, filter, nth),
-      })
+      // Той самий відбір може стояти в кількох місцях, і не в кожному він спиняє
+      // звіт, тож знімають його за місцем, а не за змістом.
+      const at = report.stuckAt[report.stuck.indexOf(filter)]
+      if (at === undefined) return
+      report.choose({ ...choice, settings: withoutFilter(settings, at) })
       form()
     },
     periodReady(is) {

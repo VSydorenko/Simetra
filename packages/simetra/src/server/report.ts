@@ -1,6 +1,5 @@
 import {
   LIMIT_REASONS,
-  actingMeasures,
   canonicalReportSettings,
   columnsOf,
   compileFilter,
@@ -9,6 +8,7 @@ import {
   finestPeriodStep,
   formulaMeasures,
   measureClosure,
+  reportActingMeasures,
   reportCellAttribute,
   reportComputedPlaces,
   reportDocumentFilter,
@@ -68,6 +68,11 @@ export interface ReportGroup {
   field: string
   attribute: string
   step?: ReportPeriodStep
+  /**
+   * The filters of the field by fields joined by `and`, over attribute names of
+   * the source: its rows and those inside it count only what passes.
+   */
+  where?: Filter
 }
 
 /** The groups from the root of a tree to one of its leaves. */
@@ -77,10 +82,30 @@ export interface ReportChain {
   groups: ReportGroup[]
 }
 
+/** Which counted rows are shown: the filters by measures joined by `and`. */
+export interface ReportHaving {
+  /** The measures it names. */
+  measures: string[]
+  /** Whether it holds over their cells; `null` is a cell without a number. */
+  holds: (cells: Readonly<Record<string, string | null>>) => boolean
+}
+
+/** A field of a tree with what the settings write for it. */
+export interface ReportSideNode {
+  node: readonly number[]
+  group: ReportGroup
+  /** The order of its rows: its own, or that of the part. */
+  order: NonNullable<ReportRequestSettings["order"]>
+  /** Its own filters by fields, as the settings name them. */
+  filters: { where: Filter }[]
+  /** Its own filters by measures: a row they drop goes with all under it. */
+  having?: ReportHaving
+}
+
 /** The tree of rows or of columns of a part. */
 export interface ReportSide {
   /** Every node, a parent before its children. */
-  nodes: { node: readonly number[]; group: ReportGroup }[]
+  nodes: ReportSideNode[]
   /** At least one: a tree without fields has the total alone. */
   chains: ReportChain[]
 }
@@ -105,18 +130,15 @@ export interface ReportPart {
   measures: RuntimeReport["measures"]
   /** Whether `measures` need a balance: `opening` or `closing`. */
   balance: boolean
-  order: NonNullable<ReportRequestSettings["order"]>
   /** The filters by fields: these alone say which movements are counted. */
   filters: { where: Filter }[]
-  /** Measures that order the part or filter it: counted, shown or not. */
+  /**
+   * Measures that order the part or one of its fields or filter it: counted,
+   * shown or not.
+   */
   acting: string[]
-  /** The filters by measures joined by `and`: which counted rows are shown. */
-  having?: {
-    /** The measures it names. */
-    measures: string[]
-    /** Whether it holds over their cells; `null` is a cell without a number. */
-    holds: (cells: Readonly<Record<string, string | null>>) => boolean
-  }
+  /** A row they drop stays while a row under it is shown. */
+  having?: ReportHaving
   /** The one document the filters hold the part to. */
   document?: {
     /** `Document.<name>`, as a filter names it. */
@@ -179,7 +201,7 @@ export interface ReportCrossing
   sharesPeriods: boolean
   /**
    * How the numbers are cut in time; absent when neither a group names
-   * `period` or `recorder` nor a filter names `recorder`.
+   * `period` or `recorder` nor a filter, one of a field too, names `recorder`.
    */
   time?: {
     /** `turnoversByPeriod` of the register. */
@@ -223,7 +245,12 @@ export function reportCrossing(
     reportStandardFieldOf(field) === "recorder"
   const byRecorder =
     read.some(({ field }) => isRecorder(field)) ||
-    part.filters.some(({ where }) => filterFields(where).some(isRecorder))
+    part.filters.some(({ where }) => filterFields(where).some(isRecorder)) ||
+    groups.some(
+      ({ where }) =>
+        where !== undefined &&
+        filterFields(where).includes(recorderColumns(resolved).attribute)
+    )
   const step = finestPeriodStep(groups)
   const periodicity = byRecorder ? "recorder" : finestPeriodStep(read)
   return {
@@ -349,11 +376,12 @@ function whereOf(
  * десятковим текстом клітинки.
  */
 function havingOf(
-  trees: readonly Filter[],
+  filters: readonly { where: Filter }[],
   sortLanguage: string
-): Pick<ReportPart, "having"> {
-  if (trees.length === 0) return {}
-  const where = trees.length === 1 ? trees[0]! : { and: [...trees] }
+): { having?: ReportHaving } {
+  if (filters.length === 0) return {}
+  const trees = filters.map(({ where }) => where)
+  const where = trees.length === 1 ? trees[0]! : { and: trees }
   const measures = [...new Set(filterFields(where))]
   return {
     having: {
@@ -492,6 +520,7 @@ function resolve(
       ["settings", ...refused.path].join("."),
       refused.reason ?? pathReason(settings, refused.path, fields)
     )
+  const facts = reportMeasureFacts(report)
   const columns = available
     ? fields
     : reportFieldsWithout(
@@ -499,18 +528,38 @@ function resolve(
         standardElementId(report.id, { logicalName: "recorder" })
       )
 
-  const groupOf = ({ field, step }: ReportNode): ReportGroup => ({
-    field,
-    attribute: columns.get(field)!.name,
-    ...(step === undefined ? {} : { step }),
-  })
-  const sideOf = (tree: readonly ReportNode[] | undefined): ReportSide => {
-    const places = reportNodes(tree)
+  const nameOf = (field: string) => columns.get(field)!.name
+  const groupOf = ({ field, step, filters }: ReportNode): ReportGroup => {
+    const where = whereOf(
+      reportFilterSides(filters, facts.isMeasure).fields.map(
+        (filter) => filter.where
+      ),
+      nameOf
+    )
     return {
-      nodes: places.map(({ node, chain }) => ({
-        node,
-        group: groupOf(chain.at(-1)!),
-      })),
+      ...{ field, attribute: nameOf(field) },
+      ...(step === undefined ? {} : { step }),
+      ...(where === undefined ? {} : { where }),
+    }
+  }
+  const sideOf = (p: number, side: "rows" | "cols"): ReportSide => {
+    const places = reportNodes(settings.parts[p]![side])
+    return {
+      nodes: places.map(({ node, chain }) => {
+        const own = chain.at(-1)!
+        const at = side === "rows" ? ([node] as const) : ([[], node] as const)
+        const { fields: filters, measures: having } = reportFilterSides(
+          own.filters,
+          facts.isMeasure
+        )
+        return {
+          node,
+          group: groupOf(own),
+          order: reportPlace(settings, p, ...at).order,
+          filters,
+          ...havingOf(having, catalog.sortLanguage),
+        }
+      }),
       chains:
         places.length === 0
           ? [{ node: [], groups: [] }]
@@ -520,7 +569,6 @@ function resolve(
     }
   }
   const { recorder } = reportStandardColumns(register)
-  const nameOf = (field: string) => columns.get(field)!.name
   /** Відбори за полями: умова над реквізитами й документ, який вони тримають. */
   const conditionsOf = (
     filters: ReportPart["filters"]
@@ -551,10 +599,9 @@ function resolve(
       ...(where === undefined ? {} : { where }),
     }
   }
-  const facts = reportMeasureFacts(report)
-  const parts = settings.parts.map((part, p): ReportPart => {
+  const parts = settings.parts.map((_, p): ReportPart => {
     const place = reportPlace(settings, p)
-    const acting = actingMeasures(place, facts.isMeasure)
+    const acting = reportActingMeasures(settings, p, facts.isMeasure)
     const named = [...place.measures, ...acting]
     const needed = measureClosure(named, facts.componentsOf)
     // Раз для всіх читачів: далі відбір за показником судить лише готові рядки.
@@ -563,16 +610,13 @@ function resolve(
       facts.isMeasure
     )
     return {
-      rows: sideOf(part.rows),
-      cols: sideOf(part.cols),
+      rows: sideOf(p, "rows"),
+      cols: sideOf(p, "cols"),
       shown: place.measures,
       measures: report.measures.filter((m) => needed.has(m.id)),
       balance: reportNeedsBalance(named, facts),
-      ...{ order: place.order, filters, acting },
-      ...havingOf(
-        having.map(({ where }) => where),
-        catalog.sortLanguage
-      ),
+      ...{ filters, acting },
+      ...havingOf(having, catalog.sortLanguage),
       ...conditionsOf(filters),
     }
   })

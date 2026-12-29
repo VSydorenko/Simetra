@@ -18,6 +18,7 @@ import {
   reportSettingsSchema,
   reportWritten,
   type ReportNode,
+  type ReportRule,
   type ReportSettings,
 } from "./report"
 
@@ -84,11 +85,15 @@ export interface FittingReportChoice extends KeptReportChoice {
   readonly moved: ReadonlyMap<string, string>
   /**
    * The filters in force that the report cannot take any more, those of the
-   * parts too: the very members of `settings.filters` and of `filters` of its
-   * parts. They stay there, and the report is not formed until the person
-   * decides: without them the numbers would silently be wider.
+   * parts and of the fields too: the very members of `filters` in `settings`, in
+   * the order of `reportWritten`. They stay there, and the report is not formed
+   * until the person decides: without them the numbers would silently be wider.
+   * Any filter of a gone field is among them, so such a field stays with it until
+   * the filter is taken away; the choice is then fitted once more.
    */
   readonly stuck: ReportFilters
+  /** Where each of `stuck` stands: its path from the root of `settings`. */
+  readonly stuckAt: readonly (readonly (string | number)[])[]
   /** Nothing is left to show; `settings` are kept as they were. */
   readonly isEmpty: boolean
 }
@@ -157,23 +162,15 @@ export function fittingReportChoice(
     once(order, ({ by }) => by).filter(({ by }) =>
       stays(by, columns.has(by) || isMeasure(by))
     )
-  /**
-   * Дерево без зниклих вузлів: діти стають на місце вузла, а вузол, під яким
-   * нікого не лишилось, — листок. Те саме з повтором предка: наступник міг уже
-   * стояти над своїм попередником.
-   */
-  const nodesOf = (
-    nodes: readonly ReportNode[],
-    above: readonly string[] = []
-  ): ReportNode[] =>
-    nodes.flatMap(({ rows = [], ...own }) => {
-      const key = reportGroupKey(own)
-      const isHere =
-        stays(own.field, columns.has(own.field)) && !above.includes(key)
-      const inside = nodesOf(rows, isHere ? [...above, key] : above)
-      if (!isHere) return inside
-      return [inside.length === 0 ? own : { ...own, rows: inside }]
-    })
+  /** Свій порядок, від якого нічого не лишилось, порядку вище не вимикає. */
+  const withOrder = <T extends { order?: Order | undefined }>(of: T): T => {
+    if (of.order === undefined || of.order.length === 0) return of
+    const order = orderOf(of.order)
+    if (order.length > 0) return { ...of, order }
+    const next = { ...of }
+    delete next.order
+    return next
+  }
   /** Вимкнені відбори без тих, що вже не діють: чисел вони не міняли. */
   const asideOf = (list: ReportFilters): ReportFilters =>
     list.filter((one) => {
@@ -182,7 +179,49 @@ export function fittingReportChoice(
       return false
     })
 
+  const rulesOf = (rules: readonly ReportRule[]): ReportRule[] =>
+    rules.filter(({ when }) =>
+      stays(when.attribute, reportFilterHolds(when, typeOf))
+    )
+  /** Своє частини чи поля без зниклого; відбори, що діють, лишаються як є. */
+  const ownOf = <
+    T extends {
+      order?: Order | undefined
+      off?: ReportFilters | undefined
+      format?: ReportRule[] | undefined
+    },
+  >(
+    of: T
+  ): T => ({
+    ...withOrder(of),
+    ...(of.off === undefined ? {} : { off: asideOf(of.off) }),
+    ...(of.format === undefined ? {} : { format: rulesOf(of.format) }),
+  })
+  /**
+   * Дерево без зниклих вузлів: діти стають на місце вузла, а вузол, під яким
+   * нікого не лишилось, — листок. Те саме з повтором предка: наступник міг уже
+   * стояти над своїм попередником. Відбір такого вузла діяв і на дітей, тож
+   * вузол із ним лишається — під своїм давнім `id`, поруч із предком не повтор.
+   */
+  const nodesOf = (
+    nodes: readonly ReportNode[],
+    was: readonly ReportNode[],
+    above: readonly string[] = []
+  ): ReportNode[] =>
+    nodes.flatMap(({ rows = [], ...node }, i) => {
+      const { field: old, rows: oldRows = [] } = was[i]!
+      const key = reportGroupKey(node)
+      const isHere =
+        stays(node.field, columns.has(node.field)) && !above.includes(key)
+      if (!isHere && (node.filters ?? []).length === 0)
+        return nodesOf(rows, oldRows, above)
+      const own = ownOf(isHere ? node : { ...node, field: old })
+      const inside = nodesOf(rows, oldRows, [...above, reportGroupKey(own)])
+      return [inside.length === 0 ? own : { ...own, rows: inside }]
+    })
+
   const { variant, period, parts, measures, filters, order } = kept.settings
+  const wasIn = choice.settings.parts
   const filled = {
     // Копія повна, тож варіант розробника, з якого її знято, їй не потрібен:
     // запит лише називає наявний.
@@ -190,20 +229,18 @@ export function fittingReportChoice(
       ? variant
       : report.variants[0]!.id,
     period,
-    parts: parts.map((part) => {
-      const across = nodesOf(part.cols ?? [])
-      const own = { ...part }
+    parts: parts.map((part, p) => {
+      const across = nodesOf(part.cols ?? [], wasIn[p]!.cols ?? [])
+      const own = ownOf(part)
       delete own.cols
       return {
         ...own,
-        rows: nodesOf(part.rows),
+        rows: nodesOf(part.rows, wasIn[p]!.rows),
         // Без жодної колонки частина стає списком.
         ...(across.length === 0 ? {} : { cols: across }),
         ...(part.measures === undefined
           ? {}
           : { measures: measuresOf(part.measures) }),
-        ...(part.order === undefined ? {} : { order: orderOf(part.order) }),
-        ...(part.off === undefined ? {} : { off: asideOf(part.off) }),
       }
     }),
     measures: measuresOf(measures),
@@ -215,12 +252,18 @@ export function fittingReportChoice(
     ? judged.data
     : { ...choice.settings, variant: filled.variant }
 
-  const inForce = reportWritten(settings).flatMap(
-    ({ filters: list = [] }) => list
-  )
-  for (const { where } of inForce)
-    for (const id of filterFields(where as Filter))
-      stays(id, typeOf(id) !== undefined)
+  const written = reportWritten(settings)
+  for (const { filters: list = [] } of written)
+    for (const { where } of list)
+      for (const id of filterFields(where as Filter))
+        stays(id, typeOf(id) !== undefined)
+  const stuck = written.flatMap(({ at, filters: list = [], field }) => {
+    // Поля немає — немає й рядків, які відбір звужував: діяти йому ні на що.
+    const isGone = field !== undefined && !columns.has(field)
+    return list.flatMap((one, i) =>
+      isGone || !holds(one) ? [{ one, at: [...at, "filters", i] }] : []
+    )
+  })
   const off = asideOf(kept.off ?? [])
 
   const { screen } = kept.look ?? {}
@@ -239,7 +282,8 @@ export function fittingReportChoice(
     ...(kept.look === undefined ? {} : { look }),
     gone: [...gone],
     moved,
-    stuck: inForce.filter((one) => !holds(one)),
+    stuck: stuck.map(({ one }) => one),
+    stuckAt: stuck.map(({ at }) => at),
     isEmpty: !judged.success,
   }
 }

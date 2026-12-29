@@ -74,7 +74,7 @@ export function setParts(
 // Порядок ключів схеми: налаштування рівняють текстом.
 const PART_KEYS = [
   ...(["rows", "cols", "measures", "order", "filters"] as const),
-  ...(["title", "off"] as const),
+  ...(["title", "off", "format"] as const),
 ] as const satisfies readonly (keyof Part)[]
 
 /** Прибраного у зміненій частині немає разом із ключем. */

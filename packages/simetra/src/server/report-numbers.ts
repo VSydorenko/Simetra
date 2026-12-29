@@ -479,7 +479,6 @@ export function reportCellsOf(
   // Документа, за яким звужено залишок, у відрізку немає.
   isDocumentAbsent: boolean
 ): ReportCellOf {
-  const held = reportHeldFields(part.filters)
   const none: ReportCell = { missing: "none" }
   const notApplicable: ReportCell = { missing: "notApplicable" }
   /** Що стоїть замість числа: завжди (`always`) і там, де пари немає. */
@@ -492,9 +491,12 @@ export function reportCellsOf(
       ...part.rows.nodes.map((one) => ({ ...one, at: row })),
       ...part.cols.nodes.map((one) => ({ ...one, at: col })),
     ]
-    const key = places
-      .filter(({ node, at }) => isWithin(at, node))
-      .map(({ group }) => group)
+    const above = places.filter(({ node, at }) => isWithin(at, node))
+    const key = above.map(({ group }) => group)
+    const held = reportHeldFields([
+      ...part.filters,
+      ...above.flatMap(({ filters }) => filters),
+    ])
     // Усі нащадки місця, а не ланцюг, що дав число: інакше клітинка залежала б
     // від порядку сусідів.
     const under = places
@@ -561,9 +563,10 @@ export async function reportNumbers(
   const { closing, ...source } = reportSource(resolved, access, moments)
   const prepared = prepareRegisterLevels(catalog, {
     ...source,
-    groupBy: resolved.groups.map(({ attribute, step }) => ({
+    groupBy: resolved.groups.map(({ attribute, step, where }) => ({
       attribute,
       ...(step === undefined ? {} : { step }),
+      ...(where === undefined ? {} : { where }),
     })),
     rowGroups: resolved.rowGroups,
     sum: sumsOf(resolved),

@@ -418,6 +418,8 @@ describe("refusals", () => {
   it.each([
     [LIMIT_REASONS.reportRecorderUnavailable, "outside the catalog"],
     [LIMIT_REASONS.reportRecorderBalance, "`eq` of one document"],
+    [LIMIT_REASONS.reportRecorderBalance, "never in those of a field"],
+    [LIMIT_REASONS.reportColumnsMeasure, "move this field to `rows`"],
     [LIMIT_REASONS.reportBlocksBalance, "one branch in `cols`"],
     [
       LIMIT_REASONS.reportBlocksBalance,

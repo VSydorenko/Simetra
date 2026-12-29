@@ -544,6 +544,49 @@ describe("a scoped report over a scoped source", () => {
     ).toEqual(NO_USE)
   })
 
+  // Мутації: суддя бере лише відбори частин; лише поля рядків; лише корінь
+  // дерева. Відбір поля читання не звужує, тож названий скоуп видно лише суду.
+  it("5: a scope without use in the filters of a field alone refuses the whole report", async () => {
+    const inField =
+      (side: "rows" | "cols", at: 0 | 1) =>
+      (where: Filter): ReportSettings => {
+        const own = (level: number) =>
+          level === at ? { filters: [{ where }] } : {}
+        const tree = [
+          {
+            field: field(HOURS_REPORT_ID, "tenant"),
+            rows: [{ field: field(HOURS_REPORT_ID, "key"), ...own(1) }],
+            ...own(0),
+          },
+        ]
+        const settings = hours()
+        return {
+          ...settings,
+          parts: [...settings.parts, { rows: [], ...{ [side]: tree } }],
+        }
+      }
+    expect(await visible("useA")).toEqual(["A", "B"])
+    for (const put of [
+      inField("rows", 0),
+      inField("rows", 1),
+      inField("cols", 0),
+      inField("cols", 1),
+    ]) {
+      expect(
+        await form("useA", HOURS_REPORT_ID, put(tenant("eq", key("A"))))
+      ).toMatchObject({ scopes: ["A"] })
+      for (const id of [key("B"), key("C"), randomUUID()])
+        for (const where of [
+          tenant("eq", id),
+          { not: tenant("eq", id) },
+          { or: [region("a1"), tenant("in", [key("A"), id])] },
+        ])
+          expect(await form("useA", HOURS_REPORT_ID, put(where))).toEqual(
+            NO_USE
+          )
+    }
+  })
+
   it("7 (b): read of the register without use is a refusal that names the report", async () => {
     expect(await visible("noUse")).toEqual(["A", "B"])
     expect(await form("noUse", HOURS_REPORT_ID, hours())).toEqual(NO_USE)

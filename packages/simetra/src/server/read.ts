@@ -593,6 +593,11 @@ function binder() {
 export interface GroupBy {
   attribute: string
   step?: ReportPeriodStep
+  /**
+   * What the group and those after it on its side count, over the names of the
+   * source; the groups before it count everything. Only with a `fold`.
+   */
+  where?: Filter
 }
 
 /**
@@ -646,6 +651,8 @@ interface GroupKey {
   hidden?: string
   /** Чим ключ стоїть у часі; без цього — звичайний вимір. */
   time?: "period" | "recorder"
+  /** Колонка ознаки «пройшов відбір групи»: ключ і в часової групи. */
+  passed?: string
 }
 
 /** Рівень плану: ключі, за якими він згортає, і його число `GROUPING(…)`. */
@@ -755,6 +762,8 @@ function groupsPlan(
   const planned: GroupKey[] = []
   for (const [i, group] of query.groupBy.entries()) {
     const { attribute: name, step } = group
+    const flag = rows?.passed.get(group)
+    const passed = flag === undefined ? {} : { passed: `t.${ident(flag)}` }
     const path = `groupBy.${i}.attribute`
     const attribute = aggregated(columns, name, path, attributeGroupable)
     if ("error" in attribute) return attribute
@@ -769,6 +778,7 @@ function groupsPlan(
         pairs: attributePairs([attribute], "t"),
         ...(hidden === undefined ? {} : { hidden }),
         ...(name === recorder?.attribute ? { time: "recorder" as const } : {}),
+        ...passed,
       })
       continue
     }
@@ -780,6 +790,7 @@ function groupsPlan(
       columns: [start],
       pairs: [`${literal(own)}, ${start}`],
       time: "period",
+      ...passed,
     })
   }
   const keys = planned.map(({ attribute }) => attribute)
@@ -818,11 +829,13 @@ function groupsPlan(
               `, coalesce(pg_catalog.sum(t.${ident(column)}), 0) AS s${i}`
           )
           .join("")
+  const flagOf = ({ passed }: GroupKey) =>
+    passed === undefined ? [] : [passed]
   const levels = groupLevels(keys, names)
   const columnList = (of: readonly RuntimeAttribute[]) =>
     planned
       .filter(({ attribute }) => of.includes(attribute))
-      .flatMap((k) => k.columns)
+      .flatMap((k) => [...k.columns, ...flagOf(k)])
       .join(", ")
   let level = ""
   let groupBy = ""
@@ -853,7 +866,10 @@ function groupsPlan(
   if (balance !== undefined || document !== undefined) {
     const partition = [
       ...(levels.length > 1 ? [grouping] : []),
-      ...planned.flatMap((k) => (k.time === undefined ? k.columns : [])),
+      ...planned.flatMap((k) => [
+        ...(k.time === undefined ? k.columns : []),
+        ...flagOf(k),
+      ]),
     ]
     // Період — перед документом, хоч де він стоїть у групах: документ із
     // рухами в кількох місяцях наростає в кожному з них.
@@ -897,6 +913,7 @@ function groupsPlan(
       })
       .join("")
   }
+  const shownWhen: string[] = []
   if (rows?.reach !== undefined && planned.length > 0) {
     // Число груп рівня рядка; порожня вибірка підсумку не ховає.
     const reached = (name: string, groups: readonly GroupKey[]) =>
@@ -905,14 +922,20 @@ function groupsPlan(
         ...groups.map((k) => `GROUPING(${k.columns[0]})`),
       ].join(" - ")}`
     // Два окремі найбільші чесні: з двох глибин рядків згорнутого одна не
-    // менша за іншу в обох боках, тож обидва досягає той самий рядок.
-    shown = `, ${[
+    // менша за іншу в обох боках, тож обидва досягає той самий рядок. Рядок, що
+    // не пройшов відбору поля, цього не ламає: ознака тримає його в іншій групі.
+    shownWhen.push(
       reached(rows.reach, planned.slice(0, rowGroups)),
       ...(rows.across === undefined
         ? []
-        : [reached(rows.across, planned.slice(rowGroups))]),
-    ].join(" AND ")} AS shown`
+        : [reached(rows.across, planned.slice(rowGroups))])
+    )
   }
+  // У згорнутого ключа ознака порожня, а своя завжди `true` чи `false`.
+  shownWhen.push(
+    ...planned.flatMap(flagOf).map((flag) => `${flag} IS NOT FALSE`)
+  )
+  if (shownWhen.length > 0) shown = `, ${shownWhen.join(" AND ")} AS shown`
   const text = `SELECT ${key} AS key${hiddenText}, count(*) AS n${sum}${level}${place}${running}${shown} FROM ${from}${where}${groupBy}${window}`
   if (values === undefined) {
     if (place !== "") throw new Error("a place has no values")
@@ -2169,7 +2192,8 @@ function levelSelection(
       ]
     ),
   ])
-  for (const { leaf } of [joined, computed].flatMap((filter) =>
+  const later = [joined, computed, ...query.groupBy.map((group) => group.where)]
+  for (const { leaf } of later.flatMap((filter) =>
     filter === undefined
       ? []
       : conditionLeaves<FilterCondition>(filter, "where")

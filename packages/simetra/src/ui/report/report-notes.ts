@@ -1,5 +1,5 @@
 import { createElement, useRef, type ReactElement, type ReactNode } from "react"
-import { filterFields, type Filter } from "simetra/model"
+import { filterFields, reportWritten, type Filter } from "simetra/model"
 import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -74,16 +74,21 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
       ? undefined
       : known.map((name) => `«${name}»`).join(", ")
   }
+  const written = reportWritten(report.settings)
   /** Котрий відбір, чому він не діє й чому без рішення людини звіт стоїть. */
-  const stuckText = (ids: readonly string[]) => {
+  const stuckText = (ids: readonly string[], i: number) => {
+    const place = report.stuckAt[i]!.slice(0, -2).join(".")
+    const field = written.find(({ at }) => at.join(".") === place)?.field
     const name = quoted(ids)
     const which =
       name === undefined
         ? message("report.stuckNameless")
         : `${message("report.stuckNamed")} ${name}`
-    const why = ids.every((id) => columns.has(id))
-      ? message("report.stuckMisfit")
-      : message("report.stuckField")
+    const why = !ids.every((id) => columns.has(id))
+      ? message("report.stuckField")
+      : field !== undefined && !columns.has(field)
+        ? message("report.stuckPlace")
+        : message("report.stuckMisfit")
     return `${which} ${message("report.stuck")} ${why}. ${message("report.stuckWhy")}`
   }
   const openSettings = createElement(
@@ -116,7 +121,7 @@ export function ReportNotes(props: { screen: ReportScreen }): ReactElement {
     report.stuck.map((filter, i) =>
       band(
         `stuck ${i}`,
-        stuckText(filterFields(filter.where as Filter)),
+        stuckText(filterFields(filter.where as Filter), i),
         createElement(
           "span",
           { className: "simetra-report__acts" },

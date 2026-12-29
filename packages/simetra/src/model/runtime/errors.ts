@@ -75,8 +75,9 @@ export const LIMIT_REASONS = {
   reportRecorderUnavailable: "report-recorder-unavailable",
   /**
    * An opening or closing balance together with a filter by `recorder` that is
-   * not `eq` of one document joined by "and" only. A balance is taken at the
-   * moment of one document: filter by one, or remove the balance.
+   * not `eq` of one document joined by "and" only, or stands in a field of rows or
+   * columns. A balance is taken at the moment of one document for a whole part:
+   * filter the report or the part by one, or remove the balance.
    */
   reportRecorderBalance: "report-recorder-balance",
   /**
@@ -92,6 +93,12 @@ export const LIMIT_REASONS = {
    * holds before the numbers are counted, one by measures after.
    */
   reportFilterMixed: "report-filter-mixed",
+  /**
+   * A field of the columns of a report is filtered or ordered by a measure: a
+   * column has a number of its own in every row. Filter or order a field of the
+   * rows by it, or the whole part.
+   */
+  reportColumnsMeasure: "report-columns-measure",
   /**
    * Report settings with more than `REPORT_CROSSINGS_MAX` pairs of a branch of
    * rows and a branch of columns, all parts together: each pair reads the

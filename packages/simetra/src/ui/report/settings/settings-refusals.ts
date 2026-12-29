@@ -17,6 +17,7 @@ const REASONS: Readonly<Record<string, MessageKey>> = {
   [LIMIT_REASONS.reportBlocksBalance]: "report.blocksBalance",
   [LIMIT_REASONS.reportRecorderUnavailable]: "report.refusedRecorder",
   [LIMIT_REASONS.reportRecorderBalance]: "report.refusedBalance",
+  [LIMIT_REASONS.reportColumnsMeasure]: "report.refusedColumnsMeasure",
 }
 
 /** Чого бракує формі, словами: решту вибір людини не дає зібрати. */
