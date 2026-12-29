@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { CatalogEntryAttribute } from "../catalog"
 import {
+  reportFieldBases,
   reportFieldRef,
   reportFields,
   reportFieldsWithout,
@@ -130,6 +131,72 @@ const refusalOf = (ref: string) => {
   const path = fields.path(ref)
   return "refused" in path ? path.refused : undefined
 }
+
+describe("the fields beside a field that already say its value", () => {
+  const BY_CODE = id(40)
+  const coded = reportFields(
+    {
+      ...report,
+      fields: [
+        ...report.fields,
+        {
+          id: BY_CODE,
+          computed: {
+            of: way(PRODUCT, GROUP),
+            attribute: attribute(BY_CODE, "class"),
+          },
+        },
+      ],
+    },
+    register,
+    objects
+  )
+  it.each([
+    ["the path goes on", way(PRODUCT, SKU), [PRODUCT!], [PRODUCT]],
+    [
+      "from a declared field, in any place",
+      way(PRODUCT, SKU),
+      [PLACE!, BY_PRODUCT!],
+      [BY_PRODUCT],
+    ],
+    // `BY_GROUP` — «товар / батько / група / назва».
+    [
+      "a declared field itself",
+      BY_GROUP!,
+      [way(PRODUCT, PARENT)],
+      [way(PRODUCT, PARENT)],
+    ],
+    [
+      "the shorter of the two is independent",
+      BY_PRODUCT!,
+      [way(PRODUCT, SKU)],
+      [],
+    ],
+    [
+      "two attributes of one object",
+      way(PRODUCT, SKU),
+      [way(PRODUCT, OWNER)],
+      [],
+    ],
+    ["another dimension", PLACE!, [PRODUCT!], []],
+    [
+      "a value of code after its object",
+      BY_CODE,
+      [PRODUCT!, way(PRODUCT, GROUP)],
+      [PRODUCT, way(PRODUCT, GROUP)],
+    ],
+    [
+      "nothing goes on after a value of code",
+      way(PRODUCT, GROUP, REGION_NAME),
+      [BY_CODE],
+      [],
+    ],
+    ["the document", `${REPORT}#recorder`, [PRODUCT!], []],
+    ["a field the report does not have", way(PRODUCT, id(98)), [PRODUCT!], []],
+  ])("%s", (_, field, beside, bases) => {
+    expect(reportFieldBases(coded, field, beside)).toEqual(bases)
+  })
+})
 
 describe("a path", () => {
   it.each([

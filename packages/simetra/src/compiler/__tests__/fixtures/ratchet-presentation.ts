@@ -355,8 +355,18 @@ export function graftPresentation(stage1: FilesStageResult): void {
   const ordered = (by: string) => [{ by, direction: "asc" }]
   ;(variants[0]!.parts as Json[]).push(
     unshared({
-      rows: [{ field: "item", ...own, order: ordered("closing") }],
-      cols: [{ field: "company", ...own, order: ordered("company") }],
+      rows: [
+        {
+          ...{ field: "item", with: [{ field: "sale" }], ...own },
+          order: ordered("closing"),
+        },
+      ],
+      cols: [
+        {
+          ...{ field: "company", with: [{ field: "computed0" }], ...own },
+          order: ordered("company"),
+        },
+      ],
       format: own.format,
     })
   )

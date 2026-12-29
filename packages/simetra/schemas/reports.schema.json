@@ -107,18 +107,12 @@
                 "description": "Logical name of the referenced object."
               }
             },
-            "required": [
-              "kind",
-              "name"
-            ],
+            "required": ["kind", "name"],
             "additionalProperties": false,
             "description": "Register the report reads."
           }
         },
-        "required": [
-          "name",
-          "object"
-        ],
+        "required": ["name", "object"],
         "additionalProperties": false
       },
       "description": "Sources of the report; exactly one."
@@ -292,30 +286,20 @@
                         "description": "Logical name of the referenced object."
                       }
                     },
-                    "required": [
-                      "kind",
-                      "name"
-                    ],
+                    "required": ["kind", "name"],
                     "additionalProperties": false
                   }
                 },
-                "required": [
-                  "type"
-                ],
+                "required": ["type"],
                 "additionalProperties": false,
                 "description": "Type of the value: one a report can group by, so no array, no reference to several kinds and no text without a length. A Ref to an enumeration gives the person a list to choose from."
               }
             },
-            "required": [
-              "of",
-              "type"
-            ],
+            "required": ["of", "type"],
             "additionalProperties": false
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "additionalProperties": false
       },
       "description": "Names the report groups and filters by."
@@ -404,12 +388,7 @@
                 }
               }
             },
-            "required": [
-              "name",
-              "source",
-              "resource",
-              "value"
-            ],
+            "required": ["name", "source", "resource", "value"],
             "additionalProperties": false
           },
           {
@@ -479,10 +458,7 @@
                 "maximum": 9007199254740991
               }
             },
-            "required": [
-              "name",
-              "formula"
-            ],
+            "required": ["name", "formula"],
             "additionalProperties": false
           }
         ]
@@ -492,10 +468,7 @@
     "quickSettings": {
       "description": "Where the quick settings stand: a panel at the side (default) or a strip above the sheet.",
       "type": "string",
-      "enum": [
-        "panel",
-        "strip"
-      ]
+      "enum": ["panel", "strip"]
     },
     "variants": {
       "type": "array",
@@ -562,9 +535,7 @@
                     ]
                   }
                 },
-                "required": [
-                  "named"
-                ],
+                "required": ["named"],
                 "additionalProperties": false
               },
               {
@@ -595,10 +566,7 @@
                     ]
                   }
                 },
-                "required": [
-                  "from",
-                  "to"
-                ],
+                "required": ["from", "to"],
                 "additionalProperties": false
               }
             ]
@@ -644,16 +612,10 @@
                       },
                       "direction": {
                         "type": "string",
-                        "enum": [
-                          "asc",
-                          "desc"
-                        ]
+                        "enum": ["asc", "desc"]
                       }
                     },
-                    "required": [
-                      "by",
-                      "direction"
-                    ],
+                    "required": ["by", "direction"],
                     "additionalProperties": false
                   }
                 },
@@ -667,9 +629,7 @@
                         "$ref": "#/$defs/__schema1"
                       }
                     },
-                    "required": [
-                      "where"
-                    ],
+                    "required": ["where"],
                     "additionalProperties": false
                   }
                 },
@@ -718,33 +678,21 @@
                           },
                           "value": {}
                         },
-                        "required": [
-                          "attribute",
-                          "op"
-                        ],
+                        "required": ["attribute", "op"],
                         "additionalProperties": false
                       },
                       "style": {
                         "type": "string",
-                        "enum": [
-                          "red",
-                          "green",
-                          "highlight"
-                        ]
+                        "enum": ["red", "green", "highlight"]
                       }
                     },
-                    "required": [
-                      "when",
-                      "style"
-                    ],
+                    "required": ["when", "style"],
                     "additionalProperties": false
                   },
                   "description": "Rules of look: a condition on a measure or a field, and the style it gives. The last rule that holds wins."
                 }
               },
-              "required": [
-                "rows"
-              ],
+              "required": ["rows"],
               "additionalProperties": false
             }
           },
@@ -765,9 +713,7 @@
                   "$ref": "#/$defs/__schema1"
                 }
               },
-              "required": [
-                "where"
-              ],
+              "required": ["where"],
               "additionalProperties": false
             }
           },
@@ -783,16 +729,10 @@
                 },
                 "direction": {
                   "type": "string",
-                  "enum": [
-                    "asc",
-                    "desc"
-                  ]
+                  "enum": ["asc", "desc"]
                 }
               },
-              "required": [
-                "by",
-                "direction"
-              ],
+              "required": ["by", "direction"],
               "additionalProperties": false
             }
           },
@@ -811,27 +751,15 @@
             "properties": {
               "palette": {
                 "type": "string",
-                "enum": [
-                  "blue",
-                  "mixed",
-                  "green",
-                  "warm",
-                  "none"
-                ]
+                "enum": ["blue", "mixed", "green", "warm", "none"]
               },
               "layout": {
                 "type": "string",
-                "enum": [
-                  "steps",
-                  "columns"
-                ]
+                "enum": ["steps", "columns"]
               },
               "total": {
                 "type": "string",
-                "enum": [
-                  "bottom",
-                  "top"
-                ]
+                "enum": ["bottom", "top"]
               }
             },
             "additionalProperties": false
@@ -866,49 +794,27 @@
                     },
                     "value": {}
                   },
-                  "required": [
-                    "attribute",
-                    "op"
-                  ],
+                  "required": ["attribute", "op"],
                   "additionalProperties": false
                 },
                 "style": {
                   "type": "string",
-                  "enum": [
-                    "red",
-                    "green",
-                    "highlight"
-                  ]
+                  "enum": ["red", "green", "highlight"]
                 }
               },
-              "required": [
-                "when",
-                "style"
-              ],
+              "required": ["when", "style"],
               "additionalProperties": false
             },
             "description": "Rules of look: a condition on a measure or a field, and the style it gives. The last rule that holds wins."
           }
         },
-        "required": [
-          "name",
-          "period",
-          "parts",
-          "measures"
-        ],
+        "required": ["name", "period", "parts", "measures"],
         "additionalProperties": false
       },
       "description": "Settings the developer offers; the first is the default."
     }
   },
-  "required": [
-    "name",
-    "kind",
-    "sources",
-    "fields",
-    "measures",
-    "variants"
-  ],
+  "required": ["name", "kind", "sources", "fields", "measures", "variants"],
   "additionalProperties": false,
   "$defs": {
     "__schema0": {
@@ -922,12 +828,23 @@
         "step": {
           "description": "Only of a group by `period`, required there.",
           "type": "string",
-          "enum": [
-            "day",
-            "month",
-            "quarter",
-            "year"
-          ]
+          "enum": ["day", "month", "quarter", "year"]
+        },
+        "with": {
+          "description": "More fields of the same row, after `field`; no `period` with others, and `recorder` only as `field`.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+              }
+            },
+            "required": ["field"],
+            "additionalProperties": false
+          }
         },
         "rows": {
           "description": "Fields inside this one, next to each other; in the columns too.",
@@ -949,16 +866,10 @@
               },
               "direction": {
                 "type": "string",
-                "enum": [
-                  "asc",
-                  "desc"
-                ]
+                "enum": ["asc", "desc"]
               }
             },
-            "required": [
-              "by",
-              "direction"
-            ],
+            "required": ["by", "direction"],
             "additionalProperties": false
           }
         },
@@ -972,9 +883,7 @@
                 "$ref": "#/$defs/__schema1"
               }
             },
-            "required": [
-              "where"
-            ],
+            "required": ["where"],
             "additionalProperties": false
           }
         },
@@ -1008,33 +917,21 @@
                   },
                   "value": {}
                 },
-                "required": [
-                  "attribute",
-                  "op"
-                ],
+                "required": ["attribute", "op"],
                 "additionalProperties": false
               },
               "style": {
                 "type": "string",
-                "enum": [
-                  "red",
-                  "green",
-                  "highlight"
-                ]
+                "enum": ["red", "green", "highlight"]
               }
             },
-            "required": [
-              "when",
-              "style"
-            ],
+            "required": ["when", "style"],
             "additionalProperties": false
           },
           "description": "Rules of look: a condition on a measure or a field, and the style it gives. The last rule that holds wins."
         }
       },
-      "required": [
-        "field"
-      ],
+      "required": ["field"],
       "additionalProperties": false
     },
     "__schema1": {
@@ -1050,9 +947,7 @@
               }
             }
           },
-          "required": [
-            "and"
-          ],
+          "required": ["and"],
           "additionalProperties": false
         },
         {
@@ -1066,9 +961,7 @@
               }
             }
           },
-          "required": [
-            "or"
-          ],
+          "required": ["or"],
           "additionalProperties": false
         },
         {
@@ -1078,9 +971,7 @@
               "$ref": "#/$defs/__schema1"
             }
           },
-          "required": [
-            "not"
-          ],
+          "required": ["not"],
           "additionalProperties": false
         },
         {
@@ -1108,10 +999,7 @@
             },
             "value": {}
           },
-          "required": [
-            "attribute",
-            "op"
-          ],
+          "required": ["attribute", "op"],
           "additionalProperties": false
         }
       ]

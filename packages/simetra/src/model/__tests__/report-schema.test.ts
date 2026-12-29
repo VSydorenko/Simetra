@@ -7,7 +7,9 @@ import {
   reportHeldFields,
   reportResultSchema,
   reportCrossings,
+  reportKeyLevels,
   reportKeyParts,
+  reportNodeFields,
   reportNodes,
   reportPlace,
   reportRequestSettings,
@@ -16,6 +18,7 @@ import {
   reportTimeNode,
   reportWritten,
   type ReportKeyValue,
+  type ReportNode,
   type ReportPeriodStep,
 } from "../runtime/report"
 import {
@@ -676,6 +679,7 @@ it("a change of the form of settings or result asks for the version", () => {
     // Змінилась форма поля в каталозі, а не налаштувань і результату.
     6: "89307e96544cdbfd0ae9c8d0fd4a18c0d77d2231957135458602b6d3a8d9ba34",
     7: "ecae4cd876c04c05ef57c9562f64d6a408028e4894abf09494ee46eecbbf7b3f",
+    8: "4a81ab9f0dec08851800dbd57018b50a94308d9c320bcbd696353a75323ffdd2",
   }
   const form = [reportRequestSettingsSchema, reportResultSchema].map((schema) =>
     z.toJSONSchema(schema, { io: "input", unrepresentable: "any" })
@@ -1042,6 +1046,52 @@ it("a node is found by its place, and a key gets the fields of the way to it", (
     { field: "period", step: "month", value: two },
   ])
   expect(reportKeyParts(tree, [], [])).toEqual([])
+})
+
+it("a node with several fields gives a key as many values, and one level", () => {
+  const pair = { field: "b", with: [{ field: "c" }, { field: "d" }] }
+  expect(reportNodeFields(pair)).toEqual([
+    { field: "b", at: ["field"] },
+    { field: "c", at: ["with", 0, "field"] },
+    { field: "d", at: ["with", 1, "field"] },
+  ])
+  const inside = [{ field: "e" }]
+  const value = (text: string): ReportKeyValue => ({
+    type: "value",
+    value: text,
+  })
+  const levels = (nodes: ReportNode[], node: number[], values: string[]) =>
+    reportKeyLevels(reportKeyParts(nodes, node, values.map(value))).map(
+      (level) =>
+        level.map(({ field, value }) => [
+          field,
+          value.type === "value" && value.value,
+        ])
+    )
+  const wide = [
+    ["b", "1"],
+    ["c", "2"],
+    ["d", "3"],
+  ]
+  // Сусіди різної ширини під одним полем, у двох порядках.
+  for (const at of [0, 1]) {
+    const siblings = [
+      { ...pair, rows: inside },
+      { field: "x", rows: inside },
+    ]
+    if (at === 1) siblings.reverse()
+    const tree = [{ field: "a", rows: siblings }]
+    expect(levels(tree, [0, at, 0], ["0", "1", "2", "3", "4"])).toEqual([
+      [["a", "0"]],
+      wide,
+      [["e", "4"]],
+    ])
+    expect(levels(tree, [0, 1 - at, 0], ["0", "1", "4"])).toEqual([
+      [["a", "0"]],
+      [["x", "1"]],
+      [["e", "4"]],
+    ])
+  }
 })
 
 describe("reportHeldFields", () => {

@@ -19,6 +19,7 @@ import {
   reportMeasureFacts,
   reportNamedRefs,
   reportNeedsBalance,
+  reportNodePath,
   reportNodes,
   reportPathNames,
   reportPlace,
@@ -502,6 +503,17 @@ function resolve(
     ["settings"],
     LIMIT_REASONS.reportSameField
   )
+  // Рушій іще не читає `with`: без відмови числа мовчки були б лише за `field`.
+  settings.parts.forEach((part, p) => {
+    for (const side of ["rows", "cols"] as const)
+      for (const { node, chain } of reportNodes(part[side]))
+        if (chain.at(-1)!.with !== undefined)
+          invalid(
+            ["settings.parts", p, side, ...reportNodePath(node), "with"].join(
+              "."
+            )
+          )
+  })
   // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
   const source = report.sources[0]!
   const register = catalog.registers!.find((r) => r.id === source.register)!

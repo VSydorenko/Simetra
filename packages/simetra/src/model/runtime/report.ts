@@ -85,7 +85,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 7
+export const REPORT_FORM_VERSION = 8
 
 type Path = (string | number)[]
 
@@ -293,6 +293,11 @@ export interface ReportNode {
   field: string
   /** Only of `period`, required there. */
   step?: ReportPeriodStep | undefined
+  /**
+   * More fields of the same row, after `field`: "Bolt M8, pcs". A row stands for
+   * every set of their values; the order, the filters and the look are one for all.
+   */
+  with?: { field: string }[] | undefined
   rows?: ReportNode[] | undefined
   /** Of the rows of this field, instead of the order of the part. */
   order?: ReportOrderMember[] | undefined
@@ -309,6 +314,30 @@ export const reportGroupKey = ({
   field,
   step,
 }: Pick<ReportNode, "field" | "step">): string => JSON.stringify([field, step])
+
+/** One field of a node. */
+export interface ReportNodeField {
+  field: string
+  step?: ReportPeriodStep
+  /** Where the node writes it: `["field"]` or `["with", 0, "field"]`. */
+  at: Path
+}
+
+/**
+ * The fields of a node in the order of the values in a key: `field`, then those of
+ * `with`. Whoever asks what a node groups by asks here, never `field` alone.
+ */
+export const reportNodeFields = ({
+  field,
+  step,
+  with: beside = [],
+}: Pick<ReportNode, "field" | "step" | "with">): ReportNodeField[] => [
+  { field, ...(step === undefined ? {} : { step }), at: ["field"] },
+  ...beside.map((one, i) => ({
+    field: one.field,
+    at: ["with", i, "field"],
+  })),
+]
 
 interface Tree<N> {
   rows?: readonly N[] | undefined
@@ -639,6 +668,16 @@ export function reportBodyShape<F extends z.ZodType, P extends z.ZodRawShape>(
       step: z.enum(REPORT_PERIOD_STEPS).optional().meta({
         description: "Only of a group by `period`, required there.",
       }),
+      with: z
+        .array(z.strictObject({ field: naming.field }))
+        .superRefine((list, ctx) =>
+          refineSome(list.length, "the list of more fields of a row", ctx)
+        )
+        .optional()
+        .meta({
+          description:
+            "More fields of the same row, after `field`; no `period` with others, and `recorder` only as `field`.",
+        }),
       rows: z
         .array(node)
         .superRefine((list, ctx) =>
@@ -1537,6 +1576,8 @@ export type ReportKeyValue = z.infer<typeof reportKeyValueSchema>
 export interface ReportKeyPart {
   field: string
   step?: ReportPeriodStep
+  /** Every field of its node, itself too; only of a node with several. */
+  beside?: readonly string[]
   value: ReportKeyValue
 }
 export type ReportCell = z.infer<typeof reportCellSchema>
@@ -1554,12 +1595,32 @@ export function reportKeyParts(
   values: readonly ReportKeyValue[]
 ): ReportKeyPart[] {
   let level = nodes
-  return node.map((index, i) => {
-    const { field, step, rows } = level![index]!
-    level = rows
-    return {
+  let at = 0
+  return node.flatMap((index) => {
+    const one = level![index]!
+    level = one.rows
+    const fields = reportNodeFields(one)
+    const beside = fields.map(({ field }) => field)
+    return fields.map(({ field, step }) => ({
       ...(step === undefined ? { field } : { field, step }),
-      value: values[i]!,
-    }
+      ...(fields.length === 1 ? {} : { beside }),
+      value: values[at++]!,
+    }))
   })
+}
+
+/**
+ * A key cut by its nodes: the values of one row or column of the way stand
+ * together. The depth of a key is the length of this, never that of the key.
+ */
+export function reportKeyLevels(
+  key: readonly ReportKeyPart[]
+): ReportKeyPart[][] {
+  const levels: ReportKeyPart[][] = []
+  for (let at = 0; at < key.length;) {
+    const size = key[at]!.beside?.length ?? 1
+    levels.push(key.slice(at, at + size))
+    at += size
+  }
+  return levels
 }

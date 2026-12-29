@@ -73,7 +73,12 @@ const rulesNamed = <R extends Pick<ReportRule, "when">>(
 
 const nodesNamed = (nodes: ReportNode[], nameOf: NameOf): ReportNode[] =>
   nodes.map((node) =>
-    placeNamed({ ...node, field: nameOf(node.field) }, nameOf)
+    placeNamed(
+      change({ ...node, field: nameOf(node.field) }, "with", (beside) =>
+        beside.map((one) => ({ ...one, field: nameOf(one.field) }))
+      ),
+      nameOf
+    )
   )
 
 function placeNamed<T extends Named>(place: T, nameOf: NameOf): T {

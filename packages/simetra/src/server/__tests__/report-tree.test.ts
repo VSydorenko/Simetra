@@ -1,11 +1,13 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
+  reportStartSettings,
   standardElementId,
   type ReportNode,
   type ReportResult,
   type ReportSettings,
   type RuntimeCatalog,
+  type RuntimeReport,
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
@@ -630,4 +632,31 @@ it("columns are a tree too: a child stands under its parent, siblings one after 
     ],
     rows: [["", "", "3", "1", "1", "1", "2"]],
   })
+})
+
+it("a field with others beside it is refused with its place, whatever names it", () => {
+  const pair = { ...field("company"), with: [{ field: field("item").field }] }
+  const { id, variants } = report()
+  const { variant, period, measures } = reportStartSettings(variants[0]!)
+  const refused = (parts: RuntimeReport["variants"][number]["parts"]) => {
+    const own = {
+      ...catalog,
+      reports: [{ ...report(), variants: [{ ...variants[0]!, parts }] }],
+    }
+    return [
+      { settings: { variant, period, measures, parts } },
+      { variant: variants[0]!.id },
+    ].map((asked) => prepareReport(own, "user", { report: id, ...asked }))
+  }
+  const at = (path: string) => ({
+    error: expect.objectContaining({ code: "command.invalid", path }) as object,
+  })
+  for (const [part, path] of [
+    [{ rows: [node("month", pair)] }, "rows.0.rows.0"],
+    [{ rows: [], cols: [pair] }, "cols.0"],
+  ] satisfies [RuntimeReport["variants"][number]["parts"][number], string][])
+    expect(refused([part])).toEqual([
+      at(`settings.parts.0.${path}.with`),
+      at(`settings.parts.0.${path}.with`),
+    ])
 })

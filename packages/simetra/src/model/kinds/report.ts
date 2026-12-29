@@ -1,6 +1,7 @@
 import { parseExpression, walkExpr } from "../posting"
 import {
   REPORT_STANDARD_FIELDS,
+  reportNodeFields,
   reportNodePath,
   reportNodes,
   reportWritten,
@@ -164,13 +165,14 @@ function elementReferences(obj: unknown): FoundElementReference[] {
     variant.parts.forEach((part, p) => {
       for (const side of ["rows", "cols"] as const) {
         for (const { node, chain } of reportNodes(part[side])) {
-          const path = reportNodePath(node).join("/")
-          add(
-            `${at}/parts/${p}/${side}/${path}/field`,
-            chain.at(-1)!.field,
-            "report.group",
-            USED_FIELDS
-          )
+          const own = [at, "parts", p, side, ...reportNodePath(node)]
+          for (const { field, at: inNode } of reportNodeFields(chain.at(-1)!))
+            add(
+              [...own, ...inNode].join("/"),
+              field,
+              "report.group",
+              USED_FIELDS
+            )
         }
       }
     })
