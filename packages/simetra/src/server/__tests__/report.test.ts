@@ -566,6 +566,7 @@ describe("prepareReport: the period and the document", () => {
       )
     ).parts[0]!
     expect(held.document).toEqual({
+      type: "Document.Sale",
       label: "sale",
       id: REF,
       rest: { and: [eq("item")] },
@@ -574,7 +575,11 @@ describe("prepareReport: the period and the document", () => {
     const alone = resolved(
       run(settings({ filters: [{ where: eq(standard("recorder"), sale()) }] }))
     ).parts[0]!
-    expect(alone.document).toEqual({ label: "sale", id: REF })
+    expect(alone.document).toEqual({
+      type: "Document.Sale",
+      label: "sale",
+      id: REF,
+    })
   })
 
   it.each<[string, () => unknown, string, string?]>([

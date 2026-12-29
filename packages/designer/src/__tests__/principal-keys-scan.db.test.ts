@@ -200,7 +200,12 @@ describe("principal keys leave no trace outside the result", () => {
     const member = randomUUID()
     const principal = randomUUID()
     const registered = await commands.run(sessionOf(founder), [
-      { action: "create", object: MEMBER, id: member, values: { org } },
+      {
+        action: "create",
+        object: MEMBER,
+        id: member,
+        values: { description: "Member", org },
+      },
       {
         action: "provisionPrincipal",
         object: MEMBER,

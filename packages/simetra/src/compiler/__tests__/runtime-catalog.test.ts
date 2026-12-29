@@ -483,7 +483,7 @@ describe("buildRuntimeCatalog", () => {
   // DEFAULT '' найменування не обов'язкове, але NULL не вміщає: keyset T4
   // читає саме `notNull`.
   it("notNull is the column fact, apart from required", () => {
-    expect(attributeOf("Ticket", "description")).toMatchObject({
+    expect(attributeOf("Ticket", "deletionMark")).toMatchObject({
       required: false,
       notNull: true,
     })

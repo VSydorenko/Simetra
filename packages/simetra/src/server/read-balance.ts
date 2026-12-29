@@ -72,7 +72,15 @@ export interface LevelsBalance {
    * the opening balance, those after it are left out. The filter of the query
    * must not name the document. Needs `recorder`.
    */
-  document?: { label: string; id: string }
+  document?: {
+    label: string
+    id: string
+    /**
+     * Where it stands in time, as `utcText`, whatever else the query filters
+     * by; `null` — it has no movements in the period, and no balance.
+     */
+    moment: string | null
+  }
 }
 
 /**
@@ -585,21 +593,23 @@ export function levelRows(
   let taken = (resource: LevelsResource) => `(${net(resource)})`
   if (held !== undefined) {
     // Момент — документа, а не руху: сусід, чиї рухи стоять по обидва боки від
-    // цього документа, стоїть перед ним цілим або після нього цілим.
-    const [label, id] = [
+    // цього документа, стоїть перед ним цілим або після нього цілим. Момент
+    // самого документа приходить параметром: серед цих рядків його рухів могло
+    // не лишитись, бо їх прибрав інший відбір.
+    const [label, id, moment] = [
       `${bind(held.label)}::pg_catalog.text`,
       `${bind(held.id)}::pg_catalog.uuid`,
-    ]
+      `${bind(held.moment)}::pg_catalog.timestamptz`,
+    ] as const
     const isHeld = `t.dt = ${label} AND t.di = ${id}`
     source = "x"
     ctes.push(
       `x AS (SELECT t.*, ${isHeld} AS own, ` +
-        `pg_catalog.min(t.m) OVER (PARTITION BY t.dt, t.di) AS first, ` +
-        `pg_catalog.min(t.m) FILTER (WHERE ${isHeld}) OVER () AS held FROM f t)`
+        `pg_catalog.min(t.m) OVER (PARTITION BY t.dt, t.di) AS first FROM f t)`
     )
     const before =
       `(${documentPlace("t.first", "t.dt", "t.di").join(", ")}) < ` +
-      `(${documentPlace("t.held", label, id).join(", ")})`
+      `(${documentPlace(moment, label, id).join(", ")})`
     // Документа немає — місця в часі немає теж: віднімається весь відрізок.
     taken = (resource) => `CASE WHEN ${before} THEN 0 ELSE ${net(resource)} END`
   }
@@ -659,9 +669,9 @@ export function levelRows(
   )
   /*
    * Рядок, чиї рухи дали нуль, показу не дає, а момент його документа лишається:
-   * місце документа в часі — за найранішим з усіх рухів, і документ із самих
-   * нулів у відрізку є. Стоїть поза `s`: сітка не має вважати його рухом. Коли
-   * рухів більше за межу, звіт уже відмовлено, тож решту згорнутого не читаємо.
+   * місце документа в часі — за найранішим з усіх рухів. Стоїть поза `s`: сітка
+   * не має вважати його рухом. Коли рухів більше за межу, звіт уже відмовлено,
+   * тож решту згорнутого не читаємо.
    */
   const shownRows = ["SELECT * FROM s"]
   if (document !== undefined)

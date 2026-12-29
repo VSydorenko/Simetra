@@ -80,6 +80,12 @@ export const catalogSchema = z
       description:
         "Length of the description attribute; 0 means the catalog has no description.",
     }),
+    // Без `.default(true)`: типове залежить від ролі й `storage`, і явне `true`
+    // там мусить відрізнятися від пропущеного. Ефективне рахує реєстр видів.
+    descriptionRequired: z.boolean().optional().meta({
+      description:
+        "Whether a command must give a non-blank description. Default: true, unless another field of the role of the catalog already names the record: the file name (storage), the user (membership), the subject and the role (roleAssignments). Set false when code composes the description: a beforeWrite hook (check the result in fillCheck) or a SQL handler (refuse an empty result in the handler, it runs after fillCheck). No effect with descriptionLength 0. The rule is of commands, not of the database: a row written by direct SQL may have an empty description.",
+    }),
     hierarchyType: z
       .enum(["None", "FoldersAndItems", "ItemsOnly"])
       .default("None")

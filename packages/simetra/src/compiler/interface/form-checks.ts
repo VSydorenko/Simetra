@@ -19,6 +19,7 @@ import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { objectEntity } from "../entity-fields"
 import { objectTarget } from "../reference-targets"
 import { personAttributes, personRowAttributes } from "./person-attributes"
+import { present } from "../present"
 import {
   dimensionsOf,
   isUnreadRegister,
@@ -40,7 +41,7 @@ function requiredDiagnostics(
 ): Diagnostic[] {
   const target = (at: string, role: ReferenceRole) =>
     objectTarget(object, at, role, model.references)
-  const declared = objectEntity(model, object)!.elements
+  const { elements: declared, standard } = objectEntity(model, object)!
   const paramsOf = (id: string, attribute: RuntimeAttribute) => ({
     kind: object.kind,
     object: object.name,
@@ -50,8 +51,14 @@ function requiredDiagnostics(
       attribute.requiredOnPost && !attribute.required ? "posting" : "create",
     // Дату документа сервер ставить і сам: у тексту своя причина.
     ...(attribute.autotime ? { autotime: "yes" } : {}),
-    // Стандартний реквізит `filledByCode` не має.
-    ...(parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }),
+    // Стандартний реквізит `filledByCode` не має; вимогу знімає лише
+    // налаштування об'єкта, коли вона від нього.
+    ...(parseStandardElementId(id) === undefined
+      ? {}
+      : {
+          builtIn: "yes",
+          ...present("setting", standard.get(attribute.name)?.requiredBy),
+        }),
   })
   const missing = (
     required: ReadonlyMap<string, RuntimeAttribute>,

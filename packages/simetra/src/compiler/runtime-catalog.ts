@@ -1506,13 +1506,17 @@ function attributes(
       keys.hints?.timed !== undefined && field.columns[0] === keys.hints.timed
     // Обов'язковість — лише для того, що команда сама вставляє: решту
     // заповнює база чи платформа. Дату документа — теж база: колонка без
-    // типового значення, але порожню заповнює тригер моменту.
+    // типового значення, але порожню заповнює тригер моменту. Стандартний
+    // реквізит вимагає ще й налаштування об'єкта (`requiredBy`), хай яка в
+    // нього колонка: типове `''` чи NULL прийнятої таблиці — не назва.
+    const demanded = field.standard?.requiredBy !== undefined
+    // Вимогу налаштування база не тримає за означенням `requiredBy`; решту
+    // вимог тримають NOT NULL, `CHECK` чи ядро проведення.
+    const guarded = !demanded
     const required =
       insert &&
-      field.notNull &&
-      !field.hasDefault &&
       !field.generated &&
-      !autotime
+      (demanded || (field.notNull && !field.hasDefault && !autotime))
     const requiredOnPost = field.columns.some((c) => keys.requiredOnPost.has(c))
     // Те саме правило, що `required`: реквізит з типовим значенням команда
     // може не давати.
@@ -1532,13 +1536,17 @@ function attributes(
       ...(notNullForItem ? { notNullForItem: true as const } : {}),
       ...(requiredForItem ? { requiredForItem: true as const } : {}),
       // Пара — істина вже з однією колонкою: зайвий факт лише лишає суд ядру.
+      // Без сторожа в базі судити після обробника нікому: порожнє, яке він
+      // лишить, збереглося б.
       ...((required || requiredOnPost || requiredForItem) &&
+      guarded &&
       field.columns.some((c) => keys.handler?.has(c) === true)
         ? { filledByHandler: true as const }
         : {}),
-      ...(insert && field.hasDefault && defaultValue === undefined
+      ...(insert && field.hasDefault && defaultValue === undefined && !demanded
         ? { filledByDefault: true as const }
         : {}),
+      ...(required && demanded ? { blankIsEmpty: true as const } : {}),
       ...(keys.hints === undefined
         ? {}
         : {

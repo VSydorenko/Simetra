@@ -85,6 +85,7 @@ describe("the interface section", () => {
                 {
                   type: "field",
                   attribute: `${ID.Party}#description`,
+                  pinned: true,
                   movable,
                 },
               ],
@@ -406,6 +407,7 @@ describe("the field of a required attribute is pinned", () => {
                 field("byCode"),
                 field("preset"),
                 field("free", { pinned: true }),
+                field("description"),
               ],
             },
             { type: "slot", id: ID.slot, key: "extra" },
@@ -458,6 +460,8 @@ describe("the field of a required attribute is pinned", () => {
       byCode: undefined,
       preset: undefined,
       free: true,
+      // Стандартний, а вимагає його налаштування довідника.
+      description: true,
     })
   })
 

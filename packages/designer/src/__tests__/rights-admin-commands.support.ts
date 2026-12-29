@@ -404,7 +404,7 @@ export function commandsCases(
       action: "create",
       object: ROLES,
       id,
-      values: { org: org.id, archetype: TASK_VIEWER_ID },
+      values: { description: "Roles", org: org.id, archetype: TASK_VIEWER_ID },
       tabularSections: { delta: [line] },
     })
     return {
@@ -849,7 +849,11 @@ export function commandsCases(
               action: "create",
               object: MEMBERS,
               id: second,
-              values: { org: home.id, user: actor().user },
+              values: {
+                description: "Member",
+                org: home.id,
+                user: actor().user,
+              },
             },
             await updateOf(plain),
             {

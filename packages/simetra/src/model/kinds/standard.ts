@@ -120,6 +120,13 @@ export interface StandardColumnDef {
   maxBytes?: number
   /** Код чи номер запису: цифри числа — ім'я, а не величина. */
   identifier?: true
+  /**
+   * The setting of the object that makes an empty or blank value a lack: a
+   * command that leaves it is refused with `fill.required`. Present only while
+   * the setting asks for a value. The database does not hold the rule, so the
+   * column keeps its default.
+   */
+  requiredBy?: string
   title: LocalizedString
 }
 

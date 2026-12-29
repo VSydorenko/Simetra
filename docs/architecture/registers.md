@@ -417,7 +417,8 @@ periodicity }` чи `{ virtualTable: "sliceLast", at?, recorder?, inclusive? }`.
 [ADR-0211](../adr/0211-report-derived-measures-are-formulas.md).
 
 - **Одна транзакція** `REPEATABLE READ READ ONLY` під роллю запиту: суд прав і час
-  бази (`judgeReport`), моменти періоду (`reportMoments`), числа (`reportNumbers`),
+  бази (`judgeReport`), моменти періоду (`reportMoments`), моменти документів, за якими
+  звужено залишок (`documentMoments`, раз на документ), числа (`reportNumbers`),
   назви посилань — оператор на вид цілі (`targetsOf`). Знімок спільний, тож назва,
   змінена між операторами, лишається старою.
 - **Оператор на перетин** ланцюга рядків і ланцюга колонок — шляхів від кореня дерева полів до

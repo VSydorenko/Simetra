@@ -14,7 +14,8 @@ agent, an import, your SQL.
   `defaultValue` of an own attribute.
 - `required` binds the items only: the column is nullable, a CHECK holds the
   rule, and the type in `entities.d.ts` has `| null`. The catalog says
-  `requiredForItem` instead of `required`.
+  `requiredForItem` instead of `required`. `description` is a standard
+  attribute, so a folder needs it as well (`descriptionRequired`).
 - A CHECK of the SQL module (a row rule) does not judge folders.
 - `role` and `membership` do not go with folders
   (`catalog.folders-incompatible`).

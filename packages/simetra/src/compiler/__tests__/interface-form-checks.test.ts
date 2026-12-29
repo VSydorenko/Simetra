@@ -57,6 +57,8 @@ const slot = (n: number, key: string) => ({
   key,
 })
 const AT = "/presentation/form/elements"
+/** Поле, якого кожна оголошена форма довідника мусить мати. */
+const DESCRIPTION = { type: "field", attribute: "description" }
 
 describe("slots and contributions", () => {
   const contribution = (to: string) => ({
@@ -296,10 +298,10 @@ describe("related lists of a form", () => {
           hierarchyType: "FoldersAndItems",
           presentation: contributed
             ? {
-                ...form([slot(52, "side")]),
+                ...form([slot(52, "side"), DESCRIPTION]),
                 contributions: [{ slot: "side", element }],
               }
-            : form([element]),
+            : form([element, DESCRIPTION]),
         }),
         "catalogs/Link/Link.meta.json": catalog("Link", {
           id: uuid(53),
@@ -353,7 +355,7 @@ describe("related lists of a form", () => {
       }
       files.set(
         path,
-        JSON.stringify({ ...data, presentation: form([element]) })
+        JSON.stringify({ ...data, presentation: form([element, DESCRIPTION]) })
       )
       expect(found(await compileRights(files))).toEqual([])
     }
@@ -405,6 +407,7 @@ describe("registers on a form", () => {
                 object,
                 attribute: attributeName,
               },
+              DESCRIPTION,
             ]),
           },
         }
@@ -552,16 +555,26 @@ describe("required attributes of a declared form", () => {
     )
     const demanded = (file: string) =>
       before.filter((d) => d.file === file).map((d) => d.params.attribute)
-    expect(demanded(CARD)).toEqual(["title"])
+    expect(demanded(CARD)).toEqual(["description", "title"])
     expect(demanded(SCAN)).toEqual(["fileName"])
     expect(demanded(NOTE)).toEqual(["date"])
-    expect(before.find((d) => d.file === CARD)!.params).not.toHaveProperty(
-      "builtIn"
-    )
-    expect(before.find((d) => d.file === CARD)!.params.requiredOn).toBe(
-      "create"
-    )
-    expect(before.find((d) => d.file === NOTE)!.params.builtIn).toBe("yes")
+    const paramsOf = (file: string, name: string) =>
+      before.find((d) => d.file === file && d.params.attribute === name)!.params
+    const title = paramsOf(CARD, "title")
+    expect(title).not.toHaveProperty("builtIn")
+    expect(title.requiredOn).toBe("create")
+    // Пораду «зняти вимогу» дістає лише реквізит, який вимагає налаштування.
+    expect(paramsOf(CARD, "description")).toMatchObject({
+      ...{ requiredOn: "create", builtIn: "yes" },
+      setting: "descriptionRequired",
+    })
+    for (const [file, name] of [
+      [NOTE, "date"],
+      [SCAN, "fileName"],
+    ] as const) {
+      expect(paramsOf(file, name).builtIn).toBe("yes")
+      expect(paramsOf(file, name)).not.toHaveProperty("setting")
+    }
 
     // Порада про кожен реквізит кожного об'єкта домену, зокрема довідників
     // прав: поле на нього ставиться, і модель чиста.
@@ -575,11 +588,14 @@ describe("required attributes of a declared form", () => {
 
   it("counts a field of a contribution and a filledByCode", async () => {
     const result = await compileRights(
-      domain((file) => (file === CARD ? [slot(25, "side")] : undefined), {
-        contributions: [
-          { slot: "side", element: { type: "field", attribute: "title" } },
-        ],
-      })
+      domain(
+        (file) => (file === CARD ? [slot(25, "side"), DESCRIPTION] : undefined),
+        {
+          contributions: [
+            { slot: "side", element: { type: "field", attribute: "title" } },
+          ],
+        }
+      )
     )
     expect(found(result)).toEqual([])
   })
@@ -619,7 +635,7 @@ describe("required attributes of a declared form", () => {
             file === NOTE
               ? [field("date"), ...elements]
               : file === CARD
-                ? [field("title")]
+                ? [field("title"), DESCRIPTION]
                 : undefined,
           {},
           { attributes: [reason] }
@@ -667,9 +683,11 @@ describe("required attributes of a declared form", () => {
     const base = domain(
       (path) =>
         path === file
-          ? [field(file === NOTE ? "date" : "title"), ...elements]
+          ? file === NOTE
+            ? [field("date"), ...elements]
+            : [field("title"), ...elements, DESCRIPTION]
           : path === CARD
-            ? [field("title")]
+            ? [field("title"), DESCRIPTION]
             : undefined,
       {},
       file === NOTE ? { tabularSections: [rows(extra)] } : {}
@@ -741,7 +759,7 @@ describe("required attributes of a declared form", () => {
           file === NOTE
             ? [field("date"), closed("reason")]
             : file === CARD
-              ? [field("title")]
+              ? [field("title"), DESCRIPTION]
               : undefined,
         {},
         {
@@ -795,9 +813,13 @@ describe("required attributes of a declared form", () => {
 
     it("of a contribution", async () => {
       const found = await refused(
-        domain((file) => (file === CARD ? [slot(25, "side")] : undefined), {
-          contributions: [{ slot: "side", element: closed("title") }],
-        })
+        domain(
+          (file) =>
+            file === CARD ? [slot(25, "side"), DESCRIPTION] : undefined,
+          {
+            contributions: [{ slot: "side", element: closed("title") }],
+          }
+        )
       )
       expect(found).toMatchObject([
         {
@@ -842,8 +864,31 @@ describe("required attributes of a declared form", () => {
   it("judges only a declared form (here Card alone)", async () => {
     const result = await compileRights(domain(() => undefined))
     expect(found(result)).toEqual([
+      // Найменування й `title`.
+      `form.required-missing ${CARD} /presentation/form`,
       `form.required-missing ${CARD} /presentation/form`,
     ])
+  })
+
+  it("a description beforeWrite composes needs no field, a read-only one is allowed", async () => {
+    const composed = async (elements: unknown[], extra: Json = {}) => {
+      const files = domain((file) => (file === CARD ? elements : undefined))
+      const data = JSON.parse(files.get(CARD)!) as Json
+      files.set(CARD, JSON.stringify({ ...data, ...extra }))
+      return errors(await compileRights(files)).map(
+        ({ code, params }) => `${code} ${params!.attribute} ${params!.setting}`
+      )
+    }
+    const shown = { ...DESCRIPTION, readOnly: true }
+    const off = { descriptionRequired: false }
+    expect(await composed([field("title")])).toEqual([
+      "form.required-missing description descriptionRequired",
+    ])
+    expect(await composed([field("title"), shown])).toEqual([
+      "form.read-only-unfilled description descriptionRequired",
+    ])
+    expect(await composed([field("title")], off)).toEqual([])
+    expect(await composed([field("title"), shown], off)).toEqual([])
   })
 
   // NOT NULL колонки номера дає лише прийнята таблиця, тож запис каталогу
@@ -856,7 +901,9 @@ describe("required attributes of a declared form", () => {
     async (autonumber, expected) => {
       const result = await compileRights(
         domain((file) =>
-          file === CARD ? [{ type: "field", attribute: "title" }] : undefined
+          file === CARD
+            ? [{ type: "field", attribute: "title" }, DESCRIPTION]
+            : undefined
         )
       )
       const model = result.model!

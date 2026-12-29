@@ -113,7 +113,7 @@ async function hookGroups(
     action: "create",
     object: PROBE,
     id: randomUUID(),
-    values: { org },
+    values: { description: "Probe", org },
   } as Operation)
   expect(seen).toHaveLength(1)
   return seen[0]

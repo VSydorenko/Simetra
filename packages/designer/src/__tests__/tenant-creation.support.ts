@@ -256,6 +256,7 @@ export const createOrganization = (
 ): Extract<Operation, { action: "create" }> => ({
   action: "create",
   object: ORGANIZATION,
+  values: { description: "Org" },
   ...(creatorMember === undefined ? {} : { creatorMember }),
 })
 
@@ -467,6 +468,7 @@ export function throughCases(target: Targets, port: Port): void {
     const created = await rt.run(sessionOf(a.users.operator!), {
       action: "create",
       object: BRANCH,
+      values: { description: "Branch" },
     })
     const id = created.operations[0]!.row![branch.keyName] as string
     // Невидимий після створення корінь повертає версію, яку видав тригер
@@ -572,7 +574,7 @@ export function throughCases(target: Targets, port: Port): void {
     )
     expect(cores).toHaveLength(2)
     expect(cores[1]!.params).toEqual(cores[0]!.params)
-    expect(JSON.parse(cores[0]!.params[0]!)).toEqual({ id })
+    expect(JSON.parse(cores[0]!.params[0]!)).toEqual({ id, description: "Org" })
     expect(seen).toEqual([id, id])
     expect(
       recorded.statements

@@ -526,7 +526,12 @@ const create = (object: ObjectRef, key: string, values: object = {}) => ({
   action: "create",
   object,
   id: key,
-  values: { org: id("org"), ...values },
+  values: {
+    org: id("org"),
+    // Найменування має довідник; у документа такого реквізиту немає.
+    ...(object.kind === "Catalog" ? { description: object.name } : {}),
+    ...values,
+  },
 })
 /** Операція над наявним рядком з його нинішньою версією. */
 const on = async (object: ObjectRef, key: string, action: object) => ({

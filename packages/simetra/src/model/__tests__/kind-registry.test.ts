@@ -268,6 +268,47 @@ describe("standard columns", () => {
     expect(column(numeric, "code")?.unique).toBeUndefined()
   })
 
+  // Факт «порожнє — нестача»: типове знято там, де запис уже називає інше поле
+  // його ролі; явне слово файлу сильніше за типове.
+  const STORAGE = { maxBytes: 10, mediaTypes: ["image/png"] }
+  it.each<[string, Record<string, unknown>, boolean]>([
+    ["by default", {}, true],
+    ["switched off", { descriptionRequired: false }, false],
+    ["switched on", { descriptionRequired: true }, true],
+    ["with folders", { hierarchyType: "FoldersAndItems" }, true],
+    ["custom roles", { role: "rightsRoles" }, true],
+    ["role assignments", { role: "roleAssignments" }, false],
+    [
+      "role assignments, switched on",
+      { role: "roleAssignments", descriptionRequired: true },
+      true,
+    ],
+    ["storage", { storage: STORAGE }, false],
+    [
+      "storage, switched on",
+      { storage: STORAGE, descriptionRequired: true },
+      true,
+    ],
+    ["membership", { membership: { user: "user" } }, false],
+    [
+      "membership, switched on",
+      { membership: { user: "user" }, descriptionRequired: true },
+      true,
+    ],
+  ])("catalog description, required: %s", (_, settings, asked) => {
+    expect(column(catalogColumns(settings), "description")?.requiredBy).toBe(
+      asked ? "descriptionRequired" : undefined
+    )
+  })
+
+  it("a required description of length 0 is no column", () => {
+    const none = catalogColumns({
+      descriptionLength: 0,
+      descriptionRequired: true,
+    })
+    expect(none.filter((c) => c.requiredBy !== undefined)).toEqual([])
+  })
+
   it("catalog storage adds the file columns, size and type unset by the command", () => {
     const withStorage = catalogColumns({
       storage: { maxBytes: 10, mediaTypes: ["image/png"] },

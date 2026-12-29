@@ -3525,9 +3525,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         : `${p.section === undefined ? `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}"` : `У таблиці табличної частини "${p.section}" форми ${p.kind} "${p.object}" немає колонки обов'язкового реквізиту "${p.attribute}"`} (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
     hint: {
       en: (p) =>
-        `Add ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } to the children of the table "${p.section}"`}${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command, a hook or the form code fills it`}.`,
+        `Add ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } to the children of the table "${p.section}"`}${p.setting !== undefined ? `, or set "${p.setting}": false on the object if a beforeWrite hook or a SQL handler composes the value, and refuse an empty one: in fillCheck after the hook, in the handler itself` : p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command, a hook or the form code fills it`}.`,
       uk: (p) =>
-        `Додайте ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } у children таблиці "${p.section}"`}${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда, хук чи код форми`}.`,
+        `Додайте ${p.section === undefined ? `{ "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements` : `{ "type": "column", "attribute": "${p.attribute}" } у children таблиці "${p.section}"`}${p.setting !== undefined ? ` або задайте об'єкту "${p.setting}": false, якщо значення складає хук beforeWrite чи SQL-обробник, і відмовляйте в порожньому: після хука — у fillCheck, після обробника — у ньому самому` : p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда, хук чи код форми`}.`,
     },
   },
   "form.read-only-unfilled": {
@@ -3541,13 +3541,17 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         : `${p.section === undefined ? "Поле" : `Колонка табличної частини "${p.section}"`} обов'язкового реквізиту "${p.attribute}" у формі ${p.kind} "${p.object}" — лише для читання, а реквізиту ніхто не заповнює (обов'язковий ${p.requiredOn === "posting" ? "при проведенні" : "при створенні"}), тож людина не ${p.requiredOn === "posting" ? "проведе" : "створить"} запис`,
     hint: {
       en: (p) =>
-        p.builtIn === "yes"
-          ? 'Remove "readOnly" from this element.'
-          : `Set "filledByCode": true on the attribute if a command, a hook or the form code fills it${p.literal === "none" ? "" : ', or give the attribute a "defaultValue"'}; otherwise remove "readOnly" from this element.`,
+        p.setting !== undefined
+          ? `Remove "readOnly" from this element, or set "${p.setting}": false on the object if a beforeWrite hook or a SQL handler composes the value, and refuse an empty one: in fillCheck after the hook, in the handler itself.`
+          : p.builtIn === "yes"
+            ? 'Remove "readOnly" from this element.'
+            : `Set "filledByCode": true on the attribute if a command, a hook or the form code fills it${p.literal === "none" ? "" : ', or give the attribute a "defaultValue"'}; otherwise remove "readOnly" from this element.`,
       uk: (p) =>
-        p.builtIn === "yes"
-          ? 'Приберіть "readOnly" у цього елемента.'
-          : `Поставте реквізиту "filledByCode": true, якщо його заповнює команда, хук чи код форми${p.literal === "none" ? "" : ', або дайте реквізиту "defaultValue"'}; інакше приберіть "readOnly" у цього елемента.`,
+        p.setting !== undefined
+          ? `Приберіть "readOnly" у цього елемента або задайте об'єкту "${p.setting}": false, якщо значення складає хук beforeWrite чи SQL-обробник, і відмовляйте в порожньому: після хука — у fillCheck, після обробника — у ньому самому.`
+          : p.builtIn === "yes"
+            ? 'Приберіть "readOnly" у цього елемента.'
+            : `Поставте реквізиту "filledByCode": true, якщо його заповнює команда, хук чи код форми${p.literal === "none" ? "" : ', або дайте реквізиту "defaultValue"'}; інакше приберіть "readOnly" у цього елемента.`,
     },
   },
   "form.module-missing": {

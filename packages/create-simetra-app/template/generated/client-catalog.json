@@ -2171,7 +2171,7 @@
           },
           "column": "description",
           "type": "String",
-          "required": false,
+          "required": true,
           "notNull": true,
           "maxLength": 150,
           "insert": true,
@@ -2728,7 +2728,7 @@
           },
           "column": "description",
           "type": "String",
-          "required": false,
+          "required": true,
           "notNull": true,
           "maxLength": 150,
           "insert": true,
@@ -2924,7 +2924,7 @@
           },
           "column": "description",
           "type": "String",
-          "required": false,
+          "required": true,
           "notNull": true,
           "maxLength": 150,
           "insert": true,
@@ -3296,7 +3296,7 @@
           },
           "column": "description",
           "type": "String",
-          "required": false,
+          "required": true,
           "notNull": true,
           "maxLength": 150,
           "insert": true,
@@ -3583,7 +3583,7 @@
           },
           "column": "description",
           "type": "String",
-          "required": false,
+          "required": true,
           "notNull": true,
           "maxLength": 150,
           "insert": true,
@@ -3858,7 +3858,7 @@
           },
           "column": "description",
           "type": "String",
-          "required": false,
+          "required": true,
           "notNull": true,
           "maxLength": 150,
           "insert": true,
@@ -5205,6 +5205,7 @@
                 {
                   "type": "field",
                   "attribute": "08f4943e-0296-4fbd-8d89-61b6f11355ee#description",
+                  "pinned": true,
                   "movable": true
                 },
                 {
@@ -5454,6 +5455,7 @@
                 {
                   "type": "field",
                   "attribute": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#description",
+                  "pinned": true,
                   "movable": true
                 },
                 {
@@ -5540,6 +5542,7 @@
             {
               "type": "field",
               "attribute": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#description",
+              "pinned": true,
               "movable": true
             },
             {
@@ -5706,6 +5709,7 @@
             {
               "type": "field",
               "attribute": "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
+              "pinned": true,
               "movable": true
             },
             {
@@ -5780,6 +5784,7 @@
             {
               "type": "field",
               "attribute": "b1746806-80e0-46ee-b321-d63aff891ec0#description",
+              "pinned": true,
               "movable": true
             },
             {
@@ -5875,6 +5880,7 @@
             {
               "type": "field",
               "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#description",
+              "pinned": true,
               "movable": true
             },
             {

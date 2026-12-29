@@ -72,6 +72,7 @@ describe("RichText on a live database", () => {
                 object: GAUGE,
                 id,
                 values: {
+                  description: "Gauge",
                   org: actor.org,
                   counter: 1n,
                   article: STARTER_KIT_SAMPLE,
@@ -234,6 +235,7 @@ describe("RichText on a live database", () => {
                 object: GAUGE,
                 id,
                 values: {
+                  description: "Gauge",
                   org: actor.org,
                   counter: 1n,
                   article: STARTER_KIT_SAMPLE,
