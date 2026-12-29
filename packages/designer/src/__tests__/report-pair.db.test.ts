@@ -383,9 +383,9 @@ it("siblings of different width in a month of a row of two fields end at the las
     movement("2024-12-10", 1),
     movement("2025-01-10", 2),
     movement("2025-02-10", 4, { batch: 2 }),
-    // У місячних підсумках цих рухів немає: разом вони — нуль.
+    // Сторно за тим самим ключем: у місячних підсумках цих рухів немає.
     movement("2025-04-10", 8, last),
-    movement("2025-04-11", 8, { batch: 2, type: "Expense" }),
+    movement("2025-04-11", -8, { batch: 2 }),
   ]
   await seedMovements(env.owner, moved)
   const period: Dates = { from: "2025-01-01", to: null }
