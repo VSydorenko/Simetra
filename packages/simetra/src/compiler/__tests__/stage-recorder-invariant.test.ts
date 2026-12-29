@@ -199,6 +199,20 @@ describe("stage 3: the recorder invariant", () => {
     expect(await recorderColumns("Zeta", "Beta")).toEqual(expected)
   })
 
+  it("a register named twice by one document has one recorder", async () => {
+    const input = files()
+    const path = "documents/Sale/Sale.meta.json"
+    const sale = JSON.parse(input.get(path)!) as {
+      registerMovements: unknown[]
+    }
+    sale.registerMovements.push(sale.registerMovements[0])
+    input.set(path, JSON.stringify(sale))
+    const movements = tableOf(await tables(input), "stock")
+    expect(
+      movements.columns.filter((c) => c.name.startsWith("rec_"))
+    ).toHaveLength(1)
+  })
+
   it("a recorder-subordinate information register gets the same objects", async () => {
     const rates = tableOf(
       await tables(
