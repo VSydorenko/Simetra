@@ -213,6 +213,16 @@ describe("the settings that name a field computed by code", () => {
     }
   )
 
+  it("the order of a field names it as the order of a part does", () => {
+    const own = {
+      field: fieldNamed("item"),
+      order: [{ by: COMPUTED_FIELD, direction: "asc" as const }],
+    }
+    expect(prepared({ parts: [{ rows: [] }, { rows: [own] }] })).toMatchObject({
+      computed: [{ path: "settings.parts.1.rows.0.order.0.by", parts: [1] }],
+    })
+  })
+
   // Мутація: спільний порядок діє і в частині зі своїм.
   it("the shared order acts only in the parts without their own", () => {
     const order = [{ by: COMPUTED_FIELD, direction: "asc" as const }]
