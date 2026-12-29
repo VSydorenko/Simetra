@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto"
 import { ZERO_UUID } from "simetra/model"
 import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
-import type { Page } from "@playwright/test"
+import type { BrowserContext, Page } from "@playwright/test"
 import {
   pressSignOut,
   contextWithCookie,
@@ -253,6 +253,17 @@ function watchSignalFrames(page: Page, app: App) {
   }
 }
 
+/**
+ * Строк хвилі приєднання випадковий від першого приєднаного каналу, а канали
+ * приєднуються окремими кадрами: за строку, близького до нуля, хвиля встигла б
+ * між ними, і читань було б два (`docs/architecture/realtime.md` «Відомі
+ * обмеження»). Де тест лічить хвилі, строк сталий.
+ */
+const pinWaveDelay = (context: BrowserContext) =>
+  context.addInitScript(() => {
+    Math.random = () => 0.5
+  })
+
 // Шина вкладок (`docs/architecture/client-data.md` «Життєвий цикл»)
 test.describe("tab bus", () => {
   test("(а) sign-out in one page of a cookie sends the other to login without its own data request", async ({
@@ -263,6 +274,7 @@ test.describe("tab bus", () => {
     const cookie = await freshSession(app, app.users.a)
     const context = await contextWithCookie(browser, app, cookie)
     try {
+      await pinWaveDelay(context)
       const first = await context.newPage()
       const second = await context.newPage()
       const log = watchDataFn(second, app)
@@ -353,6 +365,7 @@ test.describe("request budget with signals", () => {
     const cookie = await freshSession(app, app.users.a)
     const context = await contextWithCookie(browser, app, cookie)
     try {
+      await pinWaveDelay(context)
       const page = await context.newPage()
       const frames = watchSignalFrames(page, app)
       const log = watchDataFn(page, app)
