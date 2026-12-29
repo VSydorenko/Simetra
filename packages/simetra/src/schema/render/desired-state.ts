@@ -1,5 +1,10 @@
 import type { CompiledModel } from "simetra/compiler"
-import { PROVIDER_SCHEMAS, quoteIdent } from "simetra/model"
+import {
+  PROVIDER_SCHEMAS,
+  quoteIdent,
+  type CatalogEnumType,
+  type PhysicalTable,
+} from "simetra/model"
 import {
   renderComments,
   renderEnumType,
@@ -46,7 +51,9 @@ export function terminate(sql: string): string {
  * bytes.
  */
 export function renderDesiredState(
-  model: Pick<CompiledModel, "physical" | "sqlUnits" | "creationOrder">
+  model: Pick<CompiledModel, "sqlUnits" | "creationOrder"> & {
+    physical: { tables: PhysicalTable[]; enumTypes: CatalogEnumType[] }
+  }
 ): DesiredState {
   const { physical, sqlUnits, creationOrder } = model
   const tables = new Map(

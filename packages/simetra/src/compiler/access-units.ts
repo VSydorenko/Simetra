@@ -591,12 +591,18 @@ export function tableReaders(
  *
  * `guestColumns` — колонковий `SELECT` гостю (читання опублікованих, Р-B2-5):
  * гість не серед `readers`, тож решта колонок йому закрита.
+ *
+ * `readColumns` — таблиця тримає колонки поза моделлю (відкладені, спека
+ * промоції §5): читачі дістають `SELECT` переліком колонок моделі, бо
+ * табличний відкрив би й відкладену. Роль команд лишається з табличним: ядра
+ * команд беруть рядок цілим і відкладеного не віддають.
  */
 export function tableGrants(
   table: QualifiedName,
   readers: readonly GrantPurpose[],
   command?: AccessContract["command"],
-  guestColumns?: readonly string[]
+  guestColumns?: readonly string[],
+  readColumns?: readonly string[]
 ): string[] {
   const apiRoles = PROVIDER_API_ROLES
   const target = `TABLE ${qualified(table)}`
@@ -610,7 +616,7 @@ export function tableGrants(
     ),
     ...readers.map(
       (purpose) =>
-        `GRANT SELECT ON ${target} TO ${quoteIdent(grantRole(purpose))};`
+        `GRANT SELECT${readColumns === undefined || purpose === "command" ? "" : ` (${columns(readColumns)})`} ON ${target} TO ${quoteIdent(grantRole(purpose))};`
     ),
     ...(guestColumns === undefined
       ? []
@@ -635,6 +641,53 @@ export function tableGrants(
             : []),
         ]),
   ]
+}
+
+/** Гранти таблиці за її контрактом — один збір аргументів на обох викликачів. */
+const contractGrants = (
+  contract: AccessContract,
+  readColumns?: readonly string[]
+): string[] =>
+  tableGrants(
+    contract.table,
+    tableReaders(contract),
+    contract.command,
+    contract.publishedRead?.guestColumns,
+    readColumns
+  )
+
+/**
+ * Одиниці з грантами читання переліком колонок для таблиць `tables` (спека
+ * промоції §5): міняються `sql` і дерево, а ідентичність лишається, бо за нею
+ * одиницю шукає порядок створення. Таблиця без контракту доступу — помилка:
+ * її гранти пише застосунок, і мовчазний пропуск лишив би колонку відкритою.
+ */
+export function withColumnReads(
+  units: readonly SqlUnit[],
+  access: readonly AccessContract[],
+  tables: readonly { table: QualifiedName; columns: readonly string[] }[],
+  parse: SqlParser
+): SqlUnit[] {
+  const replaced = new Map<string, string>()
+  for (const { table, columns } of tables) {
+    const contract = access.find(
+      (a) => a.table.schema === table.schema && a.table.name === table.name
+    )
+    if (contract === undefined)
+      throw new Error(
+        `internal: ${qualified(table)} has columns outside the model, but no access contract to narrow its read grants`
+      )
+    const narrowed = contractGrants(contract, columns)
+    contractGrants(contract).forEach((sql, i) =>
+      replaced.set(sql, narrowed[i]!)
+    )
+  }
+  return units.map((unit) => {
+    const sql = unit.generator === "access" ? replaced.get(unit.sql) : undefined
+    return sql === undefined || sql === unit.sql
+      ? unit
+      : { ...unit, sql, tree: generatedUnit(sql, unit.schema, parse).tree }
+  })
 }
 
 /** A read boundary of a table: the tenant one, the Users one or own rows only. */
@@ -809,7 +862,6 @@ export function buildAccessUnits(
   return access
     .flatMap((contract) => {
       const { table } = contract
-      const readers = tableReaders(contract)
       const names = accessPolicyNames(table)
       const policies: string[] = []
       const publicRead = contract.publicRead.length > 0
@@ -964,15 +1016,7 @@ export function buildAccessUnits(
           )
         }
       }
-      return [
-        ...tableGrants(
-          table,
-          readers,
-          contract.command,
-          contract.publishedRead?.guestColumns
-        ),
-        ...policies,
-      ].map((sql): SqlUnit => ({
+      return [...contractGrants(contract), ...policies].map((sql): SqlUnit => ({
         ...generatedUnit(sql, table.schema, parse),
         ownerObjectId: contract.objectId,
         module,

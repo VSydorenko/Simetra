@@ -1,7 +1,9 @@
 import type { CatalogModel } from "simetra/model"
+import { deferredColumns } from "../apply/deferred"
 import { desiredForApply } from "../apply/desired"
 import type { ApplyDatabase } from "../apply/port"
 import { readShadowEnvironment } from "../apply/shadow-environment"
+import { readApplyState } from "../apply/state"
 import type { EngineDiagnostic, SchemaEngine, ShadowOptions } from "../engine"
 import { dedupe } from "../engine/desired"
 import { keptModel } from "./generate"
@@ -35,7 +37,14 @@ export async function folderReference(
 ): Promise<FolderReference> {
   const kept = await keptModel(existing)
   if (kept === undefined) return { catalog: undefined, diagnostics: [] }
-  const desired = await desiredForApply(kept)
+  const state = await reader.transaction(o.target, "rollback", readApplyState)
+  if (state.status === "corrupt")
+    return { catalog: undefined, diagnostics: [state.diagnostic] }
+  // Відкладені колонки цілі — частина еталона: інакше `introspect` описав би їх
+  const desired = await desiredForApply(
+    kept,
+    deferredColumns(state, kept, undefined)
+  )
   const seeds = await reader.transaction(o.target, "rollback", (tx) =>
     readShadowEnvironment(tx, desired.scope)
   )

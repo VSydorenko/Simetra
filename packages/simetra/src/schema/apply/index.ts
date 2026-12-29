@@ -11,6 +11,12 @@ export type {
   FingerprintComparison,
   FingerprintSection,
 } from "./fingerprint"
+export {
+  deferredColumns,
+  NO_DEFERRED,
+  type DeferredColumns,
+  type DeferredTableColumn,
+} from "./deferred"
 export { desiredForApply, type ApplyDesired } from "./desired"
 export {
   APPLY_STATE_FORMAT,

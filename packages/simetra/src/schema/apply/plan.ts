@@ -86,6 +86,7 @@ import {
   seedVerdict,
   type SeedVerdict,
 } from "./predefined-seed"
+import { deferredColumns, type DeferredTableColumn } from "./deferred"
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
 import { driftGate } from "./drift"
@@ -237,11 +238,14 @@ export type PlanOutcome =
       artifact: PlanArtifact
       diagnostics: EngineDiagnostic[]
       rightsOrphans: RightsOrphans
+      /** Відкладені колонки бажаного стану: їх називає вивід `plan`. */
+      deferred: DeferredTableColumn[]
     }
   | {
       status: "unchanged"
       diagnostics: EngineDiagnostic[]
       rightsOrphans: RightsOrphans
+      deferred: DeferredTableColumn[]
     }
   | { status: "refused"; diagnostics: EngineDiagnostic[] }
 
@@ -991,9 +995,8 @@ export async function buildPlan(
     return { extracted, ...read }
   }
 
-  // 1–2. Бажаний стан і стан застосування цілі; пошкоджений стан лагодять
+  // 1–2. Стан застосування цілі й бажаний стан; пошкоджений стан лагодять
   // вручну, а не дозволом
-  const desired = await desiredForApply(model)
   // Факти сервера й голова ledger — тією самою транзакцією READ ONLY, що й
   // стан: доказ копії репетиції (спека промоції §8) звіряє з ними базу
   // того самого моменту, що й ланцюжок. Сервер, старіший за мінімум
@@ -1045,6 +1048,9 @@ export async function buildPlan(
   if (!read.ok) return refused([read.unsupported])
   const { state, identity } = read
   if (state.status === "corrupt") return refused([state.diagnostic])
+  // Після стану: відкладені колонки цілі знає лише її marker
+  const deferred = deferredColumns(state, model, undefined)
+  const desired = await desiredForApply(model, deferred)
   // Наявний об'єкт, що вперше стає каталогом прав, — відмова на кожному плані,
   // а не лише в переході промоції (`docs/architecture/rights-administration.md`
   // «Розгортання: перевірки плану»)
@@ -1239,6 +1245,7 @@ export async function buildPlan(
       scope,
       live,
       desired,
+      deferred: deferred.columns,
       fromHash,
       identity,
       targetOwners,
@@ -1331,7 +1338,12 @@ export async function buildPlan(
     state.rowVersionEpoch &&
     canonicalize(state.marker.runtimeCatalog) === canonicalize(runtimeCatalog)
   )
-    return { status: "unchanged", diagnostics, rightsOrphans }
+    return {
+      status: "unchanged",
+      diagnostics,
+      rightsOrphans,
+      deferred: deferred.columns,
+    }
 
   // 7. Класи — від моделі вихідного стану плану, тобто живої цілі: з
   // порожньою моделлю кожна зміна типу стала б `destructive`
@@ -1575,6 +1587,7 @@ export async function buildPlan(
     status: "planned",
     artifact,
     rightsOrphans,
+    deferred: deferred.columns,
     diagnostics: dedupe([
       ...diagnostics,
       ...undeclared,
@@ -1597,6 +1610,8 @@ interface PromotionContext {
   scope: EngineScope
   live: Witness
   desired: ApplyDesired
+  /** Відкладені колонки, які `desired` уже містить. */
+  deferred: DeferredTableColumn[]
   fromHash: string | null
   /** Факти сервера й голова ledger цілі, прочитані разом зі станом. */
   identity: Pick<PlanArtifact, "server" | "ledgerHead">
@@ -2192,6 +2207,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     status: "planned",
     artifact,
     rightsOrphans: c.rightsOrphans,
+    deferred: c.deferred,
     diagnostics: dedupe([
       ...withClone,
       ...lockWarnings,

@@ -25,6 +25,7 @@ import {
   checkOwnerMembership,
   checkRoles,
   compareWithDesired,
+  deferredColumns,
   desiredForApply,
   engineScope,
   folderReference,
@@ -582,18 +583,30 @@ export const diffTool = defineTool({
     const model: CompiledModel | undefined = compiled.model
     if (model === undefined)
       return { ok: false, changes: [], diagnostics: compiled.diagnostics }
-    // Той самий бажаний стан і межа, що й у застосування: звірка бачить
-    // стан застосування так само, як `apply`
-    const desired = await desiredForApply(model)
     const engine = await loadEngine()
     const { createApplyDatabase } = await import("../schema-engine")
     const compared = await withDatabase(
       required(database),
       "diff",
       async (db) => {
+        const reader = createApplyDatabase({ readOnly: true })
+        // Відкладені колонки цілі знає лише її marker: пошкоджений стан — та
+        // сама відмова, що в плані й `introspect`, інакше звірка радила б
+        // прибрати їх
+        const state = await reader.transaction(
+          db.target,
+          "rollback",
+          readApplyState
+        )
+        if (state.status === "corrupt") return { refusal: [state.diagnostic] }
+        // Той самий бажаний стан і межа, що й у застосування: звірка бачить
+        // стан застосування так само, як `apply`
+        const desired = await desiredForApply(
+          model,
+          deferredColumns(state, model, undefined)
+        )
         // Та сама передперевірка власників, що в плані: двигун не будує
         // витягу цілі з об'єктом ролі, членом якої роль сесії не є
-        const reader = createApplyDatabase({ readOnly: true })
         const membership = await checkOwnerMembership(
           reader,
           db.target,

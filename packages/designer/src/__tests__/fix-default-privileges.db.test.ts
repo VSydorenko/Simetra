@@ -8,7 +8,12 @@ import {
   fixFiles,
   type CompiledModel,
 } from "simetra/compiler"
-import { buildPlan, desiredForApply, executePlan } from "simetra/schema"
+import {
+  buildPlan,
+  desiredForApply,
+  NO_DEFERRED,
+  executePlan,
+} from "simetra/schema"
 import { createApplyDatabase } from "../schema-engine"
 import { acceptDebt } from "../../../simetra/src/compiler/__tests__/helpers"
 import { withRoles } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
@@ -149,7 +154,7 @@ describe("fix cuts a global ADP only when the derived REVOKE removes its grants"
     // База має стан без `rpc` і глобальний ADP як середовище: його вирізали з
     // теки, але з бази це не прибирає нічого.
     const base = await compile(baseFolder())
-    const desired = await desiredForApply(base.model!)
+    const desired = await desiredForApply(base.model!, NO_DEFERRED)
     await inTarget(desired.sql, desired.scope, async (target) => {
       await query(
         target.url,

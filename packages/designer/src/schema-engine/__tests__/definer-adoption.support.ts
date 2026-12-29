@@ -13,6 +13,7 @@ import {
 import {
   buildPlan,
   compareWithDesired,
+  NO_DEFERRED,
   desiredForApply,
   executePlan,
   folderReference,
@@ -168,7 +169,7 @@ async function inAdoptedTarget(
   const compiled = await compile(existing)
   expect(errors(compiled.diagnostics)).toEqual([])
   const model = compiled.model!
-  const desired = await desiredForApply(model)
+  const desired = await desiredForApply(model, NO_DEFERRED)
   await inTarget(desired.sql, desired.scope, async (target) => {
     await query(target.url, sql)
     await fn({ target, existing, model })
@@ -190,7 +191,7 @@ async function adopt(
   existing: ReadonlyMap<string, string>
 ): Promise<ReverseResult & { facts: ExecuteFacts }> {
   // Межа `introspect` — схеми застосунку: схему платформи він не читає
-  const full = await desiredForApply(model)
+  const full = await desiredForApply(model, NO_DEFERRED)
   const scope = {
     ...full.scope,
     schemas: full.scope.schemas.filter((s) => s !== "simetra"),
@@ -224,7 +225,7 @@ async function compiledFolder(files: ReadonlyMap<string, string>) {
 
 /** Звірка цілі з бажаним станом моделі теки: порожня чи ні, і дії плану. */
 async function comparison(target: DbConnection, model: CompiledModel) {
-  const desired = await desiredForApply(model)
+  const desired = await desiredForApply(model, NO_DEFERRED)
   const compared = await compareWithDesired(
     engine,
     { target },

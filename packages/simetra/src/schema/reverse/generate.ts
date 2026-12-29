@@ -26,6 +26,7 @@ import {
   renderSharedTriggerFunctions,
   triggerArgs,
   unitTarget,
+  withColumnReads,
   type CompileResult,
   type CompiledModel,
   type Diagnostic,
@@ -333,7 +334,7 @@ async function platformOf(
   const folder =
     kept === undefined || reference === undefined
       ? { tables: [], units: [] }
-      : folderHalf(kept, reference)
+      : folderHalf(kept, reference, parse)
   return platformRecogniser(
     {
       tables: [...install.tables, ...folder.tables],
@@ -357,13 +358,31 @@ async function platformOf(
  * гранти й одиниці каталогу тіні під ідентичностями решти її згенерованих
  * одиниць. Обгортка запиту рухів несе запит автора: її описує блок об'єкта
  * (`describedElsewhere`), а не еталон.
+ *
+ * Таблиця, де еталон має колонки понад модель теки, тримає відкладені (спека
+ * промоції §5): її гранти читання — переліком колонок, як у бажаному стані.
  */
 function folderHalf(
   kept: CompiledModel,
-  reference: CatalogModel
+  reference: CatalogModel,
+  parse: SqlParser
 ): PlatformReference {
-  const generated = kept.sqlUnits.filter(
-    (u) => u.file === undefined && hasFixedBody(u)
+  const columnsOf = new Map(
+    reference.tables.map((t) => [qualified(t.schema, t.name), t.columns])
+  )
+  const generated = withColumnReads(
+    kept.sqlUnits.filter((u) => u.file === undefined && hasFixedBody(u)),
+    kept.contracts.access,
+    kept.physical.tables.flatMap((t) => {
+      const columns = t.columns.map((c) => c.name)
+      const deferred = columnsOf
+        .get(qualified(t.schema, t.name))
+        ?.some((c) => !columns.includes(c.name))
+      return deferred === true
+        ? [{ table: { schema: t.schema, name: t.name }, columns }]
+        : []
+    }),
+    parse
   )
   const identities = new Set(
     generated.filter((u) => u.class !== "grant").map((u) => u.identity)
@@ -611,6 +630,16 @@ export async function reverseGenerate(
   const existingOf = (kind: string, schema: string, physical: string) =>
     folder.objects.get(objectKey(kind, schema, physical))
 
+  // Енам, якого модель теки не має, а її еталон має, тримає лише відкладена
+  // колонка (спека промоції §5): описаний, він став би об'єктом застосунку
+  const described = new Set(
+    kept?.physical.enumTypes.map((e) => qualified(e.schema, e.name))
+  )
+  if (kept !== undefined)
+    for (const type of o.reference?.enumTypes ?? []) {
+      const key = qualified(type.schema, type.name)
+      if (!described.has(key)) elsewhere.relations.add(key)
+    }
   const candidates = model.tables.filter(
     (t) => !elsewhere.relations.has(qualified(t.schema, t.name))
   )

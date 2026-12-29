@@ -2,6 +2,7 @@ import pg from "pg"
 import { afterAll, beforeAll, expect } from "vitest"
 import { compile } from "simetra/compiler"
 import {
+  NO_DEFERRED,
   desiredForApply,
   executePlan,
   FINGERPRINT_SECTIONS,
@@ -121,7 +122,7 @@ export function useExecutePlanSetup(): void {
       })
     )
     expect(compiled.diagnostics).toEqual([])
-    desired = await desiredForApply(compiled.model!)
+    desired = await desiredForApply(compiled.model!, NO_DEFERRED)
     await query(
       testSuperuserUrl(),
       `create role ${OWNER} nologin; grant ${OWNER} to ${PLAN_ROLE} with inherit true;

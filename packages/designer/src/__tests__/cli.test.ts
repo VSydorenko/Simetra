@@ -644,6 +644,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         ],
         plpgsqlCheck: "transient",
         rightsOrphans: NO_ORPHANS,
+        deferredColumns: [],
         hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
@@ -781,6 +782,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         ],
         plpgsqlCheck: "installed",
         rightsOrphans: NO_ORPHANS,
+        deferredColumns: [],
         hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
@@ -866,6 +868,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         permissionItems: [],
         plpgsqlCheck: "installed",
         rightsOrphans: NO_ORPHANS,
+        deferredColumns: [],
         hostCompatibility: { status: "compatible" },
       })
       const render = (data: PlanData) =>
@@ -951,6 +954,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         permissionItems: [],
         plpgsqlCheck: "installed",
         rightsOrphans: NO_ORPHANS,
+        deferredColumns: [],
         hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
@@ -1045,6 +1049,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           permissionItems: [],
           plpgsqlCheck: "transient",
           rightsOrphans: NO_ORPHANS,
+          deferredColumns: [],
           hostCompatibility: report,
         }
         const { stdout } = renderResult(
@@ -1063,7 +1068,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       }
     )
 
-    it("renders an unchanged plan with orphans", () => {
+    it("renders an unchanged plan with orphans and deferred columns", () => {
       // Артефакту немає, але сироти прав клієнт бере саме з незмінного плану
       const data: UnchangedPlanData = {
         unchanged: true,
@@ -1078,6 +1083,14 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           assignments: [],
           deltas: [],
         },
+        deferredColumns: [
+          {
+            schema: "app",
+            table: "Note",
+            column: "simetra_old_code",
+            type: "text",
+          },
+        ],
       }
       const result = {
         ok: true,
@@ -1091,9 +1104,11 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         dir: "metadata",
         format: "text",
       }).stdout
-      expect(text.split("\n")[0]).toBe(
-        "plan: nothing to apply; the database is at the metadata"
-      )
+      expect(text.split("\n").slice(0, 3)).toEqual([
+        "plan: nothing to apply; the database is at the metadata",
+        "deferred columns (1): old columns of moved tables that the metadata does not describe; the plan keeps them",
+        '  app."Note".simetra_old_code text',
+      ])
       const json = JSON.parse(
         renderResult(tool("plan"), result, {
           dir: "metadata",
@@ -1105,6 +1120,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         artifacts: [],
         unchanged: true,
         rightsOrphans: data.rightsOrphans,
+        deferredColumns: data.deferredColumns,
       })
     })
 

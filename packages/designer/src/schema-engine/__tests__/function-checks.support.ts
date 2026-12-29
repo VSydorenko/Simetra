@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect } from "vitest"
 import { compile } from "simetra/compiler"
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import {
+  NO_DEFERRED,
   desiredForApply,
   executePlan,
   footprintTables,
@@ -98,7 +99,7 @@ export function useFunctionChecks(): void {
       })
     )
     expect(compiled.diagnostics).toEqual([])
-    desired = await desiredForApply(compiled.model!)
+    desired = await desiredForApply(compiled.model!, NO_DEFERRED)
     platformFunctions = planPlatformFunctions(compiled.model!)
     await query(testSuperuserUrl(), `create role ${STRANGER} nologin`)
   })

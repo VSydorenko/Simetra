@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { compile } from "simetra/compiler"
 import { PROVIDER_API_ROLES, PROVIDER_OWNER_ROLES } from "simetra/model"
-import { desiredForApply, type EngineScope } from "simetra/schema"
+import { desiredForApply, NO_DEFERRED, type EngineScope } from "simetra/schema"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { databaseResource } from "../io/database"
 import { readMetadataDir } from "../io/metadata-dir"
@@ -188,6 +188,7 @@ async function expectUnchanged(dir: string, url: string): Promise<void> {
   expect(r.data).toEqual({
     unchanged: true,
     rightsOrphans: { roles: [], assignments: [], deltas: [] },
+    deferredColumns: [],
   })
   expect(r.artifacts).toEqual([])
   expect(r.diagnostics.map((d) => d.code)).not.toContain("apply.drift")
@@ -238,7 +239,7 @@ async function shadowColumnOrder(
   const compiled = await compile(await readMetadataDir(dir))
   if (compiled.model === undefined)
     throw new Error(JSON.stringify(compiled.diagnostics))
-  const desired = await desiredForApply(compiled.model)
+  const desired = await desiredForApply(compiled.model, NO_DEFERRED)
   const outcome = await engine.withDesiredShadow(
     { target: stack },
     desired.sql,
@@ -632,7 +633,7 @@ describe("global default privileges", () => {
     const compiled = await compile(await readMetadataDir(dir))
     if (compiled.model === undefined)
       throw new Error(JSON.stringify(compiled.diagnostics))
-    const desired = await desiredForApply(compiled.model)
+    const desired = await desiredForApply(compiled.model, NO_DEFERRED)
     const outcome = await engine.withDesiredShadow(
       { target: stack },
       desired.sql,

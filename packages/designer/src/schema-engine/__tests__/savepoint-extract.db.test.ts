@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
 import {
   ApplyConnectionLost,
+  NO_DEFERRED,
   desiredForApply,
   type ApplyDesired,
   type ApplyTransaction,
@@ -51,7 +52,7 @@ beforeAll(async () => {
     })
   )
   expect(compiled.diagnostics).toEqual([])
-  desired = await desiredForApply(compiled.model!)
+  desired = await desiredForApply(compiled.model!, NO_DEFERRED)
 })
 
 /**

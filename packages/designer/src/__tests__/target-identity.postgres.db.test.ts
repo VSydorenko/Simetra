@@ -15,7 +15,12 @@ import {
   type CompiledModel,
 } from "simetra/compiler"
 import { PROVIDER_IDENTITY_SOURCES, PROVIDER_OWNER_ROLES } from "simetra/model"
-import { buildPlan, desiredForApply, executePlan } from "simetra/schema"
+import {
+  buildPlan,
+  desiredForApply,
+  NO_DEFERRED,
+  executePlan,
+} from "simetra/schema"
 import {
   afterAll,
   describe,
@@ -193,7 +198,7 @@ describe("Better Auth identity of a tagged target", () => {
     ["without the identity", async () => ({ sql: BARE, scope: BARE_SCOPE })],
     [
       "of the model with the identity",
-      async () => desiredForApply(await model()),
+      async () => desiredForApply(await model(), NO_DEFERRED),
     ],
   ])(
     "refuses an inTarget shadow target, desired SQL %s, before the migration",
