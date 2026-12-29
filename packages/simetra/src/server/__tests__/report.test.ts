@@ -227,6 +227,50 @@ describe("prepareReport: the resolved form", () => {
   })
 })
 
+// Доки рушій їх не рахує (#1716): мовчки знехтуване дало б ширші числа. Мутації:
+// судять лише рядки; лише корінь дерева; лише налаштування, а не варіант.
+describe("prepareReport: filters and an order of a field", () => {
+  const item = () => ({ field: field("item") })
+  const own = {
+    filters: () => [{ where: eq(field("company")) }],
+    order: () => [{ by: field("item"), direction: "asc" as const }],
+  }
+
+  it.each(["filters", "order"] as const)("own %s are refused", (key) => {
+    const node = { ...item(), [key]: own[key]() }
+    const inside = [{ field: field("company"), rows: [node] }]
+    expect(run(settings({ parts: [{ rows: inside }] }))).toEqual(
+      refusal(`settings.parts.0.rows.0.rows.0.${key}`)
+    )
+    expect(
+      run(settings({ parts: [{ rows: [] }, { rows: [], cols: [node] }] }))
+    ).toEqual(refusal(`settings.parts.1.cols.0.${key}`))
+  })
+
+  it("so are those of a declared variant; its look goes to no request", () => {
+    const answer = (more: Partial<ReportNode>) => {
+      const catalog = structuredClone(compiled)
+      const [variant] = reportOf(catalog).variants
+      variant!.parts = [{ rows: [{ ...item(), ...more }] }]
+      return prepareReport(runtimeCatalogSchema.parse(catalog), "user", {
+        report: reportOf(compiled).id,
+        variant: variantId(),
+      })
+    }
+    expect(answer({ filters: own.filters() })).toEqual(
+      refusal("settings.parts.0.rows.0.filters")
+    )
+    const when = {
+      attribute: measure("closing"),
+      op: "lt" as const,
+      value: "0",
+    }
+    expect(
+      resolved(answer({ format: [{ when, style: "red" }] })).settings.parts
+    ).toEqual([{ rows: [item()] }])
+  })
+})
+
 describe("prepareReport: refusals before the database", () => {
   const forbidden = { error: { code: "command.forbidden" } }
 

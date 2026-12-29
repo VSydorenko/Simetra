@@ -176,17 +176,17 @@ function elementReferences(obj: unknown): FoundElementReference[] {
       written.order?.forEach(({ by }, i) => {
         add(`${own}/order/${i}/by`, by, "report.order", MEMBERS)
       })
+      written.format?.forEach(({ when }, i) => {
+        add(
+          `${own}/format/${i}/when/attribute`,
+          when.attribute,
+          "report.format",
+          MEMBERS
+        )
+      })
     }
     variant.screen?.forEach((name, i) => {
       add(`${at}/screen/${i}`, name, "report.screen", USED_FIELDS)
-    })
-    variant.format?.forEach(({ when }, i) => {
-      add(
-        `${at}/format/${i}/when/attribute`,
-        when.attribute,
-        "report.format",
-        MEMBERS
-      )
     })
   })
   return found

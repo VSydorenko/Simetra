@@ -13,6 +13,8 @@ import {
   reportRequestSettings,
   reportRequestSettingsSchema,
   reportSettingsSchema,
+  reportTimeNode,
+  reportWritten,
   type ReportKeyValue,
   type ReportPeriodStep,
 } from "../runtime/report"
@@ -118,6 +120,16 @@ const leafOf = (field: string) => ({ field })
 /** Поле з `n` сусідами в ньому. */
 const wide = (n: number) => ({ field: "x", rows: groups(...names(n)) })
 
+/** Усе своє, що поле має у файлі розробника. */
+const ofField = (attribute: string) => ({
+  order: [{ by: "closing", direction: "asc" }],
+  filters: [{ where: { ...leaf, attribute } }],
+  format: [{ when: { ...leaf, attribute }, style: "red" }],
+})
+/** 31 вузол: двічі разом — 63, межа — 64; ще один лист переходить її. */
+const four = [{ where: { and: Array(30).fill(leaf) as object[] } }]
+const two = [{ where: leaf }, { where: leaf }]
+
 const deep = (depth: number): object =>
   depth === 1 ? leaf : { not: deep(depth - 1) }
 const nested8 = deep(8)
@@ -144,6 +156,23 @@ describe("reportSchema", () => {
       variant({ period: { from: "2026-01-01", to: null } }),
     ],
     ["a variant with a total only", variant({ parts: [{ rows: [] }] })],
+    [
+      "own order, filters and look of a field, a look of a part",
+      variant({
+        parts: [
+          {
+            rows: [
+              {
+                ...{ field: "warehouse", order: [], filters: [] },
+                rows: [{ field: "product", ...ofField("warehouse") }],
+              },
+            ],
+            cols: [{ ...period("month"), ...ofField("product") }],
+            format: ofField("product").format,
+          },
+        ],
+      }),
+    ],
   ])("accepts %s", (_, change) => {
     expect(refusals(reportSchema, change(example()))).toEqual([])
   })
@@ -292,27 +321,49 @@ describe("reportSchema", () => {
           ".0.rows.0.rows.0.field report.duplicate",
         ],
         [
-          "its own order, filters, switched off ones and look of a field",
+          "switched off filters and a title of a field, measures too",
           [
             {
               rows: [
-                { field: "a", order: [] },
-                { field: "b", filters: [] },
-                { field: "c", off: [] },
-                { field: "d", format: [] },
+                { field: "a", off: [] },
+                { field: "b", title: { en: "B" } },
               ],
+              cols: [{ field: "c", rows: [{ field: "d", measures: ["m"] }] }],
             },
           ],
-          [0, 1, 2, 3].map((n) => `.0.rows.${n}`),
+          [".0.rows.0", ".0.rows.1", ".0.cols.0.rows.0"],
         ],
         [
-          "a look of a part, its switched off filters and a title in no language",
+          "switched off filters of a part and a title in no language",
           [
-            { ...list("a"), format: [] },
             { ...list("a"), off: [] },
             { ...list("a"), title: "Sales" },
           ],
-          [".0", ".1", ".2.title"],
+          [".0", ".1.title"],
+        ],
+        [
+          "in a field: a period in a filter, a repeat in the order, a rule over a tree",
+          [
+            {
+              rows: [
+                {
+                  field: "a",
+                  filters: [{ where: { ...leaf, attribute: "period" } }],
+                  order: ["b", "b"].map((by) => ({ by, direction: "asc" })),
+                },
+              ],
+              cols: [
+                { field: "c", format: [{ when: { not: leaf }, style: "red" }] },
+              ],
+            },
+          ],
+          [
+            ".0.rows.0.order.1.by report.duplicate",
+            ".0.rows.0.filters.0.where.attribute report.filter-period",
+            ...["attribute", "op", undefined].map((one) =>
+              [".0.cols.0.format.0.when", one].filter(Boolean).join(".")
+            ),
+          ],
         ],
         [
           "a filter by the period, a repeated member of the order of a part",
@@ -437,6 +488,39 @@ describe("reportSchema", () => {
         ],
       }),
       ["variants.0.parts.1.filters condition.limits"],
+    ],
+    // Мутації: судять лише частину; лише рядки; лише листки; шлях — до частини.
+    [
+      "filters of fields too large with those above and across",
+      variant({
+        parts: [
+          {
+            rows: [
+              {
+                field: "a",
+                filters: four,
+                rows: [{ field: "b", filters: four }],
+              },
+              { field: "b" },
+            ],
+            cols: [{ field: "c", rows: [{ field: "d", filters: two }] }],
+          },
+          {
+            rows: [{ field: "a", filters: four, rows: [{ field: "b" }] }],
+            cols: [{ field: "c", filters: [...four, ...two] }],
+          },
+          {
+            rows: [
+              { field: "a", filters: four },
+              { field: "b", filters: four },
+            ],
+          },
+        ],
+      }),
+      [
+        "variants.0.parts.0.cols.0.rows.0.filters condition.limits",
+        "variants.0.parts.1.cols.0.filters condition.limits",
+      ],
     ],
     [
       "a named period that does not exist",
@@ -589,6 +673,7 @@ it("a change of the form of settings or result asks for the version", () => {
     3: "91dbcc8556bbb4c83f77ebe35b6196d04d6ee648bd1425f691c4e0fafb20dc71",
     4: "422a684af1d3427c9b3fb65ec260d998ac5415456613ded607938e05272a7162",
     5: "89307e96544cdbfd0ae9c8d0fd4a18c0d77d2231957135458602b6d3a8d9ba34",
+    6: "ecae4cd876c04c05ef57c9562f64d6a408028e4894abf09494ee46eecbbf7b3f",
   }
   const form = [reportRequestSettingsSchema, reportResultSchema].map((schema) =>
     z.toJSONSchema(schema, { io: "input", unrepresentable: "any" })
@@ -673,6 +758,38 @@ describe("what only the client reads", () => {
     ).toEqual(["parts.0.title"])
   })
 
+  // Мутації: зняте лише в частині; лише в корені дерева; лише в рядках.
+  it("switched off filters and the look are kept in a part and in a field and do not go to a request", () => {
+    const [filter] = settings().filters
+    const own = { filters: [filter], order: settings().order }
+    const only = {
+      off: [filter],
+      format: [{ when: filter!.where, style: "red" }],
+    }
+    const tree = (more: object) => ({
+      ...settings(),
+      parts: [
+        {
+          rows: [
+            {
+              ...{ field: id(3), ...own, ...more },
+              rows: [{ field: id(4), ...own, ...more }],
+            },
+          ],
+          cols: [{ field: id(2), ...more }],
+          ...more,
+        },
+      ],
+    })
+    expect(refusals(reportSettingsSchema, tree(only))).toEqual([])
+    expect(refusals(reportRequestSettingsSchema, tree(only))).not.toEqual([])
+    const asked = reportSettingsSchema.parse(tree(only))
+    expect(reportRequestSettings(asked)).toEqual(tree({}))
+    // Копія, а не чистка: сформоване дерево тримає екран.
+    expect(asked).toEqual(tree(only))
+    expect(refusals(reportRequestSettingsSchema, tree({}))).toEqual([])
+  })
+
   it("a title of the developer goes with its part in all languages, and not to a request", () => {
     const title = { uk: "Дохід", en: "Income" }
     const { variant, ...body } = settings()
@@ -705,15 +822,16 @@ it("own measures and order of a part stand instead of the shared ones, its filte
     ],
   }
   expect(reportPlace(body, 0)).toEqual({
-    ...{ measures: ["m"], filters: [shared], order: by("m") },
+    ...{ measures: ["m"], filters: [shared], order: by("m"), format: [] },
     at: {
-      filters: [["filters", 0]],
+      ...{ filters: [["filters", 0]], format: [] },
       ...{ measures: ["measures"], order: ["order"] },
     },
   })
   expect(reportPlace(body, 1)).toEqual({
-    ...{ measures: ["n"], filters: [shared, own], order: by("n") },
+    ...{ measures: ["n"], filters: [shared, own], order: by("n"), format: [] },
     at: {
+      format: [],
       filters: [
         ["filters", 0],
         ["parts", 1, "filters", 0],
@@ -724,6 +842,182 @@ it("own measures and order of a part stand instead of the shared ones, its filte
   })
   // Порожній порядок — теж свій.
   expect(reportPlace(body, 2).order).toEqual([])
+})
+
+describe("reportPlace in a place of the tree", () => {
+  /** Усе своє одного місця, названого `name`. */
+  const own = (name: string) => ({
+    ...{ filters: [`filter ${name}`], order: [`order ${name}`] },
+    format: [`rule ${name}`],
+  })
+  const body = {
+    ...{ measures: ["m"], ...own("shared") },
+    parts: [
+      { rows: [own("other")] },
+      {
+        ...own("part"),
+        rows: [
+          { rows: [{}] },
+          {
+            ...own("row"),
+            rows: [{ filters: ["filter leaf"], rows: [own("deep")] }, {}],
+          },
+        ],
+        cols: [{ ...own("col"), rows: [own("inner")] }],
+      },
+    ],
+  }
+  const at = (row?: number[], col?: number[]) => {
+    const { filters, order, format } = reportPlace(body, 1, row, col)
+    return [filters, order, format].map((list) =>
+      list.map((one) => one.split(" ")[1])
+    )
+  }
+
+  it.each<[string, number[] | undefined, number[] | undefined, string[][]]>([
+    [
+      "the part itself",
+      undefined,
+      undefined,
+      [["shared", "part"], ["part"], ["shared", "part"]],
+    ],
+    [
+      "a field with its own",
+      [1],
+      undefined,
+      [["shared", "part", "row"], ["row"], ["shared", "part", "row"]],
+    ],
+    [
+      "a field inside it: the filters reach it, the order and the rules do not",
+      [1, 1],
+      undefined,
+      [["shared", "part", "row"], ["part"], ["shared", "part"]],
+    ],
+    [
+      "the filters of every field on the way",
+      [1, 0, 0],
+      undefined,
+      [
+        ["shared", "part", "row", "leaf", "deep"],
+        ["deep"],
+        ["shared", "part", "deep"],
+      ],
+    ],
+    [
+      "a field beside it has nothing of it",
+      [0, 0],
+      undefined,
+      [["shared", "part"], ["part"], ["shared", "part"]],
+    ],
+    [
+      "columns alone",
+      undefined,
+      [0, 0],
+      [
+        ["shared", "part", "col", "inner"],
+        ["inner"],
+        ["shared", "part", "inner"],
+      ],
+    ],
+    [
+      "a row and a column: the order is of the row",
+      [1],
+      [0],
+      [
+        ["shared", "part", "row", "col"],
+        ["row"],
+        ["shared", "part", "row", "col"],
+      ],
+    ],
+    [
+      "a row without an order does not take that of the column",
+      [1, 1],
+      [0],
+      [["shared", "part", "row", "col"], ["part"], ["shared", "part", "col"]],
+    ],
+  ])("%s", (_, row, col, expected) => {
+    expect(at(row, col)).toEqual(expected)
+  })
+
+  it("every member leads to where the settings write it", () => {
+    expect(reportPlace(body, 1, [1, 0, 0], [0]).at).toEqual({
+      filters: [
+        "filters.0",
+        "parts.1.filters.0",
+        "parts.1.rows.1.filters.0",
+        "parts.1.rows.1.rows.0.filters.0",
+        "parts.1.rows.1.rows.0.rows.0.filters.0",
+        "parts.1.cols.0.filters.0",
+      ].map(pathOf),
+      measures: ["measures"],
+      order: pathOf("parts.1.rows.1.rows.0.rows.0.order"),
+      format: [
+        "format.0",
+        "parts.1.format.0",
+        "parts.1.rows.1.rows.0.rows.0.format.0",
+        "parts.1.cols.0.format.0",
+      ].map(pathOf),
+    })
+  })
+
+  it("an empty order of a field is its own too", () => {
+    const parts = [{ order: ["part"], rows: [{ order: [] }] }]
+    expect(reportPlace({ measures: [], parts }, 0, [0]).order).toEqual([])
+  })
+
+  it("everything written stands in the list of places, each once", () => {
+    expect(
+      reportWritten(body).map(({ at, order }) => [at.join("."), order?.[0]])
+    ).toEqual([
+      ["", "order shared"],
+      ["parts.0", undefined],
+      ["parts.0.rows.0", "order other"],
+      ["parts.1", "order part"],
+      ["parts.1.rows.0", undefined],
+      ["parts.1.rows.0.rows.0", undefined],
+      ["parts.1.rows.1", "order row"],
+      ["parts.1.rows.1.rows.0", undefined],
+      ["parts.1.rows.1.rows.0.rows.0", "order deep"],
+      ["parts.1.rows.1.rows.1", undefined],
+      ["parts.1.cols.0", "order col"],
+      ["parts.1.cols.0.rows.0", "order inner"],
+    ])
+  })
+})
+
+const pathOf = (text: string) =>
+  text.split(".").map((one) => (/^\d+$/.test(one) ? Number(one) : one))
+
+describe("reportTimeNode", () => {
+  const [time, document] = [`${id(1)}#period`, `${id(1)}#recorder`]
+  const month = { field: time, step: "month" as const }
+  const by = (name: string, direction: "asc" | "desc" = "desc") => ({
+    ...{ by: name, direction },
+  })
+  const isMeasure = (ref: string) => ref === id(6)
+
+  it.each([
+    ["under an order by a measure", month, [by(id(6))], [by(time, "asc")]],
+    [
+      "the direction the order gives it",
+      month,
+      [by(id(6), "asc"), by(time)],
+      [by(time)],
+    ],
+    [
+      "a document, whatever of the period",
+      { field: document },
+      [by(time), by(id(6))],
+      [by(document, "asc")],
+    ],
+    ["under an order by fields", month, [by(id(3)), by(time)], undefined],
+    ["without an order", month, [], undefined],
+    ["any other field", { field: id(3) }, [by(id(6))], undefined],
+  ])("%s", (_, node, order, own) => {
+    expect(reportTimeNode(node, order, isMeasure)).toEqual(
+      own === undefined ? node : { ...node, order: own }
+    )
+  })
 })
 
 it("a node is found by its place, and a key gets the fields of the way to it", () => {
