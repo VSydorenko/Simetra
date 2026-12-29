@@ -1413,8 +1413,9 @@ export async function buildPlan(
   })
   if (!seeded.ok) return refused([...diagnostics, ...seeded.diagnostics])
   // 7а′. Кроки нумерації (`docs/architecture/numbering.md` «План застосування»)
-  // — після кроків двигуна й до копій носіїв, `versions` і засіву: реєстр і
-  // лічильник мусять бути готові до кроків, що оновлюють рядки. Знімок marker
+  // — після кроків двигуна й до копій носіїв, `versions` і засіву: засів
+  // вставляє рядки й бере номери, тож реєстр і лічильник мусять бути готові до
+  // нього. Знімок marker
   // читається лише для порівняння контрактів
   const numbering = numberingSteps({
     model,

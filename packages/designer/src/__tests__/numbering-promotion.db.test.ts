@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promoteInput } from "simetra/compiler"
@@ -190,7 +191,7 @@ describe("numbering steps in a promotion plan", () => {
         url,
         "insert into app.peer (id, description) values (gen_random_uuid(), 'p')"
       )
-      await insertUnnumbered(url, "peer")
+      await insertUnnumbered(url, "app.peer", randomUUID())
       const m = await call(
         "promote",
         promoteInput.parse({

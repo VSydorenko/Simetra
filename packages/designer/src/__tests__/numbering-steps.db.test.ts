@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -400,7 +401,7 @@ describe("numbering steps of the apply plan", () => {
       })
       await committed(dir, url, await planned(dir, url))
       await insertItem(url, "alpha", "000000003")
-      await insertUnnumbered(url, "alpha")
+      await insertUnnumbered(url, "app.alpha", randomUUID())
       // `000000004` дав би рядкові без номера лічильник до засіву
       await insertItem(url, "beta", "000000004")
       await insertItem(url, "beta", "000000007")

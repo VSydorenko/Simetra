@@ -18,6 +18,10 @@ import {
   REPLY_TABLE,
   uuid,
 } from "../../../../simetra/test/support"
+import {
+  assignTrigger,
+  insertUnnumbered,
+} from "../../__tests__/numbering.support"
 import { query } from "../../__tests__/support/db"
 import {
   applyArtifact,
@@ -44,38 +48,6 @@ const note = (over: Record<string, unknown> = {}) => ({
 })
 const REQUIRED = { required: true, defaultValue: "n/a" }
 const task = refAttribute(6051, "task", "task_id", ref("Document", "Task"))
-
-/** Тригер призначення номера таблиці — за функцією, а не за назвою. */
-const assignTrigger = (url: string, table: string) =>
-  one<{ name: string; enabled: string }>(
-    url,
-    `select t.tgname as name, t.tgenabled as enabled from pg_trigger t
-      where t.tgrelid = $1::regclass
-        and t.tgfoid = 'simetra.number_assign()'::regprocedure`,
-    [`public.${table}`]
-  )
-
-/**
- * Рядок без номера на таблиці з увімкненою нумерацією — такий лишає
- * перенесення даних: вставка повз тригер призначення. Стан звірено тут, інакше
- * порожній номер після плану нічого б не доводив.
- */
-async function insertUnnumbered(
-  url: string,
-  table: string,
-  id: string,
-  insert: string
-): Promise<void> {
-  const { name } = await assignTrigger(url, table)
-  await query(
-    url,
-    `alter table public.${table} disable trigger ${name};
-     ${insert};
-     alter table public.${table} enable trigger ${name};`
-  )
-  expect(await assignTrigger(url, table)).toEqual({ name, enabled: "O" })
-  expect(await codeOf(url, table, id)).toBeNull()
-}
 
 const codeOf = async (url: string, table: string, id: string) =>
   (
@@ -110,7 +82,7 @@ async function expectNumberingBack(
   table: string,
   insert: (id: string) => string
 ): Promise<void> {
-  expect((await assignTrigger(url, table)).enabled).toBe("O")
+  expect((await assignTrigger(url, `public.${table}`)).enabled).toBe("O")
   const id = randomUUID()
   await query(url, insert(id))
   expect(await codeOf(url, table, id)).toBe("000000001")
@@ -249,7 +221,12 @@ describe.concurrent("carrier copy steps ordering on live rows", () => {
          insert into public.task (id, org_id, date, assignee_id)
            values ('${id.task}', '${id.org}', now(), '${id.u1}');`
       )
-      await insertUnnumbered(url, COMMENT_TABLE, id.comment, insert(id.comment))
+      await insertUnnumbered(
+        url,
+        `public.${COMMENT_TABLE}`,
+        id.comment,
+        insert(id.comment)
+      )
       const artifact = await planKeepingNumbering(url, after)
       expect(carrierTables(artifact)).toContain(COMMENT_TABLE)
       await applyArtifact(url, artifact, after)
@@ -283,7 +260,12 @@ describe.concurrent("carrier copy steps ordering on live rows", () => {
         url,
         `insert into public.organization (id) values ('${id.org}')`
       )
-      await insertUnnumbered(url, COMMENT_TABLE, id.comment, insert(id.comment))
+      await insertUnnumbered(
+        url,
+        `public.${COMMENT_TABLE}`,
+        id.comment,
+        insert(id.comment)
+      )
       const artifact = await planKeepingNumbering(url, after)
       // Копій план не пише: номер міг би дати лише крок заповнення
       expect(carrierTables(artifact)).toEqual([])
@@ -375,7 +357,12 @@ describe.concurrent("carrier copy steps ordering on live rows", () => {
          insert into public.${COMMENT_TABLE} (id, org_id, task_id)
            values ('${id.comment}', '${id.org}', '${id.source}');`
       )
-      await insertUnnumbered(url, REPLY_TABLE, id.reply, insert(id.reply))
+      await insertUnnumbered(
+        url,
+        `public.${REPLY_TABLE}`,
+        id.reply,
+        insert(id.reply)
+      )
       expect(await copyOf(url)).toBe(id.was)
       const artifact = await planKeepingNumbering(url, after)
       expect(carrierTables(artifact)).toEqual([COMMENT_TABLE])
