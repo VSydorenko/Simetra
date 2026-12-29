@@ -480,8 +480,8 @@ describe("messages catalog", () => {
       {
         code: "form.related-list-register-unread",
         params: { kind: "InformationRegister", name: "Rates" },
-        message: ['InformationRegister "Rates"', "recorderTypes"],
-        hint: ["recorderTypes", "remove the element"],
+        message: ['InformationRegister "Rates"', "no document that writes it"],
+        hint: ["registerMovements", "remove the element"],
       },
       {
         code: "form.slot-duplicate",
@@ -641,12 +641,12 @@ describe("messages catalog", () => {
         message: [
           'InformationRegister "Rates"',
           "not in the client catalog",
-          "recorderTypes",
+          "no document that writes it",
         ],
         hint: [
           "only a register the client catalog carries",
           "the item",
-          "recorderTypes",
+          "registerMovements",
         ],
       },
       {

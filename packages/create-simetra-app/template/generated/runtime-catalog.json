@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "85897aaa0c3acc923088c8eec3fe12bdb3d7686e893799eb4caa11aa01f3851b",
+  "snapshotHash": "d69a5f7e48b5e351bb68175ef47780542878d07165e53955212878748944c384",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -670,16 +670,16 @@
                 {
                   "object": {
                     "kind": "Document",
-                    "name": "GoodsIssue"
+                    "name": "Payment"
                   },
-                  "label": "goods_issue"
+                  "label": "payment"
                 },
                 {
                   "object": {
                     "kind": "Document",
-                    "name": "Payment"
+                    "name": "GoodsIssue"
                   },
-                  "label": "payment"
+                  "label": "goods_issue"
                 }
               ]
             },
@@ -1090,16 +1090,16 @@
                   {
                     "object": {
                       "kind": "Document",
-                      "name": "GoodsIssue"
+                      "name": "Payment"
                     },
-                    "label": "goods_issue"
+                    "label": "payment"
                   },
                   {
                     "object": {
                       "kind": "Document",
-                      "name": "Payment"
+                      "name": "GoodsIssue"
                     },
-                    "label": "payment"
+                    "label": "goods_issue"
                   }
                 ]
               },
@@ -1166,7 +1166,7 @@
         }
       ],
       "signal": true,
-      "readHash": "d99cb3a98b20095821d78f52f361d01eaae69dde49d20d1b193632b7d138bc75"
+      "readHash": "8acbecaca2dc1c0b751a3372cd91b79fe12c810d65fde176542d8721d10099d7"
     },
     {
       "id": "53818aa3-7a2d-4d27-8eed-22d733ce3b75",

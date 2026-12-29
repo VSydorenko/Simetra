@@ -131,7 +131,6 @@ export function accumulationRegisters(): Map<string, string> {
     kindLabel: name.toLowerCase(),
     scope: "org",
     registerType,
-    recorderTypes: [{ kind: "Document", name: "Sale" }],
     dimensions: [
       attribute("item", { ...ref("Catalog", "Item"), physicalName: "item_id" }),
       attribute("lot", { type: "String", length: 20 }),
@@ -225,7 +224,6 @@ export function informationRegisters(): Map<string, string> {
       scope: "org",
       periodicity: "Month",
       writeMode: "RecorderSubordinate",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
       dimensions: dimensions(),
       resources: [
         attribute("rate", { type: "Numeric", precision: 9, scale: 4 }),
@@ -504,7 +502,6 @@ export function movementQuery(): Map<string, string> {
       physicalName: "stock",
       kindLabel: "stock",
       scope: "org",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
       dimensions: [
         attribute("item", {
           ...ref("Catalog", "Item"),

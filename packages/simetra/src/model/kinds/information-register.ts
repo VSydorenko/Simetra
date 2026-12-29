@@ -8,7 +8,6 @@ import {
   keyOrderOf,
   periodColumn,
   recorderColumns,
-  standardRefReferences,
   type KindDefinition,
   type StandardColumnDef,
   customActionReferences,
@@ -88,13 +87,6 @@ export const informationRegisterKind: KindDefinition = {
   references(obj) {
     const register = obj as InformationRegister
     return [
-      ...standardRefReferences(
-        standardColumns(register),
-        "recorders",
-        register.recorderTypes,
-        "/recorderTypes",
-        "register.recorder"
-      ),
       ...fieldListReferences(register.dimensions, "/dimensions"),
       ...fieldListReferences(register.resources, "/resources"),
       ...fieldListReferences(register.attributes, "/attributes"),

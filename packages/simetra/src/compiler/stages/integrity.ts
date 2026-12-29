@@ -108,6 +108,7 @@ import {
 } from "./model"
 import {
   standardRefTargets,
+  type StandardRefTargets,
   standardTargetRefs,
   usersCatalogOf,
 } from "./standard-targets"
@@ -295,7 +296,15 @@ export function checkIntegrity(
   diagnostics.push(...checkSaveMode(objects))
   diagnostics.push(...checkFormModule(objects, formFiles))
   diagnostics.push(...checkScope(objects, references, scopeKinds, byId, byKey))
-  diagnostics.push(...checkPosting(objects, references, byKey, numberings))
+  diagnostics.push(
+    ...checkPosting(
+      objects,
+      references,
+      byKey,
+      standardRefTargets(objects, project).recorders,
+      numberings
+    )
+  )
   diagnostics.push(...checkSubscriptions(objects, model, style))
   diagnostics.push(...checkUsersCatalogs(objects, model))
   diagnostics.push(
@@ -941,11 +950,6 @@ function referenceTargetError(
   // Включають лише набір прав: роль — вершина складання, а не група грантів.
   if (role === "rights.include") {
     return def.rightsDeclaration === "set" ? undefined : "rights.include-target"
-  }
-  if (role === "register.recorder") {
-    return postsMovements(target.kind, target.data)
-      ? undefined
-      : "register.recorder-kind"
   }
   if (role === "catalog.owner") {
     const source = byId.get(reference.from.objectId)
@@ -2362,17 +2366,18 @@ function checkScope(
     const sourceKind =
       rootKindOf.get(objectKey(source.kind, source.name)) ?? scopeOf(source)
 
-    if (role === "register.recorder") {
-      // Не-документ уже отримав register.recorder-kind; скоуп йому — зайвий шум.
-      if (!postsMovements(target.kind, target.data)) continue
-      const recorderKind = scopeOf(target)
-      if (recorderKind !== sourceKind) {
+    if (role === "document.registerMovement") {
+      // Непридатну ціль уже звітовано за посиланням; скоуп їй — зайвий шум.
+      if (registerTargetError(target) !== undefined) continue
+      const registerKind = scopeOf(target)
+      const recorderKind = scopeOf(source)
+      if (recorderKind !== registerKind) {
         found.push(
           diagnostic("scope.recorder-mismatch", from.file, from.pointer, {
-            scope: scopeName(sourceKind),
-            recorderScope: scopeName(recorderKind),
-            kind: target.kind,
             name: target.name,
+            scope: scopeName(registerKind),
+            document: source.name,
+            recorderScope: scopeName(recorderKind),
           })
         )
       }
@@ -2478,8 +2483,8 @@ const UNKNOWN: InferredType = { kind: "unknown" }
 type RegisterFieldRole = "dimensions" | "resources" | "attributes"
 
 /**
- * Семантика рухів конструктора (спека П2 §7, §8.2): регістр оголошено й
- * документ — його реєстратор, `fields` повні, `row.` і агрегати — за
+ * Семантика рухів конструктора (спека П2 §7, §8.2): регістр оголошено,
+ * `fields` повні, `row.` і агрегати — за
  * джерелом, вид руху — лише в регістра з ним, а типи виразів підходять
  * полям. Ціль, що не регістр, уже звітувала перевірка посилань; рух у неї
  * тут пропускається, щоб не дати каскаду.
@@ -2488,13 +2493,12 @@ function checkPosting(
   objects: readonly ParsedObject[],
   references: readonly ResolvedReference[],
   byKey: ReadonlyMap<string, ParsedObject>,
+  recorders: StandardRefTargets["recorders"],
   numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
-  // Зв'язок документа й регістра — один факт в обидва боки: регістр, що має
-  // документ у recorderTypes, а документ не називає регістра в
-  // registerMovements, — помилка (зворотний бік posting.recorder-not-allowed).
-  // Регістр без реєстраторів не має ні CHECK, ні FK пари реєстратора.
+  // Регістр, якого не пише жоден документ, не мав би ні CHECK, ні FK пари
+  // реєстратора, тож його таблиця приймала б рухи без документа.
   for (const register of objects) {
     const { periodicity, writeMode } = register.data as {
       periodicity?: string
@@ -2511,49 +2515,13 @@ function checkPosting(
       )
     // Факт реєстру: рухи ключує реєстратор (колонки recorder), а не назва виду.
     if (registerTargetError(register) !== undefined) continue
-    const { recorderTypes } = register.data as { recorderTypes?: MetadataRef[] }
-    if ((recorderTypes ?? []).length === 0) {
+    if (!recorders.has(objectKey(register.kind, register.name)))
       found.push(
-        diagnostic(
-          "register.recorder-types-empty",
-          register.file,
-          "/recorderTypes",
-          {
-            kind: register.kind,
-            name: register.name,
-          }
-        )
+        diagnostic("register.recorder-types-empty", register.file, "", {
+          kind: register.kind,
+          name: register.name,
+        })
       )
-      continue
-    }
-    recorderTypes!.forEach((recorder, index) => {
-      const document = byKey.get(objectKey(recorder.kind, recorder.name))
-      // Не документ чи відсутній — уже звітовано за ціллю посилання.
-      if (
-        document === undefined ||
-        !postsMovements(document.kind, document.data)
-      ) {
-        return
-      }
-      const { registerMovements } = document.data as {
-        registerMovements?: MetadataRef[]
-      }
-      const own = objectKey(register.kind, register.name)
-      if (
-        !(registerMovements ?? []).some(
-          (r) => objectKey(r.kind, r.name) === own
-        )
-      ) {
-        found.push(
-          diagnostic(
-            "posting.recorder-movements-undeclared",
-            register.file,
-            `/recorderTypes/${index}`,
-            { name: register.name, document: document.name }
-          )
-        )
-      }
-    })
   }
   // Резолвлене ім'я виразу — за полем і початком токена імені: так стадія 2
   // уже зв'язала вузол AST з елементом, і повторно резолвити імена не треба.
@@ -2594,35 +2562,6 @@ function checkPosting(
     const declared = new Set(
       (data.registerMovements ?? []).map((ref) => objectKey(ref.kind, ref.name))
     )
-    // Реєстратор оголошує регістр; документ, що пише в регістр, мусить бути в
-    // його переліку — хоч би звідки йшли рухи (конструктор чи блок запиту).
-    ;(data.registerMovements ?? []).forEach((ref, index) => {
-      const register = byKey.get(objectKey(ref.kind, ref.name))
-      // Не регістр чи незалежний регістр уже звітовано за ціллю посилання.
-      if (
-        register === undefined ||
-        registerTargetError(register) !== undefined
-      ) {
-        return
-      }
-      const { recorderTypes } = register.data as {
-        recorderTypes?: MetadataRef[]
-      }
-      const own = objectKey(object.kind, object.name)
-      if (
-        !(recorderTypes ?? []).some((r) => objectKey(r.kind, r.name) === own)
-      ) {
-        found.push(
-          diagnostic(
-            "posting.recorder-not-allowed",
-            object.file,
-            `/registerMovements/${index}`,
-            { name: register.name, document: object.name }
-          )
-        )
-      }
-    })
-
     const movements = data.posting?.movements
     if (movements === undefined || object.id === undefined) continue
     const def = KIND_REGISTRY[object.kind]

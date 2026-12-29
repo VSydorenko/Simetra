@@ -323,7 +323,6 @@ describe("sql.declaration-check-form", () => {
         kindLabel: "recorded",
         scope: "org",
         writeMode: "RecorderSubordinate",
-        recorderTypes: [ref("Document", "Task")],
         dimensions: [
           refAttribute(7921, "region", "region_id", ref("Catalog", "Region")),
         ],
@@ -336,7 +335,6 @@ describe("sql.declaration-check-form", () => {
         kindLabel: "hours_reg",
         scope: "org",
         registerType: "Balance",
-        recorderTypes: [ref("Document", "Task")],
         dimensions: [
           refAttribute(7931, "region", "region_id", ref("Catalog", "Region")),
         ],

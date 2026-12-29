@@ -42,8 +42,9 @@ Choose `Second` when a value changes several times a day, `Day` when only the
 date matters. Do not cut the moment yourself, and do not add an attribute with
 the exact time to work around `Day`.
 
-A register written by posting (`"writeMode": "RecorderSubordinate"`, documents in
-`recorderTypes`) takes the same values and one more, `Recorder`. Its period is the
+A register written by posting (`"writeMode": "RecorderSubordinate"`; every document
+that writes it names it in its `registerMovements`, the register file names no
+document) takes the same values and one more, `Recorder`. Its period is the
 date of the document, or `period` of the movement.
 
 ## Which period for a register written by documents

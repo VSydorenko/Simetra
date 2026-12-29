@@ -166,7 +166,6 @@ export const teamReport = (): Layer => ({
     kindLabel: "views",
     scope: "none",
     registerType: "Balance",
-    recorderTypes: [ref("Document", "Announcement")],
     dimensions: [
       {
         id: uuid(50_861),

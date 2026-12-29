@@ -1093,7 +1093,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "report.recorder-unavailable": {
     message: () => 'A report over this register cannot name "recorder"',
-    hint: 'Every document in "recorderTypes" of the register must be in the runtime catalog: declare the rights to write the missing document, or remove "recorder" from the variant.',
+    hint: 'Every document that names the register in "registerMovements" must be in the runtime catalog: declare the rights to write the missing document, or remove "recorder" from the variant.',
   },
   "report.recorder-balance": {
     message: () =>
@@ -1833,8 +1833,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "interface.subsystem-register-unread": {
     message: (p) =>
-      `${p.kind} "${p.name}" is not in the client catalog: no document of its recorderTypes is there, so the subsystem item would open nothing`,
-    hint: "A subsystem names only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the item.",
+      `${p.kind} "${p.name}" is not in the client catalog: no document that writes it is there, so the subsystem item would open nothing`,
+    hint: "A subsystem names only a register the client catalog carries. Name the register in registerMovements of a document of the client catalog (a project without roles has none there: declare a role), or remove the item.",
   },
   "interface.code-name-undeclared": {
     message: (p) =>
@@ -1955,8 +1955,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "form.related-list-register-unread": {
     message: (p) =>
-      `The related list names ${p.kind} "${p.name}", which is not in the client catalog: no document of its recorderTypes is there`,
-    hint: "A form shows only a register the client catalog carries. Add a document of the client catalog to recorderTypes (a project without roles has none there: declare a role), or remove the element.",
+      `The related list names ${p.kind} "${p.name}", which is not in the client catalog: no document that writes it is there`,
+    hint: "A form shows only a register the client catalog carries. Name the register in registerMovements of a document of the client catalog (a project without roles has none there: declare a role), or remove the element.",
   },
   "form.report-field-target": {
     message: (p) =>
@@ -2093,8 +2093,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "scope.recorder-mismatch": {
     message: (p) =>
-      `Register scope "${p.scope}" differs from the scope "${p.recorderScope}" of recorder ${p.kind} "${p.name}"`,
-    hint: "A register and all of its recorders share one scope kind.",
+      `Document "${p.document}" of scope "${p.recorderScope}" writes register "${p.name}" of scope "${p.scope}"`,
+    hint: 'A register and every document that writes it share one scope kind. Set the same "scope" in both files, or remove the register from registerMovements and from the movements of the document.',
   },
   "scope.custom-table-column": {
     message: (p) =>
@@ -2975,10 +2975,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         ? "The deletion mark spreads to subordinate rows and in a rights catalog revokes access, so unmarking an owner or parent would silently restore it. Remove owners and set hierarchyType None."
         : "The deletion mark spreads from an owner to its subordinate rows, so they must be markable. Remove owners, or keep these rows in a catalog without this role.",
   },
-  "register.recorder-kind": {
-    message: (p) => `${p.kind} "${p.name}" cannot be a recorder`,
-    hint: "Movements are written by posting, so a recorder must be a document.",
-  },
   "register.dimension-json": {
     message: (p) =>
       `Dimension "${p.name}" of an accumulation register cannot be Json`,
@@ -3041,24 +3037,15 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `The movement query block at line ${p.line} reads accumulation register "${p.register}" (${p.relation}), directly or through a view or function`,
     hint: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement. Every overload of a called function counts: if only another overload reads the register, give the function you call its own name.",
   },
-  "posting.recorder-not-allowed": {
-    message: (p) =>
-      `Register "${p.name}" does not list document "${p.document}" in its recorderTypes`,
-    hint: "Add the document to the register's recorderTypes.",
-  },
-  "posting.recorder-movements-undeclared": {
-    message: (p) =>
-      `Document "${p.document}" is a recorder of register "${p.name}" but does not list it in registerMovements`,
-    hint: "Add the register to the document's registerMovements, or remove the document from the register's recorderTypes.",
-  },
   "register.recorder-types-empty": {
-    message: (p) => `${p.kind} "${p.name}" has no recorderTypes`,
-    hint: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
+    message: (p) => `No document writes ${p.kind} "${p.name}"`,
+    hint: (p) =>
+      `Movements belong to the document that wrote them, so a register without such a document cannot hold a record. Add { "kind": "${p.kind}", "name": "${p.name}" } to registerMovements of a document and declare its movements${p.kind === "InformationRegister" ? ', or set writeMode: "Independent" when the application writes the records itself' : ""}.`,
   },
   "register.recorder-periodicity": {
     message: (p) =>
       `Independent register "${p.name}" has periodicity "Recorder": its records have no document to order them`,
-    hint: 'Periodicity "Recorder" keeps one record per document at its moment, so documents must write the register. Set writeMode: "RecorderSubordinate" and list the documents in recorderTypes, or set periodicity: "Second" on a register that the application writes itself.',
+    hint: 'Periodicity "Recorder" keeps one record per document at its moment, so documents must write the register. Set writeMode: "RecorderSubordinate" and name the register in registerMovements of the documents, or set periodicity: "Second" on a register that the application writes itself.',
   },
   "posting.fields-incomplete": {
     message: (p) => `Movement does not set register fields: ${p.missing}`,

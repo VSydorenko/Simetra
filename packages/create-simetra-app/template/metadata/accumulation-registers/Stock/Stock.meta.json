@@ -11,16 +11,6 @@
     "en": "Goods in stock"
   },
   "registerType": "Balance",
-  "recorderTypes": [
-    {
-      "kind": "Document",
-      "name": "GoodsReceipt"
-    },
-    {
-      "kind": "Document",
-      "name": "GoodsIssue"
-    }
-  ],
   "dimensions": [
     {
       "id": "94c59cc4-22c9-48b4-9074-86e37d0c760e",

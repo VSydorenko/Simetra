@@ -25,7 +25,7 @@ function stock(overrides: Record<string, unknown> = {}) {
     name: "Stock",
     physicalName: "stock",
     kindLabel: "stock",
-    recorderTypes: [{ kind: "Document", name: "Sale" }],
+    writtenBy: [{ kind: "Document", name: "Sale" }],
     resources: [attribute("qty", { type: "Numeric", precision: 15, scale: 3 })],
     ...overrides,
   }
@@ -133,7 +133,7 @@ describe("stage 3: the recorder invariant", () => {
       await tables(
         files(
           {
-            recorderTypes: [
+            writtenBy: [
               { kind: "Document", name: "Sale" },
               { kind: "Document", name: "Purchase" },
             ],
@@ -155,6 +155,50 @@ describe("stage 3: the recorder invariant", () => {
     )
   })
 
+  it("the recorders come in the order of document ids: neither the file nor the name moves them", async () => {
+    // Мітки названо навпаки до id: порядок за іменем чи файлом дав би a, b.
+    const recorderColumns = async (first: string, second: string) => {
+      const movements = tableOf(
+        await tables(
+          metaFiles({
+            "project.meta.json": project(),
+            [`documents/${first}/${first}.meta.json`]: document(first, {
+              id: uuid(20),
+              physicalName: "later",
+              kindLabel: "a",
+            }),
+            [`documents/${second}/${second}.meta.json`]: document(second, {
+              id: uuid(10),
+              physicalName: "earlier",
+              kindLabel: "b",
+            }),
+            [STOCK]: stock({
+              writtenBy: [
+                { kind: "Document", name: first },
+                { kind: "Document", name: second },
+              ],
+            }),
+          })
+        ),
+        "stock"
+      )
+      return {
+        columns: movements.columns
+          .map((c) => c.name)
+          .filter((name) => name.startsWith("rec_")),
+        labels: movements.checks.find((c) =>
+          c.expression.startsWith("recorder_type IN")
+        )?.expression,
+      }
+    }
+    const expected = {
+      columns: ["rec_b", "rec_a"],
+      labels: "recorder_type IN ('a', 'b')",
+    }
+    expect(await recorderColumns("Alpha", "Beta")).toEqual(expected)
+    expect(await recorderColumns("Zeta", "Beta")).toEqual(expected)
+  })
+
   it("a recorder-subordinate information register gets the same objects", async () => {
     const rates = tableOf(
       await tables(
@@ -168,7 +212,7 @@ describe("stage 3: the recorder invariant", () => {
             physicalName: "rates",
             kindLabel: "rates",
             writeMode: "RecorderSubordinate",
-            recorderTypes: [{ kind: "Document", name: "Sale" }],
+            writtenBy: [{ kind: "Document", name: "Sale" }],
             resources: [attribute("rate", { type: "Integer" })],
           },
         })

@@ -12,7 +12,6 @@ import {
   physicalNameSchema,
 } from "./identity"
 import { localizedStringSchema } from "./localized-string"
-import { metadataRefSchema } from "./metadata-ref"
 import {
   objectHeaderShape,
   standardAttributeOverridesSchema,
@@ -66,9 +65,6 @@ export const accumulationRegisterSchema = z.strictObject({
 
   registerType: z.enum(["Balance", "Turnover"]).default("Balance").meta({
     description: "Balance keeps running totals; Turnover only accumulates.",
-  }),
-  recorderTypes: z.array(metadataRefSchema).default([]).meta({
-    description: "Document kinds allowed to write records of this register.",
   }),
   publicRead: publicReadSchema,
   customActions: customActionsSchema,

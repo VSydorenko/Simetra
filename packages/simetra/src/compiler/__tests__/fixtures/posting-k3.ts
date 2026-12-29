@@ -51,8 +51,6 @@ export const NOTE_FILE = "information-registers/ReportNote/ReportNote.meta.json"
 const MEMO_FILE = "documents/Memo/Memo.meta.json"
 const CREW_FILE = "documents/Crew/Crew.meta.json"
 
-const reportRecorder = [ref("Document", "TaskReport")]
-
 const REGION = refAttribute(
   6531,
   "region",
@@ -156,7 +154,6 @@ export function postingK3Layer(): Layer {
     // Вимір `grade` — число з масштабом 2: два значення, що різняться лише
     // далі масштабу, мають дати один ключ
     [TASK_HOURS_FILE]: {
-      recorderTypes: reportRecorder,
       dimensions: [REGION, GRADE],
     },
     [TURNOVER_FILE]: {
@@ -167,7 +164,6 @@ export function postingK3Layer(): Layer {
       kindLabel: TURNOVER_TABLE,
       scope: "org",
       registerType: "Turnover",
-      recorderTypes: reportRecorder,
       resources: [
         {
           id: uuid(9821),
@@ -187,7 +183,6 @@ export function postingK3Layer(): Layer {
       kindLabel: NOTE_TABLE,
       scope: "org",
       writeMode: "RecorderSubordinate",
-      recorderTypes: reportRecorder,
       resources: [
         {
           id: uuid(9831),
@@ -316,7 +311,6 @@ export function crewStockLayer(): Layer {
       kindLabel: CREW_STOCK_TABLE,
       scope: "crew",
       registerType: "Balance",
-      recorderTypes: [ref("Document", "Crew")],
       resources: [
         {
           id: uuid(9891),

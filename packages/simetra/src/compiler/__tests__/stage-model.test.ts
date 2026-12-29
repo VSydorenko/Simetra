@@ -15,7 +15,7 @@ import {
   uuid,
 } from "./helpers"
 
-/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+/** Документи з `writtenBy` регістра пишуть у нього рухи. */
 const metaFiles = (entries: Record<string, unknown>) =>
   plainMetaFiles(withMovements(entries))
 import {
@@ -740,7 +740,7 @@ describe("stage 3: physical snapshot", () => {
         name: "Stock",
         physicalName: "stock",
         kindLabel: "stock",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
+        writtenBy: [{ kind: "Document", name: "Sale" }],
         resources: [
           attribute("qty", { type: "Numeric", precision: 15, scale: 3 }),
         ],

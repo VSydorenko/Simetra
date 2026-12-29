@@ -13,7 +13,7 @@ import {
   uuid,
 } from "./helpers"
 
-/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+/** Документи з `writtenBy` регістра пишуть у нього рухи. */
 const metaFiles = (entries: Record<string, unknown>) =>
   plainMetaFiles(withMovements(entries))
 
@@ -99,7 +99,7 @@ function stockFiles(register: Record<string, unknown> = {}) {
       physicalName: "stock",
       kindLabel: "stock",
       scope: "org",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
+      writtenBy: [{ kind: "Document", name: "Sale" }],
       dimensions: [
         attribute("warehouse", {
           physicalName: "warehouse_id",
@@ -309,7 +309,7 @@ describe("stage 3: register keys", () => {
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
-          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          writtenBy: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -383,7 +383,7 @@ describe("stage 3: register keys", () => {
       await physicalOf(
         ratesFiles({
           writeMode: "RecorderSubordinate",
-          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          writtenBy: [{ kind: "Document", name: "Sale" }],
         })
       ),
       "rates"
@@ -418,7 +418,7 @@ describe("stage 3: register keys", () => {
           physicalName: "settings",
           kindLabel: "settings",
           writeMode: "RecorderSubordinate",
-          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          writtenBy: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("limit", { type: "Integer" })],
         },
       })
@@ -592,7 +592,7 @@ describe("stage 3: register keys", () => {
           physicalName: "stock",
           kindLabel: "stock",
           scope: "org",
-          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          writtenBy: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -619,7 +619,7 @@ describe("stage 3: register keys", () => {
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
-          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          writtenBy: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -645,7 +645,7 @@ describe("stage 3: register keys", () => {
             name: "Stock",
             physicalName: "stock",
             kindLabel: "stock",
-            recorderTypes: [{ kind: "Document", name: "Sale" }],
+            writtenBy: [{ kind: "Document", name: "Sale" }],
             resources: [attribute("qty", { type: "Integer" })],
           },
         })
@@ -733,7 +733,7 @@ describe("derived table column collisions", () => {
         name: "Stock",
         physicalName: "stock",
         kindLabel: "stock",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
+        writtenBy: [{ kind: "Document", name: "Sale" }],
         resources: [attribute("qty", { type: "Integer" })],
         ...patch,
       },
@@ -809,7 +809,7 @@ describe("stage 2: a field of an independent register is not unique", () => {
         [SALE]: document("Sale"),
         ...rates({
           writeMode: "RecorderSubordinate",
-          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          writtenBy: [{ kind: "Document", name: "Sale" }],
           attributes: field(true),
         }),
       })
@@ -837,8 +837,8 @@ describe("stage 2: a register has a data column", () => {
   const scoped = (register?: Record<string, unknown>) =>
     scopedFiles({ [NOTES]: notes(register) })
   const integer = (name: string) => [attribute(name, { type: "Integer" })]
-  // `metaFiles` додає документу рух у кожен регістр, що назвав його
-  // реєстратором; `plainMetaFiles` — ні.
+  // `metaFiles` додає документам із `writtenBy` рух у регістр;
+  // `plainMetaFiles` — ні.
   const subordinate = (register: Record<string, unknown> = {}) => ({
     [SALE]: document(
       "Sale",
@@ -846,7 +846,7 @@ describe("stage 2: a register has a data column", () => {
     ),
     [NOTES]: notes({
       writeMode: "RecorderSubordinate",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
+      writtenBy: [{ kind: "Document", name: "Sale" }],
       ...register,
     }),
   })
@@ -862,8 +862,12 @@ describe("stage 2: a register has a data column", () => {
       () => scopedFiles(subordinate({ scope: "org" })),
     ],
     [
-      "subordinate to a recorder that declares no movements",
-      () => plainMetaFiles({ [PROJECT]: project(), ...subordinate() }),
+      "that no document writes",
+      () =>
+        plainMetaFiles({
+          [PROJECT]: project(),
+          ...subordinate({ writtenBy: undefined }),
+        }),
     ],
   ])("an empty register %s is an error", async (_, files) => {
     expect(await diagnosticsOf(files())).toEqual([

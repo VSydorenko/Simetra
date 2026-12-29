@@ -180,7 +180,6 @@ function flowLayer(): Layer {
       kindLabel: "flow",
       scope: "org",
       registerType: "Balance",
-      recorderTypes: [ref("Document", "Intake"), ref("Document", "WriteOff")],
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(52_052, "region", "region_id", ref("Catalog", "Region")),
@@ -219,7 +218,6 @@ function flowLayer(): Layer {
       kindLabel: "issued",
       scope: "org",
       registerType: "Turnover",
-      recorderTypes: [ref("Document", "Intake"), ref("Document", "WriteOff")],
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(52_068, "region", "region_id", ref("Catalog", "Region")),

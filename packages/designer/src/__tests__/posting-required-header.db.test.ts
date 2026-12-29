@@ -9,7 +9,6 @@ import {
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../../simetra/src/compiler/__tests__/helpers"
 import {
-  ENTRY,
   LEDGER,
   LEDGER_TABLE,
   heldPostingTarget,
@@ -26,9 +25,7 @@ import { heldLogin, runtime, type Env } from "./tenant-creation.support"
 const BILL = { kind: "Document", name: "Bill" } as const
 
 const target = heldPostingTarget({
-  "accumulation-registers/LedgerBal/LedgerBal.meta.json": {
-    recorderTypes: [ENTRY, BILL],
-  },
+  "accumulation-registers/LedgerBal/LedgerBal.meta.json": {},
   "documents/Bill/Bill.meta.json": {
     id: uuid(9970),
     kind: "Document",

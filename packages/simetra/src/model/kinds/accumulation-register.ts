@@ -9,7 +9,6 @@ import {
   movementTypeColumn,
   periodColumn,
   recorderColumns,
-  standardRefReferences,
   type KindDefinition,
   type StandardColumnDef,
   customActionReferences,
@@ -75,13 +74,6 @@ export const accumulationRegisterKind: KindDefinition = {
   references(obj) {
     const register = obj as AccumulationRegister
     return [
-      ...standardRefReferences(
-        standardColumns(register),
-        "recorders",
-        register.recorderTypes,
-        "/recorderTypes",
-        "register.recorder"
-      ),
       ...fieldListReferences(register.dimensions, "/dimensions"),
       // Ресурси — числа без посилань (схема ресурсу), тож їх не обходимо.
       ...fieldListReferences(register.attributes, "/attributes"),

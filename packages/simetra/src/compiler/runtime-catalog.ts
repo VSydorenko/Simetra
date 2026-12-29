@@ -90,6 +90,8 @@ import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
 import { resolveSearch } from "./search-fields"
 import { findStandardColumn, numberingDateColumnOf } from "./standard-column"
+import { objectKey } from "./stages/files"
+import { standardRefTargets } from "./stages/standard-targets"
 
 /** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
 function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
@@ -356,6 +358,7 @@ function registersOf(
 ): Pick<RuntimeCatalog, "registers"> {
   const registers: RuntimeRegister[] = []
   const resolver = referenceResolver(model.objects, model.physical)
+  const targets = standardRefTargets(model.objects, model.project)
   const style = model.project.naming.attributeCase
   for (const contract of model.contracts.registers) {
     const access = registerChannelAccess(model.contracts.access, contract)
@@ -364,14 +367,13 @@ function registersOf(
       model.objects.find((o) => o.id === contract.registerId),
       contract.registerId
     )
-    const { recorderTypes = [] } = object.data as {
-      recorderTypes?: MetadataRef[]
-    }
+    const recorders =
+      targets.recorders.get(objectKey(object.kind, object.name)) ?? []
     // Лише `recorder` потребує цілі: оборотний регістр читається й без неї.
     const takesRecorder = contract.virtualTables.some((virtual) =>
       virtual.parameters.some((p) => REGISTER_PARAMETERS[p.name] === "recorder")
     )
-    if (takesRecorder && !recorderTypes.some(inCatalog)) continue
+    if (takesRecorder && !recorders.some(inCatalog)) continue
     const table = must(
       model.physical.tables.find(
         (t): t is ObjectTable =>
@@ -432,8 +434,8 @@ function registersOf(
             ),
             table
           ),
-          // Реєстратор — стандартна поліморфна пара: цілі — `recorderTypes`,
-          // мітка виду — `p_recorder_type`.
+          // Реєстратор — стандартна поліморфна пара: цілі — документи, що
+          // пишуть регістр, мітка виду — `p_recorder_type`.
           ...fields.flatMap((f): CommandReference[] =>
             f.standard?.ref === "recorders" && f.columns.length === 2
               ? [
@@ -442,7 +444,7 @@ function registersOf(
                     typeColumn: f.columns[0],
                     idColumn: f.columns[1],
                     array: false,
-                    targets: resolver.pair(recorderTypes),
+                    targets: resolver.pair(recorders),
                   },
                 ]
               : []

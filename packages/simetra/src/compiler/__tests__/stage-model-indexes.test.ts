@@ -12,7 +12,7 @@ import {
   uuid,
 } from "./helpers"
 
-/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+/** Документи з `writtenBy` регістра пишуть у нього рухи. */
 const metaFiles = (entries: Record<string, unknown>) =>
   plainMetaFiles(withMovements(entries))
 
@@ -450,7 +450,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
         physicalName: "stock",
         kindLabel: "stock",
         scope: "org",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
+        writtenBy: [{ kind: "Document", name: "Sale" }],
         dimensions: [
           attribute("warehouse", {
             physicalName: "warehouse_id",

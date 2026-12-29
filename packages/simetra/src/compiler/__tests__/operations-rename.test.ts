@@ -253,9 +253,8 @@ describe("renameElement", () => {
     expect(after.get("documents/Accrual/Accrual.sql")).toBe(
       files.get(SERVICE_ACCRUAL_SQL)
     )
-    expect(json(after, SETTLEMENTS).recorderTypes).toEqual([
-      { kind: "Document", name: "Accrual" },
-    ])
+    // Зв'язок з регістром тримає документ, тож файл регістра не міняється.
+    expect(changed.has(SETTLEMENTS)).toBe(false)
   })
 
   it("renames a document with its form file", async () => {

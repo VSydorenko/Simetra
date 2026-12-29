@@ -532,10 +532,6 @@ function matrixLayer(v: Variant): Layer {
     // у кожному стані, щоб відмовляла лише клітинка, а не оборот
     [TURNOVER_FILE]: { resources: [numeric(9821, "hours", 14)] },
     [TASK_HOURS_FILE]: {
-      recorderTypes: [
-        ...(v.memoRecords ? [ref("Document", "Memo")] : []),
-        ref("Document", "TaskReport"),
-      ],
       dimensions: [
         refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
         numeric(9815, "grade", v.gradePrecision),

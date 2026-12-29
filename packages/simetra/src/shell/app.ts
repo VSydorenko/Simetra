@@ -266,7 +266,7 @@ export function simetraApp(
       if (entry === undefined) {
         throw new TypeError(
           `simetraApp: the client catalog has no register "${name}". ` +
-            "register() takes a register of the client catalog; a register written by documents is there when one of its recorderTypes is. " +
+            "register() takes a register of the client catalog; a register written by documents is there when a document that writes it is. " +
             "Name an existing register, or declare this one and regenerate the client catalog. " +
             "(shell.register-unknown)"
         )

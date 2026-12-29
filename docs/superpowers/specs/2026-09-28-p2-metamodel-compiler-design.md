@@ -869,8 +869,7 @@ FK і RLS за скоупом). Колонка `value` має тип конст�
 згенеровану функцію регістра (прямо чи транзитивно через подання й
 SQL-функції моделі), — помилка компілятора `posting.movements-reads-register`
 ([частина «Документ і проведення»](2026-12-05-p4-c-document-design.md) §5.4).
-Поряд діють `posting.recorder-movements-undeclared` і
-`register.recorder-types-empty` (там само).
+Регістр, якого не пише жоден документ, — `register.recorder-types-empty` (там само).
 
 Регістр із `registerMovements` має рівно одне джерело рухів — блок запиту або
 рухи конструктора (стадія 5).

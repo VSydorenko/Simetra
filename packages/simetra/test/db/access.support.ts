@@ -170,7 +170,6 @@ export async function compiled(scenario: Scenario): Promise<CompiledModel> {
       physicalName: "stock",
       kindLabel: "stock",
       scope: "org",
-      recorderTypes: [{ kind: "Document", name: "Sale" }],
       dimensions: [itemRef("item_id")],
       resources: [
         attribute("qty", { type: "Numeric", precision: 15, scale: 3 }),

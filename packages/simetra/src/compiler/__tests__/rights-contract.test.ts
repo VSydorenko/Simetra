@@ -253,7 +253,6 @@ describe("rights contract", () => {
             kindLabel: "region_stock",
             scope: "org",
             registerType: "Turnover",
-            recorderTypes: [{ kind: "Document", name: "Task" }],
             dimensions: [
               {
                 id: uuid(7752),

@@ -27,8 +27,6 @@ export const LEDGER_ID = uuid(7805)
 /** Пояс проєкту фікстури: 23:30 UTC 31 січня тут — уже 1 лютого. */
 export const K4_TIMEZONE = "Europe/Kyiv"
 
-const SALE = { kind: "Document", name: "Sale" } as const
-
 /** Регістр накопичення фікстури; типовий реєстратор — `Sale`. */
 function register(
   id: string,
@@ -42,15 +40,13 @@ function register(
     physicalName: name.toLowerCase(),
     kindLabel: name.toLowerCase(),
     registerType: "Balance",
-    recorderTypes: [SALE],
     resources: [attribute("qty", { type: "Numeric", precision: 15, scale: 3 })],
     ...overrides,
   }
 }
 
 /**
- * Рухи документа-реєстратора в регістри фікстури: регістр і документ згодні в
- * обидва боки (`registerMovements` ↔ `recorderTypes`). Рух постійний і не
+ * Рухи документа-реєстратора в регістри фікстури. Рух постійний і не
  * читає таблиць регістрів — тести цієї фікстури пишуть рухи напряму.
  */
 function movementsInto(
@@ -198,7 +194,6 @@ export function registersK4(): Map<string, string> {
       "Wallet",
       {
         scope: "user",
-        recorderTypes: [{ kind: "Document", name: "Payout" }],
         dimensions: [attribute("label", { type: "String", length: 40 })],
       }
     ),

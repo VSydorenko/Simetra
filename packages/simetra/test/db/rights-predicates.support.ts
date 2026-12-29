@@ -99,7 +99,6 @@ const subordinateLayer = (): Layer =>
         kindLabel: table,
         scope: "none",
         writeMode: "RecorderSubordinate",
-        recorderTypes: [STOCKTAKE_REF],
         dimensions: [
           {
             id: uuid(field),
@@ -182,7 +181,6 @@ function registerLayer(): Layer {
       kindLabel: "shared_stock",
       scope: "none",
       registerType: "Turnover",
-      recorderTypes: [STOCKTAKE_REF],
       resources: [
         {
           id: uuid(9732),

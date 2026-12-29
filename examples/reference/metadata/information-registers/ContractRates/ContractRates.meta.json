@@ -11,16 +11,6 @@
   },
   "periodicity": "Recorder",
   "writeMode": "RecorderSubordinate",
-  "recorderTypes": [
-    {
-      "kind": "Document",
-      "name": "RateChange"
-    },
-    {
-      "kind": "Document",
-      "name": "RateIndexation"
-    }
-  ],
   "dimensions": [
     {
       "id": "d81998c9-c2ed-401c-8e03-3406394c3d0e",

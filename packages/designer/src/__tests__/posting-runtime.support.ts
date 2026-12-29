@@ -91,7 +91,6 @@ export function ledgerLayer(): Layer {
       kindLabel: LEDGER_TABLE,
       scope: "org",
       registerType: "Balance",
-      recorderTypes: [ref("Document", "Entry")],
       dimensions: [
         { id: uuid(9952), name: "flag", physicalName: "flag", type: "Boolean" },
         { id: uuid(9953), name: "at", physicalName: "at", type: "DateTime" },

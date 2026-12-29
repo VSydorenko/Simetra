@@ -50,7 +50,7 @@ function files(patch: Record<string, unknown> = {}) {
         kind: "AccumulationRegister",
         name: "Stock",
         registerType: "Balance",
-        recorderTypes: [{ kind: "Document", name: "Receipt" }],
+        writtenBy: [{ kind: "Document", name: "Receipt" }],
         dimensions: [{ name: "warehouse", type: "String", length: 8 }],
         resources: [{ name: "qty", type: "Integer" }],
       },
