@@ -116,6 +116,21 @@ describe("the order after a change of the structure", () => {
     expect(groupedFields(one)).toEqual([CLIENT, PRODUCT])
   })
 
+  // Мутація: місце звіряють за першим полем рядка.
+  it("a row that has another field now is not the same place for a rule", () => {
+    const of = (...beside: string[]) => ({
+      ...settings,
+      parts: [
+        {
+          rows: [{ field: CLIENT, with: beside.map((field) => ({ field })) }],
+        },
+      ],
+    })
+    const at = ["parts", 0, "rows", 0]
+    expect(hasSamePlace(of(PRODUCT), of(PRODUCT), at)).toBe(true)
+    expect(hasSamePlace(of(PRODUCT), of(PERIOD), at)).toBe(false)
+  })
+
   it("a period without one of its steps still has its order", () => {
     const rows = (...steps: ("year" | "month")[]) => [
       { rows: nested(...steps.map((step) => ({ field: PERIOD, step }))) },

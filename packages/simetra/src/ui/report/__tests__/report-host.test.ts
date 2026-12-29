@@ -1468,6 +1468,91 @@ describe("the menu of a cell", () => {
       )
     })
 
+    // Мутації: зайняте — лише перші поля рядків; пара всередині забороняє своє перше.
+    it("«Another field…» knows every field of the row, taken and held", async () => {
+      const o = await withPair(true)
+      const fields = () =>
+        document.querySelector<HTMLElement>('[data-region="report-fields"]')!
+      const row = (name: string) =>
+        [...fields().querySelectorAll<HTMLElement>('[role="treeitem"]')].find(
+          (one) =>
+            one.querySelector(".simetra-tree__name")!.textContent === name
+        )!
+      const why = (name: string) => row(name).getAttribute("aria-label")
+      const other = async (cell: string, act: "drill" | "group") => {
+        fireEvent.contextMenu(o.cell(cell))
+        await later()
+        await press(`[data-do="${act}"]`)
+        if (act === "group") return press('[data-do="group:other"]')
+        fireEvent.click(
+          within(
+            document.querySelector<HTMLElement>('[data-region="report-drill"]')!
+          ).getByText("Another field…")
+        )
+        return later()
+      }
+      const close = async () => {
+        fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+        await later()
+      }
+      await other("Anchor, North", "drill")
+      expect([why("Product"), why("Store")]).toEqual([
+        `Product. ${en["report.heldField"]}`,
+        `Store. ${en["report.heldField"]}`,
+      ])
+      await close()
+      await other("Anchor, North", "group")
+      expect([why("Product"), why("Store")]).toEqual([
+        `Product. ${en["report.twiceAbove"]}`,
+        `Store. ${en["report.twiceAbove"]}`,
+      ])
+      await close()
+      // Під клієнтом «Склад» уже є сам, а «Товар» — лише разом зі складом.
+      await other("Master", "group")
+      expect([why("Product"), why("Store")]).toEqual([
+        "Product",
+        `Store. ${en["report.twiceInside"]}`,
+      ])
+      fireEvent.click(row("Product"))
+      await press('[data-region="report-fields"] [data-action="take"]')
+      expect(o.started.at(-1)!.choice.settings.parts[0]!.rows).toEqual([
+        {
+          field: CLIENT,
+          rows: [PAIR, { field: STORE }, { field: PRODUCT }],
+        },
+      ])
+    })
+
+    // Мутація: правило йде до спільних, і своє правило рядка його перекриває.
+    it("a rule by the name of such a row stands with the rules of its field", async () => {
+      const green = {
+        when: { attribute: STORE, op: "eq" as const, value: "North" },
+        style: "green" as const,
+      }
+      const rows = [{ ...PAIR, format: [green] }]
+      const o = await withMenu({}, part(rows, [], [QUANTITY]).result, {
+        ...ENTRY,
+        variants: [{ ...BY_CLIENT, parts: [{ rows }] }],
+      })
+      const styleOf = (name: string) => o.cell(name).getAttribute("data-style")
+      const red = async () => {
+        fireEvent.contextMenu(o.cell("Anchor, North"))
+        await later()
+        await press('[data-do="style"]')
+        await press('[data-do="style:red"]')
+      }
+      expect(styleOf("Anchor, North")).toBe("green")
+      await red()
+      expect([styleOf("Anchor, North"), styleOf("Anchor, South")]).toEqual([
+        ...["red", "red"],
+      ])
+      expect(styleOf("Bolt, North")).toBe("green")
+      await red()
+      expect([styleOf("Anchor, North"), styleOf("Anchor, South")]).toEqual([
+        ...["green", null],
+      ])
+    })
+
     // Мутація: місце вищої назви — за довжиною ключа, і поле йде під чужий рядок.
     it("the name of such a row over another is about its own place", async () => {
       const rows = [{ ...PAIR, rows: [{ field: CLIENT }] }]
@@ -2703,6 +2788,50 @@ describe("the settings window", () => {
           rows: [{ field: RECORDER, with: [{ field: STORE }] }],
         },
       ])
+    })
+
+    // Мутації: порядок пропонує лише перше поле; своє в полі пише вузол без решти.
+    it("the row of several fields is ordered by any of them, and keeps them all", async () => {
+      const goods = { field: PRODUCT, with: [{ field: STORE }] }
+      const parts = [{ rows: [{ field: CLIENT, rows: [goods] }] }]
+      await opened({ ...ENTRY, variants: [{ ...BY_CLIENT, parts }] })
+      await choose("Product, Store")
+      expect(
+        inWindow().getByRole("heading", { name: "Field: Product, Store" })
+      ).not.toBeNull()
+      const order = inWindow().getByRole("combobox", {
+        name: "Order “Product, Store”",
+      })
+      fireEvent.click(order, { detail: 0 })
+      await later()
+      const options = [
+        ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+      ]
+      // Товар прикладу цілі не має, тож і назви для порядку теж.
+      expect(options.map((one) => one.textContent).slice(0, 5)).toEqual([
+        "as the list",
+        `Product: ${en["report.selfAsc"]}`,
+        `Product: ${en["report.selfDesc"]}`,
+        `Store: ${en["report.nameAsc"]}`,
+        `Store: ${en["report.nameDesc"]}`,
+      ])
+      fireEvent.keyDown(options[4]!, { key: "Enter" })
+      await later()
+      await act_("swapUp")
+      await press("Form")
+      expect(JSON.stringify(sent[0]!.settings.parts)).toBe(
+        JSON.stringify([
+          {
+            rows: [
+              {
+                ...goods,
+                rows: [{ field: CLIENT }],
+                order: [{ by: STORE, direction: "desc" }],
+              },
+            ],
+          },
+        ])
+      )
     })
 
     it("a choice left without a field leaves no empty table behind", async () => {

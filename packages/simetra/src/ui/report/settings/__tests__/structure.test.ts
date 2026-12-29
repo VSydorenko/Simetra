@@ -5,6 +5,7 @@ import {
   type ReportSettings,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import { fieldRefusal } from "../field-refusal"
 import {
   REPORT_KEY,
   fieldsInside,
@@ -274,6 +275,82 @@ it("a refusal leads to the field it names", () => {
   expect(at("parts", 1, "title")).toBe("P1")
   expect(at("parts", 9, "rows", 0)).toBe("report")
   expect(at("measures", 0)).toBe("report")
+})
+
+// Мутації: `with` стоїть останнім; «Замінити» забирає порядок за іншим полем.
+it("each operation keeps every field of a row, its own settings and the order of the keys", () => {
+  const by = (name: string) => FIELD[name]!
+  const rule = (name: string) => ({
+    when: { attribute: by(name), op: "isNull" as const },
+    style: "red" as const,
+  })
+  const own = {
+    order: [
+      { by: by("c"), direction: "desc" as const },
+      { by: by("b"), direction: "asc" as const },
+    ],
+    filters: [{ where: { attribute: by("b"), op: "isNull" as const } }],
+    off: [{ where: { attribute: by("c"), op: "isNull" as const } }],
+    format: [rule("b"), rule("c")],
+  }
+  const pair = { field: by("b"), with: [{ field: by("c") }] }
+  const start = withKeys([
+    {
+      rows: [
+        { field: by("a") },
+        { ...pair, rows: [{ field: by("d") }], ...own },
+        { field: by("e") },
+      ],
+    },
+  ])
+  const at = key(start, "b")
+  const pairIn = (parts: StructureParts) => {
+    const item = structureOf(parts).get(at)!
+    return item.kind === "field" ? withoutKeys(item.field) : undefined
+  }
+  for (const act of ["up", "down", "in", "swapDown"] as const) {
+    const found = pairIn(structureAfter(start, at, act)!.parts)!
+    const rows = act === "swapDown" ? {} : { rows: [{ field: by("d") }] }
+    // Текстом: налаштування рівняють текстом.
+    expect(JSON.stringify(found)).toBe(
+      JSON.stringify({ ...pair, ...rows, ...own })
+    )
+  }
+  const inside = structureAfter(start, at, "in")!.parts
+  expect(pairIn(structureAfter(inside, at, "out")!.parts)).toEqual(
+    pairIn(start)
+  )
+  const added = structureWith(start, at, "inside", { field: by("f") })!
+  expect(pairIn(added.parts)).toMatchObject({ ...pair, ...own })
+  const over = structureWith(start, at, "above", { field: by("f") })!
+  expect(pairIn(over.parts)).toEqual(pairIn(start))
+  // Порядок і правило за заміненим полем пішли, за рештою рядка — лишились.
+  const instead = structureWith(start, at, "instead", { field: by("f") })!
+  expect(JSON.stringify(pairIn(instead.parts))).toBe(
+    JSON.stringify({
+      ...{ field: by("f"), with: pair.with, rows: [{ field: by("d") }] },
+      ...{ order: [own.order[0]], filters: own.filters, off: own.off },
+      format: [own.format[1]],
+    })
+  )
+})
+
+it("why a field cannot stand in such a row is said in words", () => {
+  const parts = make("a+b(c)")
+  const settings: ReportSettings = {
+    ...{ variant: id(80), period: { named: "thisMonth" }, parts },
+    measures: [id(70)],
+  }
+  const why = (at: string, insert: "instead" | "inside", field: string) =>
+    fieldRefusal(
+      ...([settings, key(parts, at), insert] as const),
+      field === PERIOD ? { field, step: "month" } : { field },
+      (text) => text
+    )
+  expect(why("a", "instead", FIELD["b"]!)).toBe("report.twiceHere")
+  expect(why("a", "instead", PERIOD)).toBe("report.pairPeriod")
+  expect(why("c", "inside", FIELD["b"]!)).toBe("report.twiceAbove")
+  expect(why("a", "instead", FIELD["d"]!)).toBeUndefined()
 })
 
 it("every field that goes away with one is counted, not those of its own row", () => {
