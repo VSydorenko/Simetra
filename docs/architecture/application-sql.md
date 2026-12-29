@@ -56,15 +56,13 @@
 
 ## Шляхи запису
 
-Перелічувач `write-paths.ts::writePaths` годує Правило 1, гейти промоції й виняток
-знімка. Відмова Правила 1 — `sql.kind-table-verbatim` з формою; боргом не буває.
+Перелічувач `write-paths.ts::writePaths` годує Правило 1 і гейти промоції. Відмова Правила 1 — `sql.kind-table-verbatim` з формою; боргом не буває.
 
 - Цілі — таблиці видів (з ТЧ і рухами), джерело ідентичностей
   (`PROVIDER_IDENTITY_SOURCES`) і кожне відношення `simetra`, навіть невідоме
   (`ruleOneTables`). Ім'я без схеми, опцію й ціль, яких суддя не знає, — за гіршим випадком.
-- Поза ним читають виняток знімка (замикання definer- і тригерних функцій,
-  `compiler/rights/snapshot-exempt-writers.ts`) і гейт `promote.write-path` (типові
-  привілеї схеми, `compiler/operations/promote/gates.ts`). На цілі письменників ніхто не
+- Поза ним читає гейт `promote.write-path` (типові привілеї схеми,
+  `compiler/operations/promote/gates.ts`). На цілі письменників ніхто не
   виводить: промоція вимагає цілі, рівної застосованому стану
   ([ADR-0193](../adr/0193-writer-judged-from-files-target-proven-equal.md)).
 

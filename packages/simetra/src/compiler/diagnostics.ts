@@ -288,7 +288,6 @@ export const COMPILER_RULES = [
   "project.self-sign-up-role",
   "project.self-sign-up-stale",
   "rights.snapshot-source-unknown",
-  "rights.snapshot-exempt-writer",
   "rights.signal-source-unknown",
   "reference.not-referenceable",
   "reference.custom-table-key",

@@ -43,8 +43,6 @@ describe("unitReads", () => {
       { schema: "public", name: "flag" },
     ])
     expect(reads.complete).toBe(true)
-    // Дерева кожного прочитаного оператора — для суду форми SELECT.
-    expect(reads.statements).toHaveLength(3)
   })
 
   // Некваліфіковане ім'я з порожнім шляхом — лише вбудоване, як в обході.
@@ -72,7 +70,6 @@ describe("unitReads", () => {
       relations: [{ schema: "public", name: "member" }],
       complete: true,
     })
-    expect(reads.statements).toHaveLength(1)
   })
 })
 

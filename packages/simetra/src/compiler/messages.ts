@@ -1082,64 +1082,6 @@ function catalogOf(space: string | number | undefined): string {
 }
 
 /**
- * Що відкриває запис у таблицю-виняток знімка (`rights.snapshot-exempt-writer`):
- * грант, подання чи функція `SECURITY DEFINER`.
- */
-function exemptWriter(p: DiagnosticParams): { en: string; uk: string } {
-  switch (p.form) {
-    case "grant":
-      return {
-        en: `The grant at line ${p.line} (${p.detail})`,
-        uk: `Грант у рядку ${p.line} (${p.detail})`,
-      }
-    case "view":
-      return {
-        en: `A write grant on view ${p.object} without security_invoker at line ${p.line}`,
-        uk: `Грант запису на подання ${p.object} без security_invoker у рядку ${p.line}`,
-      }
-    case "trigger":
-      return {
-        en: `SECURITY DEFINER trigger function ${p.object} attached to a table`,
-        uk: `Тригерна функція SECURITY DEFINER ${p.object}, причеплена до таблиці,`,
-      }
-    default:
-      return {
-        en: `SECURITY DEFINER function ${p.object} executable by the command role`,
-        uk: `Функція SECURITY DEFINER ${p.object}, яку може виконати роль команд,`,
-      }
-  }
-}
-
-function exemptWriterHint(p: DiagnosticParams): { en: string; uk: string } {
-  const why = {
-    en: "A command takes the rights of its actor at the start of its transaction, and an adopted table gets no platform trigger.",
-    uk: "Команда бере права свого актора на початок транзакції, а на прийняту таблицю платформа тригерів не ставить.",
-  }
-  switch (p.form) {
-    case "grant":
-      return {
-        en: `${why.en} Remove this grant of ${p.table} to PUBLIC or simetra_command.`,
-        uk: `${why.uk} Приберіть цей грант на ${p.table} для PUBLIC чи simetra_command.`,
-      }
-    case "view":
-      return {
-        en: `${why.en} Remove the write grant on ${p.object} or create the view WITH (security_invoker = true).`,
-        uk: `${why.uk} Приберіть грант запису на ${p.object} або створіть подання WITH (security_invoker = true).`,
-      }
-    case "trigger":
-      return {
-        en: `${why.en} Remove the trigger that runs ${p.object} or drop SECURITY DEFINER from it.`,
-        uk: `${why.uk} Приберіть тригер, що запускає ${p.object}, або зніміть з неї SECURITY DEFINER.`,
-      }
-    default:
-      return {
-        en: `${why.en} Add REVOKE EXECUTE ON FUNCTION ${p.object}(…) FROM PUBLIC, grant it to no command role, or drop SECURITY DEFINER.`,
-        uk: `${why.uk} Додайте REVOKE EXECUTE ON FUNCTION ${p.object}(…) FROM PUBLIC, не давайте її ролі команд або зніміть SECURITY DEFINER.`,
-      }
-  }
-}
-
-/**
  * Текст `sql.kind-table-verbatim` за формою шляху запису (Правило 1,
  * `docs/architecture/application-sql.md` «Шляхи запису»).
  */
@@ -6296,16 +6238,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "A change of a table the rights facts read sends a rights signal to the users it affects. Read such a table only from the functions that give dimension values and scope sets (they refresh on the interval), or model the fact with a rights catalog, a membership catalog or a dimension relation.",
       uk: "Зміна таблиці, яку читають факти прав, шле сигнал прав користувачам, яких вона стосується. Читайте таку таблицю лише у функціях значень виміру й множини скоупу (вони свіжіють за інтервалом) або опишіть факт довідником прав, довідником членства чи зв'язком виміру.",
-    },
-  },
-  "rights.snapshot-exempt-writer": {
-    en: (p) =>
-      `${exemptWriter(p).en} lets commands write ${p.table}, which feeds the actor facts without an actor snapshot trigger`,
-    uk: (p) =>
-      `${exemptWriter(p).uk} дає командам писати ${p.table}, що живить факти актора без тригера знімка`,
-    hint: {
-      en: (p) => exemptWriterHint(p).en,
-      uk: (p) => exemptWriterHint(p).uk,
     },
   },
   "promote.write-path": {

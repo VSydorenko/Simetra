@@ -377,19 +377,8 @@ key in such a table through `sourceKeys`.
   compiler notes as `rights.adopted-source-writes`.
 - **Commands do not write sources.** The platform puts no actor snapshot
   trigger on an adopted source, its role table or another `CustomTable` that
-  the rights facts read. So application SQL must not let the command role
-  (`simetra_command`) or `PUBLIC` write such a table, or the compiler fails
-  with `rights.snapshot-exempt-writer`. The message names what opens the
-  write; fix it as follows:
-  - a write grant (also through `ALTER DEFAULT PRIVILEGES`) — remove it;
-  - a view with a write grant and without `security_invoker` — remove the
-    grant or create the view `WITH (security_invoker = true)`;
-  - a `SECURITY DEFINER` function or procedure that writes the table — add
-    `REVOKE EXECUTE ON FUNCTION <name>(<argument types>) FROM PUBLIC` after
-    it, grant it to no command role, or drop `SECURITY DEFINER`; default
-    privileges do not count as that revoke;
-  - a `SECURITY DEFINER` trigger function that writes the table — remove its
-    trigger or drop `SECURITY DEFINER`.
+  the rights facts read. Application SQL inside a command cannot write one; if
+  host code writes a source, do it outside a command.
 - **Deleting a member.** A member of an adopted membership referenced by
   platform role assignments cannot be deleted until those assignments are
   removed (foreign key violation `23503`).

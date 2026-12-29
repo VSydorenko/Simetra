@@ -75,7 +75,6 @@ import { buildClientSnapshotUnits } from "./rights/client-snapshot"
 import { buildRequireUnits } from "./rights/require-units"
 import { buildExplainUnits } from "./rights/explain-units"
 import { buildRightsGuardUnits } from "./rights/guard-units"
-import { snapshotExemptWriters } from "./rights/snapshot-exempt-writers"
 import { snapshotSources } from "./rights/snapshot-sources"
 import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
 import {
@@ -1182,11 +1181,6 @@ export async function runStages(
         { ...entry }
       )
     ),
-    // Винятки знімка стереже лише знімок актора: без нього запис у
-    // виняток фактів транзакції не зсуває.
-    ...(actorSnapshot
-      ? snapshotExemptWriters(snapshot, sql.units, parse, plpgsql)
-      : []),
   ]
   if (snapshotProblems.length > 0) {
     return {

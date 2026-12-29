@@ -52,8 +52,6 @@ interface Analysis {
    * її тілі некваліфіковане ім'я розв'язується вже не за шляхом `CREATE`.
    */
   pathWrite: boolean
-  /** Дерева прочитаних операторів: тексту тіла чи самої одиниці без тіла. */
-  statements: unknown[]
   /**
    * Розбір прочитав усе, що виконується: тіло іншої мови, нерозбірний текст,
    * нелітеральний `EXECUTE` чи нерозбірна межа присвоєння — `false`. Обхід
@@ -208,8 +206,6 @@ export interface UnitReads {
    * вбудоване, тож його немає, як і в обході `reachableUnits`.
    */
   calls: ReferencedName[]
-  /** Дерева прочитаних операторів — для суду форми запиту, а не лише імен. */
-  statements: unknown[]
   /** Чи розбір прочитав усе, що виконується (`Analysis.complete`). */
   complete: boolean
 }
@@ -247,7 +243,6 @@ export function unitReads(
   return {
     relations,
     calls,
-    statements: analysis.statements,
     complete: analysis.complete,
   }
 }
@@ -261,7 +256,6 @@ function analyze(
   return {
     refs: treeReferences(unit.tree, parse, true),
     pathWrite: writesSearchPath(unit.tree),
-    statements: [unit.tree],
     complete: true,
   }
 }
@@ -273,8 +267,7 @@ function analyzeBody(
 ): Analysis {
   const fn = (unit.tree as { CreateFunctionStmt?: FunctionTree })
     .CreateFunctionStmt
-  if (fn === undefined)
-    return { refs: [], pathWrite: false, statements: [], complete: false }
+  if (fn === undefined) return { refs: [], pathWrite: false, complete: false }
   const options = fn.options ?? []
   // Усе, крім рядкового тіла, зв'язано під час створення: значення
   // аргументів за замовчуванням і тіло `BEGIN ATOMIC` (`sql_body`).
@@ -290,8 +283,7 @@ function analyzeBody(
   )
   let pathWrite = false
   let complete = true
-  const statements: unknown[] = []
-  const done = () => ({ refs, pathWrite, statements, complete })
+  const done = () => ({ refs, pathWrite, complete })
   // Текст тіла, що виконується з `search_path` функції; нерозбірний текст
   // уже відмовляє ранній блок (`docs/architecture/application-sql.md`
   // «Дозволені оператори тіла»).
@@ -304,15 +296,11 @@ function analyzeBody(
     for (const s of parsed.statements) {
       refs.push(...treeReferences(s.stmt, parse, false))
       pathWrite ||= writesSearchPath(s.stmt)
-      statements.push(s.stmt)
     }
   }
   const language = routineLanguage(unit.tree as Node)
   if (language === "sql") {
-    if (fn.sql_body !== undefined) {
-      statements.push(fn.sql_body)
-      return done()
-    }
+    if (fn.sql_body !== undefined) return done()
     const body = (
       options.find((o) => o.DefElem?.defname === "as")?.DefElem?.arg as
         { List?: { items?: { String?: { sval?: string } }[] } } | undefined

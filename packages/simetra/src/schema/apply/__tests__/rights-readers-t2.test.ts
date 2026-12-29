@@ -5,11 +5,11 @@ import {
   type QualifiedName,
 } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
-import { readerRows } from "../../../compiler/rights/reader-table"
-import type { ReaderObservation } from "../../../compiler/rights/reader-types"
+import { APPLY_READERS } from "../../../compiler/rights/reader-table"
 import {
-  classificationProblems,
-  statementObserver,
+  readerProblems,
+  statementReads,
+  type RightsReader,
 } from "../../../compiler/rights/readers"
 import { loadSqlParser, type SqlParser } from "../../../compiler/sql/parse"
 import {
@@ -41,11 +41,10 @@ import {
 } from "../rights-sources"
 
 /*
- * Страж читачів прав T2 (класифікація читачів,
+ * Страж читачів прав T2 (перелік читачів,
  * `docs/architecture/rights-administration.md` «Аналіз прав»): кожен запит,
- * який видають три точки входу застосування над об'єднанням фікстур, судиться
- * тим самим розбором і тими самими перевірками ключів, що одиниці T1
- * (`statementObserver`), — за вмістом виданого SQL, а не за іменами викликів.
+ * який видають три точки входу застосування над об'єднанням фікстур і який
+ * читає таблиці прав, має рядок переліку (`statementReads`).
  * Ключ читача — точка входу + фаза чи дія + мітка будівника (перша колонка
  * виводу), з порядковим номером лише всередині прогону фази (`observeRun`);
  * межа: нова гілка, якої жоден сценарій не проходить, стражу не видна.
@@ -53,7 +52,7 @@ import {
 
 let parse: SqlParser
 let plpgsql: PlpgsqlParser
-const observations: ReaderObservation[] = []
+const readers: RightsReader[] = []
 
 /** Записувальний фейк `tx`: кожен виданий оператор іде в `sent`. */
 function recordingTx(
@@ -212,28 +211,30 @@ async function maintenanceScenario(
   observeRun(`maintenance:${request.action}`, sent, observe)
 }
 
-/** Таблиці прав моделі — кожна таблиця контрактів членства, призначень і джерел. */
-function rightsTables(model: CompiledModel): QualifiedName[] {
+/** Таблиці прав моделі з видом: довідники членства, призначень і джерела. */
+function rightsTables(model: CompiledModel): [string, QualifiedName][] {
   const c = model.contracts
+  const named = (
+    kind: string,
+    table: QualifiedName
+  ): [string, QualifiedName] => [kind, table]
   return [
-    ...c.membership.map((m) => m.table),
-    ...c.rightsCatalogs.map((r) => r.assignments.table),
-    ...c.membershipSources.map((s) => s.table),
-    ...c.assignmentSources.map((s) => s.table),
+    ...c.membership.map((m) => named("membershipCatalog", m.table)),
+    ...c.rightsCatalogs.map((r) =>
+      named(`${r.level.level}Assignments`, r.assignments.table)
+    ),
+    ...c.membershipSources.map((s) => named("membershipSource", s.table)),
+    ...c.assignmentSources.map((s) => named("assignmentSource", s.table)),
   ]
 }
 
 /**
  * Будівники даних промоції над синтетичною таблицею кожної таблиці прав
  * (будівники — чисті генератори SQL; справжній перехід дає задача #722).
- * Ключ — будівник + вид таблиці в домені ключа.
+ * Ключ — будівник + вид таблиці прав.
  */
-function promotionScenario(
-  model: CompiledModel,
-  observe: Observe,
-  kindOf: (sql: string) => string
-): void {
-  for (const table of rightsTables(model)) {
+function promotionScenario(model: CompiledModel, observe: Observe): void {
+  for (const [kind, table] of rightsTables(model)) {
     const physical = model.physical.tables.find(
       (t) => t.schema === table.schema && t.name === table.name
     )!
@@ -269,17 +270,17 @@ function promotionScenario(
       ],
     ]
     for (const [builder, sql] of builders)
-      observe(`promotion:${builder}:<${kindOf(sql)}>`, sql)
+      observe(`promotion:${builder}:<${kind}>`, sql)
   }
 }
 
-/** Суд оператора під ключем `reader`; `true` — оператор у домені ключа. */
+/** Запис оператора під ключем `reader`; `true` — оператор читає таблиці прав. */
 type Observe = (reader: string, sql: string) => boolean
 
 /**
- * Оператори одного прогону фази чи дії: n-й оператор домену з тією самою
+ * Оператори одного прогону фази чи дії: n-й читач таблиць прав з тією самою
  * міткою (n ≥ 2) отримує суфікс `#n`, тож новий запит з міткою з таблиці
- * не успадковує вердикту наявного.
+ * не ховається за наявним.
  */
 function observeRun(
   prefix: string,
@@ -294,6 +295,17 @@ function observeRun(
   }
 }
 
+/** Збирач читачів у `into`. */
+function observer(model: CompiledModel, into: RightsReader[]): Observe {
+  const reads = statementReads(model, parse, plpgsql)
+  return (reader, sql) => {
+    const relations = reads(sql)
+    if (relations === undefined) return false
+    into.push({ reader, identity: `statement:${reader}`, relations })
+    return true
+  }
+}
+
 /** Модель фікстури `policy` — для випадку порядкового номера. */
 let policy: CompiledModel
 
@@ -303,28 +315,19 @@ beforeAll(async () => {
     const result = await compileRights(build())
     expect(result.model, name).toBeDefined()
     const model = result.model!
-    const judge = statementObserver(model, parse, plpgsql)
-    // Вид таблиці — з того самого суду: синтетичний запит читає одну таблицю.
-    const kindOf = (sql: string) =>
-      judge("promotion:kind", sql)?.keys.serviceLevel?.relations[0]?.kind ??
-      "outside"
-    const observe: Observe = (reader, sql) => {
-      const seen = judge(reader, sql)
-      if (seen !== undefined) observations.push(seen)
-      return seen !== undefined
-    }
+    const observe = observer(model, readers)
     if (name === "policy") policy = model
     await rightsSourcesScenario(model, observe)
     for (const request of MAINTENANCE)
       for (const member of [null, MEMBER])
         await maintenanceScenario(model, request, member, observe)
-    promotionScenario(model, observe, kindOf)
+    promotionScenario(model, observe)
   }
 }, 300_000)
 
 describe("rights readers of the apply tier", () => {
-  it("classifies every query the three entry points issue", () => {
-    expect(classificationProblems(observations, readerRows("T2"))).toEqual([])
+  it("lists every query the three entry points issue", () => {
+    expect(readerProblems(readers, APPLY_READERS)).toEqual([])
   })
 
   // Кожна точка входу й кожна дія обслуговування видала запит до таблиць
@@ -337,7 +340,7 @@ describe("rights readers of the apply tier", () => {
     ...MAINTENANCE.map((r) => `maintenance:${r.action}:`),
     "promotion:",
   ])("observes readers of %s", (prefix) => {
-    expect(observations.some((o) => o.reader.startsWith(prefix))).toBe(true)
+    expect(readers.some((r) => r.reader.startsWith(prefix))).toBe(true)
   })
 
   // Новий запит фази з міткою наявного читача — окремий читач без рядка.
@@ -358,24 +361,19 @@ describe("rights readers of the apply tier", () => {
       catalogs: [catalog],
     })
     const table = `${quoteIdent(catalog.assignments.schema)}.${quoteIdent(catalog.assignments.name)}`
-    const seen: ReaderObservation[] = []
-    const judge = (reader: string, sql: string) => {
-      const found = statementObserver(model, parse, plpgsql)(reader, sql)
-      if (found !== undefined) seen.push(found)
-      return found !== undefined
-    }
+    const seen: RightsReader[] = []
     observeRun(
       "rightsSources:catalog.scope",
       [...sent, `SELECT a.id, a.scope FROM ${table} a`],
-      judge
+      observer(model, seen)
     )
     expect(
-      classificationProblems(seen, readerRows("T2")).filter((p) =>
-        p.startsWith("unclassified")
+      readerProblems(seen, APPLY_READERS).filter((p) =>
+        p.startsWith("unlisted")
       )
     ).toEqual([
       expect.stringContaining(
-        "unclassified reader rightsSources:catalog.scope:id#2 (serviceLevel)"
+        "unlisted reader rightsSources:catalog.scope:id#2"
       ),
     ])
   })
