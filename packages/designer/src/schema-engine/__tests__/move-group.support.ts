@@ -99,6 +99,12 @@ export function fromFile(outcome: PlanOutcome): PlanArtifact {
   return parsed.artifact
 }
 
+/** Перелік дозволів плану; крок — його SQL, бо номер кроку нічого не каже. */
+export const permissionsOf = (artifact: PlanArtifact): string[] =>
+  artifact.requiredPermissions.map(
+    (id) => artifact.steps.find((s) => s.id === id)?.sql ?? id
+  )
+
 /**
  * Увесь шлях: план із файлу, репетиція, застосування, повторний план без опису.
  * `allow` — дослівний перелік дозволів, крок — його SQL: узятий з артефакту,
@@ -112,11 +118,7 @@ export async function pass(
 ): Promise<PlanArtifact> {
   const outcome = await planGroup(url, after, tables)
   const artifact = fromFile(outcome)
-  expect(
-    artifact.requiredPermissions.map(
-      (id) => artifact.steps.find((s) => s.id === id)?.sql ?? id
-    )
-  ).toEqual(o.allow ?? [])
+  expect(permissionsOf(artifact)).toEqual(o.allow ?? [])
   const allow = artifact.requiredPermissions
   // Сира фікстура має те, чого модель каталогу не несе: це попередження про неї
   expect(codes(outcome).filter((c) => c !== "engine.unrepresentable")).toEqual(

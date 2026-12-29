@@ -257,6 +257,52 @@ it("takes the scope from a parent table, numbers tabular rows and holds the sour
   })
 }, 300_000)
 
+it("gives a tabular row the scope of an owner outside the group, held before the write", async () => {
+  const before = await compiled({
+    ...root,
+    [cat("Item")]: item([]),
+    [ct("ItemRow")]: {
+      ...itemRows,
+      foreignKeys: [
+        {
+          name: "item_rows_item_fk",
+          columns: ["itemId"],
+          references: { object: { kind: "Catalog", name: "Item" }, key: "ref" },
+        },
+      ],
+    },
+  })
+  const after = await compiled({ ...root, [cat("Item")]: item([lines]) })
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    await query(
+      url,
+      `insert into app.organization (id, description) values ('${u(1)}', 'A'), ('${u(2)}', 'B');
+       insert into app.item (id, org_id, description) values ('${u(21)}', '${u(1)}', 'one'), ('${u(22)}', '${u(2)}', 'two');
+       insert into app.item_rows (id, item_id) values ('${u(31)}', '${u(21)}'), ('${u(32)}', '${u(22)}')`
+    )
+    const artifact = await pass(url, after, [
+      moved("item_rows", { id: "id", note: "note" }),
+    ])
+    // Зміна скоупу власника між записом рядка й `COMMIT` розвела б їх: власник
+    // зайнятий ще до першого кроку, бо ключ на нього знімає група
+    expect(artifact.locks).toContainEqual({
+      schema: "app",
+      name: "item",
+      mode: "accessExclusive",
+    })
+    expect(
+      await query(
+        url,
+        "select parent_id, org_id, line_number::int as line from app.item_lines order by parent_id"
+      )
+    ).toEqual([
+      { parent_id: u(21), org_id: u(1), line: 1 },
+      { parent_id: u(22), org_id: u(2), line: 1 },
+    ])
+  })
+}, 300_000)
+
 const ref = (name: string, kind = "Catalog") => ({
   type: "Ref",
   ref: { kind, name },
