@@ -444,6 +444,7 @@ describe("the fate of a column", () => {
       "ROLLBACK",
       "RELEASE",
     ])
+    expect(asked[1]).toContain("'search_path', 'pg_catalog, pg_temp', true")
   })
 })
 
@@ -981,10 +982,12 @@ describe("old rules", () => {
 
   it("asks the catalog for the tables in their old names", async () => {
     const asked: unknown[] = []
+    const texts: string[] = []
     const move = moved(await items(), [ITEMS, ROWS])
     await groupMoveSteps(
       {
-        query: (_: string, params?: readonly unknown[]) => {
+        query: (text: string, params?: readonly unknown[]) => {
+          texts.push(text)
           asked.push(JSON.parse(String(params?.[0])))
           return Promise.resolve([])
         },
@@ -993,5 +996,7 @@ describe("old rules", () => {
       move
     )
     expect(asked).toEqual([[at("items"), at("a_rows")]])
+    // Ключ партиції ззовні Postgres знімає лише разом із ключем її таблиці
+    expect(texts[0]).toMatch(/contype = 'f'[^U]*conparentid = 0/)
   })
 })
