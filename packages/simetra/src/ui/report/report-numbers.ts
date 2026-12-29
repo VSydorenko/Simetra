@@ -6,6 +6,7 @@ import {
   REPORT_COMPUTED_FIELDS_MAX,
   REPORT_COMPUTED_OBJECTS_MAX,
   momentToZonedTime,
+  reportCellAttribute,
   reportName,
   reportRef,
   type CatalogEntryReport,
@@ -133,7 +134,7 @@ function Refusal(props: {
       fieldTitle({ report: entry, catalog }, { field: ref }, options)
     return message(words, {
       ...{ field: named(field.id), object: named(field.computed.of) },
-      limit: numberText({ type: "Integer" }, limit ?? 0, options),
+      limit: numberText(reportCellAttribute(field.id), limit ?? 0, options),
     })
   }
   /** Звіт чи регістр, на який бракує права. */
