@@ -177,9 +177,10 @@ export function ownVariantBody(
   const written = reportWritten(settings)
   const whole = wholeLook(report, variant, { settings, off, look })
   const ids = new Set([
-    ...written.flatMap(({ measures = [], order = [] }) => [
+    ...written.flatMap(({ measures = [], order = [], format = [] }) => [
       ...measures,
       ...order.map(({ by }) => by),
+      ...format.map(({ when }) => when.attribute),
     ]),
     ...parts.flatMap(({ rows, cols }) =>
       [...reportNodes(rows), ...reportNodes(cols)].map(
@@ -187,8 +188,10 @@ export function ownVariantBody(
       )
     ),
     ...[
-      ...written.flatMap(({ filters = [] }) => filters),
-      ...parts.flatMap((part) => part.off ?? []),
+      ...written.flatMap(({ filters = [], off: aside = [] }) => [
+        ...filters,
+        ...aside,
+      ]),
       ...off,
     ].flatMap(({ where }) => filterFields(where as Filter)),
     ...whole.screen,

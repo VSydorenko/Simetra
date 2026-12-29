@@ -387,6 +387,7 @@ export const en = {
   "report.stuckNameless": "One of the filters",
   "report.stuckMisfit": "its condition does not fit the field now",
   "report.stuckField": "the report no longer has its field or measure",
+  "report.stuckPlace": "the report no longer has the field it narrowed",
   "report.stuckWhy":
     "The report is not formed: without the filter the numbers would cover more records.",
   "report.dropFilter": "Take the filter away",
@@ -999,6 +1000,7 @@ export const uk: Record<MessageKey, string> = {
   "report.stuckNameless": "Один із відборів",
   "report.stuckMisfit": "його умова полю вже не підходить",
   "report.stuckField": "його поля чи показника у звіті вже немає",
+  "report.stuckPlace": "поля, рядки якого він звужував, у звіті вже немає",
   "report.stuckWhy":
     "Звіт не формується: без відбору числа охопили б більше записів.",
   "report.dropFilter": "Прибрати відбір",

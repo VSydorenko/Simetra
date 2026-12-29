@@ -86,6 +86,8 @@ export interface FittingReportChoice extends KeptReportChoice {
    * the filter is taken away; the choice is then fitted once more.
    */
   readonly stuck: ReportFilters
+  /** Where each of `stuck` stands: its path from the root of `settings`. */
+  readonly stuckAt: readonly (readonly (string | number)[])[]
   /** Nothing is left to show; `settings` are kept as they were. */
   readonly isEmpty: boolean
 }
@@ -241,12 +243,13 @@ export function fittingReportChoice(
     for (const { where } of list)
       for (const id of filterFields(where as Filter))
         stays(id, typeOf(id) !== undefined)
-  const stuck = written.flatMap(({ filters: list = [], field }) =>
+  const stuck = written.flatMap(({ at, filters: list = [], field }) => {
     // Поля немає — немає й рядків, які відбір звужував: діяти йому ні на що.
-    field !== undefined && !columns.has(field)
-      ? list
-      : list.filter((one) => !holds(one))
-  )
+    const isGone = field !== undefined && !columns.has(field)
+    return list.flatMap((one, i) =>
+      isGone || !holds(one) ? [{ one, at: [...at, "filters", i] }] : []
+    )
+  })
   const off = asideOf(kept.off ?? [])
 
   const { screen } = kept.look ?? {}
@@ -265,7 +268,8 @@ export function fittingReportChoice(
     ...(kept.look === undefined ? {} : { look }),
     gone: [...gone],
     moved,
-    stuck,
+    stuck: stuck.map(({ one }) => one),
+    stuckAt: stuck.map(({ at }) => at),
     isEmpty: !judged.success,
   }
 }

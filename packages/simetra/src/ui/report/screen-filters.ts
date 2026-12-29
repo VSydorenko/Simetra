@@ -8,6 +8,7 @@ import {
   type Filter,
   type FilterCondition,
   type ReportLook,
+  type ReportNode,
   type ReportSettings,
 } from "simetra/model"
 import type { FieldColumn } from "../fields"
@@ -151,28 +152,29 @@ function without(
 }
 
 /**
- * The settings without the `nth` of the filters equal to `filter`, counted from the
- * shared ones through those of the parts: from the very place where it stands.
+ * The settings without the filter that stands at the path: of the report, of a part
+ * or of a field, `parts.0.rows.1.filters.0`.
  */
 export function withoutFilter(
   settings: ReportSettings,
-  filter: ReportFilter,
-  nth: number
+  at: readonly (string | number)[]
 ): ReportSettings {
-  let left = nth
-  const from = <T extends { filters?: ReportFilter[] | undefined }>(
-    of: T
-  ): T => {
-    const filters = of.filters?.filter(
-      (one) => !same(one, filter) || left-- !== 0
-    )
-    if (filters?.length === of.filters?.length) return of
-    const next = { ...of, filters }
-    if (filters?.length === 0) delete next.filters
-    return next
+  const from = (of: unknown, path: readonly (string | number)[]): unknown => {
+    const [key, next, ...rest] = path
+    if (Array.isArray(of))
+      return of.map((one: unknown, i) =>
+        i === key ? from(one, path.slice(1)) : one
+      )
+    const place = of as Record<string, unknown>
+    if (rest.length > 0 || key !== "filters")
+      return { ...place, [key!]: from(place[key!], path.slice(1)) }
+    const filters = (place.filters as unknown[]).filter((_, i) => i !== next)
+    const left: Record<string, unknown> = { ...place, filters }
+    // Порожнього переліку не лишається: налаштування рівняють текстом.
+    if (filters.length === 0) delete left.filters
+    return left
   }
-  const own = from(settings)
-  return { ...own, parts: own.parts.map(from) }
+  return from(settings, at) as ReportSettings
 }
 
 /**
@@ -421,15 +423,21 @@ export function isChanged(
   // Відбори з'єднує «і», тож їхній порядок нічого не міняє.
   const joined = (filters: readonly ReportFilter[] = []) =>
     filters.map(canonical).sort()
+  const ofPlace = <T extends Pick<ReportNode, "filters" | "off">>(own: T) => ({
+    ...{ ...own, filters: joined(own.filters) },
+    // Вимкнене чисел не міняло, як і вимкнене всього звіту.
+    off: undefined,
+  })
+  const fields = (nodes: readonly ReportNode[] = []): unknown[] =>
+    nodes.map((node) => ({ ...ofPlace(node), rows: fields(node.rows) }))
   const said = ({ parts, measures, filters, order = [] }: ReportBody) =>
     canonical([
-      parts.map(({ title, filters: own, ...part }) => ({
-        ...{ ...part, filters: joined(own) },
+      parts.map(({ title, ...part }) => ({
+        ...ofPlace(part),
+        ...{ rows: fields(part.rows), cols: fields(part.cols) },
         // Назва розробника — не зміна людини: перейменовану згодом відкритий
         // звіт не назве «Зміненим».
         title: typeof title === "string" ? title : undefined,
-        // Вимкнене чисел не міняло, як і вимкнене всього звіту.
-        off: undefined,
       })),
       ...[measures, joined(filters), order],
     ])

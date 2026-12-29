@@ -73,7 +73,8 @@ describe("a saved body", () => {
       ...{ settings: BODY.settings, off: BODY.off, look: BODY.look },
     })
     expect(rest).toEqual({
-      ...{ gone: [], moved: new Map(), stuck: [], isEmpty: false },
+      ...{ gone: [], moved: new Map(), stuck: [], stuckAt: [] },
+      isEmpty: false,
     })
   })
 
