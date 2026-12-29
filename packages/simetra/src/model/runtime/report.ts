@@ -1303,7 +1303,8 @@ export function refusedReportSettings(
         .flatMap(({ at, filters = [] }) =>
           filters.flatMap(({ where }, i) =>
             badLeaves(where, [...at, "filters", i, "where"], (leaf) =>
-              standardOf(leaf.attribute as string) === "recorder"
+              typeof leaf.attribute === "string" &&
+              standardOf(leaf.attribute) === "recorder"
                 ? "attribute"
                 : undefined
             )
