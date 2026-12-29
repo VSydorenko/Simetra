@@ -7,7 +7,7 @@ import {
   renameElement,
 } from "simetra/compiler"
 import {
-  reportFieldColumns,
+  reportFields,
   reportSettingsRefusals,
   reportVariantSettings,
 } from "simetra/model"
@@ -131,7 +131,7 @@ describe("a report on the form of an object", () => {
       expect(element.field).toBe(PATH_FIELD)
       // Те, що картка кладе у відбір (`ui/card/card-report.ts`): `id` запису.
       const report = client.reports!.find((r) => r.id === element.report)!
-      const columns = reportFieldColumns(
+      const columns = reportFields(
         report,
         client.registers!.find((r) => r.id === report.sources[0]!.register)!,
         client.objects

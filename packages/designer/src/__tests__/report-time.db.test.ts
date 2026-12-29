@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   reportDrillSettings,
-  reportFieldColumns,
+  reportFields,
   reportKeyParts,
   type Filter,
   type ReportKeyPart,
@@ -91,7 +91,7 @@ const fieldId = (name: Field, of = REPORT_ID) =>
 const measureId = (name: string, of = REPORT_ID) =>
   report(of).measures.find((m) => m.name === name)!.id
 const columns = (of: string) =>
-  reportFieldColumns(
+  reportFields(
     report(of),
     env.catalog.registers!.find(
       (r) => r.id === report(of).sources[0]!.register

@@ -22,7 +22,7 @@ import type {
   ReportSettings,
   WireReportRequest,
 } from "simetra/model"
-import { reportVariantSettings } from "simetra/model"
+import { reportStartSettings, reportVariantSettings } from "simetra/model"
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import {
   SUBJECT,
@@ -55,6 +55,8 @@ import {
   part,
   registerOf,
   RUNTIME_OBJECTS,
+  BUYER,
+  BUYER_TITLE,
   TARGET,
   runtimeRegister,
 } from "./sheet-examples"
@@ -119,6 +121,10 @@ const answer = (
     },
     parts: [result].flat(),
   })
+
+/** Вільний шлях: назва покупця з картки. */
+const BUYER_PATH = `${BUYER}/${BUYER_TITLE}`
+const PATH_TITLE = "buyer.title"
 
 let holder: RuntimeHolder
 let sent: {
@@ -1402,68 +1408,147 @@ it("each instance of a screen is judged by its own settings", async () => {
 })
 
 // Поле через посилання на екрані зветься `id` поля, а людина бачить його назву.
-it("a field through a reference is said by its title everywhere, never by its id", async () => {
-  const GROUP = id(14)
+it.each([
+  ["declared", id(14), "Group of the buyer"],
+  ["a path of the person", BUYER_PATH, PATH_TITLE],
+])(
+  "a field through a reference, %s, is said by its title everywhere, never by its id",
+  async (what, GROUP, TITLE) => {
+    const entry: CatalogEntryReport = {
+      ...ENTRY,
+      fields: [
+        ...ENTRY.fields,
+        ...(what !== "declared"
+          ? []
+          : [
+              {
+                ...{ id: GROUP, name: "group", title: { en: TITLE } },
+                from: [
+                  {
+                    ...{ source: id(2), attribute: "buyer" },
+                    through: [{ object: TARGET.id, attribute: BUYER_TITLE }],
+                  },
+                ],
+              },
+            ]),
+      ],
+      variants: [
+        variant(103, "By group", [GROUP], {
+          screen: [GROUP],
+          filters: [
+            { where: { attribute: GROUP, op: "startsWith", value: "No" } },
+          ],
+        }),
+      ],
+    }
+    const later = () =>
+      act(async () => void (await new Promise((done) => setTimeout(done, 20))))
+    const o = open(entry, undefined, { openReport: () => () => {} })
+    await o.form()
+    // Ключ — лише значення: поле йому дає вузол варіанта.
+    const { result } = part([[STORE]], [], [QUANTITY])
+    await sent[0]!.answer(answer(sent[0]!.settings, result))
+
+    // Рядок «Відбір» над числами.
+    expect(o.region.querySelector("dl")!.textContent).toContain(TITLE)
+    const quick = o.region.querySelector(`[data-field-id="${GROUP}"]`)!
+    expect(quick.textContent).toContain(TITLE)
+    fireEvent.click(cell(o, "1,295.000"), { detail: 1 })
+    await later()
+    fireEvent.click(document.querySelector('[data-do="filter"]')!)
+    await later()
+    expect(document.querySelector('[data-do="filter:0"]')!.textContent).toBe(
+      `${TITLE}: North`
+    )
+    expect(document.body.textContent).not.toContain(GROUP)
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await later()
+
+    fireEvent.click(o.region.querySelector('[data-action="settings"]')!)
+    await later()
+    const window = document.querySelector<HTMLElement>(
+      '[data-region="report-settings"]'
+    )!
+    for (const tab of ["report.filter", "report.structure"] as const) {
+      fireEvent.click(within(window).getByRole("tab", { name: en[tab] }))
+      await later()
+      expect(window.textContent, tab).toContain(TITLE)
+      expect(document.body.textContent, tab).not.toContain(GROUP)
+    }
+  }
+)
+
+// Шлях у ключі клітинки: відбір, порядок і розшифровка беруть його як звичайне
+// поле, а група «немає доступу» відмовляє словами.
+it("the menu of a number works with a path in its key", async () => {
   const entry: CatalogEntryReport = {
     ...ENTRY,
-    fields: [
-      ...ENTRY.fields,
-      {
-        ...{ id: GROUP, name: "group", title: { en: "Group of the buyer" } },
-        from: [
-          {
-            ...{ source: id(2), attribute: "client" },
-            through: { object: TARGET.id, attribute: "title" },
-          },
-        ],
-      },
-    ],
-    variants: [
-      variant(103, "By group", [GROUP], {
-        screen: [GROUP],
-        filters: [
-          { where: { attribute: GROUP, op: "startsWith", value: "No" } },
-        ],
-      }),
-    ],
+    variants: [variant(103, "By path", [STORE])],
   }
+  const initial = {
+    settings: {
+      ...reportStartSettings(entry.variants[0]!),
+      parts: [{ rows: [{ field: BUYER_PATH }] }],
+      measures: [QUANTITY],
+    },
+  }
+  const started: { choice: ReportChoice }[] = []
+  const o = open(
+    entry,
+    undefined,
+    { openReport: () => (start) => void started.push(start) },
+    initial
+  )
   const later = () =>
     act(async () => void (await new Promise((done) => setTimeout(done, 20))))
-  const o = open(entry, undefined, { openReport: () => () => {} })
-  await o.form()
-  // Ключ — лише значення: поле йому дає вузол варіанта.
-  const { result } = part([[STORE]], [], [QUANTITY])
-  await sent[0]!.answer(answer(sent[0]!.settings, result))
-
-  // Рядок «Відбір» над числами.
-  expect(o.region.querySelector("dl")!.textContent).toContain(
-    "Group of the buyer"
-  )
-  const quick = o.region.querySelector(`[data-field-id="${GROUP}"]`)!
-  expect(quick.textContent).toContain("Group of the buyer")
-  fireEvent.click(cell(o, "1,295.000"), { detail: 1 })
-  await later()
-  fireEvent.click(document.querySelector('[data-do="filter"]')!)
-  await later()
-  expect(document.querySelector('[data-do="filter:0"]')!.textContent).toBe(
-    "Group of the buyer: North"
-  )
-  expect(document.body.textContent).not.toContain(GROUP)
-  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
-  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
-  await later()
-
-  fireEvent.click(o.region.querySelector('[data-action="settings"]')!)
-  await later()
-  const window = document.querySelector<HTMLElement>(
-    '[data-region="report-settings"]'
-  )!
-  for (const tab of ["report.filter", "report.structure"] as const) {
-    fireEvent.click(within(window).getByRole("tab", { name: en[tab] }))
+  const press = async (selector: string) => {
+    fireEvent.click(document.querySelector(selector)!)
     await later()
-    expect(window.textContent, tab).toContain("Group of the buyer")
-    expect(document.body.textContent, tab).not.toContain(GROUP)
   }
+  await o.form()
+  const { result } = part([[STORE]], [], [QUANTITY])
+  const [total, first, ...rest] = result.rows
+  const hidden = { ...first!, key: [{ type: "noAccess" as const }] }
+  await sent[0]!.answer(
+    answer(sent[0]!.settings, { ...result, rows: [total!, hidden, ...rest] })
+  )
+  expect(sent[0]!.settings.parts).toEqual(initial.settings.parts)
+
+  const [seen] = rest
+  const text = (seen!.key[0] as { value: string }).value
+  const by = {
+    where: { attribute: BUYER_PATH, op: "eq", value: text },
+  }
+  for (const steps of [
+    ['[data-do="filter"]', '[data-do="filter:0"]'],
+    ['[data-do="order"]', '[data-do="order:asc"]'],
+  ]) {
+    fireEvent.contextMenu(cell(o, text))
+    await later()
+    for (const step of steps) await press(step)
+  }
+  expect(started[0]!.choice.settings.filters).toEqual([by])
+  expect(started[1]!.choice.settings.order).toEqual([
+    { by: BUYER_PATH, direction: "asc" },
+  ])
+  fireEvent.contextMenu(cell(o, text))
+  await later()
+  await press('[data-do="drill"]')
+  const drill = document.querySelector('[data-region="report-drill"]')!
+  expect(drill.textContent).toContain(`${PATH_TITLE}: ${text}`)
+  fireEvent.click(within(drill as HTMLElement).getByText("Product"))
+  await later()
+  expect(started[2]!.choice.settings).toMatchObject({
+    ...{ parts: [{ rows: [{ field: PRODUCT }] }], filters: [by] },
+  })
+
+  fireEvent.contextMenu(cell(o, "no access"))
+  await later()
+  expect(document.querySelector('[data-do="drill"]')!.textContent).toBe(
+    en["report.drill"] + en["report.drillNoAccess"]
+  )
+  expect(document.querySelector('[data-do="filter"]')).toBeNull()
 })
 
 describe("a filter by a measure", () => {

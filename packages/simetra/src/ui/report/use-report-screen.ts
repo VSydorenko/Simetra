@@ -16,6 +16,8 @@ import {
   type UseReportResult,
 } from "simetra/data/react"
 import {
+  canonicalReportChoice,
+  canonicalReportSettings,
   reportName,
   fittingReportLook,
   reportLookOf,
@@ -24,7 +26,7 @@ import {
   type ReportLook,
 } from "simetra/model"
 import { useCatalogIndex, useCatalogReport } from "../catalog"
-import { useTexts } from "../messages"
+import { useTextOptions, useTexts } from "../messages"
 import { fieldTitle, reportColumns } from "./report-fields"
 import {
   useOpeningVariant,
@@ -159,14 +161,23 @@ const NONE: ReportScreen["fixed"] = []
  * `ReportBar`, `ReportMore`, `ReportQuick` and `ReportNumbers`; `ReportHost` is made of the same.
  */
 export function useReportScreen(options: ReportScreenOptions): ReportScreen {
-  const { instance = ONLY_ONE, initial, fixed = NONE, auto = false } = options
+  const { instance = ONLY_ONE, initial, auto = false } = options
   const { fixedNote } = options
   const { entry } = useCatalogReport(options.report)
   const { message, title } = useTexts()
+  const texts = useTextOptions()
   const catalog = useCatalogIndex()
   const columns = useMemo(
     () => reportColumns({ report: entry, catalog }),
     [entry, catalog]
+  )
+  // Числа приходять з одним іменем поля; відбір місця рівняють із ними текстом.
+  const fixed = useMemo(
+    () =>
+      canonicalReportSettings(entry, {
+        ...{ filters: options.fixed, parts: [] },
+      }).filters ?? NONE,
+    [entry, options.fixed]
   )
   const opening = useOpeningVariant(
     { entry, columns, fixed },
@@ -239,7 +250,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     const measure = entry.measures.find((one) => one.id === id)
     if (measure !== undefined) return titleOf(measure)
     return columns.has(id)
-      ? fieldTitle(entry, { field: id }, { title: titleOf, message })
+      ? fieldTitle({ report: entry, catalog }, { field: id }, texts)
       : undefined
   }
   const { own, variant, probe } = useOwnVariants({
@@ -362,7 +373,12 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
       // `restyle` уже показав його: вибране лише не розходиться з показаним.
       report.choose({ settings, off, look: next, own: ownVariant })
     },
-    apply({ settings: next, off: aside, look: whole }) {
+    apply(draft) {
+      const {
+        settings: next,
+        off: aside,
+        look: whole,
+      } = canonicalReportChoice(entry, draft)
       // Чого людина на екрані не міняла, те й далі каже варіант.
       const kept = lookOf(whole, { settings: next, off: aside })
       // Дата, недописана на екрані, вже не чинна: період каже вікно.

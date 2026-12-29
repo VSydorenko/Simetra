@@ -9,6 +9,7 @@ export {
 export {
   type AgentAttributeDescription,
   type AgentColumnDescription,
+  type AgentObjectAttribute,
   type AgentObjectDescription,
   type AgentObjectSummary,
   type AgentRegisterDescription,
@@ -19,6 +20,7 @@ export {
   type AgentReportDescription,
   type AgentReportField,
   type AgentReportMeasure,
+  type AgentReportRoot,
   type AgentReportSummary,
 } from "./describe"
 export {

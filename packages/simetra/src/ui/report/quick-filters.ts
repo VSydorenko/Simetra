@@ -11,7 +11,7 @@ import { useCatalogIndex, useTimeZone } from "../catalog"
 import { ConditionForm, useEditableKinds } from "../list/condition-form"
 import { ConditionText } from "../list/condition-text"
 import { conditionKinds, type ListCondition } from "../list/list-address"
-import { useTexts } from "../messages"
+import { useTextOptions, useTexts } from "../messages"
 import { Popover } from "../primitives/popover"
 import { filterAttribute } from "./record-names"
 import { fieldTitle } from "./report-fields"
@@ -68,9 +68,10 @@ export function useHeldFilters({ entry, fixed }: ReportScreen) {
  * opens the form of a condition. Nothing here forms the report.
  */
 export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
-  const { entry, variant, choice, titleOf, report } = props.screen
+  const { entry, variant, choice, report } = props.screen
   const timezone = useTimeZone()
-  const { message } = useTexts()
+  const catalog = useCatalogIndex()
+  const options = useTextOptions()
   const fieldOf = useScreenField(entry)
   const held = useHeldFilters(props.screen)
   // Закріплене місцем поле другого рядка не має: два «Клієнти» читались би як
@@ -85,7 +86,7 @@ export function QuickFilters(props: { screen: ReportScreen }): ReactElement {
   const change = ({ column }: ScreenRow, next: Parameters<typeof withRow>[5]) =>
     report.choose(withRow(rows, variant, choice, timezone, column.name, next))
   const titleBy = (id: string) =>
-    fieldTitle(entry, { field: id }, { title: titleOf, message })
+    fieldTitle({ report: entry, catalog }, { field: id }, options)
   if (rows.length === 0 && held.length === 0) return createElement(Fragment)
   return createElement(
     "div",

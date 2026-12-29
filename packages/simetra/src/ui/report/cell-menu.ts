@@ -194,7 +194,7 @@ export function useCellMenu(
 
   const { nameOf } = groupWords(context)
   const titleOf = (group: ReportDrillGroup) =>
-    fieldTitle(report, group, { title: context.title, message })
+    fieldTitle(context, group, context.options)
   const textOf = (part: ReportKeyPart) => `${titleOf(part)}: ${nameOf(part)}`
   const place = (key: readonly ReportKeyPart[]) => ({
     ...{ applied: applied!, timezone, columns: parts!.columns, key },
@@ -205,7 +205,11 @@ export function useCellMenu(
   const heldBy = (press: SheetPress) =>
     reportHeldFields(reportPlace(applied!.settings, partAt(press)).filters)
   const drillsOf = (press: SheetPress) =>
-    groupsLeft([...parts!.columns.keys()], press.path, heldBy(press)).filter(
+    groupsLeft(
+      [...parts!.columns.declared.keys()],
+      press.path,
+      heldBy(press)
+    ).filter(
       (group) =>
         "settings" in
         reportDrillSettings({
@@ -316,7 +320,7 @@ export function useCellMenu(
         "group",
         message("report.groupBy"),
         Layers,
-        groupsLeft([...parts.columns.keys()], used, heldBy(press))
+        groupsLeft([...parts.columns.declared.keys()], used, heldBy(press))
           .filter((group) => !inside.includes(reportGroupKey(group)))
           .flatMap((group, i) =>
             opening(

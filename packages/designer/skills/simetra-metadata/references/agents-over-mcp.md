@@ -32,6 +32,11 @@ and with that user's rights. `--agent <uuid>` only records the agent in the
 session (`act` claim); it grants nothing. Use them to seed test data, to
 check what different users may see and do, and to reproduce a bug.
 
+These tools form no reports. An agent of the application does it with its own tools
+`describe` and `report`. A field the report does not declare it names by a path
+`<dimension id>/<attribute id>/…`: `describe` of the report gives the first ids
+(`roots`) and the rule (`path`), `describe` of an object the `id` of its attributes.
+
 The owner turns them on by adding flags to the server's `args` in the MCP
 client config; `simetra init` does not add them, because the user and the
 variable are the owner's choice. The CLI takes the same flags per call:

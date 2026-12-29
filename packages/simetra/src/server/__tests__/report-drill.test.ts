@@ -3,7 +3,7 @@ import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   reportCellSettings,
   reportDrillSettings,
-  reportFieldColumns,
+  reportFields,
   reportGroupSettings,
   type ReportDrill,
   type ReportKeyPart,
@@ -63,7 +63,7 @@ beforeAll(async () => {
   }))
   for (const measure of report.measures)
     if ("onlyBy" in measure) delete measure.onlyBy
-  columns = reportFieldColumns(report, register, catalog.objects)
+  columns = reportFields(report, register, catalog.objects)
 })
 
 const report = () => catalog.reports![0]!

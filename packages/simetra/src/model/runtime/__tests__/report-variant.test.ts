@@ -13,7 +13,10 @@ const [SUM, COUNT] = [id(5), id(6)]
 const BODY = sample as ReportVariantBody
 
 type Part = ReportVariantBody["settings"]["parts"][number]
-type Report = Pick<CatalogEntryReport, "fields" | "measures" | "variants">
+type Report = Pick<
+  CatalogEntryReport,
+  "sources" | "fields" | "measures" | "variants"
+>
 interface Element {
   id: string
   name: string
@@ -39,6 +42,7 @@ const reportOf = (
   measures: Element[] = MEASURES,
   variant = id(10)
 ): Report => ({
+  sources: [{ id: id(20), name: "sales", register: id(21) }],
   fields: fields.map(field),
   measures: measures.map(measure),
   variants: [{ id: variant }] as Report["variants"],

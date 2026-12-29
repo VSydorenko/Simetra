@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { parseStandardElementId } from "../schemas/element-id"
+import { elementIdSchema, parseStandardElementId } from "../schemas/element-id"
+import { MAX_PHYSICAL_NAME_BYTES } from "../schemas/identity"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { LIMIT_REASONS } from "./errors"
@@ -58,6 +59,9 @@ export const REPORT_CROSSINGS_MAX = 16
 /** Characters of the title a person gives a part. */
 export const REPORT_TITLE_MAX = 200
 
+/** Names of a path to a field: the dimension and the attributes after it. */
+export const REPORT_PATH_MAX = 6
+
 /** What a group by `period` may be cut into. */
 // Від найдрібнішого: порядок читає `finestPeriodStep`.
 export const REPORT_PERIOD_STEPS = ["day", "month", "quarter", "year"] as const
@@ -79,7 +83,7 @@ export type ReportStandardField = (typeof REPORT_STANDARD_FIELDS)[number]
  */
 // Без неї звіт, чиє оголошення не змінилось, мав би той самий хеш, і стара
 // вкладка дістала б `invalid` замість `stale-client`.
-export const REPORT_FORM_VERSION = 4
+export const REPORT_FORM_VERSION = 5
 
 type Path = (string | number)[]
 
@@ -216,14 +220,43 @@ export const reportStandardFieldOf = (
 ): ReportStandardField | undefined =>
   reportStandardFieldNamed(parseStandardElementId(id)?.name ?? "")
 
-/** `id` of a field: a declared one or `<report id>#period`, `#recorder`. */
-const fieldIdSchema = z.union([
-  z.guid(),
-  z.string().refine((id) => reportStandardFieldOf(id) !== undefined, {
-    message:
-      "not the id of a report field: the UUID of a declared field, or <report id>#period or <report id>#recorder",
-  }),
-])
+const UUID_CHARS = 36
+
+/** Characters of the longest reference to a field: a path of standard attributes. */
+// Ім'я стандартного реквізиту — колонка бази, тож довше за її межу не буває.
+export const REPORT_FIELD_CHARS =
+  UUID_CHARS +
+  (REPORT_PATH_MAX - 1) * ("/#".length + UUID_CHARS + MAX_PHYSICAL_NAME_BYTES)
+
+/** The names of a path; a declared field and a dimension are paths of one name. */
+export const reportPathNames = (ref: string): string[] => ref.split("/")
+
+/** `id` of a declared field, `<report id>#period`, `#recorder` or a path. */
+const fieldIdSchema = z
+  .string()
+  .max(REPORT_FIELD_CHARS)
+  .superRefine((ref, ctx) => {
+    if (reportStandardFieldOf(ref) !== undefined) return
+    const [first, ...rest] = reportPathNames(ref)
+    if (rest.length >= REPORT_PATH_MAX) {
+      ctx.addIssue({
+        code: "custom",
+        message: `a path to a field has at most ${REPORT_PATH_MAX} names, the dimension among them: remove the extra ones, or take an attribute that is nearer`,
+        params: { rule: "report.path-length" },
+      })
+      return
+    }
+    if (
+      z.guid().safeParse(first).success &&
+      rest.every((name) => elementIdSchema.safeParse(name).success)
+    )
+      return
+    ctx.addIssue({
+      code: "custom",
+      message:
+        "not a report field: write the UUID of a declared field, <report id>#period, <report id>#recorder, or a path <dimension id>/<attribute id>/… of ids, where each attribute but the last refers to one object",
+    })
+  })
 
 export const REPORT_NAMING_BY_ID: ReportNaming = {
   field: fieldIdSchema,

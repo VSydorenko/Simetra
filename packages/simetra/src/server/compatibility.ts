@@ -2,6 +2,9 @@ import {
   columnsOf,
   objectColumns,
   registerSource,
+  reportFields,
+  reportNamedRefs,
+  reportPathNames,
   type CatalogEntryAttribute,
   type DataRequest,
   type Filter,
@@ -18,6 +21,7 @@ import { operationOfFill } from "./fill-wire"
 type Request = DataRequest["request"]
 type RunRequest = Extract<Request, { type: "run" }>
 type FillRequest = Extract<Request, { type: "fill" }>
+type ReportRequest = Extract<Request, { type: "report" }>
 
 /**
  * Звірка сумісності (`docs/architecture/client-data.md` «Звірка сумісності й
@@ -81,18 +85,20 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
  * regular and lazy read lists (pair type columns excluded: a read never names them),
  * an unknown section id; for a register read part — an unknown register
  * UUID, virtual table or recorder document UUID, a filter, sort, group or sum column
- * outside the columns of its source. Returns `command.stale-client` with the request's object (or
+ * outside the columns of its source; for `report` — a path to a field with a step
+ * the catalog does not know. Returns `command.stale-client` with the request's object (or
  * register) UUID, or `undefined` when compatible; one incompatible operation
  * refuses the whole batch, a read part refuses only itself. Never throws on
  * hostile names.
  */
 export function checkCompatibility(
   index: CatalogIndex,
-  request: RunRequest | FillRequest | WireReadPart
+  request: RunRequest | FillRequest | ReportRequest | WireReadPart
 ): WireCommandError | undefined {
   if (request.type === "version" || request.type === "rights") return undefined
   if (request.type === "query") return checkRead(index, request.query)
   if (request.type === "fill") return checkFill(index, request)
+  if (request.type === "report") return checkReport(index, request)
   return checkRun(index, request)
 }
 
@@ -359,4 +365,28 @@ function checkRegisterRead(
   return namedColumns(wire).every((column) => addressable.has(column))
     ? undefined
     : stale(wire.register)
+}
+
+/**
+ * Звірка шляхів звіту. Хеш форми звіту несе лише оголошені поля, тож шлях людини
+ * міг утратити реквізит, а хеш лишитися тим самим. Помилка називає звіт: за `id`
+ * об'єкта клієнт сховав би всі його списки. Ім'я без кроків судить уже звіт.
+ */
+function checkReport(
+  index: CatalogIndex,
+  { report: id, settings }: ReportRequest
+): WireCommandError | undefined {
+  const report = index.reportById.get(id)?.entry
+  if (report === undefined) return stale(id)
+  const fields = reportFields(
+    report,
+    index.registerById.get(report.sources[0]!.register)!,
+    [...index.byId.values()]
+  )
+  const isUnknown = (ref: string) => {
+    if (reportPathNames(ref).length === 1) return false
+    const path = fields.path(ref)
+    return "refused" in path && path.refused === "unknown"
+  }
+  return [...reportNamedRefs(settings)].some(isUnknown) ? stale(id) : undefined
 }

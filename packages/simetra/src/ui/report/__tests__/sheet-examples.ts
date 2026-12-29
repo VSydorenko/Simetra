@@ -32,6 +32,9 @@ const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
 export const CLIENT = id(11)
 export const PRODUCT = id(12)
 export const STORE = id(13)
+/** The dimension that refers to {@link TARGET}, and the title there. */
+export const BUYER = id(45)
+export const BUYER_TITLE = id(111)
 export const QUANTITY = id(21)
 export const SUM = id(22)
 const PRICE = id(23)
@@ -42,6 +45,11 @@ const COLUMNS = [
   catalogEntryAttribute({ name: "client", type: "Ref" }),
   catalogEntryAttribute({ name: "product", type: "Ref" }),
   catalogEntryAttribute({ name: "store", type: "String" }),
+  // Лише для шляхів через посилання: рядків за ним приклад не має.
+  catalogEntryAttribute({
+    ...{ id: BUYER, name: "buyer", type: "Ref", column: "buyer" },
+    ref: { object: id(43), constraint: "buyer" },
+  }),
   catalogEntryAttribute({
     ...{ name: "quantity", type: "Numeric", scale: 3 },
     id: RESOURCE.quantity,
@@ -53,7 +61,17 @@ const COLUMNS = [
 ]
 /** Регістр приклада з цими колонками. */
 export const registerOf = (columns: CatalogEntryAttribute[]) =>
-  withPeriods({ ...base, movements: { ...base.movements!, columns } })
+  withPeriods({
+    ...base,
+    movements: { ...base.movements!, columns },
+    fields: [
+      ...base.fields,
+      // Шлях починає лише вимір: приклад має для цього один.
+      ...columns.flatMap((column) =>
+        column.id === BUYER ? [{ ...column, role: "dimension" as const }] : []
+      ),
+    ],
+  })
 const register = registerOf(COLUMNS)
 
 const field = (of: string, name: string, title: string) => ({
@@ -111,6 +129,7 @@ export const runtimeRegister = (
     .map((one) => ({ ...one, column: one.name }))
   return withPeriods({
     ...named,
+    fields: [...named.fields, ...sheet.fields.filter(({ id }) => id === BUYER)],
     movements: { ...base, columns: [...base.columns, ...own] },
   })
 }

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   reportDrillSettings,
-  reportFieldColumns,
+  reportFields,
   reportKeyParts,
   type Filter,
   type ReportResult,
@@ -140,7 +140,7 @@ function cellsOf({ columns, rows }: Part): Record<string, string> {
 }
 
 const columnsOf = () =>
-  reportFieldColumns(
+  reportFields(
     report(),
     env.catalog.registers!.find((r) => r.id === report().sources[0]!.register)!,
     env.catalog.objects

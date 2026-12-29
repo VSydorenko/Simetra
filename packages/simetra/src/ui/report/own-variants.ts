@@ -21,10 +21,10 @@ import {
   reportNodes,
   reportStartSettings,
   reportWritten,
-  type CatalogEntryAttribute,
   type CatalogEntryReport,
   type Filter,
   type FittingReportChoice,
+  type ReportColumns,
   type ReportLook,
   type ReportOwnVariant,
   type ReportVariantBody,
@@ -216,7 +216,7 @@ export interface OwnVariantsInput {
   /** The open report of the place; another one shares nothing with it. */
   readonly instance: string | null
   readonly entry: CatalogEntryReport
-  readonly columns: ReadonlyMap<string, CatalogEntryAttribute>
+  readonly columns: ReportColumns
   readonly choice: ReportChoice
   /** The declared variant the settings name. */
   readonly declared: Variant

@@ -1917,6 +1917,7 @@
             {
               "source": "0c079537-1e13-459e-8d29-996f11353ee7",
               "attribute": "product",
+              "dimension": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
               "column": "product_id"
             }
           ]
@@ -1932,12 +1933,15 @@
             {
               "source": "0c079537-1e13-459e-8d29-996f11353ee7",
               "attribute": "product",
+              "dimension": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
               "column": "product_id",
-              "through": {
-                "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
-                "attribute": "parent",
-                "column": "parent_id"
-              }
+              "through": [
+                {
+                  "object": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+                  "attribute": "2baca0ba-56dd-462e-9cc0-9d46359effbb#parent",
+                  "column": "parent_id"
+                }
+              ]
             }
           ]
         }
@@ -2101,7 +2105,7 @@
           "format": []
         }
       ],
-      "readHash": "eea0f5295c412cafeec903bf88cd90ad084cef0752c6284b937d4090ceff48d5"
+      "readHash": "ef699af2c49762f8857d6ea078bba0ebd9fe483ce83f2b7ae4201d2853d6ef38"
     },
     {
       "id": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35",
@@ -2138,6 +2142,7 @@
             {
               "source": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
               "attribute": "client",
+              "dimension": "26e2859e-2f1a-46d2-bf59-ace257d9a46f",
               "column": "client_id"
             }
           ]
@@ -2153,6 +2158,7 @@
             {
               "source": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
               "attribute": "product",
+              "dimension": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e",
               "column": "product_id"
             }
           ]
@@ -2317,7 +2323,7 @@
           "format": []
         }
       ],
-      "readHash": "9894fe3ca93a1dcc70a96bf788383d825a3a6b279baf1e864ec6ab82226cb043"
+      "readHash": "8b46a2667a04cda74b81426bf4f0b5361d03d8780aa8acc7cd22a6c9158bb321"
     }
   ],
   "objects": [

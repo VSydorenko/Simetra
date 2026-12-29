@@ -9,6 +9,7 @@ import {
 import { useWriter } from "simetra/data/react"
 import {
   LIMIT_REASONS,
+  canonicalReportSettings,
   reportName,
   reportLookOf,
   reportRequestSettings,
@@ -69,11 +70,13 @@ function formText(
 /** Чому звіт копії не візьме: спершу форма, тоді той самий суд, що в запиті. */
 function useRefusals(
   { entry, fixed }: ReportScreen,
-  { settings }: SettingsDraft
+  { settings: draft }: SettingsDraft
 ): readonly SettingsRefusal[] {
   const { message } = useTexts()
   const catalog = useCatalogIndex()
   return useMemo(() => {
+    // Судимо те, що піде в запит: два імені одного поля — повтор.
+    const settings = canonicalReportSettings(entry, draft)
     const form = reportSettingsSchema.safeParse(settings)
     const issues =
       form.error?.issues.map((issue): SettingsRefusal => {
@@ -100,7 +103,8 @@ function useRefusals(
     }
     const judged = reportSettingsRefusals(entry, reportRequestSettings(asked), {
       columns,
-      recorderAvailable: actionColumns(of).size === columns.size,
+      recorderAvailable:
+        actionColumns(of).declared.size === columns.declared.size,
       // Мова не впливає на те, чи прийме умову обчислювач.
       sortLanguage: "en",
     }).map(({ path, reason }) => ({
@@ -108,7 +112,7 @@ function useRefusals(
       text: message(REASONS[reason ?? ""] ?? "report.refused"),
     }))
     return [...issues, ...judged]
-  }, [entry, catalog, settings, fixed, message])
+  }, [entry, catalog, draft, fixed, message])
 }
 
 /** What the window opens with, when an action on a cell opened it. */

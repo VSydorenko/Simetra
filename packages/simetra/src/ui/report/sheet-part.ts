@@ -300,15 +300,10 @@ export function groupWords(
   }
 }
 
-type Words = Pick<SheetContext, "report" | "title" | "options">
+type Words = Pick<SheetContext, "report" | "catalog" | "title" | "options">
 
-const groupTitles =
-  ({ report, title, options }: Words) =>
-  (group: ReportNode) =>
-    fieldTitle(report, group, {
-      title,
-      message: (key) => resolveText(key, options),
-    })
+const groupTitles = (context: Words) => (group: ReportNode) =>
+  fieldTitle(context, group, context.options)
 
 const measureTitles = ({ report, title }: Words) => {
   const declared = new Map(report.measures.map((one) => [one.id, one]))

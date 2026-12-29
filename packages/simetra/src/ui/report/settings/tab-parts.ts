@@ -7,7 +7,7 @@ import {
 } from "react"
 import type { ReportDrillGroup } from "simetra/model"
 import { useTextOptions, useTexts } from "../../messages"
-import { useTimeZone } from "../../catalog"
+import { useCatalogIndex, useTimeZone } from "../../catalog"
 import { Select, type SelectProps } from "../../primitives/select"
 import { fieldTitle } from "../report-fields"
 import { partNames, partsOf } from "../sheet-part"
@@ -16,10 +16,11 @@ import type { SettingsDraft } from "./settings-draft"
 import type { SettingsTabProps } from "./settings-tabs"
 
 /** Назви полів і груп звіту мовою інтерфейсу. */
-export function useGroupTitles({ entry, titleOf }: ReportScreen) {
-  const { message } = useTexts()
+export function useGroupTitles({ entry }: ReportScreen) {
+  const catalog = useCatalogIndex()
+  const options = useTextOptions()
   return (group: ReportDrillGroup) =>
-    fieldTitle(entry, group, { title: titleOf, message })
+    fieldTitle({ report: entry, catalog }, group, options)
 }
 
 /** How the window calls a table. */
@@ -39,9 +40,12 @@ export function useTableNames(
   { settings }: SettingsDraft
 ): readonly TableName[] {
   const { message } = useTexts()
+  const catalog = useCatalogIndex()
   const options = { ...useTextOptions(), timezone: useTimeZone() }
   const parts = partsOf(settings)
-  const names = partNames(parts, { report: entry, title: titleOf, options })
+  const names = partNames(parts, {
+    ...{ report: entry, catalog, title: titleOf, options },
+  })
   let fresh = 0
   return settings.parts.map(({ rows, cols, title }, i) => {
     const isNew = !title && cols?.length === 0 && rows.length === 0
