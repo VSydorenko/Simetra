@@ -26,6 +26,7 @@ import { uuid } from "./helpers"
 // цілі → …» у перевірках, каталозі, `readHash` і каскаді імен.
 
 const ITEM = { kind: "Catalog", name: "Item" } as const
+const NOTE = { kind: "CustomTable", name: "Note" } as const
 const AT = "/fields/2/from/stock"
 
 const errorsOf = (diagnostics: readonly { severity: string }[]) =>
@@ -200,6 +201,43 @@ describe("a path in from", () => {
       })
     )
   })
+
+  // Мутації: ціль посилання чи пари не судиться — звіт падав би внутрішньою
+  // помилкою на першій групі зі значенням.
+  it.each<[string, boolean, object]>([
+    ["reference", false, { ref: NOTE }],
+    ["reference", true, { ref: NOTE }],
+    ["pair", false, { allowedTypes: [ITEM, NOTE] }],
+    ["pair", true, { allowedTypes: [ITEM, NOTE] }],
+  ])(
+    "refuses a %s to an adopted table as the last name, of an attribute: %s",
+    async (_, isAttribute, target) => {
+      const own = {
+        ...{ id: uuid(791_003), name: "memo", physicalName: "memo_id" },
+        ...{ type: "Ref", ...target },
+      }
+      const files = reportPathFiles(isAttribute ? ["item", "memo"] : "memo")
+      const [file, list] = isAttribute
+        ? (["catalogs/Item/Item.meta.json", "attributes"] as const)
+        : ([
+            "accumulation-registers/Stock/Stock.meta.json",
+            "dimensions",
+          ] as const)
+      const data = JSON.parse(files.get(file)!) as Record<string, object[]>
+      data[list]!.push(own)
+      files.set(file, JSON.stringify(data))
+      const { diagnostics } = await compile(files)
+      expect(errorsOf(diagnostics)).toEqual([
+        expect.objectContaining({
+          code: "report.field-unknown",
+          pointer: isAttribute ? `${AT}/1` : AT,
+          params: { name: "memo", outside: "CustomTable Note" },
+          message: expect.stringContaining("CustomTable Note") as unknown,
+          hint: expect.stringContaining("as a catalog") as unknown,
+        }),
+      ])
+    }
+  )
 
   // Батько лежить у моделі без власного `id`: синтетичний мусить збігтися з
   // `id` реквізиту каталогу.

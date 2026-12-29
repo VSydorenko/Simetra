@@ -72,8 +72,8 @@ SQL, view or totals in application code for it.
   - Every name but the last must refer to one kind of object. A path of another
     length, one that starts with the scope, or goes on after a name with several
     kinds of target or with none, is `report.path-length`. A name the register or a target
-    does not have, and a target outside the runtime catalog, is
-    `report.field-unknown`; a type that cannot be grouped by (`Json`, an array, a
+    does not have, and a target outside the runtime catalog (an adopted table), also
+    of the last name or of a plain dimension, is `report.field-unknown`; a type that cannot be grouped by (`Json`, an array, a
     lazy attribute, the key, the version) is `report.field-type`.
   - A row the reader may not see keeps its numbers, in one group `noAccess` for
     all such rows, on whatever step of the path it stands. No condition by this

@@ -1718,10 +1718,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.field-unknown": {
-    // `step` — рід кроку; `target` — крок, чиєї цілі каталог не має.
+    // `step` — рід кроку; `target` — крок, чиєї цілі каталог не має; `outside` —
+    // сама ця ціль, коли на неї посилається останнє ім'я.
     en: (p) =>
       p.source !== undefined
         ? `The field takes nothing from source "${p.source}"`
+        : p.outside !== undefined
+          ? `The field takes "${p.name}", which refers to ${p.outside}, and the runtime catalog does not have it`
         : p.target !== undefined
           ? `The field takes "${p.name}" of the target of "${p.target}", which the runtime catalog does not have`
           : p.step === "attribute"
@@ -1732,6 +1735,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       p.source !== undefined
         ? `Поле нічого не бере з джерела "${p.source}"`
+        : p.outside !== undefined
+          ? `Поле бере "${p.name}", а воно посилається на ${p.outside}, якого каталог рантайму не має`
         : p.target !== undefined
           ? `Поле бере "${p.name}" цілі "${p.target}", а каталог рантайму її не має`
           : p.step === "attribute"
@@ -1741,7 +1746,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
               : `Поле бере "${p.name}", а це не вимір і не носій скоупу ${p.owner}`,
     hint: {
       en: (p) =>
-        p.target !== undefined
+        p.outside !== undefined
+          ? `A report groups by a reference only to objects the platform reads with rights and can name: take a field that refers to such an object, or describe ${p.outside} as a catalog.`
+          : p.target !== undefined
           ? `A path reads an object the platform reads with rights: take "${p.target}" itself, or another field.`
           : p.step !== undefined
             ? `A path is a dimension of the register and attributes of the targets after it, by their names: ${p.known === undefined ? "declare it first" : `write one of ${p.known}`}.`
@@ -1749,7 +1756,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
               ? `A field takes a dimension or the scope carrier of every source: add "${p.source}": "<dimension>" to from.`
               : `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
       uk: (p) =>
-        p.target !== undefined
+        p.outside !== undefined
+          ? `Звіт групує лише за посиланням на об'єкт, який платформа читає за правами й уміє назвати: візьміть поле з посиланням на такий об'єкт або опишіть ${p.outside} як довідник.`
+          : p.target !== undefined
           ? `Шлях читає об'єкт, який платформа читає за правами: візьміть сам "${p.target}" або інше поле.`
           : p.step !== undefined
             ? `Шлях — вимір регістра й далі реквізити цілей, за іменами: ${p.known === undefined ? "спершу оголосіть його" : `пишіть одне з ${p.known}`}.`

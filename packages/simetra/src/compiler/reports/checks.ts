@@ -407,6 +407,7 @@ function fieldDiagnostics(
   targets: Targets,
   register: RuntimeRegister,
   objects: readonly RuntimeObject[],
+  outsideOf: (attribute: RuntimeAttribute) => string | undefined,
   scope: CompiledScopeKind | undefined,
   collator: FilterCollator
 ): Diagnostic[] {
@@ -418,14 +419,26 @@ function fieldDiagnostics(
     pointer: string
   ) => {
     described.set(name, { type: attribute.type, attribute })
-    if (attributeGroupable(attribute)) return
-    found.push(
-      diagnostic("report.field-type", object.file, pointer, {
-        name: attribute.name,
-        type: attribute.array === true ? `${attribute.type}[]` : attribute.type,
-        ...(attribute.load === "lazy" ? { lazy: "true" } : {}),
-      })
-    )
+    if (!attributeGroupable(attribute)) {
+      found.push(
+        diagnostic("report.field-type", object.file, pointer, {
+          name: attribute.name,
+          type:
+            attribute.array === true ? `${attribute.type}[]` : attribute.type,
+          ...(attribute.load === "lazy" ? { lazy: "true" } : {}),
+        })
+      )
+      return
+    }
+    // Ключ групи несе вид цілі й назву рядка, а їх дає лише каталог.
+    const outside = outsideOf(attribute)
+    if (outside !== undefined)
+      found.push(
+        diagnostic("report.field-unknown", object.file, pointer, {
+          name: attribute.name,
+          outside,
+        })
+      )
   }
   const source = report.sources[0]!.name
   report.fields.forEach((field, i) => {
@@ -610,6 +623,7 @@ function reportOf(
       targets,
       register,
       objects,
+      outsideCatalog(model, objects),
       source.scopeKindId === undefined
         ? undefined
         : scopeKind(source.scopeKindId),
@@ -618,6 +632,24 @@ function reportOf(
   )
   return found
 }
+
+/**
+ * Ціль посилання, якої немає в каталозі рантайму: прийнята таблиця. Без функцій
+ * прав каталог порожній, і звіту в ньому немає.
+ */
+const outsideCatalog =
+  (model: CompiledModel, objects: readonly RuntimeObject[]) =>
+  ({ ref, pair }: RuntimeAttribute): string | undefined => {
+    if (objects.length === 0) return undefined
+    const target =
+      ref !== undefined && !objects.some(({ id }) => id === ref.object)
+        ? model.objects.find(({ id }) => id === ref.object)
+        : pair?.targets.find(
+            ({ object: { kind, name } }) =>
+              !objects.some((o) => o.kind === kind && o.name === name)
+          )?.object
+    return target && `${target.kind} ${target.name}`
+  }
 
 /** Діагностики оголошень звітів. */
 export function reportDiagnostics(
