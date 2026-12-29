@@ -5992,6 +5992,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Сесія агента не дістає прийнятої таблиці, а політика, що закриває її агентові, діє лише з увімкненою RLS. Виправте в базі кожну таку таблицю одним із двох способів. Щоб лишити доступ усім, хто має його зараз, виконайте цю транзакцію: ${p.fix} Наявні політики таблиці теж почнуть діяти. Не вмикайте RLS без політики: люди втратять усі рядки таблиці. Якщо таблиця цим ролям не потрібна, натомість відкличте їхні привілеї: ${p.revoke} Далі запустіть simetra introspect, simetra plan і simetra apply. Лише після цього застосування simetra promote може перенести таблицю у вид, по одній таблиці.`,
     },
   },
+  "customTable.reference-unreadable": {
+    en: (p) =>
+      `Commands cannot see any row of ${p.table}, so every new value of ${p.references} is refused with command.invalid`,
+    uk: (p) =>
+      `Команди не бачать жодного рядка ${p.table}, тож кожне нове значення ${p.references} дістане відмову command.invalid`,
+    hint: {
+      en: (p) =>
+        `A command checks a reference as the role simetra_command, and no permissive SELECT policy of the table applies to that role. The platform grants SELECT itself; the application decides which rows are visible. ${p.policies === "" ? `Add a policy with the condition that people read the table by: ${p.create}` : `Add simetra_command to the TO list of the policy people read the table by: ${p.policies}. Or add a separate one: ${p.create}`} If the condition reads another table, put that query into a policy function: simetra_command has no SELECT on the other table.`,
+      uk: (p) =>
+        `Команда перевіряє посилання роллю simetra_command, а жодна дозвільна політика SELECT таблиці цієї ролі не стосується. SELECT платформа дає сама; які рядки видно, вирішує застосунок. ${p.policies === "" ? `Додайте політику з умовою, за якою таблицю читають люди: ${p.create}` : `Додайте simetra_command до переліку TO політики, за якою таблицю читають люди: ${p.policies}. Або додайте окрему: ${p.create}`} Якщо умова читає іншу таблицю, винесіть цей запит у функцію політики: SELECT на іншу таблицю simetra_command не має.`,
+    },
+  },
   "customTable.sql-form": {
     en: (p) =>
       p.expected === "type"
