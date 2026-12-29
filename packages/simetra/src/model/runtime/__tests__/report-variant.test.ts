@@ -199,6 +199,104 @@ describe("what the report no longer has", () => {
   })
 })
 
+describe("a gone field of a row with several", () => {
+  const child = { field: DAY }
+  const own = { order: [{ by: MANAGER, direction: "asc" as const }] }
+  const PAIR = {
+    ...{ field: CLIENT, with: [{ field: STORE }, { field: MANAGER }] },
+    rows: [child],
+    ...own,
+  }
+  const readRows = (
+    node: Part["rows"][number],
+    gone: string[],
+    report?: Report,
+    columns = lacking(...gone)
+  ) => {
+    const got = read(report, columns, {
+      ...BODY,
+      settings: { ...BODY.settings, parts: [{ rows: [node] }], filters: [] },
+    })
+    expect(got.isEmpty).toBe(false)
+    return { rows: got.settings.parts[0]!.rows, got }
+  }
+
+  // Мутації: зникле лишається; разом із ним зникає весь рядок; діти піднімаються.
+  it.each<[string, string[], object]>([
+    ["nothing", [], PAIR],
+    ["one of the others", [STORE], { ...PAIR, with: [{ field: MANAGER }] }],
+    [
+      "the first: the next one takes its place with all it has",
+      [CLIENT],
+      { ...PAIR, field: STORE, with: [{ field: MANAGER }] },
+    ],
+    [
+      "all but one: it stands alone",
+      [CLIENT, STORE],
+      { field: MANAGER, rows: [child], ...own },
+    ],
+    ["all of them: what is inside goes up", [CLIENT, STORE, MANAGER], child],
+  ])("%s", (_, gone, row) => {
+    const { rows, got } = readRows(PAIR, gone)
+    expect(rows).toEqual([row])
+    expect(new Set(got.gone)).toEqual(new Set(gone))
+    expect(got.stuck).toEqual([])
+  })
+
+  it("the text of the settings keeps the order of the keys", () => {
+    expect(JSON.stringify(readRows(PAIR, []).rows)).toBe(JSON.stringify([PAIR]))
+  })
+
+  it("a filter in force stops the report only when the first is gone, and keeps it", () => {
+    const filters = [{ where: { attribute: MANAGER, op: "isNull" as const } }]
+    const node = { ...PAIR, filters }
+    const first = readRows(node, [CLIENT, STORE])
+    expect(first.got.stuck).toEqual(filters)
+    expect(first.rows).toEqual([{ ...node, with: [{ field: MANAGER }] }])
+    const other = readRows(node, [STORE])
+    expect(other.got.stuck).toEqual([])
+    expect(other.rows).toEqual([{ ...node, with: [{ field: MANAGER }] }])
+    // Відбір прибрано: далі — як без нього.
+    const { filters: dropped, ...rest } = first.rows[0]!
+    expect(dropped).toEqual(filters)
+    expect(readRows(rest, [CLIENT, STORE]).rows).toEqual([
+      { field: MANAGER, rows: [child], ...own },
+    ])
+  })
+
+  it("a replaced one is taken with its new name, and once", () => {
+    const AREA = id(8)
+    const report = reportOf([
+      ...FIELDS.filter(({ id: one }) => one !== STORE),
+      { id: AREA, name: "area", replaces: [STORE] },
+    ])
+    const columns = new Map(lacking(STORE)).set(AREA, COLUMNS.get(STORE)!)
+    const { rows, got } = readRows(PAIR, [], report, columns)
+    expect(rows).toEqual([
+      { ...PAIR, with: [{ field: AREA }, { field: MANAGER }] },
+    ])
+    expect([...got.moved]).toEqual([[STORE, AREA]])
+    const twice = { field: AREA, with: [{ field: STORE }], rows: [child] }
+    expect(readRows(twice, [], report, columns).rows).toEqual([
+      { field: AREA, rows: [child] },
+    ])
+  })
+
+  it("a field inside does not repeat any of them", () => {
+    const inside = { field: MANAGER, rows: [child] }
+    const node = { field: CLIENT, with: [{ field: STORE }], rows: [inside] }
+    expect(readRows(node, []).rows).toEqual([node])
+    const report = reportOf([
+      { id: MANAGER, name: "manager", replaces: [STORE] },
+      FIELDS[0]!,
+      FIELDS[1]!,
+    ])
+    expect(readRows(node, [], report, lacking(STORE)).rows).toEqual([
+      { field: CLIENT, with: [{ field: MANAGER }], rows: [child] },
+    ])
+  })
+})
+
 describe("what a gone field has of its own", () => {
   type Node = Part["rows"][number]
   const [PART] = OWN.settings.parts as [Part]

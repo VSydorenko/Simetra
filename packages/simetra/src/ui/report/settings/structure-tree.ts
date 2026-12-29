@@ -32,6 +32,7 @@ import {
   REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
   type ReportSettings,
+  type ReportStandardField,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useTexts } from "../../messages"
@@ -118,6 +119,12 @@ export const limitText = (
       ? message("report.fieldsLimit", { fields: String(REPORT_DEPTH_MAX) })
       : message("report.leavesLimit", { fields: String(REPORT_LEAVES_MAX) })
 
+/** Why a standard field does not stand so among several fields of one row. */
+export const PAIR_WORDS = {
+  period: "report.pairPeriod",
+  recorder: "report.pairDocument",
+} as const satisfies Record<ReportStandardField, MessageKey>
+
 /** Свої налаштування місця: знак у рядку й слова для диктора. */
 const MARKS = [
   ["measures", ChartColumn, "report.markMeasures"],
@@ -197,7 +204,9 @@ export function StructureTree(props: {
       ? message("report.tablesLimit", { tables: String(REPORT_PARTS_MAX) })
       : why.by === "duplicate"
         ? message("report.moveTwice", { name: nameOf(why.key) })
-        : limitText(why.by, message)
+        : why.by === "pair"
+          ? message(PAIR_WORDS[why.standard])
+          : limitText(why.by, message)
   const quoted = (key: string | undefined) => `«${nameOf(key)}»`
   /** Що зробить натиск: із назвами, кого він зачепить. */
   const hintOf = (press: Press): string => {
@@ -235,12 +244,8 @@ export function StructureTree(props: {
         const inside =
           item.kind === "field"
             ? fieldsInside(item.field)
-            : [...items.values()].filter(
-                (one) =>
-                  item.kind === "part" &&
-                  one.kind === "field" &&
-                  one.at === item.at
-              ).length
+            : fieldsInside({ rows: item.part.rows }) +
+              fieldsInside({ rows: item.part.cols })
         return inside === 0
           ? message("report.hintRemove", { name: nameOf(item.key) })
           : message("report.hintRemoveAll", {

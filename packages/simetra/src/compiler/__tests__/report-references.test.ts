@@ -97,7 +97,10 @@ const withLook = (report: StockReport) => {
     cols: [
       {
         field: "company",
-        rows: [{ field: "warehouse" }, { field: "product" }],
+        rows: [
+          { field: "warehouse" },
+          { field: "period", step: "month", rows: [WIDE] },
+        ],
       },
     ],
   } as never)
@@ -126,6 +129,14 @@ const withLook = (report: StockReport) => {
     ],
   })
 }
+/** Склад — лише серед інших полів рядка. */
+const WIDE = { field: "product", with: [{ field: "warehouse" }] }
+const wideOf = (report: StockReport) =>
+  (
+    lookOf(report).parts[1]!.cols[0]!.rows[1] as unknown as {
+      rows: [typeof WIDE]
+    }
+  ).rows[0]
 const lookOf = (report: StockReport) => (report as Look).variants[0]!
 
 describe("rename cascade in a report", () => {
@@ -191,6 +202,7 @@ describe("rename cascade in a report", () => {
         filters[0]!.where.not.attribute = "depot"
         order[1]!.by = "depot"
         lookOf(r).parts[1]!.cols[0]!.rows[0]!.field = "depot"
+        wideOf(r).with[0]!.field = "depot"
         variant.filters[0]!.where.and[0]!.attribute = "depot"
         variant.order[1]!.by = "depot"
         lookOf(r).screen[0] = "depot"
@@ -206,7 +218,7 @@ describe("rename cascade in a report", () => {
         r.measures[2]!.onlyBy = ["item"]
         const variant = r.variants[0]!
         variant.parts[0]!.rows[0]!.rows[0]!.field = "item"
-        lookOf(r).parts[1]!.cols[0]!.rows[1]!.field = "item"
+        wideOf(r).field = "item"
         variant.filters[0]!.where.and[1]!.or![0]!.not!.attribute = "item"
       },
     ],
@@ -290,6 +302,17 @@ describe("deletion of what a report uses", () => {
 
 describe("unknown names in a report", () => {
   it.each<[string, (report: StockReport) => void, string, string, object]>([
+    [
+      "a field among the others of a row",
+      (r) => {
+        Object.assign(r.variants[0]!.parts[0]!.rows[0]!, {
+          with: [{ field: "company" }, { field: "nope" }],
+        })
+      },
+      "report.name-unknown",
+      "/variants/0/parts/0/rows/0/with/1/field",
+      { name: "nope", expected: "fields" },
+    ],
     [
       "a formula, with the offset of the second use",
       (r) => {

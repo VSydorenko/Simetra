@@ -433,9 +433,12 @@ export const en = {
   "report.addToCols": "Add a field to the columns",
   "report.doneRemoved": "Taken away: {name}",
   "report.fieldsLimit":
-    "Rows and columns take up to {fields} fields one inside another.",
+    "Rows and columns take up to {fields} fields one inside another, those of one row included.",
   "report.leavesLimit":
     "Rows, and columns too, take up to {fields} fields side by side.",
+  "report.twiceHere": "This field is already here.",
+  "report.pairPeriod": "A period does not stand together with another field.",
+  "report.pairDocument": "A document may only stand first.",
   "report.twiceAbove": "This field already stands above.",
   "report.twiceInside": "This field already stands right inside this one.",
   "report.twiceBelow": "This field already stands below.",
@@ -1136,8 +1139,11 @@ export const uk: Record<MessageKey, string> = {
   "report.addToCols": "Додати поле в колонки",
   "report.doneRemoved": "Вилучено: {name}",
   "report.fieldsLimit":
-    "Рядки й колонки разом беруть до {fields} полів одне в одному.",
+    "Рядки й колонки разом беруть до {fields} полів одне в одному, разом із тими, що стоять в одному рядку.",
   "report.leavesLimit": "У рядках і в колонках поруч стоять до {fields} полів.",
+  "report.twiceHere": "Це поле тут уже є.",
+  "report.pairPeriod": "Період не стоїть разом з іншим полем.",
+  "report.pairDocument": "Документ може стояти лише першим.",
   "report.twiceAbove": "Це поле вже є вище.",
   "report.twiceInside": "Це поле вже стоїть просто в цьому.",
   "report.twiceBelow": "Це поле вже є нижче.",

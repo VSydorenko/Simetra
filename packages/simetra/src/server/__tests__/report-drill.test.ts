@@ -309,6 +309,65 @@ it("a value of a row the reader may not see is refused by its own code, wherever
     })
 })
 
+describe("a key with several values of one row", () => {
+  /** Товар і його одиниця: шлях другого йде далі за першим. */
+  const [UNIT, SEEN] = [() => pathOf("itemSku"), () => field("count")]
+  const pathOf = (name: string) => {
+    const root = catalog.registers!.flatMap((one) =>
+      one.id === report().sources[0]!.register ? one.fields : []
+    )
+    const item = catalog.objects.find((one) => one.name === "Item")!
+    const own = item.attributes.find((one) => one.name === name)!
+    return `${root.find((one) => one.name === "item")!.id!}/${own.id!}`
+  }
+  const ref: ReportKeyValue = {
+    ...{ type: "ref", id: ID, presentation: "Tea" },
+    ref: { kind: "Catalog", name: "Item" },
+  }
+  const keyOf = (fields: string[], ...values: ReportKeyValue[]) =>
+    fields.map((one, i) => ({ field: one, beside: fields, value: values[i]! }))
+  const whereOf = (key: ReportKeyPart[]) => {
+    const result = drill(key, {}, { field: field("company") })
+    return "code" in result
+      ? result
+      : result.filters!.map(
+          ({ where }) => (where as { attribute: string }).attribute
+        )
+  }
+
+  // Мутації: умова за кожним полем; залежність судять за першим місцем.
+  it("only the independent ones become filters, in any order", () => {
+    const item = field("item")
+    expect(whereOf(keyOf([item, UNIT()], ref, text("pcs")))).toEqual([item])
+    expect(whereOf(keyOf([UNIT(), item], text("pcs"), ref))).toEqual([item])
+    expect(whereOf(keyOf([item, SEEN()], ref, text("7")))).toEqual([
+      ...[item, SEEN()],
+    ])
+  })
+
+  it("a dependent one the reader may not see does not take the drill down away", () => {
+    const item = field("item")
+    const closed: ReportKeyValue = { type: "noAccess" }
+    expect(whereOf(keyOf([item, UNIT()], ref, closed))).toEqual([item])
+    expect(whereOf(keyOf([item, SEEN()], ref, closed))).toMatchObject({
+      ...{ code: "report.drill-no-access", field: SEEN() },
+    })
+  })
+
+  it("the same fields one inside another are filters both", () => {
+    const item = field("item")
+    const key = keyOf([item, UNIT()], ref, text("pcs")).map(
+      ({ field: one, value }) => ({ field: one, value })
+    )
+    expect(whereOf(key)).toEqual([item, UNIT()])
+  })
+
+  it("the dependent one alone is a filter by itself", () => {
+    const [, unit] = keyOf([field("item"), UNIT()], ref, text("pcs"))
+    expect(whereOf([unit!])).toEqual([UNIT()])
+  })
+})
+
 describe("reportDrillSettings: the rest of the settings", () => {
   const order = () => [{ by: measure("opening"), direction: "desc" as const }]
 
@@ -464,12 +523,12 @@ describe("reportDrillSettings: the rest of the settings", () => {
         order: order(),
       })
       expect(prepared(by(group))).toMatchObject({
-        parts: [{ rows: { nodes: [{ group, order: own }] } }],
+        parts: [{ rows: { nodes: [{ groups: [group], order: own }] } }],
       })
       const fields = by(group, { order: own })
       expect(fields).toMatchObject({ parts: [{ rows: [group] }], order: own })
       expect(prepared(fields)).toMatchObject({
-        parts: [{ rows: { chains: [{ groups: [group] }] } }],
+        parts: [{ rows: { chains: [{ levels: [[group]] }] } }],
       })
     }
     const item = { field: field("item") }

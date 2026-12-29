@@ -1968,8 +1968,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `"${p.field ?? "parts"}" of a variant is empty`,
     uk: (p) => `"${p.field ?? "parts"}" варіанта порожній`,
     hint: {
-      en: 'A variant has at least one part: write parts as [{ "rows": [{ "field": "...", "rows": [{ "field": "..." }] }] }]. An empty rows of a part gives the total only; a field without fields inside has no rows, and a part without columns has no cols: remove the empty list.',
-      uk: 'Варіант має щонайменше одну частину: пишіть parts як [{ "rows": [{ "field": "...", "rows": [{ "field": "..." }] }] }]. Порожній rows частини дає лише підсумок; поле, в якому полів немає, не має rows, а частина без колонок — cols: приберіть порожній перелік.',
+      en: 'A variant has at least one part: write parts as [{ "rows": [{ "field": "...", "rows": [{ "field": "..." }] }] }]. An empty rows of a part gives the total only; a field without fields inside has no rows, one alone in its row has no with, and a part without columns has no cols: remove the empty list.',
+      uk: 'Варіант має щонайменше одну частину: пишіть parts як [{ "rows": [{ "field": "...", "rows": [{ "field": "..." }] }] }]. Порожній rows частини дає лише підсумок; поле, в якому полів немає, не має rows, саме у своєму рядку — with, а частина без колонок — cols: приберіть порожній перелік.',
     },
   },
   "report.period-step": {
@@ -1978,6 +1978,20 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: `Write { "field": "period", "step": "month" }; a step is one of ${REPORT_PERIOD_STEPS.join(", ")}. Remove "step" from a group by any other field.`,
       uk: `Пишіть { "field": "period", "step": "month" }; крок — один із ${REPORT_PERIOD_STEPS.join(", ")}. З групи за іншим полем приберіть "step".`,
+    },
+  },
+  "report.pair-field": {
+    en: (p) =>
+      p.name === "recorder"
+        ? '"recorder" is not the first field of its row'
+        : '"period" shares a row with other fields',
+    uk: (p) =>
+      p.name === "recorder"
+        ? '"recorder" — не перше поле свого рядка'
+        : '"period" стоїть в одному рядку з іншими полями',
+    hint: {
+      en: 'Fields of one row are { "field": "<field>", "with": [{ "field": "<field>" }] }. Time cannot follow another field: "period" is always a field of its own, { "field": "period", "step": "month", "rows": [ … ] }, and "recorder" stands in "field", never in "with" [report-pair-field].',
+      uk: 'Поля одного рядка — це { "field": "<поле>", "with": [{ "field": "<поле>" }] }. Час не може стояти за іншим полем: "period" — завжди окреме поле, { "field": "period", "step": "month", "rows": [ … ] }, а "recorder" стоїть у "field", а не в "with" [report-pair-field].',
     },
   },
   "report.filter-period": {
@@ -2119,8 +2133,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}${p.with === undefined ? "" : `, разом із ${p.with}`}`,
     hint: {
-      en: `A variant takes at most ${REPORT_PARTS_MAX} parts; a part ${REPORT_LEAVES_MAX} branches of rows and ${REPORT_LEAVES_MAX} of columns, each up to a field without others inside, ${REPORT_DEPTH_MAX} fields one inside another in rows and columns together, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
-      uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — гілок рядків і гілок колонок, кожна до поля без інших у ньому: по ${REPORT_LEAVES_MAX}, полів одне в одному в рядках і колонках разом: ${REPORT_DEPTH_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+      en: `A variant takes at most ${REPORT_PARTS_MAX} parts; a part ${REPORT_LEAVES_MAX} branches of rows and ${REPORT_LEAVES_MAX} of columns, each up to a field without others inside, ${REPORT_DEPTH_MAX} fields one inside another in rows and columns together, each field of "with" among them, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
+      uk: `Варіант приймає щонайбільше частин: ${REPORT_PARTS_MAX}; частина — гілок рядків і гілок колонок, кожна до поля без інших у ньому: по ${REPORT_LEAVES_MAX}, полів одне в одному в рядках і колонках разом, кожне з "with" теж: ${REPORT_DEPTH_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
     },
   },
   "report.crossings": {

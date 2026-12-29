@@ -197,11 +197,17 @@ const nodesOf = (
   path: (string | number)[],
   target: Lookup
 ): ReportNode[] =>
-  nodes.map(({ step, rows, order, filters, format }, i) => {
+  nodes.map(({ step, with: beside, rows, order, filters, format }, i) => {
     const at = [...path, i]
     return {
       field: target([...at, "field"], "report.group"),
       ...present("step", step),
+      ...present(
+        "with",
+        beside?.map((_, n) => ({
+          field: target([...at, "with", n, "field"], "report.group"),
+        }))
+      ),
       ...present("rows", rows && nodesOf(rows, [...at, "rows"], target)),
       ...orderOf(order, at, target),
       ...filtersOf(filters, at, target),

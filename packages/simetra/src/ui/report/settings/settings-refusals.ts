@@ -4,6 +4,7 @@ import {
   reportRequestSettings,
   reportSettingsRefusals,
   reportSettingsSchema,
+  type ReportStandardField,
 } from "simetra/model"
 import type { MessageKey, TextOptions } from "simetra/ui/model"
 import type { useTexts } from "../../messages"
@@ -12,6 +13,7 @@ import { actionColumns, reportColumns, type ReportOf } from "../report-fields"
 import type { ReportScreen } from "../use-report-screen"
 import type { SettingsDraft } from "./settings-draft"
 import type { SettingsRefusal } from "./settings-tabs"
+import { PAIR_WORDS } from "./structure-tree"
 
 const REASONS: Readonly<Record<string, MessageKey>> = {
   [LIMIT_REASONS.reportBlocksBalance]: "report.blocksBalance",
@@ -23,11 +25,13 @@ const REASONS: Readonly<Record<string, MessageKey>> = {
 /** Чого бракує формі, словами: решту вибір людини не дає зібрати. */
 function formText(
   path: readonly PropertyKey[],
-  rule: unknown
+  { rule, name }: Readonly<Record<string, unknown>>
 ): readonly [MessageKey, isInPlace?: boolean] {
   if (rule === "report.part-empty" && path[2] === "cols")
     return ["report.colsEmpty", true]
   if (rule === "report.duplicate") return ["report.sameField"]
+  if (rule === "report.pair-field")
+    return [PAIR_WORDS[name as ReportStandardField]]
   if (rule === "report.crossings") return ["report.tooManyBranches"]
   if (rule === "report.variant-empty") return ["report.noMeasures"]
   if (rule === "report.limits" && path.at(-1) === "measures")
@@ -53,8 +57,8 @@ export function settingsRefusals(
   const issues =
     form.error?.issues.map((issue): SettingsRefusal => {
       const { path } = issue
-      const rule = issue.code === "custom" ? issue.params?.["rule"] : undefined
-      const [text, isInPlace = false] = formText(path, rule)
+      const params = (issue.code === "custom" && issue.params) || {}
+      const [text, isInPlace = false] = formText(path, params)
       return { path, text: message(text), isInPlace }
     }) ?? []
   if (issues.some((one) => one.isInPlace !== true)) return issues

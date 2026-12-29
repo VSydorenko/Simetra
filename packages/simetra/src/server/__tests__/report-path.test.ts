@@ -155,7 +155,7 @@ describe("the settings of a request", () => {
     const resolved = prepared(at(itemPath("itemSku"), itemPath("parent")))
     if ("error" in resolved) throw new Error(JSON.stringify(resolved.error))
     expect(resolved.settings).toEqual(at(SKU, PARENT))
-    expect(resolved.parts[0]!.rows.nodes[0]!.group.field).toBe(SKU)
+    expect(resolved.parts[0]!.rows.nodes[0]!.groups[0]!.field).toBe(SKU)
   })
 
   // Мутація: після канонічної форми схеми немає — одне поле двічі.

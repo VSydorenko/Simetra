@@ -2,7 +2,11 @@
 import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement, useState, type ReactElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { reportVariantSettings, type ReportSettings } from "simetra/model"
+import {
+  reportVariantSettings,
+  standardElementId,
+  type ReportSettings,
+} from "simetra/model"
 import { SelectedScopeProvider, type OpenReportStart } from "simetra/ui"
 import { ok, SUBJECT } from "../../data/__tests__/support"
 import { S, key, settle } from "../../data/store/__tests__/core-support"
@@ -329,6 +333,17 @@ describe("a report opened from a cell", () => {
     await o.go("/")
     await o.go("/hours")
     expect(viewOf(o)).toBe(parent)
+  })
+
+  // Мутація: назву дає лише перше поле рядка — дві розшифровки звались би однаково.
+  it("is named by every field of its row", async () => {
+    const o = await start("/hours")
+    const recorder = standardElementId(REPORT.id, { logicalName: "recorder" })
+    const rows = [{ field: recorder, with: [{ field: TASK_FIELD }] }]
+    await go(o, drilled(1, { parts: [{ rows }] }), { form: false })
+    expect(open(o)).toEqual([
+      ...["All · Hours by task", "Document, Task · Hours by task"],
+    ])
   })
 
   it("settings of another person in the history of the tab are dropped", async () => {

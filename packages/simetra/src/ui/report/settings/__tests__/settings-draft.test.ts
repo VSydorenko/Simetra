@@ -13,6 +13,7 @@ import {
   setMeasures,
   setOrder,
   setOwnMeasures,
+  groupedFields,
   setPartFilters,
   setPartOrder,
   setParts,
@@ -105,6 +106,29 @@ describe("the order after a change of the structure", () => {
     expect(orderOf(setParts(one, [{ rows: branch(CLIENT) }]))).toEqual([
       { by: SUM, direction: "asc" },
     ])
+  })
+
+  // Мутація: поля дерева — лише перші у своїх рядках.
+  it("a field that stands beside another in a row keeps its member", () => {
+    const pair = { field: CLIENT, with: [{ field: PRODUCT }] }
+    const one = setParts(two, [{ rows: [pair] }])
+    expect(orderOf(one)).toHaveLength(2)
+    expect(groupedFields(one)).toEqual([CLIENT, PRODUCT])
+  })
+
+  // Мутація: місце звіряють за першим полем рядка.
+  it("a row that has another field now is not the same place for a rule", () => {
+    const of = (...beside: string[]) => ({
+      ...settings,
+      parts: [
+        {
+          rows: [{ field: CLIENT, with: beside.map((field) => ({ field })) }],
+        },
+      ],
+    })
+    const at = ["parts", 0, "rows", 0]
+    expect(hasSamePlace(of(PRODUCT), of(PRODUCT), at)).toBe(true)
+    expect(hasSamePlace(of(PRODUCT), of(PERIOD), at)).toBe(false)
   })
 
   it("a period without one of its steps still has its order", () => {

@@ -74,7 +74,9 @@ function namedScopes({ source, table, parts }: ResolvedReport): string[] {
   return parts
     .flatMap(({ where, rows, cols }) => [
       where,
-      ...[...rows.nodes, ...cols.nodes].map(({ group }) => group.where),
+      ...[...rows.nodes, ...cols.nodes].flatMap(({ groups }) =>
+        groups.map((group) => group.where)
+      ),
     ])
     .flatMap((where) =>
       where === undefined ? [] : conditionLeaves<FilterCondition>(where, "")

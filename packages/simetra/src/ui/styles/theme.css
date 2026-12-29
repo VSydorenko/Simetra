@@ -277,6 +277,8 @@
     /* Сходинка групи: її число ставить рядок */
     --sheet-step: 0;
     --sheet-steps: 0;
+    --sheet-chars: 0;
+    --sheet-beside: 1;
     --settings-level: 0;
     /* Місце під липкою смугою й назвою: міряє сам аркуш */
     --sheet-cover: 0px;

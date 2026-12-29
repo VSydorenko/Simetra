@@ -1417,17 +1417,23 @@ test("a field the code computes in the choice of a field: its object, the mark, 
           )
         if (width === 1280) expect(new Set(tops).size).toBe(1)
         // Вибір періоду стоїть під вибором умови, за дат і за назви.
+        // Обидва місця — одним заміром: вікно ще росте, і між двома воно зсувається.
         const expectAligned = async () => {
-          const left = async (selector: string) => {
-            const one = window.locator(selector).filter({ visible: true })
-            return Math.round((await one.first().boundingBox())!.x)
-          }
-          if (width === 1280)
-            expect(
-              await left(
-                ".simetra-lines__line > .simetra-period .simetra-select"
-              )
-            ).toBe(await left(".simetra-lines__line > .simetra-select"))
+          const lefts = await window.evaluate(
+            (root, selectors) => {
+              const isSeen = (one: Element) => one.getClientRects().length > 0
+              return selectors.map((selector) => {
+                const one = [...root.querySelectorAll(selector)].find(isSeen)
+                return one && Math.round(one.getBoundingClientRect().x)
+              })
+            },
+            [
+              ".simetra-lines__line > .simetra-period .simetra-select",
+              ".simetra-lines__line > .simetra-select",
+            ]
+          )
+          expect(lefts).not.toContain(undefined)
+          if (width === 1280) expect(lefts[0]).toBe(lefts[1])
         }
         await expectAligned()
         await shot("period")

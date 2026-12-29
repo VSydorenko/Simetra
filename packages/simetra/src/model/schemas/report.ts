@@ -150,7 +150,7 @@ export const reportAggregateMeasureSchema = z.strictObject({
   }),
   onlyBy: z.array(elementNameSchema).optional().meta({
     description:
-      "Fields without which the measure has no meaning: a level that lacks one shows no value.",
+      "Fields without which the measure has no meaning: a level that lacks one shows no value. A field that a path goes on from stands for it: a product for its unit.",
   }),
 })
 

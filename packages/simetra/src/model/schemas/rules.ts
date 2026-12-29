@@ -67,6 +67,7 @@ export const SCHEMA_RULES = [
   "report.source-count",
   "report.part-empty",
   "report.period-step",
+  "report.pair-field",
   "report.filter-period",
   "report.variant-empty",
   "report.path-length",

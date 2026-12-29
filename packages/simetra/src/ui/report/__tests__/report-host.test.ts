@@ -1389,7 +1389,7 @@ describe("the menu of a cell", () => {
     expect(document.querySelector('[data-do="order"]')).toBeNull()
     await press('[data-do="open"]')
     expect(o.cards).toEqual([`Catalog.Client ${eq(master).where.value}`])
-    fireEvent.contextMenu(o.cell("unavailable record"))
+    fireEvent.contextMenu(o.cell("no access"))
     await later()
     expect(document.querySelector('[data-do="open"]')!.textContent).toBe(
       "Open: Master"
@@ -1446,6 +1446,346 @@ describe("the menu of a cell", () => {
     await later()
     expect(document.querySelector('[data-region="report-drill"]')).toBeNull()
     expect(o.started).toEqual([])
+  })
+
+  describe("of a row with several fields", () => {
+    const PAIR = { field: PRODUCT, with: [{ field: STORE }] }
+    /** Під клієнтом — пара й вужчий сусід, у двох порядках. */
+    const withPair = (
+      isWideFirst: boolean,
+      layout: "steps" | "columns" = "steps",
+      seen: ReportCellInfo[] = []
+    ) => {
+      const inside = [PAIR, { field: STORE }]
+      if (!isWideFirst) inside.reverse()
+      const rows = [{ field: CLIENT, rows: inside }]
+      const entry = {
+        ...ENTRY,
+        variants: [
+          {
+            ...BY_CLIENT,
+            view: { ...BY_CLIENT.view, layout },
+            parts: [{ rows }],
+          },
+        ],
+      }
+      return withMenu(
+        { reportItems: { Sales: (one) => (seen.push(one), []) } },
+        part([{ field: CLIENT, rows: inside }], [], [QUANTITY]).result,
+        entry
+      )
+    }
+    const branch = async (name: string) => {
+      await press(`[data-do="${name}"]`)
+      return [...document.querySelectorAll(`[data-do^="${name}:"]`)].map(
+        (one) => one.textContent
+      )
+    }
+    const STORE_NORTH = {
+      where: { attribute: STORE, op: "eq", value: "North" },
+    }
+
+    // Мутації: дії — лише за першим полем; місце рядка — за довжиною ключа.
+    it.each([true, false])(
+      "each action takes every field, and the place is that of the row (wide first: %s)",
+      async (isWideFirst) => {
+        const seen: ReportCellInfo[] = []
+        const o = await withPair(isWideFirst, "steps", seen)
+        const open = async () => {
+          fireEvent.contextMenu(o.cell("Anchor, North"))
+          await later()
+        }
+        await open()
+        expect(items()).toEqual([
+          ...["Break down…", "Open: Anchor", "Filter", "Order", "Group"],
+          "Format",
+        ])
+        expect(Object.keys(seen[0]!.keys)).toEqual([
+          ...["client", "product", "store"],
+        ])
+        expect(await branch("filter")).toEqual([
+          ...["Client: Master", "Product: Anchor", "Store: North"],
+        ])
+        await press('[data-do="filter:2"]')
+        expect(o.started.at(-1)!.choice.settings.filters).toEqual([STORE_NORTH])
+        await open()
+        expect(await branch("order")).toEqual([
+          ...["Product descending", "Product ascending"],
+          ...["Store descending", "Store ascending"],
+        ])
+        await press('[data-do="order:asc:1"]')
+        expect(o.started.at(-1)!.choice.settings.order).toEqual([
+          { by: STORE, direction: "asc" },
+        ])
+        await open()
+        const groups = await branch("group")
+        expect(groups).not.toContain("Store")
+        await press('[data-do="group:0"]')
+        const [root] = o.started.at(-1)!.choice.settings.parts[0]!.rows
+        const at = isWideFirst ? 0 : 1
+        expect(root!.rows![at]).toMatchObject({ ...PAIR, rows: [{}] })
+        expect(root!.rows![1 - at]).toEqual({ field: STORE })
+      }
+    )
+
+    it("a number breaks down by the fields left, the filters are of all of them", async () => {
+      const o = await withPair(true)
+      const [name] = [o.cell("Anchor, North")]
+      const number = name.closest("tr")!.querySelector("td[data-place]")!
+      fireEvent.click(number, { detail: 1 })
+      await later()
+      await press('[data-do="drill"]')
+      const window = document.querySelector('[data-region="report-drill"]')!
+      expect(window.textContent).toContain(
+        "Client: Master; Product: Anchor; Store: North"
+      )
+      fireEvent.click(window.querySelector("button")!)
+      expect(o.started[0]!.choice.settings.filters).toEqual([
+        ...[eq(master), eq(anchor), STORE_NORTH],
+      ])
+    })
+
+    it("in a column of its own a name orders and formats by its field", async () => {
+      const o = await withPair(true, "columns")
+      const pressed = async (column: number) => {
+        const row = o.cell("Anchor").closest("tr")!
+        fireEvent.contextMenu(row.querySelectorAll("[data-place]")[column]!)
+        await later()
+      }
+      await pressed(2)
+      expect(await branch("order")).toEqual([
+        ...["Store descending", "Store ascending"],
+      ])
+      await pressed(2)
+      await press('[data-do="style"]')
+      await press('[data-do="style:red"]')
+      const styled = o.region.querySelectorAll('[data-style="red"]')
+      expect(new Set([...styled].map((one) => one.textContent))).toEqual(
+        new Set(["North"])
+      )
+    })
+
+    // Мутації: зайняте — лише перші поля рядків; пара всередині забороняє своє перше.
+    it("«Another field…» knows every field of the row, taken and held", async () => {
+      const o = await withPair(true)
+      const fields = () =>
+        document.querySelector<HTMLElement>('[data-region="report-fields"]')!
+      const row = (name: string) =>
+        [...fields().querySelectorAll<HTMLElement>('[role="treeitem"]')].find(
+          (one) =>
+            one.querySelector(".simetra-tree__name")!.textContent === name
+        )!
+      const why = (name: string) => row(name).getAttribute("aria-label")
+      const other = async (cell: string, act: "drill" | "group") => {
+        fireEvent.contextMenu(o.cell(cell))
+        await later()
+        await press(`[data-do="${act}"]`)
+        if (act === "group") return press('[data-do="group:other"]')
+        fireEvent.click(
+          within(
+            document.querySelector<HTMLElement>('[data-region="report-drill"]')!
+          ).getByText("Another field…")
+        )
+        return later()
+      }
+      const close = async () => {
+        fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+        await later()
+      }
+      await other("Anchor, North", "drill")
+      expect([why("Product"), why("Store")]).toEqual([
+        `Product. ${en["report.heldField"]}`,
+        `Store. ${en["report.heldField"]}`,
+      ])
+      await close()
+      await other("Anchor, North", "group")
+      expect([why("Product"), why("Store")]).toEqual([
+        `Product. ${en["report.twiceAbove"]}`,
+        `Store. ${en["report.twiceAbove"]}`,
+      ])
+      await close()
+      // Під клієнтом «Склад» уже є сам, а «Товар» — лише разом зі складом.
+      await other("Master", "group")
+      expect([why("Product"), why("Store")]).toEqual([
+        "Product",
+        `Store. ${en["report.twiceInside"]}`,
+      ])
+      fireEvent.click(row("Product"))
+      await press('[data-region="report-fields"] [data-action="take"]')
+      expect(o.started.at(-1)!.choice.settings.parts[0]!.rows).toEqual([
+        {
+          field: CLIENT,
+          rows: [PAIR, { field: STORE }, { field: PRODUCT }],
+        },
+      ])
+    })
+
+    // Мутація: залежним лічать лише шлях; значення з коду лишилось би умовою.
+    it("a value of code beside its object is said shortly, opens nothing and is no filter", async () => {
+      const coded = [1, 2, 3, 4, 5].map((n) => ({
+        ...{ id: id(70 + n), name: `mark${n}`, title: { en: `Mark${n}` } },
+        computed: {
+          of: BUYER,
+          attribute: catalogEntryAttribute({ name: `mark${n}` }),
+        },
+      }))
+      const [first, second, third, fourth] = coded.map((one) => ({
+        field: one.id,
+      }))
+      const row = { field: BUYER, with: [first!, second!] }
+      const parts = [{ rows: [row, third!, fourth!] }]
+      const made = part([[STORE]], [], [QUANTITY]).result
+      const seen = {
+        ...{ type: "ref" as const, id: id(700), presentation: "Bolt" },
+        ref: { kind: "Catalog" as const, name: "Buyer" },
+      }
+      const value = (text: string) => ({ type: "value" as const, value: text })
+      const rows = made.rows
+        .slice(0, 2)
+        .map((one, i) =>
+          i === 0 ? one : { ...one, key: [seen, value("A"), value("B")] }
+        )
+      const o = await withMenu(
+        {},
+        { ...made, rows },
+        {
+          ...{ ...ENTRY, fields: [...ENTRY.fields, ...coded] },
+          variants: [{ ...BY_CLIENT, parts }],
+        }
+      )
+      expect(
+        o.region.querySelector("thead .simetra-sheet__name")!.textContent
+      ).toBe("buyer, Mark1, Mark2 and buyer.Mark3 and buyer.Mark4")
+      const open = async () => {
+        fireEvent.contextMenu(o.cell("Bolt, A, B"))
+        await later()
+      }
+      await open()
+      // Сама назва поля в пункті — повна: сусіднього тут не видно.
+      expect(await branch("filter")).toEqual([
+        ...["buyer: Bolt", "buyer.Mark1: A", "buyer.Mark2: B"],
+      ])
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+      await open()
+      await press('[data-do="group"]')
+      await press('[data-do="group:other"]')
+      const fields = document.querySelector<HTMLElement>(
+        '[data-region="report-fields"]'
+      )!
+      const why = async (name: string) => {
+        fireEvent.change(fields.querySelector("input")!, {
+          target: { value: name },
+        })
+        await later()
+        return fields
+          .querySelector('[role="treeitem"]')!
+          .getAttribute("aria-label")
+      }
+      expect(await why("mark5")).toContain("at most 4 different fields")
+      expect(await why("mark2")).toContain(en["report.twiceAbove"])
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+      await open()
+      await press('[data-do="drill"]')
+      fireEvent.click(
+        document.querySelector('[data-region="report-drill"] button')!
+      )
+      expect(o.started.at(-1)!.choice.settings.filters).toEqual([
+        { where: { attribute: BUYER, op: "eq", value: id(700) } },
+      ])
+    })
+
+    // Мутація: правило йде до спільних, і своє правило рядка його перекриває.
+    it("a rule by the name of such a row stands with the rules of its field", async () => {
+      const green = {
+        when: { attribute: STORE, op: "eq" as const, value: "North" },
+        style: "green" as const,
+      }
+      const rows = [{ ...PAIR, format: [green] }]
+      const o = await withMenu({}, part(rows, [], [QUANTITY]).result, {
+        ...ENTRY,
+        variants: [{ ...BY_CLIENT, parts: [{ rows }] }],
+      })
+      const styleOf = (name: string) => o.cell(name).getAttribute("data-style")
+      const red = async () => {
+        fireEvent.contextMenu(o.cell("Anchor, North"))
+        await later()
+        await press('[data-do="style"]')
+        await press('[data-do="style:red"]')
+      }
+      expect(styleOf("Anchor, North")).toBe("green")
+      await red()
+      expect([styleOf("Anchor, North"), styleOf("Anchor, South")]).toEqual([
+        ...["red", "red"],
+      ])
+      expect(styleOf("Bolt, North")).toBe("green")
+      await red()
+      expect([styleOf("Anchor, North"), styleOf("Anchor, South")]).toEqual([
+        ...["green", null],
+      ])
+    })
+
+    // Мутація: місце вищої назви — за довжиною ключа, і поле йде під чужий рядок.
+    it("the name of such a row over another is about its own place", async () => {
+      const rows = [{ ...PAIR, rows: [{ field: CLIENT }] }]
+      const o = await withMenu({}, part(rows, [], [QUANTITY]).result, {
+        ...ENTRY,
+        variants: [
+          {
+            ...BY_CLIENT,
+            view: { ...BY_CLIENT.view, layout: "columns" },
+            parts: [{ rows }],
+          },
+        ],
+      })
+      const under = o.cell("Master").closest("tr")!
+      fireEvent.contextMenu(under.querySelector("[data-place]")!)
+      await later()
+      await press('[data-do="group"]')
+      await press('[data-do="group:0"]')
+      const [root] = o.started[0]!.choice.settings.parts[0]!.rows
+      expect(root!.rows).toHaveLength(2)
+      expect(root!.rows![0]).toEqual({ field: CLIENT })
+    })
+
+    // Мутація: «немає доступу» судять за всіма полями рядка.
+    it("a closed attribute of a seen record leaves the actions, and is no filter", async () => {
+      const buyer = { field: BUYER, with: [{ field: BUYER_PATH }] }
+      const made = part([[STORE]], [], [QUANTITY]).result
+      const seen = {
+        ...{ type: "ref" as const, id: id(700), presentation: "Bolt" },
+        ref: { kind: "Catalog" as const, name: "Buyer" },
+      }
+      const rows = made.rows
+        .slice(0, 2)
+        .map((row, i) =>
+          i === 0 ? row : { ...row, key: [seen, { type: "noAccess" as const }] }
+        )
+      const o = await withMenu(
+        {},
+        { ...made, rows },
+        {
+          ...ENTRY,
+          variants: [{ ...BY_CLIENT, parts: [{ rows: [buyer] }] }],
+        }
+      )
+      fireEvent.contextMenu(o.cell("Bolt, no access"))
+      await later()
+      expect(await branch("filter")).toHaveLength(1)
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+      fireEvent.contextMenu(o.cell("Bolt, no access"))
+      await later()
+      await press('[data-do="drill"]')
+      const window = document.querySelector('[data-region="report-drill"]')!
+      expect(window.textContent).toContain("Bolt")
+      expect(window.textContent).not.toContain("no access")
+      fireEvent.click(window.querySelector("button")!)
+      expect(o.started[0]!.choice.settings.filters).toEqual([
+        { where: { attribute: BUYER, op: "eq", value: id(700) } },
+      ])
+    })
   })
 
   it("the name of a group behind «no access» has nothing to format by", async () => {
@@ -2581,6 +2921,90 @@ describe("the settings window", () => {
           measures: [QUANTITY],
         },
       ])
+    })
+
+    it("fields of one row move together, and a period does not take the place of one", async () => {
+      const rows = [
+        { field: CLIENT },
+        { field: PRODUCT, with: [{ field: STORE }] },
+      ]
+      await opened({
+        ...ENTRY,
+        variants: [{ ...BY_CLIENT, parts: [{ rows }] }],
+      })
+      expect(tree().slice(1)).toEqual([
+        "  List: Client and Product, Store",
+        ...["    Client", "    Product, Store"],
+      ])
+      await choose("Product, Store")
+      await act_("in")
+      expect(tree().slice(2)).toEqual(["    Client", "      Product, Store"])
+      await act_("instead")
+      const why = (name: string) =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-region="report-fields"] [role="treeitem"]'
+          ),
+        ]
+          .find(
+            (one) =>
+              one.querySelector(".simetra-tree__name")!.textContent === name
+          )!
+          .getAttribute("aria-label")
+      expect(why("Store")).toBe(`Store. ${en["report.twiceHere"]}`)
+      await take("Document")
+      expect(tree().slice(2)).toEqual(["    Client", "      Document, Store"])
+      await press("Form")
+      expect(sent[0]!.settings.parts[0]!.rows).toEqual([
+        {
+          field: CLIENT,
+          rows: [{ field: RECORDER, with: [{ field: STORE }] }],
+        },
+      ])
+    })
+
+    // Мутації: порядок пропонує лише перше поле; своє в полі пише вузол без решти.
+    it("the row of several fields is ordered by any of them, and keeps them all", async () => {
+      const goods = { field: PRODUCT, with: [{ field: STORE }] }
+      const parts = [{ rows: [{ field: CLIENT, rows: [goods] }] }]
+      await opened({ ...ENTRY, variants: [{ ...BY_CLIENT, parts }] })
+      await choose("Product, Store")
+      expect(
+        inWindow().getByRole("heading", { name: "Field: Product, Store" })
+      ).not.toBeNull()
+      const order = inWindow().getByRole("combobox", {
+        name: "Order “Product, Store”",
+      })
+      fireEvent.click(order, { detail: 0 })
+      await later()
+      const options = [
+        ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+      ]
+      // Товар прикладу цілі не має, тож і назви для порядку теж.
+      expect(options.map((one) => one.textContent).slice(0, 5)).toEqual([
+        "as the list",
+        `Product: ${en["report.selfAsc"]}`,
+        `Product: ${en["report.selfDesc"]}`,
+        `Store: ${en["report.nameAsc"]}`,
+        `Store: ${en["report.nameDesc"]}`,
+      ])
+      fireEvent.keyDown(options[4]!, { key: "Enter" })
+      await later()
+      await act_("swapUp")
+      await press("Form")
+      expect(JSON.stringify(sent[0]!.settings.parts)).toBe(
+        JSON.stringify([
+          {
+            rows: [
+              {
+                ...goods,
+                rows: [{ field: CLIENT }],
+                order: [{ by: STORE, direction: "desc" }],
+              },
+            ],
+          },
+        ])
+      )
     })
 
     it("a choice left without a field leaves no empty table behind", async () => {

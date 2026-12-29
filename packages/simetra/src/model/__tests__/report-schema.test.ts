@@ -5,9 +5,14 @@ import {
   REPORT_FORM_VERSION,
   REPORT_STANDARD_FIELDS,
   reportHeldFields,
+  reportStandardFieldOf,
+  reportStandardPlaces,
+  reportTreeFields,
   reportResultSchema,
   reportCrossings,
+  reportKeyLevels,
   reportKeyParts,
+  reportNodeFields,
   reportNodes,
   reportPlace,
   reportRequestSettings,
@@ -16,6 +21,7 @@ import {
   reportTimeNode,
   reportWritten,
   type ReportKeyValue,
+  type ReportNode,
   type ReportPeriodStep,
 } from "../runtime/report"
 import {
@@ -23,6 +29,8 @@ import {
   reportVariantSettings,
   type CatalogEntryReport,
 } from "../runtime/catalog-report"
+import { reportNamedRefs } from "../runtime/report-canonical"
+import { reportComputedPlaces } from "../runtime/report-judge"
 import { periodColumn, recorderColumns } from "../kinds/standard"
 import { reportSchema } from "../schemas/report"
 import { nested } from "./report-tree"
@@ -117,8 +125,15 @@ const list = (...fields: string[]) => ({
 })
 const period = (step: ReportPeriodStep) => ({ field: "period", step })
 const leafOf = (field: string) => ({ field })
+/** Поле з іншими в тому самому рядку. */
+const pairOf = (field: string, ...beside: string[]) => ({
+  ...{ field, with: groups(...beside) },
+})
 /** Поле з `n` сусідами в ньому. */
 const wide = (n: number) => ({ field: "x", rows: groups(...names(n)) })
+
+/** Поле й шість інших. */
+const sevenOf = (field: string): [string, ...string[]] => [field, ...names(6)]
 
 /** Усе своє, що поле має у файлі розробника. */
 const ofField = (attribute: string) => ({
@@ -171,6 +186,25 @@ describe("reportSchema", () => {
             format: ofField("product").format,
           },
         ],
+      }),
+    ],
+    [
+      "several fields in one row, the document first; its order by any of them",
+      variant({
+        parts: [
+          {
+            rows: [
+              {
+                ...pairOf("recorder", "warehouse"),
+                rows: [{ ...pairOf("a", "b"), ...ofField("b") }],
+              },
+              // Сусідові повтор не завада, і сам він ширший чи вужчий.
+              { ...leafOf("warehouse"), rows: [leafOf("a")] },
+            ],
+            cols: [pairOf("c", "d")],
+          },
+        ],
+        order: [{ by: "warehouse", direction: "asc" }],
       }),
     ],
   ])("accepts %s", (_, change) => {
@@ -319,6 +353,78 @@ describe("reportSchema", () => {
           "the same step of the period twice",
           [{ rows: nested(period("month"), period("month")) }],
           ".0.rows.0.rows.0.field report.duplicate",
+        ],
+        [
+          "no other fields in the list of them",
+          [{ rows: [pairOf("a")], cols: [pairOf("b")] }],
+          [
+            ".0.rows.0.with report.part-empty",
+            ".0.cols.0.with report.part-empty",
+          ],
+        ],
+        [
+          "a period beside another field, in any place",
+          [
+            { rows: [{ ...pairOf("a", "b"), ...period("month") }] },
+            { rows: [], cols: [pairOf("a", "b", "period")] },
+            { rows: [{ ...leafOf("a"), with: [period("day")] }] },
+          ],
+          [
+            ".1.cols.0.with.1.field report.pair-field",
+            ".2.rows.0.with.0.field report.pair-field",
+          ],
+        ],
+        [
+          "a period first in a row of several fields",
+          [{ rows: [{ ...pairOf("period", "b"), step: "month" }] }],
+          ".0.rows.0.field report.pair-field",
+        ],
+        [
+          "a document that is not the first",
+          [{ rows: nested(leafOf("a"), pairOf("b", "recorder")) }],
+          ".0.rows.0.rows.0.with.0.field report.pair-field",
+        ],
+        [
+          "a field twice in a row, above it and in the columns",
+          [
+            { rows: [pairOf("a", "b", "a")] },
+            { rows: nested(pairOf("a", "b"), pairOf("c", "b")) },
+            { rows: nested(pairOf("a", "b"), leafOf("b")) },
+            { rows: [pairOf("a", "b")], cols: [pairOf("c", "b")] },
+          ],
+          [
+            ".0.rows.0.with.1.field report.duplicate",
+            ".1.rows.0.rows.0.with.0.field report.duplicate",
+            ".2.rows.0.rows.0.field report.duplicate",
+            ".3.cols.0.with.0.field report.duplicate",
+          ],
+        ],
+        [
+          "more in a field of a row than the field itself",
+          [{ rows: [{ field: "a", with: [{ field: "b", rows: [] }] }] }],
+          ".0.rows.0.with.0",
+        ],
+        [
+          "too many fields, those of one row together; the first extra is named",
+          [
+            {
+              rows: [
+                leafOf("x"),
+                ...nested(pairOf("a", "b", "c"), pairOf(...sevenOf("d"))),
+              ],
+            },
+          ],
+          ".0.rows.1.rows.0.with.2.field report.limits",
+        ],
+        [
+          "too many fields of rows and columns, those of one row together",
+          [
+            {
+              rows: nested(leafOf("a"), pairOf("b", "c", "d")),
+              cols: [pairOf("e", "f", "g")],
+            },
+          ],
+          ".0.cols.0.with.1.field report.limits",
         ],
         [
           "switched off filters and a title of a field, measures too",
@@ -676,6 +782,7 @@ it("a change of the form of settings or result asks for the version", () => {
     // Змінилась форма поля в каталозі, а не налаштувань і результату.
     6: "89307e96544cdbfd0ae9c8d0fd4a18c0d77d2231957135458602b6d3a8d9ba34",
     7: "ecae4cd876c04c05ef57c9562f64d6a408028e4894abf09494ee46eecbbf7b3f",
+    8: "4a81ab9f0dec08851800dbd57018b50a94308d9c320bcbd696353a75323ffdd2",
   }
   const form = [reportRequestSettingsSchema, reportResultSchema].map((schema) =>
     z.toJSONSchema(schema, { io: "input", unrepresentable: "any" })
@@ -1042,6 +1149,91 @@ it("a node is found by its place, and a key gets the fields of the way to it", (
     { field: "period", step: "month", value: two },
   ])
   expect(reportKeyParts(tree, [], [])).toEqual([])
+})
+
+it("a node with several fields gives a key as many values, and one level", () => {
+  const pair = { field: "b", with: [{ field: "c" }, { field: "d" }] }
+  expect(reportNodeFields(pair)).toEqual([
+    { field: "b", at: ["field"] },
+    { field: "c", at: ["with", 0, "field"] },
+    { field: "d", at: ["with", 1, "field"] },
+  ])
+  const inside = [{ field: "e" }]
+  const value = (text: string): ReportKeyValue => ({
+    type: "value",
+    value: text,
+  })
+  const levels = (nodes: ReportNode[], node: number[], values: string[]) =>
+    reportKeyLevels(reportKeyParts(nodes, node, values.map(value))).map(
+      (level) =>
+        level.map(({ field, value }) => [
+          field,
+          value.type === "value" && value.value,
+        ])
+    )
+  const wide = [
+    ["b", "1"],
+    ["c", "2"],
+    ["d", "3"],
+  ]
+  // Сусіди різної ширини під одним полем, у двох порядках.
+  for (const at of [0, 1]) {
+    const siblings = [
+      { ...pair, rows: inside },
+      { field: "x", rows: inside },
+    ]
+    if (at === 1) siblings.reverse()
+    const tree = [{ field: "a", rows: siblings }]
+    expect(levels(tree, [0, at, 0], ["0", "1", "2", "3", "4"])).toEqual([
+      [["a", "0"]],
+      wide,
+      [["e", "4"]],
+    ])
+    expect(levels(tree, [0, 1 - at, 0], ["0", "1", "4"])).toEqual([
+      [["a", "0"]],
+      [["x", "1"]],
+      [["e", "4"]],
+    ])
+  }
+})
+
+// Мутація на всіх: обхід бере лише `field`.
+describe("a field that stands only among the others of a row", () => {
+  const [one, two] = [`${id(1)}#recorder`, id(4)]
+  const parts = [
+    { rows: [leafOf(id(3))] },
+    {
+      rows: nested(leafOf(id(3)), pairOf(id(5), two!)),
+      cols: [pairOf(id(6), id(7), one!)],
+    },
+  ]
+  const body = { measures: [id(9)], parts }
+  const [inRows, inCols] = [
+    "parts.1.rows.0.rows.0.with.0.field",
+    "parts.1.cols.0.with.1.field",
+  ]
+  const at = (places: readonly { path: readonly PropertyKey[] }[]) =>
+    places.map(({ path }) => path.join("."))
+
+  it("is a field of the tree at its own place", () => {
+    const found = reportTreeFields(parts)
+    expect(found.map(({ field }) => field)).toEqual(
+      [3, 3, 5, 4, 6, 7].map(id).concat(one!)
+    )
+    expect(at(found.filter(({ field }) => [one, two].includes(field)))).toEqual(
+      [inRows, inCols]
+    )
+  })
+
+  it("is named to whoever asks for the document and for the values of code", () => {
+    expect(at(reportStandardPlaces(body, reportStandardFieldOf))).toEqual([
+      inCols,
+    ])
+    expect(at(reportComputedPlaces(body, (ref) => ref === two))).toEqual([
+      inRows,
+    ])
+    expect(reportNamedRefs(body).has(two!)).toBe(true)
+  })
 })
 
 describe("reportHeldFields", () => {

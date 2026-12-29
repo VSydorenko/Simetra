@@ -622,6 +622,63 @@ export function reportFields<A extends CatalogEntryAttribute>(
   }
 }
 
+/** What {@link reportFieldBases} asks of `reportFields`. */
+export type ReportFieldPaths<A = CatalogEntryAttribute> = Pick<
+  ReportFields<A>,
+  "path"
+>
+
+/** Імена кроків поля; значення з коду — ще один крок за своїм об'єктом. */
+function stepsOf<A extends CatalogEntryAttribute>(
+  { path }: ReportFieldPaths<A>,
+  field: string
+): (string | undefined)[] | undefined {
+  const found = path(field)
+  if ("refused" in found) return undefined
+  const { root, steps } = "of" in found ? found.of : found
+  return [
+    root.id ?? root.name,
+    ...steps.map(({ attribute }) => attribute.id),
+    ...("of" in found ? [field] : []),
+  ]
+}
+
+/**
+ * The fields among `beside` whose value already says the value of `field`: its path
+ * goes on from theirs, as "Product → Unit" from "Product". A field with such a one
+ * in its own row is dependent: a condition by it narrows nothing more, and its empty
+ * value says nothing. Empty — the field is independent.
+ */
+export function reportFieldBases<A extends CatalogEntryAttribute>(
+  columns: ReportFieldPaths<A>,
+  field: string,
+  beside: readonly string[]
+): string[] {
+  const own = stepsOf(columns, field)
+  if (own === undefined) return []
+  return beside.filter((other) => {
+    const base = stepsOf(columns, other)
+    return (
+      base !== undefined &&
+      base.length < own.length &&
+      base.every((name, i) => name === own[i])
+    )
+  })
+}
+
+/**
+ * Whether one value of `field` is fixed where the fields `present` are: it is one of
+ * them, or its path goes on from one, as the unit is fixed by its product. Never the
+ * other way: a unit fixes no product. `onlyBy` of a measure is judged by this alone.
+ */
+export const reportFieldFixed = <A extends CatalogEntryAttribute>(
+  columns: ReportFieldPaths<A>,
+  field: string,
+  present: readonly string[]
+): boolean =>
+  present.includes(field) ||
+  reportFieldBases(columns, field, present).length > 0
+
 /** The fields without the one: `recorder` where {@link reportRecorderAvailable} says no. */
 export function reportFieldsWithout<A>(
   { declared, get, has, path }: ReportFields<A>,

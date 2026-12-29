@@ -89,6 +89,10 @@ SQL, view or totals in application code for it.
   of one product and pieces of another do not add up. A total without such a
   field answers `notApplicable`, unless the filters hold the field to one value
   (`eq`, `isNull` or `in` with one value, joined by "and"). A computed measure inherits it.
+  A field whose path goes on from a present one is present too: a product has one unit, so a
+  measure with `"onlyBy": ["unit"]` has its number in a row of `product`, with or without the unit
+  beside it. A field your code computes goes on from its object. Never the other way: a unit
+  tells no product.
 
 ## A field your code computes
 
@@ -235,7 +239,7 @@ which gives the new `id`:
   measure or a filter you add to a variant later does not reach it. Put a
   condition without which a number is wrong into the register, or into a
   right — not into `filters` of a variant.
-- A node of a tree is `{ "field": "<name>", "step"?, "rows"?, "order"?, "filters"?, "format"? }`. `rows` are the
+- A node of a tree is `{ "field": "<name>", "step"?, "with"?, "rows"?, "order"?, "filters"?, "format"? }`. `rows` are the
   fields inside this one, next to each other, in the columns too. A node without
   fields inside has no `rows`; an empty list there is `report.part-empty`.
   `field` names a declared field, `period` or `recorder`.
@@ -244,6 +248,13 @@ which gives the new `id`:
   - Side by side: `[{ "field": "warehouse", "rows": [{ "field": "product" },
     { "field": "period", "step": "month" }] }]` — under each warehouse all its
     products, then all its months.
+  - In one row: `{ "field": "product", "with": [{ "field": "unit" }] }` — "Bolt M8, pcs". There is
+    a row for every set of their values and none for `product` alone. The order, filters, look and
+    fields inside are one for the row, and `order` may name any of its fields. `period` has no
+    other field in its row, and `recorder` stands only first, as `field` (`report.pair-field`);
+    an empty `with` is `report.part-empty`. Use it for a value that belongs to the first field
+    (a unit, a code) or where the level above says nothing; when people want the total of the first
+    field, nest the second inside it.
 - What a field has of its own:
   - `filters` narrow its rows and everything inside it. The rows above it still
     count all the data, so a warehouse stays with its whole number over only the
@@ -288,11 +299,11 @@ which gives the new `id`:
   orders the rows by their total column and never the columns: periods stand by
   date.
 - A measure and an `order` member do not repeat. A field (with its `step`) does
-  not stand twice on the way from the root to a leaf, nor both in `rows` and in
+  not stand twice on the way from the root to a leaf, also in one row, nor both in `rows` and in
   `cols` of a part; siblings may repeat it (`report.duplicate`).
 - Limits (`report.limits`): 4 parts; in a part 4 leaves (fields without others
-  inside) in `rows` and 4 in `cols`, and 6 fields one inside another, rows and
-  columns together; 4 order members, 16 measures and, separately, 16 different
+  inside) in `rows` and 4 in `cols`, and 6 fields one inside another, those of `with`
+  counted too, rows and columns together; 4 order members, 16 measures and, separately, 16 different
   aggregates with the components of formulas. The limits of a condition tree hold
   for all the filters that act in one place together: the shared ones, those of the
   part and of the fields on the way (`condition.limits`).
@@ -313,6 +324,10 @@ movements) without declaring them, so no field or measure may take their names
   an edge step that the period of the report cuts.
 - A group by `recorder` splits by document. Documents stand in time (moment,
   kind, id), periods by date.
+- In a row of a document with other fields (`{ "field": "recorder", "with": [{ "field": "client" }] }`)
+  the balance is that of the client before and after the document. The place of a row is the
+  earliest movement of the document with that client, so rows of one document may stand apart
+  when its movements have different moments.
 - A balance over time runs along the rows: `opening` of a period or a document
   is the balance before it, `closing` after it.
 - A period without movements has a row only when a field that is not time stands
@@ -581,7 +596,9 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 - `parts` go as in the settings, each with `columns` and `rows`. A row is
   `{ "node", "key", "cells" }`. `node` is the place of its field in the tree of
   `rows`: `[0, 1]` is the second field inside the first one, `[]` the grand
-  total. `key` holds the values from the root down to that field. `rows` is the
+  total. `key` holds the values from the root down to that field: for every node on the way the
+  value of `field`, then of each of its `with`. So the depth of a row is the length of `node`, never
+  that of `key`: a row is inside the nearest row above it with a shorter `node`. `rows` is the
   tree laid flat: the grand total first, under a row all rows of the first field
   inside it, then of the second. The same `key` under two fields side by side is
   two rows. `cells[i]` belongs to `columns[i]`. A number is final decimal text:
@@ -600,7 +617,8 @@ where every reference is the `id` of a field or a measure, and `variant` is the
   although there were movements.
 - `key` and `path` are lists of values alone: the field and the step are those of
   `node`. `reportKeyParts(nodes, node, values)` of `simetra/model` puts them
-  together as `{ "field", "step"?, "value" }`, `nodes` being `rows` or `cols` of
+  together as `{ "field", "step"?, "beside"?, "value" }` (`beside` are all the fields of a row of
+  several), `nodes` being `rows` or `cols` of
   that part in `applied.settings`. A value is one of:
   `{ "type": "value", "value": "10" }` (a boolean is `true` or `false`; an enumeration gives the name of its
   value, the same for every reader); `{ "type": "empty" }`;
@@ -613,8 +631,8 @@ where every reference is the `id` of a field or a measure, and `variant` is the
   is not told, and all of them are one row, apart from `empty`.
 - `missing` instead of a value: `none` — a row and a column with no movements
   and, for a balance, a balance of zero; `undefined` — division by zero;
-  `notApplicable` — a level outside `onlyBy`: group by its fields, or filter
-  each of them to one value; or a balance of a row whose lower rows do not add
+  `notApplicable` — a level outside `onlyBy`: group by its fields or by
+  ones they go on from, or filter to one value; or a balance of a row whose lower rows do not add
   up to it (see "Period and document"), also of a column beside a document that
   did not touch it, or of a filtered document
   without movements in the period. Zero is always a real number.
@@ -633,6 +651,7 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
 | `command.invalid`, `report-path` | a path leads to no field: an unknown id, a start that is no dimension, a step from an attribute that does not refer to one kind of object, or an end that cannot be grouped by. Build it again from the ids |
 | `command.invalid`, `report-same-field` | a declared field stands beside its own path: remove one of the two |
+| `command.invalid`, `report-pair-field` | `period` shares a row with other fields, or `recorder` stands in `with`: give `period` a node of its own, write `recorder` as `field` |
 | `command.invalid`, `report-computed-fields` | more than 4 different fields that code computes: remove the one at `path`, or repeat one already named |
 | `command.invalid`, `report-computed-objects` | such a field has over 5 000 objects: filter the report or the part by its object or by an attribute of it, or remove the field. A filter by the field itself, one of a field in the tree or a shorter period does not help |
 | `command.invalid`, `report-computed-host` | this host does not run the code of the application (`objectModules: "none"`): form the report in the application, or remove the field |

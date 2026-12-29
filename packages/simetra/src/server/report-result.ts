@@ -208,6 +208,8 @@ const placeOf = (value: ReportKeyValue): number =>
 function fieldSteps(
   resolved: ResolvedReport,
   group: ReportGroup,
+  /** Місце поля від кінця ключа: рядок стоїть на вузлі з кількома полями. */
+  fromEnd: number,
   direction: Direction,
   collator: FilterCollator,
   targets: Targets
@@ -222,7 +224,7 @@ function fieldSteps(
     ]
   }
   const column = resolved.columns.get(group.field)!
-  const valueOf = ({ key }: Line) => key.at(-1)!.value
+  const valueOf = ({ key }: Line) => key.at(-fromEnd)!.value
   if (!isReferenceColumn(resolved, column)) {
     // UUID без цілі порядку для людини не має: він лише сталий.
     const descriptor: FieldDescriptor = fieldOrderable(column)
@@ -289,15 +291,27 @@ function fieldSteps(
  */
 function siblings(
   resolved: ResolvedReport,
-  { group, order }: ReportSideNode,
+  { groups, order }: ReportSideNode,
   collator: FilterCollator,
   targets: Targets
 ): Comparator {
-  const byField = (direction: Direction) =>
-    fieldSteps(resolved, group, direction, collator, targets)
+  const byField = (field: string, direction: Direction) => {
+    const at = groups.findIndex((group) => group.field === field)
+    return at === -1
+      ? undefined
+      : fieldSteps(
+          resolved,
+          groups[at]!,
+          groups.length - at,
+          direction,
+          collator,
+          targets
+        )
+  }
   const measures = new Set(resolved.report.measures.map(({ id }) => id))
   const steps = order.flatMap(({ by, direction }) => {
-    if (by === group.field) return byField(direction)
+    const own = byField(by, direction)
+    if (own !== undefined) return own
     // Поле іншого рівня в братів однакове чи відсутнє.
     if (!measures.has(by)) return []
     return [
@@ -313,8 +327,11 @@ function siblings(
       ),
     ]
   })
-  // Поле групи різне в кожного з братів, тож порядок повний і сталий.
-  if (!order.some(({ by }) => by === group.field)) steps.push(...byField("asc"))
+  // Братів розводять лише всі поля вузла разом: без кожного, якого порядок не
+  // назвав, рівні за рештою стояли б як завгодно.
+  for (const { field } of groups)
+    if (!order.some(({ by }) => by === field))
+      steps.push(...byField(field, "asc")!)
   return (a, b) => {
     for (const compare of steps) {
       const result = compare(a, b)
@@ -360,15 +377,20 @@ function inOrder(
   targets: Targets,
   collator: FilterCollator
 ): Line[] {
-  // За своїм вузлом і ключем батька.
+  // За своїм вузлом і ключем батька: той коротший на стільки значень, скільки
+  // полів має вузол.
+  const widths = new Map(
+    nodes.map(({ node, groups }) => [node.join("."), groups.length])
+  )
   const children = new Map<string, Line[]>()
   let root: Line | undefined
   for (const line of lines) {
-    if (line.key.length === 0) {
+    if (line.node.length === 0) {
       root = line
       continue
     }
-    const at = lineId(resolved, line.node, line.key.slice(0, -1))
+    const width = widths.get(line.node.join("."))!
+    const at = lineId(resolved, line.node, line.key.slice(0, -width))
     const siblings = children.get(at)
     if (siblings === undefined) children.set(at, [line])
     else siblings.push(line)
@@ -420,7 +442,7 @@ function passing(
   // Рядки йдуть обходом, тож усе під відкинутим стоїть одразу за ним.
   let dropped = Infinity
   const left = lines.filter((line) => {
-    const level = line.key.length
+    const level = line.node.length
     if (level > dropped) return false
     const own = nodes.find(
       ({ node }) => node.length === level && isWithin(line.node, node)
@@ -433,10 +455,10 @@ function passing(
   // Знизу вгору: батько стоїть перед дітьми, тож останній показаний, коли він
   // глибший, — під цим рядком.
   for (const line of left.reverse()) {
-    const level = line.key.length
+    const level = line.node.length
     if (
       level === 0 ||
-      level < (kept.at(-1)?.key.length ?? 0) ||
+      level < (kept.at(-1)?.node.length ?? 0) ||
       holds(having, line)
     )
       kept.push(line)
@@ -499,10 +521,7 @@ async function partNumbers(
       )
       if ("error" in numbers) return numbers
       for (const pair of numbers) {
-        const at = {
-          row: row.node.slice(0, pair.row.length),
-          col: col.node.slice(0, pair.col.length),
-        }
+        const { at } = pair
         const own = lineId(resolved, at.row, pair.row)
         const head = lineId(resolved, at.col, pair.col)
         const id = pairId(own, head)
@@ -521,6 +540,7 @@ async function partNumbers(
     }
   const cellOf = reportCellsOf(
     part,
+    resolved.columns,
     part.balance &&
       part.document !== undefined &&
       momentOf(documents, part.document) === null

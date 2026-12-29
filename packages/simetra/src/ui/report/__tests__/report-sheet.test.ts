@@ -210,6 +210,7 @@ describe("the numbers", () => {
     const row = {
       ...{ node: [0], level: 1, isLeaf: true, startsBlock: false, cells },
       ...{ path: [], valueAt: () => undefined },
+      ...{ own: [0], names: [[0]] },
     }
     const o = mount({
       parts: [
@@ -227,10 +228,7 @@ describe("the numbers", () => {
       ],
     })
     const numbers = "0.00|–|not defined|not applicable|no access"
-    expect(o.lines()).toEqual([
-      `empty|${numbers}`,
-      `unavailable record|${numbers}`,
-    ])
+    expect(o.lines()).toEqual([`empty|${numbers}`, `no access|${numbers}`])
     // Риску диктор читає словами.
     expect(o.c.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
       en["value.missing.none"]
@@ -335,6 +333,163 @@ describe("fields side by side inside a field", () => {
     act(() => south.focus())
     o.press("ArrowLeft")
     expect(o.focused()).toBe("Master")
+  })
+})
+
+describe("several fields in one row", () => {
+  const PAIR = { field: PRODUCT, with: [{ field: STORE }] }
+  /** Під клієнтом — пара з полем у ній і вужчий сусід, у двох порядках. */
+  const madeOf = (isWideFirst: boolean, view = STEPS) => {
+    const inside = [{ ...PAIR }, { field: STORE, rows: [{ field: PRODUCT }] }]
+    if (!isWideFirst) inside.reverse()
+    return made("0", part([{ field: CLIENT, rows: inside }], [], [SUM]), view)
+  }
+  const COLUMNS: SheetView = { ...STEPS, layout: "columns" }
+  const levels = (o: ReturnType<typeof mount>) =>
+    [...o.c.querySelectorAll("[data-row-key]")].map((row) => [
+      row.querySelector("[data-place]")!.textContent,
+      row.getAttribute("aria-level"),
+      row.querySelector("th")!.style.getPropertyValue("--sheet-step"),
+    ])
+
+  // Мутація: рівень — довжина ключа; тоді «склад» під парою ховався б із нею.
+  it.each([true, false])(
+    "a row is as deep as its node, whatever stands beside it (wide first: %s)",
+    (isWideFirst) => {
+      const o = mount({ parts: [madeOf(isWideFirst)] })
+      const wide = [["Bolt, South", "2", "1"]]
+      expect(levels(o)).toEqual(expect.arrayContaining(wide))
+      const master = [
+        ["Anchor, North", "2", "1"],
+        ["Anchor, South", "2", "1"],
+        ["Bolt, South", "2", "1"],
+      ]
+      const narrow = [
+        ["North", "2", "1"],
+        ["Anchor", "3", "2"],
+        ["South", "2", "1"],
+        ["Anchor", "3", "2"],
+        ["Bolt", "3", "2"],
+      ]
+      expect(levels(o).slice(0, 9)).toEqual([
+        ["Master", "1", ""],
+        ...(isWideFirst ? [...master, ...narrow] : [...narrow, ...master]),
+      ])
+      // «2» згортає лише того, в кому є поля; «1» — усе під клієнтом.
+      const shown = (button: number) => {
+        o.click(".simetra-sheet__levels button", button)
+        return o.lines().map(first)
+      }
+      const pair = ["Anchor, North", "Anchor, South", "Bolt, South"]
+      const store = ["North", "South"]
+      expect(shown(1).slice(0, 6)).toEqual([
+        "Master",
+        ...(isWideFirst ? [...pair, ...store] : [...store, ...pair]),
+      ])
+      expect(shown(0)).toEqual(["Master", "Vector", "Total"])
+    }
+  )
+
+  it("the header, the widths and the reader get the whole name", () => {
+    const o = mount({ parts: [madeOf(true)] })
+    const head = o.c.querySelector("thead .simetra-sheet__name")!
+    expect([...head.children].map((one) => one.textContent)).toEqual([
+      ...["Client", "Product, Store and Store", "Product"],
+    ])
+    expect(o.c.querySelector(".simetra-sheet__sizer")!.textContent).toContain(
+      "Anchor, North"
+    )
+    const name = o.c.querySelector(".simetra-sheet__names")!
+    expect(name.getAttribute("title")).toBe("Anchor, North")
+    // Підказка поля закрила б спільну: ближча виграє.
+    expect(name.querySelectorAll("[title]")).toHaveLength(0)
+    expect(o.c.querySelector("[data-row-key] button[title]")!.textContent).toBe(
+      "Master"
+    )
+  })
+
+  // Мутація: диктор і підпис меню чують лише перше поле.
+  it("the button that folds the row and the menu of its number tell every field", () => {
+    const wide = made(
+      "0",
+      part([{ ...PAIR, rows: [{ field: CLIENT }] }], [], [SUM])
+    )
+    const menuOf = () => [{ id: "own", label: "Own", onSelect: () => {} }]
+    const o = mount({ parts: [wide], menuOf })
+    const row = o.c.querySelector("[data-row-key]")!
+    expect(
+      row.querySelector("[aria-expanded]")!.getAttribute("aria-label")
+    ).toBe("Collapse: Anchor, North")
+    const number = [...row.querySelectorAll("[data-place]")].at(-1)!
+    act(() => void fireEvent.contextMenu(number))
+    expect(
+      document.querySelector('[role="menu"]')!.getAttribute("aria-label")
+    ).toMatch(/^Anchor, North · Sum: /)
+  })
+
+  // Мутація: колонок стільки, скільки рівнів.
+  it("in columns of their own each field has one; a narrower neighbour leaves it empty", () => {
+    const o = mount({ parts: [madeOf(true, COLUMNS)], view: COLUMNS })
+    expect(
+      [...o.c.querySelectorAll("thead .simetra-sheet__name")].map(
+        (one) => one.textContent
+      )
+    ).toEqual(["Client", "Product and Store", "Store", "Product"])
+    const names = o.lines().map((line) => line.split("|").slice(0, 4))
+    expect(names.slice(0, 6)).toEqual([
+      ["Master", "", "", ""],
+      ["Master", "Anchor", "North", ""],
+      ["Master", "Anchor", "South", ""],
+      ["Master", "Bolt", "South", ""],
+      ["Master", "North", "", ""],
+      ["Master", "North", "", "Anchor"],
+    ])
+    // Повторена назва — лише вищої групи, а не поля того самого рядка.
+    const cells = [...o.c.querySelectorAll("[data-row-key]")][1]!
+    expect(
+      [...cells.querySelectorAll("[data-parent]")].map((one) => one.textContent)
+    ).toEqual(["Master"])
+  })
+
+  it("only the first name that has a card opens it; the menu is about the whole row", () => {
+    const menuOf = vi.fn<NonNullable<ReportSheetProps["menuOf"]>>(() => [])
+    const stores = made(
+      "0",
+      part([{ field: STORE, with: [{ field: PRODUCT }, { field: CLIENT }] }])
+    )
+    const o = mount({ parts: [stores], menuOf })
+    const name = o.c.querySelector(".simetra-sheet__names")!
+    expect(name.textContent).toBe("North, Anchor, Master")
+    expect(name.querySelectorAll("button")).toHaveLength(1)
+    o.click(".simetra-sheet__names button")
+    expect(o.openCard).toHaveBeenCalledExactlyOnceWith(
+      "Catalog.Product",
+      expect.anything()
+    )
+    fireEvent.contextMenu(name)
+    const press = menuOf.mock.lastCall![0]
+    expect(press.fields).toEqual([0, 1, 2])
+    expect(press.path).toHaveLength(3)
+  })
+
+  // Мутації: шлях ріжуть за номером колонки; натиснуте поле — завжди перше.
+  it("a name in a column of its own tells its field, and the chain of its row", () => {
+    const menuOf = vi.fn<NonNullable<ReportSheetProps["menuOf"]>>(() => [])
+    const o = mount({
+      ...{ parts: [madeOf(true, COLUMNS)], view: COLUMNS, menuOf },
+    })
+    const pressed = (row: number, column: number) => {
+      menuOf.mockClear()
+      const cells = o.c.querySelectorAll("[data-row-key]")[row]!
+      fireEvent.contextMenu(cells.querySelectorAll("[data-place]")[column]!)
+      const press = menuOf.mock.lastCall?.[0]
+      return press && [press.path.map(({ field }) => field), press.fields]
+    }
+    expect(pressed(1, 0)).toEqual([[CLIENT], [0]])
+    expect(pressed(1, 1)).toEqual([[CLIENT, PRODUCT, STORE], [1]])
+    expect(pressed(1, 2)).toEqual([[CLIENT, PRODUCT, STORE], [2]])
+    expect(pressed(4, 2)).toBeUndefined()
+    expect(pressed(5, 3)).toEqual([[CLIENT, STORE, PRODUCT], [2]])
   })
 })
 
@@ -582,9 +737,10 @@ describe("the menu of a cell", () => {
     paths.length = 0
     const columns: SheetView = { ...STEPS, layout: "columns" }
     const list = part([[CLIENT, PRODUCT]])
+    const table = part([[CLIENT, PRODUCT]], [[STORE]], [SUM])
     const o = mount({
       ...{ menuOf, view: columns },
-      parts: [made("0", list, columns), TABLE],
+      parts: [made("0", list, columns), made("1", table, columns)],
     })
     // Рядок «Master / Anchor»: його клієнт, його товар і число.
     for (const column of [0, 1, 2])

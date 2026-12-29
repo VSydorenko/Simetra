@@ -1,5 +1,6 @@
 import { createElement, Fragment, useId, type ReactElement } from "react"
 import {
+  reportNodeFields,
   reportNodePath,
   reportStandardFieldOf,
   type CatalogEntryAttribute,
@@ -67,12 +68,12 @@ function OrderChoice(
   }
 ): ReactElement {
   const { screen, item, name, isTable, onOrder } = props
-  const { field, order = [] } = item.field
+  const { order = [] } = item.field
   const { message } = useTexts()
   const id = useId()
   const of = useReportOf(screen)
   const nameOf = useMemberTitles(screen)
-  const [asc, desc] = ownWords(field, filterAttribute(of, field))
+  const fields = reportNodeFields(item.field)
   const found = new Map<string, { label: string; order: Order | undefined }>()
   const add = (by: string, direction: "asc" | "desc", label: string) =>
     found.set(`${by} ${direction}`, { label, order: [{ by, direction }] })
@@ -80,8 +81,13 @@ function OrderChoice(
     label: message(isTable ? "report.orderAsTable" : "report.orderAsList"),
     order: undefined,
   })
-  add(field, "asc", message(asc))
-  add(field, "desc", message(desc))
+  // Рядок стоїть за всіма своїми полями: кількох самі слова порядку не різнять.
+  for (const { field } of fields) {
+    const start = fields.length === 1 ? "" : `${nameOf(field)}: `
+    const [asc, desc] = ownWords(field, filterAttribute(of, field))
+    add(field, "asc", `${start}${message(asc)}`)
+    add(field, "desc", `${start}${message(desc)}`)
+  }
   // Колонок показник не впорядковує.
   if (item.side === "rows")
     for (const one of screen.entry.measures) {

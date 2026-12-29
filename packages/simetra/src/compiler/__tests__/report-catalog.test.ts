@@ -348,6 +348,7 @@ describe("reports section of the runtime catalog", () => {
           ],
           ...own(name("closing"), name("company")),
         },
+        { field: name("item"), with: [{ field: name("company") }] },
       ],
       format: own(name("item"), name("growth")).format,
     })

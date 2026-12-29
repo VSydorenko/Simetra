@@ -17,6 +17,8 @@ const part = (key, clients, columns) => {
   const rows = []
   const row = (id, node, groups, wide) => rows.push({
     key: id, node, level: node.length, isLeaf: node.length === 3, startsBlock: false, groups, path: [],
+    // Сходинками назва рядка — одна колонка, у ній поле самого рядка.
+    own: groups.length ? [groups.length - 1] : [], names: [groups.length ? [groups.length - 1] : []],
     cells: Array.from({ length: columns }, (_, c) =>
       text((wide ? "1234567890" : "") + (rows.length * 7 + c) + ".00", STYLES[(rows.length + c) % 4])),
   })

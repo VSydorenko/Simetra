@@ -1,4 +1,4 @@
-import type { ReportNode } from "simetra/model"
+import { standardElementId, type ReportNode } from "simetra/model"
 import { expect, it } from "vitest"
 import { catalogIndex } from "../../../../model/runtime"
 import { catalogEntryAttribute } from "../../../../model/runtime/__tests__/entries"
@@ -105,4 +105,19 @@ it("the fifth field computed by code is refused by its name at every place", () 
     ["filters.0.where.attribute", words],
     ["order.0.by", words],
   ])
+})
+
+it("a period and a second document in a row of several fields are refused in words", () => {
+  const standard = (logicalName: string) =>
+    standardElementId(REPORT.id, { logicalName })
+  const beside = [{ field: STORE }]
+  const month = {
+    ...{ field: standard("period"), step: "month" as const, with: beside },
+  }
+  expect(refused([month])).toEqual([
+    ["parts.0.rows.0.field", "report.pairPeriod"],
+  ])
+  expect(
+    refused([{ field: STORE, with: [{ field: standard("recorder") }] }])
+  ).toEqual([["parts.0.rows.0.with.0.field", "report.pairDocument"]])
 })

@@ -17,7 +17,7 @@ import {
   type StructureField,
   type StructureInsert,
 } from "./structure"
-import { limitText } from "./structure-tree"
+import { limitText, PAIR_WORDS } from "./structure-tree"
 
 /**
  * Why the field cannot stand there, in words; `undefined` — it can. The rest of the
@@ -47,13 +47,21 @@ export function fieldRefusal(
       of,
       options
     )
+  if (why.by === "pair") return message(PAIR_WORDS[why.standard])
   if (why.by !== "duplicate") return limitText(why.by, message)
+  const item = structureOf(settings.parts).get(key)
+  // «Замінити» не чіпає решти полів рядка: таке може бути серед них.
+  if (
+    insert === "instead" &&
+    item?.kind === "field" &&
+    item.field.with?.some((one) => one.field === field.field) === true
+  )
+    return message("report.twiceHere")
   // Нове поле нижче — такого вже досить над ним, вище — воно стоїть під ним.
   if (!why.across)
     return message(
       why.key === next.selected ? "report.twiceAbove" : "report.twiceBelow"
     )
-  const item = structureOf(settings.parts).get(key)
   return message(
     item !== undefined && "side" in item && item.side === "cols"
       ? "report.twiceRows"

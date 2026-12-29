@@ -1,8 +1,10 @@
 import {
   reportGroupKey,
+  reportNodeFields,
   reportNodes,
   reportPlace,
   reportTimeNode,
+  reportTreeFields,
   type ReportLook,
   type ReportNode,
   type ReportSettings,
@@ -49,12 +51,8 @@ export const setOrder = (
 
 type Part = ReportSettings["parts"][number]
 /** The fields of one table, each once. */
-export const fieldsOf = ({ rows, cols }: Pick<Part, "rows" | "cols">) => [
-  ...new Set(
-    [...reportNodes(rows), ...reportNodes(cols)].map(
-      ({ chain }) => chain.at(-1)!.field
-    )
-  ),
+export const fieldsOf = (part: Pick<Part, "rows" | "cols">) => [
+  ...new Set(reportTreeFields([part]).map(({ field }) => field)),
 ]
 
 /** The fields of every table, each once: what can be ordered by. */
@@ -347,7 +345,7 @@ export function hasSamePlace(
             nodes &&
             reportNodes(nodes).map(({ node, chain }) => [
               node,
-              reportGroupKey(chain.at(-1)!),
+              reportNodeFields(chain.at(-1)!).map(reportGroupKey),
             ])
         )
       )

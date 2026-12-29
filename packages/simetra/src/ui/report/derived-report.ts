@@ -7,7 +7,7 @@ import {
 import { useCatalogIndex } from "../catalog"
 import { useTextOptions } from "../messages"
 import { filterAttribute } from "./record-names"
-import { fieldTitle } from "./report-fields"
+import { nodeTitle } from "./report-fields"
 
 /** What tells one report opened from a cell from another. */
 export interface DerivedReport {
@@ -47,7 +47,7 @@ export function useDerivedReport(): (
           parts
             .flatMap(({ rows }) => reportNodes(rows))
             .map(({ chain }) =>
-              fieldTitle({ report, catalog }, chain.at(-1)!, options)
+              nodeTitle({ report, catalog }, chain.at(-1)!, options)
             )
         ),
       ].join(", "),

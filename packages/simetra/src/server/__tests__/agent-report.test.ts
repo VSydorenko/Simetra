@@ -123,6 +123,26 @@ it("the settings of every described variant pass the report tool and the request
   expect(spy).toHaveBeenCalledTimes(variants.length)
 })
 
+// Умова Щ2.
+it("a variant with several fields in one row passes as described", async () => {
+  const of = structuredClone(catalog)
+  const report = of.reports![0]!
+  const [first, second] = report.fields
+  report.variants[0]!.parts = [
+    { rows: [{ field: first!.id, with: [{ field: second!.id }] }] },
+  ]
+  const { settings } = describeReport(of, report).variants[0]!
+  expect(settings.parts).toEqual(report.variants[0]!.parts)
+  const { spy, call } = agent()
+  expect(await done(call("report", { report: FLOW, settings }))).toEqual(VALUE)
+  expect(spy).toHaveBeenCalledExactlyOnceWith(session, {
+    report: report.id,
+    settings,
+  })
+  const resolved = prepareReport(of, "user", { report: report.id, settings })
+  expect(resolved).not.toHaveProperty("error")
+})
+
 it("a tree of 10,000 levels is refused by the tool with a path", async () => {
   const { spy, call } = agent()
   const { settings } = (await describeFlow()).variants[0]!
@@ -428,6 +448,7 @@ describe("refusals", () => {
     [LIMIT_REASONS.reportFilterMixed, "into two"],
     [LIMIT_REASONS.reportPath, "`roots` of describe"],
     [LIMIT_REASONS.reportSameField, "Remove one of the two"],
+    [LIMIT_REASONS.reportPairField, "Move `period` to a field of its own"],
     [LIMIT_REASONS.reportComputedFields, "at most 4"],
     [LIMIT_REASONS.reportComputedHost, "Remove the field"],
     [LIMIT_REASONS.reportComputedObjects, "at most 5000 records"],

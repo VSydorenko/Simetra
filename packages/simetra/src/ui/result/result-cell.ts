@@ -8,10 +8,10 @@ function wordsOf(cell: ResultCell): MessageKey | undefined {
     case "text":
     case "ref":
       return undefined
-    case "hiddenRef":
-      return "value.hiddenRef"
     case "empty":
       return "value.empty"
+    // Групи різні, а людині це одне: бачити їй не можна.
+    case "hiddenRef":
     case "noAccess":
       return "value.noAccess"
     case "unknown":

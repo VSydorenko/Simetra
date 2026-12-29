@@ -1,8 +1,10 @@
 import {
+  reportFieldBases,
   reportFieldRef,
   reportFields,
   reportFieldsWithout,
   reportName,
+  reportNodeFields,
   reportPathNames,
   reportRecorderAvailable,
   reportStandardFieldOf,
@@ -163,3 +165,29 @@ export function fieldTitle(
   const register = catalog.registerById.get(report.sources[0]!.register)!
   return [attributeTitle(register, path.root, options), ...after].join(".")
 }
+
+/**
+ * The titles of the fields of one row. A field that goes on from another one there
+ * leaves its title out: "Product" and "Unit", not "Product.Unit" again.
+ */
+export function nodeTitles(
+  of: ReportOf,
+  node: Parameters<typeof reportNodeFields>[0],
+  options: TextOptions
+): string[] {
+  const fields = reportNodeFields(node)
+  const titles = fields.map((one) => fieldTitle(of, one, options))
+  if (fields.length === 1) return titles
+  const columns = reportColumns(of)
+  const names = fields.map(({ field }) => field)
+  return titles.map((title, i) => {
+    const starts = reportFieldBases(columns, names[i]!, names)
+      .map((base) => `${titles[names.indexOf(base)]!}.`)
+      .filter((start) => title.startsWith(start))
+    return title.slice(Math.max(0, ...starts.map(({ length }) => length)))
+  })
+}
+
+/** The title of a node: the fields of one row through a comma, "Product, Unit". */
+export const nodeTitle = (...of: Parameters<typeof nodeTitles>): string =>
+  nodeTitles(...of).join(", ")

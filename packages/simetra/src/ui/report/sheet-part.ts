@@ -1,7 +1,9 @@
 import {
   compileFilter,
   reportCellAttribute,
+  reportFieldBases,
   reportFilterSides,
+  reportKeyLevels,
   reportKeyParts,
   reportNodes,
   reportPlace,
@@ -10,6 +12,7 @@ import {
   type CatalogEntryReport,
   type CatalogIndex,
   type FilterCollator,
+  type ReportFieldPaths,
   type ReportKeyPart,
   type ReportNode,
   type ReportResultPart,
@@ -24,7 +27,12 @@ import {
   valueText,
   type ValueTextOptions,
 } from "simetra/ui/model"
-import { fieldTitle, reportColumns, type ReportOf } from "./report-fields"
+import {
+  nodeTitle,
+  nodeTitles,
+  reportColumns,
+  type ReportOf,
+} from "./report-fields"
 import type {
   SheetCell,
   SheetHead,
@@ -74,6 +82,10 @@ interface Line {
   readonly path: Path
 }
 
+/** Частини ключа за вузлами: глибину каже вузол, а не довжина ключа. */
+const cut = (path: Path, level: number): Path =>
+  reportKeyLevels(path).slice(0, level).flat()
+
 /** A record a report is grouped by, as the server names it. */
 export interface ReportRecord {
   readonly entry: CatalogEntry
@@ -115,7 +127,7 @@ function attributeOf(
 const same = (a: Line, b: Line) => JSON.stringify(a) === JSON.stringify(b)
 
 const above = ({ node, path }: Line, level: number): Line => ({
-  ...{ node: node.slice(0, level), path: path.slice(0, level) },
+  ...{ node: node.slice(0, level), path: cut(path, level) },
 })
 
 /** Ключ без назв посилань: перейменований запис — та сама група. */
@@ -135,10 +147,10 @@ function leavesOf(lines: readonly Line[]): Line[] {
     lines.slice(0, i).every((other) => !same(other, line))
   )
   const under = (parent: Line): Line[] => {
-    const level = parent.path.length
+    const level = parent.node.length
     const children: Line[] = []
     for (const line of unique) {
-      if (line.path.length <= level || !same(above(line, level), parent))
+      if (line.node.length <= level || !same(above(line, level), parent))
         continue
       const child = above(line, level + 1)
       if (!children.some((known) => same(known, child))) children.push(child)
@@ -209,16 +221,24 @@ function headOf(
   return head
 }
 
+/** A record that has a card, by the name the sheet shows. */
+interface RecordTarget {
+  readonly object: string
+  readonly key: string
+  readonly label: string
+}
+
 /** What a group shows: its cell and its name in one line. */
 export function groupWords(
   context: Pick<SheetContext, "report" | "catalog" | "options" | "recordName">
 ): {
   cellOf(part: ReportKeyPart): SheetCell
   nameOf(part: ReportKeyPart): string
-  /** The deepest record of a chain that has a card. */
-  targetOf(
-    path: Path
-  ): { object: string; key: string; label: string } | undefined
+  /**
+   * The records to open: those of the pressed `fields`, else those of the deepest
+   * row of the chain that has any.
+   */
+  targetsOf(path: Path, fields?: readonly number[]): RecordTarget[]
 } {
   const { catalog, options } = context
   const attributes = reportColumns(context)
@@ -276,36 +296,58 @@ export function groupWords(
     if (cell.type === "text") return cell.text
     if (cell.type === "ref") return cell.label
     return resolveText(
-      cell.type === "hiddenRef"
-        ? "value.hiddenRef"
-        : cell.type === "empty"
-          ? "value.empty"
-          : cell.type === "noAccess"
-            ? "value.noAccess"
-            : "value.unknown",
+      cell.type === "empty"
+        ? "value.empty"
+        : cell.type === "hiddenRef" || cell.type === "noAccess"
+          ? "value.noAccess"
+          : "value.unknown",
       options
     )
   }
+  const targetOf = (part: ReportKeyPart): RecordTarget[] => {
+    const cell = cellOf(part)
+    return cell.type === "ref" && cell.target !== null
+      ? [{ ...cell.target, label: cell.label }]
+      : []
+  }
   return {
     ...{ cellOf, nameOf },
-    targetOf: (path) =>
-      path.reduce<ReturnType<ReturnType<typeof groupWords>["targetOf"]>>(
-        (found, part) => {
-          const cell = cellOf(part)
-          return cell.type === "ref" && cell.target !== null
-            ? { ...cell.target, label: cell.label }
-            : found
-        },
-        undefined
-      ),
+    targetsOf: (path, fields = []) =>
+      [fields.map((i) => path[i]!), ...reportKeyLevels(path).reverse()]
+        .map((parts) => parts.flatMap(targetOf))
+        .find((found) => found.length > 0) ?? [],
   }
+}
+
+/**
+ * Котрі з полів одного рядка варті показу. Перше — завжди. Порожнє залежне нічого
+ * не каже: «Болт М8» без одиниці — той самий болт, а «Болт М8, порожньо» читалось
+ * би як підсумок. Під схованим, з якого воно випливає, «немає доступу» — повтор.
+ */
+function shownFields(
+  columns: ReportFieldPaths,
+  level: Path,
+  cellOf: (at: number) => Pick<SheetCell, "type">
+): number[] {
+  return level.flatMap(({ field, beside = [] }, i) => {
+    const { type } = cellOf(i)
+    if (i === 0 || (type !== "empty" && type !== "noAccess")) return [i]
+    const bases = reportFieldBases(columns, field, beside).map(
+      (base) => cellOf(beside.indexOf(base)).type
+    )
+    const isSilent =
+      type === "empty"
+        ? bases.length > 0
+        : bases.includes("hiddenRef") || bases.includes("noAccess")
+    return isSilent ? [] : [i]
+  })
 }
 
 type Words = Pick<SheetContext, "report" | "catalog" | "title" | "options"> &
   ReportOf
 
 const groupTitles = (context: Words) => (group: ReportNode) =>
-  fieldTitle(context, group, context.options)
+  nodeTitle(context, group, context.options)
 
 const measureTitles = ({ report, title, options }: Words) => {
   const declared = new Map(report.measures.map((one) => [one.id, one]))
@@ -440,10 +482,14 @@ function sheetPart(
   const heads = leaves.map((leaf): Leaf => {
     if (!isTable) return { names: [], keys: [] }
     const { node, path } = leaf
-    const names = path.map(nameOf)
+    const names = reportKeyLevels(path).map((level) =>
+      shownFields(attributes, level, (i) => groupCell(level[i]!))
+        .map((i) => nameOf(level[i]!))
+        .join(", ")
+    )
     return {
       names: isLeaf(settings.cols, node) ? names : [...names, total],
-      keys: path.map((_, i) => lineKey(above(leaf, i + 1))),
+      keys: node.map((_, i) => lineKey(above(leaf, i + 1))),
     }
   })
   const head = headOf(heads, measures.map(measureTitle))
@@ -529,9 +575,9 @@ function sheetPart(
     cells: SheetCell[],
     row: Row & Line
   ): Styled => {
+    const last = lastLevel(row.path)
     const groupStyles = groups.map((): SheetStyle | undefined => undefined)
     const cellStyles = cells.map((): SheetStyle | undefined => undefined)
-    const last = row.path.length - 1
     // За порядком: на одній клітинці діє останнє правило.
     for (const rule of rulesOfRow(row.node)) {
       const { style, isMeasure } = rule
@@ -544,7 +590,12 @@ function sheetPart(
         cellStyles.fill(style)
       } else if (isMeasure) for (const i of hit) cellStyles[i] = style
       // Колір — лише рядкові самого поля: у рядках під ним поле — чужа назва.
-      else if (hit.includes(last)) groupStyles[last] = style
+      // Сходинками назва рядка одна, тож і колір у неї один.
+      else {
+        const own = last.filter((i) => hit.includes(i))
+        const under = view.layout === "steps" && own.length > 0 ? last : own
+        for (const i of under) groupStyles[i] = style
+      }
     }
     // Правило поля колонок бачить у рядку лише свою колонку. Назва групи стоїть
     // у шапці, а вигляду шапка не має: умова на назву фарбує числа під нею.
@@ -556,7 +607,8 @@ function sheetPart(
           ? numbersOf(rule, row, under)
           : groupsOf(rule, path)
         if (hit.length === 0) continue
-        if (!isMeasure && !isAll && !hit.includes(path.length - 1)) continue
+        const isOwn = lastLevel(path).some((i) => hit.includes(i))
+        if (!isMeasure && !isAll && !isOwn) continue
         for (const i of isMeasure && !isAll ? hit : under) cellStyles[i] = style
       }
     const paint = (list: SheetCell[], styles: (SheetStyle | undefined)[]) =>
@@ -575,6 +627,34 @@ function sheetPart(
   const hasNoRows = settings.rows.length > 0 && rest.length === 0
   const ordered =
     view.total === "top" ? [...totals, ...rest] : [...rest, ...totals]
+  const titlesOf = (node: ReportNode) => nodeTitles(context, node, options)
+  const and = ` ${resolveText("report.and", options)} `
+  const nameColumns = nameColumnsOf(settings.rows, titlesOf, and)
+  const isSteps = view.layout === "steps" || nameColumns.length === 0
+  /** Що з ланцюга рядка стоїть у кожній колонці назв. */
+  const namesOf = (
+    path: Path,
+    groups: readonly SheetCell[]
+  ): Pick<SheetRow, "own" | "names"> => {
+    const levels = reportKeyLevels(path)
+    let from = 0
+    const shown = levels.map((level) => {
+      const start = from
+      from += level.length
+      return shownFields(attributes, level, (i) => groups[start + i]!).map(
+        (i) => ({ i, at: start + i })
+      )
+    })
+    const own = (shown.at(-1) ?? []).map(({ at }) => at)
+    return {
+      own,
+      names: isSteps
+        ? [own]
+        : nameColumns.map(({ level, field }) =>
+            (shown[level] ?? []).flatMap(({ i, at }) => (i === field ? at : []))
+          ),
+    }
+  }
   const rows = ordered.map((row, i): SheetRow => {
     const { node } = row
     const path = reportKeyParts(settings.rows, node, row.key)
@@ -586,6 +666,7 @@ function sheetPart(
       return { type: "text", text: numberText(type, cell.value, options) }
     })
     const before = ordered[i - 1]?.node[0]
+    const groups = path.map(groupCell)
     return {
       ...{ key: lineKey({ node, path }), node, path, level: node.length },
       isLeaf: isLeaf(settings.rows, node),
@@ -595,11 +676,12 @@ function sheetPart(
         const cell = row.cells[order[column]!]
         return cell !== undefined && "value" in cell ? cell.value : undefined
       },
-      ...styled(path.map(groupCell), cells, { ...row, path }),
+      ...namesOf(path, groups),
+      ...styled(groups, cells, { ...row, path }),
     }
   })
 
-  const levels = levelsOf(settings.rows, groupTitle)
+  const levels = levelsOf(settings.rows, titlesOf, and)
   // Дані є, коли підсумок має число, крім нуля, або є колонки груп: їх дають дані до
   // відбору. Самі нулі сервер віддає й тоді, коли рухів немає.
   const isFiltered =
@@ -622,10 +704,7 @@ function sheetPart(
           ? []
           : [{ title: groupTitle(node), filters: node.filters }]
       ),
-    corner:
-      view.layout === "columns" && levels.length > 0
-        ? levels.map((level) => [level])
-        : [levels],
+    corner: isSteps ? [levels] : nameColumns.map(({ title }) => [title]),
     head,
     columns,
     rows: isEmpty ? [] : rows,
@@ -663,13 +742,45 @@ function conditionValue(
     : { type: `${value.ref.kind}.${value.ref.name}`, id: value.id }
 }
 
-/** Поля кожного рівня рядків одним текстом: сусіди через кому, кожна назва раз. */
+/** Місця в ключі, які називають сам рядок чи колонку: значення його вузла. */
+const lastLevel = (path: Path): number[] => {
+  const { length } = reportKeyLevels(path).at(-1) ?? []
+  return Array.from({ length }, (_, i) => path.length - length + i)
+}
+
+/** Сусіди через «і», кожна назва раз: кома стоїть між полями одного рядка. */
+const beside = (titles: readonly string[], and: string) =>
+  [...new Set(titles)].join(and)
+
+/** Поля кожного рівня рядків одним текстом. */
 function levelsOf(
   nodes: readonly ReportNode[],
-  titleOf: (group: ReportNode) => string
+  titlesOf: (node: ReportNode) => string[],
+  and: string
 ): string[] {
   const levels: string[][] = []
   for (const { node, chain } of reportNodes(nodes))
-    (levels[node.length - 1] ??= []).push(titleOf(chain.at(-1)!))
-  return levels.map((titles) => [...new Set(titles)].join(", "))
+    (levels[node.length - 1] ??= []).push(titlesOf(chain.at(-1)!).join(", "))
+  return levels.map((titles) => beside(titles, and))
+}
+
+/**
+ * Колонки назв, коли кожне поле має свою: рівень займає стільки, скільки полів у
+ * найширшого з сусідів, а вужчий лишає зайві порожніми.
+ */
+function nameColumnsOf(
+  nodes: readonly ReportNode[],
+  titlesOf: (node: ReportNode) => string[],
+  and: string
+): { level: number; field: number; title: string }[] {
+  const levels: string[][][] = []
+  for (const { node, chain } of reportNodes(nodes)) {
+    const level = (levels[node.length - 1] ??= [])
+    titlesOf(chain.at(-1)!).forEach((title, i) => (level[i] ??= []).push(title))
+  }
+  return levels.flatMap((fields, level) =>
+    fields.map((titles, field) => ({
+      ...{ level, field, title: beside(titles, and) },
+    }))
+  )
 }
