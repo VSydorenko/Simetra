@@ -28,6 +28,7 @@ import {
   scopedProject,
   uuid,
 } from "../../../compiler/__tests__/helpers"
+import { compiledPolicyDomain } from "../../../compiler/__tests__/fixtures/rights"
 
 /**
  * Перехід групи прийнятих таблиць (спека промоції §5): доля кожної колонки й
@@ -751,6 +752,40 @@ describe("a tabular section", () => {
       }).hint
     expect(hint(0)).toContain("Remove the value")
     expect(hint(1)).toContain("name the order of the rows")
+  })
+
+  it.each([
+    ["a carrier copy", "TaskComment", 6050, "task_id_assignee_id"],
+    ["a search column", "TaskComment", 6050, "description_search"],
+    ["a recorder guard", "TaskHours", 6530, "recorder_posted"],
+    ["a computed recorder guard", "TaskHours", 6530, "rec_task_report"],
+  ])("refuses a value for %s", async (_, name, id, column) => {
+    const { model } = await compiledPolicyDomain({})
+    const models: Models = {
+      before: await compiled([
+        old(name, "olds", id, {
+          schema: "public",
+          columns: [idCol(90), col(91, "watcher", "UUID")],
+        }),
+      ]),
+      after: model!,
+    }
+    // Голе ім'я: колонку перейменувало б, і старе значення затерла б копія
+    const r = build(models, [
+      {
+        table: { schema: "public", name: "olds" },
+        values: [ID, { column, expression: "watcher" }],
+      },
+    ])
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.diagnostics).toMatchObject([
+      {
+        code: "promote.owner-value-derived",
+        params: { table: "public.olds", column, value: "platform" },
+      },
+    ])
+    expect(r.diagnostics[0]!.message).toContain("belongs to no attribute")
   })
 
   it("a row of a scope root carries the scope in the owner reference", async () => {

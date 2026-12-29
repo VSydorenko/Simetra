@@ -3357,12 +3357,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "promote.owner-value-derived": {
     message: (p) =>
-      `The group description gives a value to ${p.column} of the tabular section from ${p.table}, and the platform derives that value itself: ${
+      `The group description gives a value to column ${p.column} of the table that replaces ${p.table}, and the platform derives that value itself: ${
         p.value === "scope"
           ? "a row takes its scope from the new row of its owner"
           : p.value === "owner"
             ? "the table has exactly one foreign key to the primary key of the owner's table, and that key names the owner"
-            : "it numbers the rows of each owner"
+            : p.value === "lineNumber"
+              ? "it numbers the rows of each owner"
+              : "the column belongs to no attribute, the platform adds and fills it"
       }`,
     hint: (p) =>
       p.value === "lineNumber"

@@ -483,7 +483,7 @@ export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
       `table ${at} in the catalog`
     )
     const section = sectionOf(now, live, p)
-    const derived = derivedValues(given, section)
+    const derived = derivedValues(given, now, section)
     if (derived.length > 0) {
       diagnostics.push(
         ...derived.map((d) =>
@@ -521,23 +521,40 @@ export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
 
 type DerivedValue = {
   column: string
-  value: "scope" | "owner" | "lineNumber"
+  value: "scope" | "owner" | "lineNumber" | "platform"
 }
+
+/**
+ * Опис дає значення лише реквізиту: власному, стандартному чи носію скоупу.
+ * Решту колонок виду — копію носія прав, колонку пошуку, сторожа реєстратора —
+ * платформа заповнює сама, і копія мовчки затерла б узяте старе значення.
+ */
+const isAttribute = ({ origin }: PhysicalColumn): boolean =>
+  origin.elementId !== undefined ||
+  origin.standard !== undefined ||
+  origin.scopeKindId !== undefined
 
 /** Значення опису, які платформа виводить сама (спека промоції §4). */
 function derivedValues(
   given: GroupTableDescription,
+  now: PhysicalTable,
   section: Section | undefined
 ): DerivedValue[] {
-  if (section === undefined) return []
+  const platform = new Set(
+    now.columns.filter((c) => !isAttribute(c)).map((c) => c.name)
+  )
   return given.values.flatMap(({ column }): DerivedValue[] =>
-    column === section.scope?.column
-      ? [{ column, value: "scope" }]
-      : column === section.lineNumber.name
-        ? [{ column, value: "lineNumber" }]
-        : column === section.parent.name && section.reference !== undefined
-          ? [{ column, value: "owner" }]
-          : []
+    platform.has(column)
+      ? [{ column, value: "platform" }]
+      : section === undefined
+        ? []
+        : column === section.scope?.column
+          ? [{ column, value: "scope" }]
+          : column === section.lineNumber.name
+            ? [{ column, value: "lineNumber" }]
+            : column === section.parent.name && section.reference !== undefined
+              ? [{ column, value: "owner" }]
+              : []
   )
 }
 
