@@ -71,6 +71,14 @@ boundaries, the tier table, and product choices.
 
 ## Platform / consumer boundary
 
+- **The platform gives a mechanism; the application decides.** The application's
+  developer owns its objects, fields, rules and screens, its releases and
+  deployments, and the moment it drops old structures. The platform never sets
+  that policy, neither by its own release pace nor by the state of one consumer.
+  Before a question to the owner, a goal, a spec or a task, name who acts. An
+  application's developer acts → the result is a tool for every application, and
+  the text must hold with the consumer's name removed. A consumer's case proves
+  that a mechanism is missing; it is not the requirement.
 - The platform knows no consumer vocabulary. Tenant scope is optional and
   generic: the application defines its scope kinds.
 - Consumer-specific behaviour lives in the consumer's repo, behind platform
