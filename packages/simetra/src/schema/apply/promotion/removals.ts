@@ -1,6 +1,7 @@
 import type { Node } from "libpg-query"
 import {
   adoptedLayer,
+  adoptedReferenceGrant,
   platformRecogniser,
   unitSubjectKeys,
   type ConversionClass,
@@ -669,7 +670,8 @@ function withNewTable(parse: SqlParser, u: UnitTable): SqlParser {
 }
 
 /**
- * Чи одиницю копії поклала на прийняту таблицю платформа (`adoptedLayer`):
+ * Чи одиницю копії поклала на прийняту таблицю платформа (`adoptedLayer`,
+ * `adoptedReferenceGrant`):
  * промоція знімає такі одиниці сама, і класу в записі вони не мають. Збіг —
  * ідентичність і весь оператор: авторська одиниця з тим самим іменем чи тією
  * самою умовою лишається видаленням.
@@ -683,7 +685,17 @@ function platformUnits(
     const table = findTable(clone, u.schema, u.name)
     if (table === undefined) return []
     const renamed = withNewTable(parse, u)
-    const units = adoptedLayer({ ...table, name: u.old }, renamed)
+    const old = { ...table, name: u.old }
+    const units = [
+      ...adoptedLayer(old, renamed),
+      // Колонки посилання копія не каже, тож еталон називає всі; дослівний
+      // `SELECT` на всю таблицю з ним не збігається й лишається видаленням
+      adoptedReferenceGrant(
+        old,
+        table.columns.map((c) => c.name),
+        renamed
+      ),
+    ]
     return [platformRecogniser({ tables: [], units }, renamed)]
   })
   return (unit) => own.some((platform) => platform.unit(unit))

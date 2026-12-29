@@ -15,9 +15,11 @@ import {
 } from "simetra/server"
 import {
   ROLE_FILE,
+  catalog,
   grant,
   objects,
   policyDomain,
+  refAttribute,
   role,
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
 import {
@@ -101,6 +103,15 @@ const writer = (grants: object[]) =>
 const files = (table: string) => {
   const out = policyDomain(profileLayer(), {
     "custom-tables/Notes/Notes.meta.json": adopted(table),
+    // Посилання дає ролі команд `SELECT` на ключ: промоція знімає його сама
+    "catalogs/Memo/Memo.meta.json": catalog(uuid(9820), "Memo", "memo", {
+      attributes: [
+        refAttribute(9821, "note", "note_id", {
+          kind: "CustomTable",
+          name: "Notes",
+        }),
+      ],
+    }),
     [ROLE_FILE("Writer")]: writer([]),
   })
   out.set(

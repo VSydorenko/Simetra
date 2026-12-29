@@ -32,6 +32,7 @@ export {
 export { OBJECT_CODE_SUFFIXES } from "./companion-files"
 export { accessPolicyNames } from "./access-units"
 export { adoptedLayer } from "./adopted-layer"
+export { adoptedReferenceGrant } from "./adopted-references"
 export { readProjectFile } from "./stages/files"
 export { metadataRights } from "./pipeline"
 export type { ResolvedReference } from "./stages/identity"

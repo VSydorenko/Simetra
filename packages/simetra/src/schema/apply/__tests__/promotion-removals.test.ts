@@ -436,7 +436,7 @@ describe("classifyRemovals", () => {
     ])
   })
 
-  describe("the agent boundary of the adopted table", () => {
+  describe("the platform layer of the adopted table", () => {
     const OPEN =
       "( SELECT (NOT COALESCE(((NULLIF(current_setting('request.jwt.claims'::text, true), ''::text))::jsonb ? 'act'::text), false)))"
     const ROLES = "simetra_anon, simetra_command, simetra_user"
@@ -522,6 +522,27 @@ describe("classifyRemovals", () => {
         uncovered("items", own)
       )
     })
+
+    it.each([
+      ["the key read for a reference", "select(id)", "SELECT (id)", true],
+      ["the whole table", "select", "SELECT", false],
+      ["a write of the key", "insert(id)", "INSERT (id)", false],
+    ])(
+      "a grant of %s to the command role: covered %#",
+      (_, atom, privilege, platform) => {
+        for (const to of ["items", "catalog_items"]) {
+          const own = unit(
+            "grant",
+            `grant:grant:table:app.${to}:simetra_command:${atom}`,
+            to,
+            `GRANT ${privilege} ON TABLE app.${to} TO simetra_command`
+          )
+          expect(removalsOf(to, [own])).toEqual(
+            platform ? [] : uncovered(to, own)
+          )
+        }
+      }
+    )
 
     it("tells the boundaries apart when two tables swap names", () => {
       const swapped = (units: CatalogUnit[]) =>

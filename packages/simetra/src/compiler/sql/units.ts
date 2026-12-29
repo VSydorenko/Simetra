@@ -108,6 +108,7 @@ export type UnitGenerator =
   | "effects"
   | "catalogCommand"
   | "schemaUsage"
+  | "adoptedReference"
   | "signalOutbox"
   | "storage"
   | "signal"
@@ -147,6 +148,7 @@ const FIXED_BODY: Readonly<Record<UnitGenerator, boolean>> = {
   effects: true,
   catalogCommand: true,
   schemaUsage: true,
+  adoptedReference: true,
   signalOutbox: true,
   // Функції, тригери й гранти сховища файлів: тіла платформи, не автора
   storage: true,

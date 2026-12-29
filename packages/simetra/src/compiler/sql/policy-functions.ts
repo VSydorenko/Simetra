@@ -107,13 +107,14 @@ export interface PolicyFunctionsInput {
 const SESSION_PURPOSES: readonly GrantPurpose[] = ["user", "command"]
 
 interface PolicyTree {
+  permissive?: boolean
   cmd_name?: string
   roles?: { RoleSpec?: { roletype?: string; rolename?: string } }[]
   qual?: unknown
   with_check?: unknown
 }
 
-interface Policy {
+export interface Policy {
   unit: VerbatimUnit
   tree: PolicyTree
   table: { schema: string; name: string }
@@ -149,7 +150,8 @@ interface AExprNode {
 const names = (fields: Fields | undefined): (string | undefined)[] =>
   (fields ?? []).map((f) => f.String?.sval)
 
-function policyOf(unit: VerbatimUnit): Policy | undefined {
+/** Дослівна політика за її оператором; інша одиниця — `undefined`. */
+export function policyOf(unit: VerbatimUnit): Policy | undefined {
   const tree = (unit.tree as { CreatePolicyStmt?: PolicyTree }).CreatePolicyStmt
   if (unit.class !== "policy" || tree === undefined) return undefined
   const target = statementTargets(unit.tree as Node, unit.schema)[0]

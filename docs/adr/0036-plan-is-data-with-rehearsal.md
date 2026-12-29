@@ -1,6 +1,6 @@
 # ADR-0036: План схеми — дані; дозвіл прив'язаний до хешу плану; репетиція на копії з даними обов'язкова
 
-Status: accepted 2026-10-07
+Status: accepted 2026-10-07; дозволи промоції, клас кожного видалення й джерело копії замінює [ADR-0219](0219-group-promotion-through-ordinary-plan.md)
 Decided by: owner
 Spec: [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §3 (Пр6), §8
 

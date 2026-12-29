@@ -1,6 +1,6 @@
 # ADR-0034: Мапінг промоції — разовий вхід, не метадані; перейменування, не копіювання
 
-Status: accepted 2026-10-07
+Status: accepted 2026-10-07; нерозміщену колонку, окремі дозволи й «дані не рухаються» замінює [ADR-0219](0219-group-promotion-through-ordinary-plan.md)
 Decided by: owner
 Spec: [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §3 (Пр2, Пр3, Пр13), §4, §5, §13
 

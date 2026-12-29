@@ -1,6 +1,6 @@
 # ADR-0040: Прийом — `introspect` і порожній план; критерій промоції — жоден крок не втрачає даних чи інваріантів мовчки
 
-Status: accepted 2026-10-07
+Status: accepted 2026-10-07; клас конверсії кожного видалення замінює [ADR-0219](0219-group-promotion-through-ordinary-plan.md)
 Supersedes: ADR-0016
 Decided by: owner
 Spec: [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §3 (Пр19), §15; [спека П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §10.3

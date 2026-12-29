@@ -966,8 +966,9 @@ function handlersOf(
 /**
  * Обробники підписок, що читають прийняту таблицю прямо чи транзитивно
  * (`docs/architecture/application-sql.md` «Голови»): таку заборону агент обійшов
- * би, бо сесії з `act` ця таблиця порожня. Рахується таблиця з увімкненою RLS:
- * без неї межа агента не діє, і обробник бачить ті самі рядки. `CHECK` домену
+ * би, бо сесії з `act` ця таблиця порожня. Таблиця без RLS рахується теж: ключі
+ * цілі посилання роль команд читає за виведеним грантом
+ * (`buildAdoptedReferenceUnits`), а політика межі на ній не діє. `CHECK` домену
  * виконує приведення в тілі, а типів суддя не відстежує, тож домен, що читає
  * таку таблицю, робить читачем кожен обробник.
  */
@@ -980,10 +981,7 @@ export function adoptedReaders(
   const declared = kindTables(objects, tables).declaredTables
   const adopted = new Set(
     [...scope.readable].flatMap(([key, table]) =>
-      table.rowLevelSecurity !== "off" &&
-      declared?.has(`${table.schema}.${table.name}`) === true
-        ? [key]
-        : []
+      declared?.has(`${table.schema}.${table.name}`) === true ? [key] : []
     )
   )
   if (adopted.size === 0) return new Set()

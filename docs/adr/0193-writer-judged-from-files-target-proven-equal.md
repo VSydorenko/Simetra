@@ -1,6 +1,6 @@
 # ADR-0193: Письменника прийнятої таблиці судить компілятор над файлами, а ціль доводить рівність файлам
 
-Status: accepted 2026-12-22
+Status: accepted 2026-12-22; гейт промоції й рівність усієї бази замінює [ADR-0219](0219-group-promotion-through-ordinary-plan.md)
 Decided by: architect (головна архітекторка)
 Spec: [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §3 (Пр21), §8; [спека М2p](../superpowers/specs/2026-12-11-m2p-host-compatibility-design.md) §5.4
 Supersedes in part: [ADR-0042](0042-write-path-gate.md) (спосіб: повтор гейта проти живої цілі й політики запису як ознака письменника); [ADR-0160](0160-external-writer-outside-project.md) (вхід гейта Пр21 «наживо над фактами цілі»)
