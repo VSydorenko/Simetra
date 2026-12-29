@@ -32,6 +32,8 @@ import {
   type ReportDrillResult,
   type ReportKeyPart,
   type ReportLook,
+  type ReportNode,
+  type ReportRowPlace,
   type ReportSettings,
 } from "simetra/model"
 import { useReportItems, useTimeZone } from "../catalog"
@@ -89,16 +91,34 @@ function groupsLeft(
   })
 }
 
-/** Порядок стає там, де він діє: власний порядок частини спільного не чує. */
+/**
+ * Порядок стає там, де діє на цей рядок: власний порядок частини спільного не чує,
+ * а поля — порядку частини.
+ */
 function ordered(
   settings: ReportSettings,
-  part: number,
-  one: NonNullable<ReportSettings["order"]>[number]
+  { part, node }: ReportRowPlace,
+  order: NonNullable<ReportSettings["order"]>
 ): ReportSettings {
-  if (settings.parts[part]!.order === undefined)
-    return { ...settings, order: [one] }
+  const { length } = reportPlace(settings, part, node).at.order
+  if (length === 1) return { ...settings, order }
+  const inField = (
+    nodes: readonly ReportNode[],
+    [index, ...rest]: readonly number[]
+  ): ReportNode[] =>
+    nodes.map((one, i) =>
+      i !== index
+        ? one
+        : rest.length === 0
+          ? { ...one, order }
+          : { ...one, rows: inField(one.rows!, rest) }
+    )
   const parts = settings.parts.map((own, i) =>
-    i === part ? { ...own, order: [one] } : own
+    i !== part
+      ? own
+      : length === 3
+        ? { ...own, order }
+        : { ...own, rows: inField(own.rows, node) }
   )
   return { ...settings, parts }
 }
@@ -200,10 +220,21 @@ export function useCellMenu(
     ...{ applied: applied!, timezone, columns: parts!.columns, key },
     shown,
   })
-  /** Ключ частини — її місце в налаштуваннях. */
-  const partAt = ({ part }: SheetPress) => Number(part.key)
-  const heldBy = (press: SheetPress) =>
-    reportHeldFields(reportPlace(applied!.settings, partAt(press)).filters)
+  /**
+   * Поля, чиї відбори звужують клітинку. Натиснута назва вищої групи — інший вузол,
+   * ніж її рядок; назва колонки не має.
+   */
+  const placeAt = ({ part, row, column, path }: SheetPress) => ({
+    // Ключ частини — її місце в налаштуваннях.
+    ...{ part: Number(part.key), col: part.columns[column ?? -1]?.node ?? [] },
+    row: column === undefined ? row.node.slice(0, path.length) : row.node,
+  })
+  const heldBy = (press: SheetPress) => {
+    const { part, row, col } = placeAt(press)
+    return reportHeldFields(
+      reportPlace(applied!.settings, part, row, col).filters
+    )
+  }
   const drillsOf = (press: SheetPress) =>
     groupsLeft(
       [...parts!.columns.declared.keys()],
@@ -213,8 +244,7 @@ export function useCellMenu(
       (group) =>
         "settings" in
         reportDrillSettings({
-          ...place(press.path),
-          part: partAt(press),
+          ...{ ...place(press.path), ...placeAt(press) },
           measures: report.measures,
           group,
         })
@@ -268,13 +298,8 @@ export function useCellMenu(
           ? ""
           : titleOf(path.at(-1)!)
         : part.columns[column]!.title
-    const own = partAt(press)
+    const { part: own, row: node } = placeAt(press)
     const { rows, cols } = applied!.settings.parts[own]!
-    // Натиснута назва вищої групи — інший вузол, ніж її рядок.
-    const node =
-      column === undefined
-        ? press.row.node.slice(0, path.length)
-        : press.row.node
     const places = reportNodes(rows)
     const chain = places.find((one) => same(one.node, node))?.chain ?? []
     /** Поля просто під вузлом: ще одне таке саме нічого не додало б. */
@@ -312,7 +337,11 @@ export function useCellMenu(
               opening(
                 `order:${direction}`,
                 `${byTitle} ${message(direction === "asc" ? "report.ascending" : "report.descending")}`,
-                { settings: ordered(base.settings, own, { by, direction }) }
+                {
+                  settings: ordered(base.settings, { part: own, node }, [
+                    { by, direction },
+                  ]),
+                }
               )
             )
       ),
@@ -326,7 +355,12 @@ export function useCellMenu(
             opening(
               `group:${i}`,
               titleOf(group),
-              reportGroupSettings(base.settings, group, { part: own, node })
+              reportGroupSettings(
+                base.settings,
+                group,
+                { part: own, node },
+                report.measures
+              )
             )
           )
       ),
@@ -492,8 +526,7 @@ export function useCellMenu(
             title: titleOf(group),
             open: () => {
               const result = reportDrillSettings({
-                ...place(drilled.path),
-                part: partAt(drilled),
+                ...{ ...place(drilled.path), ...placeAt(drilled) },
                 measures: report.measures,
                 group,
               })
