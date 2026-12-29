@@ -67,10 +67,6 @@ export interface RuntimeState {
   defer: ((work: Promise<unknown>) => void) | undefined
   maxAttempts: number
   maxDepth: number
-  /** Operations of a `run` batch, ≤ `BATCH_MAX`; `ctx.run` phases are not counted. */
-  maxBatch: number
-  /** Rows of one tabular section of an operation, `run` and `ctx.run` alike. */
-  maxTabularLines: number
   /**
    * `statement_timeout` ceiling of a server read statement, ms; `ctx.read`
    * sets none (`docs/architecture/data-read.md` «Транзакція й пакет»).
@@ -433,7 +429,7 @@ export async function runCommand(
   versionEpoch?: string
 ): Promise<CommandResult> {
   rejectNested()
-  const ops = prepareInput(state.catalog, input, state)
+  const ops = prepareInput(state.catalog, input)
   // Повний масив сам видаляє пропущені рядки: `deleteIds` поруч із ним не
   // діяв би, а мовчазний ігнор сховав би помилку викликача.
   const withDeletes = fullTabularArrays
@@ -617,7 +613,7 @@ export async function runAttach(
   attach: AttachStep
 ): Promise<CommandResult> {
   rejectNested()
-  const ops = prepareInput(state.catalog, operation, state)
+  const ops = prepareInput(state.catalog, operation)
   const claims = claimsText(session, "service")
   const snapshot = structuredClone(ops)
   const act =

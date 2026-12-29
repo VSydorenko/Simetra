@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto"
 import {
   LOCK_ACTIONS,
-  BATCH_MAX,
-  TABULAR_LINES_MAX,
   operationFactsOf,
   runtimeCatalogSchema,
   runtimeObjectSchema,
@@ -410,9 +408,3 @@ export const linkCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...catalog,
   objects: [...catalog.objects, region, link],
 })
-
-/** Третій аргумент `prepareInput`: сталі межі. */
-export const PREPARE = {
-  maxBatch: BATCH_MAX,
-  maxTabularLines: TABULAR_LINES_MAX,
-}

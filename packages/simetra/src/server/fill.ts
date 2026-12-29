@@ -2,6 +2,7 @@ import {
   CommandFailure,
   FILLING_WITHOUT_MODULES,
   FILL_CHANGED_MAX,
+  TABULAR_LINES_MAX,
   LIMIT_REASONS,
   dayWithoutTime,
   decodeValues,
@@ -43,7 +44,6 @@ import {
   lacksScope,
   schemaRefusal,
   scopeAttributeOf,
-  tabularOverLimit,
 } from "./phase"
 import {
   currentUser,
@@ -249,8 +249,15 @@ function prepareFill(state: RuntimeState, raw: unknown): PreparedFill {
     ...(values === undefined ? {} : { values }),
     ...(tabularSections === undefined ? {} : { tabularSections }),
   }
-  const tooLong = tabularOverLimit(object, op, state.maxTabularLines)
-  if (tooLong !== undefined) refuse(tooLong)
+  // Чернетка `fill` не проходить схеми операції, а відмова мусить бути та сама.
+  const tooLong = Object.entries(tabularSections ?? {}).find(
+    ([, rows]) => rows.length > TABULAR_LINES_MAX
+  )
+  if (tooLong !== undefined)
+    refuse({
+      ...invalid(tooLong[0], "attribute"),
+      reason: LIMIT_REASONS.tabularTooLarge,
+    })
   if (createsRoot(object, op) && tabularSections !== undefined)
     refuse(invalid("tabularSections"))
   const content = contentOf(object, op, op)
@@ -365,8 +372,7 @@ function judgedResult(
   object: RuntimeObject,
   op: FillOperation,
   returned: unknown,
-  known: ReadonlyMap<string, ReadonlySet<string>>,
-  maxLines: number
+  known: ReadonlyMap<string, ReadonlySet<string>>
 ): Content | { defect: string } {
   const defect = (what: string, rule: string, fix: string) => ({
     defect: `filling-result: filling of ${nameOf(object)} returned ${what}. ${rule} ${fix}`,
@@ -418,10 +424,10 @@ function judgedResult(
         `Remove ${name}, and fill its rows after the root is created.`
       )
     }
-    if (lines.length > maxLines)
+    if (lines.length > TABULAR_LINES_MAX)
       return defect(
         `too many rows of ${name}`,
-        `A tabular section takes at most ${maxLines} rows.`,
+        `A tabular section takes at most ${TABULAR_LINES_MAX} rows.`,
         "Return fewer rows."
       )
     const taken = new Set<string>()
@@ -505,7 +511,7 @@ async function runHook(
   }
   let judged: ReturnType<typeof judgedResult>
   try {
-    judged = judgedResult(object, op, returned, known, tx.state.maxTabularLines)
+    judged = judgedResult(object, op, returned, known)
   } catch (error) {
     // Геттер чи `Proxy` у відповіді хука.
     return refuse(error)

@@ -11,7 +11,7 @@ import type { CommandRuntimeOptions } from "../runtime"
 import { fullSink } from "./diagnostics-support"
 import { failureOf, type Answer } from "./fake-database"
 import { prepareInput } from "../phase"
-import { COMPANY, ID, OTHER, PREPARE } from "./fixtures"
+import { COMPANY, ID, OTHER } from "./fixtures"
 import {
   CLIENT,
   COMMIT,
@@ -408,16 +408,6 @@ describe("write: input refused before the database", () => {
     expect(error).toEqual(expected)
     expect(calls).toEqual([])
   })
-
-  it.each(["records", "expected"] as const)(
-    "%s over maxTabularLines of the runtime",
-    async (place) => {
-      const { error } = await refusal(write({ [place]: rows(3) }), {
-        maxTabularLines: 2,
-      })
-      expect(error).toEqual(at(place, "structural", "tabular-too-large"))
-    }
-  )
 
   // Ціль обирає дія: `write` над об'єктом обійшов би його ядро, хуки й версії.
   it.each<[string, Operation, object]>([
@@ -825,15 +815,11 @@ describe("write in a command", () => {
   // в `update` проведеного документа його `post`, і сервер провів би його двічі.
   it("keeps the places of the operations after it", () => {
     const row = { object: DOC, id: ID }
-    const prepared = prepareInput(
-      writeCatalog,
-      [
-        write(),
-        { ...row, action: "update", expectedVersion: 1, values: { code: "B" } },
-        { ...row, action: "post" },
-      ],
-      PREPARE
-    )
+    const prepared = prepareInput(writeCatalog, [
+      write(),
+      { ...row, action: "update", expectedVersion: 1, values: { code: "B" } },
+      { ...row, action: "post" },
+    ])
     expect(prepared[1]).toMatchObject({ reposting: "client" })
   })
 })

@@ -195,7 +195,7 @@ null, writtenVersion: null }`; дію додано в спільні перел�
 | `expected` у `keepExisting` | `expected`, причина `expected-not-allowed` | T0 і ядро |
 | `merge` чи `replace` без `expected` не з коду застосунку | `expected`, причина `expected-required` | T0 |
 | невідомий режим | `mode` | T0 і ядро |
-| `records` чи `expected` понад `TABULAR_LINES_MAX` або `maxTabularLines` рантайму | `records`, `expected`, причина `tabular-too-large` | T0, T3 |
+| `records` чи `expected` понад `TABULAR_LINES_MAX` | `records`, `expected`, причина `tabular-too-large` | T0, T3 |
 | `expected` не називає потрібного поля | `expected.<i>.<реквізит>` | ядро, на приведених ключах |
 | ключ `expected` повторено чи він поза межами операції | `expected.<i>` | ядро |
 | порожні `records` у `merge` і `keepExisting` | `records` | T3 |

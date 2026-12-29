@@ -1,5 +1,4 @@
 import {
-  LIMIT_REASONS,
   encodeAttributes,
   isWritableRegister,
   recordKeyOf,
@@ -67,13 +66,8 @@ const refuse = (
  */
 export function prepareWrite(
   register: WritableRegister,
-  op: WriteOperation,
-  maxRecords: number
+  op: WriteOperation
 ): PreparedWrite | Refused {
-  for (const place of ["records", "expected"] as const) {
-    if ((op[place]?.length ?? 0) > maxRecords)
-      return refuse(place, "structural", LIMIT_REASONS.tabularTooLarge)
-  }
   // Лише `replace` без записів має зміст: видалення набору.
   if (op.mode !== "replace" && op.records.length === 0)
     return refuse("records", "structural")

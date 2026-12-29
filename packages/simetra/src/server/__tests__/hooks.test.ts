@@ -1463,22 +1463,6 @@ describe("depth and queue", () => {
     expect(db.calls.slice(-2)).toEqual([COMMIT, { release: false }])
   })
 
-  // `maxBatch` — межа вхідного пакета `run`; фази хуків тримає лише `BATCH_MAX`.
-  it("does not bound ctx.run phases by a reduced maxBatch", async () => {
-    const { db, runtime } = await setup(rightsCore, {
-      maxBatch: 1,
-      objectModules: {
-        "Catalog.Client": {
-          async onWrite({ ctx }) {
-            for (let i = 0; i < 3; i++) await ctx.run(rights())
-          },
-        },
-      },
-    })
-    await runtime.run(session, create)
-    expect(db.calls.slice(-2)).toEqual([COMMIT, { release: false }])
-  })
-
   it("counts depth from the async context when a captured root ctx recurses", async () => {
     let root: HookContext | undefined
     let nested = 0
@@ -2965,7 +2949,7 @@ describe("tabular section arrays", () => {
     expect(seen).toEqual([{ tabularSections: { lines: [{ ref: LINE }] } }])
   })
 
-  describe("reduced input limits", () => {
+  describe("input limits", () => {
     const tooLarge = {
       code: "command.invalid",
       reason: "tabular-too-large",
@@ -2973,58 +2957,38 @@ describe("tabular section arrays", () => {
       pathKind: "attribute",
       object: ORDER,
     }
-    const twoLines = update({
-      tabularSections: { lines: [{ ref: LINE }, { ref: OTHER }] },
+    const tooManyLines = update({
+      tabularSections: {
+        lines: Array.from({ length: TABULAR_LINES_MAX + 1 }, () => ({})),
+      },
     })
 
-    it.each<[string, Partial<CommandRuntimeOptions>, unknown, object]>([
+    it.each<[string, unknown, object]>([
       [
-        "a batch over maxBatch",
-        { maxBatch: 2 },
-        [create, create, create],
+        "a batch over BATCH_MAX",
+        Array.from({ length: BATCH_MAX + 1 }, () => create),
         { code: "command.invalid", reason: "batch-too-large" },
       ],
       [
-        "a section over maxTabularLines",
-        { maxTabularLines: 1 },
-        twoLines,
+        "a section over TABULAR_LINES_MAX in the second operation of a batch",
+        [update(), tooManyLines],
         tooLarge,
       ],
-      [
-        "a section over maxTabularLines in the second operation of a batch",
-        { maxTabularLines: 1 },
-        [update(), twoLines],
-        tooLarge,
-      ],
-    ])("refuses %s before the database", async (_, limits, input, error) => {
-      const { db, runtime } = await setup(fresh, {
-        catalog: orderCatalog,
-        ...limits,
-      })
+    ])("refuses %s before the database", async (_, input, error) => {
+      const { db, runtime } = await withOrder(fresh)
       expect(await failureOf(runtime.run(session, input as Operation))).toEqual(
         { ...error, fate: "not_applied" }
       )
       expect(db.calls).toEqual([])
     })
 
-    it("runs a batch and a section at the reduced limits", async () => {
+    it("refuses a ctx.run section over TABULAR_LINES_MAX before its statements", async () => {
       const { db, runtime } = await setup(fresh, {
         catalog: orderCatalog,
-        maxBatch: 2,
-        maxTabularLines: 1,
-      })
-      await runtime.run(session, [create, update()])
-      expect(db.calls.slice(-2)).toEqual([COMMIT, { release: false }])
-    })
-
-    it("refuses a ctx.run section over maxTabularLines before its statements", async () => {
-      const { db, runtime } = await setup(fresh, {
-        catalog: orderCatalog,
-        maxTabularLines: 1,
         objectModules: {
           "Catalog.Client": {
             async onWrite({ ctx }) {
-              await ctx.run(twoLines)
+              await ctx.run(tooManyLines)
             },
           },
         },
