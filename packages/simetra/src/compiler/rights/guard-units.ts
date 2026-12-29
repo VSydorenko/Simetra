@@ -33,7 +33,7 @@ import type { SqlParser } from "../sql/parse"
 import { functionIdentity, functionKey, keyIdentity } from "../sql/identity"
 import { generatedUnit, type SqlUnit } from "../sql/units"
 import { fieldForeignKey, sqlLiteral } from "../stages/model"
-import { rowImage, imageOrNull } from "../row-image"
+import { rowImage } from "../row-image"
 import { standardColumn } from "../standard-column"
 import type { ParsedObject } from "../stages/files"
 import type { CompiledScopeKind } from "../compile"
@@ -376,8 +376,10 @@ function transitionSql(
   // без приведення до тексту, на відміну від відповіді ядра. Лише в `UPDATE`
   // (`FULL JOIN`: ключ змінився) бік може бути відсутнім: тоді образ — `NULL`.
   const image = (row: string) => {
-    const whole = rowImage(row, config.table.columns)
-    return next && old ? imageOrNull(row, config.key, whole) : whole
+    const present = rowImage(row, config.table.columns)
+    return next && old
+      ? `CASE WHEN ${row}.${q(config.key)} IS NOT NULL THEN ${present} END`
+      : present
   }
   const before = old ? image("o") : "NULL::jsonb"
   const after = next ? image("n") : "NULL::jsonb"

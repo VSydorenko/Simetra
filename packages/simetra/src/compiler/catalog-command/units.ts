@@ -29,7 +29,7 @@ import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql, raiseFolderRule } from "../hierarchy-units"
 import { LOCALS, ifThen, indent, local } from "../plpgsql-text"
 import { CURRENT_USER } from "../membership-functions"
-import { imageOrNull, rowImage } from "../row-image"
+import { rowImage } from "../row-image"
 import { ACT_CLAIM_SQL, CURRENT_PIN } from "../platform/names"
 import { isSignalObject, tenantBoundary } from "../access-units"
 import { dollarTag } from "../movement-functions"
@@ -1665,19 +1665,18 @@ function saveFunction(
         `CASE WHEN ${EXPECTED_VERSION} IS NULL THEN ${signalOp("create")} ELSE ${signalOp("update")} END`,
         `v_row.${q(contract.versionColumn)}`
       ),
-      ...resultLines(contract, root, true, [
-        // Обробник `beforeWrite` може спинити `INSERT` (`RETURN NULL`): рядка немає,
-        // тож і відповідь — `NULL`, а не об'єкт із порожніх полів. Зміну без рядка
-        // відхилив `v_count`.
-        ...ifThen(`v_row.${q(key)} IS NULL`, ["RETURN NULL;"]),
+      ...resultLines(
+        contract,
+        root,
+        true,
         // Зміна за полями версії не звіряє, тож версію «до» знає лише замок
         // ядра (`write-core.md` «Зміна шапки»). Обгортка, а не ключ рядка: ключ міг би збігтися з
         // колонкою застосунку. `v_old` тут завжди присвоєний: базу поряд зі
         // створенням відхилив вхід.
-        ...ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
+        ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
           returnWithPrevious("v_result", `v_old.${q(contract.versionColumn)}`),
-        ]),
-      ]),
+        ])
+      ),
     ]
   )
 }
@@ -3286,11 +3285,7 @@ function principalProvisionMemberFunction(
       signalOp("update"),
       `v_row.${q(contract.versionColumn)}`
     ),
-    returnWithPrevious(
-      // Права після провізії інші: політика може рядок уже не показати.
-      imageOrNull("v_row", key, rowJson(table, "v_row")),
-      "v_before"
-    ),
+    returnWithPrevious(rowJson(table, "v_row"), "v_before"),
   ]
   return coreFunction(
     principalProvisionFunctionName(table),

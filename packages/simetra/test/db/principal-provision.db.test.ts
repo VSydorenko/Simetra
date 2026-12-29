@@ -422,24 +422,6 @@ describe("principal provision", () => {
     )
   })
 
-  // Політика читання може сховати вже заповнений рядок: тоді `row` — `null`, а не
-  // об'єкт із порожніх полів. Запобіжники черги сигналів вимкнено: сигнал порожнього рядка
-  // відмовив би раніше, а несигнальний довідник членства сюди доходить.
-  it("answers a null row when the filled member is no longer visible", async () => {
-    const { completed, refusal } = await steps("root", [
-      {
-        check: (c) =>
-          c.query(
-            `ALTER TABLE simetra.signal_outbox DISABLE ROW LEVEL SECURITY, DROP CONSTRAINT signal_outbox_payload_check; CREATE POLICY pending_only ON public.${MEMBER} AS RESTRICTIVE FOR SELECT USING (user_id IS NULL OR id = '${key("root@A")}')`
-          ),
-      },
-      provision("P", randomUUID()),
-    ])
-    expect(refusal).toBeUndefined()
-    const core = completed[1] as { rows: { r: string }[] }
-    expect(JSON.parse(core.rows[0]!.r)).toMatchObject({ row: null })
-  })
-
   // Глобальний рівень: рядок «Користувачів» і факт без рівня скоупу; рядка
   // ядро не повертає (Р-ПМ1-9).
   it("provisions a system user on the global level", async () => {

@@ -778,19 +778,16 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
 
     // Форму відповіді вирішує лише `p_expected_values`: власний `IF` верхнього
     // рівня, а не тіло звірки полів — T3 розгортає обгортку за тією ж ознакою.
-    it("результат за полями: рядок і версія «до» під замком; решта — голий рядок; без рядка — NULL", () => {
+    it("результат за полями: рядок і версія «до» під замком; решта — голий рядок", () => {
       const s = shape()
       const returns = s.flatMap((x, i) => (x.type === "return" ? [i] : []))
       expect(returns.map((i) => s[i]!.expressions[0]?.tree)).toEqual([
-        // `INSERT`, який спинив обробник, рядка не має.
-        tree("SELECT NULL"),
         tree(
           "SELECT jsonb_build_object('row', v_result, 'previousVersion', v_old.version::text)::text"
         ),
         tree("SELECT v_result::text"),
       ])
-      const [absent, wrapped, bare] = returns as [number, number, number]
-      expect(ifAt(s, "v_row.id IS NULL", absent - 1)).toBe(absent - 1)
+      const [wrapped, bare] = returns as [number, number]
       // Оператори тіла — на рівень глибше за його блок.
       const top = Math.min(...s.map((x) => x.depth)) + 1
       expect(ifAt(s, "$3 IS NOT NULL", wrapped - 1)).toBe(wrapped - 1)

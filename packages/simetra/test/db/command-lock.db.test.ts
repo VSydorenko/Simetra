@@ -217,10 +217,10 @@ describe("<t>_lock", () => {
     expect(failed).toEqual([])
   })
 
-  // `RETURN NULL` обробника спиняє вставку: рядка немає, тож відповідь — SQL
-  // `NULL`, а не об'єкт із порожніх полів. Об'єкт без сигналу: сигнал порожнього
-  // рядка відмовив би раніше.
-  it("a create stopped by a beforeWrite handler answers NULL", async () => {
+  // `RETURN NULL` обробника спиняє вставку: змінна рядка порожня, і `to_jsonb`
+  // такої змінної дав би об'єкт із порожніх полів, а не `NULL`. Об'єкт без
+  // сигналу: сигнал порожнього рядка відмовив би раніше.
+  it("a create stopped by a beforeWrite handler answers with empty fields", async () => {
     const client = tx.client()
     const id = randomUUID()
     const save = () =>
@@ -242,14 +242,17 @@ describe("<t>_lock", () => {
         }
       )
     // Контроль: без обробника той самий виклик віддає рядок.
-    expect(answer((await save()) as Refusal)).toMatchObject({ id })
+    const row = answer((await save()) as Refusal)
+    expect(row).toMatchObject({ id })
     await client.query("SAVEPOINT stopped")
     try {
       await client.query(
         "CREATE FUNCTION public.variant_stop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;" +
           `CREATE TRIGGER zz_stop BEFORE INSERT ON public.${VARIANTS_TABLE} FOR EACH ROW EXECUTE FUNCTION public.variant_stop()`
       )
-      expect(await save()).toEqual({ rows: [{ r: null }] })
+      expect(answer((await save()) as Refusal)).toEqual(
+        Object.fromEntries(Object.keys(row).map((name) => [name, null]))
+      )
     } finally {
       await client.query("ROLLBACK TO SAVEPOINT stopped")
     }
