@@ -55,7 +55,8 @@ A right or grant option that neither the role nor `PUBLIC` has now on an existin
 object needs its `access:` item in `allow` in every plan: `access:<schema>.<relation>`
 (a table with its columns; a view or a sequence under its own name),
 `access:function:<schema>.<name>` (every overload), `access:schema:<name>`,
-`access:type:<schema>.<name>`. New objects and columns need none; a function that
+`access:type:<schema>.<name>`; scopes a role change leaves without `fullAccess` need
+`access:fullAccess:<hash>`. New objects and columns need none; a function that
 replaces dropped overloads is not new. Review by hand: RLS policies, a function rename.
 
 A promotion plan's `allow` also takes its listed `access:<schema>.<relation>`,
@@ -94,7 +95,6 @@ Which connection to use:
 A changed plan file, changed metadata or a changed database refuses the
 apply; plan again.
 
-If `apply` reports `outcome unknown`, the connection was lost and the apply may
-or may not have been committed. Never apply again blindly: look up the printed
-apply id in the `apply_id` column of `simetra.ledger` first — a row means it was
-committed.
+If `apply` reports `outcome unknown`, the connection was lost and the apply may or
+may not have been committed. Never apply again blindly: look up the printed apply id
+in the `apply_id` column of `simetra.ledger` first — a row means it was committed.

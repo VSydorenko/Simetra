@@ -4,6 +4,7 @@ import {
   roleTableJoin,
   rightsDomainRows,
   rightsLevelOf,
+  sha256Hex,
   sourceConditions,
   standardColumn,
   type AssignmentSourceContract,
@@ -30,6 +31,7 @@ import type { EngineDiagnostic } from "../engine"
 import { applyDiagnostic } from "./diagnostic"
 import type { ApplyTransaction } from "./port"
 import { withLocalSettings } from "./settings"
+import type { PermissionItem } from "./steps"
 
 /**
  * Скільки таблиць називає відмова доступу, скільки невідомих ключів —
@@ -1052,6 +1054,30 @@ export function rightsCatalogEntries(
 }
 
 /**
+ * Скоупи, що після плану лишаються без носія `fullAccess`, — один пункт
+ * дозволу з повним переліком: чи відмовитися від повних прав, вирішує
+ * розробник, а план лише показує, кого це торкнеться. Перелік входить у токен
+ * хешем, тож дозвіл на один перелік не приймає інший план, що зачепив би ще
+ * когось.
+ */
+export async function fullAccessLossItems(
+  facts: Pick<RightsSourceFacts, "fullAccess">
+): Promise<PermissionItem[]> {
+  const scopes = facts.fullAccess
+    .filter((row) => row.before > 0 && row.after === 0)
+    .map((row) => row.scope)
+    .sort()
+  if (scopes.length === 0) return []
+  const digest = (await sha256Hex(JSON.stringify(scopes))).slice(0, 12)
+  return [
+    {
+      token: `access:fullAccess:${digest}`,
+      summary: scopes.map((scope) => `leaves ${scope} without fullAccess`),
+    },
+  ]
+}
+
+/**
  * Відмова доступу — таблиці, яких роль застосування не читає повністю;
  * попередження (`docs/architecture/rights-administration.md`
  * «Розгортання: перевірки плану») — на кожне джерело з невідомими ключами.
@@ -1099,24 +1125,6 @@ export function rightsSourceDiagnostics(facts: RightsSourceFacts): {
       })
     )
   }
-  const lost = facts.fullAccess.filter(
-    (row) => row.before > 0 && row.after === 0
-  )
-  if (lost.length > 0)
-    return {
-      refusal: applyDiagnostic("plan.rights-full-access-lost", "error", {
-        scopes: lost
-          .slice(0, RIGHTS_SOURCE_LIMIT)
-          .map((row) => row.scope)
-          .concat(
-            lost.length > RIGHTS_SOURCE_LIMIT
-              ? [`… (+${lost.length - RIGHTS_SOURCE_LIMIT})`]
-              : []
-          )
-          .join(", "),
-      }),
-      warnings,
-    }
   if (denied.length === 0) return { warnings }
   const rest = denied.length - RIGHTS_SOURCE_LIMIT
   return {

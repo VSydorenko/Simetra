@@ -13,6 +13,7 @@ import {
   noRightsFacts,
   objectRefs,
   RIGHTS_SOURCE_LIMIT,
+  fullAccessLossItems,
   readRightsSourceFacts,
   rightsCatalogEntries,
   rightsSourceDiagnostics,
@@ -154,42 +155,40 @@ describe("rightsSourceDiagnostics", () => {
       ])
     )
   })
+})
+
+describe("fullAccessLossItems", () => {
+  const items = (fullAccess: RightsSourceFacts["fullAccess"]) =>
+    fullAccessLossItems({ fullAccess })
 
   it.each([
-    { before: 1, after: 0, refused: true },
-    { before: 0, after: 0, refused: false },
-    { before: 2, after: 1, refused: false },
+    { before: 1, after: 0, lost: true },
+    { before: 0, after: 0, lost: false },
+    { before: 2, after: 1, lost: false },
   ])(
-    "fullAccess holders $before to $after (refused: $refused)",
-    ({ before, after, refused }) => {
-      const result = rightsSourceDiagnostics({
-        ...noRightsFacts(),
-        owners: [],
-        unknownKeys: [],
-        fullAccess: [{ scope: "global", before, after }],
-      })
-      expect(result.refusal?.code === "plan.rights-full-access-lost").toBe(
-        refused
+    "fullAccess holders $before to $after (an item: $lost)",
+    async ({ before, after, lost }) => {
+      const found = await items([{ scope: "global", before, after }])
+      expect(found.map((item) => item.summary)).toEqual(
+        lost ? [["leaves global without fullAccess"]] : []
       )
-      if (refused) expect(result.refusal?.params).toEqual({ scopes: "global" })
     }
   )
 
-  it("names at most the limit of lost scopes and counts the rest", () => {
-    // Тенантів може бути тисячі: відмова називає першу двадцятку, решту — числом
+  it("one item names every lost scope, and its token is bound to that list", async () => {
     const scopes = tables(25).map((scope) => `scope:${scope}`)
-    const result = rightsSourceDiagnostics({
-      ...noRightsFacts(),
-      owners: [],
-      unknownKeys: [],
-      fullAccess: scopes.map((scope) => ({ scope, before: 1, after: 0 })),
-    })
-    expect(result.refusal).toMatchObject({
-      code: "plan.rights-full-access-lost",
-      params: {
-        scopes: [...scopes.slice(0, RIGHTS_SOURCE_LIMIT), "… (+5)"].join(", "),
-      },
-    })
+    const lost = (names: string[]) =>
+      items(names.map((scope) => ({ scope, before: 1, after: 0 })))
+    const [item, ...rest] = await lost([...scopes].reverse())
+    expect(rest).toEqual([])
+    expect(item!.summary).toEqual(
+      scopes.map((scope) => `leaves ${scope} without fullAccess`)
+    )
+    // `--allow` ділить за комою, тож токен її не має.
+    expect(item!.token).toMatch(/^access:fullAccess:[0-9a-f]{12}$/)
+    expect((await lost(scopes))[0]!.token).toBe(item!.token)
+    // Дозвіл на перелік без одного тенанта іншого плану не приймає.
+    expect((await lost(scopes.slice(1)))[0]!.token).not.toBe(item!.token)
   })
 })
 
@@ -465,9 +464,7 @@ describe("readRightsSourceFacts", () => {
       before: 1,
       after: 0,
     })
-    expect(rightsSourceDiagnostics(facts).refusal?.code).toBe(
-      "plan.rights-full-access-lost"
-    )
+    expect(await fullAccessLossItems(facts)).toHaveLength(1)
     const invalidUser = await readRightsSourceFacts(
       fakeTarget({ present, previousRoles: old, rows }).tx,
       input
@@ -681,9 +678,7 @@ describe("readRightsSourceFacts", () => {
       before: 1,
       after: 0,
     })
-    expect(rightsSourceDiagnostics(occupied).refusal?.code).toBe(
-      "plan.rights-full-access-lost"
-    )
+    expect(await fullAccessLossItems(occupied)).toHaveLength(1)
     // Довідника призначень немає в бажаній моделі: план знімає його таблицю
     // з рядками, тож сироту називає лише попередження
     expect(occupied.orphans).toEqual(noRightsFacts().orphans)
@@ -696,33 +691,33 @@ describe("readRightsSourceFacts", () => {
       fakeTarget({ present, previousRoles }).tx,
       input
     )
-    expect(rightsSourceDiagnostics(empty).refusal).toBeUndefined()
+    expect(await fullAccessLossItems(empty)).toEqual([])
   })
 
   it.each([
-    { case: "the same tables", layer: {} as Layer, after: 1, refused: false },
+    { case: "the same tables", layer: {} as Layer, after: 1, lost: false },
     {
       // Те саме фізичне ім'я, інший об'єкт: рядки носія зникнуть з таблицею
       case: "an assignments catalog replaced by a new object",
       layer: { [ORG_ASSIGNMENTS_FILE]: { id: uuid(6990) } },
       after: 0,
-      refused: true,
+      lost: true,
     },
     {
       case: "a membership catalog replaced by a new object",
       layer: { [MEMBER_FILE]: { id: uuid(6991) } },
       after: 0,
-      refused: true,
+      lost: true,
     },
     {
       case: "a users catalog replaced by a new object",
       layer: { [USERS_FILE]: { id: uuid(6992) } },
       after: 0,
-      refused: true,
+      lost: true,
     },
   ])(
     "counts a fullAccess holder after the plan only from kept tables: $case",
-    async ({ layer, after, refused }) => {
+    async ({ layer, after, lost }) => {
       // Носій «після» — лише з таблиць, що лишаються тією самою
       // таблицею за походженням, а не за іменем.
       const old = (await compile(withRoles())).model!
@@ -735,9 +730,7 @@ describe("readRightsSourceFacts", () => {
       expect(facts.fullAccess).toEqual([
         { scope: `scope:${ORG_KIND_ID}:org-1`, before: 1, after },
       ])
-      expect(rightsSourceDiagnostics(facts).refusal?.code).toBe(
-        refused ? "plan.rights-full-access-lost" : undefined
-      )
+      expect(await fullAccessLossItems(facts)).toHaveLength(lost ? 1 : 0)
     }
   )
 

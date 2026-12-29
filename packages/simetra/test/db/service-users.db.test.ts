@@ -37,7 +37,7 @@ import { holderRows } from "../../src/compiler/rights/holders"
 import {
   objectRefs,
   readRightsSourceFacts,
-  rightsSourceDiagnostics,
+  fullAccessLossItems,
   rightsSourceInput,
 } from "../../src/schema/apply/rights-sources"
 import { signUp } from "./auth"
@@ -1112,7 +1112,7 @@ describe("deploy plan full-access holders", () => {
   }, 120_000)
   afterAll(() => tx.close())
 
-  it("refuses a code change that leaves the scope only a service holder", async () => {
+  it("asks permission for a code change that leaves the scope only a service holder", async () => {
     const desired = (await compileRights(domain(false))).model!
     const input = rightsSourceInput(
       desired.contracts,
@@ -1135,8 +1135,9 @@ describe("deploy plan full-access holders", () => {
         before: 1,
         after: 0,
       })
-      expect(rightsSourceDiagnostics(facts).refusal?.code).toBe(
-        "plan.rights-full-access-lost"
+      const [item] = await fullAccessLossItems(facts)
+      expect(item?.summary).toContain(
+        `leaves scope:${ORG_KIND_ID}:${key("C")} without fullAccess`
       )
     } finally {
       await client.query("ROLLBACK TO SAVEPOINT plan_facts")

@@ -3441,10 +3441,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.permission-required": {
     message: (p) =>
-      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, or a promotion's access change, delete or update semantics, removal or repair of existing values${
+      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, a scope left without a holder of fullAccess, or a promotion's access change, delete or update semantics, removal or repair of existing values${
         p.access === undefined
           ? ""
-          : `. The plan changes access: ${p.access}. Rule: a change that gives a role or PUBLIC a right it does not have on an existing object, and any access change of a promoted table, is applied only with its access: item allowed`
+          : `. The plan changes access: ${p.access}. Rule: a change that gives a role or PUBLIC a right it does not have on an existing object, any access change of a promoted table, and a rights change that leaves a scope without a holder of fullAccess are applied only with their access: item allowed`
       }`,
     hint: (p) =>
       `Review these items in the plan and allow each one: a step by its id, drift by the word drift, any other item by its token, as the plan prints it.${
@@ -3456,7 +3456,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       }${
         p.access === undefined
           ? ""
-          : " If the access must stay as it is, narrow the grant in the metadata or sql/ and plan again."
+          : " If the access must stay as it is, narrow the grant in the metadata or sql/, keep a fullAccess role assigned in each scope the plan names, and plan again."
       }`,
   },
   "apply.permission-unknown": {
@@ -4123,11 +4123,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     message: (p) =>
       `Rows of the adopted assignment source "${p.source}" carry role keys no role declares in sourceKeys: ${p.keys}${Number(p.more) > 0 ? ` and ${p.more} more` : ""}; these rows grant nothing`,
     hint: "Add the key to sourceKeys of the archetype it stands for, or fix the rows; until then a row with an unknown key gives no rights.",
-  },
-  "plan.rights-full-access-lost": {
-    message: (p) =>
-      `The rights change would leave no fullAccess holder in ${p.scopes}`,
-    hint: "Keep a fullAccess archetype assigned in each affected scope before planning again.",
   },
   "plan.rights-orphans": {
     message: (p) =>

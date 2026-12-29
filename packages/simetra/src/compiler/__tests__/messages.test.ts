@@ -2152,7 +2152,6 @@ describe("messages catalog", () => {
       "plan.rights-source-unknown-keys",
       { source: "grants", keys: "boss, chief", more: 3 },
     ],
-    ["plan.rights-full-access-lost", { scopes: "global, scope:org:A" }],
     [
       "plan.rights-catalog-entry",
       { kind: "Catalog", name: "Membership", objectId: "m-1" },
