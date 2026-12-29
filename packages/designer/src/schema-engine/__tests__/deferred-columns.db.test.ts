@@ -1,14 +1,5 @@
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
 import { afterAll, beforeAll, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
 import { PLATFORM_ROLES } from "simetra/model"
@@ -25,11 +16,8 @@ import {
   type Layer,
 } from "../../../../simetra/test/support"
 import { dropRoles, query } from "../../__tests__/support/db"
-import { databaseResource } from "../../io/database"
 import type { PlanData } from "../../tools/apply-tools"
-import { toolByName } from "../../tools/catalog"
 import type { DiffData } from "../../tools/database-tools"
-import { invoke } from "../../tools/invoke"
 import {
   ANON,
   dbs,
@@ -40,6 +28,15 @@ import {
   settle,
   USER,
 } from "./build-plan.support"
+import {
+  call,
+  CLOSED,
+  COLUMN,
+  inProject,
+  OPEN,
+  reads,
+  write,
+} from "./tool-project.support"
 
 /**
  * Відкладена колонка на справжній базі (спека промоції §5): хто її читає, чи
@@ -83,42 +80,6 @@ async function modelOf(files: Map<string, string>): Promise<CompiledModel> {
   return result.model!
 }
 
-const ENV = "SIMETRA_DATABASE_URL"
-
-const call = (name: string, dir: string, url: string, input: unknown = {}) =>
-  invoke(toolByName(name)!, input, {
-    dir,
-    readOnly: false,
-    allowDatabaseWrite: true,
-    dryRun: false,
-    confirmed: true,
-    channel: "cli",
-    database: databaseResource({ [ENV]: url }, { url: ENV }),
-  })
-
-async function write(dir: string, files: Map<string, string>): Promise<void> {
-  await rm(dir, { recursive: true, force: true })
-  for (const [path, text] of files) {
-    await mkdir(dirname(join(dir, path)), { recursive: true })
-    await writeFile(join(dir, path), text)
-  }
-}
-
-async function inProject(fn: (dir: string) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "simetra-deferred-"))
-  try {
-    await mkdir(join(root, "node_modules"))
-    await symlink(
-      resolve(__dirname, "../../../../simetra"),
-      join(root, "node_modules", "simetra"),
-      "dir"
-    )
-    await fn(join(root, "metadata"))
-  } finally {
-    await rm(root, { recursive: true })
-  }
-}
-
 async function planned(dir: string, url: string): Promise<PlanData> {
   const r = await call("plan", dir, url)
   expect(r.ok, JSON.stringify(r.diagnostics)).toBe(true)
@@ -141,25 +102,6 @@ async function applied(dir: string, url: string, p: PlanData) {
     status: "committed",
   })
 }
-
-const reads = async (
-  url: string,
-  role: string,
-  table: string,
-  column: string
-) =>
-  (
-    await query<{ table: boolean; column: boolean }>(
-      url,
-      `select has_table_privilege($1, $2, 'SELECT') as "table",
-              has_column_privilege($1, $2, $3, 'SELECT') as "column"`,
-      [role, table, column]
-    )
-  )[0]
-
-const OPEN = { table: true, column: true }
-const COLUMN = { table: false, column: true }
-const CLOSED = { table: false, column: false }
 
 const DEFERRED = [
   {
