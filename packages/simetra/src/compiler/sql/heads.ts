@@ -1370,9 +1370,7 @@ export function adoptedReaders(
   const declared = kindTables(objects, tables).declaredTables
   const adopted = new Set(
     [...scope.readable].flatMap(([key, table]) =>
-      declared?.has(`${table.schema}.${table.name}`) === true
-        ? [key]
-        : []
+      declared?.has(`${table.schema}.${table.name}`) === true ? [key] : []
     )
   )
   if (adopted.size === 0) return new Set()
