@@ -30,6 +30,7 @@ import {
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import { SIGNAL_FUNCTIONS } from "../../../simetra/src/compiler/signal/names"
 import {
+  endPool,
   committed,
   heldResource,
   seedMarker,
@@ -96,7 +97,7 @@ async function withRuntime<T>(
           runtime.run(options.session, operations)
         )
       } finally {
-        await pool.end()
+        await endPool(pool)
       }
     },
     "sig_merge"
@@ -442,7 +443,7 @@ export function describeRootMerge(): void {
             })
             return await runtime.run(sessionOf(user), operations)
           } finally {
-            await pool.end()
+            await endPool(pool)
           }
         },
         "sig_root"
