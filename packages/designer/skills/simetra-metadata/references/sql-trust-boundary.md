@@ -146,18 +146,19 @@ model they call, by an allowlist (`sql.head-not-allowed`):
 - **A head that computes a day or a time sets its zone.** The platform sets UTC
   in its own transactions, but an external login sets its own zone. A scope set
   function, an access dimension values function or a policy function that
-  computes a day, a time or the text of a moment, itself or through a function
+  computes a day or a time, itself or through a function
   it calls, gets the warning `sql.head-settings`: add `SET "TimeZone" = 'UTC'`
   (or the zone the day is counted in) to its `CREATE FUNCTION`.
-  The warning does not see a moment compared with a `date`: set the zone there
-  yourself.
+  The warning knows a list of names (`current_date`, a cast to `date`,
+  `date_trunc`, …), not every form.
 - **A policy only judges the row.** Keep no action (a write, a message to
   another system) and no secret in a policy of a `CustomTable` or in a function
   it calls: Postgres may evaluate the expression for a session that gets no
   rows, and an error text can carry a value.
-- **A policy expression has no `SET` options**, and nobody checks its zone. In a
-  policy for an external login write `now() AT TIME ZONE '<zone>'` before a
-  conversion to `date`, `time` or `timestamp`.
+- **Where an external login reads, name the zone in the expression.** In a policy
+  and in a rights function that an external login reads, count a day with
+  `now() AT TIME ZONE '<zone>'`: the warning does not see `current_date` in a
+  policy condition, nor a date compared with `now()`.
 - **A cast to a `reg*` type** names an object by text; only a string literal
   cast to `regclass` (read as that relation) is allowed in a head.
 

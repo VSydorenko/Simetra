@@ -1508,7 +1508,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.head-settings": {
     message: (p) =>
-      `Function ${p.function} at line ${p.line} computes a day, a time or the text of a moment${p.through === undefined ? "" : ` through ${p.through}`}, and does not set TimeZone`,
+      `Function ${p.function} at line ${p.line} computes a day or a time${p.through === undefined ? "" : ` through ${p.through}`}, and does not set TimeZone`,
     hint: `A scope set function, an access dimension value function and a policy function answer in the time zone of the session. The platform sets UTC in its own transactions, but an external login sets its own zone, so the same person could get other rows there. Add SET "TimeZone" = 'UTC' (or the zone the day is counted in) to the CREATE FUNCTION statement, and SET "DateStyle" = 'ISO, MDY' if the function compares a date as text; or compute with now() AT TIME ZONE '<zone>'.`,
   },
   "sql.function-settings-shell": {

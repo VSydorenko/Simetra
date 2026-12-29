@@ -31,7 +31,6 @@ import {
 
 const SHARED = "sql/public/shared.sql"
 const EMPTY_PATH = "SET search_path = ''"
-/** Налаштування сесії, які корінь голови фіксує в оболонці (`sql.head-settings`). */
 const SET_FUNCTION = "public.team_ids"
 const HANDLER = "public.count_comment"
 const PROJECT_MODULE = PROJECT_CATALOG_FILE.replace(".meta.json", ".sql")
@@ -691,46 +690,11 @@ describe("checkHeads: head builtin allowlist and session state", () => {
     ],
     ["'x'::text::regtype IS NOT NULL", "call", "::regtype"],
   ]
-  // Відповідь залежить від часової зони сесії.
-  const zoneDependent = [
-    "current_date IS NOT NULL",
-    "localtime IS NOT NULL",
-    "localtimestamp IS NOT NULL",
-    "pg_catalog.now()::date IS NOT NULL",
-    "ts::date IS NOT NULL",
-    "'today'::date IS NOT NULL",
-    "'01-02-2026'::date IS NOT NULL",
-    "pg_catalog.date(ts) IS NOT NULL",
-    "pg_catalog.date_trunc('day', ts) IS NOT NULL",
-    "(pg_catalog.now() AT LOCAL)::text <> ''",
-    "pg_catalog.now()::timetz IS NOT NULL",
-    "ts::time with time zone IS NOT NULL",
-    "pg_catalog.timetz(ts) IS NOT NULL",
-    "'2026-01-01 12:00'::timetz IS NOT NULL",
-    "(pg_catalog.now() AT TIME ZONE 'UTC')::timetz IS NOT NULL",
-    // `AT TIME ZONE` над значенням невідомого типу: над `timestamp` воно
-    // повертає `timestamptz`, яке наступне перетворення читає в зоні сесії.
-    "(ts AT TIME ZONE 'UTC')::date IS NOT NULL",
-    "pg_catalog.date_trunc('day', ts AT TIME ZONE 'UTC') IS NOT NULL",
-    // Перетворення в `timestamptz` того, що не має зони.
-    "'2026-01-01 12:00'::timestamptz IS NOT NULL",
-    "ts::timestamptz IS NOT NULL",
-    "pg_catalog.timestamptz(ts) IS NOT NULL",
-  ]
   const allowed = [
     "pg_catalog.current_setting('request.jwt.claims', true) IS NOT NULL",
-    "(pg_catalog.now() AT TIME ZONE 'UTC')::date IS NOT NULL",
-    "pg_catalog.now() IS NOT NULL",
-    "current_timestamp IS NOT NULL",
     "ts >= pg_catalog.now()",
-    "'2026-01-01'::date IS NOT NULL",
-    "'2026-01-01 12:00:00+02'::timetz IS NOT NULL",
-    "pg_catalog.date_trunc('day', ts, 'UTC') IS NOT NULL",
-    "(current_timestamp AT TIME ZONE 'UTC')::date IS NOT NULL",
-    "(pg_catalog.statement_timestamp() AT TIME ZONE 'UTC')::date IS NOT NULL",
-    "('2026-01-01 12:00+02'::timestamptz AT TIME ZONE 'UTC')::date IS NOT NULL",
-    "'2026-01-01 12:00:00+02'::timestamptz IS NOT NULL",
-    "pg_catalog.now()::timestamptz IS NOT NULL",
+    // Зону в транзакції ставить платформа, тож читати її голова може.
+    "current_date IS NOT NULL",
   ]
 
   it.each(
@@ -757,15 +721,6 @@ describe("checkHeads: head builtin allowlist and session state", () => {
     expect(await headErrors(sql(condition), layers)).toEqual([])
   })
 
-  // Зону в транзакції ставить платформа, тож читати її голова може.
-  it.each(
-    heads.flatMap((h) =>
-      zoneDependent.map((condition) => ({ ...h, condition }))
-    )
-  )("$head allows $condition", async ({ sql, layers, condition }) => {
-    expect(await headErrors(sql(condition), layers)).toEqual([])
-  })
-
   const advice = async (sql: string, layers: Layer[] = []) => {
     const result = await compiledPolicyDomain({ [SCOPE_FUNCTIONS_FILE]: sql }, [
       teamScopeKind(),
@@ -785,30 +740,26 @@ describe("checkHeads: head builtin allowlist and session state", () => {
   const ADVICE = ["warning", SET_FUNCTION, undefined]
 
   it.each([
-    ...zoneDependent,
-    "to_char(now(), 'YYYY-MM-DD') <> ''",
-    "now()::text <> ''",
-    "to_timestamp('2026', 'YYYY') IS NOT NULL",
-    "make_timestamptz(2026, 1, 1, 0, 0, 0) IS NOT NULL",
+    "current_date IS NOT NULL",
+    "localtime IS NOT NULL",
+    "localtimestamp IS NOT NULL",
+    "ts::date IS NOT NULL",
+    "ts::time IS NOT NULL",
+    "ts::timestamp IS NOT NULL",
+    "to_char(ts, 'D') <> ''",
+    "date_trunc('day', ts) IS NOT NULL",
+    "extract(isodow from ts) < 6",
+    "date_part('hour', ts) < 18",
     "age(ts) IS NOT NULL",
-    "extract(isodow from now()) < 6",
-    "date_part('hour', now()) < 18",
-    "(now() - interval '1 day')::text <> ''",
-    "to_char(now() - interval '1 day', 'D') <> ''",
   ])("sql.head-settings advises a zone for %s", async (condition) => {
     expect(await advice(withZone(condition))).toEqual([ADVICE])
   })
 
   it.each([
-    ...allowed,
-    "to_char(1.5, '9.9') <> ''",
-    "to_timestamp(0) IS NOT NULL",
-    "extract(epoch from now()) > 0",
-    "extract(isodow from now() AT TIME ZONE 'UTC') < 6",
-    "now() - interval '1 day' < ts",
-    // Відоме обмеження: момент, порівняний з датою.
-    "now() >= '2026-01-01'::date",
-    "make_timestamptz(2026, 1, 1, 0, 0, 0, 'UTC') IS NOT NULL",
+    "(now() AT TIME ZONE 'UTC')::date IS NOT NULL",
+    "date_trunc('day', ts, 'UTC') IS NOT NULL",
+    "'2026-01-01'::date IS NOT NULL",
+    "ts > now() - interval '1 day'",
   ])("sql.head-settings is silent for %s", async (condition) => {
     expect(await advice(withZone(condition))).toEqual([])
   })

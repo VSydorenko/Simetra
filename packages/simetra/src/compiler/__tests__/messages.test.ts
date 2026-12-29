@@ -1330,7 +1330,7 @@ describe("messages catalog", () => {
         })
       ).message
     expect(text({})).toBe(
-      "Function public.f at line 3 computes a day, a time or the text of a moment, and does not set TimeZone"
+      "Function public.f at line 3 computes a day or a time, and does not set TimeZone"
     )
     expect(text({ through: "public.g" })).toContain("through public.g")
   })
