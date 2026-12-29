@@ -628,6 +628,8 @@ describe("no numbers", () => {
         variants: [{ ...BY_CLIENT, filters }],
       })
       await o.form()
+      await sent.at(-1)!.answer(answer(sent.at(-1)!.settings, byClient()))
+      await o.form()
       await sent.at(-1)!.answer(
         failed({
           ...{ code, reason, pathKind: "structural" },
@@ -635,6 +637,7 @@ describe("no numbers", () => {
         })
       )
       expect(screen.getByRole("alert").textContent).toContain(words)
+      expect(o.rows()).toBe(7)
     }
   )
 
@@ -1124,6 +1127,66 @@ describe("the menu of a cell", () => {
       ...["Client", "Store", "Year", "Quarter", "Month", "Day", "Document"],
       "Another field…",
     ])
+  })
+
+  // Мутація: розшифровка судить лише загальною відмовою — п'яте поле з коду
+  // лишилось би без слів про межу.
+  it("«Another field…» and the settings window refuse a fifth field of code alike, on a row that keeps the focus", async () => {
+    const coded = [1, 2, 3, 4, 5].map((n) => ({
+      ...{ id: id(70 + n), name: `mark${n}`, title: { en: `Mark${n}` } },
+      computed: {
+        of: BUYER,
+        attribute: catalogEntryAttribute({ name: `mark${n}` }),
+      },
+    }))
+    const filters = coded.slice(0, 4).map((field) => ({
+      where: { not: { attribute: field.id, op: "isNull" as const } },
+    }))
+    const o = await withMenu({}, byClient(), {
+      ...ENTRY,
+      fields: [...ENTRY.fields, ...coded],
+      variants: [{ ...BY_CLIENT, filters }],
+    })
+    const words = `A report takes at most 4 different fields added by the developer, and “buyer.Mark5” is one more. Remove it or one of them.`
+    const refused = async () => {
+      const window = document.querySelector<HTMLElement>(
+        '[data-region="report-fields"]'
+      )!
+      fireEvent.change(window.querySelector("input")!, {
+        target: { value: "mark5" },
+      })
+      await later()
+      const row = window.querySelector<HTMLElement>('[role="treeitem"]')!
+      expect(row.getAttribute("aria-label")).toBe(
+        `buyer.Mark5. added by the developer. ${words}`
+      )
+      expect(row.getAttribute("aria-disabled")).toBe("true")
+      expect(row.tabIndex).toBe(0)
+    }
+
+    fireEvent.click(o.cell("165.000"), { detail: 1 })
+    await later()
+    await press('[data-do="drill"]')
+    fireEvent.click(
+      within(
+        document.querySelector<HTMLElement>('[data-region="report-drill"]')!
+      ).getByText("Another field…")
+    )
+    await later()
+    await refused()
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    await later()
+    cleanup()
+
+    const again = await withMenu({}, byClient(), {
+      ...ENTRY,
+      fields: [...ENTRY.fields, ...coded],
+      variants: [{ ...BY_CLIENT, filters }],
+    })
+    fireEvent.click(again.region.querySelector('[data-action="settings"]')!)
+    await later()
+    await press('[data-region="report-structure"] [data-press="add"]')
+    await refused()
   })
 
   // Мутації: дерево не питає, чи поле вже має одне значення; дія бере не те місце.
