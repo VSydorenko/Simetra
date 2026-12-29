@@ -116,17 +116,14 @@ The demo database is removed with `pnpm demo:drop`. Versions live in
   (`property <name>: seed <n>, runs <n>`). Coverage counters are judged only
   there: put them behind `if (searching) return`.
 - `CORE_MODEL_SEED=random` draws new seeds, `CORE_MODEL_SEED=<n>` replays the
-  seed of an issue, `CORE_MODEL_RUNS=<n>` sets the runs of every property in
+  seed of a finding, `CORE_MODEL_RUNS=<n>` sets the runs of every property in
   any mode; time budgets grow with the runs (`budgetFor`).
-- The search runs in `.github/workflows/model-search.yml`: daily on `main` and
-  by hand on a branch. It blocks nothing, and no PR needs it before hand-off.
-  A counterexample on `main` makes an issue with the seed, the path and the steps
-  (`scripts/model-search/report.mts`); the same message of the same property in
-  an open issue, or in one closed as not planned, is a known finding: only a log line with the number of that
-  issue, no comment; its new seed is in `Summary` and the artifact. On a branch, and for a red run without
-  a counterexample, only the run is red; its `Summary` job tells a finding from
-  a search the time limit cut and from another failure. A new
-  file with a property is added to the matrix of the workflow.
+- The search runs in `.github/workflows/model-search.yml`, only by hand, before
+  a large change of the core: `gh workflow run model-search.yml --ref <branch>`.
+  It blocks nothing and writes no issue: whoever starts it reads the `Summary`
+  of the run, which tells a finding (property, seed, message) from a search the
+  time limit cut and from another failure; the path and the steps are in the
+  artifact. A new file with a property is added to the matrix of the workflow.
 - **Pin a finding by its steps**, as a case of `model-regressions.test.ts` (or
   of the model's own file) with a literal list of steps, not only by its seed:
   the next change of a generator gives the same seed another sequence. The

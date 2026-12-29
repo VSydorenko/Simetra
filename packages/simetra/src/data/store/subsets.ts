@@ -16,7 +16,7 @@ import {
 import type { Defects } from "./defects"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
-import { changesObjectOf, lazyFieldStale, visibleRow } from "./object-store"
+import { lazyFieldStale, visibleRow } from "./object-store"
 import { sectionConfirmed, sectionLinesStale } from "./section-store"
 import {
   cancelPages,
@@ -90,7 +90,6 @@ import {
   rightsLost,
   settleFlight,
   slotChanged,
-  staleComposition,
   startFlight,
   type SettleInput,
   type TargetState,
@@ -355,8 +354,6 @@ export interface SubsetRegistry {
    * forgets what it kept of the old pair, inside the same `commit`.
    */
   pairChanged(object: ObjectName, key: Key): void
-  /** A released signal channel was forgotten: its cached object id goes too. */
-  forgetChannel(channel: string): void
   /** The held subset of a form, if any; throws on a refused form as `view` does. */
   find(spec: ViewSpec): Subset | undefined
   /**
@@ -820,8 +817,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   /**
    * Осідання відповіді вигляду чи сторінки одним проходом (ядро даних
    * «Осідання»). Спільне для обох точок — тут; відмінності — клітинки виду
-   * (`rulesOf`) і гачки `extra`. Стан читання (епоха, час старту, токен,
-   * оренда) бере з польоту.
+   * (`rulesOf`) і гачки `extra`. Стан читання (епоха, час старту, токен)
+   * бере з польоту.
    */
   function settleView(
     s: HeldTarget,
@@ -984,12 +981,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     }
     const attempt = (permit: Permit): Promise<void> => {
       const { why } = permit
-      const lease = ctx.source.lease()
       const number = ctx.attempts.start("load", target, why)
       const flight = permit.flight({
         attempt: number,
         caller: s,
-        lease,
         kind: "load",
         token,
       })
@@ -1283,14 +1278,12 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     }
     const attempt = (permit: Permit): Promise<void> => {
       const { why } = permit
-      const lease = ctx.source.lease()
       const number = ctx.attempts.start("page", target, why)
       page.settleLost = () =>
         ctx.attempts.settle(number, "page", target, lostOutcome(s))
       const flight = permit.flight({
         attempt: number,
         caller: s,
-        lease,
         kind: "page",
         token,
       })
@@ -1876,31 +1869,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   const viewOf = (o: ObjectState, key: Key) =>
     rowViews.get(o.name, key, o.rows.get(key), o.lazyFields)
 
-  // Об'єкт каналу — з топіка, один розбір на канал.
-  const channelObjects = new Map<string, string | undefined>()
-  // Склад вигляду після розриву (`realtime.md` «Свіжість після розриву»): кожен утримуваний канал його об'єкта
-  // доведено читанням, що успішно осіло й почалось не раніше приєднання після
-  // останнього розриву; відпущений з записом — точково (`channelProven`).
-  // Запит епох сесії для похідної запису `staleComposition`: вимогу складу
-  // судить вона сама, без власного стану тут.
-  function channelUnproven(s: Subset, read: number): boolean {
-    const { epochs } = session
-    if (!epochs.gapped()) return false
-    const id = s.form.object.entry.id
-    const unproven = (channel: string) => {
-      let object = channelObjects.get(channel)
-      if (object === undefined && !channelObjects.has(channel)) {
-        object = changesObjectOf(channel)
-        channelObjects.set(channel, object)
-      }
-      return object === id && !epochs.channelProven(channel, read)
-    }
-    for (const channel of epochs.heldChannels())
-      if (unproven(channel)) return true
-    for (const channel of epochs.released()) if (unproven(channel)) return true
-    return false
-  }
-
   /**
    * The key of a `full` or `window` composition is not in its place
    * (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»):
@@ -2017,9 +1985,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.layout.some((key) => misplaced(s, key)) ||
         derivedNeedsRefresh(s.targetState, ctx.tabHidden()),
       ...(ctx.isStale(o.name) ? { isStale: true } : {}),
-      ...(staleComposition(s.targetState, (read) => channelUnproven(s, read))
-        ? { staleComposition: true }
-        : {}),
       ...(section === undefined ? {} : { section }),
       ...(spec.kind === "full" || spec.kind === "window"
         ? { strategy: s.strategy, truncated: s.truncated, atEnd: s.atEnd }
@@ -2600,12 +2565,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           rowChangedPair(s, key)
     },
 
-    forgetChannel(channel) {
-      channelObjects.delete(channel)
-    },
-
     close() {
-      channelObjects.clear()
       // Жодне значення рядка не переживає закриття навіть у пам'яті
       // підмножин чи хендлів, на які ще тримають посилання.
       for (const s of subsets.values()) {

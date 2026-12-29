@@ -848,12 +848,10 @@ export function limitsOf(
  */
 export interface CoreInternals {
   readonly objects: ReadonlyMap<ObjectName, ObjectState>
-  /** The session epochs: the channel registers of the signal receiver (`realtime.md` «Свіжість після розриву»). */
+  /** The epochs of the session. */
   readonly epochs: Epochs
   readonly ops: StoreOps
   readonly registry: SubsetRegistry
-  /** Write leases on rows of the object not yet settled (`realtime.md` «Свіжість після розриву»). */
-  readonly pendingWrites: (object: ObjectName) => number
   /** The source of the core with its gate: tests call `read` with a flight of their own. */
   readonly source: StoreSource
 }
@@ -1023,37 +1021,9 @@ export function createCore(options: {
         settleService("rights", rightsFlight, outcome)
     },
   })
-  // Оренди запису за об'єктами (`realtime.md` «Свіжість після розриву»): запис відпущеного каналу
-  // тримається, поки існує оренда на запис рядків його об'єкта. Видає її
-  // читання в мить відправки — за частинами (план читання); знімає лише
-  // прохід осідання польоту, що записав відповідь одним `commit` чи відкинув її.
-  const pendingWrites = new Map<ObjectName, number>()
   const source: StoreSource = {
     close: () => batcher.close(),
     run: (part) => batcher.run(part),
-    lease: () => {
-      let held: ObjectName[] | undefined = []
-      return {
-        issue(objects) {
-          // Читання після осідання польоту писало б без оренди.
-          if (held === undefined)
-            throw new Error("a write lease is issued after its release")
-          for (const object of objects) {
-            pendingWrites.set(object, (pendingWrites.get(object) ?? 0) + 1)
-            held.push(object)
-          }
-        },
-        release() {
-          if (held === undefined) return
-          for (const object of held) {
-            const left = pendingWrites.get(object)! - 1
-            if (left > 0) pendingWrites.set(object, left)
-            else pendingWrites.delete(object)
-          }
-          held = undefined
-        },
-      }
-    },
     admit: gate.admit,
     settledPastBound: gate.settledPastBound,
     read: (parts, flight) => {
@@ -1065,15 +1035,6 @@ export function createCore(options: {
         !defects.has("read-bypasses-gate-testing")
       )
         return Promise.reject(new Error("a read without a flight of the gate"))
-      const plan = writesOf(parts)
-      if (plan.size > 0) {
-        // Шлях, що пише рядки без оренди, — дефект: запис каналу забувся б.
-        if (flight.lease === undefined)
-          return Promise.reject(
-            new Error("a read of rows without a write lease")
-          )
-        flight.lease.issue(plan)
-      }
       return dispatch(parts, flight)
     },
   }
@@ -2116,10 +2077,9 @@ export function createCore(options: {
     if (keys === undefined) return
     const gen = o.keyQueue.gen
     const token = session.childToken(() => o.keyQueue?.gen === gen)
-    const lease = source.lease()
     // Мутації самотесту: політ підроблено чи взято з тестового входу, шлюз
     // його не видавав, тож епоху старту йому дає шлях.
-    const extras = { lease, kind: "keys", token } as const
+    const extras = { kind: "keys", token } as const
     const flight = defects.has("read-bypasses-gate")
       ? forgeFlight(tailCause, tailTarget, "K3", {
           ...extras,
@@ -2206,7 +2166,6 @@ export function createCore(options: {
         token,
         `tail ${o.name}`
       )
-      flight.lease?.release()
     }
     readKeys(read.source, o.entry, keys, {
       keysPerRequest: limits.keysPerRequest,
@@ -2373,8 +2332,7 @@ export function createCore(options: {
 
   // Хвиля приєднання (`docs/architecture/realtime.md` «Свіжість після розриву»): об'єкти каналів, що (пере)підписались,
   // перечитуються разом, з одним строком на хвилю — рестарт Centrifugo не дає
-  // шквалу. Хвиля лише планує: свіжість після розриву доводять епохи
-  // (`Epochs.channelProven`) у мить застосування відповіді, а не хвиля.
+  // шквалу. Вона ставить виглядам вимогу, а знімає її застосована відповідь.
   // Строк хвилі — доданок `schedulerDue`, тож власного таймера немає: на
   // прихованій вкладці хвилю бере `resume()`.
   let wave: { at: number; readonly objects: Set<ObjectName> } | undefined
@@ -2423,7 +2381,6 @@ export function createCore(options: {
   // (`realtime.md` «Обробка пачки об'єкта», п. 7), а коли читати, вирішує її
   // строк. Викликач (такт, `resume()`) читає вимоги тим самим синхронним
   // ходом, тож `version`, `rights` і вигляди збирач зливає в один пакет.
-  // Позначок хвиля не знімає: їх знімає застосована відповідь.
   function fireWave() {
     const fired = wave
     wave = undefined
@@ -2866,7 +2823,6 @@ export function createCore(options: {
       for (const s of registry.subsets())
         if (requirementDue(writerContext, s) && readRequirement(s)) read = true
       if (readDueResults(minAgeMs)) read = true
-      receiver?.tick()
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
       // Строк вимоги читає знімок з причиною вимоги, а не інтервалу.
@@ -2916,7 +2872,6 @@ export function createCore(options: {
     now,
     attempts: attemptLog.attempts,
     hiddenKeys,
-    pendingWrites: (object) => pendingWrites.get(object) ?? 0,
     journal: {
       erase: (object, key) => overlay.erase(object, key),
       eraseScope: (object, scope) => overlay.eraseScope(object, scope),
@@ -4112,7 +4067,6 @@ export function createCore(options: {
     ops,
     registry,
     epochs: session.epochs,
-    pendingWrites: writerContext.pendingWrites,
     source,
   })
 

@@ -11,8 +11,7 @@ import {
 } from "./core-support"
 import { T, scopes } from "./rights-support"
 import { K1, K2, K3, S } from "./store-support"
-import { seen } from "./verdict-divergences"
-import { expectMarks, type MarkName } from "./verdict-oracle"
+import { expectMarks, seen, type MarkName } from "./verdict-oracle"
 import { openRow, type OpenRow } from "./verdict-world"
 
 /*

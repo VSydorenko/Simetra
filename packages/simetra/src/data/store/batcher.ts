@@ -16,7 +16,6 @@ import type { Flight } from "./sync/flight"
  * `StoreSource` one: the flight is optional here, so a part without one is a
  * finding of the O1 oracle, not a compile error in the batcher tests.
  */
-// Оренди запису видає джерело ядра над збирачем, не сам збирач (`client-data.md` «Політ читання»).
 export interface Batcher extends Omit<CoreSource, "read"> {
   /**
    * `origins` — the flight of each part by slot (the length of `parts`): the

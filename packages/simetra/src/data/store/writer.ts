@@ -8,15 +8,7 @@ import {
   readIncluded,
   type Included,
 } from "./include"
-import {
-  changesObjectOf,
-  channelOf,
-  scopeOf,
-  seated,
-  visibleRow,
-  type PutResult,
-  type RowEntry,
-} from "./object-store"
+import { scopeOf, seated, visibleRow, type PutResult } from "./object-store"
 import {
   aliveIncluded,
   applyIncluded,
@@ -127,12 +119,6 @@ export interface WriterContext extends ReaderHost {
   readonly now: () => number
   /** Diagnostics of the attempts to read a view (the `watchAttempts` events). */
   readonly attempts: Attempts
-  /**
-   * Write leases on rows of the object (`realtime.md` «Свіжість після розриву»): a read issues one at
-   * dispatch by its parts (own rows, `include` targets, receiver keys,
-   * pages); the settle pass releases it after the answer's `commit`.
-   */
-  readonly pendingWrites: (object: ObjectName) => number
   /**
    * Keys `Writer.hide` hid, by object: the core re-reads the views that hold
    * them once the `commit` ends (`revalidateHolders`), not inside it.
@@ -318,37 +304,6 @@ function removeKeys(
 export function createWriter(ctx: WriterContext, scope: Scope): Writer {
   const { ops, rowViews } = ctx
 
-  const objectOfChannel = (channel: string): ObjectState | undefined => {
-    const id = changesObjectOf(channel)
-    for (const o of ctx.objects.values()) if (o.entry.id === id) return o
-    return undefined
-  }
-
-  // Запис відпущеного каналу забувається, лише коли сховище не тримає жодного
-  // його рядка І жоден живий вигляд об'єкта не лишається ним непідтвердженим:
-  // порожній вигляд, що пропустив створення в розриві, інакше став би свіжим.
-  // Запис тримається і поки існує оренда на запис рядків об'єкта: її видає
-  // читання за своїми частинами, а знімає прохід осідання польоту вже після `commit`
-  // відповіді, тож між відповіддю й записом проміжку немає. Інакше рядок із
-  // читання до відпускання проживе період без нагляду, а повторна підписка
-  // нічого не позначить (`realtime.md` «Свіжість після розриву»).
-  const forgettable = (o: ObjectState, channel: string): boolean =>
-    !o.rows.holdsChannel(channelOf(o.entry), channel) &&
-    ctx.pendingWrites(o.name) === 0 &&
-    subsetsOf(ctx, o).every((s) =>
-      ctx.session.epochs.channelProven(channel, s.targetState.okReadEpoch ?? -1)
-    )
-  const forgetChannel = (channel: string) => {
-    ctx.session.epochs.forget(channel)
-    ctx.registry.forgetChannel(channel)
-  }
-
-  function touchMarked(o: ObjectState, marked: (e: RowEntry) => boolean) {
-    for (const key of o.rows.keys()) {
-      if (marked(o.rows.get(key)!)) rowViews.touch(o.name, key)
-    }
-  }
-
   function hide(o: ObjectState, keys: readonly Key[]) {
     const hidden = o.rows.hideKeys(scope, keys)
     // Вигляд `section` ховає рядки ТЧ лише за позначкою шапки, а шапки в
@@ -487,63 +442,6 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       o.rows.markStale(scope, keys, minVersion)
       for (const key of keys) {
         if (o.rows.get(key) !== undefined) rowViews.touch(o.name, key)
-      }
-    },
-
-    markDisconnected(channel) {
-      scope.assert()
-      ctx.session.epochs.gap(channel)
-      const id = channel === undefined ? undefined : changesObjectOf(channel)
-      for (const o of ctx.objects.values()) {
-        // Об'єкт без сигналів каналу не має: розрив його не стосується.
-        if (!o.entry.signal || (id !== undefined && o.entry.id !== id)) continue
-        const of = channelOf(o.entry)
-        o.rows.markDisconnected(scope, of, channel)
-        touchMarked(o, (e) => channel === undefined || of(e) === channel)
-        // Склад вигляду (`staleComposition`) обчислює знімок: порожній
-        // вигляд рядків для `touch` не має.
-        for (const s of subsetsOf(ctx, o))
-          s.targetState = derivedInputChanged(s.targetState, "channel")
-      }
-    },
-
-    holdChannel(channel) {
-      scope.assert()
-      const at = ctx.session.epochs.hold(channel)
-      const o = objectOfChannel(channel)
-      if (at === undefined || o === undefined) return
-      // Відпущений канал, рядки якого лишились у сховищі, приєднується після
-      // розриву: правки між відпусканням і підпискою сигналу не мали.
-      const of = channelOf(o.entry)
-      o.rows.markChannel(scope, of, channel, at)
-      touchMarked(o, (e) => of(e) === channel)
-      for (const s of subsetsOf(ctx, o))
-        s.targetState = derivedInputChanged(s.targetState, "channel")
-    },
-
-    releaseChannel(channel) {
-      scope.assert()
-      const { epochs } = ctx.session
-      epochs.release(channel)
-      const o = objectOfChannel(channel)
-      if (o === undefined) return forgetChannel(channel)
-      // Відпущений канал судить вигляд точково: склад міг змінитися.
-      for (const s of subsetsOf(ctx, o))
-        s.targetState = derivedInputChanged(s.targetState, "channel")
-      if (forgettable(o, channel)) forgetChannel(channel)
-    },
-
-    forgetReleased() {
-      scope.assert()
-      const { epochs } = ctx.session
-      for (const channel of [...epochs.released()]) {
-        const o = objectOfChannel(channel)
-        if (o !== undefined && !forgettable(o, channel)) continue
-        forgetChannel(channel)
-        // Забутий канал вигляду більше не судить.
-        if (o !== undefined)
-          for (const s of subsetsOf(ctx, o))
-            s.targetState = derivedInputChanged(s.targetState, "channel")
       }
     },
 
@@ -1149,8 +1047,7 @@ async function writeAgain(
  * The system re-read of the object's views (`realtime.md` «Обробка пачки об'єкта»), in two phases (`client-data.md` «Життєвий цикл», «Двофазне застосування»):
  * every read first — through the shared limiter — then one `commit` applying
  * every result to the composition at commit time. A failed read sets its
- * view to `error` and stops no other view. Disconnect marks stay. Views that
- * never loaded are skipped. A purge of the object (or of an `include`
+ * view to `error` and stops no other view. Views that never loaded are skipped. A purge of the object (or of an `include`
  * target) after the start drops the results and re-runs the re-read of those
  * views with a new start epoch, composition kept; a view whose own load was
  * invalidated by the purge is refreshed by that load instead (П12).
@@ -1645,8 +1542,6 @@ export async function revalidateViews(
     }
     numbers.set(s, ctx.attempts.start("reread", attemptTarget(s), why))
   }
-  // Одна оренда на прохід: усі відповіді пише один `commit` нижче.
-  const lease = ctx.source.lease()
   const token = session.token()
   const answers = await Promise.all(
     reads.map(([s, permit]) => {
@@ -1657,7 +1552,6 @@ export async function revalidateViews(
       const flight = permit.flight({
         attempt: number,
         caller: s,
-        lease,
         kind: "reread",
         token,
         purgeBarrier,
@@ -1926,9 +1820,7 @@ export async function rereadKey(
   // й осідання, тож пізня відповідь після строку проходить прохід без
   // запитувача.
   const limit = new AbortController()
-  const lease = ctx.source.lease()
   const flight = admitted.flight({
-    lease,
     kind: "keys",
     token: session.token(),
     requester,

@@ -16,7 +16,6 @@ import {
   requirementOf,
   settleFlight,
   slotChanged,
-  staleComposition,
   startFlight,
   type Requirement,
   type SettleInput,
@@ -908,7 +907,7 @@ describe("TargetState: вимоги, видимість, ревізія", () => 
   it("шостий перехід рухає лише ревізію; tab-hidden без вимоги складу — ні", () => {
     const s0 = createTargetState()
     expect(derivedInputChanged(s0, "tab-hidden")).toBe(s0)
-    for (const c of ["channel", "registry-flag", "affected"] as const) {
+    for (const c of ["registry-flag", "affected"] as const) {
       const next = derivedInputChanged(s0, c)
       expect(next).toEqual({ ...s0, revision: 1 })
     }
@@ -964,25 +963,6 @@ describe("TargetState: вимоги, видимість, ревізія", () => 
 })
 
 describe("TargetState: похідні", () => {
-  it("staleComposition читає лише вимогу складу й запит каналу", () => {
-    const never = () => false
-    expect(staleComposition(withReqs(behind(1), ownerHeader(1)), never)).toBe(
-      false
-    )
-    expect(staleComposition(withReqs(composition(1)), never)).toBe(true)
-    const asked: number[] = []
-    const unproven = (read: number) => (asked.push(read), true)
-    expect(staleComposition(createTargetState(), unproven)).toBe(true)
-    expect(asked).toEqual([-1])
-    const proven = settleFlight(
-      createTargetState(),
-      settle({ evidence: started(9) })
-    )
-    asked.length = 0
-    staleComposition(proven, unproven)
-    expect(asked).toEqual([9])
-  })
-
   it("похідна needsRefresh: вимога складу й невидима ціль чи прихована вкладка", () => {
     const s = withReqs(composition(1))
     expect(derivedNeedsRefresh(s, false)).toBe(true)

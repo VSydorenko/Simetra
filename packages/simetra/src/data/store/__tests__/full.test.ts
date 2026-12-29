@@ -22,6 +22,7 @@ import {
   rankedTask,
   org,
   watch,
+  unconfirmed,
 } from "./core-support"
 
 const RELEASE = DEFAULT_CORE_LIMITS.releaseDelayMs
@@ -396,7 +397,7 @@ describe("full", () => {
     expect(fake.log.filter(isPage)).toHaveLength(3)
     // Рядок 1 повернувся другою відповіддю: показаний порядок лишається, а
     // розбіжність із сервером — банер, доки людина не оновить список.
-    expect(handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(unconfirmed(core, handle)).toBe(false)
     expect(keysIn(handle.getSnapshot())).toEqual([key(2), key(1)])
     expect(handle.getSnapshot().needsRefresh).toBe(true)
     handle.refresh()

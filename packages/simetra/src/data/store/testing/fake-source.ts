@@ -1937,7 +1937,5 @@ export function withSleep(
     admit: testGate.admit,
     settledPastBound: testGate.settledPastBound,
     read: (parts) => source.read(parts, { sleep }),
-    // Пряме джерело тесту: оренд запису немає кому обліковувати.
-    lease: () => ({ issue() {}, release() {} }),
   }
 }
