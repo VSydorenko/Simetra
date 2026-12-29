@@ -12,11 +12,10 @@ import { reportCellAttribute } from "./report-cell"
 import {
   refusedReportSettings,
   reportActingMeasures,
-  reportNodePath,
-  reportNodes,
   reportPlace,
   reportStandardFieldOf,
   reportStandardPlaces,
+  reportTreeFields,
   reportWritten,
   withinAggregateLimit,
   type ReportBody,
@@ -90,15 +89,7 @@ export function reportComputedPlaces(
   const add = (ref: string, path: readonly PropertyKey[]) => {
     if (isComputed(ref)) found.push({ path, ref })
   }
-  body.parts.forEach((part, p) => {
-    for (const side of ["rows", "cols"] as const)
-      for (const { node, chain } of reportNodes(part[side]))
-        add(chain.at(-1)!.field, [
-          ...["parts", p, side],
-          ...reportNodePath(node),
-          "field",
-        ])
-  })
+  for (const { field, path } of reportTreeFields(body.parts)) add(field, path)
   for (const { at, filters = [], order = [] } of reportWritten(body)) {
     filters.forEach(({ where }, i) => {
       for (const { leaf, pointer } of conditionLeaves<FilterCondition>(
@@ -162,12 +153,8 @@ export function reportSettingsRefusals(
     }
 
   // Поле без колонки в цьому джерелі для нього не існує.
-  parts.forEach((part, p) => {
-    for (const side of ["rows", "cols"] as const)
-      for (const { node, chain } of reportNodes(part[side]))
-        if (!columns.has(chain.at(-1)!.field))
-          add(["parts", p, side, ...reportNodePath(node), "field"])
-  })
+  for (const { field, path } of reportTreeFields(parts))
+    if (!columns.has(field)) add(path)
   for (const { path } of reportComputedBeyond(
     settings,
     reportIsComputed(report)

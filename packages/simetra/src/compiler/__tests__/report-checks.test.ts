@@ -807,6 +807,32 @@ describe("the period and the document of a variant", () => {
     ])
   })
 
+  // Мутація: суд бачить лише `field` вузла.
+  it("the fields of one row are judged as any other, time among them", async () => {
+    const pair = (field: string, ...beside: string[]) => ({
+      ...{ field, with: beside.map((one) => ({ field: one })) },
+    })
+    const own = (...rows: object[]) =>
+      inVariant({ measures: ["opening"], order: [], parts: [{ rows }] })
+    expect(await refusals(own(pair("product", "company")))).toEqual([])
+    const { diagnostics } = await compile(
+      stockReportFiles(
+        own(pair("product", "period"), pair("company", "recorder"))
+      )
+    )
+    const place = (n: number) => `/variants/0/parts/0/rows/${n}/with/0/field`
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual(
+      ["period", "recorder"].map(
+        (name, n) =>
+          expect.objectContaining({
+            ...at("report.pair-field", place(n)),
+            message: expect.stringContaining(`"${name}"`) as unknown,
+            params: expect.objectContaining({ name }) as unknown,
+          }) as unknown
+      )
+    )
+  })
+
   it.each<[string, object, object[]]>([
     [
       "a balance with a filter that holds no document",

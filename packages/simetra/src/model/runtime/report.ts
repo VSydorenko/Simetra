@@ -370,25 +370,49 @@ export function reportNodes<N extends Tree<N>>(
 export const reportNodePath = (node: readonly number[]): Path =>
   node.flatMap((index, level) => (level === 0 ? [index] : ["rows", index]))
 
-/** Скільки листків і рівнів має сире дерево; понад межу далі не рахує. */
-function measureTree(tree: unknown): { leaves: number; deepest: number[] } {
+/** Найглибше місце сирого дерева: вузол і кожне поле на шляху до нього. */
+interface DeepestPlace {
+  node: number[]
+  fields: Path[]
+}
+
+/** Скільки листків і полів углиб має сире дерево; понад межу далі не рахує. */
+function measureTree(tree: unknown): { leaves: number; deepest: DeepestPlace } {
   let leaves = 0
-  let deepest: number[] = []
-  const walk = (nodes: readonly unknown[], above: readonly number[]): void => {
+  let deepest: DeepestPlace = { node: [], fields: [] }
+  const walk = (nodes: readonly unknown[], above: DeepestPlace): void => {
     for (const [i, one] of nodes.entries()) {
-      if (leaves > REPORT_LEAVES_MAX || deepest.length > REPORT_DEPTH_MAX)
+      if (
+        leaves > REPORT_LEAVES_MAX ||
+        deepest.fields.length > REPORT_DEPTH_MAX
+      )
         return
-      const node = [...above, i]
-      if (node.length > deepest.length) deepest = node
-      const rows =
+      const { rows, with: beside } =
         typeof one === "object" && one !== null
-          ? (one as { rows?: unknown }).rows
-          : undefined
-      if (Array.isArray(rows) && rows.length > 0) walk(rows, node)
+          ? (one as { rows?: unknown; with?: unknown })
+          : {}
+      const node = [...above.node, i]
+      const at = reportNodePath(node)
+      // Кожне поле рядка — ще одна група для бази, хоч рівень один.
+      const more = Array.isArray(beside)
+        ? Math.min(beside.length, REPORT_DEPTH_MAX)
+        : 0
+      const place = {
+        node,
+        fields: [
+          ...above.fields,
+          [...at, "field"],
+          ...Array.from({ length: more }, (_, n) => [
+            ...[...at, "with", n, "field"],
+          ]),
+        ],
+      }
+      if (place.fields.length > deepest.fields.length) deepest = place
+      if (Array.isArray(rows) && rows.length > 0) walk(rows, place)
       else leaves++
     }
   }
-  if (Array.isArray(tree)) walk(tree, [])
+  if (Array.isArray(tree)) walk(tree, deepest)
   return { leaves, deepest }
 }
 
@@ -438,10 +462,10 @@ function treesWithinLimits(value: unknown, ctx: z.RefinementCtx): unknown {
     let isWithin = true
     for (const side of ["rows", "cols"] as const) {
       const { leaves, deepest } = sides[side]
-      if (deepest.length > REPORT_DEPTH_MAX) {
+      if (deepest.fields.length > REPORT_DEPTH_MAX) {
         refuse(
-          [p, side, ...reportNodePath(deepest), "field"],
-          `at most ${REPORT_DEPTH_MAX} fields stand one inside another`
+          [p, side, ...deepest.fields[REPORT_DEPTH_MAX]!],
+          `at most ${REPORT_DEPTH_MAX} fields stand one inside another, those of one row together`
         )
         isWithin = false
       } else if (leaves > REPORT_LEAVES_MAX) {
@@ -453,15 +477,12 @@ function treesWithinLimits(value: unknown, ctx: z.RefinementCtx): unknown {
       }
     }
     const [row, col] = [sides.rows.deepest, sides.cols.deepest]
-    if (!isWithin || row.length + col.length <= REPORT_DEPTH_MAX) return
+    const beyond = col.fields[REPORT_DEPTH_MAX - row.fields.length]
+    if (!isWithin || beyond === undefined) return
     refuse(
-      [
-        ...[p, "cols"],
-        ...reportNodePath(col.slice(0, REPORT_DEPTH_MAX - row.length + 1)),
-        "field",
-      ],
-      `at most ${REPORT_DEPTH_MAX} fields stand one inside another, rows and columns together`,
-      { with: ["rows", ...reportNodePath(row)].join(".") }
+      [p, "cols", ...beyond],
+      `at most ${REPORT_DEPTH_MAX} fields stand one inside another, those of one row, rows and columns together`,
+      { with: ["rows", ...reportNodePath(row.node)].join(".") }
     )
   })
   // Дерево понад свої межі вже відмовлено, і листків його лічено не всі.
@@ -481,6 +502,43 @@ function treesWithinLimits(value: unknown, ctx: z.RefinementCtx): unknown {
     )
   return value
 }
+
+/**
+ * Час стоїть у рядку першим і сам: залишок наростає за періодом, а документ
+ * впорядковує рядки, тож за іншим полем рушій їх місця не знав би.
+ */
+const refusePairField = (
+  standard: ReportStandardField,
+  path: Path,
+  ctx: z.RefinementCtx
+) =>
+  ctx.addIssue({
+    code: "custom",
+    path,
+    message: `${
+      standard === "period"
+        ? "a group by period has no other field in its row: make it a field of its own, above or inside this one"
+        : "recorder stands only first in a row of several fields: write it as `field` and the others in `with`"
+    } [${LIMIT_REASONS.reportPairField}]`,
+    params: {
+      rule: "report.pair-field",
+      reason: LIMIT_REASONS.reportPairField,
+      name: standard,
+    },
+  })
+
+/** Період із кроком схема поля відхилила б як зайвий ключ, тож суддя — до неї. */
+const refineBeside =
+  (standardOf: ReportNaming["standardOf"]) =>
+  (value: unknown, ctx: z.RefinementCtx): unknown => {
+    if (Array.isArray(value))
+      value.forEach((one: unknown, i) => {
+        const ref = (one as { field?: unknown } | null)?.field
+        const standard = typeof ref === "string" ? standardOf(ref) : undefined
+        if (standard !== undefined) refusePairField(standard, [i, "field"], ctx)
+      })
+    return value
+  }
 
 /**
  * Крок лише періоду, і повтори: двічі та сама група на шляху від кореня до
@@ -504,14 +562,18 @@ function refineTrees(
       message,
       params: { rule, ...params },
     })
-  const sides = { rows: reportNodes(part.rows), cols: reportNodes(part.cols) }
+  const inRows = reportNodes(part.rows).flatMap(({ node, chain }) =>
+    reportNodeFields(chain.at(-1)!).map((one) => ({
+      node,
+      key: reportGroupKey(one),
+    }))
+  )
   for (const side of ["rows", "cols"] as const)
-    for (const { node, chain } of sides[side]) {
+    for (const { node, chain } of reportNodes(part[side])) {
       const path = [side, ...reportNodePath(node)]
       const own = chain.at(-1)!
-      const { field: name, step } = own
-      const isPeriod = standardOf(name) === "period"
-      if (isPeriod !== (step !== undefined))
+      const isPeriod = standardOf(own.field) === "period"
+      if (isPeriod !== (own.step !== undefined))
         refuse(
           [...path, "step"],
           "report.period-step",
@@ -519,26 +581,33 @@ function refineTrees(
             ? `a group by period names its step: ${REPORT_PERIOD_STEPS.join(", ")}`
             : "only a group by period has a step"
         )
-      const key = reportGroupKey(own)
-      if (chain.slice(0, -1).some((above) => reportGroupKey(above) === key))
+      if (isPeriod && own.with !== undefined)
+        refusePairField("period", [...at, ...path, "field"], ctx)
+      const taken = new Set(
+        chain.slice(0, -1).flatMap(reportNodeFields).map(reportGroupKey)
+      )
+      for (const one of reportNodeFields(own)) {
+        const { field: name } = one
+        const key = reportGroupKey(one)
+        if (taken.has(key))
+          refuse(
+            [...path, ...one.at],
+            "report.duplicate",
+            `repeated member "${name}"`,
+            { name }
+          )
+        taken.add(key)
+        if (side === "rows") continue
+        const row = inRows.find((other) => other.key === key)
+        if (row === undefined) continue
+        const other = ["rows", ...reportNodePath(row.node)].join(".")
         refuse(
-          [...path, "field"],
+          [...path, ...one.at],
           "report.duplicate",
-          `repeated member "${name}"`,
-          { name }
+          `member "${name}" stands in ${other} too`,
+          { name, with: other }
         )
-      if (side === "rows") continue
-      const row = sides.rows.find(
-        (one) => reportGroupKey(one.chain.at(-1)!) === key
-      )
-      if (row === undefined) continue
-      const other = ["rows", ...reportNodePath(row.node)].join(".")
-      refuse(
-        [...path, "field"],
-        "report.duplicate",
-        `member "${name}" stands in ${other} too`,
-        { name, with: other }
-      )
+      }
     }
 }
 
@@ -669,9 +738,13 @@ export function reportBodyShape<F extends z.ZodType, P extends z.ZodRawShape>(
         description: "Only of a group by `period`, required there.",
       }),
       with: z
-        .array(z.strictObject({ field: naming.field }))
-        .superRefine((list, ctx) =>
-          refineSome(list.length, "the list of more fields of a row", ctx)
+        .preprocess(
+          refineBeside(naming.standardOf),
+          z
+            .array(z.strictObject({ field: naming.field }))
+            .superRefine((list, ctx) =>
+              refineSome(list.length, "the list of more fields of a row", ctx)
+            )
         )
         .optional()
         .meta({
@@ -1027,6 +1100,32 @@ export interface ReportBody extends Written<
   screen?: string[] | undefined
 }
 
+/** A field in the tree of a part, with its place from the root of the settings. */
+export interface ReportTreeField extends Pick<
+  ReportNodeField,
+  "field" | "step"
+> {
+  path: Path
+}
+
+/** Every field the trees of the parts group by, the rows of a part first. */
+export const reportTreeFields = (
+  parts: readonly {
+    rows?: readonly ReportNode[] | undefined
+    cols?: readonly ReportNode[] | undefined
+  }[]
+): ReportTreeField[] =>
+  parts.flatMap((part, p) =>
+    (["rows", "cols"] as const).flatMap((side) =>
+      reportNodes(part[side]).flatMap(({ node, chain }) =>
+        reportNodeFields(chain.at(-1)!).map(({ at, ...one }) => ({
+          ...one,
+          path: ["parts", p, side, ...reportNodePath(node), ...at],
+        }))
+      )
+    )
+  )
+
 /** A place of the settings that names a standard field. */
 export interface ReportStandardPlace {
   path: Path
@@ -1045,15 +1144,7 @@ export function reportStandardPlaces(
     const standard = standardOf(ref)
     if (standard !== undefined) found.push({ path, ref, standard })
   }
-  body.parts.forEach((part, p) => {
-    for (const side of ["rows", "cols"] as const)
-      for (const { node, chain } of reportNodes(part[side]))
-        field(chain.at(-1)!.field, [
-          ...["parts", p, side],
-          ...reportNodePath(node),
-          "field",
-        ])
-  })
+  for (const one of reportTreeFields(body.parts)) field(one.field, one.path)
   const written = reportWritten(body)
   for (const { at, filters, order } of written) {
     filters?.forEach(({ where }, i) => {

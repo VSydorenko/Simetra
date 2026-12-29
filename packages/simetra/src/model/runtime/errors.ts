@@ -119,6 +119,12 @@ export const LIMIT_REASONS = {
    */
   reportSameField: "report-same-field",
   /**
+   * A field of a report stands in one row with others where it may not: `period`
+   * in any place, `recorder` in `with`. Give `period` a field of its own above or
+   * inside; write `recorder` as `field` and the others in `with`.
+   */
+  reportPairField: "report-pair-field",
+  /**
    * Report settings name more than `REPORT_COMPUTED_FIELDS_MAX` different fields
    * computed by the code of the application, all parts, filters and orders
    * together. Remove the field at the path, or take one that is named already.

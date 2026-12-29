@@ -15,6 +15,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${`${n}`.padStart(12, "0")}`
 const [ITEM, PRODUCT, GROUP, NAME] = [id(1), id(11), id(21), `${id(1)}#name`]
 const [BY_GROUP, STORE, SUM, SOURCE] = [id(31), id(32), id(33), id(5)]
 const DECLARED = `${PRODUCT}/${GROUP}`
+const OTHER = id(34)
 const FREE = `${PRODUCT}/${GROUP}/${NAME}`
 
 const report: Pick<
@@ -62,6 +63,8 @@ const choiceOf = (ref: string) => ({
             field: STORE,
             rows: [{ field: ref, ...ownOf(ref) }],
           },
+          // Лише серед інших полів рядка, і тут воно теж має одне ім'я.
+          { field: OTHER, with: [{ field: ref }] },
         ],
         format: ownOf(ref).format,
         filters: [{ where: { and: [eq(STORE), { not: eq(ref) }] } }],
@@ -85,7 +88,7 @@ const choiceOf = (ref: string) => ({
   },
 })
 const columns = new Map(
-  [BY_GROUP, STORE, FREE].map((one) => [
+  [BY_GROUP, STORE, OTHER, FREE].map((one) => [
     one,
     catalogEntryAttribute({ name: one, type: "String" }),
   ])
@@ -116,6 +119,7 @@ describe("the one form of a field", () => {
     const parts = [
       { rows: [{ field: BY_GROUP, rows: [{ field: DECLARED }] }] },
       { rows: [{ field: DECLARED }], cols: [{ field: BY_GROUP }] },
+      { rows: [{ field: BY_GROUP, with: [{ field: DECLARED }] }] },
     ]
     const twice = { ...settings, parts, filters: [], order: [] }
     expect(reportSettingsSchema.safeParse(twice).success).toBe(true)
@@ -129,6 +133,7 @@ describe("the one form of a field", () => {
     ).toEqual([
       ["parts.0.rows.0.rows.0.field", "report.duplicate"],
       ["parts.1.cols.0.field", "report.duplicate"],
+      ["parts.2.rows.0.with.0.field", "report.duplicate"],
     ])
   })
 })
@@ -187,6 +192,8 @@ describe("the reference to a field in the settings", () => {
   const standard = `${ITEM}#parent`
   const rulesOf = (field: string) => {
     const { settings } = choiceOf(field)
+    // Документ серед інших полів рядка не стоїть: це судять в іншому місці.
+    settings.parts[0]!.rows.length = 1
     return [
       ...new Set(
         reportSettingsSchema

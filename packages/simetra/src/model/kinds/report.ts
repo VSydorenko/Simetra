@@ -1,9 +1,7 @@
 import { parseExpression, walkExpr } from "../posting"
 import {
   REPORT_STANDARD_FIELDS,
-  reportNodeFields,
-  reportNodePath,
-  reportNodes,
+  reportTreeFields,
   reportWritten,
 } from "../runtime/report"
 import {
@@ -162,20 +160,8 @@ function elementReferences(obj: unknown): FoundElementReference[] {
   }
   report.variants.forEach((variant, index) => {
     const at = `/variants/${index}`
-    variant.parts.forEach((part, p) => {
-      for (const side of ["rows", "cols"] as const) {
-        for (const { node, chain } of reportNodes(part[side])) {
-          const own = [at, "parts", p, side, ...reportNodePath(node)]
-          for (const { field, at: inNode } of reportNodeFields(chain.at(-1)!))
-            add(
-              [...own, ...inNode].join("/"),
-              field,
-              "report.group",
-              USED_FIELDS
-            )
-        }
-      }
-    })
+    for (const { field, path } of reportTreeFields(variant.parts))
+      add([at, ...path].join("/"), field, "report.group", USED_FIELDS)
     for (const written of reportWritten(variant)) {
       const own = [at, ...written.at].join("/")
       written.measures?.forEach((name, i) => {
