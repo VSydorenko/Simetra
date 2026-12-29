@@ -1,6 +1,10 @@
 import { isDate } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
-import type { ReportColumns } from "./catalog-report"
+import {
+  reportFieldBases,
+  type ReportColumns,
+  type ReportFieldPaths,
+} from "./catalog-report"
 import { encodeFilterValue } from "./filter-evaluator"
 import {
   periodDates,
@@ -65,7 +69,7 @@ export interface ReportCellPlace {
    * `reportFields` of the catalog; without `recorder` where
    * `reportRecorderAvailable` says no, or the request refuses it.
    */
-  columns: ReportColumns
+  columns: ReportColumns & ReportFieldPaths
   /**
    * `reportKeyParts` of the row and of the column of the cell, together.
    */
@@ -159,9 +163,25 @@ const holds = (filters: ReportSettings["filters"], where: Filter): boolean => {
 }
 
 /**
+ * The key without the values that others of their own row already say: "Bolt M8,
+ * pcs" is the group of the product. A condition by the unit would narrow nothing
+ * more, and one the reader may not see would take the drill down away for nothing.
+ */
+export const reportIndependentKey = (
+  columns: ReportFieldPaths,
+  key: readonly ReportKeyPart[]
+): ReportKeyPart[] =>
+  key.filter(({ field, beside = [] }) => {
+    // Лише серед названих: за самою одиницею ключ її умову тримає.
+    const named = beside.filter((one) => key.some((part) => part.field === one))
+    return reportFieldBases(columns, field, named).length === 0
+  })
+
+/**
  * The settings of a report narrowed to one cell: its filters and those of the
  * cell, and the period of the cell in dates. Groups, measures and order stay.
- * A part of the key narrows to that part alone. A cell that cannot be written as
+ * A part of the key narrows to that part alone; of the fields of one row only the
+ * independent ones do ({@link reportIndependentKey}). A cell that cannot be written as
  * settings is refused with a value, never widened.
  */
 export function reportCellSettings({
@@ -177,7 +197,7 @@ export function reportCellSettings({
   // Назву періоду розкриває момент результату, а не «зараз»: завтра «сьогодні»
   // було б уже іншим днем, а число на екрані — вчорашнє.
   let dates = periodDates(settings.period, timezone, applied.formedAt)
-  for (const part of key) {
+  for (const part of reportIndependentKey(columns, key)) {
     const { field, step, value } = part
     const column = columns.get(field)
     if (column === undefined) return refuse("report.drill-field", field)

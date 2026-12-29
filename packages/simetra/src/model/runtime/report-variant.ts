@@ -15,6 +15,7 @@ import {
   REPORT_FIELD_CHARS,
   filterFields,
   reportGroupKey,
+  reportNodeFields,
   reportSettingsSchema,
   reportWritten,
   type ReportNode,
@@ -202,6 +203,7 @@ export function fittingReportChoice(
    * нікого не лишилось, — листок. Те саме з повтором предка: наступник міг уже
    * стояти над своїм попередником. Відбір такого вузла діяв і на дітей, тож
    * вузол із ним лишається — під своїм давнім `id`, поруч із предком не повтор.
+   * З кількох полів рядка зникле відпадає саме, а на місце першого стає наступне.
    */
   const nodesOf = (
     nodes: readonly ReportNode[],
@@ -210,13 +212,30 @@ export function fittingReportChoice(
   ): ReportNode[] =>
     nodes.flatMap(({ rows = [], ...node }, i) => {
       const { field: old, rows: oldRows = [] } = was[i]!
-      const key = reportGroupKey(node)
-      const isHere =
-        stays(node.field, columns.has(node.field)) && !above.includes(key)
-      if (!isHere && (node.filters ?? []).length === 0)
-        return nodesOf(rows, oldRows, above)
-      const own = ownOf(isHere ? node : { ...node, field: old })
-      const inside = nodesOf(rows, oldRows, [...above, reportGroupKey(own)])
+      const taken = new Set(above)
+      const here = reportNodeFields(node).filter((one) => {
+        const key = reportGroupKey(one)
+        const isHere = stays(one.field, columns.has(one.field))
+        return isHere && !taken.has(key) && taken.add(key)
+      })
+      const [first, ...rest] = here.map(({ field }) => field)
+      const isStuck =
+        here[0]?.at.length !== 1 && (node.filters ?? []).length > 0
+      const field = isStuck ? old : first
+      if (field === undefined) return nodesOf(rows, oldRows, above)
+      const beside = isStuck ? here.map((one) => one.field) : rest
+      const { with: before, ...single } = { ...node, field }
+      void before
+      const own = ownOf({
+        ...single,
+        ...(beside.length === 0
+          ? {}
+          : { with: beside.map((one) => ({ field: one })) }),
+      })
+      const inside = nodesOf(rows, oldRows, [
+        ...above,
+        ...reportNodeFields(own).map(reportGroupKey),
+      ])
       return [inside.length === 0 ? own : { ...own, rows: inside }]
     })
 
