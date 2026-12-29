@@ -24,7 +24,16 @@ import type {
   WireReportRequest,
 } from "simetra/model"
 import { reportStartSettings, reportVariantSettings } from "simetra/model"
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import type * as DataReact from "simetra/data/react"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 import {
   SUBJECT,
   clientCatalog,
@@ -127,6 +136,23 @@ const answer = (
     parts: [result].flat(),
   })
 
+/** Об'єкт, який людині щойно закрили; без нього права питає справжній рантайм. */
+const rights = vi.hoisted(() => ({ denied: "" }))
+vi.mock("simetra/data/react", async (load) => {
+  const real = await load<typeof DataReact>()
+  return {
+    ...real,
+    useCanEach: (...asked: Parameters<typeof real.useCanEach>) => {
+      const answers = real.useCanEach(...asked)
+      return rights.denied === ""
+        ? answers
+        : asked[1].map(({ object }, i) =>
+            object === rights.denied ? "denied" : answers[i]!
+          )
+    },
+  }
+})
+
 /** Вільний шлях: назва покупця з картки. */
 const BUYER_PATH = `${BUYER}/${BUYER_TITLE}`
 const PATH_TITLE = "buyer.title"
@@ -149,6 +175,7 @@ beforeAll(() => {
     })
 })
 beforeEach(() => {
+  rights.denied = ""
   sent = []
   holder = createRuntimeHolder()
 })
@@ -2895,6 +2922,62 @@ describe("the settings window", () => {
         expect(lines()).toHaveLength(1)
         await kindTo(lines()[0]!, "equals")
         expect(lines()[0]!.textContent).toContain("North")
+      })
+
+      // Мутація: рядок без умови малюють словами відбору, якого немає, — вікно падає.
+      describe("a field of the screen without a filter and without a form for it", () => {
+        const formKeeps = async (screen: string[]) => {
+          await tab("Filter")
+          expect(lines().map((one) => one.dataset.fieldId)).toEqual([CLIENT])
+          await choose("Product")
+          await act_("remove")
+          await press("Form")
+          expect(kept!.look!.screen).toEqual(screen)
+        }
+        let kept: ReportChoice | undefined
+        const opening = async (
+          screen: string[],
+          registers?: Parameters<typeof open>[1]
+        ) => {
+          const o = open(
+            { ...ENTRY, variants: [{ ...BY_CLIENT, screen: [] }] },
+            registers,
+            {},
+            {
+              settings: reportStartSettings({ ...BY_CLIENT, screen: [] }),
+              look: { screen },
+            }
+          )
+          await o.show({ onChoice: (choice) => void (kept = choice) })
+          await settle(o)
+        }
+
+        it("a document that is always there", async () => {
+          const [register] = catalog.registerById.values()
+          const always = {
+            ...register!,
+            virtualTables: register!.virtualTables.map((table) => ({
+              ...table,
+              columns: table.columns.map((one) =>
+                one.name === "recorder"
+                  ? { ...one, notNull: true as const }
+                  : one
+              ),
+            })),
+          }
+          await opening([CLIENT, RECORDER], [always])
+          await formKeeps([CLIENT, RECORDER])
+        })
+
+        it("a path whose object is closed while the window is open", async () => {
+          await opening([CLIENT, BUYER_PATH])
+          await tab("Filter")
+          expect(lines()).toHaveLength(2)
+          rights.denied = "Catalog.Buyer"
+          await choose("Product")
+          await choose("Whole report")
+          await formKeeps([CLIENT, BUYER_PATH])
+        })
       })
 
       it("a field of columns is not filtered by a measure", async () => {
