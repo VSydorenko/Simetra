@@ -648,6 +648,43 @@ describe("groups by a field computed by code", () => {
     }
   })
 
+  // Мутація: поле з коду шукають лише у `field` вузла — у ключі стоїть `id` об'єкта.
+  it.each<[string, readonly string[], readonly string[]]>([
+    ["beside a dimension", ["batch", "segment"], ["month"]],
+    ["beside a path of the same object", ["grade", "segment"], []],
+    ["after the document", ["recorder", "segment"], []],
+  ])("in one row %s: the value, never the id", async (_, fields, cols) => {
+    const query = { rows: fields, ...(cols.length === 0 ? {} : { cols }) }
+    const [first, second] = fields.map(nodeOf)
+    const settings = settingsOf(query)
+    settings.parts[0]!.rows = [{ ...first!, with: [{ field: second!.field }] }]
+    for (const reader of READERS) {
+      const { parts } = await run(sessions[reader], settings)
+      // Той самий ланцюг без рядків першого поля.
+      const lowest = Object.entries(expected(reader, query)).filter(([at]) =>
+        /^ \/|\|.* \//.test(at)
+      )
+      expect(cellsOf(parts[0]!), reader).toEqual(Object.fromEntries(lowest))
+    }
+  })
+
+  it("every field of a row goes into the limit of such fields", async () => {
+    const [first, ...others] = Object.keys(FIELDS).map(nodeOf)
+    const settings = settingsOf({ rows: ["segment"] })
+    const rowOf = (more: ReportNode[]) => {
+      settings.parts[0]!.rows = [
+        { ...first!, with: more.map(({ field }) => ({ field })) },
+      ]
+      return run(sessions.full, settings)
+    }
+    const { parts } = await rowOf(others.slice(0, 3))
+    expect(parts[0]!.rows.length).toBeGreaterThan(1)
+    expect(await refusal(rowOf(others))).toMatchObject({
+      reason: "report-computed-fields",
+      path: "settings.parts.0.rows.0.with.3.field",
+    })
+  })
+
   // За іменем порядок був би зворотний.
   it("a value of an enumeration goes by its name and stands in the order of the metadata", async () => {
     const { parts } = await run(sessions.full, {

@@ -95,7 +95,13 @@ async function formed(
     resolved,
     { now: "" },
     { from: null, to: null },
-    new Map(),
+    new Map(
+      resolved.parts.flatMap(({ document }) =>
+        document === undefined
+          ? []
+          : [[`${document.label} ${document.id}`, "2026-01-01T00:00:00Z"]]
+      )
+    ),
     (statement) => {
       if (!statement.text.includes("count(*)")) return Promise.resolve([])
       sent.push(statement)
@@ -771,6 +777,35 @@ describe("several fields in one row", () => {
     ])
   })
 
+  // Мутація: глибину батька беруть за ключем — він наче не вище за показану дитину.
+  it("a row of two fields stays over a shown row under it", async () => {
+    const { result } = await formed(
+      [
+        {
+          rows: [pair(["company", "item"], { rows: [field("month")] })],
+          filters: [over("2")],
+        },
+      ],
+      [
+        [
+          ["company", "item", "month"],
+          [
+            [{}, "3"],
+            [{ company: A, item: B }, "1"],
+            [{ company: A, item: B, month: JAN }, "3"],
+            [{ company: A, item: B, month: FEB }, "1"],
+            [{ company: A, item: C }, "2"],
+          ],
+        ],
+      ]
+    )
+    expect(sheet(result).rows).toEqual([
+      ["", "", "3"],
+      ["0", "1/2", "1"],
+      ["0.0", `1/2/${JAN}`, "3"],
+    ])
+  })
+
   // Мутація: рівні ріже за групами — база рахувала б і рядок самої компанії.
   it("the database is asked for no level inside a row", async () => {
     const { sent } = await formed(
@@ -966,6 +1001,38 @@ describe("several fields in one row", () => {
     expect(sheet(above.result).rows.slice(1)).toEqual([
       ["0", "7", "notApplicable"],
       ["0.0", "7/2/1", "1"],
+    ])
+
+    // За відбору документа так само й місяць: товар у рядку «Документ, Товар» —
+    // друге його поле.
+    const { result: held } = await formed(
+      [{ rows: [node("month", pair(["recorder", "item"]))] }],
+      [
+        [
+          ["month", "recorder", "item"],
+          [
+            [{}, "1"],
+            [{ month: JAN }, "1"],
+            [{ month: JAN, recorder: R1, item: A }, "1", 1],
+          ],
+        ],
+      ],
+      {
+        filters: [
+          {
+            where: {
+              attribute: field("recorder").field,
+              op: "eq",
+              value: { type: "Document.Sale", id: R1 },
+            },
+          },
+        ],
+      }
+    )
+    expect(sheet(held).rows).toEqual([
+      ["", "", "1"],
+      ["0", JAN, "notApplicable"],
+      ["0.0", `${JAN}/7/1`, "1"],
     ])
   })
 
