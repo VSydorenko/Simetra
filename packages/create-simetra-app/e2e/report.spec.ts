@@ -1128,7 +1128,7 @@ for (const width of [1280, 390])
 
 /** Чистить за собою: збережений варіант бачать і сусідні перевірки. */
 for (const width of [1280, 390])
-  test(`a field behind a reference: found, formed, saved (${width} px)`, async ({
+  test(`a field behind a reference: found, formed, saved, filtered by (${width} px)`, async ({
     app,
     browser,
   }) => {
@@ -1179,6 +1179,27 @@ for (const width of [1280, 390])
       await page.waitForSelector("html[data-hydrated]")
       await form(page)
       await expect.poll(sorted).toEqual(ALL.toSorted())
+
+      // Відбір за тим самим шляхом: значення вибирають із довідника за ним.
+      await page.getByRole("button", { name: "Налаштування…" }).click()
+      await window
+        .locator('[data-action="add-filter"]')
+        .filter({ visible: true })
+        .click()
+      await choice.getByRole("searchbox").fill("країна клієнт")
+      await structure.take("Клієнт.Країна")
+      await window
+        .getByRole("button", { name: /^Клієнт\.Країна: / })
+        .filter({ visible: true })
+        .click()
+      await page
+        .getByRole("combobox", { name: "Клієнт.Країна", exact: true })
+        .fill("Укр")
+      await page.getByRole("option", { name: "Україна" }).click()
+      await page.getByRole("button", { name: "Застосувати" }).click()
+      await window.getByRole("button", { name: "Сформувати" }).click()
+      await expect(window).toHaveCount(0)
+      await expect.poll(sorted).toEqual([...UKRAINE, "Разом|12,000"].toSorted())
       await more("Видалити варіант…")
       await page.getByRole("button", { name: "Видалити", exact: true }).click()
     } finally {
