@@ -180,6 +180,8 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   const items = useMemo(() => structureOf(parts), [parts])
   const item = items.get(chosen) ?? items.get(REPORT_KEY)!
   const choices = useFieldChoices(screen)
+  const of = useReportOf(screen)
+  const options = useTextOptions()
   const faceOf = useStructureFaces(screen, choices, names, parts, refusals)
   // Недописана дата копії ще не дійшла: формувати з попередньою не можна.
   const periodReady = useRef(true)
@@ -433,7 +435,15 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
           choices,
           refusalOf: ({ field }) =>
             field &&
-            fieldRefusal(draft.settings, item.key, inserting, field, message),
+            fieldRefusal(
+              draft.settings,
+              item.key,
+              inserting,
+              field,
+              message,
+              of,
+              options
+            ),
           onTake: ({ field }) => {
             const next = structureWith(parts, item.key, inserting, field!)!
             setDraft(

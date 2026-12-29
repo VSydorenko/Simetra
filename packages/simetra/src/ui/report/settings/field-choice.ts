@@ -7,6 +7,7 @@ import {
   type CatalogEntryAttribute,
   type MetadataRef,
   type ReportFields,
+  type ReportPath,
   type ReportPeriodStep,
   type ReportStandardField,
 } from "simetra/model"
@@ -40,6 +41,8 @@ export interface FieldChoice {
   readonly attribute?: CatalogEntryAttribute | undefined
   /** Whether there is something inside; the period opens its steps. */
   readonly isOpenable: boolean
+  /** The code of the application works the value out: the choice marks it. */
+  readonly isComputed?: true
 }
 
 /** Whether the field is an attribute behind a reference, not a dimension itself. */
@@ -118,20 +121,48 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
       // Назване розробником поле пишуть його `id`: перейменування й заміну
       // оголошення звіт тоді знає.
       field: { field: own?.id ?? key },
+      // Поле з коду — не крок шляху: під межею глибини воно теж видне.
       isOpenable:
-        ids.length < depth &&
         target !== undefined &&
         options.isReadable(target) &&
-        target.attributes.some((one) => isOffered(one)),
+        ((ids.length < depth &&
+          target.attributes.some((one) => isOffered(one))) ||
+          computedAt(key).length > 0),
     }
   }
   /** Реквізит, який можна взяти: групується, не службовий, ціль людина читає. */
   function isOffered(attribute: CatalogEntryAttribute): boolean {
     if (attribute.id === undefined || attribute.service === true) return false
     if (!attributeGroupable(attribute)) return false
+    return isTargetReadable(attribute)
+  }
+  function isTargetReadable(attribute: CatalogEntryAttribute): boolean {
     const target = targetOf(attribute)
     return target === undefined || options.isReadable(target)
   }
+  /** Поля, які рахує код для об'єкта на місці `key`, у порядку оголошення. */
+  function computedAt(key: string) {
+    return report.fields.flatMap((field) => {
+      if (!("computed" in field) || field.computed.of !== key) return []
+      const attribute = columns.get(field.id)
+      return attribute !== undefined && isTargetReadable(attribute)
+        ? [{ field, attribute }]
+        : []
+    })
+  }
+  const computedIn = (parent: FieldChoice): readonly FieldChoice[] =>
+    !parent.isOpenable
+      ? []
+      : computedAt(parent.key).map(({ field, attribute }) => {
+          const title = titleOf(field)
+          return {
+            // Ключ під об'єктом, як у реквізиту: значення стоїть за посиланням.
+            ...{ key: `${parent.key}${WAY}${field.id}`, title, attribute },
+            ...{ way: [...parent.way, title], also: parent.also },
+            ...{ field: { field: field.id }, isOpenable: false },
+            isComputed: true,
+          }
+        })
 
   const period: FieldChoice = {
     ...{ key: standard("period"), title: wordOf("period"), isOpenable: true },
@@ -168,6 +199,7 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
         }
       })
     const ids = parent.key.split(WAY)
+    if (ids.length >= depth) return []
     const target = targetOf(parent.attribute!)!
     return target.attributes.flatMap((attribute) =>
       isOffered(attribute)
@@ -187,8 +219,27 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
     })
     const rank = ({ at, last }: (typeof placed)[number]) =>
       at >= 0 ? at : FIRST.length + 1 + last
-    return placed.sort((a, b) => rank(a) - rank(b)).map(({ one }) => one)
+    return [
+      ...placed.sort((a, b) => rank(a) - rank(b)).map(({ one }) => one),
+      ...computedIn(parent),
+    ]
   }
+  /** Рядок за кроками шляху, вимір серед них. */
+  const walk = (ids: readonly string[], field: string) => {
+    let found = roots.find(({ key }) => key === ids[0] || key === field)
+    for (let i = 2; found !== undefined && i <= ids.length; i++) {
+      const key = ids.slice(0, i).join(WAY)
+      found = insideOf(found).find((one) => one.key === key)
+    }
+    return found
+  }
+  const idsOf = ({
+    root,
+    steps,
+  }: ReportPath<CatalogEntryAttribute>): string[] => [
+    root.id!,
+    ...steps.map((one) => one.attribute.id!),
+  ]
   return {
     roots,
     childrenOf,
@@ -196,19 +247,17 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
       if (step !== undefined)
         return insideOf(period).find((one) => one.field?.step === step)
       const path = columns.path(field)
-      // Поля, яке рахує код, серед реквізитів об'єкта немає.
-      if ("of" in path) return undefined
-      // Документ шляху не має, а зветься своїм `id`.
-      const ids =
-        "refused" in path || path.root.id === undefined
-          ? [field]
-          : [path.root.id, ...path.steps.map((one) => one.attribute.id!)]
-      let found = roots.find(({ key }) => key === ids[0] || key === field)
-      for (let i = 2; found !== undefined && i <= ids.length; i++) {
-        const key = ids.slice(0, i).join(WAY)
-        found = insideOf(found).find((one) => one.key === key)
+      if ("of" in path) {
+        const owner = walk(idsOf(path.of), field)
+        return (
+          owner && computedIn(owner).find((one) => one.field!.field === field)
+        )
       }
-      return found
+      // Документ шляху не має, а зветься своїм `id`.
+      return walk(
+        "refused" in path || path.root.id === undefined ? [field] : idsOf(path),
+        field
+      )
     },
   }
 }

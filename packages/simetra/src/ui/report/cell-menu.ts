@@ -48,7 +48,7 @@ import { actionColumns, fieldTitle } from "./report-fields"
 import type { ReportCellInfo, ReportCellKey } from "./report-items"
 import type { ReportSheetProps } from "./report-sheet"
 import { shownRows } from "./screen-filters"
-import { fieldRefusal } from "./settings/field-refusal"
+import { computedLimit, fieldRefusal } from "./settings/field-refusal"
 import { OtherField } from "./settings/other-field"
 import { STYLE_WORDS, type RuleStart } from "./settings/rules-tab"
 import {
@@ -353,7 +353,15 @@ export function useCellMenu(
         ...["parts", part, "rows"],
         ...reportNodePath(node),
       ])
-      const why = fieldRefusal(settings, key, "inside", group, message)
+      const why = fieldRefusal(
+        settings,
+        key,
+        "inside",
+        group,
+        message,
+        context,
+        context.options
+      )
       if (why !== undefined) return why
       if (insideAt(press).includes(reportGroupKey(group)))
         return message("report.twiceInside")
@@ -361,9 +369,20 @@ export function useCellMenu(
     const used = by === "drill" ? press.path : usedAt(press)
     if (!isLeft(group, used, heldBy(press))) return message("report.heldField")
     const result = (by === "drill" ? drillBy : groupBy)(press, group)
-    return "refused" in result || isRefused(result.settings)
-      ? message("report.refused")
-      : undefined
+    if ("refused" in result) return message("report.refused")
+    // Відбори клітинки й нова група разом бувають понад межу полів із коду.
+    const beyond = computedLimit(
+      applied!.settings,
+      result.settings,
+      group,
+      message,
+      context,
+      context.options
+    )
+    return (
+      beyond ??
+      (isRefused(result.settings) ? message("report.refused") : undefined)
+    )
   }
 
   const actionsOf = (press: SheetPress): SheetMenuItem[] => {

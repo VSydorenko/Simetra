@@ -603,7 +603,7 @@ describe("no numbers", () => {
     [
       "command.invalid",
       "report-computed-fields",
-      "The application can work out at most 4 different fields in one report, and “buyer.Segment” is one more.",
+      "A report takes at most 4 different fields added by the developer, and “buyer.Segment” is one more.",
     ],
     [
       "command.internal",

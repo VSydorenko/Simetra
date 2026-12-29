@@ -109,20 +109,29 @@ export function FieldWindow(props: {
     const one = at.get(key)!
     const words = isSearch ? wayText(one) : one.title
     const why = one.field === undefined ? undefined : refusalOf(one)
+    const mark = one.isComputed ? message("report.addedByDeveloper") : undefined
+    const title = createElement(
+      "span",
+      { key: "name", className: "simetra-tree__name" },
+      words
+    )
     return {
-      // Причину чути разом із назвою: вимкнений рядок теж дістає фокус.
-      name: why === undefined ? words : `${words}. ${why}`,
+      // Позначку й причину чути разом із назвою: вимкнений рядок теж дістає фокус.
+      name: [words, mark, why].filter((one) => one !== undefined).join(". "),
       content: [
         createElement(
           "span",
           { key: "sign", className: "simetra-fields__sign" },
           fieldSign(one)
         ),
-        createElement(
-          "span",
-          { key: "name", className: "simetra-tree__name" },
-          words
-        ),
+        mark === undefined
+          ? title
+          : createElement(
+              "span",
+              { key: "words", className: "simetra-fields__words" },
+              title,
+              createElement("span", { className: "simetra-fields__mark" }, mark)
+            ),
       ],
       isOpenable: !isSearch && one.isOpenable,
       isDisabled: why !== undefined,
