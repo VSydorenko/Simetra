@@ -132,7 +132,11 @@ function standardColumns(
       notNull: false,
       ref: "self",
       indexed: true,
-      title: { uk: "Батьківський елемент", en: "Parent item" },
+      // Елемент із групами стоїть лише в групі, тож так поле і зветься.
+      title:
+        catalog.hierarchyType === "FoldersAndItems"
+          ? { uk: "Група", en: "Folder" }
+          : { uk: "Батьківський елемент", en: "Parent item" },
     })
   }
   if (catalog.hierarchyType === "FoldersAndItems") {

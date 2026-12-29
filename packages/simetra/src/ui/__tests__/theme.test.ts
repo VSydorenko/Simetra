@@ -23,6 +23,8 @@ const SET_BY_BASE_UI = [
   "--anchor-height",
   "--transform-origin",
 ]
+/** Змінні, які ставить на свій рядок сам `primitives/tree.ts`. */
+const SET_BY_TREE = ["--tree-level"]
 
 const theme = read("styles/theme.css")
 const declared = new Set(
@@ -56,7 +58,9 @@ describe("тема", () => {
     })
     expect(
       uses.filter(
-        (u) => !declared.has(u.name) && !SET_BY_BASE_UI.includes(u.name)
+        (u) =>
+          !declared.has(u.name) &&
+          ![...SET_BY_BASE_UI, ...SET_BY_TREE].includes(u.name)
       )
     ).toEqual([])
   })

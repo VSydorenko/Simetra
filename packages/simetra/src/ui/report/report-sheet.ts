@@ -553,7 +553,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
               createElement(PartTable, {
                 key: part.key,
                 part,
-                label: part.caption ?? props.label,
+                label: part.name ?? props.label,
                 about: props.aboutPart?.(part),
                 rows: shown[at]!,
                 names: nameColumns(part),
@@ -630,6 +630,12 @@ function PartTable(props: PartTableProps): ReactElement {
   // У порожній частині згортати нічого, тож і поля немає.
   const gutter = part.depth > 1 && !part.isEmpty
   const width = (gutter ? 1 : 0) + names + part.columns.length
+  /** Що стоїть над таблицею: своя назва, показник і відбір, який діє лише тут. */
+  const caption: readonly ReactNode[] = [
+    part.title && createElement("strong", null, part.title),
+    part.onlyMeasure,
+    props.about,
+  ].filter((one) => one !== undefined && one !== null && one !== "")
   /** Рядок зі словами на місці чисел: під назвами й числами, а не під рівнями. */
   const words = (key: "report.empty" | "report.noRowPasses") =>
     createElement(
@@ -675,7 +681,8 @@ function PartTable(props: PartTableProps): ReactElement {
       "data-empty": part.isEmpty ? "" : undefined,
       onFocus,
     },
-    part.caption === undefined && !props.about
+    // Список без своєї назви заголовка не має: його поля називає шапка.
+    caption.length === 0
       ? null
       : createElement(
           "caption",
@@ -683,11 +690,9 @@ function PartTable(props: PartTableProps): ReactElement {
           createElement(
             "span",
             null,
-            part.isTitled
-              ? createElement("strong", null, part.caption)
-              : part.caption,
-            part.caption !== undefined && props.about ? " · " : null,
-            props.about
+            caption.map((one, i) =>
+              createElement(Fragment, { key: i }, i > 0 ? " · " : null, one)
+            )
           )
         ),
     createElement(

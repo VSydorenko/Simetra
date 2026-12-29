@@ -169,9 +169,9 @@ describe("fields side by side inside a field", () => {
 })
 
 describe("a table", () => {
-  it("one measure: a caption, the columns by name, their total last", () => {
+  it("one measure: it stands over the table, the columns by name, their total last", () => {
     const sheet = make(part([[CLIENT]], [[STORE]], [SUM]))
-    expect(sheet.caption).toBe("Sum")
+    expect(sheet.onlyMeasure).toBe("Sum")
     expect(sheet.columns.map(({ over }) => over)).toEqual([
       ...["North", "South", "Total"],
     ])
@@ -187,7 +187,7 @@ describe("a table", () => {
   it("two levels and two measures: a tree over the measures, a total after its children", () => {
     const sales = SALES.filter(([client]) => client === "Master")
     const sheet = make(part([[CLIENT]], [[STORE, PRODUCT]], undefined, sales))
-    expect(sheet.caption).toBeUndefined()
+    expect(sheet.onlyMeasure).toBeUndefined()
     expect(headOf(sheet)).toEqual([
       ["North 4×1", "South 6×1", "Total 2×2"],
       ["Anchor 2×1", "Total 2×1", "Anchor 2×1", "Bolt 2×1", "Total 2×1"],
@@ -236,7 +236,7 @@ describe("the name of a part", () => {
       parts.map(({ settings }) => settings),
       parts.map(({ result }) => result),
       context()
-    ).map(({ caption }) => caption)
+    ).map(({ name }) => name)
 
   it("a single part is named by the report; a table names its only measure", () => {
     expect(names(part([[CLIENT]]))).toEqual([undefined])
@@ -266,6 +266,30 @@ describe("the name of a part", () => {
       "Store",
     ])
   })
+})
+
+// Мутації: назва за полями стоїть над списком; показника біля назви немає.
+it("over a table stand its own title and its only measure; a list has a title alone", () => {
+  const over = (title: string | undefined, made: ReturnType<typeof part>) => {
+    const settings =
+      title === undefined ? made.settings : { ...made.settings, title }
+    const other = part([[STORE]])
+    const [sheet] = sheetParts(
+      [settings, other.settings],
+      [made.result, other.result],
+      context()
+    )
+    return [sheet!.title, sheet!.onlyMeasure]
+  }
+  const list = part([[CLIENT]], [], [SUM])
+  const table = part([[CLIENT]], [[STORE]], [SUM])
+  const wide = part([[CLIENT]], [[STORE]], [QUANTITY, SUM])
+  expect(over(undefined, list)).toEqual([undefined, undefined])
+  expect(over("Mine", list)).toEqual(["Mine", undefined])
+  expect(over(undefined, table)).toEqual([undefined, "Sum"])
+  expect(over("Mine", table)).toEqual(["Mine", "Sum"])
+  // Кілька показників називає шапка.
+  expect(over("Mine", wide)).toEqual(["Mine", undefined])
 })
 
 describe("the title of a part", () => {

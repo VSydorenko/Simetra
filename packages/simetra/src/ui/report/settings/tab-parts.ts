@@ -2,9 +2,11 @@ import {
   createElement,
   Fragment,
   useId,
+  useMemo,
   type ReactElement,
   type ReactNode,
 } from "react"
+import { useCanEach } from "simetra/data/react"
 import type { ReportDrillGroup } from "simetra/model"
 import { useTextOptions, useTexts } from "../../messages"
 import { useCatalogIndex, useTimeZone } from "../../catalog"
@@ -15,19 +17,45 @@ import type { ReportScreen } from "../use-report-screen"
 import type { SettingsDraft } from "./settings-draft"
 import type { SettingsTabProps } from "./settings-tabs"
 
-/** Назви полів і груп звіту мовою інтерфейсу. */
-export function useGroupTitles({ entry }: ReportScreen) {
+/**
+ * The report for the words of the window: a field behind an object closed to the
+ * person is called unavailable. Known limitation: an object with a scope counts as
+ * readable, for a report covers every scope and the screen does not know them.
+ */
+export function useReportOf({ entry }: Pick<ReportScreen, "entry">) {
   const catalog = useCatalogIndex()
-  const options = useTextOptions()
-  return (group: ReportDrillGroup) =>
-    fieldTitle({ report: entry, catalog }, group, options)
+  const objects = useMemo(() => [...catalog.byId.values()], [catalog])
+  const answers = useCanEach(
+    "read",
+    objects.map(({ kind, name }) => ({ object: `${kind}.${name}` }))
+  )
+  return useMemo(() => {
+    // «Ще невідомо» — не «заборонено»: закритий лише об'єкт без жодного права.
+    const closed = new Set(
+      objects.flatMap(({ id }, i) => (answers[i] === "denied" ? id : []))
+    )
+    return {
+      ...{ report: entry, catalog },
+      isReadable: ({ id }: { readonly id: string }) => !closed.has(id),
+    }
+  }, [entry, catalog, objects, answers])
 }
+
+/** Назви полів і груп звіту мовою інтерфейсу. */
+export function useGroupTitles(screen: Pick<ReportScreen, "entry">) {
+  const of = useReportOf(screen)
+  const options = useTextOptions()
+  return (group: ReportDrillGroup) => fieldTitle(of, group, options)
+}
+
+// Назва двох недоступних полів одне в одному: справжня частина такої не має.
+const NOWHERE = { field: "", rows: [{ field: "" }] }
 
 /** How the window calls a table. */
 export interface TableName {
   /** As over the sheet; the only one of a report may have none. */
   readonly name: string | undefined
-  /** With what it is: a list or a table. */
+  /** With what it is, also of the only one: a list or a table and its fields. */
   readonly title: string
 }
 
@@ -36,16 +64,19 @@ export interface TableName {
  * are not in them, and a table without any group is called new.
  */
 export function useTableNames(
-  { entry, titleOf }: ReportScreen,
+  { entry, titleOf }: Pick<ReportScreen, "entry" | "titleOf">,
   { settings }: SettingsDraft
 ): readonly TableName[] {
   const { message } = useTexts()
-  const catalog = useCatalogIndex()
+  const of = useReportOf({ entry })
   const options = { ...useTextOptions(), timezone: useTimeZone() }
   const parts = partsOf(settings)
-  const names = partNames(parts, {
-    ...{ report: entry, catalog, title: titleOf, options },
-  })
+  const words = { ...of, title: titleOf, options }
+  const names = partNames(parts, words)
+  // Єдину частину над аркушем називає сам звіт, а в дереві назва потрібна й їй:
+  // її дає сусідство з частиною, схожої на яку не буває.
+  const alone = (part: (typeof parts)[number]) =>
+    partNames([part, { rows: [NOWHERE], measures: [] }], words)[0]!
   let fresh = 0
   return settings.parts.map(({ rows, cols, title }, i) => {
     const isNew = !title && cols?.length === 0 && rows.length === 0
@@ -56,7 +87,7 @@ export function useTableNames(
     }
     const kind = message(cols === undefined ? "report.list" : "report.table")
     const name = names[i]
-    return { name, title: name === undefined ? kind : `${kind}: ${name}` }
+    return { name, title: `${kind}: ${name ?? alone(parts[i]!)}` }
   })
 }
 
