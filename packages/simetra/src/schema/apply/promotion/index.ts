@@ -7,6 +7,8 @@ export {
 } from "./transition"
 export {
   addedColumns,
+  isTableOf,
+  ordered,
   renameIntent,
   withFreedColumns,
   withTempNames,

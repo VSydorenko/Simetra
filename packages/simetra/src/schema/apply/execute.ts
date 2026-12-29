@@ -320,8 +320,12 @@ const ORIGIN_ORDER = [
  * Блок кроку: крок заповнення стоїть усередині блоку двигуна, перед кроком,
  * що робить його колонку `NOT NULL` (платформна спека §6.6).
  */
-const blockOf = (s: PlanStep): (typeof ORIGIN_ORDER)[number] =>
-  s.origin === "backfill" ? "engine" : s.origin
+const blockOf = (s: PlanStep): (typeof ORIGIN_ORDER)[number] => {
+  // Раннер блоку групи ще не має: без відмови її кроки мовчки не виконались би
+  if (s.origin === "group")
+    throw new Error("the runner has no block for group steps yet")
+  return s.origin === "backfill" ? "engine" : s.origin
+}
 
 /**
  * `LOCK TABLE` на таблиці, що зникла (`42P01`) чи змінила вид (`42809`) після

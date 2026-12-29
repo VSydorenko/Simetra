@@ -128,6 +128,19 @@ export {
   type RenameIntent,
   type TransitionVerdict,
 } from "./promotion"
+export {
+  buildGroupMove,
+  groupMoveSteps,
+  type DeferredColumn,
+  type GroupDescription,
+  type GroupJoin,
+  type GroupMove,
+  type GroupMoveInput,
+  type GroupMoveResult,
+  type GroupTable,
+  type GroupTableDescription,
+  type OwnerScope,
+} from "./group-move"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"
 export {
   BACKFILL_SETTINGS,

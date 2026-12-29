@@ -59,7 +59,7 @@ const qualified = (schema: string, name: string): string =>
  * сам перейменовується, звільняється раніше. Цикл (обмін) розривається
  * тимчасовим ім'ям — воно до кінця наміру знову зникає.
  */
-function ordered<T extends Rename>(
+export function ordered<T extends Rename>(
   renames: readonly T[],
   temp: () => string
 ): Move<T>[] {
@@ -230,7 +230,7 @@ export function addedColumns(
  * Таблиця одиниці в бажаному стані — за ідентичністю: основна таблиця
  * об'єкта чи таблиця його ТЧ, без похідних частин.
  */
-function isTableOf(
+export function isTableOf(
   table: PhysicalSnapshot["tables"][number],
   id: string
 ): boolean {
