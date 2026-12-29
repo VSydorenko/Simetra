@@ -2,8 +2,8 @@ import {
   CommandFailure,
   FILLING_WITHOUT_MODULES,
   FILL_CHANGED_MAX,
-  TABULAR_LINES_MAX,
   LIMIT_REASONS,
+  TABULAR_LINES_MAX,
   dayWithoutTime,
   decodeValues,
   encodeAttributeValue,
@@ -249,15 +249,6 @@ function prepareFill(state: RuntimeState, raw: unknown): PreparedFill {
     ...(values === undefined ? {} : { values }),
     ...(tabularSections === undefined ? {} : { tabularSections }),
   }
-  // Чернетка `fill` не проходить схеми операції, а відмова мусить бути та сама.
-  const tooLong = Object.entries(tabularSections ?? {}).find(
-    ([, rows]) => rows.length > TABULAR_LINES_MAX
-  )
-  if (tooLong !== undefined)
-    refuse({
-      ...invalid(tooLong[0], "attribute"),
-      reason: LIMIT_REASONS.tabularTooLarge,
-    })
   if (createsRoot(object, op) && tabularSections !== undefined)
     refuse(invalid("tabularSections"))
   const content = contentOf(object, op, op)
