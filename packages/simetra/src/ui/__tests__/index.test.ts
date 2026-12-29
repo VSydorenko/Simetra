@@ -160,7 +160,6 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "listQuery",
     "preloadListColumns",
     "preloadRegisterColumns",
-    "refPresentation",
     "registerQuery",
     "useBasedOnOffers",
     "useCardTitle",

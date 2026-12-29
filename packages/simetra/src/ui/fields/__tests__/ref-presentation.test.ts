@@ -1,21 +1,10 @@
-import type { RowView } from "simetra/data/react"
 import { describe, expect, it } from "vitest"
 import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
-import { refPresentation } from "../ref-presentation"
+import { valuesPresentation } from "../ref-presentation"
 
-const KEY = "00000000-0000-4000-8000-0000000000aa"
-const row = (values: Record<string, unknown>): RowView => ({
-  key: KEY,
-  version: 1,
-  values,
-  state: "synced",
-  stale: false,
-  staleFields: [],
-  fields: {},
-})
 // Власні реквізити `description` і `code` є завжди: рішення за `presentation`.
 const target = (attribute?: string) =>
   catalogEntry({
@@ -25,14 +14,14 @@ const target = (attribute?: string) =>
     presentation: attribute === undefined ? undefined : { attribute },
   })
 
-describe("refPresentation", () => {
+describe("valuesPresentation", () => {
   it.each([
     ["description", target("description"), "Acme"],
     ["code", target("code"), "C-1"],
-    ["ключ (власний description не береться)", target(), KEY],
+    ["немає (власний description не береться)", target(), undefined],
   ])("основне представлення: %s", (_, entry, expected) => {
     expect(
-      refPresentation(row({ description: "Acme", code: "C-1" }), entry)
+      valuesPresentation({ description: "Acme", code: "C-1" }, entry)
     ).toBe(expected)
   })
 
@@ -43,23 +32,15 @@ describe("refPresentation", () => {
     [1234567, "1234567"],
     [9007199254740993n, "9007199254740993"],
   ])("числове представлення %s — точний текст", (code, expected) => {
-    expect(refPresentation(row({ code }), target("code"))).toBe(expected)
+    expect(valuesPresentation({ code }, target("code"))).toBe(expected)
   })
 
-  it("порожнє основне значення — ключ", () => {
-    expect(
-      refPresentation(
-        row({ description: "", code: "C-1" }),
-        target("description")
-      )
-    ).toBe(KEY)
-    expect(refPresentation(row({ code: null }), target("code"))).toBe(KEY)
-  })
-
-  it("рядок, якого немає чи прибрано, — порожній текст", () => {
-    expect(refPresentation(null, target("description"))).toBe("")
-    expect(
-      refPresentation({ key: KEY, state: "removed" }, target("description"))
-    ).toBe("")
-  })
+  it.each([[""], ["  "], [" \n\t"], [null], [undefined]])(
+    "порожнє основне значення %j — назви немає",
+    (description) => {
+      expect(
+        valuesPresentation({ description, code: "C-1" }, target("description"))
+      ).toBeUndefined()
+    }
+  )
 })

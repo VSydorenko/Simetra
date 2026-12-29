@@ -101,7 +101,7 @@ export const catalogSchema = z
       .default(DEFAULT_MAIN_PRESENTATION)
       .meta({
         description:
-          "Which standard attribute represents an item in lists and references.",
+          "Which standard attribute represents an item in lists and references. In a catalog with storage Description has no effect: a row is named by its file name, also when it has a description.",
       }),
     predefinedItems: z
       .array(

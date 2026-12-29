@@ -72,6 +72,7 @@ import {
 import { cookieHeader, send } from "./http"
 import { documentTemplate } from "./document-overlay"
 import { momentTemplate } from "./moment-overlay"
+import { recordNamesTemplate } from "./record-names-overlay"
 import { removeCopies, viteBuild } from "./template-copy"
 
 export { TEMPLATE }
@@ -114,7 +115,7 @@ export interface App {
   /**
    * Сховище файлів прогону: бакет `run-<тег>` на Garage стека, прив'язаний до
    * бази (`files:bind`), клієнт S3 тестів і вхід адміністратора (`markDeletion`
-   * через `dataFn`). Є лише у воркері з опцією `files` (`files.spec`).
+   * через `dataFn`). Є лише у воркері з опцією `files`.
    */
   files?: { bucket: string; s3: S3ClientLike; admin: TestUser }
   /** Оточення основного сервера: запуск ще одного з однією зміненою змінною. */
@@ -627,18 +628,23 @@ export const test = base.extend<
     files: boolean
     moment: boolean
     document: boolean
+    recordNames: boolean
   }
 >({
   // Опція воркера: `test.use({ signals: true })` у файлі дає окремий воркер
   // (і окрему базу, сервер, Centrifugo) лише для цієї специфікації
   signals: [false, { scope: "worker", option: true }],
   // Так само `test.use({ files: true })`: бакет прогону один на тег, тож
-  // сховище має рівно один воркер — `files.spec`
+  // сховище тримає один воркер за раз: `files.spec` і `record-names.spec`
+  // мають його по черзі
   files: [false, { scope: "worker", option: true }],
   // `test.use({ moment: true })`: застосунок — накладка з реквізитом `DateTime`
   moment: [false, { scope: "worker", option: true }],
   // `test.use({ document: true })`: застосунок — накладка з документом `Order`
   document: [false, { scope: "worker", option: true }],
+  // `test.use({ recordNames: true })`: накладка з екранами файлів і посиланнями
+  // клієнта на файл та іншого клієнта
+  recordNames: [false, { scope: "worker", option: true }],
   browser: [
     async ({ browser }, use) => {
       reportPageErrors(browser)
@@ -647,7 +653,11 @@ export const test = base.extend<
     { scope: "worker" },
   ],
   app: [
-    async ({ signals, files, moment, document }, use, workerInfo) => {
+    async (
+      { signals, files, moment, document, recordNames },
+      use,
+      workerInfo
+    ) => {
       const earlier = knownFailure()
       if (earlier !== undefined)
         throw new Error(`the e2e setup failed earlier in this run:\n${earlier}`)
@@ -661,7 +671,9 @@ export const test = base.extend<
             ? () => documentTemplate()
             : moment
               ? momentTemplate
-              : undefined
+              : recordNames
+                ? recordNamesTemplate
+                : undefined
           app = await bringUp(kind, signals, files, overlay, cleanups)
         } catch (error) {
           recordFailure(error)

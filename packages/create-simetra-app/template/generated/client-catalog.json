@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "30aa5fc7b2a6b0ab2a911ebd7adabde94ce3ddaadc7b4e16d99076824c0ccc17",
+  "snapshotHash": "5d0fccb4f54856fb4e9defb58ccdafd0fdcfc180258c58a92fd6645d524417a4",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -2467,12 +2467,13 @@
         "readBoundary": []
       },
       "presentation": {
-        "attribute": "description"
+        "attribute": "fileName"
       },
       "search": {
         "fields": [
-          "description",
-          "code"
+          "fileName",
+          "code",
+          "description"
         ],
         "mode": "contains"
       },
@@ -2535,7 +2536,7 @@
           "notNull": true,
           "insert": true,
           "update": true,
-          "maxBytes": 65536
+          "maxBytes": 1024
         },
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#fileSize",
@@ -5391,7 +5392,7 @@
         "list": {
           "sort": [
             {
-              "attribute": "0513fe36-2f37-4391-b46b-501e21bb5730#description",
+              "attribute": "0513fe36-2f37-4391-b46b-501e21bb5730#fileName",
               "direction": "asc"
             }
           ]

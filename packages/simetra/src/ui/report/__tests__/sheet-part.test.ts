@@ -345,9 +345,9 @@ describe("a cell", () => {
       row.node.length === 0 ? row : { ...row, key: [value] }
     )
     const gone = { ...made, result: { ...made.result, rows } }
-    // Без назви лишається ключ, поза каталогом відкрити нема чого.
+    // Поза каталогом ні назви, ні чого відкрити.
     expect(make(gone).rows[0]!.groups).toEqual([
-      { type: "ref", label: "x", target: null },
+      { type: "ref", label: "no access", target: null },
     ])
   })
 

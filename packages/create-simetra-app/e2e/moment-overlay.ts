@@ -2,27 +2,10 @@
 // `Contract` (перший відкривається вікном, другий панеллю) і пояс проєкту, відмінний від поясу сервера й браузера. Мова — українська:
 // шаблон комітиться англійським, а перший кадр має збігтися в обох. Реквізиту
 // такого шаблон не має, тож накладка — його копія з правкою файлів метаданих.
-import { overlayTemplate } from "./template-overlay"
+import { overlayTemplate, withAttribute } from "./template-overlay"
 
 /** Пояс проєкту накладки. */
 export const PROJECT_ZONE = "Europe/Kyiv"
-
-interface Shown {
-  form: { elements: readonly { children: readonly object[] }[] }
-  list: { columns: readonly string[] }
-}
-
-/** Поле в кінці першої групи форми й колонка в кінці списку. */
-const withAttribute = (presentation: unknown, attribute: string) => {
-  const { form, list, ...rest } = presentation as Shown
-  const [first, ...others] = form.elements
-  const children = [...first!.children, { type: "field", attribute }]
-  return {
-    ...rest,
-    form: { ...form, elements: [{ ...first, children }, ...others] },
-    list: { ...list, columns: [...list.columns, attribute] },
-  }
-}
 
 /** Метадані об'єкта з реквізитом `dueAt`. */
 const withDueAt =

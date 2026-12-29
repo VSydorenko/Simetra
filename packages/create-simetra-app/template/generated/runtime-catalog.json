@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "30aa5fc7b2a6b0ab2a911ebd7adabde94ce3ddaadc7b4e16d99076824c0ccc17",
+  "snapshotHash": "5d0fccb4f54856fb4e9defb58ccdafd0fdcfc180258c58a92fd6645d524417a4",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -2889,12 +2889,13 @@
         "readBoundary": []
       },
       "presentation": {
-        "attribute": "description"
+        "attribute": "fileName"
       },
       "search": {
         "fields": [
-          "description",
-          "code"
+          "fileName",
+          "code",
+          "description"
         ],
         "mode": "contains"
       },
@@ -2933,7 +2934,6 @@
           "maxLength": 150,
           "insert": true,
           "update": true,
-          "search": "description_search",
           "title": {
             "uk": "Найменування",
             "en": "Description"
@@ -2966,7 +2966,8 @@
           "notNull": true,
           "insert": true,
           "update": true,
-          "maxBytes": 65536,
+          "maxBytes": 1024,
+          "search": "file_name_search",
           "title": {
             "uk": "Ім'я файлу",
             "en": "File name"

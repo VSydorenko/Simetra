@@ -6,6 +6,7 @@
 // `maxBytes` об'єкта, а пам'ять процесу — ліміти host-а (Р-ПГ5Б-12).
 import {
   CommandFailure,
+  encodeAttributeValue,
   fileObjectKey,
   thrownFate,
   type RuntimeCatalog,
@@ -193,6 +194,24 @@ export async function handleFileUpload(request: Request): Promise<Response> {
       throw error
     }
     if (limits === null) return routeRefusal(request, 403, "file-forbidden")
+    // Ім'я понад межу реквізиту `attachFile` відхилив би вже після `put`:
+    // судимо до байтів, тією самою функцією й з тим самим шляхом
+    const nameAttribute = object.attributes.find(
+      (a) => a.column === FILE_NAME_COLUMN
+    )
+    if (nameAttribute !== undefined) {
+      const name = encodeAttributeValue(
+        nameAttribute,
+        header.name,
+        "name",
+        "structural",
+        { maxBytes: true }
+      )
+      if ("error" in name) {
+        const failure = new CommandFailure({ ...name.error, object: ref })
+        return commandFailureResponse(runtime.catalog, failure, requestId)
+      }
+    }
 
     const contentType = contentTypeOf(request)
     if (contentType === undefined || !limits.mediaTypes.includes(contentType)) {

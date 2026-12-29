@@ -234,7 +234,13 @@ export function groupWords(
         const object = ref && `${ref.kind}.${ref.name}`
         const entry = object === null ? undefined : catalog.byRef.get(object)
         if (object === null || entry === undefined)
-          return { type: "ref", label: presentation ?? key, target: null }
+          return {
+            type: "ref",
+            label: presentation?.trim()
+              ? presentation
+              : resolveText("value.missing.unavailable", options),
+            target: null,
+          }
         const ofPair = attributes.get(field)?.pair !== undefined
         return {
           type: "ref",

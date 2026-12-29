@@ -232,7 +232,7 @@
     },
     "mainPresentation": {
       "default": "Description",
-      "description": "Which standard attribute represents an item in lists and references.",
+      "description": "Which standard attribute represents an item in lists and references. In a catalog with storage Description has no effect: a row is named by its file name, also when it has a description.",
       "type": "string",
       "enum": [
         "Code",

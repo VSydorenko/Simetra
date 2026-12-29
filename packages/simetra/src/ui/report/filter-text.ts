@@ -4,10 +4,11 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
-import type {
-  CatalogEntryAttribute,
-  Filter,
-  FilterOperator,
+import {
+  UUID_TEXT,
+  type CatalogEntryAttribute,
+  type Filter,
+  type FilterOperator,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
@@ -45,6 +46,15 @@ export function FilterText(props: {
 }): ReactElement {
   const { message } = useTexts()
   const { fieldOf } = props
+  // Поле, якого каталог не знає: число й дату показуємо як є, а ключ людині
+  // нічого не каже.
+  const plain = (values: readonly unknown[]) =>
+    values
+      .map((value) => String(value))
+      .map((text) =>
+        UUID_TEXT.test(text) ? message("value.missing.unavailable") : text
+      )
+      .join(", ")
   const catalog = useCatalogIndex()
   const textOf = (node: Filter, inner: boolean): ReactNode => {
     const other = exceptOf(node)
@@ -55,7 +65,7 @@ export function FilterText(props: {
         null,
         `${title}: ${message("filter.except")} `,
         attribute === undefined
-          ? other.values.map(String).join(", ")
+          ? plain(other.values)
           : createElement(ValueList, {
               ...{ attribute, values: other.values, rowScope: null },
             })
@@ -106,7 +116,7 @@ export function FilterText(props: {
       `${title} ${message(WORDS[op])}`,
       values.length === 0 ? null : " ",
       attribute === undefined
-        ? values.map(String).join(", ")
+        ? plain(values)
         : isPairs
           ? [
               pairs.slice(0, NAMES).map(({ attribute: of, value: id }, i) =>

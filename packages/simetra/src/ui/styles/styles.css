@@ -169,6 +169,11 @@
     opacity: 1;
   }
 
+  /* Слова замість назви обраного: поле заповнене й порожнім не виглядає. */
+  .simetra-combobox > .simetra-input::placeholder {
+    color: var(--color-text);
+  }
+
   .simetra-input[data-numeric] {
     font-variant-numeric: tabular-nums;
     text-align: end;
@@ -611,6 +616,28 @@
     margin-block: auto;
     color: var(--color-text-tertiary);
     pointer-events: none;
+  }
+
+  /*
+   * Перелік не ширший за своє поле: довга назва розсунула б його на всю сторінку.
+   * У вузькій клітинці таблиці він лишається читабельним.
+   */
+  .simetra-combobox__popup {
+    max-width: min(
+      var(--available-width),
+      max(var(--anchor-width), calc(var(--spacing) * 80))
+    );
+  }
+
+  /*
+   * Довгі назви часто різняться лише кінцем, а на дотику підказки немає: рядків
+   * кілька, а не один.
+   */
+  .simetra-combobox__popup .simetra-select__text {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
   }
 
   /* Стан пошуку в переліку; без тексту місця не займає */

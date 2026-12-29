@@ -2177,6 +2177,23 @@ describe("buildRuntimeCatalog: storage", () => {
     ).toEqual(storage)
   })
 
+  it("names a row by its file name in both catalogs, with the limit of the name", async () => {
+    const storedModel = await modelWithRegion({ [REGION_FILE]: { storage } })
+    const stored = buildRuntimeCatalog(storedModel)
+    for (const { objects } of [
+      stored,
+      buildClientCatalog(stored, storedModel),
+    ]) {
+      const region = objects.find((o) => o.name === "Region")!
+      expect(region.presentation?.attribute).toBe("fileName")
+      expect(
+        region.attributes.find((a) => a.name === "fileName")?.maxBytes
+      ).toBe(1024)
+    }
+    const found = stored.objects.find((o) => o.name === "Region")
+    expect(found?.search?.fields).toEqual(["fileName", "code", "description"])
+  })
+
   it("moves snapshotHash, so a client with the old limits is stale", async () => {
     const stored = await withRegion({ [REGION_FILE]: { storage } })
     const bigger = await withRegion({

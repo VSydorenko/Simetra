@@ -317,7 +317,11 @@ describe("standard columns", () => {
       physicalName: "file_name",
       type: { type: "Text" },
       notNull: true,
+      // Порядок списку файлів — за іменем файлу, а не за найменуванням
+      indexed: true,
+      maxBytes: 1024,
     })
+    expect(column(withStorage, "description")?.indexed).toBeUndefined()
     expect(column(withStorage, "fileSize")).toMatchObject({
       physicalName: "file_size",
       type: { type: "BigInt" },

@@ -1,46 +1,55 @@
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import type { RowView, UseRowResult, UseRowsResult } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
-import { refPresentation } from "./ref-presentation"
+import { titleOf, useRefTitle, type RecordTitle } from "../record-title"
 
 /**
- * The target of a reference as its host knows it: its row, `null` — the
- * read of the host brought none, `"reading"` — the host's own read of it is
- * still on the way, or `"absent"` — the host reads all its targets and has no
- * such row. Under `null` the field reads the target itself, under the last two
+ * The target of a reference as its host knows it: its row, `null` — the read of
+ * the host brought none, or the title of the target, when the host reads its
+ * targets itself. Under `null` the field reads the target itself, under a title
  * it never does.
  */
-export type HostTarget = RowView | null | "reading" | "absent"
+export type HostTarget = RowView | null | RecordTitle
 
 /**
- * The text of a filled reference, one rule for the field, the read-only view
- * and the list: the presentation of the target row, the key when the row is
- * missing, hidden or removed, and nothing while the target is being read.
+ * The title of a reference by what its host knows of the target, one rule for the
+ * field, the read-only view and the list. The states are those of `titleOf`, so
+ * the key of the target is in none of them.
  */
-export function refLabel(
-  key: string,
+export function useTargetTitle(): (
   target: HostTarget,
   entry: CatalogEntry
-): string {
-  if (target === "reading") return ""
-  if (target === "absent") return key
-  // Відсутній і видалений рядок представлення не мають; схований дає ключ сам.
-  return refPresentation(target, entry) || key
+) => RecordTitle {
+  const title = useRefTitle()
+  return useCallback(
+    (target, entry) =>
+      target !== null && !("key" in target)
+        ? target
+        : titleOf(
+            { row: target ?? undefined, read: "read", isStale: false },
+            entry,
+            title
+          ),
+    [title]
+  )
 }
 
 /**
- * Whether a `null` in the `refs` of the view still means "not read yet". The
+ * What a `null` in the `refs` of the view means: `read` — there is no such row to
+ * show, `reading` — not read yet, `failed` — the first read did not succeed. The
  * first read carries rows ahead of their targets; later re-reads do not count,
- * or the key of a missing target would blink on each of them. `read` names what
+ * or the words of a missing target would blink on each of them. `read` names what
  * is read: a host that stays mounted passes another one for another read.
  */
-export function useRefsReading(
+export function useRefsRead(
   status: (UseRowResult | UseRowsResult)["status"],
   read = ""
-): boolean {
+): "reading" | "read" | "failed" {
   const [done, setDone] = useState<string>()
   if (status === "ready" && done !== read) setDone(read)
-  return done !== read && (status === "loading" || status === "refreshing")
+  if (done === read) return "read"
+  if (status === "error") return "failed"
+  return status === "loading" || status === "refreshing" ? "reading" : "read"
 }
 
 /** The target of `FieldView` and of the field from an entry of `refs`. */
@@ -48,5 +57,14 @@ export function includedTarget(
   known: RowView | null | undefined,
   reading: boolean
 ): HostTarget | undefined {
-  return known === null && reading ? "reading" : known
+  return known === null && reading ? { state: "reading" } : known
+}
+
+/** What the host knows of the target of `key`; a row of another key is no answer. */
+export function givenTarget(
+  target: HostTarget | undefined,
+  key: unknown
+): Exclude<HostTarget, null> | undefined {
+  if (target === null || target === undefined) return undefined
+  return "key" in target && target.key !== key ? undefined : target
 }

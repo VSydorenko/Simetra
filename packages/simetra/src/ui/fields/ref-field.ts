@@ -14,7 +14,6 @@ import {
   useRow,
   useRows,
   type CanAnswer,
-  type UseRowResult,
   type UseRowsInput,
 } from "simetra/data/react"
 import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
@@ -24,12 +23,20 @@ import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Combobox, ComboboxList, ComboboxStatus } from "../primitives/combobox"
 import { neverEmpty } from "../folder"
+import {
+  isUnnamed,
+  READS,
+  titleOf,
+  useRefTitle,
+  useTitleWords,
+  type RecordTitle,
+  type TitleOf,
+} from "../record-title"
 import type { FieldControl } from "../primitives/field"
 import { INPUT_REASONS, type InputReason } from "./input-refusal"
 import { useFoundByText } from "./found-by-text"
 import { isAnswered, joinMatches, useScans } from "./match-scans"
-import { refLabel, type HostTarget } from "./ref-label"
-import { refPresentation } from "./ref-presentation"
+import { givenTarget, useTargetTitle, type HostTarget } from "./ref-label"
 import {
   PICK,
   RefActions,
@@ -62,7 +69,7 @@ export interface RefFieldProps extends FieldControl {
   rowScope?: RowScope | null
   /** The record the field fills; a condition of a list has none. */
   record?: EditedRecord
-  /** Under `"reading"` the field shows no key and reads nothing itself. */
+  /** With a title given the field reads nothing itself. */
   target?: HostTarget
   /** The name of the control in a form; the attribute name without it. */
   name?: string
@@ -90,13 +97,15 @@ function RefPicker({
   name = attribute.name,
   ...control
 }: Omit<RefFieldProps, "shown"> & { entry: CatalogEntry }): ReactElement {
-  const { key, label, right } = useRefLabel(
-    entry,
-    attribute,
-    value,
-    rowScope,
-    target
+  const { key, title, isWords, right } = useRefLabel(
+    ...([entry, attribute, value, rowScope, target, useRefTitle()] as const)
   )
+  const wordsOf = useTitleWords()
+  const text = title === undefined ? "" : wordsOf(title)
+  const label = isWords ? "" : text
+  // Слова стану стоять підказкою: текстом поля вони пішли б у пошук разом із
+  // набраним.
+  const words = isWords ? text : ""
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState<string | null>(null)
   // Хост зняв відмову сам (скасовано правки): набране вже ні до чого.
@@ -147,6 +156,7 @@ function RefPicker({
     disabled,
     value: key,
     text: typed ?? label,
+    placeholder: typed === null && words !== "" ? words : undefined,
     open,
     onOpenChange: (next, by) => {
       // Фокус пішов у вікно цього ж поля: набране чекає на його відповідь.
@@ -159,7 +169,7 @@ function RefPicker({
       close(by)
     },
     onType: setTyped,
-    revertible: typed !== null && typed !== label,
+    revertible: typed !== null && (typed !== label || words !== ""),
     onIdleEnter: () => {
       retry.current?.()
       // Форма довкола пішла б без набраного: спершу вибір.
@@ -225,22 +235,22 @@ function RefPicker({
 }
 
 /**
- * The text of the chosen row of `entry`: the presentation of its live row, the
- * key when there is no such row or no right to read it, and an empty text while
- * the row is being read.
+ * The title of the chosen row of `entry`, by its live row and the right to read
+ * it; `undefined` — nothing is chosen. `titleOfRow` is stable.
  */
 export function useRefLabel(
   entry: CatalogEntry,
   attribute: CatalogEntryAttribute,
   value: unknown,
   rowScope: RowScope | null | undefined,
-  target: HostTarget | undefined
+  target: HostTarget | undefined,
+  titleOfRow: TitleOf
 ): {
   key: string | null
-  label: string
+  title: RecordTitle | undefined
+  /** The title is no name of the record but words about it, «Untitled» too. */
+  isWords: boolean
   right: CanAnswer
-  /** The read of the record; none without the right or with a given `target`. */
-  card: UseRowResult
 } {
   const object = `${entry.kind}.${entry.name}`
   const key = typeof value === "string" && value !== "" ? value : null
@@ -251,26 +261,23 @@ export function useRefLabel(
   const readable = right === "allowed" || right === "server-decides"
   // Підпис — лише з живого рядка: власної копії поле не тримає, бо вона
   // пережила б втрату доступу.
-  const given =
-    typeof target === "object" && target?.key === key ? target : undefined
-  const card = useRow({
+  const given = givenTarget(target, key)
+  const givenTitle = useTargetTitle()
+  const { row, status, isStale } = useRow({
     object,
-    id:
-      given === undefined && readable && typeof target !== "string"
-        ? key
-        : null,
+    id: given === undefined && readable ? key : null,
   })
-  // Поки ціль читається, ключа людині не видно.
-  const reading =
-    given === undefined &&
-    (target === "reading" ||
-      right === "awaiting-snapshot" ||
-      (card.status === "loading" && card.row === undefined))
-  const label =
-    key === null
-      ? ""
-      : refLabel(key, reading ? "reading" : (given ?? card.row ?? null), entry)
-  return { key, label, right, card }
+  const titleNow = (): RecordTitle => {
+    if (given !== undefined) return givenTitle(given, entry)
+    // Без права картки не читають, тож і стану читання немає.
+    if (right === "denied") return { state: "denied" }
+    if (right === "awaiting-snapshot") return { state: "reading" }
+    return titleOf({ row, read: READS[status], isStale }, entry, titleOfRow)
+  }
+  const title = key === null ? undefined : titleNow()
+  const shown = given === undefined ? row : "key" in given ? given : undefined
+  const isWords = title?.state !== "named" || isUnnamed(shown, entry)
+  return { key, title, isWords, right }
 }
 
 interface MatchesProps {
@@ -321,6 +328,7 @@ function Found({
 }): ReactElement {
   const text = typed.trim()
   const foundByText = useFoundByText()(entry, text)
+  const titleOfRow = useRefTitle()
   /** Текст, який стоїть в умові вигляду; перший вигляд — без тексту. */
   const [sent, setSent] = useState("")
   const judged = refQuery(attribute, entry, rowScope, text, record)
@@ -423,7 +431,7 @@ function Found({
         items: rows.map(({ row, index }) => ({
           index,
           value: row.key,
-          label: refPresentation(row, entry),
+          label: titleOfRow(row, entry) ?? "",
           note: foundByText(row),
         })),
       },

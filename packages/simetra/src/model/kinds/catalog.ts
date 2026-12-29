@@ -101,8 +101,10 @@ function standardColumns(
         : {}),
       // Список довідника впорядковують і шукають за найменуванням, тож
       // індекс походить від виду, а не від налаштувань кожного довідника. З
-      // групами порядок починають вони, і його дає `standardIndexes`.
-      ...(catalog.hierarchyType === "FoldersAndItems"
+      // групами порядок починають вони, і його дає `standardIndexes`, а файли
+      // впорядковує ім'я файлу.
+      ...(catalog.hierarchyType === "FoldersAndItems" ||
+      catalog.storage !== undefined
         ? {}
         : { indexed: true as const }),
       title: { uk: "Найменування", en: "Description" },
@@ -191,8 +193,15 @@ function descriptionRequired(catalog: Catalog): boolean {
 }
 
 /**
+ * Межа імені файлу у формі передачі. Ім'я — ключ btree-індексу порядку, а
+ * рядок btree вміщає близько 2,7 КБ: довше ім'я база відхилила б `54000` уже
+ * після запису байтів, тож межу судить вхід команди.
+ */
+const FILE_NAME_MAX_BYTES = 1024
+
+/**
  * Ім'я файлу в рядку довідника зі `storage` (Р8 ПГ-5): зміст рядка, його
- * задає команда разом з рештою реквізитів.
+ * задає команда разом з рештою реквізитів. Ним рядок зветься й упорядковується.
  */
 function fileNameColumn(): StandardColumnDef {
   return {
@@ -200,6 +209,8 @@ function fileNameColumn(): StandardColumnDef {
     physicalName: "file_name",
     type: { type: "Text" },
     notNull: true,
+    indexed: true,
+    maxBytes: FILE_NAME_MAX_BYTES,
     title: { uk: "Ім'я файлу", en: "File name" },
   }
 }
@@ -802,16 +813,28 @@ export const catalogKind: KindDefinition = {
   identifiedElements: presentationIdentifiedElements,
   search: true,
   searchDisabled: (obj) => roleOf(obj).noSearch === true,
-  // Людина знає товар і за кодом, також коли головне — найменування.
-  searchBeside: (obj) =>
-    standardColumns(obj, undefined).some((c) => c.logicalName === "code")
-      ? ["code"]
-      : [],
+  // Людина знає товар і за кодом, також коли головне — найменування, а файл —
+  // ще й за іменем файлу та найменуванням, хай що з них головне: повтор
+  // головного знімає `effectiveSearch`.
+  searchBeside(obj) {
+    const beside =
+      (obj as Catalog).storage === undefined
+        ? ["code"]
+        : ["code", "fileName", "description"]
+    const names = standardColumns(obj, undefined).map((c) => c.logicalName)
+    return beside.filter((name) => names.includes(name))
+  },
   mainAttribute(obj) {
     // Реквізит, який вказує `mainPresentation`; якщо його вимкнено нульовою
-    // довжиною чи без нумерації, колонки немає.
+    // довжиною чи без нумерації, колонки немає. Файл зветься іменем файлу, і з
+    // власним найменуванням теж: одне поле — один індекс.
+    const { mainPresentation, storage } = obj as Catalog
     const name =
-      (obj as Catalog).mainPresentation === "Code" ? "code" : "description"
+      mainPresentation === "Code"
+        ? "code"
+        : storage === undefined
+          ? "description"
+          : "fileName"
     return standardColumns(obj, undefined).some((c) => c.logicalName === name)
       ? name
       : undefined
