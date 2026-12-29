@@ -16,8 +16,10 @@ export function ConditionText(props: {
   column: FieldColumn
   condition: ListCondition
   rowScope: RowScope | null
+  /** The kind of the condition stands beside, so only the value is said. */
+  isBare?: boolean
 }): ReactElement {
-  const { column, condition, rowScope } = props
+  const { column, condition, rowScope, isBare = false } = props
   const { message } = useTexts()
   // Межі дати-часу — дні, а не моменти.
   const attribute =
@@ -30,17 +32,20 @@ export function ConditionText(props: {
     if ("empty" in condition) return [message("value.empty")]
     if ("eq" in condition) return [value(condition.eq)]
     if ("contains" in condition)
-      return [message("filter.contains"), " «", condition.contains, "»"]
+      return isBare
+        ? [condition.contains]
+        : [message("filter.contains"), " «", condition.contains, "»"]
     if ("starts" in condition)
-      return [message("filter.starts"), " «", condition.starts, "»"]
+      return isBare
+        ? [condition.starts]
+        : [message("filter.starts"), " «", condition.starts, "»"]
     if ("in" in condition)
       return [
         createElement(ValueList, { attribute, values: condition.in, rowScope }),
       ]
     if ("except" in condition)
       return [
-        message("filter.except"),
-        " ",
+        ...(isBare ? [] : [message("filter.except"), " "]),
         createElement(ValueList, {
           ...{ attribute, values: condition.except, rowScope },
         }),

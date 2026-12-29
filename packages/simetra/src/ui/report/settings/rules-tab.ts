@@ -20,7 +20,7 @@ import { Field, type FieldControl } from "../../primitives/field"
 import { FilterText } from "../filter-text"
 import { filterAttribute } from "../record-names"
 import { moved } from "../../primitives/row-focus"
-import { addRule, measuresOf, setRules, type LookRule } from "./settings-draft"
+import { setRule as ruled, type LookRule } from "./settings-draft"
 import { SettingRows } from "./setting-rows"
 import { NamedSelect, Note, useGroupTitles } from "./tab-parts"
 import type { SettingsTabProps } from "./settings-tabs"
@@ -49,25 +49,35 @@ export interface RuleStart {
   readonly style: LookRule["style"]
 }
 
+/** Tells the rule a person has made and not added; `undefined` — none. */
+export type RulePending = (
+  this: void,
+  rule: LookRule | null | undefined
+) => void
+
 /** The rules that colour the numbers; the last one that holds wins. */
 export function RulesTab(
-  props: SettingsTabProps & {
+  props: Pick<SettingsTabProps, "screen"> & {
+    /** Of the whole report, of a table or of a field. */
+    rules: readonly LookRule[]
+    onRules(this: void, rules: readonly LookRule[]): void
+    note: MessageKey
+    /** The measures shown here: a new rule starts with the first of them. */
+    measures: readonly string[]
     start?: RuleStart | undefined
-    /** Tells the rule a person has made and not added; `undefined` — none. */
-    onPending(this: void, rule: LookRule | null | undefined): void
+    onPending: RulePending
   }
 ): ReactElement {
-  const { screen, draft, onChange, start, onPending } = props
+  const { screen, rules: format, onRules, start, onPending } = props
   const { entry, titleOf } = screen
   const { message } = useTexts()
   const catalog = useCatalogIndex()
   const groupTitle = useGroupTitles(screen)
-  const { format } = draft.look
   const [rule, setRule] = useState({
     measure:
       start?.measure ??
       // Варіант міг пережити свій показник, а правило його вже не візьме.
-      measuresOf(draft, 0).find((id) =>
+      props.measures.find((id) =>
         entry.measures.some((one) => one.id === id)
       ) ??
       entry.measures[0]!.id,
@@ -99,7 +109,7 @@ export function RulesTab(
   const step = (at: number, by: -1 | 1) =>
     at + by < 0 || at + by >= format.length
       ? undefined
-      : () => onChange(setRules(draft, moved(format, at, by)))
+      : () => onRules(moved(format, at, by))
   const made: LookRule | undefined =
     error === undefined && typeof rule.value === "string" && rule.value !== ""
       ? {
@@ -119,7 +129,7 @@ export function RulesTab(
   return createElement(
     Fragment,
     null,
-    createElement(Note, null, message("report.rulesNote")),
+    createElement(Note, null, message(props.note)),
     createElement(
       SettingRows,
       {
@@ -144,25 +154,16 @@ export function RulesTab(
                 onChange: (next) => {
                   const found = styleOf(next)
                   if (found === undefined) return
-                  onChange(
-                    setRules(
-                      draft,
-                      format.map((one, i) =>
-                        i === at ? { when, style: found } : one
-                      )
+                  onRules(
+                    format.map((one, i) =>
+                      i === at ? { when, style: found } : one
                     )
                   )
                 },
               })
             ),
             ...{ onUp: step(at, -1), onDown: step(at, 1) },
-            onRemove: () =>
-              onChange(
-                setRules(
-                  draft,
-                  format.filter((_, i) => i !== at)
-                )
-              ),
+            onRemove: () => onRules(format.filter((_, i) => i !== at)),
           }
         }),
       },
@@ -221,7 +222,7 @@ export function RulesTab(
             onClick: () => {
               if (made === undefined) return
               setTouched(false)
-              onChange(addRule(draft, made))
+              onRules(ruled(format, made, true))
             },
           },
           message("report.addRule")

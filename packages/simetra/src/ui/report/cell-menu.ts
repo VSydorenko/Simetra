@@ -22,6 +22,7 @@ import {
   reportKeyCondition,
   reportMeasureFacts,
   reportName,
+  reportNodePath,
   reportNodes,
   reportPlace,
   reportStandardFieldOf,
@@ -47,8 +48,15 @@ import { actionColumns, fieldTitle } from "./report-fields"
 import type { ReportCellInfo, ReportCellKey } from "./report-items"
 import type { ReportSheetProps } from "./report-sheet"
 import { shownRows } from "./screen-filters"
+import { fieldRefusal } from "./settings/field-refusal"
+import { OtherField } from "./settings/other-field"
 import { STYLE_WORDS, type RuleStart } from "./settings/rules-tab"
-import type { LookRule } from "./settings/settings-draft"
+import {
+  sameRule,
+  type LookRule,
+  type RulesPlace,
+} from "./settings/settings-draft"
+import { structureKeyAt, withKeys } from "./settings/structure"
 import { groupWords, type SheetContext } from "./sheet-part"
 import { columnTitle } from "./report-sheet"
 import type { SheetAction, SheetMenuItem, SheetPress } from "./types"
@@ -90,6 +98,16 @@ function groupsLeft(
       : [{ field }]
   })
 }
+
+/** Чи є що розкладати за цією групою: єдине значення поля нічого не додасть. */
+const isLeft = (
+  group: ReportDrillGroup,
+  used: readonly ReportDrillGroup[],
+  held: ReadonlySet<string>
+) =>
+  groupsLeft([group.field], used, held).some(
+    (one) => reportGroupKey(one) === reportGroupKey(group)
+  )
 
 /**
  * Порядок стає там, де діє на цей рядок: власний порядок частини спільного не чує,
@@ -134,10 +152,12 @@ export function useCellMenu(
   look?: ReportLook,
   fixed: NonNullable<ReportSettings["filters"]> = [],
   format?: {
+    /** The rules of the whole report behind these numbers. */
+    shared: readonly LookRule[]
     /** Adds the rule, or takes the same one away. */
-    toggle(this: void, rule: LookRule): void
+    toggle(this: void, rule: LookRule, at: RulesPlace): void
     /** Opens the settings with a rule about a number. */
-    ask(this: void, rule: RuleStart): void
+    ask(this: void, rule: RuleStart, at: RulesPlace): void
   }
 ): {
   readonly menuOf: ReportSheetProps["menuOf"]
@@ -164,8 +184,11 @@ export function useCellMenu(
   const [asked, setAsked] = useState<{
     press: SheetPress
     applied: typeof applied
+    /** Дерево всіх полів: для розшифровки чи для групи. */
+    other?: "drill" | "group"
   }>()
-  const drilled = asked?.applied === applied ? asked?.press : undefined
+  const current = asked?.applied === applied ? asked : undefined
+  const drilled = current?.press
 
   const columns = useMemo(() => actionColumns(context), [context])
   const parts = useMemo(() => {
@@ -229,26 +252,24 @@ export function useCellMenu(
     ...{ part: Number(part.key), col: part.columns[column ?? -1]?.node ?? [] },
     row: column === undefined ? row.node.slice(0, path.length) : row.node,
   })
-  const heldBy = (press: SheetPress) => {
+  const wayOf = (press: SheetPress) => {
     const { part, row, col } = placeAt(press)
-    return reportHeldFields(
-      reportPlace(applied!.settings, part, row, col).filters
-    )
+    return [part, row, col] as const
   }
+  const heldBy = (press: SheetPress) =>
+    reportHeldFields(reportPlace(applied!.settings, ...wayOf(press)).filters)
+  const drillBy = (press: SheetPress, group: ReportDrillGroup) =>
+    reportDrillSettings({
+      ...{ ...place(press.path), ...placeAt(press) },
+      measures: report.measures,
+      group,
+    })
   const drillsOf = (press: SheetPress) =>
     groupsLeft(
       [...parts!.columns.declared.keys()],
       press.path,
       heldBy(press)
-    ).filter(
-      (group) =>
-        "settings" in
-        reportDrillSettings({
-          ...{ ...place(press.path), ...placeAt(press) },
-          measures: report.measures,
-          group,
-        })
-    )
+    ).filter((group) => "settings" in drillBy(press, group))
 
   const facts = useMemo(() => reportMeasureFacts(report), [report])
   const recorder = standardElementId(report.id, { logicalName: "recorder" })
@@ -284,6 +305,67 @@ export function useCellMenu(
   ): SheetMenuItem[] =>
     items.length === 0 ? [] : [{ id, label: `${label}`, icon, items }]
 
+  /** Групи, що вже діють у вузлі, у який стане нова. */
+  const usedAt = (press: SheetPress) => {
+    const { part, row } = placeAt(press)
+    const { rows, cols } = applied!.settings.parts[part]!
+    const chain =
+      reportNodes(rows).find((one) => same(one.node, row))?.chain ?? []
+    return [...chain, ...reportNodes(cols).map((one) => one.chain.at(-1)!)]
+  }
+  /** Поля просто під вузлом: ще одне таке саме нічого не додало б. */
+  const insideAt = (press: SheetPress) => {
+    const { part, row } = placeAt(press)
+    return reportNodes(applied!.settings.parts[part]!.rows)
+      .filter(
+        (one) =>
+          one.node.length === row.length + 1 && same(one.node.slice(0, -1), row)
+      )
+      .map((one) => reportGroupKey(one.chain.at(-1)!))
+  }
+  /** Ті самі числа й завтра: період датами, як у розшифровці. */
+  const groupBy = (press: SheetPress, group: ReportDrillGroup) => {
+    const base = reportCellSettings(place([]))
+    const { part, row: node } = placeAt(press)
+    return "refused" in base
+      ? base
+      : reportGroupSettings(
+          base.settings,
+          group,
+          { part, node },
+          report.measures
+        )
+  }
+
+  /** Чому поле з дерева цій дії не підійде; ті самі правила, що в переліку. */
+  const otherRefusal = (
+    press: SheetPress,
+    by: "drill" | "group",
+    group: ReportDrillGroup
+  ): string | undefined => {
+    if (by === "group") {
+      const settings = {
+        ...applied!.settings,
+        parts: withKeys(applied!.settings.parts),
+      }
+      const { part, row: node } = placeAt(press)
+      const key = structureKeyAt(settings.parts, [
+        ...["parts", part, "rows"],
+        ...reportNodePath(node),
+      ])
+      const why = fieldRefusal(settings, key, "inside", group, message)
+      if (why !== undefined) return why
+      if (insideAt(press).includes(reportGroupKey(group)))
+        return message("report.twiceInside")
+    }
+    const used = by === "drill" ? press.path : usedAt(press)
+    if (!isLeft(group, used, heldBy(press))) return message("report.heldField")
+    const result = (by === "drill" ? drillBy : groupBy)(press, group)
+    return "refused" in result || isRefused(result.settings)
+      ? message("report.refused")
+      : undefined
+  }
+
   const actionsOf = (press: SheetPress): SheetMenuItem[] => {
     const { path, column, part } = press
     if (parts === undefined || press.cell?.type === "missing") return []
@@ -299,21 +381,8 @@ export function useCellMenu(
           : titleOf(path.at(-1)!)
         : part.columns[column]!.title
     const { part: own, row: node } = placeAt(press)
-    const { rows, cols } = applied!.settings.parts[own]!
-    const places = reportNodes(rows)
-    const chain = places.find((one) => same(one.node, node))?.chain ?? []
-    /** Поля просто під вузлом: ще одне таке саме нічого не додало б. */
-    const inside = places
-      .filter(
-        (one) =>
-          one.node.length === node.length + 1 &&
-          same(one.node.slice(0, -1), node)
-      )
-      .map((one) => reportGroupKey(one.chain.at(-1)!))
-    const used = [
-      ...chain,
-      ...reportNodes(cols).map((one) => one.chain.at(-1)!),
-    ]
+    const used = usedAt(press)
+    const inside = insideAt(press)
     return [
       ...branch(
         "filter",
@@ -345,32 +414,29 @@ export function useCellMenu(
               )
             )
       ),
-      ...branch(
-        "group",
-        message("report.groupBy"),
-        Layers,
-        groupsLeft([...parts.columns.declared.keys()], used, heldBy(press))
+      ...branch("group", message("report.groupBy"), Layers, [
+        ...groupsLeft([...parts.columns.declared.keys()], used, heldBy(press))
           .filter((group) => !inside.includes(reportGroupKey(group)))
           .flatMap((group, i) =>
-            opening(
-              `group:${i}`,
-              titleOf(group),
-              reportGroupSettings(
-                base.settings,
-                group,
-                { part: own, node },
-                report.measures
-              )
-            )
-          )
-      ),
+            opening(`group:${i}`, titleOf(group), groupBy(press, group))
+          ),
+        {
+          ...{ id: "group:other", label: message("report.otherField") },
+          onSelect: () => setAsked({ press, applied, other: "group" }),
+        },
+      ]),
     ]
   }
 
   /** «Оформити»: число — правилом із межею, назва групи — правилом «дорівнює». */
   const stylesOf = (press: SheetPress): SheetMenuItem[] => {
     const { path, column, part, row } = press
-    if (format === undefined || press.cell?.type === "missing") return []
+    if (
+      format === undefined ||
+      applied === undefined ||
+      press.cell?.type === "missing"
+    )
+      return []
     const last = path.at(-1)
     const value = column === undefined ? undefined : row.valueAt(column)
     const own = last && columns.get(last.field)
@@ -379,6 +445,19 @@ export function useCellMenu(
       column !== undefined || own === undefined || last?.step !== undefined
         ? undefined
         : (reportKeyCondition(last!, own) as LookRule["when"] | undefined)
+    const here = reportPlace(applied.settings, ...wayOf(press))
+    const homes = here.at.format.map((at) => at.slice(0, -2))
+    // Діє останнє правило, а своє поля чи таблиці стоїть після спільних: нове стає
+    // поруч із ним, інакше натиск нічого не змінив би.
+    const nearest: RulesPlace = homes.at(-1) ?? []
+    /** Те саме правило знімає натиск там, де воно стоїть, хоч би й у спільних. */
+    const homeOf = (rule: LookRule): RulesPlace => {
+      const at = here.format
+        .map((one) => sameRule(one as LookRule, rule))
+        .lastIndexOf(true)
+      if (at >= 0) return homes[at]!
+      return format.shared.some((one) => sameRule(one, rule)) ? [] : nearest
+    }
     return branch(
       "style",
       message("report.styleBy"),
@@ -387,11 +466,12 @@ export function useCellMenu(
         const onSelect =
           value !== undefined
             ? () =>
-                format.ask({
-                  ...{ measure: part.columns[column!]!.measure, value, style },
-                })
+                format.ask(
+                  { measure: part.columns[column!]!.measure, value, style },
+                  nearest
+                )
             : when !== undefined
-              ? () => format.toggle({ when, style })
+              ? () => format.toggle({ when, style }, homeOf({ when, style }))
               : undefined
         return onSelect === undefined
           ? []
@@ -516,26 +596,39 @@ export function useCellMenu(
   const window =
     drilled === undefined || parts === undefined
       ? null
-      : createElement(DrillWindow, {
-          about:
-            drilled.column === undefined || drilled.cell === undefined
-              ? undefined
-              : `${columnTitle(drilled.part.columns[drilled.column]!)}: ${cellText(drilled.cell)}`,
-          filters: drilled.path.map(textOf),
-          options: drillsOf(drilled).map((group) => ({
-            title: titleOf(group),
-            open: () => {
-              const result = reportDrillSettings({
-                ...{ ...place(drilled.path), ...placeAt(drilled) },
-                measures: report.measures,
-                group,
-              })
+      : current?.other !== undefined
+        ? createElement(OtherField, {
+            entry: report,
+            title: message(
+              current.other === "drill" ? "report.drillTitle" : "report.groupBy"
+            ),
+            refusalOf: (group) => otherRefusal(drilled, current.other!, group),
+            onTake(group) {
+              const by = current.other === "drill" ? drillBy : groupBy
+              const result = by(drilled, group)
               setAsked(undefined)
               if ("settings" in result) parts.start(result.settings)
             },
-          })),
-          onClose: () => setAsked(undefined),
-        })
+            onClose: () => setAsked(undefined),
+          })
+        : createElement(DrillWindow, {
+            about:
+              drilled.column === undefined || drilled.cell === undefined
+                ? undefined
+                : `${columnTitle(drilled.part.columns[drilled.column]!)}: ${cellText(drilled.cell)}`,
+            filters: drilled.path.map(textOf),
+            options: drillsOf(drilled).map((group) => ({
+              title: titleOf(group),
+              open: () => {
+                const result = drillBy(drilled, group)
+                setAsked(undefined)
+                if ("settings" in result) parts.start(result.settings)
+              },
+            })),
+            onOther: () =>
+              setAsked({ press: drilled, applied, other: "drill" }),
+            onClose: () => setAsked(undefined),
+          })
   return { menuOf, window }
 }
 
@@ -544,9 +637,11 @@ function DrillWindow(props: {
   about: string | undefined
   filters: readonly string[]
   options: readonly { readonly title: string; open(): void }[]
+  /** Вибір з усіх полів, також через посилання, — останнім рядком. */
+  onOther(): void
   onClose(): void
 }): ReactElement {
-  const { about, filters, options, onClose } = props
+  const { about, filters, options, onOther, onClose } = props
   const { message } = useTexts()
   return createElement(
     Dialog,
@@ -566,10 +661,16 @@ function DrillWindow(props: {
       createElement(
         "ul",
         null,
-        options.map(({ title, open }) =>
+        [
+          ...options.map((one) => ({ ...one, key: `field ${one.title}` })),
+          {
+            ...{ title: message("report.otherField"), key: "other" },
+            open: onOther,
+          },
+        ].map(({ title, key, open }) =>
           createElement(
             "li",
-            { key: title },
+            { key },
             createElement(
               "button",
               {

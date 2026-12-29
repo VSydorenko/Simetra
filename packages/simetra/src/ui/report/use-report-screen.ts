@@ -37,8 +37,11 @@ import {
 import { isChanged, ownLook, withoutFilter } from "./screen-filters"
 import {
   sameRule,
+  hasSamePlace,
   setRule,
   withRule,
+  withRulesIn,
+  type RulesPlace,
   type LookRule,
   type SettingsDraft,
 } from "./settings/settings-draft"
@@ -126,9 +129,10 @@ export interface ReportScreen {
   /**
    * One more rule for the numbers on the screen, seen at once: the same one again
    * is taken away, another style of the same condition takes its place. The
-   * numbers are not formed anew.
+   * numbers are not formed anew. `at` — the table or the field of the numbers that
+   * keeps the rule; `[]` — the whole report.
    */
-  toggleRule(rule: LookRule): void
+  toggleRule(rule: LookRule, at: RulesPlace): void
   /** The settings window: `ReportFrame` draws it. */
   readonly settings: {
     readonly isOpen: boolean
@@ -288,7 +292,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
   const changed = isChanged(entry, variant, choice)
   // Вигляд — того варіанта, з якого числа сформовано, а не вибраного зараз:
   // інакше під старими числами стояла б чужа шапка.
-  const { result, resultLook, resultOwn } = report
+  const { result, resultLook, resultOwn, resultSettings } = report
   const formed = entry.variants.find(
     ({ id }) => id === result?.applied.settings.variant
   )
@@ -296,6 +300,10 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     () => reportLookOf(formed ?? variant, fit(resultLook)),
     [formed, variant, fit, resultLook]
   )
+  /** Числа іншого варіанта: вибраного зараз правило не стосується. */
+  const isOfChosen = () =>
+    resultOwn === ownVariant?.id &&
+    (ownVariant !== undefined || formed === variant)
   const noteId = useId()
   const current = changed ? CHANGED : (ownVariant?.id ?? variant.id)
   return {
@@ -343,12 +351,34 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
     settings: {
       ...{ isOpen, start: asked },
       open(next) {
-        setAsked(next)
+        // Вікно міняє вибране: місця, якого в ньому вже немає, не знайти.
+        const isThere =
+          next !== undefined &&
+          isOfChosen() &&
+          resultSettings !== undefined &&
+          hasSamePlace(resultSettings, settings, next.at)
+        setAsked(next && (isThere ? next : { ...next, at: [] }))
         place.onOpen()
       },
       close: place.onClose,
     },
-    toggleRule(rule) {
+    toggleRule(rule, at) {
+      if (at.length > 0 && resultSettings !== undefined) {
+        let isOn = false
+        const shown = withRulesIn(resultSettings, at, (rules) => {
+          const next = withRule(rules, rule)
+          isOn = next.some((one) => sameRule(one, rule))
+          return next
+        })
+        report.restyle(resultLook, shown)
+        if (!isOfChosen() || !hasSamePlace(resultSettings, settings, at)) return
+        return report.choose({
+          ...choice,
+          settings: withRulesIn(settings, at, (rules) =>
+            setRule(rules, rule, isOn)
+          ),
+        })
+      }
       // Людина оформлює те, що бачить, а не вибране зараз: числа могли бути
       // сформовані інакше.
       const format = withRule(seen.format, rule)
@@ -363,11 +393,7 @@ export function useReportScreen(options: ReportScreenOptions): ReportScreen {
             )
           : { ...seen, format }
       )
-      // Числа іншого варіанта: вибраного зараз правило не стосується.
-      const isOfChosen =
-        resultOwn === ownVariant?.id &&
-        (ownVariant !== undefined || formed === variant)
-      if (!isOfChosen) return
+      if (!isOfChosen()) return
       const { format: chosen } = reportLookOf(variant, look)
       const next = lookOf(
         { ...look, format: setRule(chosen, rule, isOn) },

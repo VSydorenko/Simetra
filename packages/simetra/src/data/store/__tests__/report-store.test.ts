@@ -811,6 +811,12 @@ describe("the look of the person", () => {
     expect(looks(h)).toEqual(["settings-changed", GREEN, undefined])
     h.handle.restyle({ format: [] })
     expect(looks(h)).toEqual(["settings-changed", GREEN, { format: [] }])
+    // Правила таблиці живуть у налаштуваннях чисел: вибраного вони не чіпають.
+    const shown = h.handle.getSnapshot().resultSettings!
+    const styled = { ...shown, parts: shown.parts.map((one) => ({ ...one })) }
+    h.handle.restyle({ format: [] }, styled)
+    expect(h.handle.getSnapshot().resultSettings).toBe(styled)
+    expect(h.handle.getSnapshot().settings).toEqual(next)
     h.handle.form()
     await settle()
     // Числа в дорозі сформовано вже для вибраного: вигляд, змінений тим часом, їхній.

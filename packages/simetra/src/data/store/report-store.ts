@@ -122,8 +122,12 @@ export interface ReportHandle {
   subscribe(listener: () => void): () => void
   /** Changes what is chosen and sends nothing. */
   choose(choice: ReportChoice): void
-  /** Changes the look of the numbers there are, whatever is chosen now. */
-  restyle(look: ReportLook | undefined): void
+  /**
+   * Changes the look of the numbers there are, whatever is chosen now. `settings` —
+   * `resultSettings` with other rules of a table or of a field: other settings would
+   * not be those of the numbers.
+   */
+  restyle(look: ReportLook | undefined, settings?: ReportSettings): void
   /**
    * Forms the report with the current settings; cancels the previous request.
    * Nothing happens while `stuck` or `isEmpty` waits for the person.
@@ -473,9 +477,9 @@ function createInstance(
       choice = next
       changed()
     },
-    restyle(look) {
-      if (formed === undefined) return
-      formed = { ...formed, look }
+    restyle(look, settings = formed?.asked) {
+      if (formed === undefined || settings === undefined) return
+      formed = { ...formed, look, asked: settings }
       changed()
     },
     form: () => void form(),

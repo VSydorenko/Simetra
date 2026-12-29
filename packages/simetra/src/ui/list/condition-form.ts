@@ -38,7 +38,8 @@ import {
   type ListCondition,
 } from "./list-address"
 
-const KIND_LABELS = {
+/** The words of a kind of condition. */
+export const KIND_LABELS = {
   contains: "filter.contains",
   starts: "filter.starts",
   eq: "filter.eq",
@@ -145,6 +146,8 @@ export interface ConditionFormProps {
   filter: ReadonlyMap<string, ListCondition>
   rowScope: RowScope | null
   onApply(name: string, condition: ListCondition): void
+  /** The kind is chosen beside the form, which then asks only for its value. */
+  kind?: ConditionKind | undefined
 }
 
 /** The kinds of condition the form can enter a value for. */
@@ -168,7 +171,7 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
   const kindsOf = useEditableKinds()
   const single = columns.length === 1 ? columns[0] : undefined
   const [column, setColumn] = useState(single)
-  const [kind, setKind] = useState<ConditionKind | undefined>()
+  const [kind, setKind] = useState(props.kind)
   const [draft, setDraft] = useState(() =>
     draftOf(single && filter.get(single.name))
   )
@@ -254,7 +257,7 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
     column === undefined || chosen === undefined
       ? null
       : [
-          kinds.length === 1
+          kinds.length === 1 || props.kind !== undefined
             ? null
             : createElement(
                 "div",
