@@ -33,6 +33,7 @@ import type { SqlParser } from "../sql/parse"
 import { functionIdentity, functionKey, keyIdentity } from "../sql/identity"
 import { generatedUnit, type SqlUnit } from "../sql/units"
 import { fieldForeignKey, sqlLiteral } from "../stages/model"
+import { rowImage, imageOrNull } from "../row-image"
 import { standardColumn } from "../standard-column"
 import type { ParsedObject } from "../stages/files"
 import type { CompiledScopeKind } from "../compile"
@@ -371,8 +372,15 @@ function transitionSql(
       : next && old
         ? `coalesce(n.${q(config.parent)}, o.${q(config.parent)})`
         : `${next ? "n" : "o"}.${q(config.parent)}`
-  const before = old ? "to_jsonb(o.*)" : "NULL::jsonb"
-  const after = next ? "to_jsonb(n.*)" : "NULL::jsonb"
+  // Образ — колонки моделі, не цілий рядок: журнал читає адміністратор. Числа —
+  // без приведення до тексту, на відміну від відповіді ядра. Лише в `UPDATE`
+  // (`FULL JOIN`: ключ змінився) бік може бути відсутнім: тоді образ — `NULL`.
+  const image = (row: string) => {
+    const whole = rowImage(row, config.table.columns)
+    return next && old ? imageOrNull(row, config.key, whole) : whole
+  }
+  const before = old ? image("o") : "NULL::jsonb"
+  const after = next ? image("n") : "NULL::jsonb"
   const rows = `SELECT ${scopeKind} AS scope_kind_id, ${scope} AS scope, ${key} AS row_id, ${parent} AS parent_id, ${before} AS before, ${after} AS after FROM ${source}`
   const versionRows =
     operation === "UPDATE"

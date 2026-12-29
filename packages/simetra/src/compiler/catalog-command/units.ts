@@ -13,10 +13,8 @@ import {
   COMMAND_CORE_ERRORS,
   ZERO_UUID,
   isTextEncodedType,
-  jsonbBuildObject,
   provisionPrincipalMemberAction,
   provisionPrincipalUsersAction,
-  rowWithoutSearch,
   type ChangeSignal,
 } from "simetra/model"
 import type { CompiledScopeKind } from "../compile"
@@ -31,6 +29,7 @@ import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql, raiseFolderRule } from "../hierarchy-units"
 import { LOCALS, ifThen, indent, local } from "../plpgsql-text"
 import { CURRENT_USER } from "../membership-functions"
+import { imageOrNull, rowImage } from "../row-image"
 import { ACT_CLAIM_SQL, CURRENT_PIN } from "../platform/names"
 import { isSignalObject, tenantBoundary } from "../access-units"
 import { dollarTag } from "../movement-functions"
@@ -955,35 +954,22 @@ export function defaultOf(table: PhysicalTable, column: string): string {
   return table.columns.find((c) => c.name === column)?.default ?? "NULL"
 }
 
-/** Колонки, які результат віддає текстом: `numeric` і `bigint` T3 читає рядками (Рт1). */
-function textColumns(table: PhysicalTable, row: string): string | undefined {
-  const columns = table.columns.filter((c) => isTextEncodedType(c.type))
-  if (columns.length === 0) return undefined
-  // Шматки по 50 пар: один виклик на широку таблицю перевищив би ліміт 100
-  // аргументів, і ядро впало б лише на першому виконанні.
-  return jsonbBuildObject(
-    columns.map(
-      (c) =>
-        `${sqlLiteral(c.name)}, ${row}.${q(c.name)}::${c.type.endsWith("[]") ? "text[]" : "text"}`
-    )
-  )
-}
-
 /**
- * Рядок результату ядра: `to_jsonb` без колонок, що не є полями сутності
- * (нормалізовані колонки пошуку), — те саме правило, що й у картки читання
- * (`rowWithoutSearch`), тож форма одна (Рт1). `whole` — рядок цілком: у
- * змінної-запису це її ім'я, у псевдоніма таблиці — `<псевдонім>.*`, бо голе
- * ім'я спершу шукається серед колонок.
+ * Рядок результату ядра: колонки моделі без нормалізованих колонок пошуку, що не
+ * є полями сутності, — той самий набір, що й у картки читання, тож форма одна
+ * (Рт1). `numeric` і `bigint` — текстом: T3 читає їх рядками.
  */
-export const rowJson = (table: PhysicalTable, row: string, whole = row) => {
-  const text = textColumns(table, row)
-  const json = rowWithoutSearch(
-    `to_jsonb(${whole})`,
-    table.columns.filter((c) => c.origin.searchOf !== undefined)
+export const rowJson = (table: PhysicalTable, row: string) =>
+  rowImage(
+    row,
+    table.columns.filter((c) => c.origin.searchOf === undefined),
+    ({ type }) =>
+      !isTextEncodedType(type)
+        ? ""
+        : type.endsWith("[]")
+          ? "::text[]"
+          : "::text"
   )
-  return text === undefined ? json : `${json} || ${text}`
-}
 
 /**
  * Умова «поле бази розійшлося з рядком «до»» CAS за полями (спека П4 §6.6):
@@ -1679,18 +1665,19 @@ function saveFunction(
         `CASE WHEN ${EXPECTED_VERSION} IS NULL THEN ${signalOp("create")} ELSE ${signalOp("update")} END`,
         `v_row.${q(contract.versionColumn)}`
       ),
-      ...resultLines(
-        contract,
-        root,
-        true,
+      ...resultLines(contract, root, true, [
+        // Обробник `beforeWrite` може спинити `INSERT` (`RETURN NULL`): рядка немає,
+        // тож і відповідь — `NULL`, а не об'єкт із порожніх полів. Зміну без рядка
+        // відхилив `v_count`.
+        ...ifThen(`v_row.${q(key)} IS NULL`, ["RETURN NULL;"]),
         // Зміна за полями версії не звіряє, тож версію «до» знає лише замок
         // ядра (`write-core.md` «Зміна шапки»). Обгортка, а не ключ рядка: ключ міг би збігтися з
         // колонкою застосунку. `v_old` тут завжди присвоєний: базу поряд зі
         // створенням відхилив вхід.
-        ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
+        ...ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
           returnWithPrevious("v_result", `v_old.${q(contract.versionColumn)}`),
-        ])
-      ),
+        ]),
+      ]),
     ]
   )
 }
@@ -2392,7 +2379,7 @@ function resultLines(
           "v_tabular := '{}';",
           ...contract.tabularSections.flatMap((section) =>
             ifThen(`${ITEM} -> 'tabular' ? ${sqlLiteral(section.table.name)}`, [
-              `v_tabular := v_tabular || jsonb_build_object(${sqlLiteral(section.table.name)}, (SELECT coalesce(jsonb_agg(${rowJson(section.table, "r", "r.*")} ORDER BY r.${q(section.lineNumber)}), '[]') FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}));`,
+              `v_tabular := v_tabular || jsonb_build_object(${sqlLiteral(section.table.name)}, (SELECT coalesce(jsonb_agg(${rowJson(section.table, "r")} ORDER BY r.${q(section.lineNumber)}), '[]') FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}));`,
             ])
           ),
           "v_result := v_result || jsonb_build_object('tabular', v_tabular);",
@@ -3299,7 +3286,11 @@ function principalProvisionMemberFunction(
       signalOp("update"),
       `v_row.${q(contract.versionColumn)}`
     ),
-    returnWithPrevious(rowJson(table, "v_row"), "v_before"),
+    returnWithPrevious(
+      // Права після провізії інші: політика може рядок уже не показати.
+      imageOrNull("v_row", key, rowJson(table, "v_row")),
+      "v_before"
+    ),
   ]
   return coreFunction(
     principalProvisionFunctionName(table),

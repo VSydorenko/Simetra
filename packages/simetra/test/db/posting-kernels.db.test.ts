@@ -29,6 +29,12 @@ import {
   commandAs,
   commandSteps,
 } from "./connection"
+import {
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  addOutsideColumn,
+  wholeRowSql,
+} from "./outside-column.support"
 import { OTHER, POSTED, REGISTERS, postingSession } from "./posting.support"
 import { verify } from "./register-totals.support"
 
@@ -996,6 +1002,44 @@ describe("a reopened document must be posted again before COMMIT (К3-24)", () =
     await tx.query("SET CONSTRAINTS ALL DEFERRED")
     return id
   }
+
+  // Мітка колонки поза моделлю — у сирій відповіді ядра. Форма решти — як у цілого
+  // рядка, зокрема `timestamptz` дати документа.
+  it.each([
+    ["post", (id: string) => [postStep(id)]],
+    ["unpost", (id: string) => [postStep(id), unpostStep(id)]],
+    ["reopen", (id: string) => [postStep(id), reopenStep(id)]],
+  ] as const)(
+    "%s does not answer with a column outside the model",
+    (kind, steps) =>
+      scenario(async () => {
+        const { id } = await draftReport(0)
+        await addOutsideColumn(tx, "task_report")
+        const { completed, refusal } = await commandSteps(
+          tx,
+          claimsFor("user", key("c")),
+          [
+            ...steps(id),
+            check(
+              async (c) =>
+                (
+                  await c.query(
+                    `SELECT ${await wholeRowSql(c, "task_report")} AS row, r.${OUTSIDE_COLUMN} AS mark FROM public.task_report r WHERE r.id = $1`,
+                    [id]
+                  )
+                ).rows[0]
+            ),
+          ]
+        )
+        expect(refusal).toBeUndefined()
+        const stored = completed.at(-1) as { row: object; mark: string }
+        expect(stored.mark).toBe(OUTSIDE_MARK)
+        const answer = completed.at(-2) as { rows: Record<string, string>[] }
+        const raw = answer.rows[0]![`task_report_${kind}`]!
+        expect(raw).not.toContain(OUTSIDE_COLUMN)
+        expect(JSON.parse(raw)).toEqual(stored.row)
+      })
+  )
 
   it.each([
     [

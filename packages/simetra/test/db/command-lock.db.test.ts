@@ -21,6 +21,12 @@ import {
   writeRoles,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { asRole, claimsFor, commandAs, type Refusal } from "./connection"
+import {
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  addOutsideColumn,
+  wholeRowSql,
+} from "./outside-column.support"
 import { bodyErrors } from "./plpgsql-check"
 import {
   MEMO_TABLE,
@@ -209,6 +215,73 @@ describe("<t>_lock", () => {
       ])
     )
     expect(failed).toEqual([])
+  })
+
+  // `RETURN NULL` обробника спиняє вставку: рядка немає, тож відповідь — SQL
+  // `NULL`, а не об'єкт із порожніх полів. Об'єкт без сигналу: сигнал порожнього
+  // рядка відмовив би раніше.
+  it("a create stopped by a beforeWrite handler answers NULL", async () => {
+    const client = tx.client()
+    const id = randomUUID()
+    const save = () =>
+      commandAs(
+        client,
+        claimsFor("user", key("tw")),
+        { action: "create", object: VARIANTS_TABLE, root: id },
+        `SELECT public.${VARIANTS_TABLE}_save($1::jsonb, NULL, NULL) AS r`,
+        {
+          params: [
+            JSON.stringify({
+              id,
+              description: "V",
+              document_kind: "defaultVariant",
+              target_id: randomUUID(),
+              body: { kind: "defaultVariant", format: 1 },
+            }),
+          ],
+        }
+      )
+    // Контроль: без обробника той самий виклик віддає рядок.
+    expect(answer((await save()) as Refusal)).toMatchObject({ id })
+    await client.query("SAVEPOINT stopped")
+    try {
+      await client.query(
+        "CREATE FUNCTION public.variant_stop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;" +
+          `CREATE TRIGGER zz_stop BEFORE INSERT ON public.${VARIANTS_TABLE} FOR EACH ROW EXECUTE FUNCTION public.variant_stop()`
+      )
+      expect(await save()).toEqual({ rows: [{ r: null }] })
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT stopped")
+    }
+  })
+
+  // Форма публікації та сама в ядрі дії й у замку перед нею.
+  it("a publish and its lock answer without a column outside the model", async () => {
+    const client = tx.client()
+    const id = key("N")
+    await client.query("SAVEPOINT outside_column")
+    try {
+      await addOutsideColumn(client, NOTICE_TABLE)
+      const after = `SELECT ${await wholeRowSql(client, NOTICE_TABLE)} AS row, r.${OUTSIDE_COLUMN} AS mark FROM public.${NOTICE_TABLE} r WHERE id = '${id}'`
+      for (const call of [
+        "_publish($1::uuid, $2::bigint)",
+        "_lock('publish', $1::uuid, $2::bigint, NULL, NULL)",
+      ]) {
+        const result = await commandAs<{ r: string }>(
+          client,
+          claimsFor("user", key("tw")),
+          { action: "publish", object: NOTICE_TABLE, root: id },
+          `SELECT public.${NOTICE_TABLE}${call} AS r`,
+          { params: [id, await versionOf(id, NOTICE_TABLE)], after }
+        )
+        if (!("rows" in result)) throw new Error(JSON.stringify(result))
+        const [stored] = result.after!
+        expect(stored!.mark, call).toBe(OUTSIDE_MARK)
+        expect(JSON.parse(result.rows[0]!.r), call).toEqual(stored!.row)
+      }
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT outside_column")
+    }
   })
 
   it("answers the row as it is and changes nothing", async () => {

@@ -778,16 +778,19 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
 
     // Форму відповіді вирішує лише `p_expected_values`: власний `IF` верхнього
     // рівня, а не тіло звірки полів — T3 розгортає обгортку за тією ж ознакою.
-    it("результат за полями: рядок і версія «до» під замком; решта — голий рядок", () => {
+    it("результат за полями: рядок і версія «до» під замком; решта — голий рядок; без рядка — NULL", () => {
       const s = shape()
       const returns = s.flatMap((x, i) => (x.type === "return" ? [i] : []))
       expect(returns.map((i) => s[i]!.expressions[0]?.tree)).toEqual([
+        // `INSERT`, який спинив обробник, рядка не має.
+        tree("SELECT NULL"),
         tree(
           "SELECT jsonb_build_object('row', v_result, 'previousVersion', v_old.version::text)::text"
         ),
         tree("SELECT v_result::text"),
       ])
-      const [wrapped, bare] = returns as [number, number]
+      const [absent, wrapped, bare] = returns as [number, number, number]
+      expect(ifAt(s, "v_row.id IS NULL", absent - 1)).toBe(absent - 1)
       // Оператори тіла — на рівень глибше за його блок.
       const top = Math.min(...s.map((x) => x.depth)) + 1
       expect(ifAt(s, "$3 IS NOT NULL", wrapped - 1)).toBe(wrapped - 1)
@@ -1239,7 +1242,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     }
   })
 
-  it("широка таблиця: результат без межі аргументів", async () => {
+  it("широка таблиця: результат без межі аргументів, `Numeric` — текстом", async () => {
     const attributes = Array.from({ length: 60 }, (_, i) =>
       i % 2 === 0
         ? {
@@ -1287,11 +1290,18 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
         "jsonb_build_object"
       )
     ) as { args: unknown[] }[]
-    expect(built).toHaveLength(1)
-    const keys = built[0]!.args
-      .filter((_, i) => i % 2 === 0)
-      .map((a) => nodes(a, "sval").map((s) => (s as { sval: string }).sval)[0])
-    expect(keys).toEqual([
+    expect(built).toHaveLength(2)
+    for (const { args } of built) expect(args.length).toBeLessThanOrEqual(100)
+    const texts = built.flatMap(({ args }) =>
+      args.flatMap((key, i) =>
+        i % 2 === 0 && nodes(args[i + 1], "TypeCast").length > 0
+          ? nodes(key, "sval")
+              .slice(0, 1)
+              .map((s) => (s as { sval: string }).sval)
+          : []
+      )
+    )
+    expect(texts).toEqual([
       "version",
       ...attributes
         .filter((a) => a.type === "Numeric")

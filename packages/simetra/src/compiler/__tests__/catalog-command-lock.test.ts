@@ -343,11 +343,11 @@ describe("<t>_lock: the order of a branch", () => {
 describe("the post branch and the post kernel", () => {
   const kernel = () => unitOf(model, "task_report_post(uuid,int8)").sql
 
-  // Літерал обчислено до появи гілки: проведення без замка наперед лишилось тим
-  // самим, байт у байт.
+  // Літерал не залежить від гілки: проведення без замка наперед лишилось тим
+  // самим, байт у байт. Його змінює лише нова форма самого ядра проведення.
   it("the kernel is the text it was before the branch", () => {
     expect(sha256HexSync(kernel())).toBe(
-      "2cf41f8c300155acdb3479d1c087cdadc631c32984592a438b5acf8b7b0d1997"
+      "672c688524987a95c1e01058eb0116dc1681b338f0b2edd89c794b3af0e30c40"
     )
   })
 

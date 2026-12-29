@@ -34,6 +34,12 @@ import {
   type CommandStep,
   type Refusal,
 } from "./connection"
+import {
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  addOutsideColumn,
+  wholeRowSql,
+} from "./outside-column.support"
 import { taggedModelDatabase } from "./tagged-model-database"
 import {
   assignmentRow,
@@ -388,6 +394,50 @@ describe("principal provision", () => {
       identities: [],
       member: [{ user_id: user }],
     })
+  })
+
+  it("answers without a column outside the model", async () => {
+    const { completed, refusal } = await steps("root", [
+      { check: (c) => addOutsideColumn(c, MEMBER) },
+      provision("P", randomUUID()),
+      {
+        check: async (c) =>
+          (
+            await c.query(
+              `SELECT ${await wholeRowSql(c, MEMBER)} AS row, r.${OUTSIDE_COLUMN} AS mark FROM public.${MEMBER} r WHERE id = $1`,
+              [key("P")]
+            )
+          ).rows[0],
+      },
+    ])
+    expect(refusal).toBeUndefined()
+    const [, core, stored] = completed as [
+      unknown,
+      { rows: { r: string }[] },
+      { row: object; mark: string },
+    ]
+    expect(stored.mark).toBe(OUTSIDE_MARK)
+    expect((JSON.parse(core.rows[0]!.r) as { row: object }).row).toEqual(
+      stored.row
+    )
+  })
+
+  // Політика читання може сховати вже заповнений рядок: тоді `row` — `null`, а не
+  // об'єкт із порожніх полів. Запобіжники черги сигналів вимкнено: сигнал порожнього рядка
+  // відмовив би раніше, а несигнальний довідник членства сюди доходить.
+  it("answers a null row when the filled member is no longer visible", async () => {
+    const { completed, refusal } = await steps("root", [
+      {
+        check: (c) =>
+          c.query(
+            `ALTER TABLE simetra.signal_outbox DISABLE ROW LEVEL SECURITY, DROP CONSTRAINT signal_outbox_payload_check; CREATE POLICY pending_only ON public.${MEMBER} AS RESTRICTIVE FOR SELECT USING (user_id IS NULL OR id = '${key("root@A")}')`
+          ),
+      },
+      provision("P", randomUUID()),
+    ])
+    expect(refusal).toBeUndefined()
+    const core = completed[1] as { rows: { r: string }[] }
+    expect(JSON.parse(core.rows[0]!.r)).toMatchObject({ row: null })
   })
 
   // Глобальний рівень: рядок «Користувачів» і факт без рівня скоупу; рядка

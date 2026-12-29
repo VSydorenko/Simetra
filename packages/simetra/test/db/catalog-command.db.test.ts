@@ -37,6 +37,12 @@ import {
   claimsFor,
 } from "./connection"
 import {
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  addOutsideColumn,
+  wholeRowSql,
+} from "./outside-column.support"
+import {
   deploy,
   type Seed,
   assignmentRow,
@@ -1106,6 +1112,129 @@ describe("catalog command core", () => {
 
   // Обробник `beforeWrite` шапки на правці лише ТЧ — від ролі команд, не
   // від власника таблиці: `UPDATE` шапки самоприсвоєнням (спека П4 §6.6) його будить
+  describe("a column outside the model never leaves the kernel", () => {
+    const line = randomUUID()
+    const created = randomUUID()
+    const lines = () => ({
+      [LINES]: [{ id: line, line_region_id: key("r1") }],
+    })
+    const KINDS: [
+      name: string,
+      action: string,
+      sql: string,
+      params: () => Promise<[id: string, ...rest: unknown[]]>,
+      answer: "row" | "tabular" | "previous",
+    ][] = [
+      [
+        "create with tabular rows",
+        "create",
+        "_save($2::jsonb, NULL, NULL)",
+        async () => [
+          created,
+          {
+            id: created,
+            org_id: key("A"),
+            subject_type: "region",
+            subject_id: key("r1"),
+            tabular: lines(),
+          },
+        ],
+        "tabular",
+      ],
+      [
+        "update by version with tabular rows",
+        "update",
+        "_save($2::jsonb, $3::bigint, NULL)",
+        async () => [
+          key("K1"),
+          { id: key("K1"), description: "x", tabular: lines() },
+          await versionOf("K1"),
+        ],
+        "tabular",
+      ],
+      [
+        "update by expected fields",
+        "update",
+        "_save($2::jsonb, 0, $3::jsonb)",
+        async () => [
+          key("K1"),
+          { id: key("K1"), description: "x" },
+          { description: "" },
+        ],
+        "previous",
+      ],
+      [
+        "deletion mark",
+        "markDeletion",
+        "_mark_deletion($1::uuid, $2::bigint, true)",
+        async () => [key("K1"), await versionOf("K1")],
+        "row",
+      ],
+      [
+        "lock by expected fields",
+        "update",
+        "_lock('update', $1::uuid, NULL, $2::jsonb, ARRAY['id', 'description'])",
+        async () => [key("K1"), { description: "" }],
+        "row",
+      ],
+    ]
+
+    // Мітка — у сирій відповіді ядра: декодер сервера її мовчки відкинув би.
+    it.each(KINDS)("%s", async (_, action, sql, params, answer) => {
+      const client = tx.client()
+      const [id, ...rest] = await params()
+      await client.query("SAVEPOINT outside_column")
+      try {
+        await addOutsideColumn(client, TICKET_TABLE, LINES)
+        const [row, section] = [
+          await wholeRowSql(client, TICKET_TABLE),
+          await wholeRowSql(client, LINES),
+        ]
+        const result = await commandAs<{ r: string }>(
+          client,
+          claims("tw"),
+          contextOf(action, id),
+          // `$1` згадано завжди: незгаданий параметр Postgres відхиляє.
+          `SELECT public.${TICKET_TABLE}${sql} AS r WHERE $1::uuid IS NOT NULL`,
+          {
+            params: [
+              id,
+              ...rest.map((p) =>
+                typeof p === "string" ? p : JSON.stringify(p)
+              ),
+            ],
+            after:
+              `SELECT ${row} AS row, r.${OUTSIDE_COLUMN} AS mark, ` +
+              `(SELECT jsonb_agg(${section} ORDER BY r.line_number) FROM public.${LINES} r WHERE r.parent_id = '${id}') AS lines, ` +
+              `(SELECT array_agg(DISTINCT l.${OUTSIDE_COLUMN}) FROM public.${LINES} l) AS marks ` +
+              `FROM public.${TICKET_TABLE} r WHERE r.id = '${id}'`,
+          }
+        )
+        if (!("rows" in result)) throw new Error(JSON.stringify(result))
+        const [stored] = result.after!
+        expect(stored).toMatchObject({ mark: OUTSIDE_MARK })
+        const raw = result.rows[0]!.r
+        expect(raw).not.toContain(OUTSIDE_MARK)
+        expect(raw).not.toContain(OUTSIDE_COLUMN)
+        // Решта — та сама форма, що й у цілого рядка: ключі й кодування.
+        if (answer === "tabular") {
+          expect(stored).toMatchObject({ marks: [OUTSIDE_MARK] })
+          expect(JSON.parse(raw)).toEqual({
+            ...stored!.row,
+            tabular: { [LINES]: stored!.lines },
+          })
+        } else if (answer === "previous") {
+          expect(JSON.parse(raw)).toEqual({
+            row: stored!.row,
+            previousVersion: await versionOf("K1"),
+          })
+        } else expect(JSON.parse(raw)).toEqual(stored!.row)
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT outside_column")
+      }
+    })
+  })
+
   it("beforeWrite handler runs as the command role on a tabular-only change", async () => {
     notices.length = 0
     const result = await run({
