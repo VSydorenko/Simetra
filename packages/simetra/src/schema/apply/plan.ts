@@ -69,6 +69,7 @@ import {
 import { planDerivedColumns } from "./derived-columns"
 import {
   appliedNumbering,
+  autonumberedTables,
   legacyNumberingDrops,
   numberingSteps,
   type AppliedNumbering,
@@ -1444,6 +1445,7 @@ export async function buildPlan(
           : undefined,
         createdByPlan(engineActions)
       ),
+      autonumberedTables(model),
       withNumbering.length
     ),
   ]
@@ -1996,6 +1998,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
           return { schema, name }
         }
       ),
+      autonumberedTables(c.model),
       withNumbering.length
     ),
   ]

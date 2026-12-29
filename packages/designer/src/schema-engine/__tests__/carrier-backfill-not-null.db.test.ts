@@ -14,6 +14,7 @@ import {
   profileLayer,
   refAttribute,
   REPLY_NOTE_FILE,
+  REPLY_NOTE_TABLE,
   REPLY_TABLE,
   uuid,
 } from "../../../../simetra/test/support"
@@ -312,7 +313,7 @@ describe.concurrent("carrier copy steps ordering on live rows", () => {
         policyDomain(
           containerChain(),
           {
-            [REPLY_NOTE_FILE]: null,
+            [REPLY_NOTE_FILE]: { numbering: { autonumber: false } },
             "catalogs/Epic/Epic.meta.json": {
               id: uuid(7630),
               kind: "Catalog",
@@ -378,6 +379,11 @@ describe.concurrent("carrier copy steps ordering on live rows", () => {
       expect(await copyOf(url)).toBe(id.was)
       const artifact = await planKeepingNumbering(url, after)
       expect(carrierTables(artifact)).toEqual([COMMENT_TABLE])
+      // Поширення доходить і до ненумерованої `note`, але замка наперед там
+      // не треба: писачі в неї не чекають до кінця застосування
+      const locked = artifact.locks.map((l) => l.name)
+      expect(locked).toContain(REPLY_TABLE)
+      expect(locked).not.toContain(REPLY_NOTE_TABLE)
       await applyArtifact(url, artifact, after)
       expect(await copyOf(url)).toBe(id.now)
       expect(await codeOf(url, REPLY_TABLE, id.reply)).toBeNull()

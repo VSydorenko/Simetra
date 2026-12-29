@@ -232,13 +232,16 @@ const footprintModels = (
   }
 }
 
+/** Моделі без нумерації: крок замикає лише свою таблицю й джерело. */
+const UNNUMBERED: ReadonlySet<string> = new Set()
+
 describe("carrierBackfillSteps", () => {
   it("one dataStep per link, after the given offset", async () => {
     const physical = (await compileRights(policyDomain())).model!.physical
     const pending = [{ table: CHECKLIST, columns: COPIES, overwrites: [] }]
     const statements = carrierBackfillStatements(physical, pending)
     expect(statements.length).toBeGreaterThan(0)
-    const steps = carrierBackfillSteps(physical, pending, 3)
+    const steps = carrierBackfillSteps(physical, pending, UNNUMBERED, 3)
     expect(steps).toEqual(
       statements.map((s, i) => ({
         id: `s${4 + i}`,
@@ -279,6 +282,7 @@ describe("carrierBackfillSteps", () => {
           overwrites: [],
         },
       ],
+      UNNUMBERED,
       0
     )
     expect(
@@ -310,7 +314,7 @@ describe("carrierBackfillSteps", () => {
     ).model!.physical
     const pending = pendingCarrierCopies(desired, applied, created())
     expect(
-      carrierBackfillSteps(desired, pending, 0).map((s) => ({
+      carrierBackfillSteps(desired, pending, UNNUMBERED, 0).map((s) => ({
         table: s.lockedTables[0]!.name,
         source: s.lockedTables[1]!.name,
         class: s.class,
@@ -323,30 +327,38 @@ describe("carrierBackfillSteps", () => {
   })
 
   // Копії нижчих рівнів для плану живі, тож своїх кроків не мають, а пише їх
-  // тригер поширення — рівень за рівнем: раннер вимикає на них призначення
-  // номера, і замок для цього береться наперед
-  it("a step locks every table the propagation trigger writes after it", async () => {
-    const physical = (await compileRights(withRoles(containerChain()))).model!
-      .physical
-    const steps = carrierBackfillSteps(
-      physical,
-      [
-        {
-          table: { schema: "public", name: "task_comment" },
-          columns: ["task_id_project_id"],
-          overwrites: [],
-        },
-      ],
-      0
-    )
-    expect(steps.map((s) => s.lockedTables.map((t) => t.name))).toEqual([
-      ["task_comment", "task", "note", "reply"],
-    ])
-  })
+  // тригер поширення — рівень за рівнем: на нумерованих раннер вимикає
+  // призначення номера, і замок для цього береться наперед. Ненумеровану
+  // таблицю, зокрема проміжного рівня, зайвий замок лише зупинив би
+  it.each([
+    ["the next level", "reply"],
+    ["a level behind an unnumbered one", "note"],
+  ])(
+    "a step locks only the numbered tables the propagation writes: %s",
+    async (_case, numbered) => {
+      const physical = (await compileRights(withRoles(containerChain()))).model!
+        .physical
+      const steps = carrierBackfillSteps(
+        physical,
+        [
+          {
+            table: { schema: "public", name: "task_comment" },
+            columns: ["task_id_project_id"],
+            overwrites: [],
+          },
+        ],
+        new Set([tableKey("public", numbered)]),
+        0
+      )
+      expect(steps.map((s) => s.lockedTables.map((t) => t.name))).toEqual([
+        ["task_comment", "task", numbered],
+      ])
+    }
+  )
 
   it("no steps without pending copies", async () => {
     const physical = (await compileRights(policyDomain())).model!.physical
-    expect(carrierBackfillSteps(physical, [], 0)).toEqual([])
+    expect(carrierBackfillSteps(physical, [], UNNUMBERED, 0)).toEqual([])
   })
 
   it("marker snapshot to footprint: a step for the table with rows, none for a table the plan creates", async () => {
@@ -367,7 +379,7 @@ describe("carrierBackfillSteps", () => {
       { tables: applied },
       created({ tables: [ATTACHMENTS_TABLE] })
     )
-    const steps = carrierBackfillSteps(physical, pending, 0)
+    const steps = carrierBackfillSteps(physical, pending, UNNUMBERED, 0)
     expect(steps.length).toBeGreaterThan(0)
     for (const step of steps) {
       const [own, source] = step.lockedTables
@@ -401,7 +413,12 @@ describe("carrierBackfillSteps", () => {
     expect(pending).toEqual([
       { table: renamed, columns: ["task_id_assignee_id"], overwrites: [] },
     ])
-    const [step, ...rest] = carrierBackfillSteps(desired.physical, pending, 0)
+    const [step, ...rest] = carrierBackfillSteps(
+      desired.physical,
+      pending,
+      UNNUMBERED,
+      0
+    )
     expect(rest).toEqual([])
     const [statement] = carrierBackfillStatements(desired.physical, pending)
     expect(step).toMatchObject({

@@ -99,6 +99,19 @@ export function legacyNumberingDrops(
 }
 
 /**
+ * Таблиці (`tableKey`) з тригером призначення номера: він є лише за
+ * `autonumber`.
+ */
+export const autonumberedTables = (
+  model: Pick<CompiledModel, "physical" | "contracts" | "objects">
+): ReadonlySet<string> =>
+  new Set(
+    numberedTables(model.physical, model.contracts.numbering, model.objects)
+      .filter((e) => e.contract.autonumber)
+      .map((e) => tableKey(e.table.schema, e.table.name))
+  )
+
+/**
  * Кроки нумерації з порівняння бажаних контрактів із marker цілі. Реєстр
  * об'єкта перебудовується (видалити рядки — вибрати з таблиці), коли запису
  * про нього немає, інше **будь-яке** поле контракту (зокрема `type`: `ALTER
