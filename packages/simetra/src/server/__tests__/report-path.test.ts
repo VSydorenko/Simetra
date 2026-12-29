@@ -283,6 +283,23 @@ describe("the statement", () => {
       expect(text).toContain(values)
   })
 
+  // Мутація: ключ з'єднання — таблиця, а не колонка: друге поле показало б
+  // значення першого.
+  it("two references to one object are two joins", async () => {
+    const { text } = await formed(
+      resolvedOf([
+        itemPath("parent", "itemSku"),
+        itemPath("itemItem", "itemSku"),
+      ])
+    )
+    expect(text).toContain(
+      ` LEFT JOIN "public"."item" r1 ON r1."id" = r0."parent_id"` +
+        ` LEFT JOIN "public"."item" r2 ON r2."id" = r0."item_item_id") t`
+    )
+    expect(text).toContain(`r1."item_sku" AS c0_0`)
+    expect(text).toContain(`r2."item_sku" AS c1_0`)
+  })
+
   // Мутація: шлях дає ім'я колонці — база ріже його на 63 байтах.
   it("no name in it is longer than the database takes", async () => {
     const long = itemPath("parent", "parent", "parent", "parent", "itemSku")
