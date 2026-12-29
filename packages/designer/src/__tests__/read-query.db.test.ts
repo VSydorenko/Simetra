@@ -441,7 +441,8 @@ describe("server read of the second form over the engine target", () => {
           selectAs(session, `SELECT * FROM public.${table}`)
         ).rejects.toMatchObject({ code: "42501" })
       }
-      await judge("main", fromPgPool(env.pool))
+      // Запасний — першим: там цілий рядок видає мітка, а не відмова гранту, до
+      // якої основний шлях дійшов би раніше.
       await withRuntimeLogin(
         env.url,
         // Без ролі користувача — запасний шлях; роль гостя рантайм вимагає завжди.
@@ -456,6 +457,7 @@ describe("server read of the second form over the engine target", () => {
         },
         "read_fallback"
       )
+      await judge("main", fromPgPool(env.pool))
     } finally {
       for (const table of tables)
         await env.owner.query(
