@@ -3112,6 +3112,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Physical name ${p.name} is a PostgreSQL keyword; some positions need it quoted`,
     hint: "It works when quoted, but new elements should not take reserved words.",
   },
+  "physical.reserved-prefix": {
+    message: (p) =>
+      `Column ${p.name} of table ${p.table} starts with ${p.prefix}, a prefix the platform reserves`,
+    hint: (p) =>
+      `Promotion gives the prefix ${p.prefix} to the old columns it sets aside, so an attribute with such a column would silently take their old values. Set another "physicalName" for this element. To derive one from the name, rename the element, remove "physicalName" and run simetra fix.`,
+  },
   "physical.constraint-name-required": {
     message: () =>
       "Postgres names this constraint or index from its expression, so the name cannot be derived",

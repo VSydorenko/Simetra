@@ -5,6 +5,7 @@ import {
 } from "simetra/compiler"
 import {
   clipBytes,
+  DEFERRED_COLUMN_PREFIX,
   isObjectTable,
   lineNumberColumn,
   makeObjectName,
@@ -196,7 +197,6 @@ const sameList = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i])
 
 const NAME_BYTES = 63
-const OLD_PREFIX = "simetra_old"
 
 /**
  * Ім'я відкладеної колонки: `simetra_old_<ім'я>`, обрізане за байтами, як ім'я
@@ -204,11 +204,18 @@ const OLD_PREFIX = "simetra_old"
  */
 function deferredName(column: string, taken: Set<string>): string {
   const plain = new TextDecoder().decode(
-    clipBytes(new TextEncoder().encode(`${OLD_PREFIX}_${column}`), NAME_BYTES)
+    clipBytes(
+      new TextEncoder().encode(`${DEFERRED_COLUMN_PREFIX}${column}`),
+      NAME_BYTES
+    )
   )
   let name = plain
   for (let n = 1; taken.has(name); n++)
-    name = makeObjectName(OLD_PREFIX, column, String(n))
+    name = makeObjectName(
+      `${DEFERRED_COLUMN_PREFIX}${column}`,
+      undefined,
+      String(n)
+    )
   taken.add(name)
   return name
 }

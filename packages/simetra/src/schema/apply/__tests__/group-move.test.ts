@@ -459,18 +459,19 @@ describe("the name of a deferred column", () => {
         { ...col(14, "two", "Text"), physicalName: `${LONG}y` },
         { ...col(15, "three", "Text"), physicalName: "є".repeat(30) },
       ],
-      [{ ...col(16, "odd", "Text"), physicalName: "simetra_old_title" }]
+      []
     )
     const table = only(
       moved(
         models,
         [{ table: at("goods"), values: [ID, DESCRIPTION] }],
-        // Після повернення база ще тримає колонку, якої модель не знає
+        // Після повернення база ще тримає колонки, яких модель не знає
         (tables) =>
           tables.map((t) => ({
             ...t,
             columns: [
               ...t.columns,
+              { name: "simetra_old_title", type: "text", notNull: false },
               { name: "simetra_old_price", type: "text", notNull: false },
             ],
           }))
@@ -478,12 +479,12 @@ describe("the name of a deferred column", () => {
     )
     const names = table.deferred.map((c) => c.to)
     expect(names).toEqual([
-      // Ім'я бере новий реквізит
       "simetra_old_title_1",
       "simetra_old_price_1",
       `simetra_old_${"a".repeat(51)}`,
       `simetra_old_${"a".repeat(49)}_1`,
       `simetra_old_${"є".repeat(25)}`,
+      "simetra_old_title",
       "simetra_old_price",
     ])
     for (const name of names)

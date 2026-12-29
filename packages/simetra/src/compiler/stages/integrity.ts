@@ -20,6 +20,7 @@ import {
   type CatalogAttribute,
   type CustomTable,
   type Expr,
+  DEFERRED_COLUMN_PREFIX,
   NO_SCOPE,
   PLATFORM_SCHEMA,
   type MetadataKind,
@@ -270,6 +271,7 @@ export function checkIntegrity(
     }
   }
   diagnostics.push(...relationNameCollisions(model))
+  diagnostics.push(...reservedPrefixes(objects, model))
 
   for (const object of objects) {
     if (isDeclaredTable(object)) {
@@ -338,6 +340,42 @@ export function checkIntegrity(
     }
   }
   return diagnostics
+}
+
+/**
+ * Приставка відкладених колонок (спека промоції §5, «Ім'я»): реквізит виду з
+ * таким фізичним ім'ям мовчки підхопив би старі значення. Судиться колонка, а
+ * не текст файлу: пара поліморфного посилання дописує своє закінчення. Прийнята
+ * таблиця такі колонки мати може — вони вже є в базі.
+ */
+function reservedPrefixes(
+  objects: readonly ParsedObject[],
+  model: ModelStageResult
+): Diagnostic[] {
+  const kinds = new Set(
+    objects.filter((o) => !isDeclaredTable(o)).map((o) => o.file)
+  )
+  // Один елемент дає кілька колонок: пару посилання, колонки таблиць підсумків
+  const found = new Map<string, Diagnostic>()
+  for (const { schema, name: table, file, columns } of model.sources) {
+    if (!kinds.has(file)) continue
+    for (const { name, pointer } of columns) {
+      // Колонка платформи на `physicalName` елемента не вказує
+      if (pointer?.endsWith("/physicalName") !== true) continue
+      if (!name.startsWith(DEFERRED_COLUMN_PREFIX)) continue
+      const at = `${file}\0${pointer}`
+      if (found.has(at)) continue
+      found.set(
+        at,
+        diagnostic("physical.reserved-prefix", file, pointer, {
+          name,
+          table: qualifiedName(schema, table),
+          prefix: DEFERRED_COLUMN_PREFIX,
+        })
+      )
+    }
+  }
+  return [...found.values()]
 }
 
 /**

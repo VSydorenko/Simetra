@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile } from "simetra/compiler"
+import { compile, fixFiles, type Diagnostic } from "simetra/compiler"
 import {
   acceptDebt,
   attribute,
@@ -9,7 +9,9 @@ import {
   foreignKeyTargets,
   languagesCatalog,
   metaFiles,
+  organization,
   project,
+  scopedProject,
   uuid,
 } from "./helpers"
 
@@ -642,6 +644,115 @@ describe("stage 4: integrity", () => {
       ["physical.reserved-word", "warning", "/attributes/0/physicalName"],
       ["physical.reserved-word", "warning", "/physicalName"],
     ])
+  })
+
+  describe("the prefix of the columns a promotion sets aside", () => {
+    const reserved = (diagnostics: readonly Diagnostic[]) =>
+      diagnostics
+        .filter((d) => d.code === "physical.reserved-prefix")
+        .map((d) => [d.severity, d.file, d.pointer, d.params?.name])
+    const old = (name: string, physicalName: string, rest = {}) =>
+      attribute(name, { physicalName, ...rest })
+
+    it("is refused for every column of an attribute, once per attribute", async () => {
+      const result = await compileWith({
+        [NOTE]: catalog("Note", {
+          attributes: [
+            old("written", "simetra_old_note"),
+            // Файл несе ім'я без закінчення, приставку дає лише пара
+            old("subject", "simetra_old", {
+              type: "Ref",
+              allowedTypes: [{ kind: "Catalog", name: "Note" }],
+            }),
+            // Приставка — разом з останнім підкресленням і лише на початку
+            old("older", "simetra_older"),
+            old("inside", "my_simetra_old_note"),
+          ],
+          tabularSections: [
+            {
+              id: uuid(741),
+              name: "lines",
+              physicalName: "simetra_old_lines",
+              attributes: [old("row", "simetra_old_row")],
+            },
+          ],
+        }),
+      })
+      expect(reserved(result.diagnostics)).toEqual([
+        ["error", NOTE, "/attributes/0/physicalName", "simetra_old_note"],
+        ["error", NOTE, "/attributes/1/physicalName", "simetra_old_type"],
+        [
+          "error",
+          NOTE,
+          "/tabularSections/0/attributes/0/physicalName",
+          "simetra_old_row",
+        ],
+      ])
+      expect(result.ok).toBe(false)
+    })
+
+    it("is refused for a dimension and a resource of a register once, though the totals repeat them", async () => {
+      const file = "accumulation-registers/Stock/Stock.meta.json"
+      const result = await compileWith({
+        [file]: {
+          id: uuid(742),
+          kind: "AccumulationRegister",
+          name: "Stock",
+          physicalName: "stock",
+          kindLabel: "stock",
+          dimensions: [old("item", "simetra_old_item", { type: "UUID" })],
+          resources: [old("quantity", "simetra_old_qty", { type: "Integer" })],
+        },
+      })
+      expect(reserved(result.diagnostics)).toEqual([
+        ["error", file, "/dimensions/0/physicalName", "simetra_old_item"],
+        ["error", file, "/resources/0/physicalName", "simetra_old_qty"],
+      ])
+    })
+
+    it("is refused for a name that simetra fix derives", async () => {
+      const { id, name, type } = attribute("simetraOldNote")
+      const files = metaFiles({
+        "project.meta.json": project(),
+        [NOTE]: catalog("Note", {
+          attributes: [{ id, name, type }],
+        }),
+      })
+      const result = await fixFiles(files, {
+        schemaPath: () => "schema.json",
+        newId: () => uuid(743),
+      })
+      expect(reserved(result.diagnostics)).toEqual([
+        ["error", NOTE, "/attributes/0/physicalName", "simetra_old_note"],
+      ])
+    })
+
+    it("stays free for an adopted table and for the scope column", async () => {
+      const scoped = scopedProject()
+      scoped.scopeKinds = [
+        { ...scoped.scopeKinds[0]!, physicalName: "simetra_old_id" },
+      ]
+      const result = await compileWith({
+        "project.meta.json": scoped,
+        "catalogs/Organization/Organization.meta.json": organization(),
+        [NOTE]: catalog("Note", { scope: "org" }),
+        "custom-tables/Log/Log.meta.json": customTable("Log", {
+          scope: "none",
+          columns: [
+            old("id", "id", { type: "UUID", notNull: true }),
+            old("note", "simetra_old_note", { type: "Text" }),
+          ],
+        }),
+      })
+      expect(
+        result.model?.physical.tables
+          .filter((t) =>
+            t.columns.some((c) => c.name.startsWith("simetra_old"))
+          )
+          .map((t) => t.name)
+      ).toEqual(["log", "note"])
+      expect(reserved(result.diagnostics)).toEqual([])
+    })
   })
 
   it("an existing suffixed name stays as is and is not a warning", async () => {

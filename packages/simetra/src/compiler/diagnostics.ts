@@ -351,6 +351,7 @@ export const COMPILER_RULES = [
   "physical.column-duplicate",
   "physical.function-duplicate",
   "physical.reserved-word",
+  "physical.reserved-prefix",
   "physical.name-too-long",
   "physical.constraint-name-required",
   "customTable.foreign-key-arity",
