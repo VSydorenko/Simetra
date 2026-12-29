@@ -8,6 +8,7 @@ import {
 } from "simetra/compiler"
 import {
   PLATFORM_ROLES,
+  PROVIDER_API_ROLES,
   SESSION_CLAIMS_SETTING,
   TABULAR_LINES_MAX,
   type Filter,
@@ -28,10 +29,15 @@ import {
 import {
   GAUGE_LOG_TABLE,
   GAUGE_TABLE,
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  ORG_ADMIN_ID,
+  addOutsideColumn,
   policyDomain,
   profileLayer,
   readQueryLayer,
   setLocalSetting,
+  wholeRowSql,
 } from "../../../simetra/test/support"
 import {
   beforeStatement,
@@ -55,6 +61,7 @@ import {
 
 const GAUGE: MetadataRef = { kind: "Catalog", name: "Gauge" }
 const GAUGE_LOG: MetadataRef = { kind: "Catalog", name: "GaugeLog" }
+const TASK: MetadataRef = { kind: "Document", name: "Task" }
 const REQUEST_ROLE = readRoleOf()!
 
 interface Actor {
@@ -310,6 +317,152 @@ describe("server read of the second form over the engine target", () => {
     })
     expect(list.rows).toHaveLength(2)
     expect(list.included?.["Catalog.Region"]?.map((r) => r.ref)).toEqual([own])
+  })
+
+  // Декодер сервера колонку поза моделлю мовчки відкидає, тож судимо сирий рядок
+  // на порту бази. Основний шлях іде під роллю користувача з `SELECT` лише на
+  // колонки моделі: цілий рядок дав би `42501`. Запасний — під роллю команд, де
+  // грант не захищає. Форма — як у цілого рядка на кожному типі.
+  it("a card and its lines carry the model columns only, on the main and the fallback path", async () => {
+    const LINES = "gauge_lines"
+    const { user, org } = await seedRuntimeActor(env.owner, [ORG_ADMIN_ID])
+    const session = sessionOf(user)
+    const [region] = await seed("region", [{ org_id: org }])
+    const [task] = await seed("task", [
+      { org_id: org, date: "2031-02-03T04:05:06.789Z" },
+    ])
+    const [full, empty] = await seed(GAUGE_TABLE, [
+      {
+        org_id: org,
+        amount: "12345678901234567890.0000000001",
+        counter: "9007199254740993",
+        payload: '{"a": [1, null]}',
+        blob: "\\x00ff",
+        subject_type: "region",
+        subject_id: region!,
+        marks: "{9007199254740993,NULL}",
+        reading: "3",
+      },
+      { org_id: org },
+    ])
+    for (const [line, qty] of [
+      ["1", "0.0000000001"],
+      ["2", null],
+    ] as const)
+      await seed(LINES, [
+        { org_id: org, parent_id: full!, line_number: line, qty, note: "n" },
+      ])
+    const tables = [GAUGE_TABLE, LINES, "task"]
+    const role = `"${REQUEST_ROLE}"`
+
+    /** Рядки оператора читання так, як їх віддала база. */
+    const recording = (inner: CommandDatabase, seen: string[]) =>
+      ({
+        async connect() {
+          const client = await inner.connect()
+          return {
+            async query(text, params) {
+              const result = await client.query(text, params)
+              if (/ AS (row|tabular)\b/.test(text))
+                seen.push(...result.rows.map((r) => JSON.stringify(r)))
+              return result
+            },
+            release: (destroy) => client.release(destroy),
+          }
+        },
+      }) satisfies CommandDatabase
+    const judge = async (
+      path: string,
+      database: CommandDatabase,
+      options: Partial<CommandRuntimeOptions> = {}
+    ) => {
+      const seen: string[] = []
+      const rt = await runtime(recording(database, seen), options)
+      const raw = async (query: ReadQuery) => {
+        seen.length = 0
+        await rt.read(session, query)
+        expect(seen, path).toHaveLength(1)
+        expect(seen[0], path).not.toContain(OUTSIDE_COLUMN)
+        expect(seen[0], path).not.toContain(OUTSIDE_MARK)
+        return JSON.parse(seen[0]!) as { row: string; tabular: string }
+      }
+      for (const [object, table, id] of [
+        [GAUGE, GAUGE_TABLE, full!],
+        [GAUGE, GAUGE_TABLE, empty!],
+        [TASK, "task", task!],
+      ] as const) {
+        const { rows } = await env.owner.query<{
+          row: { version: string }
+          mark: string
+        }>(
+          `SELECT ${await wholeRowSql(env.owner, table)} AS row, r.${OUTSIDE_COLUMN} AS mark FROM public.${table} r WHERE id = $1`,
+          [id]
+        )
+        expect(rows[0]!.mark).toBe(OUTSIDE_MARK)
+        const { row } = await raw({ object, id })
+        // Єдина різниця з ядром: версію картка віддає числом.
+        expect(JSON.parse(row), `${path} ${table}`).toEqual({
+          ...rows[0]!.row,
+          version: Number(rows[0]!.row.version),
+        })
+      }
+      const lines = {
+        [LINES]: [
+          expect.objectContaining({ line_number: 1, qty: "0.0000000001" }),
+          expect.objectContaining({ line_number: 2, qty: null }),
+        ] as unknown[],
+      }
+      for (const query of [
+        { object: GAUGE, id: full!, tabularSections: true },
+        { object: GAUGE, tabularSection: "lines", owner: full! },
+        {
+          object: GAUGE,
+          tabularSection: "lines",
+          where: { attribute: "parent", op: "eq", value: full! },
+          limit: 10,
+        },
+      ] satisfies ReadQuery[])
+        expect(JSON.parse((await raw(query)).tabular), path).toEqual(lines)
+    }
+
+    try {
+      await addOutsideColumn(env.owner, ...tables)
+      for (const table of tables) {
+        const { rows } = await env.owner.query<{ columns: string }>(
+          `SELECT string_agg(quote_ident(attname), ', ') AS columns FROM pg_attribute
+            WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped AND attname <> $2`,
+          [`public.${table}`, OUTSIDE_COLUMN]
+        )
+        await env.owner.query(
+          `REVOKE SELECT ON public.${table} FROM ${role}; GRANT SELECT (${rows[0]!.columns}) ON public.${table} TO ${role}`
+        )
+        // Інакше основний шлях нижче нічого не довів би про цілий рядок.
+        await expect(
+          selectAs(session, `SELECT * FROM public.${table}`)
+        ).rejects.toMatchObject({ code: "42501" })
+      }
+      await judge("main", fromPgPool(env.pool))
+      await withRuntimeLogin(
+        env.url,
+        // Без ролі користувача — запасний шлях; роль гостя рантайм вимагає завжди.
+        [PLATFORM_ROLES.command, PROVIDER_API_ROLES.anonymous],
+        async (login) => {
+          const pool = new pg.Pool({ connectionString: login })
+          try {
+            await judge("fallback", fromPgPool(pool), { readFallback: true })
+          } finally {
+            await pool.end()
+          }
+        },
+        "read_fallback"
+      )
+    } finally {
+      for (const table of tables)
+        await env.owner.query(
+          `REVOKE SELECT ON public.${table} FROM ${role}; GRANT SELECT ON public.${table} TO ${role}; ` +
+            `ALTER TABLE public.${table} DROP COLUMN IF EXISTS ${OUTSIDE_COLUMN}`
+        )
+    }
   })
 
   // Версія власника й рядки ТЧ мусять бути з одного знімка: коміт між двома

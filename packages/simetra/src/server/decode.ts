@@ -74,7 +74,7 @@ function decodeStrict(object: RuntimeObject, wire: WireRow): LogicalRow {
 }
 
 /**
- * Decodes a parsed core row (`to_jsonb(row) || <numeric/bigint as text>`,
+ * Decodes a parsed core row (the model columns as `jsonb`, `numeric`/`bigint` as text,
  * sections under `tabular[<table.name>]`) into a runtime row; its sections
  * go to `tabularSections`, as in a read card. A row that does not match the
  * catalog is `command.internal`.
