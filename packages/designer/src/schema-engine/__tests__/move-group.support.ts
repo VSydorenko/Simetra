@@ -1,0 +1,146 @@
+import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
+  type CompiledModel,
+} from "simetra/compiler"
+import {
+  buildPlan,
+  deferredColumns,
+  executePlan,
+  parsePlan,
+  readApplyState,
+  serializePlan,
+  type ApplyDatabase,
+  type GroupDescription,
+  type GroupTableDescription,
+  type PlanArtifact,
+  type PlanOutcome,
+} from "simetra/schema"
+import { expect } from "vitest"
+import { uuid } from "../../../../simetra/test/support"
+import {
+  codes,
+  dbs,
+  engine,
+  plan,
+  planned,
+  rehearsalOf,
+  writer,
+  type Json,
+} from "./build-plan.support"
+
+/**
+ * Перехід групи (спека промоції §5, §7.2) справжнім планом: опис групи йде
+ * внутрішнім входом `buildPlan`, решта шляху — та сама, що в інструментів.
+ */
+
+export const col = (
+  n: number,
+  name: string,
+  physicalName: string,
+  rest: Json
+) => ({ id: uuid(n), name, physicalName, ...rest })
+export const idCol = (n: number) =>
+  col(n, "id", "id", { type: "UUID", notNull: true })
+export const ct = (name: string) => `custom-tables/${name}/${name}.meta.json`
+export const cat = (name: string) => `catalogs/${name}/${name}.meta.json`
+/** Ключ рядка. */
+export const u = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
+
+/** Таблиця опису: `values` — нова фізична колонка → вираз. */
+export const moved = (
+  name: string,
+  values: Record<string, string>,
+  rest: Omit<GroupTableDescription, "table" | "values"> = {},
+  schema = "app"
+): GroupTableDescription => ({
+  table: { schema, name },
+  values: Object.entries(values).map(([column, expression]) => ({
+    column,
+    expression,
+  })),
+  ...rest,
+})
+
+export const planGroup = (
+  url: string,
+  after: CompiledModel,
+  tables: GroupTableDescription[],
+  reader: ApplyDatabase = dbs.reader
+): Promise<PlanOutcome> =>
+  buildPlan(engine, { ...dbs, reader }, after, { target: { url } }, [], {
+    tables,
+  } satisfies GroupDescription)
+
+const base = (artifact: PlanArtifact, model: CompiledModel) => ({
+  planHash: artifact.planHash,
+  snapshot: canonicalSnapshot(model),
+  runtimeCatalog: buildRuntimeCatalog(model),
+})
+
+export const applyGroup = (
+  url: string,
+  artifact: PlanArtifact,
+  model: CompiledModel,
+  allow: readonly string[] = [],
+  db: ApplyDatabase = writer
+) =>
+  executePlan(db, { url }, artifact, {
+    ...base(artifact, model),
+    mode: "apply",
+    allow,
+  })
+
+/** План у тій формі, в якій його читає `apply`, — з файлу. */
+export function fromFile(outcome: PlanOutcome): PlanArtifact {
+  const parsed = parsePlan(serializePlan(planned(outcome)))
+  if (!parsed.ok) throw new Error(parsed.message)
+  return parsed.artifact
+}
+
+/**
+ * Увесь шлях: план із файлу, репетиція, застосування, повторний план без опису.
+ * `allow` — дослівний перелік дозволів, крок — його SQL: узятий з артефакту,
+ * перелік не показав би зайвого. Замок поза слідом плану видно лише на доказі й репетиції.
+ */
+export async function pass(
+  url: string,
+  after: CompiledModel,
+  tables: GroupTableDescription[],
+  o: { allow?: string[]; codes?: string[]; db?: ApplyDatabase } = {}
+): Promise<PlanArtifact> {
+  const outcome = await planGroup(url, after, tables)
+  const artifact = fromFile(outcome)
+  expect(
+    artifact.requiredPermissions.map(
+      (id) => artifact.steps.find((s) => s.id === id)?.sql ?? id
+    )
+  ).toEqual(o.allow ?? [])
+  const allow = artifact.requiredPermissions
+  // Сира фікстура має те, чого модель каталогу не несе: це попередження про неї
+  expect(codes(outcome).filter((c) => c !== "engine.unrepresentable")).toEqual(
+    o.codes ?? ["plan.schema-only-proof"]
+  )
+  const state = await dbs.reader.transaction({ url }, "rollback", (tx) =>
+    readApplyState(tx)
+  )
+  if (state.status === "corrupt") throw new Error("corrupt state")
+  const rehearsed = await executePlan(writer, { url }, artifact, {
+    ...base(artifact, after),
+    mode: "rehearse",
+    allow,
+    rehearsal: await rehearsalOf(
+      after,
+      artifact,
+      deferredColumns(state, after, artifact.group ?? undefined)
+    ),
+  })
+  expect(rehearsed.diagnostics).toEqual([])
+  expect(rehearsed.status).toBe("rolledBack")
+  const applied = await applyGroup(url, artifact, after, allow, o.db)
+  expect(applied.diagnostics).toEqual([])
+  expect(applied.status).toBe("committed")
+  expect(await plan(url, after)).toMatchObject({ status: "unchanged" })
+  return artifact
+}
