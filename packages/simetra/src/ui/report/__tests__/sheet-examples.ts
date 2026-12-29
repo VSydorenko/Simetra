@@ -1,6 +1,7 @@
 import {
   catalogIndex,
   filterCollator,
+  reportNodeFields,
   standardElementId,
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
@@ -223,18 +224,21 @@ interface Line {
 function linesOf(nodes: readonly ReportNode[], sales: readonly Sale[]): Line[] {
   const under = (line: Line, inside: readonly ReportNode[]): Line[] => [
     line,
-    ...inside.flatMap(({ field: of, rows = [] }, i) =>
-      [...new Set(line.sales.map((sale) => sale[PLACE[of]!]))].flatMap((name) =>
-        under(
-          {
-            node: [...line.node, i],
-            key: [...line.key, keyPart(of, String(name))],
-            sales: line.sales.filter((sale) => sale[PLACE[of]!] === name),
-          },
-          rows
+    ...inside.flatMap((one, i) => {
+      const fields = reportNodeFields(one).map(({ field: of }) => of)
+      const namesOf = (sale: Sale) => fields.map((of) => sale[PLACE[of]!])
+      const textOf = (sale: Sale) => JSON.stringify(namesOf(sale))
+      return [...new Set(line.sales.map(textOf))].flatMap((text) => {
+        const sales = line.sales.filter((sale) => textOf(sale) === text)
+        const own = namesOf(sales[0]!).map((name, n) =>
+          keyPart(fields[n]!, name)
         )
-      )
-    ),
+        return under(
+          { node: [...line.node, i], key: [...line.key, ...own], sales },
+          one.rows ?? []
+        )
+      })
+    }),
   ]
   return under({ node: [], key: [], sales }, nodes)
 }

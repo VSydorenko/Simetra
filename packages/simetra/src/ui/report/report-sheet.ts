@@ -15,6 +15,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
+import { reportKeyLevels } from "simetra/model"
 import { withoutGroups } from "simetra/ui/model"
 import { useTextOptions, useTexts } from "../messages"
 import { useSheetScroll } from "../list/sheet-place"
@@ -151,8 +152,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
   useLayoutEffect(() => {
     if (place.current.closed !== closed) tell({ closed })
   }, [closed])
-  const nameColumns = (part: SheetPart) =>
-    view.layout === "columns" ? Math.max(part.depth, 1) : 1
+  const nameColumns = (part: SheetPart) => part.corner.length
 
   const toggle = (part: SheetPart, row: SheetRow) =>
     setClosed((now) => {
@@ -239,6 +239,9 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
 
   const options = useTextOptions()
   const cellText = useCellText()
+  /** Назва рядка: кілька його полів — через кому. */
+  const nameText = ({ groups }: SheetRow, places: readonly number[]) =>
+    namesText(groups, places, cellText)
   const { menuOf } = props
   /**
    * Клітинка меню; `open: false` — меню ще зникає, і дії його про неї. Пункти й
@@ -258,24 +261,38 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
       const over = part.columns[column]!
       return {
         ...{ part, row, column, path: [...row.path, ...over.path] },
-        cell: row.cells[column],
+        ...{ cell: row.cells[column], fields: [] },
       }
     }
-    const at = names === 1 ? row.level - 1 : place.column
+    const shown = row.names[place.column] ?? []
+    const about = { part, row, column: undefined }
+    if (row.level === 0)
+      return { ...about, path: [], fields: [], cell: undefined }
     // Колонка групи, до якої рядок не дійшов, порожня.
-    if (row.level > 0 && at >= row.level) return undefined
-    return {
-      ...{ part, row, column: undefined },
-      ...{ path: row.path.slice(0, at + 1), cell: row.groups[at] },
+    const [first] = shown
+    if (first === undefined) return undefined
+    // Назва — цілого рядка: умови беруть з усіх його полів, хоч натиснуто одне.
+    let start = 0
+    for (const { length } of reportKeyLevels(row.path)) {
+      const end = start + length
+      if (first < end)
+        return {
+          ...{ ...about, path: row.path.slice(0, end) },
+          fields:
+            names === 1 ? Array.from({ length }, (_, i) => start + i) : [first],
+          cell: row.groups[first],
+        }
+      start = end
     }
+    return undefined
   }
   /** Число — без роздільників тисяч: інакше таблиця його числом не прочитає. */
-  const copyOf = ({ cell, column }: SheetPress): string => {
+  const copyOf = (place: Place, { cell, column, row }: SheetPress): string => {
     if (cell === undefined) return message("result.total")
+    if (column === undefined)
+      return nameText(row, row.names[place.column] ?? [])
     const text = cellText(cell)
-    return column !== undefined && cell.type === "text"
-      ? withoutGroups(text, options)
-      : text
+    return cell.type === "text" ? withoutGroups(text, options) : text
   }
   const itemsOf = (place: Place): readonly SheetMenuItem[] => {
     const press = pressOf(place)
@@ -290,7 +307,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
             ...{ id: "copy", label: message("action.copy"), icon: Copy },
             starts: items.length > 0,
             onSelect: () =>
-              void clipboard.writeText(copyOf(press)).catch(() => {}),
+              void clipboard.writeText(copyOf(place, press)).catch(() => {}),
           },
         ]
   }
@@ -300,12 +317,13 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     () => setMenu((now) => (now?.open ? { ...now, open: false } : now)),
     [parts]
   )
-  const labelOf = ({ part, row, column, cell }: SheetPress): string => {
+  const labelOf = (place: Place, press: SheetPress): string => {
+    const { part, row, column, cell } = press
+    if (column === undefined) return copyOf(place, press)
     const text = cell === undefined ? message("result.total") : cellText(cell)
-    if (column === undefined) return text
     // Нижній аркуш телефона накриває натиснутий рядок: чиє число, каже підпис.
-    const group = row.groups[row.level - 1]
-    const name = group === undefined ? message("result.total") : cellText(group)
+    const name =
+      row.level === 0 ? message("result.total") : nameText(row, row.own)
     return `${name} · ${columnTitle(part.columns[column]!)}: ${text}`
   }
   const openMenu = (place: Place): boolean => {
@@ -313,7 +331,10 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     const items = itemsOf(place)
     if (press === undefined || items.length === 0) return false
     setActive(place)
-    setMenu({ about: { place, items, label: labelOf(press) }, open: true })
+    setMenu({
+      about: { place, items, label: labelOf(place, press) },
+      open: true,
+    })
     return true
   }
   // Лише дивиться: меню питає місце на кожен крок прокрутки під ним.
@@ -398,7 +419,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
     const place = pressedAt(event)
     const press = place && pressOf(place)
     if (press === undefined) return
-    event.clipboardData.setData("text/plain", copyOf(press))
+    event.clipboardData.setData("text/plain", copyOf(place!, press))
     event.preventDefault()
   }
 
@@ -852,7 +873,12 @@ const Row = memo(function Row(props: {
   const { message } = useTexts()
   const cellText = useCellText()
   const isTotal = row.level === 0
-  const own = row.level - 1
+  const depth = row.level - 1
+  /** Назва вищої групи: рядок під нею її лише повторює. */
+  const isAbove = (i: number) => {
+    const [place] = row.names[i] ?? []
+    return names > 1 && place !== undefined && place < row.own[0]!
+  }
   const place = (column: number) => {
     const at = { part: part.key, row: row.key, column }
     const key = placeKey(at)
@@ -864,11 +890,12 @@ const Row = memo(function Row(props: {
   }
   const name = (i: number): ReactNode => {
     if (isTotal) return i === 0 ? message("result.total") : null
-    // Сходинки: у єдиній колонці стоїть найглибша група рядка.
-    const cell = row.groups[names === 1 ? own : i]
-    return cell === undefined
-      ? null
-      : createElement(Content, { cell, plain: names > 1 && i !== own })
+    const cells = (row.names[i] ?? []).map((at) => row.groups[at]!)
+    const [cell] = cells
+    if (cell === undefined) return null
+    return cells.length === 1
+      ? createElement(Content, { cell, plain: isAbove(i) })
+      : createElement(Names, { cells })
   }
   const styleOf = (cell: SheetCell | undefined) => cell?.style
   return createElement(
@@ -905,7 +932,7 @@ const Row = memo(function Row(props: {
               row,
               isOpen,
               depth: part.depth,
-              name: isTotal ? "" : cellText(row.groups[own]!),
+              name: isTotal ? "" : namesText(row.groups, row.own, cellText),
               onToggle: () => props.onToggle(part, row),
             })
           )
@@ -919,9 +946,10 @@ const Row = memo(function Row(props: {
             role: "rowheader",
             className: "simetra-sheet__name",
             "data-pinned": i === 0 ? "" : undefined,
-            "data-parent": names > 1 && i < own ? "" : undefined,
-            "data-style": styleOf(row.groups[names === 1 ? own : i]),
-            style: names === 1 && own > 0 ? { "--sheet-step": own } : undefined,
+            "data-parent": isAbove(i) ? "" : undefined,
+            "data-style": styleOf(row.groups[row.names[i]?.[0] ?? -1]),
+            style:
+              names === 1 && depth > 0 ? { "--sheet-step": depth } : undefined,
             ...place(i),
           } as object,
           name(i)
@@ -944,6 +972,39 @@ const Row = memo(function Row(props: {
     )
   )
 })
+
+const namesText = (
+  groups: readonly SheetCell[],
+  places: readonly number[],
+  textOf: (cell: SheetCell) => string
+) => places.map((at) => textOf(groups[at]!)).join(", ")
+
+/**
+ * Назва рядка з кількох полів: «Болт М8, шт». Кнопка — лише текст першого, що має
+ * картку: у другий підпис на дві літери пальцем не влучити, він — у меню.
+ */
+function Names(props: { cells: readonly SheetCell[] }) {
+  const { cells } = props
+  const textOf = useCellText()
+  const opens = cells.findIndex(
+    (cell) => cell.type === "ref" && cell.target !== null
+  )
+  return createElement(
+    "span",
+    {
+      className: "simetra-sheet__names",
+      title: cells.map((cell) => textOf(cell)).join(", "),
+    },
+    cells.map((cell, i) =>
+      createElement(
+        Fragment,
+        { key: i },
+        i === 0 ? null : createElement("span", { "data-and": "" }, ", "),
+        createElement(Content, { cell, plain: i !== opens })
+      )
+    )
+  )
+}
 
 function Content(props: { cell: SheetCell; plain: boolean }) {
   const { cell, plain } = props
@@ -1018,11 +1079,14 @@ const Sizer = memo(function Sizer(props: {
       return kept
     }
     const nameTexts = function* (i: number) {
-      for (const { level, groups } of part.rows) {
-        const cell = groups[names === 1 ? level - 1 : i]
+      for (const { level, groups, names: shown } of part.rows) {
+        const places = shown[i] ?? []
         if (level === 0) yield { text: i === 0 ? total : "", step: 0 }
-        else if (cell !== undefined)
-          yield { text: cellText(cell), step: names === 1 ? level - 1 : 0 }
+        else if (places.length > 0)
+          yield {
+            text: namesText(groups, places, cellText),
+            step: names === 1 ? level - 1 : 0,
+          }
       }
     }
     const numbers = function* (i: number) {

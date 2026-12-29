@@ -2388,16 +2388,39 @@
     vertical-align: bottom;
   }
 
+  /* Кілька полів рядка: довга назва скорочується, а одиниця за нею лишається */
+  .simetra-sheet__names {
+    display: inline-flex;
+    max-width: 100%;
+    vertical-align: bottom;
+  }
+
+  .simetra-sheet__names > .simetra-sheet__text {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .simetra-sheet__names > [data-and] {
+    flex: none;
+    white-space: pre;
+  }
+
   /*
    * Рядок для пальця вміщує дві лінії: у довгій назві найважливіше часто в кінці,
    * як номер документа. Висота рядка від того не міняється.
    */
   @media (pointer: coarse) {
-    .simetra-sheet__part [data-place] > .simetra-sheet__text {
+    .simetra-sheet__part
+      [data-place]
+      > :is(.simetra-sheet__text, .simetra-sheet__names) {
       line-height: var(--leading-sheet);
     }
 
-    .simetra-sheet__part .simetra-sheet__name > .simetra-sheet__text {
+    .simetra-sheet__part .simetra-sheet__names {
+      align-items: end;
+    }
+
+    .simetra-sheet__part .simetra-sheet__name .simetra-sheet__text {
       display: -webkit-box;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 2;
@@ -2421,7 +2444,10 @@
   /* Дотик емулює наведення, і підкреслення лишалося б після нього */
   @media (hover: hover) {
     .simetra-sheet__text:is(button):hover,
-    .simetra-sheet__part [data-pressable] > .simetra-sheet__text:not(button) {
+    .simetra-sheet__part [data-pressable] > .simetra-sheet__text:not(button),
+    .simetra-sheet__part
+      [data-pressable]
+      > .simetra-sheet__names:not(:has(button)) {
       text-decoration: underline;
       text-underline-offset: 3px;
     }

@@ -1249,6 +1249,162 @@ describe("the menu of a cell", () => {
     expect(o.started).toEqual([])
   })
 
+  describe("of a row with several fields", () => {
+    const PAIR = { field: PRODUCT, with: [{ field: STORE }] }
+    /** Під клієнтом — пара й вужчий сусід, у двох порядках. */
+    const withPair = (
+      isWideFirst: boolean,
+      layout: "steps" | "columns" = "steps",
+      seen: ReportCellInfo[] = []
+    ) => {
+      const inside = [PAIR, { field: STORE }]
+      if (!isWideFirst) inside.reverse()
+      const rows = [{ field: CLIENT, rows: inside }]
+      const entry = {
+        ...ENTRY,
+        variants: [
+          {
+            ...BY_CLIENT,
+            view: { ...BY_CLIENT.view, layout },
+            parts: [{ rows }],
+          },
+        ],
+      }
+      return withMenu(
+        { reportItems: { Sales: (one) => (seen.push(one), []) } },
+        part([{ field: CLIENT, rows: inside }], [], [QUANTITY]).result,
+        entry
+      )
+    }
+    const branch = async (name: string) => {
+      await press(`[data-do="${name}"]`)
+      return [...document.querySelectorAll(`[data-do^="${name}:"]`)].map(
+        (one) => one.textContent
+      )
+    }
+    const STORE_NORTH = {
+      where: { attribute: STORE, op: "eq", value: "North" },
+    }
+
+    // Мутації: дії — лише за першим полем; місце рядка — за довжиною ключа.
+    it.each([true, false])(
+      "each action takes every field, and the place is that of the row (wide first: %s)",
+      async (isWideFirst) => {
+        const seen: ReportCellInfo[] = []
+        const o = await withPair(isWideFirst, "steps", seen)
+        const open = async () => {
+          fireEvent.contextMenu(o.cell("Anchor, North"))
+          await later()
+        }
+        await open()
+        expect(items()).toEqual([
+          ...["Break down…", "Open: Anchor", "Filter", "Order", "Group"],
+          "Format",
+        ])
+        expect(Object.keys(seen[0]!.keys)).toEqual([
+          ...["client", "product", "store"],
+        ])
+        expect(await branch("filter")).toEqual([
+          ...["Client: Master", "Product: Anchor", "Store: North"],
+        ])
+        await press('[data-do="filter:2"]')
+        expect(o.started.at(-1)!.choice.settings.filters).toEqual([STORE_NORTH])
+        await open()
+        expect(await branch("order")).toEqual([
+          ...["Product descending", "Product ascending"],
+          ...["Store descending", "Store ascending"],
+        ])
+        await press('[data-do="order:asc:1"]')
+        expect(o.started.at(-1)!.choice.settings.order).toEqual([
+          { by: STORE, direction: "asc" },
+        ])
+        await open()
+        const groups = await branch("group")
+        expect(groups).not.toContain("Store")
+        await press('[data-do="group:0"]')
+        const [root] = o.started.at(-1)!.choice.settings.parts[0]!.rows
+        const at = isWideFirst ? 0 : 1
+        expect(root!.rows![at]).toMatchObject({ ...PAIR, rows: [{}] })
+        expect(root!.rows![1 - at]).toEqual({ field: STORE })
+      }
+    )
+
+    it("a number breaks down by the fields left, the filters are of all of them", async () => {
+      const o = await withPair(true)
+      const [name] = [o.cell("Anchor, North")]
+      const number = name.closest("tr")!.querySelector("td[data-place]")!
+      fireEvent.click(number, { detail: 1 })
+      await later()
+      await press('[data-do="drill"]')
+      const window = document.querySelector('[data-region="report-drill"]')!
+      expect(window.textContent).toContain(
+        "Client: Master; Product: Anchor; Store: North"
+      )
+      fireEvent.click(window.querySelector("button")!)
+      expect(o.started[0]!.choice.settings.filters).toEqual([
+        ...[eq(master), eq(anchor), STORE_NORTH],
+      ])
+    })
+
+    it("in a column of its own a name orders and formats by its field", async () => {
+      const o = await withPair(true, "columns")
+      const pressed = async (column: number) => {
+        const row = o.cell("Anchor").closest("tr")!
+        fireEvent.contextMenu(row.querySelectorAll("[data-place]")[column]!)
+        await later()
+      }
+      await pressed(2)
+      expect(await branch("order")).toEqual([
+        ...["Store descending", "Store ascending"],
+      ])
+      await pressed(2)
+      await press('[data-do="style"]')
+      await press('[data-do="style:red"]')
+      const styled = o.region.querySelectorAll('[data-style="red"]')
+      expect(new Set([...styled].map((one) => one.textContent))).toEqual(
+        new Set(["North"])
+      )
+    })
+
+    // Мутація: «немає доступу» судять за всіма полями рядка.
+    it("a closed attribute of a seen record leaves the actions, and is no filter", async () => {
+      const buyer = { field: BUYER, with: [{ field: BUYER_PATH }] }
+      const made = part([[STORE]], [], [QUANTITY]).result
+      const seen = {
+        ...{ type: "ref" as const, id: id(700), presentation: "Bolt" },
+        ref: { kind: "Catalog" as const, name: "Buyer" },
+      }
+      const rows = made.rows
+        .slice(0, 2)
+        .map((row, i) =>
+          i === 0 ? row : { ...row, key: [seen, { type: "noAccess" as const }] }
+        )
+      const o = await withMenu(
+        {},
+        { ...made, rows },
+        {
+          ...ENTRY,
+          variants: [{ ...BY_CLIENT, parts: [{ rows: [buyer] }] }],
+        }
+      )
+      fireEvent.contextMenu(o.cell("Bolt, no access"))
+      await later()
+      expect(await branch("filter")).toHaveLength(1)
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+      fireEvent.contextMenu(o.cell("Bolt, no access"))
+      await later()
+      await press('[data-do="drill"]')
+      const window = document.querySelector('[data-region="report-drill"]')!
+      expect(window.textContent).toContain("Bolt")
+      expect(window.textContent).not.toContain("no access")
+      fireEvent.click(window.querySelector("button")!)
+      expect(o.started[0]!.choice.settings.filters).toEqual([
+        { where: { attribute: BUYER, op: "eq", value: id(700) } },
+      ])
+    })
+  })
+
   it("the name of a group behind «no access» has nothing to format by", async () => {
     const made = byProduct()
     const rows = made.rows.map((row) => ({

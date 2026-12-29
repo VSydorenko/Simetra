@@ -38,13 +38,21 @@ export interface SheetRow {
   readonly key: string
   /** The place of its field in the tree of rows; empty — the total of the part. */
   readonly node: readonly number[]
-  /** The length of the chain of groups; `0` — the total of the part. */
+  /** How many fields stand one in another, its own the last; `0` — the total of the part. */
   readonly level: number
   /** No field stands inside its field. */
   readonly isLeaf: boolean
   /** The first row of a field beside the first ones: a gap stands before it. */
   readonly startsBlock: boolean
+  /** `groups[i]` shows `path[i]`; a row of several fields has as many of them. */
   readonly groups: readonly SheetCell[]
+  /** The places in `groups` that name the row itself, those worth showing. */
+  readonly own: readonly number[]
+  /**
+   * What stands in each name column, by the place in `groups`; nothing — the row
+   * does not reach the column, or a field beside it does not have this one.
+   */
+  readonly names: readonly (readonly number[])[]
   /** `cells[i]` stands under `columns[i]`. */
   readonly cells: readonly SheetCell[]
   /** The chain of groups from the outer one down, as the server gave it. */
@@ -82,7 +90,10 @@ export interface SheetPart {
     readonly title: string
     readonly filters: NonNullable<ReportSettings["filters"]>
   }[]
-  /** The header of each group column, line by line: a line for a level. */
+  /**
+   * The header of each name column, line by line: a line for a level when the
+   * groups are steps of one column, else a column for every field of a level.
+   */
   readonly corner: readonly (readonly string[])[]
   readonly head: readonly (readonly SheetHead[])[]
   readonly columns: readonly {
@@ -120,7 +131,12 @@ export interface SheetPress {
   readonly column: number | undefined
   /** The groups of the row down to the pressed name, then those of the column. */
   readonly path: readonly ReportKeyPart[]
-  /** What the cell shows; none — the name of a total. */
+  /**
+   * The places in `path` of the fields whose name is pressed: all of the row in the
+   * steps of one column, one in a column of its own; none — a number or a total.
+   */
+  readonly fields: readonly number[]
+  /** What the cell shows, the first of several names; none — the name of a total. */
   readonly cell: SheetCell | undefined
 }
 

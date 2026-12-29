@@ -19,9 +19,12 @@ import {
   reportGroupKey,
   reportGroupSettings,
   reportHeldFields,
+  reportIndependentKey,
   reportKeyCondition,
+  reportKeyLevels,
   reportMeasureFacts,
   reportName,
+  reportNodeFields,
   reportNodes,
   reportPlace,
   reportStandardFieldOf,
@@ -227,7 +230,10 @@ export function useCellMenu(
   const placeAt = ({ part, row, column, path }: SheetPress) => ({
     // Ключ частини — її місце в налаштуваннях.
     ...{ part: Number(part.key), col: part.columns[column ?? -1]?.node ?? [] },
-    row: column === undefined ? row.node.slice(0, path.length) : row.node,
+    row:
+      column === undefined
+        ? row.node.slice(0, reportKeyLevels(path).length)
+        : row.node,
   })
   const heldBy = (press: SheetPress) => {
     const { part, row, col } = placeAt(press)
@@ -290,14 +296,19 @@ export function useCellMenu(
     // Ті самі числа й завтра: період датами, як у розшифровці.
     const base = reportCellSettings(place([]))
     if ("refused" in base) return []
-    const by =
-      column === undefined ? path.at(-1)?.field : part.columns[column]!.measure
-    const byTitle =
+    // Рядок стоїть за всіма своїми полями, тож упорядкувати можна за кожним.
+    const orders =
       column === undefined
-        ? path.length === 0
-          ? ""
-          : titleOf(path.at(-1)!)
-        : part.columns[column]!.title
+        ? press.fields.map((i) => ({
+            by: path[i]!.field,
+            title: titleOf(path[i]!),
+          }))
+        : [
+            {
+              by: part.columns[column]!.measure,
+              title: part.columns[column]!.title,
+            },
+          ]
     const { part: own, row: node } = placeAt(press)
     const { rows, cols } = applied!.settings.parts[own]!
     const places = reportNodes(rows)
@@ -307,13 +318,15 @@ export function useCellMenu(
       .filter(
         (one) =>
           one.node.length === node.length + 1 &&
-          same(one.node.slice(0, -1), node)
+          same(one.node.slice(0, -1), node) &&
+          // Поле разом з іншими — інше групування, ніж воно саме.
+          reportNodeFields(one.chain.at(-1)!).length === 1
       )
       .map((one) => reportGroupKey(one.chain.at(-1)!))
     const used = [
       ...chain,
       ...reportNodes(cols).map((one) => one.chain.at(-1)!),
-    ]
+    ].flatMap(reportNodeFields)
     return [
       ...branch(
         "filter",
@@ -331,19 +344,19 @@ export function useCellMenu(
         "order",
         message("report.orderBy"),
         ArrowUpDown,
-        by === undefined
-          ? []
-          : (["desc", "asc"] as const).flatMap((direction) =>
-              opening(
-                `order:${direction}`,
-                `${byTitle} ${message(direction === "asc" ? "report.ascending" : "report.descending")}`,
-                {
-                  settings: ordered(base.settings, { part: own, node }, [
-                    { by, direction },
-                  ]),
-                }
-              )
+        orders.flatMap(({ by, title }, i) =>
+          (["desc", "asc"] as const).flatMap((direction) =>
+            opening(
+              `order:${direction}${i === 0 ? "" : `:${i}`}`,
+              `${title} ${message(direction === "asc" ? "report.ascending" : "report.descending")}`,
+              {
+                settings: ordered(base.settings, { part: own, node }, [
+                  { by, direction },
+                ]),
+              }
             )
+          )
+        )
       ),
       ...branch(
         "group",
@@ -369,9 +382,9 @@ export function useCellMenu(
 
   /** «Оформити»: число — правилом із межею, назва групи — правилом «дорівнює». */
   const stylesOf = (press: SheetPress): SheetMenuItem[] => {
-    const { path, column, part, row } = press
+    const { path, column, part, row, fields } = press
     if (format === undefined || press.cell?.type === "missing") return []
-    const last = path.at(-1)
+    const last = path[fields[0] ?? -1]
     const value = column === undefined ? undefined : row.valueAt(column)
     const own = last && columns.get(last.field)
     // Група періоду умови не має: кроку умова не знає.
@@ -462,14 +475,16 @@ export function useCellMenu(
   const menuOf = (press: SheetPress): readonly SheetMenuItem[] => {
     const own = ownOf(press)
     const isMissing = press.cell?.type === "missing"
-    // Запис, про який клітинка: найглибший, що його можна відкрити.
-    const record = groupWords(context).targetOf(press.path)
+    // Записи, про які клітинка: найглибшого рядка, що його можна відкрити.
+    const records = groupWords(context).targetsOf(press.path, press.fields)
     const drills = parts === undefined || isMissing ? [] : drillsOf(press)
     // Кожен пункт розшифровки відмовив би, а чому — людина не знала б.
     const isClosed =
       parts !== undefined &&
       !isMissing &&
-      press.path.some(({ value }) => value.type === "noAccess")
+      reportIndependentKey(columns, press.path).some(
+        ({ value }) => value.type === "noAccess"
+      )
     const main: SheetMenuItem[] = [
       ...(isClosed
         ? [
@@ -490,16 +505,12 @@ export function useCellMenu(
               onSelect: () => setAsked({ press, applied }),
             },
           ]),
-      ...(record === undefined
-        ? []
-        : [
-            {
-              id: "open",
-              label: `${message("report.openRecord")}: ${record.label}`,
-              icon: SquareArrowOutUpRight,
-              onSelect: () => openCard(record.object, record.key),
-            },
-          ]),
+      ...records.map(({ object, key, label }, i) => ({
+        id: i === 0 ? "open" : `open:${i}`,
+        label: `${message("report.openRecord")}: ${label}`,
+        icon: SquareArrowOutUpRight,
+        onSelect: () => openCard(object, key),
+      })),
     ]
     const groups = [
       own,
@@ -521,7 +532,7 @@ export function useCellMenu(
             drilled.column === undefined || drilled.cell === undefined
               ? undefined
               : `${columnTitle(drilled.part.columns[drilled.column]!)}: ${cellText(drilled.cell)}`,
-          filters: drilled.path.map(textOf),
+          filters: reportIndependentKey(columns, drilled.path).map(textOf),
           options: drillsOf(drilled).map((group) => ({
             title: titleOf(group),
             open: () => {

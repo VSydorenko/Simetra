@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import type { ReportCell, ReportSettings } from "simetra/model"
+import {
+  catalogIndex,
+  type ReportCell,
+  type ReportKeyValue,
+  type ReportSettings,
+} from "simetra/model"
 import {
   partNames,
   partsOf,
@@ -9,6 +14,8 @@ import {
 import type { SheetCell, SheetPart } from "../types"
 import { nested } from "../../../model/__tests__/report-tree"
 import {
+  BUYER,
+  BUYER_TITLE,
   CLIENT,
   PERIOD,
   PRICE,
@@ -18,6 +25,8 @@ import {
   SALES,
   STORE,
   SUM,
+  TARGET,
+  catalog,
   context,
   keyPart,
   part,
@@ -164,6 +173,170 @@ describe("fields side by side inside a field", () => {
     expect(lines(sheet)[0]).toEqual([
       ...["Anchor", "165.000", "none", "40.000", "125.000"],
       ...["165.000", "165.000"],
+    ])
+  })
+})
+
+describe("several fields in one row", () => {
+  const pair = (field: string, ...beside: string[]) => ({
+    ...{ field, with: beside.map((one) => ({ field: one })) },
+  })
+  const TITLE = `${BUYER}/${BUYER_TITLE}`
+  const objects = [...catalog.byId.values(), TARGET]
+  const withTarget = {
+    catalog: catalogIndex(objects, [...catalog.registerById.values()]),
+  }
+  const refTo = (name: string): ReportKeyValue => ({
+    ...{ type: "ref", id: BUYER, presentation: name },
+    ref: { kind: "Catalog", name: "Buyer" },
+  })
+  const hidden: ReportKeyValue = {
+    ...{ type: "hiddenRef", id: BUYER },
+    ref: { kind: "Catalog", name: "Buyer" },
+  }
+  const text = (value: string): ReportKeyValue => ({ type: "value", value })
+  const [empty, noAccess] = [{ type: "empty" }, { type: "noAccess" }] as const
+  /** Назва рядка, ключ якого — ці значення. */
+  const nameOf = (
+    layout: "steps" | "columns",
+    fields: readonly [string, ...string[]],
+    ...key: ReportKeyValue[]
+  ) => {
+    const { settings, result } = part([[CLIENT]], [], [SUM])
+    const sheet = make(
+      {
+        settings: { ...settings, rows: [pair(...fields)] },
+        result: {
+          ...result,
+          rows: [{ node: [0], key, cells: [{ value: "1.00" }] }],
+        },
+      },
+      { ...withTarget, view: { layout, total: "bottom" } }
+    )
+    const [row] = sheet.rows
+    return row!.names.map((at) => at.map((i) => textOf(row!.groups[i])))
+  }
+
+  // Мутації: порожнє залежне показано; незалежне сховано; залежність — за місцем.
+  it.each<[string, [string, ...string[]], ReportKeyValue[], string[]]>([
+    ["both", [BUYER, TITLE], [refTo("Bolt"), text("pcs")], ["Bolt", "pcs"]],
+    ["an empty dependent", [BUYER, TITLE], [refTo("Bolt"), empty], ["Bolt"]],
+    [
+      "an empty independent",
+      [BUYER, STORE],
+      [refTo("Bolt"), empty],
+      ["Bolt", "empty"],
+    ],
+    [
+      "an empty first",
+      [STORE, BUYER],
+      [empty, refTo("Bolt")],
+      ["empty", "Bolt"],
+    ],
+    [
+      "an empty first that depends",
+      [TITLE, BUYER],
+      [empty, empty],
+      ["empty", "empty"],
+    ],
+    [
+      "a dependent in a closed row",
+      [BUYER, TITLE],
+      [refTo("Bolt"), noAccess],
+      ["Bolt", "noAccess"],
+    ],
+    [
+      "a dependent of a closed first",
+      [BUYER, TITLE],
+      [hidden, noAccess],
+      ["hiddenRef"],
+    ],
+    [
+      "an independent beside a closed one",
+      [BUYER, STORE],
+      [hidden, noAccess],
+      ["hiddenRef", "noAccess"],
+    ],
+  ])("%s", (_, fields, key, shown) => {
+    expect(nameOf("steps", fields, ...key)).toEqual([shown])
+    expect(nameOf("columns", fields, ...key)).toEqual(
+      fields.map((_, i) => (shown[i] === undefined ? [] : [shown[i]]))
+    )
+  })
+
+  it("in the columns they are one name, their numbers under it", () => {
+    for (const inside of [
+      [pair(PRODUCT, STORE), { field: STORE }],
+      [{ field: STORE }, pair(PRODUCT, STORE)],
+    ]) {
+      const made = part([[STORE]], [{ field: CLIENT, rows: inside }], [SUM])
+      const sheet = make(made)
+      const [top, names] = headOf(sheet)
+      expect(top).toEqual(["Master 6×1", "Vector 4×1", "Total 1×2"])
+      const wide = ["Anchor, North", "Anchor, South", "Bolt, South"]
+      const narrow = ["North", "South"]
+      const first = "with" in inside[0]! ? [wide, narrow] : [narrow, wide]
+      expect(names!.slice(0, 6)).toEqual(
+        [...first.flat(), "Total"].map((name) => `${name} 1×1`)
+      )
+      const over = sheet.columns.findIndex(
+        (one) => one.over === "Master · Bolt, South"
+      )
+      expect(textOf(sheet.rows[1]!.cells[over])).toBe("150.00")
+    }
+  })
+
+  it("a part is named by all of them, a neighbour through «and»", () => {
+    const both = part([pair(PRODUCT, STORE), [CLIENT]], [], [SUM]).settings
+    const other = part([[CLIENT, PRODUCT]], [], [SUM]).settings
+    expect(partNames([both, other], context())).toEqual([
+      ...["Product, Store and Client", "Client / Product"],
+    ])
+  })
+
+  it("the filters of the field stand by the names of all", () => {
+    const where = { attribute: STORE, op: "isNull" as const }
+    const made = part([{ ...pair(PRODUCT, STORE), filters: [{ where }] }])
+    expect(make(made).fields).toEqual([
+      { title: "Product, Store", filters: [{ where }] },
+    ])
+  })
+
+  // Мутації: фарбує лише останнє поле; у своїх колонках — усі.
+  it("a rule by one of them paints the name in steps, and its column alone", () => {
+    const rule = (
+      attribute: string,
+      value: string,
+      style: "red" | "green"
+    ) => ({
+      ...{ when: { attribute, op: "eq" as const, value }, style },
+    })
+    const stylesOf = (layout: "steps" | "columns", ...format: SheetRule[]) => {
+      const made = part([
+        { ...pair(PRODUCT, STORE), rows: [{ field: CLIENT }] },
+      ])
+      const { rows } = make(made, { format, view: { layout, total: "bottom" } })
+      const at = (name: string) =>
+        rows
+          .find(({ groups, own }) => textOf(groups[own.at(-1)!]) === name)!
+          .groups.map(({ style }) => style)
+      return [at("South"), rows[1]!.groups.map(({ style }) => style)]
+    }
+    const south = rule(STORE, "South", "red")
+    const none = undefined
+    expect(stylesOf("steps", south)).toEqual([
+      ["red", "red"],
+      [none, none, none],
+    ])
+    expect(stylesOf("columns", south)[0]).toEqual([none, "red"])
+    const anchor = rule(PRODUCT, "", "green")
+    const [{ value }] = [keyPart(PRODUCT, "Anchor")]
+    anchor.when.value = (value as { id: string }).id
+    expect(stylesOf("steps", south, anchor)[0]).toEqual(["green", "green"])
+    expect(stylesOf("columns", south, anchor)[0]).toEqual(["green", "red"])
+    expect(stylesOf("columns", { ...south, style: "highlight" })[0]).toEqual([
+      "highlight",
+      "highlight",
     ])
   })
 })

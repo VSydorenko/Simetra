@@ -3,6 +3,7 @@ import {
   reportFields,
   reportFieldsWithout,
   reportName,
+  reportNodeFields,
   reportPathNames,
   reportRecorderAvailable,
   reportStandardFieldOf,
@@ -163,3 +164,13 @@ export function fieldTitle(
   const register = catalog.registerById.get(report.sources[0]!.register)!
   return [attributeTitle(register, path.root, options), ...after].join(".")
 }
+
+/** The title of a node: the fields of one row through a comma, "Product, Unit". */
+export const nodeTitle = (
+  of: ReportOf,
+  node: Parameters<typeof reportNodeFields>[0],
+  options: TextOptions
+): string =>
+  reportNodeFields(node)
+    .map((one) => fieldTitle(of, one, options))
+    .join(", ")
