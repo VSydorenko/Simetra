@@ -212,6 +212,9 @@ export function FilterLines(props: FilterLinesProps): ReactElement {
           })
       }
       const field = line.field === undefined ? undefined : fieldOf(line.field)
+      // Ні відбору, ні форми для нього: полю не можна дати умови або його щойно
+      // закрито людині. На екрані воно лишається, а показати тут нема чого.
+      if (line.filter === undefined && field === undefined) return null
       const condition =
         line.filter && field && conditionOf(field, line.filter, timezone)
       const isSaid = line.filter === undefined || condition !== undefined

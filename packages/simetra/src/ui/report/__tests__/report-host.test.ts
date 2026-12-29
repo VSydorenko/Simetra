@@ -24,7 +24,16 @@ import type {
   WireReportRequest,
 } from "simetra/model"
 import { reportStartSettings, reportVariantSettings } from "simetra/model"
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import type * as DataReact from "simetra/data/react"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 import {
   SUBJECT,
   clientCatalog,
@@ -127,6 +136,23 @@ const answer = (
     parts: [result].flat(),
   })
 
+/** Об'єкт, який людині щойно закрили; без нього права питає справжній рантайм. */
+const rights = vi.hoisted(() => ({ denied: "" }))
+vi.mock("simetra/data/react", async (load) => {
+  const real = await load<typeof DataReact>()
+  return {
+    ...real,
+    useCanEach: (...asked: Parameters<typeof real.useCanEach>) => {
+      const answers = real.useCanEach(...asked)
+      return rights.denied === ""
+        ? answers
+        : asked[1].map(({ object }, i) =>
+            object === rights.denied ? "denied" : answers[i]!
+          )
+    },
+  }
+})
+
 /** Вільний шлях: назва покупця з картки. */
 const BUYER_PATH = `${BUYER}/${BUYER_TITLE}`
 const PATH_TITLE = "buyer.title"
@@ -149,6 +175,7 @@ beforeAll(() => {
     })
 })
 beforeEach(() => {
+  rights.denied = ""
   sent = []
   holder = createRuntimeHolder()
 })
@@ -1234,6 +1261,9 @@ describe("the menu of a cell", () => {
     expect(row("Client").getAttribute("aria-label")).toBe(
       `Client. ${en["report.twiceAbove"]}`
     )
+    expect(row("Product").getAttribute("aria-label")).toBe(
+      `Product. ${en["report.twiceInside"]}`
+    )
     await find("buyer title")
     fireEvent.click(row(PATH_TITLE))
     await take()
@@ -2252,6 +2282,112 @@ describe("the settings window", () => {
       await toggle()
       expect(styleOf(o, "Anchor")).toBeUndefined()
     })
+
+    const pressStyle = async (
+      o: Awaited<ReturnType<typeof own>>,
+      name: string
+    ) => {
+      fireEvent.contextMenu(cell(o, name))
+      await later()
+      fireEvent.click(document.querySelector('[data-do="style"]')!)
+      await later()
+      fireEvent.click(document.querySelector('[data-do="style:green"]')!)
+      await later()
+    }
+    const list = (field: string, rule?: typeof RED) => ({
+      rows: [{ field }],
+      ...(rule === undefined ? {} : { format: [rule] }),
+    })
+
+    // Мутація: дія шукає правило лише в останньому місці, і спільне не зняти.
+    it("a shared rule is taken off where it stands", async () => {
+      const shared = {
+        when: {
+          attribute: CLIENT,
+          op: "eq" as const,
+          value: (keyPart(CLIENT, "Master").value as { id: string }).id,
+        },
+        style: "green" as const,
+      }
+      const o = open({
+        ...ENTRY,
+        variants: [
+          { ...BY_CLIENT, format: [shared], parts: [list(CLIENT, RED)] },
+        ],
+      })
+      await o.form()
+      const { result } = part([[CLIENT]], [], [QUANTITY])
+      await sent[0]!.answer(answer(sent[0]!.settings, result))
+      expect(styleOf(o, "Master")).toBe("green")
+      await pressStyle(o, "Master")
+      expect(styleOf(o, "Master")).toBeUndefined()
+      await pressStyle(o, "Master")
+      expect(styleOf(o, "Master")).toBe("green")
+    })
+
+    // Мутація: не питають, чи числа вибраного варіанта: дерева в обох однакові.
+    it("a press on numbers of another variant leaves the chosen one alone", async () => {
+      const o = open({
+        ...ENTRY,
+        variants: [
+          { ...BY_CLIENT, parts: [list(CLIENT, RED)] },
+          { ...BY_PRODUCT, parts: [list(CLIENT, RED)] },
+        ],
+      })
+      await o.form()
+      const { result } = part([[CLIENT]], [], [QUANTITY])
+      await sent[0]!.answer(answer(sent[0]!.settings, result))
+      fireEvent.click(o.variant("By product"))
+      await later()
+      await pressStyle(o, "Master")
+      expect(styleOf(o, "Master")).toBe("green")
+      await settle(o)
+      await choose("List: Client")
+      await tab("Formatting")
+      expect(
+        inWindow().getAllByRole("button", { name: /^Remove: / })
+      ).toHaveLength(1)
+      await press(en["action.cancel"])
+      // Правило про число теж не знаходить тут свого місця.
+      fireEvent.click(cell(o, "180.000"), { detail: 1 })
+      await later()
+      fireEvent.click(document.querySelector('[data-do="style"]')!)
+      await later()
+      fireEvent.click(document.querySelector('[data-do="style:green"]')!)
+      await later()
+      expect(item("Whole report").getAttribute("aria-selected")).toBe("true")
+    })
+
+    // Мутації: місце звіряють лише за номером; питають не ті числа.
+    it("a press on numbers of another structure leaves the chosen one alone", async () => {
+      const o = open({
+        ...ENTRY,
+        variants: [{ ...BY_CLIENT, parts: [list(CLIENT, RED), list(PRODUCT)] }],
+      })
+      await o.form()
+      const lists = [CLIENT, PRODUCT].map(
+        (field) => part([[field]], [], [QUANTITY]).result
+      )
+      await sent[0]!.answer(answer(sent[0]!.settings, lists))
+      await settle(o)
+      await choose("List: Client")
+      await act_("down")
+      await press("Form")
+      expect(sent).toHaveLength(2)
+      await pressStyle(o, "Master")
+      expect(styleOf(o, "Master")).toBe("green")
+      await settle(o)
+      for (const [name, count] of [
+        ["List: Product", 0],
+        ["List: Client", 1],
+      ] as const) {
+        await choose(name)
+        await tab("Formatting")
+        expect(
+          inWindow().queryAllByRole("button", { name: /^Remove: / })
+        ).toHaveLength(count)
+      }
+    })
   })
 
   it("the window a number opened stays when the numbers it left arrive", async () => {
@@ -2591,6 +2727,104 @@ describe("the settings window", () => {
       expect(JSON.stringify(sent[2]!.settings)).toBe(before)
     })
 
+    const boundOf = () =>
+      inWindow()
+        .getAllByLabelText<HTMLInputElement>("Value")
+        .find((one) => one.closest("[hidden]") === null)!
+    const typeBound = async (value: string) => {
+      fireEvent.change(boundOf(), { target: { value } })
+      fireEvent.blur(boundOf())
+      await later()
+    }
+
+    // Мутації: набране тримає одне місце на все вікно; поле розмонтовано.
+    it("rules begun in several places wait and are all taken", async () => {
+      const o = await opened()
+      await tab("Formatting")
+      await typeBound("12")
+      await choose("Product")
+      await tab("Formatting")
+      await typeBound("7")
+      await choose("Client")
+      await choose("Product")
+      expect(boundOf().value).toBe("7")
+      await press("Form")
+      await settle(o)
+      const removals = () =>
+        inWindow().queryAllByRole("button", { name: /^Remove: / })
+      await tab("Formatting")
+      expect(removals()).toHaveLength(1)
+      await choose("Product")
+      await tab("Formatting")
+      expect(removals()).toHaveLength(1)
+    })
+
+    it("a period put under an order by a measure takes its own, and the window gives it", async () => {
+      await opened({
+        ...ENTRY,
+        variants: [
+          {
+            ...BY_CLIENT,
+            order: [{ by: QUANTITY, direction: "desc" as const }],
+          },
+        ],
+      })
+      await choose("Product")
+      await act_("add")
+      await take("Month")
+      await press("Form")
+      const { parts, order } = sent[0]!.settings
+      expect(order).toEqual([{ by: QUANTITY, direction: "desc" }])
+      expect(parts[0]!.rows[0]!.rows![0]!.rows).toEqual([
+        {
+          ...{ field: PERIOD, step: "month" },
+          order: [{ by: PERIOD, direction: "asc" }],
+        },
+      ])
+    })
+
+    it("«Form» leads to the tab of the field that is refused", async () => {
+      const order = [{ by: QUANTITY, direction: "desc" as const }]
+      await opened({
+        ...ENTRY,
+        variants: [
+          {
+            ...BY_CLIENT,
+            parts: [
+              { rows: [{ field: CLIENT }], cols: [{ field: STORE, order }] },
+            ],
+          },
+        ],
+      })
+      await choose("Client")
+      await tab("Formatting")
+      await press("Form")
+      expect(sent).toHaveLength(0)
+      expect(item("Store").getAttribute("aria-selected")).toBe("true")
+      expect(
+        inWindow()
+          .getByRole("tab", { name: /^Order/ })
+          .getAttribute("aria-selected")
+      ).toBe("true")
+      expect(reason()).toContain(en["report.refusedColumnsMeasure"])
+    })
+
+    it("a rule of a field that cannot be read is led to and not dropped", async () => {
+      await opened()
+      await choose("Product")
+      await tab("Formatting")
+      await typeBound("12abc")
+      await choose("Client")
+      await tab("Order")
+      for (let i = 0; i < 2; i++) {
+        await press("Form")
+        expect(isOpen()).toBe(true)
+        expect(item("Product").getAttribute("aria-selected")).toBe("true")
+        expect(boundOf().value).toBe("12abc")
+      }
+      expect(sent).toHaveLength(1)
+    })
+
     // Мутація: правило прибраного поля стає правилом усього звіту.
     it("a rule begun for a field goes away with the field", async () => {
       const o = await opened()
@@ -2694,7 +2928,7 @@ describe("the settings window", () => {
       }
 
       it("of a table: a field, a condition and a value; switched off it stays and is not asked", async () => {
-        await opened()
+        const o = await opened()
         await choose("List: Client / Product")
         await tab("Filter")
         await addFilter("Store")
@@ -2721,6 +2955,130 @@ describe("the settings window", () => {
           filters: north,
         })
         expect(sent[1]!.settings.filters).toEqual(sent[0]!.settings.filters)
+        await settle(o)
+        await choose("List: Client / Product")
+        await tab("Filter")
+        fireEvent.click(lines()[0]!.querySelector("input")!)
+        await later()
+        await press("Form")
+        expect(sent[2]!.settings.parts[0]).not.toHaveProperty("filters")
+        await settle(o)
+        await choose("List: Client / Product")
+        await tab("Filter")
+        expect(lines()[0]!.textContent).toContain("North")
+        expect(
+          lines()[0]!.querySelector<HTMLInputElement>("input")!.checked
+        ).toBe(false)
+      })
+
+      // Мутація: рядок живе лише в показаній частині вікна.
+      it("a line without a value yet waits while the person looks elsewhere", async () => {
+        await opened()
+        await choose("List: Client / Product")
+        await tab("Filter")
+        await addFilter("Store")
+        await kindTo(lines()[0]!, "equals")
+        await enter(lines()[0]!, "North")
+        await kindTo(lines()[0]!, "contains")
+        await choose("Client")
+        await choose("List: Client / Product")
+        expect(lines()).toHaveLength(1)
+        await kindTo(lines()[0]!, "equals")
+        expect(lines()[0]!.textContent).toContain("North")
+      })
+
+      // Мутація: рядок без умови малюють словами відбору, якого немає, — вікно падає.
+      describe("a field of the screen without a filter and without a form for it", () => {
+        const formKeeps = async (screen: string[]) => {
+          await tab("Filter")
+          expect(lines().map((one) => one.dataset.fieldId)).toEqual([CLIENT])
+          await choose("Product")
+          await act_("remove")
+          await press("Form")
+          expect(kept!.look!.screen).toEqual(screen)
+        }
+        let kept: ReportChoice | undefined
+        const opening = async (
+          screen: string[],
+          registers?: Parameters<typeof open>[1]
+        ) => {
+          const o = open(
+            { ...ENTRY, variants: [{ ...BY_CLIENT, screen: [] }] },
+            registers,
+            {},
+            {
+              settings: reportStartSettings({ ...BY_CLIENT, screen: [] }),
+              look: { screen },
+            }
+          )
+          await o.show({ onChoice: (choice) => void (kept = choice) })
+          await settle(o)
+        }
+
+        it("a document that is always there", async () => {
+          const [register] = catalog.registerById.values()
+          const always = {
+            ...register!,
+            virtualTables: register!.virtualTables.map((table) => ({
+              ...table,
+              columns: table.columns.map((one) =>
+                one.name === "recorder"
+                  ? { ...one, notNull: true as const }
+                  : one
+              ),
+            })),
+          }
+          await opening([CLIENT, RECORDER], [always])
+          await formKeeps([CLIENT, RECORDER])
+        })
+
+        it("a path whose object is closed while the window is open", async () => {
+          await opening([CLIENT, BUYER_PATH])
+          await tab("Filter")
+          expect(lines()).toHaveLength(2)
+          rights.denied = "Catalog.Buyer"
+          await choose("Product")
+          await choose("Whole report")
+          await formKeeps([CLIENT, BUYER_PATH])
+        })
+      })
+
+      it("a field of columns is not filtered by a measure", async () => {
+        await opened()
+        await act_("newTable")
+        await take("Client")
+        await choose("Columns")
+        await act_("add")
+        await take("Store")
+        await tab("Filter")
+        const button = [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-action="add-filter"]'
+          ),
+        ].find((one) => one.closest("[hidden]") === null)!
+        fireEvent.click(button)
+        await later()
+        const offered = [
+          ...document.querySelectorAll(
+            '[data-region="report-fields"] .simetra-tree__name'
+          ),
+        ].map((one) => one.textContent)
+        expect(offered).toContain("Client")
+        expect(offered).not.toContain("Quantity")
+      })
+
+      it("of a replaced field stays and is shown", async () => {
+        await opened()
+        await choose("Product")
+        await tab("Filter")
+        await addFilter("Store")
+        await kindTo(lines()[0]!, "equals")
+        await enter(lines()[0]!, "North")
+        await tab("Order")
+        await press(en["report.replaceMore"])
+        await take("Store")
+        expect(lines()).toHaveLength(1)
+        expect(lines()[0]!.textContent).toContain("North")
       })
 
       it("a kept «except» opens as one line, though it names its field twice", async () => {
