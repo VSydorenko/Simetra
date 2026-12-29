@@ -89,6 +89,10 @@ SQL, view or totals in application code for it.
   of one product and pieces of another do not add up. A total without such a
   field answers `notApplicable`, unless the filters hold the field to one value
   (`eq`, `isNull` or `in` with one value, joined by "and"). A computed measure inherits it.
+  A field whose path goes on from a present one is present too: a product has one unit, so a
+  measure with `"onlyBy": ["unit"]` has its number in a row of `product`, with or without the unit
+  beside it. A field your code computes goes on from its object. Never the other way: a unit
+  tells no product.
 
 ## A field your code computes
 
@@ -627,8 +631,8 @@ where every reference is the `id` of a field or a measure, and `variant` is the
   is not told, and all of them are one row, apart from `empty`.
 - `missing` instead of a value: `none` — a row and a column with no movements
   and, for a balance, a balance of zero; `undefined` — division by zero;
-  `notApplicable` — a level outside `onlyBy`: group by its fields, or filter
-  each of them to one value; or a balance of a row whose lower rows do not add
+  `notApplicable` — a level outside `onlyBy`: group by its fields or by
+  ones they go on from, or filter to one value; or a balance of a row whose lower rows do not add
   up to it (see "Period and document"), also of a column beside a document that
   did not touch it, or of a filtered document
   without movements in the period. Zero is always a real number.
