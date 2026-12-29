@@ -1320,3 +1320,164 @@ test("a role taken away: the numbers go, and the refusal names the report", asyn
     await context.close()
   }
 })
+
+/** Кадри вікон — у теці прогону: звіряють із макетом очима. */
+test("a field the code computes in the choice of a field: its object, the mark, a filter by it", async ({
+  app,
+  browser,
+}, testInfo) => {
+  test.setTimeout(240_000)
+  // Сусідня перевірка роль забирає.
+  await change(app, grantRole)
+  const MARKED = "Клас ABC. додав розробник"
+  try {
+    for (const width of [1280, 390]) {
+      const context = await contextWithCookie(browser, app, app.users.b.cookie)
+      try {
+        const page = await context.newPage()
+        page.setDefaultTimeout(15_000)
+        await page.setViewportSize({ width, height: 783 })
+        await page.goto(`${app.origin}/reports/sales`)
+        await page.waitForSelector("html[data-hydrated]")
+        const shot = async (name: string) => {
+          for (const theme of ["light", "dark"]) {
+            await page.evaluate(
+              (value) =>
+                document.documentElement.setAttribute("data-theme", value),
+              theme
+            )
+            await page.screenshot({
+              path: testInfo.outputPath(`${name}-${theme}-${width}.png`),
+              animations: "disabled",
+            })
+          }
+          await page.evaluate(() =>
+            document.documentElement.removeAttribute("data-theme")
+          )
+        }
+        await choosePeriod(page, "01.03.2025", "31.03.2025")
+        const structure = structureOf(page)
+        const { window, choice } = structure
+        const item = (name: string) =>
+          choice.getByRole("treeitem", { name, exact: true })
+        const openProduct = async () => {
+          await item("Товар").locator(".simetra-tree__sign").click()
+          await item(MARKED).scrollIntoViewIfNeeded()
+        }
+        await page.getByRole("button", { name: "Налаштування…" }).click()
+        // «Додати поле» всьому звіту: жоден рядок вибору тут не відмовлений.
+        await structure.add()
+        // Кроки періоду відкриті одразу: без них «Товар» і його поля в кадрі.
+        await item("Період").locator(".simetra-tree__sign").click()
+        await openProduct()
+        // Останнє серед реквізитів свого об'єкта: далі вже наступний корінь.
+        const names = await choice
+          .getByRole("treeitem")
+          .evaluateAll((rows) =>
+            rows.map((row) => row.getAttribute("aria-label") ?? row.textContent)
+          )
+        expect(names[names.indexOf(MARKED) + 1]).toBe("Документ")
+        await item("Товар").hover()
+        await shot("pick")
+        await choice.getByRole("searchbox").fill("клас")
+        await expect(item(`Товар.${MARKED}`)).toBeVisible()
+        await shot("search")
+        await choice.getByRole("button", { name: "Скасувати" }).click()
+        await structure.select("Клієнт")
+        await structure.press("instead", /^Замінити вибране поле/)
+        await choice.getByRole("searchbox").fill("клас")
+        await structure.take(`Товар.${MARKED}`)
+        // Поза вибором поле звичайне.
+        await expect(structure.item("Товар.Клас ABC")).toBeVisible()
+        await window.getByRole("button", { name: "Сформувати" }).click()
+        await expect(window).toHaveCount(0)
+        const BY_CLASS = [
+          "A|12,000",
+          "Болт|7,000",
+          "Гайка|5,000",
+          "Разом|12,000",
+        ]
+        await expect.poll(() => lines(page)).toEqual(BY_CLASS)
+
+        const filterBy = async (value: string) => {
+          await window
+            .getByRole("button", { name: /^Товар\.Клас ABC: / })
+            .filter({ visible: true })
+            .click()
+          await page.getByRole("dialog").last().getByRole("textbox").fill(value)
+        }
+        await page.getByRole("button", { name: "Налаштування…" }).click()
+        // Вибір, «Від» і «До» у вікні на комп'ютері стоять в один рядок.
+        const tops = await window
+          .locator(".simetra-lines__line > .simetra-period")
+          .evaluate((period) =>
+            [...period.querySelectorAll("[role=combobox], input")]
+              .filter((one) => one.getClientRects().length > 0)
+              .map((one) => Math.round(one.getBoundingClientRect().top))
+          )
+        if (width === 1280) expect(new Set(tops).size).toBe(1)
+        // Вибір періоду стоїть під вибором умови, за дат і за назви.
+        const expectAligned = async () => {
+          const left = async (selector: string) => {
+            const one = window.locator(selector).filter({ visible: true })
+            return Math.round((await one.first().boundingBox())!.x)
+          }
+          if (width === 1280)
+            expect(
+              await left(
+                ".simetra-lines__line > .simetra-period .simetra-select"
+              )
+            ).toBe(await left(".simetra-lines__line > .simetra-select"))
+        }
+        await expectAligned()
+        await shot("period")
+        if (width === 1280) {
+          // Помилка під датою не зсуває вибір: він лишається в рядку з полями.
+          const to = window.getByRole("textbox", { name: "До" })
+          await to.fill("31.0")
+          await to.press("Tab")
+          await expect(to).toHaveAttribute("aria-invalid", "true")
+          const top = async (one: typeof to) =>
+            Math.round((await one.boundingBox())!.y)
+          const select = window.locator(
+            ".simetra-lines__line > .simetra-period .simetra-select"
+          )
+          expect(await top(select)).toBe(await top(to))
+          await shot("period-unfinished")
+          await to.fill("31.03.2025")
+          await to.press("Tab")
+        }
+        await window
+          .locator('[data-action="add-filter"]')
+          .filter({ visible: true })
+          .click()
+        await openProduct()
+        await structure.take(MARKED)
+        // Обидва товари — класу A: за «B» рядків не лишається, за «A» вертаються всі.
+        await filterBy("B")
+        await shot("filter")
+        await page.getByRole("button", { name: "Застосувати" }).click()
+        await window.getByRole("button", { name: "Сформувати" }).click()
+        await expect(page.getByText("Рухів немає")).toBeVisible()
+        await page.getByRole("button", { name: "Налаштування…" }).click()
+        await filterBy("A")
+        await page.getByRole("button", { name: "Застосувати" }).click()
+        await window.getByRole("button", { name: "Сформувати" }).click()
+        await expect.poll(() => lines(page)).toEqual(BY_CLASS)
+        await shot("sheet")
+
+        await chooseVariant(page, width, "За класами ABC")
+        await page.getByRole("button", { name: "Налаштування…" }).click()
+        await expect(structure.item("Товар.Клас ABC")).toBeVisible()
+        await shot("window")
+        await expectAligned()
+        await shot("period-named")
+      } finally {
+        await context.close()
+      }
+    }
+  } finally {
+    // Як після сусідньої перевірки: база воркера спільна з іншими файлами.
+    await change(app, revokeRole)
+  }
+})

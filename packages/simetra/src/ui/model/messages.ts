@@ -567,8 +567,9 @@ export const en = {
     "Too many fields stand side by side. In every table each of them in the rows is counted with each in the columns, and all tables together may have 16 such pairs. Remove a field that stands beside others, or a table.",
   "report.computedObjects":
     "The field “{field}” can be worked out for at most {limit} records, and the report has more. Add a filter by “{object}” to the whole report or to the table, or remove this field. A filter by the field itself, or one of a field, does not lower this number.",
+  "report.addedByDeveloper": "added by the developer",
   "report.computedFields":
-    "The application can work out at most {limit} different fields in one report, and “{field}” is one more. Remove this field or another one like it.",
+    "A report takes at most {limit} different fields added by the developer, and “{field}” is one more. Remove it or one of them.",
   "report.computedFailed":
     "The field “{field}” could not be worked out: an error in the application. Remove this field from the report or ask the developer.",
   "report.blocksBalance":
@@ -1265,8 +1266,9 @@ export const uk: Record<MessageKey, string> = {
     "Забагато полів стоїть поруч. У кожній таблиці кожне таке поле рядків рахується з кожним полем колонок, а в усіх таблицях разом таких пар може бути 16. Приберіть поле, що стоїть поруч з іншими, або таблицю.",
   "report.computedObjects":
     "Поле «{field}» можна порахувати щонайбільше для {limit} записів, а у звіті їх більше. Додайте відбір за «{object}» усьому звіту чи таблиці або приберіть це поле. Відбір за самим полем чи відбір у полі цього числа не зменшує.",
+  "report.addedByDeveloper": "додав розробник",
   "report.computedFields":
-    "Застосунок може порахувати щонайбільше {limit} різні поля в одному звіті, а «{field}» — ще одне. Приберіть це поле або інше таке саме.",
+    "У звіті може стояти щонайбільше {limit} різні поля, які додав розробник, а «{field}» — ще одне. Приберіть його або одне з них.",
   "report.computedFailed":
     "Поле «{field}» не вдалося порахувати: помилка в застосунку. Приберіть це поле зі звіту або зверніться до розробника.",
   "report.blocksBalance":

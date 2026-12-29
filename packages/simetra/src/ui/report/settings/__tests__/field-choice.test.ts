@@ -9,9 +9,11 @@ import {
 import { describe, expect, it } from "vitest"
 import {
   fieldChoices,
+  isThrough,
   searchFields,
   type FieldChoiceOptions,
 } from "../field-choice"
+import { conditionKinds } from "../../../list/list-address"
 
 const REPORT = "00000000-0000-4000-8000-000000000001"
 const REGISTER = "00000000-0000-4000-8000-000000000002"
@@ -157,14 +159,6 @@ describe("the tree of fields", () => {
     )
   })
 
-  // Мутація: крок поля з коду шукають у шляху, якого воно не має.
-  it("a field computed by code is not offered yet, and its settings do not break the window", () => {
-    const computed = { of: "Client", attribute: attribute("mark") }
-    const { roots, find } = choices({}, [{ id: "f1", name: "mark", computed }])
-    expect(find({ field: "f1" })).toBeUndefined()
-    expect(roots[1]!.title).toBe("Client")
-  })
-
   it("a field of the developer stands in its place under its own name and id", () => {
     const from = { source: "source", attribute: "Client", dimension: "Client" }
     const { roots, childrenOf } = choices({}, [
@@ -185,6 +179,125 @@ describe("the tree of fields", () => {
     })
     // Далі шлях іде за реквізитами, а не за `id` оголошення.
     expect(childrenOf(boss)[0]!.field).toEqual({ field: "Client/Manager/Post" })
+  })
+})
+
+const computed = (
+  id: string,
+  of: string,
+  over: Partial<CatalogEntryAttribute> = {}
+) => ({
+  ...{ id, name: id, title: { en: id.toUpperCase() } },
+  computed: { of, attribute: attribute(id, over) },
+})
+
+describe("a field computed by code", () => {
+  const CODE = [
+    computed("seg", "Client"),
+    computed("rank", "Client", { type: "Numeric" }),
+    computed("score", "Client/Manager", {
+      type: "Ref",
+      ref: { object: "department", constraint: "score" },
+    }),
+  ]
+
+  it("stands last among the attributes of its object and nowhere else", () => {
+    const { roots, childrenOf } = choices({}, CODE)
+    const client = childrenOf(roots[1]!)
+    // Кілька — у порядку оголошення; значення-посилання не розгортається.
+    expect(titles(client)).toEqual(["City", "Manager+", "pair", "SEG", "RANK"])
+    expect(client[3]).toMatchObject({
+      ...{ way: ["Client", "SEG"], field: { field: "seg" } },
+      isComputed: true,
+    })
+    const manager = childrenOf(client[1]!)
+    expect(titles(manager)).toEqual(["Post", "Department+", "SCORE"])
+    expect(titles(childrenOf(manager[1]!))).toEqual(["Head"])
+    expect(client.filter(({ isComputed }) => isComputed)).toHaveLength(2)
+    // Значення стоїть за посиланням, як реквізит: «крім» про це попереджає.
+    expect(isThrough(client[3]!)).toBe(true)
+  })
+
+  it("stands at the very place `of` names, not at another way to the same object", () => {
+    const { roots, childrenOf } = choices({}, CODE, OBJECTS, [
+      ...DIMENSIONS,
+      { ...ref("Payer", "client"), role: "dimension" },
+    ])
+    const payer = childrenOf(roots.find(({ title }) => title === "Payer")!)
+    expect(titles(payer)).toEqual(["City", "Manager+", "pair"])
+    expect(titles(childrenOf(payer[1]!))).toEqual(["Post", "Department+"])
+  })
+
+  it("is found by its title and its way, and by the settings that name it", () => {
+    const made = choices({}, CODE)
+    const { found } = searchFields(made, "client score")
+    expect(found.map(({ way }) => way.join("."))).toEqual([
+      "Client.Manager.SCORE",
+    ])
+    expect(made.find({ field: "score" })).toMatchObject({
+      ...{ way: ["Client", "Manager", "SCORE"], isComputed: true },
+    })
+  })
+
+  it("an object with nothing else to take still opens for it", () => {
+    const { roots, childrenOf, find } = choices(
+      {},
+      [computed("seg", "Thing")],
+      { thing: [] },
+      [{ ...ref("Thing", "thing"), role: "dimension" }]
+    )
+    expect(titles(roots)).toEqual(["period+", "Thing+", "recorder"])
+    expect(titles(childrenOf(roots[1]!))).toEqual(["SEG"])
+    expect(find({ field: "seg" })?.title).toBe("SEG")
+  })
+
+  // Глибина межує кроки шляху, а поле з коду кроком не є.
+  it("shows at the limit of depth, without the attributes there", () => {
+    const { roots, childrenOf } = choices({ depth: 2 }, CODE)
+    const manager = childrenOf(roots[1]!)[1]!
+    expect(manager.isOpenable).toBe(true)
+    expect(titles(childrenOf(manager))).toEqual(["SCORE"])
+  })
+
+  it("is not said of an object the person cannot read, nor with a value of one", () => {
+    const hidden = choices({}, [
+      computed("word", "Vault"),
+      computed("kept", "Client", {
+        type: "Ref",
+        ref: { object: "closed", constraint: "kept" },
+      }),
+    ])
+    expect(hidden.roots[2]).toMatchObject({
+      title: "Vault",
+      isOpenable: false,
+    })
+    expect(hidden.childrenOf(hidden.roots[2]!)).toEqual([])
+    expect(hidden.find({ field: "word" })).toBeUndefined()
+    expect(titles(hidden.childrenOf(hidden.roots[1]!))).not.toContain("KEPT")
+    expect(hidden.find({ field: "kept" })).toBeUndefined()
+  })
+
+  // Відбір за таким полем — за правилом його типу; значення код міг не дати.
+  it.each<[string, Partial<CatalogEntryAttribute>, string[]]>([
+    [
+      "an enumeration",
+      {
+        ...{ type: "Ref", ref: { object: "department", constraint: "e" } },
+        enumValues: [{ value: "a" }] as never,
+      },
+      ["in", "except", "empty"],
+    ],
+    ["a text", {}, ["contains", "starts", "eq", "empty"]],
+    ["a number", { type: "Numeric" }, ["range", "eq", "empty"]],
+    ["a date", { type: "Date" }, ["range", "eq", "empty"]],
+    [
+      "a reference",
+      { type: "Ref", ref: { object: "department", constraint: "r" } },
+      ["in", "except", "empty"],
+    ],
+  ])("is filtered by as %s of an attribute", (_, over, kinds) => {
+    const made = choices({}, [computed("f", "Client", over)])
+    expect(conditionKinds(made.find({ field: "f" })!.attribute!)).toEqual(kinds)
   })
 })
 
