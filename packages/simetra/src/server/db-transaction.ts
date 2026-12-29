@@ -21,6 +21,7 @@ import {
   type ErrorPhase,
 } from "./errors"
 import {
+  currentCode,
   currentTarget,
   inCommand,
   isNested,
@@ -137,6 +138,9 @@ const COMMAND_CLAIMS_TEXT =
 const READ_SETUP_TEXT =
   `${CLAIMS_TEXT}, pg_catalog.set_config('statement_timeout', $2, true), ` +
   `${transactionTimeout("$3")}, pg_catalog.set_config('role', $4, true)`
+// Читання з кодом застосунку: усе, що команда, а роль запиту — останнім виразом,
+// як у читання.
+const CODE_SNAPSHOT_SETUP_TEXT = `${COMMAND_CLAIMS_TEXT}, pg_catalog.set_config('role', $5, true)`
 /**
  * The setup statement of a server read transaction: claims, every
  * `PINNED_SESSION_SETTINGS` setting, the statement ceiling, the `transaction_timeout` guard and
@@ -429,11 +433,13 @@ async function runAttempts<T>(
  * Режими оболонки (`docs/architecture/server-transaction.md` «Рядок режиму»):
  * закрита таблиця, ключ — об'єднання літералів. `write` — команда й короткі
  * записи; `read` — читання поза знімком; `snapshot` — де кілька операторів
- * мусять бачити один знімок; `trial` — код застосунку над одним знімком, що
+ * мусять бачити один знімок; `codeSnapshot` — те саме, коли частину відповіді
+ * рахує код застосунку; `trial` — код застосунку над одним знімком, що
  * нічого не лишає по собі; `start` — створення рантайму, до якого стану
  * рантайму ще немає.
  */
-export type TransactionMode = "write" | "read" | "snapshot" | "trial" | "start"
+export type TransactionMode =
+  "write" | "read" | "snapshot" | "codeSnapshot" | "trial" | "start"
 
 /** Ролі, на які тіло перемикається через `asRole`: закритий перелік. */
 type ShellRole = "command" | "files"
@@ -625,8 +631,8 @@ interface ModeRow<C> {
 }
 
 /**
- * What the body of a `write` or `trial` transaction, its phases and hooks see of the
- * transaction queue: they send statements and ask for a refusal; recording a
+ * What the body of a `write`, `trial` or `codeSnapshot` transaction, its phases and
+ * hooks see of the transaction queue: they send statements and ask for a refusal; recording a
  * refusal, the budget and the end of the transaction belong to the shell.
  * The same object as the queue, not a wrapper: hooks compare it by identity.
  */
@@ -1209,19 +1215,22 @@ class Transaction implements TransactionHandle {
    * Перша відмова вирішує транзакцію: код — її, а ознака знищення — АБО всіх.
    *
    * Єдиний запис відмови, тож і єдине місце, де зводиться помилка фази цілі
-   * позначки чи `ctx.run`: хоч би хто її дав — ядро, перевірка, `ctx.reject`,
+   * позначки, `ctx.run` чи коду поля звіту: хоч би хто її дав — ядро, перевірка, `ctx.reject`,
    * `ctx.read` чи вкладений `ctx.run`. Міняється лише публічна помилка; повтор і
    * доля з'єднання — від первинної. Викликач бере повернуту відмову, а не свою.
    */
   private fail(terminal: Terminal): CommandFailure {
     const target = currentTarget(this)
     const { error } = terminal.failure
+    const code = currentCode(this, error)
     const failure =
-      target !== undefined
-        ? new CommandFailure(targetError(error))
-        : isNested(this) && error.problems !== undefined
-          ? new CommandFailure(nestedError(error))
-          : terminal.failure
+      code !== undefined
+        ? new CommandFailure(code.error)
+        : target !== undefined
+          ? new CommandFailure(targetError(error))
+          : isNested(this) && error.problems !== undefined
+            ? new CommandFailure(nestedError(error))
+            : terminal.failure
     // Повтор — не відмова команди: `command.retry-exhausted` і так без полів,
     // а подія лишилася б і в команди, яку повтор довів до кінця.
     if (
@@ -1231,6 +1240,9 @@ class Transaction implements TransactionHandle {
     ) {
       this.record(targetRefusedDetail(target, error))
     }
+    // Чого саме не прийняла черга, назовні не йде: каже лише журнал.
+    if (code !== undefined && this.#terminal === undefined)
+      this.record(code.detail(terminal.failure))
     this.#terminal ??= { ...terminal, failure }
     this.#doomed ||= terminal.destroy
     return failure
@@ -1408,6 +1420,7 @@ interface ModeConfig {
   write: WriteConfig
   read: ReadConfig
   snapshot: ReadConfig
+  codeSnapshot: ReadConfig
   trial: TrialConfig
   start: undefined
 }
@@ -1441,33 +1454,42 @@ const stateOf = (state: RuntimeState | undefined): RuntimeState => {
 
 /**
  * Налаштування режимів із кодом застосунку: claims, межі часу від бюджету
- * `budgetMs` режиму, годинник бази й роль.
+ * `budgetMs` режиму й годинник бази. `role` — роль запиту, яку ставить той
+ * самий оператор; без неї роль ставить викликач.
  */
-async function commandSetup(
+async function codeSetup(
   queue: Transaction,
-  { claims, role }: WriteConfig,
+  claims: ClaimsText,
   { lockTimeoutMs }: RuntimeState,
-  budgetMs: number,
-  deadline: number
+  { ceilingMs, budgetMs }: { ceilingMs: number; budgetMs: number },
+  deadline: number,
+  role?: string
 ): Promise<void> {
   // `statement_timeout` — від залишку бюджету: повтор після витраченого
   // часу не отримує повної стелі.
-  const ms = timeoutMs(
-    Math.min(STATEMENT_CEILING_MS, deadline - performance.now())
-  )
+  const ms = timeoutMs(Math.min(ceilingMs, deadline - performance.now()))
+  const limits = [String(ms), String(lockTimeoutMs), String(budgetMs + 1000)]
   const { rows } = await Transaction.own(
     queue,
-    statement(
-      COMMAND_CLAIMS_TEXT,
-      claims,
-      String(ms),
-      String(lockTimeoutMs),
-      String(budgetMs + 1000)
-    )
+    role === undefined
+      ? statement(COMMAND_CLAIMS_TEXT, claims, ...limits)
+      : statement(CODE_SNAPSHOT_SETUP_TEXT, claims, ...limits, role)
   )
   const now = rows[0]?.now
   if (typeof now === "string") queue.now = now
   queue.useStatementTimeout(ms)
+}
+
+/** {@link codeSetup} під роллю команд чи сховища. */
+async function commandSetup(
+  queue: Transaction,
+  { claims, role }: WriteConfig,
+  state: RuntimeState,
+  budgetMs: number,
+  deadline: number
+): Promise<void> {
+  const limits = { ceilingMs: STATEMENT_CEILING_MS, budgetMs }
+  await codeSetup(queue, claims, state, limits, deadline)
   await queue.asRole(role)
 }
 
@@ -1538,6 +1560,27 @@ const MODES: { [M in TransactionMode]: ModeRow<ModeConfig[M]> } = {
   snapshot: {
     begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
     ...READ_ROW,
+  },
+  // Знімок, у якому частину відповіді рахує код застосунку: роль і тривалість —
+  // читання, решта — як у `trial`. Бюджет — команди: вичерпаний мусить записати
+  // відмову, інакше `ctx.read` закінчився б `command.internal`.
+  codeSnapshot: {
+    begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    setup: (queue, { claims, role }, runtime, deadline) => {
+      const state = stateOf(runtime)
+      const { readTimeout: ceilingMs, readBudgetMs: budgetMs } = state
+      const limits = { ceilingMs, budgetMs }
+      return codeSetup(queue, claims, state, limits, deadline, role)
+    },
+    map: readMap,
+    budget: "command",
+    budgetMs: (runtime) => stateOf(runtime).readBudgetMs,
+    retry: false,
+    frame: true,
+    end: "rollback",
+    cutsBody: true,
+    commitFailure: "stands",
+    handle: (queue) => queue,
   },
   // Код застосунку без наслідків: `READ ONLY` відмовляє запис, а відкат гасить
   // і те, чого `READ ONLY` не забороняє (`NOTIFY`). Кадр і повна черга — як у
@@ -1662,8 +1705,8 @@ function enter<C, T>(
  * Єдина оболонка транзакції сервера: з'єднання, `BEGIN`, налаштування режиму,
  * тіло, `COMMIT` і доля з'єднання. Результат — сума `#finish`: значення чи
  * `Terminal` з виходом тіла. `write` сам повторює спроби: тіло виконується
- * на кожну спробу, тож знімок входу копіює саме тіло. `trial` завжди
- * відкочує: значення тіла — єдиний його наслідок. Читання розгортає
+ * на кожну спробу, тож знімок входу копіює саме тіло. `trial` і `codeSnapshot`
+ * завжди відкочують: значення тіла — єдиний його наслідок. Читання розгортає
  * {@link valueOrThrow}.
  */
 export function inTransaction<T>(
@@ -1680,13 +1723,19 @@ export function inTransaction<T>(
 ): Promise<Sum<T>>
 export function inTransaction<T>(
   state: RuntimeState,
+  mode: "codeSnapshot",
+  config: ReadConfig,
+  body: (tx: TransactionHandle) => Promise<T>
+): Promise<Sum<T>>
+export function inTransaction<T>(
+  state: RuntimeState,
   mode: "read" | "snapshot",
   config: ReadConfig,
   body: (tx: ShellBody) => Promise<T>
 ): Promise<Sum<T>>
 export function inTransaction<T>(
   state: RuntimeState,
-  mode: "write" | "read" | "snapshot" | "trial",
+  mode: Exclude<TransactionMode, "start">,
   config: WriteConfig | ReadConfig,
   body: (tx: TransactionHandle) => Promise<T>
 ): Promise<Sum<T>> {

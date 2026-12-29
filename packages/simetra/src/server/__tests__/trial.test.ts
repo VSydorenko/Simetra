@@ -2,8 +2,17 @@ import type { CommandFailure, HookContext } from "simetra/model"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { inCall } from "../call-scope"
 import { callLimit } from "../call-limit"
-import type { TransactionHandle } from "../db-transaction"
-import { callHook, rejectNested, type HookPhase } from "../hook-context"
+import {
+  inTransaction,
+  valueOrThrow,
+  type TransactionHandle,
+} from "../db-transaction"
+import {
+  callHook,
+  callReportField,
+  rejectNested,
+  type HookPhase,
+} from "../hook-context"
 import { claimsText, runTrial, type RuntimeState } from "../transaction"
 import { databaseError, recordingSink, shapesOf } from "./diagnostics-support"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
@@ -15,12 +24,14 @@ import {
   ROLE,
   ROLLBACK,
   answer,
+  codeSnapshotSetup,
   commandClaims,
   session,
 } from "./harness"
 
 /**
- * Режим `trial` і межа одночасних викликів. Кінець транзакції за кожної
+ * Режими з кодом застосунку без наслідків: `trial` з межею одночасних викликів і
+ * `codeSnapshot`. Кінець транзакції за кожної
  * відповіді порту тримає вичерпний оракул (`db-transaction-oracle.test.ts`);
  * тут — рядок режиму й межа.
  */
@@ -279,6 +290,97 @@ describe("mode trial", () => {
         trial(state, () => trial(state, async () => "value", other))
       )
     ).toEqual({ code: "command.nested" })
+  })
+})
+
+describe("mode codeSnapshot", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] })
+    return () => {
+      vi.useRealTimers()
+    }
+  })
+  const asRequest = codeSnapshotSetup("simetra_user", "7000", "3000", "16000")
+  const opened = (
+    query: Parameters<typeof stateOf>[0] = () => undefined
+  ): ReturnType<typeof stateOf> =>
+    stateOf(
+      (text) =>
+        query(text) ??
+        (text === asRequest.text
+          ? { rows: [{ now: HARNESS_NOW }] }
+          : undefined),
+      { readTimeout: 7_000 }
+    )
+  const snapshot = <T>(
+    state: RuntimeState,
+    body: (tx: TransactionHandle) => Promise<T>
+  ) => {
+    const result = inCall(recordingSink(), async () =>
+      valueOrThrow(
+        await inTransaction(
+          state,
+          "codeSnapshot",
+          { claims: claimsText(session, "schema"), role: "simetra_user" },
+          body
+        )
+      )
+    )
+    result.catch(() => undefined)
+    return result
+  }
+  const field = <T>(
+    tx: TransactionHandle,
+    code: Parameters<typeof callReportField<T>>[3]
+  ) =>
+    callReportField(
+      tx,
+      { id: catalog.objects[0]!.id, name: "Sales" },
+      {
+        error: { code: "command.internal", reason: "field" },
+        defect: () => new Error("field"),
+      },
+      code
+    )
+
+  it("one read-only snapshot under the request role with the budget of reads, then rolls back", async () => {
+    const { db, state } = opened()
+    expect(
+      await snapshot(state, async (tx) => {
+        await tx.send(SELECT)
+        return field(tx, (ctx) => ctx.at())
+      })
+    ).toBe(HARNESS_NOW)
+    expect(db.calls).toEqual([
+      { connect: true },
+      { text: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", params: [] },
+      asRequest,
+      SELECT,
+      ROLLBACK,
+      { release: false },
+    ])
+  })
+
+  it("the time that runs out in ctx.read of the code is command.timeout, not a failure of the code", async () => {
+    const { state } = opened()
+    const result = snapshot(state, (tx) =>
+      field(tx, async (ctx) => {
+        // Таймер обриву ще не спрацював: відмовляє сам оператор.
+        vi.advanceTimersByTime(14_999.5)
+        await ctx.read({ object: CLIENT, limit: 1 } as never)
+      })
+    )
+    expect(await failureOf(result)).toEqual({ code: "command.timeout" })
+  })
+
+  it("code that never settles gives command.timeout and its connection", async () => {
+    const { db, state } = opened()
+    const result = snapshot(state, (tx) =>
+      field(tx, () => new Promise(() => {}))
+    )
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(await failureOf(result)).toEqual({ code: "command.timeout" })
+    expect(db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
   })
 })
 

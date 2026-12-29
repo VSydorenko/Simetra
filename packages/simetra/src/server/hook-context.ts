@@ -8,6 +8,7 @@ import {
   encodeColumns,
   isDate,
   isPlainObject,
+  isRetryableCode,
   metadataRefSchema,
   normalDateTime,
   readQuerySchemaOf,
@@ -22,13 +23,16 @@ import type {
   FillingContext,
   HookContext,
   LogicalRow,
+  MetadataRef,
   Operation,
   BalanceRow,
   PostingContext,
+  ReportFieldContext,
   ServerReadQuery,
   ReadResultOf,
   RuntimeCatalog,
   RuntimeObject,
+  RuntimeReport,
   Shortage,
 } from "simetra/model"
 import type { ObjectState } from "./candidate"
@@ -76,6 +80,17 @@ export interface Frame {
    * кличе збережений зовнішній `ctx`, інакше чекав би на фазу, у якій стоїть сам.
    */
   readonly runs?: { tail: Promise<unknown> }
+  /**
+   * Код поля звіту, що виконується зараз: його відмови назовні — відмова поля.
+   * Черга зводить їх за цією ознакою ({@link currentCode}).
+   */
+  readonly code?: CodePlace
+}
+
+/** Дефект коду поля звіту: чим він є назовні й у журналі. */
+interface CodePlace {
+  readonly error: CommandError
+  detail(cause: unknown): AttemptDetail
 }
 
 /** Хуки до ядра: обидва лише читають. */
@@ -144,6 +159,26 @@ export function isNested(tx: Frame["tx"]): boolean {
   return frame?.tx === tx && frame.depth > 0
 }
 
+/**
+ * The field of a report whose code `error` comes from, when the outside must not
+ * see `error` itself: a wrong query of the code is a defect of the developer, and
+ * a refusal with the path of that query would send the person to correct settings
+ * that are right. A missing right, a nested call and what a repeat may cure stay
+ * as they are; `undefined` — also outside such a code.
+ */
+export function currentCode(
+  tx: Frame["tx"],
+  { code }: CommandError
+): CodePlace | undefined {
+  const frame = frames.getStore()
+  if (frame?.tx !== tx) return undefined
+  return code === "command.forbidden" ||
+    code === "command.nested" ||
+    isRetryableCode(code)
+    ? undefined
+    : frame.code
+}
+
 /** Runs `work` as the `posting` event of the document `key` ({@link Frame.posting}). */
 export function inPosting<T>(key: string, work: () => Promise<T>): Promise<T> {
   const frame = frames.getStore()
@@ -186,7 +221,10 @@ export function rejectNested(): void {
 }
 
 /** What a hook of any event needs of its phase: the object and the number. */
-type HookPlace = Pick<HookPhase, "object" | "ordinal">
+interface HookPlace {
+  object: MetadataRef & { id: string }
+  ordinal: number
+}
 
 interface Scope {
   live: boolean
@@ -355,11 +393,48 @@ export function callFilling<T>(
   )
 }
 
+/**
+ * Calls the code of one report field with its `ctx`, which only reads. A failure
+ * of the code is `error` outside, while the journal gets what `defect` makes of its
+ * cause; the first failure of the attempt wins, as in {@link callHook}.
+ */
+export function callReportField<T>(
+  tx: TransactionHandle,
+  { id, name }: Pick<RuntimeReport, "id" | "name">,
+  { error, defect }: { error: CommandError; defect(cause: unknown): Error },
+  field: (ctx: ReportFieldContext) => T | Promise<T>
+): Promise<T> {
+  const place: HookPlace = {
+    object: { id, name, kind: "Report" },
+    ordinal: tx.phases++,
+  }
+  return settleHook(
+    tx,
+    place,
+    (scope) => {
+      const { user, act, at, read, diagnose } = commonOf(
+        tx,
+        place,
+        scope
+      ).common
+      return field(
+        Object.freeze({
+          ...{ user, at, read, diagnose },
+          ...(act === undefined ? {} : { act }),
+        })
+      )
+    },
+    undefined,
+    { error, detail: (cause) => hookError(place, defect(cause)) }
+  )
+}
+
 async function settleHook<T>(
   tx: TransactionHandle,
   phase: HookPlace,
   hook: (scope: Scope) => T | Promise<T>,
-  reading?: ReadingHook
+  reading?: ReadingHook,
+  code?: CodePlace
 ): Promise<T> {
   const scope: Scope = { live: true, pending: new Set() }
   const outer = frames.getStore()
@@ -371,6 +446,7 @@ async function settleHook<T>(
         ? undefined
         : { object: phase.object, ordinal: phase.ordinal, hook: reading },
     runs: { tail: Promise.resolve() },
+    code,
   }
   let outcome: { value: T } | undefined
   try {
@@ -378,7 +454,11 @@ async function settleHook<T>(
   } catch (error) {
     // Відмова `ctx` (і перехоплена раніше) уже закрила чергу; інакше —
     // власний виняток хука: назовні лише код, текст — у журнал.
-    if (tx.terminal === undefined) tx.close(INTERNAL, hookError(phase, error))
+    if (tx.terminal === undefined)
+      tx.close(
+        code?.error ?? INTERNAL,
+        code?.detail(error) ?? hookError(phase, error)
+      )
   }
   scope.live = false
   // T3 чекає й ті виклики `ctx`, яких хук не чекав: інакше вони йшли б
@@ -468,7 +548,8 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
           )
         const { object: target, plan } = prepared
         try {
-          // Та сама транзакція й роль команд: хук читає те, що бачить ядро.
+          // Та сама транзакція і її роль: хук команди читає те, що бачить ядро,
+          // код поля звіту — те, що бачить людина.
           const result = await executeRead(
             target,
             plan,
