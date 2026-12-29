@@ -32,6 +32,7 @@ import {
   REGION_READER_ROLE_ID,
   REPORT_ID,
   USER_ROLE_ID,
+  dayOf,
   expectedSheet,
   generator,
   heldFlowTarget,
@@ -72,6 +73,10 @@ const withMakers = (flow: Layer): Layer => {
           name: "Users",
         }),
         refAttribute(53_010, "maker", "maker_id", MAKER),
+        {
+          ...{ id: uuid(53_014), name: "subject", physicalName: "subject" },
+          ...{ type: "Ref", allowedTypes: [GOOD, MAKER] },
+        },
       ],
     },
     "catalogs/Maker/Maker.meta.json": catalog(uuid(53_011), "Maker", "maker", {
@@ -103,6 +108,8 @@ interface Good {
   id: string
   parent: string | null
   maker: string | null
+  /** Реквізит з двома видами цілі. */
+  subject: string | null
   grade: number | null
 }
 interface Maker {
@@ -134,7 +141,7 @@ const dimension = (name: string) =>
     .fields.find((f) => f.name === name)!.id!
 
 /** Шлях від товару: крок — ім'я реквізиту; `flagship` — реквізит виробника. */
-type StepName = "parent" | "maker" | "flagship" | "grade"
+type StepName = "parent" | "maker" | "flagship" | "grade" | "subject"
 type Way = readonly StepName[]
 const refOf = (way: Way) =>
   [
@@ -153,6 +160,9 @@ const WAYS = {
   five: ["parent", "parent", "parent", "grade"],
   maker: ["maker", "flagship", "grade"],
   flagship: ["maker", "flagship"],
+  /** Пара останнім кроком: колонка виду цілі теж має коротке ім'я. */
+  pairFour: ["parent", "parent", "subject"],
+  pairFive: ["parent", "parent", "parent", "subject"],
 } as const satisfies Record<string, Way>
 type WayName = keyof typeof WAYS
 
@@ -356,6 +366,10 @@ beforeAll(async () => {
 
   const below = generator(1716)
   const pick = <T>(of: readonly T[]) => of[below(of.length)]!
+  // Свій генератор: стани засіву, які звіряє перший випадок, від пари й
+  // документів не залежать.
+  const belowOther = generator(1739)
+  const pickOther = <T>(of: readonly T[]) => of[belowOther(of.length)]!
   makers = []
   for (let i = 0; i < 4; i++)
     makers.push({
@@ -372,6 +386,10 @@ beforeAll(async () => {
           ? null
           : (isChain ? goods[i - 1]! : pick(goods.slice(i - 4))).id,
       maker: below(5) === 0 ? null : pick(makers).id,
+      subject:
+        i === 0 || belowOther(5) === 0
+          ? null
+          : pickOther([...goods.slice(0, 3), ...makers]).id,
       grade: isChain ? 1 + (i % 3) : below(5) === 0 ? null : 1 + below(3),
     }
     const isSeen = () => isChain || below(6) > 0
@@ -381,6 +399,13 @@ beforeAll(async () => {
         parent_id: good.parent,
         maker_id: good.maker,
         grade: good.grade,
+        subject_id: good.subject,
+        subject_type:
+          good.subject === null
+            ? null
+            : makers.some(({ id }) => id === good.subject)
+              ? "maker"
+              : "good",
         ...(isSeen() ? { keeper_id: full.user } : {}),
         ...(isSeen() ? { guard_id: both.user } : {}),
         ...(isSeen() ? { helper_id: narrow.user } : {}),
@@ -396,10 +421,13 @@ beforeAll(async () => {
   }
 
   const days = ["2024-12-05", "2025-02-03", "2025-02-20", "2025-03-11"]
+  // Документ має рухи в різні дні: його місце залежить від того, які з них
+  // лишив відбір.
+  const documents = Array.from({ length: 60 }, () => randomUUID())
   movements = Array.from({ length: 240 }, () => ({
     org,
     kind: "Intake" as const,
-    document: randomUUID(),
+    document: pickOther(documents),
     at: `${pick([...days, "2025-04-02", "2025-06-01"])}T1${below(9)}:00:00.000Z`,
     type: below(5) < 3 ? ("Receipt" as const) : ("Expense" as const),
     region: pick(regions),
@@ -482,6 +510,10 @@ describe("groups by a path", () => {
       { rows: ["six", "month"], cols: ["five"] },
     ],
     ["equal first bytes, one branch", { rows: ["five", "six"] }],
+    [
+      "pairs of five and four names",
+      { rows: ["pairFive"], cols: ["pairFour"], measures: ["closing"] },
+    ],
     [
       "through an object closed altogether",
       { rows: ["maker"], cols: ["month"] },
@@ -617,6 +649,91 @@ describe("filters by a path", () => {
           expected(reader, query, (m) => truth(reader, way)(m) === true)
         )
       }
+  })
+
+  // Мутація: момент документа — після відбору за шляхом.
+  it("with a balance held to a document: its moment does not depend on the path", async () => {
+    const all = seenBy("full")
+    const isInside = ({ at }: Movement) =>
+      dayOf(at) >= PERIOD.from! && dayOf(at) <= PERIOD.to!
+    const passed = all.filter((m) => valueOf("full", "four", m) === "1")
+    const placeOf = (of: Movement[], document: string) =>
+      of
+        .filter((m) => m.document === document && isInside(m))
+        .map(({ at }) => `${at} ${document}`)
+        .sort()[0]
+    const net = (of: Movement[], type?: Movement["type"]) =>
+      of.reduce(
+        (sum, m) =>
+          type === undefined
+            ? sum + (m.type === "Expense" ? -m.cents : m.cents)
+            : sum + (m.type === type ? m.cents : 0),
+        0
+      )
+    const money = (cents: number) => (cents / 100).toFixed(2)
+    /** Прямі суми, коли документ стоїть за місцем `place`. */
+    const sums = (held: string, place: string) => {
+      const own = passed.filter((m) => m.document === held && isInside(m))
+      const earlier = passed.filter((m) =>
+        isInside(m)
+          ? m.document !== held && placeOf(passed, m.document)! < place
+          : dayOf(m.at) < PERIOD.from!
+      )
+      const groups = [
+        undefined,
+        ...new Set(
+          [...own, ...earlier].map((m) => valueOf("full", "three", m))
+        ),
+      ]
+      return Object.fromEntries(
+        groups.flatMap((value) => {
+          const in_ = (of: Movement[]) =>
+            of.filter(
+              (m) =>
+                value === undefined || valueOf("full", "three", m) === value
+            )
+          const [opening, turnover] = [net(in_(earlier)), net(in_(own))]
+          const cells = {
+            opening: money(opening),
+            receipt: money(net(in_(own), "Receipt")),
+            expense: money(net(in_(own), "Expense")),
+            closing: money(opening + turnover),
+          }
+          return Object.entries(cells).map(([name, cell]) => [
+            `${value ?? ""} /  ${name}`,
+            cell,
+          ])
+        })
+      )
+    }
+    // Документ, чий перший рух відбір прибирає, і хтось стоїть між ними.
+    const held = [
+      ...new Set(passed.filter(isInside).map((m) => m.document)),
+    ].find(
+      (document) =>
+        JSON.stringify(sums(document, placeOf(all, document)!)) !==
+        JSON.stringify(sums(document, placeOf(passed, document)!))
+    )
+    expect(held).toBeDefined()
+    const { parts } = await run(
+      sessions.full,
+      settingsOf({
+        rows: ["three"],
+        where: {
+          and: [
+            leaf("four", "eq", 1),
+            {
+              attribute: `${REPORT_ID}#recorder`,
+              op: "eq",
+              value: { type: "Document.Intake", id: held! },
+            },
+          ],
+        },
+      })
+    )
+    const wanted = sums(held!, placeOf(all, held!)!)
+    expect(Object.keys(wanted).length).toBeGreaterThan(2 * BALANCES.length)
+    expect(cellsOf(parts[0]!)).toEqual(wanted)
   })
 
   it("isNull gives exactly the empty group", async () => {
