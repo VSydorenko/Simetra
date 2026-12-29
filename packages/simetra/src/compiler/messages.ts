@@ -1933,7 +1933,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "form.change-autosave": {
     message: (p) =>
       `${p.kind} "${p.object}" has form code (${p.file}), but its save mode is autosave`,
-    hint: 'Autosave writes each field on its own, so dependent values cannot come from the form. Set "saveMode": "explicit" on the object, or delete the file and compute the values in the beforeWrite hook.',
+    hint: 'Autosave writes each field on its own, so dependent values cannot come from the form. Set "saveMode": "explicit" on the object or remove the key, or delete the file and compute the values in the beforeWrite hook.',
   },
   "form.related-list-target": {
     message: (p) =>

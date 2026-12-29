@@ -2203,7 +2203,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee#code",
@@ -2541,7 +2541,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "0513fe36-2f37-4391-b46b-501e21bb5730#code",
@@ -2761,7 +2761,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "a0e08aa0-0ee1-4457-86c3-8a8d6e39c6fe#code",
@@ -2957,7 +2957,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "f3fd253a-a1a9-4d9d-ad46-379757fbbab5#code",
@@ -3114,7 +3114,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "7539667a-7ed8-4438-bb93-2d6d847bb86e#code",
@@ -3329,7 +3329,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "212f0a7e-14da-420e-9791-3efb9931b2f0#code",
@@ -3631,7 +3631,7 @@
       "presentation": {
         "attribute": "description"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "b1746806-80e0-46ee-b321-d63aff891ec0#description",
@@ -3891,7 +3891,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb#code",
@@ -4095,7 +4095,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "attributes": [
         {
           "id": "1220b990-252c-48c4-88e8-bc46b4f9344d#code",

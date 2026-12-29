@@ -1814,15 +1814,13 @@ function checkFormFiles(
     const names = { kind: object.kind, object: object.name }
     if (KIND_REGISTRY[object.kind].presentation !== true)
       return [diagnostic("form.module-unused", file, "", names)]
-    const { saveMode } = object.data as { saveMode?: SaveMode }
-    if (effectiveSaveMode(object.kind, { saveMode }) !== "autosave") return []
+    const data = object.data as { saveMode?: SaveMode }
+    if (effectiveSaveMode(object.kind, data) !== "autosave") return []
     return [
-      diagnostic(
-        "form.change-autosave",
-        object.file,
-        saveMode === undefined ? "" : "/saveMode",
-        { ...names, file }
-      ),
+      diagnostic("form.change-autosave", object.file, "/saveMode", {
+        ...names,
+        file,
+      }),
     ]
   })
 }

@@ -41,8 +41,7 @@ describe("saveMode.reopen-autosave", () => {
     ).toEqual([])
   })
 
-  it("довідник з autosave (типовим і явним) не проводиться — чисто", async () => {
-    expect(await codesOf({ [PARTY]: catalog("Party") })).toEqual([])
+  it("довідник з autosave не проводиться — чисто", async () => {
     expect(
       await codesOf({ [PARTY]: catalog("Party", { saveMode: "autosave" }) })
     ).toEqual([])

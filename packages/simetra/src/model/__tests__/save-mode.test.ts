@@ -65,7 +65,7 @@ describe("saveMode schema", () => {
 
 describe("effectiveSaveMode", () => {
   it("takes the kind default from the registry", () => {
-    expect(effectiveSaveMode("Catalog", catalog())).toBe("autosave")
+    expect(effectiveSaveMode("Catalog", catalog())).toBe("explicit")
     expect(
       effectiveSaveMode(
         "Document",
@@ -77,8 +77,8 @@ describe("effectiveSaveMode", () => {
 
   it("the object's own mode wins over the kind default", () => {
     expect(
-      effectiveSaveMode("Catalog", catalog({ saveMode: "explicit" }))
-    ).toBe("explicit")
+      effectiveSaveMode("Catalog", catalog({ saveMode: "autosave" }))
+    ).toBe("autosave")
     expect(
       effectiveSaveMode("CustomTable", table({ saveMode: "autosave" }))
     ).toBe("autosave")

@@ -39,7 +39,7 @@ describe("the form code of an object", () => {
       await codesOf({
         [DOC]: document("Invoice"),
         [DOC_FORM]: FORM,
-        [PARTY]: catalog("Party", { saveMode: "explicit" }),
+        [PARTY]: catalog("Party"),
         [PARTY_FORM]: FORM,
       })
     ).toEqual([])
@@ -75,16 +75,13 @@ describe("the form code of an object", () => {
     ])
   })
 
-  it.each([
-    ["the default of the kind", {}, ""],
-    ["declared", { saveMode: "autosave" }, "/saveMode"],
-  ])("autosave refuses form code: %s", async (_, overrides, pointer) => {
+  it("autosave refuses form code", async () => {
     const found = await diagnosticsOf({
-      [PARTY]: catalog("Party", overrides),
+      [PARTY]: catalog("Party", { saveMode: "autosave" }),
       [PARTY_FORM]: FORM,
     })
     expect(found.map((d) => `${d.code} ${d.file} ${d.pointer}`)).toEqual([
-      `form.change-autosave ${PARTY} ${pointer}`,
+      `form.change-autosave ${PARTY} /saveMode`,
     ])
     const { hint } = renderMessage(found[0]!)
     expect(hint).toContain('"saveMode": "explicit"')
@@ -96,8 +93,6 @@ describe("changeHandler in the client catalog", () => {
   it("is on the object with the file only", async () => {
     const files = interfaceProject()
     const path = [...files.keys()].find((p) => p.endsWith("/Order.meta.json"))!
-    const order = JSON.parse(files.get(path)!) as Record<string, unknown>
-    files.set(path, JSON.stringify({ ...order, saveMode: "explicit" }))
     files.set(path.replace(".meta.json", ".form.ts"), FORM)
     const result = await compile(files)
     expectClean(result)

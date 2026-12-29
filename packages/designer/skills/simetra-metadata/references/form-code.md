@@ -33,8 +33,9 @@ Contents:
 Form code is a convenience of the screen. Agents, imports and other writers do
 not run it, so a value that must be right is counted again in `beforeWrite`.
 
-It works on an object with `saveMode: "explicit"` only; the compiler refuses
-`autosave` (`form.change-autosave`), where every field is saved on its own.
+It works on an object saved by the button (`saveMode` `explicit`, the default of
+every kind). The compiler refuses `autosave` (`form.change-autosave`), where
+every field is saved on its own.
 
 ## Declare and wire it
 

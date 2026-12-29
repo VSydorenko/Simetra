@@ -54,9 +54,7 @@ describe("object-forms.ts", () => {
     const model = await modelOf({
       "documents/Invoice/Invoice.meta.json": document("Invoice"),
       "documents/Invoice/Invoice.form.ts": FORM,
-      "catalogs/Party/Party.meta.json": catalog("Party", {
-        saveMode: "explicit",
-      }),
+      "catalogs/Party/Party.meta.json": catalog("Party"),
       "catalogs/Party/Party.form.ts": FORM,
       "catalogs/Unit/Unit.meta.json": catalog("Unit"),
     })

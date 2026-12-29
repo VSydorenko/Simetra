@@ -2491,7 +2491,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "numbering": {
         "attribute": "code"
       },
@@ -2969,7 +2969,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "numbering": {
         "attribute": "code"
       },
@@ -3270,7 +3270,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "numbering": {
         "attribute": "code"
       },
@@ -3553,7 +3553,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "numbering": {
         "attribute": "code"
       },
@@ -3781,7 +3781,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "role": "roleAssignments",
       "numbering": {
         "attribute": "code"
@@ -4116,7 +4116,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "role": "rightsRoles",
       "numbering": {
         "attribute": "code"
@@ -4544,7 +4544,7 @@
       "presentation": {
         "attribute": "description"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "role": "personalVariants",
       "documentBody": {
         "attribute": "body"
@@ -4925,7 +4925,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "numbering": {
         "attribute": "code"
       },
@@ -5229,7 +5229,7 @@
         ],
         "mode": "contains"
       },
-      "saveMode": "autosave",
+      "saveMode": "explicit",
       "role": "users",
       "numbering": {
         "attribute": "code"

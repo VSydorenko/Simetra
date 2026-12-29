@@ -243,7 +243,7 @@ export function graftPresentation(stage1: FilesStageResult): void {
     stage1.objects.find((o) => o.kind === kind && o.name === name)!.data as Json
   const sale = find("Document", "Sale")
   const item = find("Catalog", "Item")
-  // Код форми вимагає явного збереження.
+  // Код форми не живе з autosave, який `Item` оголошує в kitchen sink.
   item.saveMode = "explicit"
   for (const { file, data } of stage1.objects) {
     if (data !== sale && data !== item) continue

@@ -143,8 +143,6 @@ describe("deleteElement", () => {
     const MODULE = "catalogs/Scratch/Scratch.module.ts"
     const FORM = "catalogs/Scratch/Scratch.form.ts"
     const SQL = "catalogs/Scratch/Scratch.sql"
-    // Код форми дозволено лише з явним збереженням.
-    Object.assign(scratch, { saveMode: "explicit" })
     files.set(META, JSON.stringify(scratch))
     files.set(MODULE, "export const marker = 1\n")
     files.set(FORM, "export default {}\n")
