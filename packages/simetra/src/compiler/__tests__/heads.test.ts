@@ -791,6 +791,10 @@ describe("checkHeads: head builtin allowlist and session state", () => {
     "to_timestamp('2026', 'YYYY') IS NOT NULL",
     "make_timestamptz(2026, 1, 1, 0, 0, 0) IS NOT NULL",
     "age(ts) IS NOT NULL",
+    "extract(isodow from now()) < 6",
+    "date_part('hour', now()) < 18",
+    "(now() - interval '1 day')::text <> ''",
+    "to_char(now() - interval '1 day', 'D') <> ''",
   ])("sql.head-settings advises a zone for %s", async (condition) => {
     expect(await advice(withZone(condition))).toEqual([ADVICE])
   })
@@ -799,6 +803,11 @@ describe("checkHeads: head builtin allowlist and session state", () => {
     ...allowed,
     "to_char(1.5, '9.9') <> ''",
     "to_timestamp(0) IS NOT NULL",
+    "extract(epoch from now()) > 0",
+    "extract(isodow from now() AT TIME ZONE 'UTC') < 6",
+    "now() - interval '1 day' < ts",
+    // Відоме обмеження: момент, порівняний з датою.
+    "now() >= '2026-01-01'::date",
     "make_timestamptz(2026, 1, 1, 0, 0, 0, 'UTC') IS NOT NULL",
   ])("sql.head-settings is silent for %s", async (condition) => {
     expect(await advice(withZone(condition))).toEqual([])

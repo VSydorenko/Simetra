@@ -149,6 +149,8 @@ model they call, by an allowlist (`sql.head-not-allowed`):
   computes a day, a time or the text of a moment, itself or through a function
   it calls, gets the warning `sql.head-settings`: add `SET "TimeZone" = 'UTC'`
   (or the zone the day is counted in) to its `CREATE FUNCTION`.
+  The warning does not see a moment compared with a `date`: set the zone there
+  yourself.
 - **A policy only judges the row.** Keep no action (a write, a message to
   another system) and no secret in a policy of a `CustomTable` or in a function
   it calls: Postgres may evaluate the expression for a session that gets no

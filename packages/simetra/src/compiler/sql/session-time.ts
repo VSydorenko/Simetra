@@ -58,6 +58,13 @@ function isoLiteral(text: string, type: string): boolean {
 /** Типи з зоною: літерал без зсуву Postgres читає в зоні сесії. */
 const ZONED_TYPES: ReadonlySet<string> = new Set(["timetz", "timestamptz"])
 
+/** `A_Expr` зсуву моменту: `now() - interval '1 day'`. */
+interface ShiftNode {
+  name?: FuncCallNode["funcname"]
+  lexpr?: unknown
+  rexpr?: { TypeCast?: { typeName?: { names?: FuncCallNode["funcname"] } } }
+}
+
 /** `SQLValueFunction` абсолютного моменту: `current_timestamp[(n)]`. */
 const MOMENT_VALUES: ReadonlySet<string> = new Set([
   "SVFOP_CURRENT_TIMESTAMP",
@@ -74,10 +81,21 @@ const MOMENT_FUNCTIONS: ReadonlySet<string> = new Set([
 
 /**
  * Вираз, тип якого доведено `timestamptz`: `current_timestamp`, `now()` і
- * споріднені без аргументів чи літерал ISO з явним зсувом, приведений до
- * `timestamptz`. Типів решти виразів компілятор не знає.
+ * споріднені без аргументів, літерал ISO з явним зсувом, приведений до
+ * `timestamptz`, чи такий момент плюс або мінус інтервал. Типів решти виразів
+ * компілятор не знає.
  */
 function provablyTimestamptz(value: unknown): boolean {
+  const shift = (value as { A_Expr?: ShiftNode })?.A_Expr
+  if (shift !== undefined) {
+    const operator = shift.name?.at(-1)?.String?.sval
+    const cast = shift.rexpr?.TypeCast
+    return (
+      (operator === "+" || operator === "-") &&
+      builtinName(cast?.typeName?.names) === "interval" &&
+      provablyTimestamptz(shift.lexpr)
+    )
+  }
   const moment = (value as { SQLValueFunction?: { op?: string } })
     ?.SQLValueFunction
   if (moment?.op !== undefined) return MOMENT_VALUES.has(moment.op)
@@ -171,6 +189,9 @@ function timeZoneRead(node: Record<string, unknown>): boolean {
   if (name === "to_timestamp") return args.length === 2
   if (name === "make_timestamptz") return args.length === 6
   if (name === "age") return args.length === 1
+  if (name === "extract" || name === "date_part") {
+    return stringLiteral(args[0]) !== "epoch" && !zoneFree(args[1], "timestamp")
+  }
   // Без третього аргументу-зони `date_trunc` над `timestamptz` і
   // `date_add`/`date_subtract` беруть зону сесії.
   if (name === "date_trunc") {

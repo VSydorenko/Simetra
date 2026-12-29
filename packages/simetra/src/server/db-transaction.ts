@@ -102,7 +102,7 @@ const ROLLBACK = statement("ROLLBACK")
 // рядку ядра (момент, `bytea`, `real`/`double precision`, дати) і рівність CAS
 // за полями не залежать від налаштувань ролі входу чи бази
 // (`extra_float_digits` < 1 округлював би число). Перелік — лише з T0: друга
-// копія розійшлась би з оболонкою голови.
+// копія розійшлась би з оболонкою ядра команди.
 const CLAIMS_TEXT =
   `SELECT pg_catalog.set_config(${literal(SESSION_CLAIMS_SETTING)}, $1, true), ` +
   PINNED_SESSION_SETTINGS.map(
