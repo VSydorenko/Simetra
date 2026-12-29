@@ -37,15 +37,19 @@ const report = {
 } as unknown as CatalogEntryReport
 const rows = (...fields: string[]): ReportNode[] =>
   fields.map((field) => ({ field }))
+/** `fields` — поля поруч або готові вузли. */
 const words = (
   key: (keys: readonly string[]) => string,
   insert: Parameters<typeof fieldRefusal>[2],
   field: string,
-  fields: readonly string[],
+  fields: readonly (string | ReportNode)[],
   filtered: readonly string[] = [],
   ordered: readonly string[] = []
 ) => {
-  const parts = withKeys([{ rows: rows(...fields) }])
+  const nodes = fields.map((one) =>
+    typeof one === "string" ? rows(one)[0]! : one
+  )
+  const parts = withKeys([{ rows: nodes }])
   const settings = {
     ...{ variant: "v", period: { from: null, to: null }, parts },
     measures: [QUANTITY],
@@ -97,4 +101,29 @@ it("«Instead» judges the settings the replacement leaves: an order by the repl
 it("a field already in the settings is taken also when they are over the limit", () => {
   // Узяте п'яте, поставлене першим, зробило б зайвим поле з двома місцями.
   expect(words(at(0), "above", fifth!, FOUR, [fourth!, fifth!])).toBeUndefined()
+})
+
+// Мутація: лічать лише перше поле рядка.
+it("the fields of one row count each, and one of them may be taken again", () => {
+  const pair = (field: string, ...beside: string[]): ReportNode => ({
+    ...{ field, with: rows(...beside) },
+  })
+  // Об'єкт і три значення про нього в одному рядку, четверте поруч.
+  const row = pair(BUYER, first!, second!, third!)
+  expect(words(at(1), "inside", fifth!, [row, fourth!])).toMatch(
+    /^report\.computedFields .*mark5/
+  )
+  expect(words(at(0), "inside", fifth!, [row, CLIENT])).toBeUndefined()
+  expect(words(at(1), "above", second!, [row, fourth!])).toBeUndefined()
+  // Замінюють перше поле рядка, а решта його полів лишається.
+  expect(words(at(0), "instead", fifth!, [row, fourth!])).toMatch(
+    /^report\.computedFields .*mark5/
+  )
+  expect(
+    words(at(0), "instead", fifth!, [pair(first!, second!, third!), fourth!])
+  ).toBeUndefined()
+  // Слова рядка — попереду межі: таке поле в ньому вже є.
+  expect(words(at(0), "instead", second!, [row, fourth!])).toBe(
+    "report.twiceHere"
+  )
 })

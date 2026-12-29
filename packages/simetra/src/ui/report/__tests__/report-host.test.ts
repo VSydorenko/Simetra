@@ -1620,6 +1620,82 @@ describe("the menu of a cell", () => {
       ])
     })
 
+    // Мутація: залежним лічать лише шлях; значення з коду лишилось би умовою.
+    it("a value of code beside its object is said shortly, opens nothing and is no filter", async () => {
+      const coded = [1, 2, 3, 4, 5].map((n) => ({
+        ...{ id: id(70 + n), name: `mark${n}`, title: { en: `Mark${n}` } },
+        computed: {
+          of: BUYER,
+          attribute: catalogEntryAttribute({ name: `mark${n}` }),
+        },
+      }))
+      const [first, second, third, fourth] = coded.map((one) => ({
+        field: one.id,
+      }))
+      const row = { field: BUYER, with: [first!, second!] }
+      const parts = [{ rows: [row, third!, fourth!] }]
+      const made = part([[STORE]], [], [QUANTITY]).result
+      const seen = {
+        ...{ type: "ref" as const, id: id(700), presentation: "Bolt" },
+        ref: { kind: "Catalog" as const, name: "Buyer" },
+      }
+      const value = (text: string) => ({ type: "value" as const, value: text })
+      const rows = made.rows
+        .slice(0, 2)
+        .map((one, i) =>
+          i === 0 ? one : { ...one, key: [seen, value("A"), value("B")] }
+        )
+      const o = await withMenu(
+        {},
+        { ...made, rows },
+        {
+          ...{ ...ENTRY, fields: [...ENTRY.fields, ...coded] },
+          variants: [{ ...BY_CLIENT, parts }],
+        }
+      )
+      expect(
+        o.region.querySelector("thead .simetra-sheet__name")!.textContent
+      ).toBe("buyer, Mark1, Mark2 and buyer.Mark3 and buyer.Mark4")
+      const open = async () => {
+        fireEvent.contextMenu(o.cell("Bolt, A, B"))
+        await later()
+      }
+      await open()
+      // Сама назва поля в пункті — повна: сусіднього тут не видно.
+      expect(await branch("filter")).toEqual([
+        ...["buyer: Bolt", "buyer.Mark1: A", "buyer.Mark2: B"],
+      ])
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+      await open()
+      await press('[data-do="group"]')
+      await press('[data-do="group:other"]')
+      const fields = document.querySelector<HTMLElement>(
+        '[data-region="report-fields"]'
+      )!
+      const why = async (name: string) => {
+        fireEvent.change(fields.querySelector("input")!, {
+          target: { value: name },
+        })
+        await later()
+        return fields
+          .querySelector('[role="treeitem"]')!
+          .getAttribute("aria-label")
+      }
+      expect(await why("mark5")).toContain("at most 4 different fields")
+      expect(await why("mark2")).toContain(en["report.twiceAbove"])
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      await later()
+      await open()
+      await press('[data-do="drill"]')
+      fireEvent.click(
+        document.querySelector('[data-region="report-drill"] button')!
+      )
+      expect(o.started.at(-1)!.choice.settings.filters).toEqual([
+        { where: { attribute: BUYER, op: "eq", value: id(700) } },
+      ])
+    })
+
     // Мутація: правило йде до спільних, і своє правило рядка його перекриває.
     it("a rule by the name of such a row stands with the rules of its field", async () => {
       const green = {
