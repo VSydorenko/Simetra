@@ -10,10 +10,13 @@ import { catalogFromSnapshot, type CatalogTable } from "simetra/model"
 import {
   buildGroupMove,
   groupMoveSteps,
+  readLiveColumns,
   type ApplyTransaction,
   type GroupDescription,
   type GroupMove,
   type GroupTable,
+  type IdentityOptions,
+  type LiveColumn,
 } from "simetra/schema"
 import {
   acceptDebt,
@@ -107,13 +110,23 @@ interface Models {
 function build(
   { before, after }: Models,
   tables: GroupDescription["tables"],
-  reshape: (tables: CatalogTable[]) => CatalogTable[] = (t) => t
+  reshape: (tables: CatalogTable[]) => CatalogTable[] = (t) => t,
+  facts: Record<string, LiveColumn> = {}
 ) {
+  const live = reshape(catalogFromSnapshot(before.physical).tables)
   return buildGroupMove({
     group: { tables },
     before: before.physical,
     after: after.physical,
-    catalog: { tables: reshape(catalogFromSnapshot(before.physical).tables) },
+    catalog: { tables: live },
+    columns: new Map(
+      live.flatMap((t) =>
+        t.columns.map((c) => [
+          JSON.stringify([t.schema, t.name, c.name]),
+          facts[c.name] ?? {},
+        ])
+      )
+    ),
     parse,
   })
 }
@@ -282,11 +295,36 @@ describe("the fate of a column", () => {
     ])
   })
 
-  it("releases what a deferred column holds, in the order Postgres takes", async () => {
+  const OPTIONS: IdentityOptions = {
+    start: "100",
+    increment: "5",
+    min: "1",
+    max: "9999",
+    cache: "3",
+    cycle: true,
+  }
+  it("releases what a deferred column holds and keeps the released values", async () => {
     const models = await goods(
-      [TITLE, col(12, "total", "Integer"), col(13, "base", "Integer")],
-      [col(12, "total", "Integer")]
+      [
+        TITLE,
+        col(12, "base", "Integer"),
+        col(13, "total", "Integer"),
+        col(14, "serial", "Integer"),
+      ],
+      [col(13, "total", "Integer")]
     )
+    const holds: Record<string, Partial<CatalogTable["columns"][number]>> = {
+      title: { type: "app.label", default: "'none'::text" },
+      base: {
+        type: "app.amount",
+        collation: { schema: "pg_catalog", name: "C" },
+      },
+      total: { notNull: true, generated: { expression: "base * 2" } },
+      serial: {
+        notNull: true,
+        identity: { generation: "always", sequence: "goods_serial_seq" },
+      },
+    }
     const move = moved(
       models,
       [
@@ -298,31 +336,113 @@ describe("the fate of a column", () => {
       (tables) =>
         tables.map((t) => ({
           ...t,
-          columns: t.columns.map((c) =>
-            c.name === "total"
-              ? { ...c, notNull: true, generated: { expression: "base * 2" } }
-              : c.name === "base"
-                ? {
-                    ...c,
-                    notNull: true,
-                    identity: { generation: "always", sequence: "s" },
-                  }
-                : c.name === "title"
-                  ? { ...c, default: "''::text" }
-                  : c
-          ),
-        }))
+          columns: t.columns.map((c) => ({ ...c, ...holds[c.name] })),
+        })),
+      {
+        title: { domainBase: "text" },
+        base: { domainBase: "character varying(50)" },
+        serial: { identity: OPTIONS },
+      }
     )
     // Обчислювана колонка на місці не лишається, хоч її беруть голою
     expect(only(move).kept).toEqual([{ from: "id", to: "id" }])
-    const all = await sql(move)
-    expect(all.filter((s) => s.includes("ALTER COLUMN"))).toEqual([
-      "ALTER TABLE app.good ALTER COLUMN simetra_old_title DROP DEFAULT",
-      "ALTER TABLE app.good ALTER COLUMN simetra_old_title DROP NOT NULL",
+    expect(
+      only(move).deferred.map((c) => [c.from, c.type, c.releases])
+    ).toEqual([
+      [
+        "title",
+        "text",
+        { default: "'none'::text", domain: "app.label", notNull: true },
+      ],
+      ["base", "character varying(50)", { domain: "app.amount" }],
+      ["total", "integer", { expression: "base * 2", notNull: true }],
+      [
+        "serial",
+        "integer",
+        {
+          identity: {
+            generation: "always",
+            sequence: "goods_serial_seq",
+            ...OPTIONS,
+          },
+          notNull: true,
+        },
+      ],
+    ])
+    const released = (await steps(move)).filter((s) =>
+      s.sql.includes("ALTER COLUMN")
+    )
+    expect(released.map((s) => s.sql)).toEqual([
+      // `base` читає обчислювана `total`: спершу зникає вираз, далі міняється тип
       "ALTER TABLE app.good ALTER COLUMN simetra_old_total DROP EXPRESSION",
+      "ALTER TABLE app.good ALTER COLUMN simetra_old_serial DROP IDENTITY",
+      "ALTER TABLE app.good ALTER COLUMN simetra_old_title DROP DEFAULT",
+      'ALTER TABLE app.good ALTER COLUMN simetra_old_title TYPE text, ALTER COLUMN simetra_old_base TYPE character varying(50) COLLATE pg_catalog."C"',
+      "ALTER TABLE app.good ALTER COLUMN simetra_old_title DROP NOT NULL",
       "ALTER TABLE app.good ALTER COLUMN simetra_old_total DROP NOT NULL",
-      "ALTER TABLE app.good ALTER COLUMN simetra_old_base DROP IDENTITY",
-      "ALTER TABLE app.good ALTER COLUMN simetra_old_base DROP NOT NULL",
+      "ALTER TABLE app.good ALTER COLUMN simetra_old_serial DROP NOT NULL",
+    ])
+    expect(released.map((s) => [s.class, s.rewriteRisk])[3]).toEqual([
+      "tableRewrite",
+      true,
+    ])
+  })
+
+  it("does not build without the live facts of a deferred column", async () => {
+    const models = await goods([TITLE], [])
+    expect(() =>
+      buildGroupMove({
+        group: { tables: [{ table: at("goods"), values: [ID, DESCRIPTION] }] },
+        before: models.before.physical,
+        after: models.after.physical,
+        catalog: catalogFromSnapshot(models.before.physical),
+        columns: new Map(),
+        parse,
+      })
+    ).toThrow(/live column goods\.title/)
+  })
+
+  it("reads the live facts under a path that qualifies every type", async () => {
+    const asked: string[] = []
+    const none = {
+      schema: "app",
+      table: "goods",
+      domainBase: null,
+      start: null,
+      increment: null,
+      min: null,
+      max: null,
+      cache: null,
+      cycle: null,
+    }
+    const facts = await readLiveColumns(
+      {
+        query: <R extends Record<string, unknown>>(sql: string) => {
+          asked.push(sql)
+          const rows = sql.includes("pg_attribute")
+            ? [
+                { ...none, column: "id" },
+                { ...none, column: "code", domainBase: "text" },
+                { ...none, column: "n", ...OPTIONS },
+              ]
+            : []
+          return Promise.resolve(rows as unknown as R[])
+        },
+        extract: () => Promise.reject(new Error("not used")),
+      },
+      [at("goods")]
+    )
+    expect([...facts]).toEqual([
+      ['["app","goods","id"]', {}],
+      ['["app","goods","code"]', { domainBase: "text" }],
+      ['["app","goods","n"]', { identity: OPTIONS }],
+    ])
+    expect(asked.map((s) => s.trim().split(/\s+/)[0])).toEqual([
+      "SAVEPOINT",
+      "SELECT",
+      "WITH",
+      "ROLLBACK",
+      "RELEASE",
     ])
   })
 })
@@ -798,9 +918,26 @@ describe("old rules", () => {
       "ALTER TABLE app.rates DROP CONSTRAINT rates_pkey",
       "ALTER TABLE app.rates RENAME TO rate",
     ])
-    expect(all.at(-2)).toMatch(
+    // Опубліковану таблицю без ключа `UPDATE` не прийняв би
+    expect(all.slice(-4).map((s) => s.replace(/ SET .*/, ""))).toEqual([
+      "ALTER TABLE app.rate REPLICA IDENTITY FULL",
+      "UPDATE app.rate AS t",
+      "SET CONSTRAINTS ALL IMMEDIATE",
+      "ALTER TABLE app.rate REPLICA IDENTITY DEFAULT",
+    ])
+    expect(all.at(-3)).toMatch(
       / WHERE t\.simetra_old_id OPERATOR\(pg_catalog\.=\) d\.k1 AND t\.zone OPERATOR\(pg_catalog\.=\) d\.k2$/
     )
+  })
+
+  it("leaves an existing full replica identity and a table it does not write", async () => {
+    const move = await register()
+    const identity = async (m: GroupMove, rules: Rule[] = []) =>
+      (await sql(m, rules)).filter((s) => s.includes("REPLICA IDENTITY"))
+    expect(await identity(move)).toHaveLength(2)
+    expect(await identity(move, [rule("replicaFull", "rates", "")])).toEqual([])
+    const silent = { tables: [{ ...only(move), computed: [] }] }
+    expect(await identity(silent)).toEqual([])
   })
 
   it("drops every rule; foreign keys of the group go before what they stand on", async () => {

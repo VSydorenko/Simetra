@@ -131,6 +131,8 @@ export {
 export {
   buildGroupMove,
   groupMoveSteps,
+  readLiveColumns,
+  type ColumnReleases,
   type DeferredColumn,
   type GroupDescription,
   type GroupJoin,
@@ -139,6 +141,9 @@ export {
   type GroupMoveResult,
   type GroupTable,
   type GroupTableDescription,
+  type IdentityOptions,
+  type LiveColumn,
+  type LiveColumns,
   type OwnerScope,
 } from "./group-move"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"

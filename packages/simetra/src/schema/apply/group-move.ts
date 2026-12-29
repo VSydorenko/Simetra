@@ -22,7 +22,7 @@ import {
 import type { EngineDiagnostic, LockedTable } from "../engine"
 import { applyDiagnostic } from "./diagnostic"
 import type { ApplyTransaction } from "./port"
-import { isTableOf, ordered } from "./promotion"
+import { isTableOf, ordered, temporaryNames } from "./promotion"
 import { castExpression } from "./promotion/data"
 import { intentStep, type PlanStep } from "./steps"
 import { tableKey } from "./table-key"
@@ -96,20 +96,36 @@ export interface OwnerScope {
   owner: { schema: string; table: string; key: string; column: string }
 }
 
-/** Що стара колонка перестає тримати, у порядку, який приймає Postgres. */
-const RELEASES = ["expression", "identity", "default", "notNull"] as const
+/**
+ * Що стара колонка перестає тримати — зі своїм значенням: повернення назад
+ * (спека промоції §8.5) ставить його знову. Немає поля — колонка цього не мала.
+ */
+export interface ColumnReleases {
+  /** Вираз обчислюваної колонки. */
+  expression?: string
+  /** Поточного значення послідовності тут немає: воно — дані, а не форма. */
+  identity?: NonNullable<CatalogColumn["identity"]> & IdentityOptions
+  default?: string
+  /** Домен: його `NOT NULL` і `CHECK` спинили б новий рядок без значення. */
+  domain?: string
+  notNull?: true
+}
 
-const RELEASE_SQL: Record<(typeof RELEASES)[number], string> = {
-  expression: "DROP EXPRESSION",
-  identity: "DROP IDENTITY",
-  default: "DROP DEFAULT",
-  notNull: "DROP NOT NULL",
+/** Параметри послідовності identity-колонки; числа — текстом, як `bigint`. */
+export interface IdentityOptions {
+  start: string
+  increment: string
+  min: string
+  max: string
+  cache: string
+  cycle: boolean
 }
 
 /** Стара колонка, що чекає команди «прибрати». */
 export interface DeferredColumn {
   from: string
   to: string
+  /** Тип після відкладення: у доменної колонки — базовий тип домену. */
   type: string
   collation?: CatalogColumn["collation"]
   /**
@@ -117,8 +133,51 @@ export interface DeferredColumn {
    * ніхто не бере, і підсумок плану називає її.
    */
   use: "taken" | "read" | "unused"
-  releases: (typeof RELEASES)[number][]
+  releases: ColumnReleases
 }
+
+/**
+ * Порядок звільнення, який приймає Postgres, — один на всю таблицю: тип не
+ * міняється, доки колонку читає обчислювана, а `NOT NULL` тримає identity.
+ */
+const RELEASES = [
+  "expression",
+  "identity",
+  "default",
+  "domain",
+  "notNull",
+] as const satisfies readonly (keyof ColumnReleases)[]
+
+function releaseSql(
+  c: DeferredColumn,
+  release: (typeof RELEASES)[number]
+): string {
+  switch (release) {
+    case "expression":
+      return "DROP EXPRESSION"
+    case "identity":
+      return "DROP IDENTITY"
+    case "default":
+      return "DROP DEFAULT"
+    case "domain":
+      return `TYPE ${c.type}${c.collation === undefined ? "" : ` COLLATE ${qualified(c.collation.schema ?? "pg_catalog", c.collation.name)}`}`
+    case "notNull":
+      return "DROP NOT NULL"
+  }
+}
+
+/** Факти живої колонки, яких модель каталогу не несе. */
+export interface LiveColumn {
+  /** Справжній базовий тип доменної колонки, з модифікатором. */
+  domainBase?: string
+  identity?: IdentityOptions
+}
+
+/** Ключ — `columnFactKey`; рядок є для кожної колонки таблиць. */
+export type LiveColumns = ReadonlyMap<string, LiveColumn>
+
+const columnFactKey = (schema: string, table: string, column: string): string =>
+  JSON.stringify([schema, table, column])
 
 export type GroupMoveResult =
   { ok: true; move: GroupMove } | { ok: false; diagnostics: EngineDiagnostic[] }
@@ -151,17 +210,6 @@ function deferredName(column: string, taken: Set<string>): string {
     name = makeObjectName(OLD_PREFIX, column, String(n))
   taken.add(name)
   return name
-}
-
-/** Тимчасове ім'я обміну поза зайнятими; `ordered` просить його на цикл. */
-function temporaryNames(taken: ReadonlySet<string>): () => string {
-  let n = 0
-  return () => {
-    let name: string
-    do name = `simetra_tmp_${++n}`
-    while (taken.has(name))
-    return name
-  }
 }
 
 interface ExpressionReads {
@@ -325,7 +373,85 @@ export interface GroupMoveInput {
    * не знає, — відкладене попереднім переходом.
    */
   catalog: Pick<CatalogModel, "tables">
+  /** `readLiveColumns` таблиць групи з тієї самої цілі. */
+  columns: LiveColumns
   parse: SqlParser
+}
+
+const LIVE_COLUMNS_SQL = `
+WITH RECURSIVE a AS (
+  SELECT n.nspname::text AS schema, c.relname::text AS "table",
+    a.attname::text AS "column", a.attrelid, a.attnum, a.attidentity,
+    a.atttypid AS root, a.atttypid AS type, a.atttypmod AS typmod
+  FROM pg_catalog.json_to_recordset($1::pg_catalog.json) AS x(schema text, name text)
+  JOIN pg_catalog.pg_namespace n ON n.nspname = x.schema
+  JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = x.name
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  UNION ALL
+  SELECT a.schema, a."table", a."column", a.attrelid, a.attnum, a.attidentity,
+    a.root, t.typbasetype, t.typtypmod
+  FROM a JOIN pg_catalog.pg_type t ON t.oid = a.type AND t.typtype = 'd'
+)
+SELECT a.schema, a."table", a."column",
+  CASE WHEN a.type <> a.root THEN pg_catalog.format_type(a.type, a.typmod) END AS "domainBase",
+  s.seqstart::text AS start, s.seqincrement::text AS increment,
+  s.seqmin::text AS min, s.seqmax::text AS max, s.seqcache::text AS cache,
+  s.seqcycle AS cycle
+FROM a
+JOIN pg_catalog.pg_type t ON t.oid = a.type AND t.typtype <> 'd'
+LEFT JOIN pg_catalog.pg_depend d ON a.attidentity <> ''
+  AND d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+  AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+  AND d.refobjid = a.attrelid AND d.refobjsubid = a.attnum AND d.deptype = 'i'
+LEFT JOIN pg_catalog.pg_sequence s ON s.seqrelid = d.objid
+`
+
+/**
+ * Факти колонок живої цілі для `buildGroupMove`. Запит — у точці збереження під
+ * `search_path = pg_catalog, pg_temp`, щоб `format_type` кваліфікував тип, а
+ * налаштування транзакції лишилось своїм.
+ */
+export async function readLiveColumns(
+  tx: ApplyTransaction,
+  tables: readonly { schema: string; name: string }[]
+): Promise<LiveColumns> {
+  await tx.query("SAVEPOINT simetra_group_columns")
+  await tx.query(
+    "SELECT pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true)"
+  )
+  const rows = await tx.query<
+    {
+      schema: string
+      table: string
+      column: string
+      domainBase: string | null
+      start: string | null
+    } & Omit<IdentityOptions, "start">
+  >(LIVE_COLUMNS_SQL, [
+    JSON.stringify(tables.map((t) => ({ schema: t.schema, name: t.name }))),
+  ])
+  await tx.query("ROLLBACK TO SAVEPOINT simetra_group_columns")
+  await tx.query("RELEASE SAVEPOINT simetra_group_columns")
+  return new Map(
+    rows.map((r) => [
+      columnFactKey(r.schema, r.table, r.column),
+      {
+        ...(r.domainBase === null ? {} : { domainBase: r.domainBase }),
+        ...(r.start === null
+          ? {}
+          : {
+              identity: {
+                start: r.start,
+                increment: r.increment,
+                min: r.min,
+                max: r.max,
+                cache: r.cache,
+                cycle: r.cycle,
+              },
+            }),
+      },
+    ])
+  )
 }
 
 /** `GroupMove` з опису групи. Порядок таблиць і значень входу нічого не міняє. */
@@ -370,6 +496,7 @@ export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
         now,
         section,
         known: new Set(was.columns.map((c) => c.name)),
+        columns: p.columns,
         parse: p.parse,
       }),
     })
@@ -415,6 +542,7 @@ function groupTable(p: {
   section: Section | undefined
   /** Колонки моделі до переходу; решту каталогу вже відкладено раніше. */
   known: ReadonlySet<string>
+  columns: LiveColumns
   parse: SqlParser
 }): GroupTable {
   const { given, live, now, section } = p
@@ -488,22 +616,42 @@ function groupTable(p: {
   }
 
   const taken = new Set([...own.columns, ...now.columns.map((c) => c.name)])
-  const deferred = others.map(({ column, use }): DeferredColumn => ({
-    from: column.name,
-    to: p.known.has(column.name)
-      ? deferredName(column.name, taken)
-      : column.name,
-    type: column.type,
-    ...(column.collation === undefined ? {} : { collation: column.collation }),
-    use,
-    releases: RELEASES.filter((r) =>
-      r === "expression"
-        ? column.generated !== undefined
-        : r === "notNull"
-          ? column.notNull
-          : column[r] !== undefined
-    ),
-  }))
+  const deferred = others.map(({ column, use }): DeferredColumn => {
+    const fact = found(
+      p.columns.get(columnFactKey(live.schema, live.name, column.name)),
+      `live column ${live.name}.${column.name}`
+    )
+    return {
+      from: column.name,
+      to: p.known.has(column.name)
+        ? deferredName(column.name, taken)
+        : column.name,
+      type: fact.domainBase ?? column.type,
+      ...(column.collation === undefined
+        ? {}
+        : { collation: column.collation }),
+      use,
+      releases: {
+        ...(column.generated === undefined
+          ? {}
+          : { expression: column.generated.expression }),
+        ...(column.identity === undefined
+          ? {}
+          : {
+              identity: {
+                ...column.identity,
+                ...found(
+                  fact.identity,
+                  `sequence of ${live.name}.${column.name}`
+                ),
+              },
+            }),
+        ...(column.default === undefined ? {} : { default: column.default }),
+        ...(fact.domainBase === undefined ? {} : { domain: column.type }),
+        ...(column.notNull ? { notNull: true } : {}),
+      },
+    }
+  })
 
   const position = new Map(now.columns.map((c, i) => [c.name, i]))
   const stays = new Set(kept.map((c) => c.to))
@@ -626,7 +774,13 @@ function writeSql(t: GroupTable, n: number): string {
 }
 
 type RuleKind =
-  "policy" | "trigger" | "rule" | "foreignKey" | "constraint" | "index"
+  | "policy"
+  | "trigger"
+  | "rule"
+  | "foreignKey"
+  | "constraint"
+  | "index"
+  | "replicaFull"
 
 interface Rule extends Record<string, unknown> {
   kind: RuleKind
@@ -671,6 +825,9 @@ WHERE NOT EXISTS (
   SELECT 1 FROM pg_catalog.pg_constraint k
   WHERE k.conindid = i.indexrelid AND k.contype IN ('p', 'u', 'x'))
 UNION ALL
+SELECT 'replicaFull', g.schema, g."table", '', NULL, NULL, NULL
+FROM g JOIN pg_catalog.pg_class c ON c.oid = g.oid AND c.relreplident = 'f'
+UNION ALL
 SELECT 'foreignKey', n.nspname::text, c.relname::text, k.conname::text,
   rn.nspname::text, r.relname::text, i.indisprimary
 FROM pg_catalog.pg_constraint k
@@ -680,6 +837,8 @@ JOIN pg_catalog.pg_class r ON r.oid = k.confrelid
 JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace
 JOIN pg_catalog.pg_index i ON i.indexrelid = k.conindid
 WHERE k.contype = 'f'
+  -- Ключ партиції знімається разом із ключем її таблиці, сам — ніколи
+  AND k.conparentid = 0
   AND (k.conrelid IN (SELECT oid FROM g) OR k.confrelid IN (SELECT oid FROM g))
 `
 
@@ -687,7 +846,7 @@ WHERE k.contype = 'f'
  * Зовнішні ключі всієї групи йдуть раніше за унікальності, на яких вони
  * стоять: тому цикл посилань порядку таблиць не вимагає.
  */
-const DROP_ORDER: Record<RuleKind, number> = {
+const DROP_ORDER: Record<Exclude<RuleKind, "replicaFull">, number> = {
   policy: 0,
   trigger: 0,
   rule: 0,
@@ -698,14 +857,11 @@ const DROP_ORDER: Record<RuleKind, number> = {
 const PRIMARY_KEY_ORDER = 3
 
 /** Крок 2 (спека промоції §5): старі правила — з каталогу живої цілі. */
-async function dropSteps(
-  tx: ApplyTransaction,
+function dropSteps(
+  rules: readonly Rule[],
   tables: readonly GroupTable[]
-): Promise<GroupStep[]> {
+): GroupStep[] {
   const inGroup = new Map(tables.map((t) => [tableKey(t.schema, t.from), t]))
-  const rules = await tx.query<Rule>(RULES_SQL, [
-    JSON.stringify(tables.map(lockOf)),
-  ])
   const drops: {
     order: number
     table: LockedTable
@@ -713,17 +869,19 @@ async function dropSteps(
     step: GroupStep
   }[] = []
   for (const r of rules) {
+    const { kind } = r
+    if (kind === "replicaFull") continue
     const table = { schema: r.schema, name: r.table }
     const at = qualified(r.schema, r.table)
     const name = quoteIdent(r.name)
     const add = (sql: string, locked: LockedTable[] = [table]) =>
       drops.push({
-        order: DROP_ORDER[r.kind],
+        order: DROP_ORDER[kind],
         table,
         name: r.name,
         step: step(sql, locked),
       })
-    switch (r.kind) {
+    switch (kind) {
       case "policy":
         add(`DROP POLICY ${name} ON ${at}`)
         break
@@ -840,14 +998,25 @@ function columnSteps(t: GroupTable): GroupStep[] {
         [lockOf(t)]
       )
     ),
-    ...t.deferred.flatMap((c) =>
-      c.releases.map((release) =>
-        step(
-          `ALTER TABLE ${at} ALTER COLUMN ${quoteIdent(c.to)} ${RELEASE_SQL[release]}`,
-          [lockOf(t)]
+    ...RELEASES.flatMap((release) => {
+      const actions = t.deferred
+        .filter((c) => c.releases[release] !== undefined)
+        .map(
+          (c) => `ALTER COLUMN ${quoteIdent(c.to)} ${releaseSql(c, release)}`
         )
-      )
-    ),
+      // Тип із модифікатором Postgres міняє переписуванням таблиці: одним
+      // оператором на всі колонки воно одне
+      if (release === "domain")
+        return actions.length === 0
+          ? []
+          : [
+              step(`ALTER TABLE ${at} ${actions.join(", ")}`, [lockOf(t)], {
+                class: "tableRewrite",
+                rewriteRisk: true,
+              }),
+            ]
+      return actions.map((a) => step(`ALTER TABLE ${at} ${a}`, [lockOf(t)]))
+    }),
   ]
 }
 
@@ -868,6 +1037,26 @@ export async function groupMoveSteps(
   const { tables } = move
   const inGroup = new Set(tables.map((t) => tableKey(t.schema, t.from)))
   const written = tables.filter((t) => t.computed.length > 0)
+  const rules = await tx.query<Rule>(RULES_SQL, [
+    JSON.stringify(tables.map(lockOf)),
+  ])
+  // Без первинного ключа опублікована таблиця відхиляє `UPDATE`, а новий ключ
+  // двигун ставить лише після запису
+  const full = new Set(
+    rules
+      .filter((r) => r.kind === "replicaFull")
+      .map((r) => tableKey(r.schema, r.table))
+  )
+  const identified = written.filter(
+    (t) => t.primaryKey.to === null && !full.has(tableKey(t.schema, t.from))
+  )
+  const replicaIdentity = (mode: "FULL" | "DEFAULT") =>
+    identified.map((t) =>
+      step(
+        `ALTER TABLE ${qualified(t.schema, t.to)} REPLICA IDENTITY ${mode}`,
+        [lockOf(t)]
+      )
+    )
   return [
     ...written.map((t, n) => {
       const sources = new Map(
@@ -883,7 +1072,7 @@ export async function groupMoveSteps(
         data: "compute",
       })
     }),
-    ...(await dropSteps(tx, tables)),
+    ...dropSteps(rules, tables),
     ...relationRenames(tables),
     ...tables.flatMap(columnSteps),
     ...tables.flatMap((t) =>
@@ -894,6 +1083,7 @@ export async function groupMoveSteps(
         )
       )
     ),
+    ...replicaIdentity("FULL"),
     ...written.map((t, n) =>
       step(writeSql(t, n), [lockOf(t)], { class: "dataStep", data: "write" })
     ),
@@ -901,5 +1091,6 @@ export async function groupMoveSteps(
     ...(written.length === 0
       ? []
       : [step("SET CONSTRAINTS ALL IMMEDIATE", [], { lockClass: "none" })]),
+    ...replicaIdentity("DEFAULT"),
   ]
 }
