@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { CatalogEntryAttribute } from "../catalog"
 import {
   reportFieldBases,
+  reportFieldFixed,
   reportFieldRef,
   reportFields,
   reportFieldsWithout,
@@ -195,6 +196,11 @@ describe("the fields beside a field that already say its value", () => {
     ["a field the report does not have", way(PRODUCT, id(98)), [PRODUCT!], []],
   ])("%s", (_, field, beside, bases) => {
     expect(reportFieldBases(coded, field, beside)).toEqual(bases)
+    // Основа закріплює поле, а сама ним не закріплена.
+    expect(reportFieldFixed(coded, field, beside)).toBe(bases.length > 0)
+    expect(reportFieldFixed(coded, field, [...beside, field])).toBe(true)
+    for (const base of bases)
+      expect(reportFieldFixed(coded, base, [field])).toBe(false)
   })
 })
 

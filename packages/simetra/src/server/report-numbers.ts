@@ -2,6 +2,7 @@ import {
   measureClosure,
   periodDates,
   reportCellAttribute,
+  reportFieldFixed,
   reportGroupKey,
   reportHeldFields,
   reportRef,
@@ -41,6 +42,7 @@ import {
   type ReportChain,
   type ReportCrossing,
   type ReportPart,
+  type ResolvedReport,
 } from "./report"
 
 /**
@@ -378,20 +380,9 @@ function foldOf(
 const hasBalance = (resolved: Measured, id: string): boolean =>
   aggregatesOf(resolved, [id]).some(isBalance)
 
-/**
- * Поля, без яких показник не має змісту: свої й кожного складника. Поле,
- * закріплене відбором, не потрібне й у групі: число те саме, що в клітинці
- * його групи, інакше розшифровка клітинки була б без числа.
- */
-function onlyByOf(
-  resolved: Measured,
-  id: string,
-  held: ReadonlySet<string>
-): string[] {
-  return aggregatesOf(resolved, [id])
-    .flatMap(({ onlyBy }) => onlyBy ?? [])
-    .filter((field) => !held.has(field))
-}
+/** Поля, без яких показник не має змісту: свої й кожного складника. */
+const onlyByOf = (resolved: Measured, id: string): string[] =>
+  aggregatesOf(resolved, [id]).flatMap(({ onlyBy }) => onlyBy ?? [])
 
 /** Чи дає колонка в ключі посилання ({@link keyValueOf}). */
 export const isReferenceColumn = (
@@ -490,6 +481,7 @@ function pairOf(
 /** Клітинка місця: число бази або причина, з якої його немає. */
 export function reportCellsOf(
   part: ReportPart,
+  columns: ResolvedReport["columns"],
   // Документа, за яким звужено залишок, у відрізку немає.
   isDocumentAbsent: boolean
 ): ReportCellOf {
@@ -518,12 +510,11 @@ export function reportCellsOf(
       .flatMap(({ groups }) => groups)
     const standard = ({ field }: { field: string }) =>
       reportStandardFieldOf(field)
-    // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2).
-    if (
-      !onlyByOf(part, id, held).every((f) =>
-        key.some(({ field }) => field === f)
-      )
-    )
+    // Рівень поза `onlyBy` старший за ділення на нуль (спека §5.2). Закріплене
+    // відбором потрібне так само мало, як те, що є в ключі: число те саме, що в
+    // клітинці його групи, інакше розшифровка клітинки була б без числа.
+    const fixed = [...held, ...key.map(({ field }) => field)]
+    if (!onlyByOf(part, id).every((f) => reportFieldFixed(columns, f, fixed)))
       return { always: true, absent: notApplicable }
     if (!hasBalance(part, id)) return { always: false, absent: none }
     // Залишок стоїть лише там, де рядки й колонки під ним складаються в нього.

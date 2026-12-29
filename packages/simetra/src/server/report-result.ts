@@ -540,6 +540,7 @@ async function partNumbers(
     }
   const cellOf = reportCellsOf(
     part,
+    resolved.columns,
     part.balance &&
       part.document !== undefined &&
       momentOf(documents, part.document) === null

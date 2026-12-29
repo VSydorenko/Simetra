@@ -34,6 +34,7 @@ import {
   type CommandError,
   type Filter,
   type ReportColumns,
+  type ReportFieldPaths,
   type ReportFields,
   type ReportNode,
   type ReportPeriodStep,
@@ -183,7 +184,7 @@ export interface ResolvedReport {
   /** In the order of the settings. */
   parts: ReportPart[]
   /** Columns of the fields by `id`, `period` and an available `recorder` too. */
-  columns: ReportColumns<RuntimeAttribute>
+  columns: ReportColumns<RuntimeAttribute> & ReportFieldPaths<RuntimeAttribute>
   /** The fields through references: the declared ones and the named paths. */
   through: readonly LevelsThrough[]
   /** The fields computed by code; their `through` has no values yet. */

@@ -1473,7 +1473,8 @@ export const finestPeriodStep = (
 /**
  * Fields that the filters hold to one value: `eq`, `isNull` and `in` with one
  * value, joined by "and" only. A number narrowed to one value of a field is
- * the number of that group, so `onlyBy` counts such a field as present.
+ * the number of that group, so `onlyBy` counts such a field as present
+ * (`reportFieldFixed`).
  */
 // Не `conditionLeaves`: той заходить і в `or`, і в `not`, де лист не закріплює.
 export function reportHeldFields(

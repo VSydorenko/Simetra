@@ -666,6 +666,19 @@ export function reportFieldBases<A extends CatalogEntryAttribute>(
   })
 }
 
+/**
+ * Whether one value of `field` is fixed where the fields `present` are: it is one of
+ * them, or its path goes on from one, as the unit is fixed by its product. Never the
+ * other way: a unit fixes no product. `onlyBy` of a measure is judged by this alone.
+ */
+export const reportFieldFixed = <A extends CatalogEntryAttribute>(
+  columns: ReportFieldPaths<A>,
+  field: string,
+  present: readonly string[]
+): boolean =>
+  present.includes(field) ||
+  reportFieldBases(columns, field, present).length > 0
+
 /** The fields without the one: `recorder` where {@link reportRecorderAvailable} says no. */
 export function reportFieldsWithout<A>(
   { declared, get, has, path }: ReportFields<A>,

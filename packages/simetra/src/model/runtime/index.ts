@@ -36,6 +36,7 @@ export {
   fittingReportLook,
   formulaMeasures,
   reportFieldBases,
+  reportFieldFixed,
   reportFieldRef,
   reportFields,
   reportFieldsWithout,

@@ -44,9 +44,23 @@ import { heldLogin, runtime, type Env } from "./tenant-creation.support"
  */
 
 const REGION_CARDS_ROLE_ID = uuid(55_001)
+const REPORT_FILE = "reports/FlowReport/FlowReport.meta.json"
+/** Показники, що мають зміст лише в одному сорті чи в одному складі. */
+const BOUND = [
+  { name: "gradeReceipt", value: "receipt", onlyBy: ["grade"] },
+  { name: "gradeClosing", value: "closing", onlyBy: ["grade"] },
+  { name: "regionReceipt", value: "receipt", onlyBy: ["region"] },
+].map((one, i) => ({
+  ...{ id: uuid(55_010 + i), source: "flow", resource: "amount" },
+  ...one,
+}))
 /** Картки складів читач бачить усі, а товарів — лише свої. */
 const target = heldFlowTarget((flow) => ({
   ...flow,
+  [REPORT_FILE]: {
+    ...flow[REPORT_FILE],
+    measures: [...(flow[REPORT_FILE]!.measures as unknown[]), ...BOUND],
+  },
   [ROLE_FILE("FlowRegionCards")]: role(
     REGION_CARDS_ROLE_ID,
     "FlowRegionCards",
@@ -581,6 +595,88 @@ it("every field of a row tells its own state to a reader who may not see the car
     "R1/∅": "the cell",
     "R2/noAccess": "report.drill-no-access",
   })
+})
+
+// Мутації: `onlyBy` бачить лише саме поле; поле закріплює й свою основу.
+it("a measure that needs the grade has its number where the good is fixed: in the row, in the chain, in the drill down", async () => {
+  const of = await world()
+  const { movement, r2, a, b, hidden, session } = of
+  const moved = [
+    movement("2024-12-10", 32),
+    movement("2025-01-10", 1),
+    movement("2025-02-10", 2, { good: b, region: r2 }),
+    movement("2025-03-10", 4, { good: hidden }),
+  ]
+  await seedMovements(env.owner, moved)
+  const measures = BOUND.map(({ name }) => name)
+  const linesOf = async (tree: Node[], change = {}) => {
+    const { parts } = await run(
+      session,
+      settingsOf(tree, { measures, ...change })
+    )
+    return Object.fromEntries(
+      parts[0]!.rows.map(({ key, cells }) => [
+        keyOf(of, key),
+        cells.map((cell) => ("value" in cell ? cell.value : cell.missing)),
+      ])
+    )
+  }
+  const no = "notApplicable"
+  const total = { "": [no, no, no] }
+  const [ofA, ofB, ofHidden] = [
+    ["1.00", "33.00", no],
+    ["2.00", "2.00", no],
+    ["4.00", "4.00", no],
+  ]
+  // Сорт видного й схованого товару один: число є, хоч самого сорту не сказано.
+  expect(await linesOf([row("good")])).toEqual({
+    ...{ ...total, A: ofA, B: ofB, H: ofHidden },
+  })
+  expect(await linesOf([row("good", "grade")])).toEqual({
+    ...{ ...total, "A/5": ofA, "B/∅": ofB, "H/noAccess": ofHidden },
+  })
+  expect(await linesOf([row("good").of(row("grade"))])).toEqual({
+    ...{ ...total, A: ofA, B: ofB, H: ofHidden },
+    ...{ "A/5": ofA, "B/∅": ofB, "H/noAccess": ofHidden },
+  })
+  // Склад сорту не каже, а сорт — складу.
+  expect(await linesOf([row("region")])).toEqual({
+    ...total,
+    R1: [no, no, "5.00"],
+    R2: [no, no, "2.00"],
+  })
+  const good = { attribute: field("good"), op: "eq", value: a } as Filter
+  expect(await linesOf([row("month")], { where: good })).toEqual({
+    "": ofA,
+    "2025-01": ofA,
+  })
+  expect(await linesOf([], { where: { not: good } })).toEqual(total)
+
+  const register = env.catalog.registers!.find(
+    (r) => r.id === report().sources[0]!.register
+  )!
+  const columns = reportFields(report(), register, env.catalog.objects)
+  for (const fields of [["good"], ["good", "grade"]] satisfies Name[][]) {
+    const { applied, parts } = await run(
+      session,
+      settingsOf([row(...fields)], { measures })
+    )
+    for (const { node, key, cells } of parts[0]!.rows.slice(1)) {
+      const drill = reportDrillSettings({
+        ...{ applied, columns, part: 0 },
+        key: reportKeyParts(applied.settings.parts[0]!.rows, node, key),
+        timezone: env.catalog.timezone,
+        measures: report().measures,
+        group: { field: field("period"), step: "month" },
+      })
+      if ("refused" in drill) throw new Error(drill.refused.message)
+      const [first, ...months] = (await run(session, drill.settings)).parts[0]!
+        .rows
+      expect([keyOf(of, key), first!.cells]).toEqual([keyOf(of, key), cells])
+      expect(months).not.toHaveLength(0)
+      for (const month of months) expect(month.cells[0]).toHaveProperty("value")
+    }
+  }
 })
 
 it("rows and columns take several fields at once", async () => {

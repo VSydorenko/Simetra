@@ -226,6 +226,43 @@ describe("reportNumbers", () => {
     ])
   })
 
+  // Умова в розшифровці стоїть лише за товаром: одиницю він уже означає. Мутації:
+  // основ не бачать; поле закріплює й свою основу.
+  it("a held field counts for the onlyBy of a path that goes on from it, never the other way", async () => {
+    const of = structuredClone(catalog)
+    const report = reportOf(of)
+    const { fields } = catalog.registers!.find(
+      (one) => one.id === report.sources[0]!.register
+    )!
+    const product = fields.find(({ name }) => name === "item")!
+    const item = of.objects.find(({ id }) => id === product.ref!.object)!
+    const unit = item.attributes.find(
+      (one) => one.type === "String" && one.maxLength !== undefined
+    )!
+    const path = `${product.id}/${unit.id}`
+    const shown = async (onlyBy: string, where: object) => {
+      for (const one of report.measures)
+        if ("value" in one) one.onlyBy = [onlyBy]
+      const { result } = await numbers(
+        [row(undefined, {}, { opening: "1" })],
+        {
+          ...{ parts: [{ rows: [] }], measures: [measure("opening")] },
+          filters: [{ where }] as never,
+        },
+        of
+      )
+      return (result as ReportResult).parts[0]!.rows[0]!.cells
+    }
+    const number = [{ value: "1" }]
+    const none = [{ missing: "notApplicable" }]
+    const byItem = { attribute: field("item"), op: "eq", value: ITEM }
+    const byUnit = { attribute: path, op: "eq", value: "kg" }
+    expect(await shown(path, byItem)).toEqual(number)
+    expect(await shown(path, byUnit)).toEqual(number)
+    expect(await shown(path, { not: byItem })).toEqual(none)
+    expect(await shown(field("item"), byUnit)).toEqual(none)
+  })
+
   // Мутації: закріплене бачать лише за відборами частини; відбір поля закріплює
   // й рядки над ним чи в сусідній гілці.
   it("a field held by a filter of a field counts in its rows and inside, on either side", async () => {
