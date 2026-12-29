@@ -2388,7 +2388,12 @@
     vertical-align: bottom;
   }
 
-  /* Кілька полів рядка: довга назва скорочується, а одиниця за нею лишається */
+  /*
+   * Кілька полів рядка: першою скорочується перша назва, поки не лишиться їй
+   * половина ширини (з трьох полів — чверть), тоді решта; коротка, як одиниця, ціла.
+   * `--sheet-chars` — літер у назві: межа за ними не ширша за сам текст, тож
+   * короткій назві місця не додає. `--sheet-beside` — скільки полів після першого.
+   */
   .simetra-sheet__names {
     display: inline-flex;
     max-width: 100%;
@@ -2396,8 +2401,14 @@
   }
 
   .simetra-sheet__names > .simetra-sheet__text {
-    flex: 0 1 auto;
+    flex: 0 max(0, calc(var(--sheet-chars) - 8)) auto;
     min-width: 0;
+  }
+
+  .simetra-sheet__names > .simetra-sheet__text:first-child {
+    /* Менше число забирало б у сусіда піксель, а з ним і літеру */
+    flex-shrink: 1000000;
+    min-width: min(50% / var(--sheet-beside), var(--sheet-chars) * 0.7ch);
   }
 
   .simetra-sheet__names > [data-and] {
@@ -2416,17 +2427,28 @@
       line-height: var(--leading-sheet);
     }
 
-    .simetra-sheet__part .simetra-sheet__names {
-      align-items: end;
-    }
-
-    .simetra-sheet__part .simetra-sheet__name .simetra-sheet__text {
+    .simetra-sheet__part
+      .simetra-sheet__name
+      > :is(.simetra-sheet__text, .simetra-sheet__names) {
       display: -webkit-box;
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 2;
       overflow-wrap: anywhere;
       text-align: start;
       white-space: normal;
+    }
+
+    .simetra-sheet__part .simetra-sheet__names {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Кнопка завжди лягає окремим блоком; без нього назва тече одним текстом */
+    .simetra-sheet__part
+      .simetra-sheet__names
+      > :is(.simetra-sheet__text, [data-and]) {
+      display: contents;
+      white-space: inherit;
     }
   }
 

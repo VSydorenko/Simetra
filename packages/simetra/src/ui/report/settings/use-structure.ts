@@ -7,6 +7,7 @@ import {
   elementTitle,
   fieldTitle,
   isFieldGone,
+  nodeTitles,
   reportColumns,
 } from "../report-fields"
 import type { ReportScreen } from "../use-report-screen"
@@ -21,7 +22,7 @@ import {
   type StructureParts,
 } from "./structure"
 import { ITEM_SIGNS, type StructureFace } from "./structure-tree"
-import { useGroupTitles, useReportOf, type TableName } from "./tab-parts"
+import { useReportOf, type TableName } from "./tab-parts"
 
 /** The fields a person may take, by the rights of the moment. */
 export function useFieldChoices({ entry }: ReportScreen): FieldChoices {
@@ -52,7 +53,7 @@ export function useStructureFaces(
 ): (item: StructureItem) => StructureFace {
   const { entry } = screen
   const { message } = useTexts()
-  const titleOf = useGroupTitles(screen)
+  const options = useTextOptions()
   const of = useReportOf(screen)
   const refused = new Map<string, string>()
   for (const { path, text } of refusals) {
@@ -102,9 +103,9 @@ export function useStructureFaces(
         // Знак — першого: рядок стоїть на його місці.
         const choice = isGone[0] ? undefined : choices.find(fields[0]!)
         return {
-          name: fields
-            .map((one, i) =>
-              isGone[i] ? message("report.goneAccess") : titleOf(one)
+          name: nodeTitles(of, item.field, options)
+            .map((title, i) =>
+              isGone[i] ? message("report.goneAccess") : title
             )
             .join(", "),
           sign:

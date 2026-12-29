@@ -228,10 +228,7 @@ describe("the numbers", () => {
       ],
     })
     const numbers = "0.00|–|not defined|not applicable|no access"
-    expect(o.lines()).toEqual([
-      `empty|${numbers}`,
-      `unavailable record|${numbers}`,
-    ])
+    expect(o.lines()).toEqual([`empty|${numbers}`, `no access|${numbers}`])
     // Риску диктор читає словами.
     expect(o.c.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
       en["value.missing.none"]
@@ -397,13 +394,18 @@ describe("several fields in one row", () => {
     const o = mount({ parts: [madeOf(true)] })
     const head = o.c.querySelector("thead .simetra-sheet__name")!
     expect([...head.children].map((one) => one.textContent)).toEqual([
-      ...["Client", "Product, Store", "Product"],
+      ...["Client", "Product, Store and Store", "Product"],
     ])
     expect(o.c.querySelector(".simetra-sheet__sizer")!.textContent).toContain(
       "Anchor, North"
     )
     const name = o.c.querySelector(".simetra-sheet__names")!
     expect(name.getAttribute("title")).toBe("Anchor, North")
+    // Підказка поля закрила б спільну: ближча виграє.
+    expect(name.querySelectorAll("[title]")).toHaveLength(0)
+    expect(o.c.querySelector("[data-row-key] button[title]")!.textContent).toBe(
+      "Master"
+    )
   })
 
   // Мутація: колонок стільки, скільки рівнів.
@@ -413,7 +415,7 @@ describe("several fields in one row", () => {
       [...o.c.querySelectorAll("thead .simetra-sheet__name")].map(
         (one) => one.textContent
       )
-    ).toEqual(["Client", "Product, Store", "Store", "Product"])
+    ).toEqual(["Client", "Product and Store", "Store", "Product"])
     const names = o.lines().map((line) => line.split("|").slice(0, 4))
     expect(names.slice(0, 6)).toEqual([
       ["Master", "", "", ""],

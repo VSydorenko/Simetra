@@ -96,7 +96,8 @@ it("the tree calls a field computed by code of a closed object unavailable, as a
         []
       )
       const pair = { field: CLIENT, with: [{ field: PATH }] }
-      found = [{ field: MARK }, { field: PATH }, pair].map((field) => {
+      const own = { field: BUYER, with: [{ field: PATH }, { field: MARK }] }
+      found = [{ field: MARK }, { field: PATH }, pair, own].map((field) => {
         const { name, refusal } = faceOf({
           ...{ kind: "field", key: field.field, field },
         } as Parameters<typeof faceOf>[0])
@@ -113,6 +114,8 @@ it("the tree calls a field computed by code of a closed object unavailable, as a
     ["buyer.mark", undefined],
     ["buyer.title", undefined],
     ["Client, buyer.title", undefined],
+    // Продовження поля того самого рядка його назви не повторює.
+    ["buyer, title, mark", undefined],
   ])
   const gone = [
     "Unavailable field",
@@ -121,5 +124,6 @@ it("the tree calls a field computed by code of a closed object unavailable, as a
   // Закрите поле рядка не забирає назви решти його полів.
   expect(faces("Catalog.Buyer")).toEqual([
     ...[gone, gone, [`Client, ${gone[0]}`, gone[1]]],
+    [expect.stringMatching(/, Unavailable field, Unavailable field$/), gone[1]],
   ])
 })

@@ -6,6 +6,7 @@ import {
   type ReportSettings,
 } from "simetra/model"
 import {
+  groupWords,
   partNames,
   partsOf,
   sheetParts,
@@ -92,7 +93,7 @@ describe("a list", () => {
 
   it("two fields side by side: a gap before the second, one total of the part", () => {
     const sheet = make(part([[CLIENT, PRODUCT], [STORE]], [], [QUANTITY]))
-    expect(sheet.corner).toEqual([["Client, Store", "Product"]])
+    expect(sheet.corner).toEqual([["Client and Store", "Product"]])
     expect(lines(sheet).slice(-4)).toEqual([
       ["Bolt", "1,240.000"],
       ["North", "1,295.000"],
@@ -147,10 +148,12 @@ describe("fields side by side inside a field", () => {
 
   it("the header names every field of a level", () => {
     const made = part([SIBLINGS])
-    expect(make(made).corner).toEqual([["Client", "Product, Store", "Store"]])
+    expect(make(made).corner).toEqual([
+      ["Client", "Product and Store", "Store"],
+    ])
     const view = { layout: "columns", total: "bottom" } as const
     expect(make(made, { view }).corner).toEqual([
-      ...[["Client"], ["Product, Store"], ["Store"]],
+      ...[["Client"], ["Product and Store"], ["Store"]],
     ])
   })
 
@@ -296,6 +299,35 @@ describe("several fields in one row", () => {
     ])
   })
 
+  // Мутації: сусіда й пару зшиває кома; залежне зветься повним шляхом.
+  it("the header tells a neighbour from a field of the row, and names a dependent one shortly", () => {
+    const goods = pair(BUYER, TITLE)
+    for (const [inside, steps, columns] of [
+      [[{ field: STORE }, goods], "Store and buyer, title", "Store and buyer"],
+      [[goods, { field: STORE }], "buyer, title and Store", "buyer and Store"],
+    ] as const) {
+      const { settings, result } = part([[CLIENT]], [], [SUM])
+      const made = {
+        result: { ...result, rows: [] },
+        settings: {
+          ...settings,
+          rows: [{ field: CLIENT, rows: [...inside] }],
+        },
+      }
+      const sheet = (layout: "steps" | "columns") =>
+        make(made, { ...withTarget, view: { layout, total: "bottom" } })
+      expect(sheet("steps").corner).toEqual([["Client", steps]])
+      expect(sheet("columns").corner).toEqual([
+        ...[["Client"], [columns], ["title"]],
+      ])
+      const names = partNames(
+        [{ ...made.settings, rows: [...inside] }, settings],
+        context(withTarget)
+      )
+      expect(names[0]).toBe(steps)
+    }
+  })
+
   it("a part is named by all of them, a neighbour through «and»", () => {
     const both = part([pair(PRODUCT, STORE), [CLIENT]], [], [SUM]).settings
     const other = part([[CLIENT, PRODUCT]], [], [SUM]).settings
@@ -398,7 +430,7 @@ describe("a table", () => {
     }))
     const sheet = make({ ...made, result: { ...made.result, columns } })
     expect(headOf(sheet)[0]).toEqual([
-      ...["unavailable record 3×1", "unavailable record 3×1", "Total 1×2"],
+      ...["no access 3×1", "no access 3×1", "Total 1×2"],
     ])
   })
 
@@ -777,6 +809,25 @@ it("a filter of the outer field leaves the total: it is not an empty report", ()
     ...{ isFiltered: true, isEmpty: false, rows: [{ level: 0 }] },
   })
 })
+
+// Мутація: схований запис має своє слово.
+it.each([
+  ["en", "no access"],
+  ["uk", "немає доступу"],
+] as const)(
+  "a hidden record is said as a closed value, in %s",
+  (locale, word) => {
+    const { options } = context()
+    const { nameOf } = groupWords(context({ options: { ...options, locale } }))
+    const ref = { kind: "Catalog", name: "Client" } as const
+    expect(
+      [
+        { type: "hiddenRef" as const, id: BUYER, ref },
+        { type: "noAccess" as const },
+      ].map((value) => nameOf({ field: CLIENT, value }))
+    ).toEqual([word, word])
+  }
+)
 
 describe("a value of a row the person may not see", () => {
   /** Перша група кожного боку — без доступу. */
