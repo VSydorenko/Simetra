@@ -111,7 +111,7 @@ import {
 import { buildAuthorUnits } from "./author-units"
 import { checkBasedOn, checkObjectEvents } from "./event-declarations"
 import { catalogCommandContracts } from "./catalog-command/contracts"
-import { checkModuleOwners } from "./object-modules"
+import { checkModuleOwners, checkReportModules } from "./object-modules"
 import { buildAdmitUnits } from "./catalog-command/admit"
 import { buildMarkTargetsUnits } from "./catalog-command/mark-targets"
 import { buildCatalogCommandUnits } from "./catalog-command/units"
@@ -502,6 +502,7 @@ export async function runStages(
       physical.tables,
       stage1.project.naming.attributeCase
     ),
+    ...checkReportModules(stage1.objects, stage1.moduleFiles),
     ...checkBasedOn(stage1.objects),
     ...checkDeclaredExpressions(
       stage1.objects,

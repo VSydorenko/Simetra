@@ -6,6 +6,7 @@ import {
   attributeTitle,
   elementTitle,
   fieldTitle,
+  isFieldGone,
   reportColumns,
 } from "../report-fields"
 import type { ReportScreen } from "../use-report-screen"
@@ -51,6 +52,7 @@ export function useStructureFaces(
   const { entry } = screen
   const { message } = useTexts()
   const titleOf = useGroupTitles(screen)
+  const of = useReportOf(screen)
   const refused = new Map<string, string>()
   for (const { path, text } of refusals) {
     if (path[0] !== "parts") continue
@@ -86,8 +88,13 @@ export function useStructureFaces(
         const choice = choices.find(item.field)
         const declared = entry.fields.find(({ id }) => id === item.field.field)
         // Чого немає в каталозі чи закрито людині, не називаємо: ані `id`, ані
-        // назви об'єкта.
-        if (choice === undefined && declared === undefined)
+        // назви об'єкта. Оголошене поле свою назву має, крім значення з коду: його
+        // назва починається з об'єкта.
+        if (
+          choice === undefined &&
+          (declared === undefined ||
+            ("computed" in declared && isFieldGone(of, declared.id)))
+        )
           return {
             name: message("report.goneAccess"),
             sign: createElement(FieldSteps, { size: 15 }),

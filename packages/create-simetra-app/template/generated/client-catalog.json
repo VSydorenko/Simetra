@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "5d0fccb4f54856fb4e9defb58ccdafd0fdcfc180258c58a92fd6645d524417a4",
+  "snapshotHash": "85897aaa0c3acc923088c8eec3fe12bdb3d7686e893799eb4caa11aa01f3851b",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "defaultLocale": "en",
@@ -1620,7 +1620,7 @@
       },
       "kindLabel": "stock_report",
       "quickSettings": "panel",
-      "readHash": "ef699af2c49762f8857d6ea078bba0ebd9fe483ce83f2b7ae4201d2853d6ef38",
+      "readHash": "10ceb1465d4377b7cd8a2faa8fd250ac03625e4c127662a5cf1aecd65b6315f5",
       "sources": [
         {
           "id": "0c079537-1e13-459e-8d29-996f11353ee7",
@@ -1831,7 +1831,7 @@
       },
       "kindLabel": "sales_report",
       "quickSettings": "panel",
-      "readHash": "8b46a2667a04cda74b81426bf4f0b5361d03d8780aa8acc7cd22a6c9158bb321",
+      "readHash": "9be7ea3a101aa4500e8d119272ccac2267273a97a874ff29b1c4b37f924cc837",
       "sources": [
         {
           "id": "45dc78af-eb3e-4adc-b1ac-c7150770eee0",
@@ -1869,6 +1869,26 @@
               "dimension": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e"
             }
           ]
+        },
+        {
+          "id": "a477cbcd-0097-438f-844b-08f8f037e54e",
+          "name": "abcClass",
+          "title": {
+            "uk": "Клас ABC",
+            "en": "ABC class"
+          },
+          "computed": {
+            "of": "e5a4d224-eb3a-4aea-a837-9ba2d2a97e7e",
+            "attribute": {
+              "name": "a477cbcd-0097-438f-844b-08f8f037e54e",
+              "column": "a477cbcd-0097-438f-844b-08f8f037e54e",
+              "type": "String",
+              "required": false,
+              "maxLength": 1,
+              "insert": false,
+              "update": false
+            }
+          }
         }
       ],
       "measures": [
@@ -2020,6 +2040,44 @@
                 {
                   "field": "6edd38b9-dfea-4832-93c1-f8d30b8e1b35#period",
                   "step": "month"
+                }
+              ]
+            }
+          ],
+          "measures": [
+            "faec7a57-992e-4800-9a8d-5c1b23139601"
+          ]
+        },
+        {
+          "id": "e4c7ef47-0ddf-4d77-baab-e128a1ad6cdb",
+          "name": "byClass",
+          "title": {
+            "uk": "За класами ABC",
+            "en": "By ABC class"
+          },
+          "screen": [
+            "f5abac0f-a6a0-474c-8a83-ee5a4acc152b",
+            "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+          ],
+          "view": {
+            "palette": "blue",
+            "layout": "steps",
+            "total": "bottom"
+          },
+          "format": [],
+          "period": {
+            "named": "thisMonth"
+          },
+          "parts": [
+            {
+              "rows": [
+                {
+                  "field": "a477cbcd-0097-438f-844b-08f8f037e54e",
+                  "rows": [
+                    {
+                      "field": "4d5d2fa6-7656-479e-b924-3b0a9663387a"
+                    }
+                  ]
                 }
               ]
             }

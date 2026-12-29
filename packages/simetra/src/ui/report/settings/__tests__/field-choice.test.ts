@@ -157,6 +157,14 @@ describe("the tree of fields", () => {
     )
   })
 
+  // Мутація: крок поля з коду шукають у шляху, якого воно не має.
+  it("a field computed by code is not offered yet, and its settings do not break the window", () => {
+    const computed = { of: "Client", attribute: attribute("mark") }
+    const { roots, find } = choices({}, [{ id: "f1", name: "mark", computed }])
+    expect(find({ field: "f1" })).toBeUndefined()
+    expect(roots[1]!.title).toBe("Client")
+  })
+
   it("a field of the developer stands in its place under its own name and id", () => {
     const from = { source: "source", attribute: "Client", dimension: "Client" }
     const { roots, childrenOf } = choices({}, [

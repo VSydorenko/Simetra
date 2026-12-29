@@ -360,6 +360,25 @@ export async function waitForBackendExit(
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`
 
 /**
+ * Закриває пул і чекає, доки закриються його з'єднання. `pool.end()` вертається
+ * раніше: клієнта з пулу вже прибрано, слухача помилок із нього знято, а сокет ще
+ * живий. Завершення сесій ролі чи `DROP DATABASE … WITH (FORCE)` одразу слідом
+ * слало б йому `57P01`, якого ніхто не ловить. Подію `remove` пул дає на кожного
+ * клієнта, коли той справді закрився.
+ */
+export async function endPool(pool: pg.Pool): Promise<void> {
+  let open = pool.totalCount
+  const closed = new Promise<void>((resolve) => {
+    if (open === 0) resolve()
+    pool.on("remove", () => {
+      if (--open === 0) resolve()
+    })
+  })
+  await pool.end()
+  await closed
+}
+
+/**
  * Runs `fn` with a run-tagged login role that has a password and the given
  * memberships `WITH INHERIT FALSE, SET TRUE` — the shape of the runtime login
  * role (`simetra_runtime`): it reaches a role only by `SET LOCAL ROLE`. `fn`

@@ -6,8 +6,12 @@ import {
   LIMIT_REASONS,
   POSTING_IN_PROGRESS,
   RECORD_KEY_TAKEN,
+  REPORT_COMPUTED_FAILED,
+  REPORT_COMPUTED_FIELDS_MAX,
+  REPORT_COMPUTED_OBJECTS_MAX,
   SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
+  READ_LIMITS,
   RETRYABLE_CODES,
   type CommandError,
   type CommandFailure,
@@ -182,7 +186,7 @@ const EXACT_HINTS: readonly {
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },
-    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields; in a report a filter by a field, because one by a measure works after this limit. In a report `path` names what is too large: `rows` or `cols` of a part — remove a field there, or take a longer `step`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.",
+    hint: `The answer would have too many rows (too-many-groups); it is refused whole, never cut. A read with groupBy gives up to ${READ_LIMITS.groups} groups. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields; in a report a filter by a field, because one by a measure works after this limit. In a report \`path\` names what is too large: \`rows\` or \`cols\` of a part — remove a field there, or take a longer \`step\`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.`,
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.reportPath },
@@ -191,6 +195,31 @@ const EXACT_HINTS: readonly {
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.reportSameField },
     hint: "The place named in `path` repeats a field that already stands there under another name (report-same-field): the path of a declared field is that field, and a branch, a part across `rows` and `cols`, or an `order` takes a field once. Remove one of the two.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportComputedFields,
+    },
+    hint: `The report names too many different fields that the code of the application computes (report-computed-fields): a report takes at most ${REPORT_COMPUTED_FIELDS_MAX}, all parts, filters and orders together. Remove the field at the place named in \`path\`, or put there one the report already names.`,
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportComputedHost,
+    },
+    hint: "The code of the application computes the field at the place named in `path`, and this host does not run that code (report-computed-host). Remove the field from the settings, or ask the user to open the report in the application.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportComputedObjects,
+    },
+    hint: `The code of the application computes the field at the place named in \`path\` for at most ${REPORT_COMPUTED_OBJECTS_MAX} records, and the report has more (report-computed-objects). Filter the report by the object the field belongs to or by its attributes, or remove the field. A filter by the field itself or a shorter period does not lower this number.`,
+  },
+  {
+    where: { code: "command.internal", reason: REPORT_COMPUTED_FAILED },
+    hint: "The code of the application failed to compute the field at the place named in `path` (report-computed-failed). The settings are right: remove the field to get the report without it, and tell the user that the developer must correct its function.",
   },
   {
     where: {

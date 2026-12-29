@@ -181,6 +181,7 @@
             }
           },
           "from": {
+            "description": "For each source (by name): the dimension or the scope carrier the field takes, or a path of 2 to 6 names through references, [<dimension>, <attribute of its target>, …]. Exclusive with computed.",
             "type": "object",
             "propertyNames": {
               "type": "string",
@@ -204,13 +205,116 @@
                   }
                 }
               ]
+            }
+          },
+          "computed": {
+            "description": "The value comes from the code of the application: the function of the same name in fields of defineReportModule, in the module file beside the report. Exclusive with from.",
+            "type": "object",
+            "properties": {
+              "of": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                  "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                },
+                "description": "The object the value belongs to: a dimension of the source and references after it, 1 to 5 names, [<dimension>, <reference of its target>, …]."
+              },
+              "type": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "UUID",
+                      "String",
+                      "Text",
+                      "Integer",
+                      "SmallInt",
+                      "BigInt",
+                      "Numeric",
+                      "Boolean",
+                      "Date",
+                      "DateTime",
+                      "Bytes",
+                      "Json",
+                      "RichText",
+                      "Ref"
+                    ],
+                    "description": "Logical value type."
+                  },
+                  "length": {
+                    "description": "Maximum length; required for String and allowed only there.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "precision": {
+                    "description": "Total number of digits; allowed only for Numeric.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "scale": {
+                    "description": "Digits after the decimal point; requires precision.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ref": {
+                    "description": "Single reference target of a Ref value; mutually exclusive with allowedTypes.",
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "Catalog",
+                          "Document",
+                          "Enumeration",
+                          "InformationRegister",
+                          "AccumulationRegister",
+                          "Constant",
+                          "CustomTable",
+                          "PgEnum",
+                          "EventSubscription",
+                          "RightsSet",
+                          "Role",
+                          "Numerator",
+                          "InterfaceComponent",
+                          "Subsystem",
+                          "Report"
+                        ],
+                        "description": "Kind of the referenced metadata object."
+                      },
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Za-z0-9]*$",
+                        "description": "Logical name of the referenced object."
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false,
+                "description": "Type of the value: one a report can group by, so no array, no reference to several kinds and no text without a length. A Ref to an enumeration gives the person a list to choose from."
+              }
             },
-            "description": "For each source (by name): the dimension or the scope carrier the field takes, or a path of 2 to 6 names through references, [<dimension>, <attribute of its target>, …]."
+            "required": [
+              "of",
+              "type"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
-          "name",
-          "from"
+          "name"
         ],
         "additionalProperties": false
       },

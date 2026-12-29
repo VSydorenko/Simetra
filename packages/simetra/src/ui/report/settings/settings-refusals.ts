@@ -5,8 +5,9 @@ import {
   reportSettingsRefusals,
   reportSettingsSchema,
 } from "simetra/model"
-import type { MessageKey } from "simetra/ui/model"
+import type { MessageKey, TextOptions } from "simetra/ui/model"
 import type { useTexts } from "../../messages"
+import { computedRefusal } from "../computed-refusal"
 import { actionColumns, reportColumns, type ReportOf } from "../report-fields"
 import type { ReportScreen } from "../use-report-screen"
 import type { SettingsDraft } from "./settings-draft"
@@ -41,7 +42,8 @@ export function settingsRefusals(
   of: ReportOf,
   draft: SettingsDraft["settings"],
   fixed: ReportScreen["fixed"],
-  message: ReturnType<typeof useTexts>["message"]
+  message: ReturnType<typeof useTexts>["message"],
+  options: TextOptions
 ): readonly SettingsRefusal[] {
   const entry = of.report
   // Судимо те, що піде в запит: два імені одного поля — повтор.
@@ -68,7 +70,8 @@ export function settingsRefusals(
       ? {}
       : { filters: [...(settings.filters ?? []), ...fixed] }),
   }
-  const judged = reportSettingsRefusals(entry, reportRequestSettings(asked), {
+  const body = reportRequestSettings(asked)
+  const judged = reportSettingsRefusals(entry, body, {
     columns,
     recorderAvailable:
       actionColumns(of).declared.size === columns.declared.size,
@@ -76,13 +79,15 @@ export function settingsRefusals(
     sortLanguage: "en",
   }).map(({ path, reason }) => ({
     path,
-    text: message(
-      REASONS[reason ?? ""] ??
-        // Місце, де стоїть поле, а причини немає: такого поля звіт не має.
-        (["field", "by", "attribute"].includes(String(path.at(-1)))
-          ? "report.unavailable"
-          : "report.refused")
-    ),
+    text:
+      computedRefusal(of, { reason, path, body }, message, options) ??
+      message(
+        REASONS[reason ?? ""] ??
+          // Місце, де стоїть поле, а причини немає: такого поля звіт не має.
+          (["field", "by", "attribute"].includes(String(path.at(-1)))
+            ? "report.unavailable"
+            : "report.refused")
+      ),
   }))
   return [...issues, ...judged]
 }

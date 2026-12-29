@@ -3,7 +3,11 @@ import { elementIdSchema, standardElementId } from "../schemas/element-id"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { jsonScalarSchema } from "../schemas/value-type"
-import type { CatalogEntryAttribute } from "./catalog"
+import {
+  catalogEntryAttributeSchema,
+  runtimeAttributeSchema,
+  type CatalogEntryAttribute,
+} from "./catalog-attribute"
 import { CommandFailure } from "./errors"
 import { compileFilter, filterCollator } from "./filter-evaluator"
 import { attributeGroupable } from "./filter-operators"
@@ -118,6 +122,15 @@ const throughShape = {
   attribute: elementIdSchema,
 }
 
+/**
+ * A field whose value the code of the application gives for each object; the
+ * code itself is the function of the same name in the module of the report.
+ */
+const computedShape = {
+  /** The object: `<dimension id>/<attribute id>/…`, as the settings write a path. */
+  of: REPORT_NAMING_BY_ID.field,
+}
+
 const aggregateShape = {
   ...elementShape,
   ...replacesShape,
@@ -210,15 +223,24 @@ export const catalogEntryReportSchema = z.strictObject({
   ...reportShape,
   sources: z.array(z.strictObject(sourceShape)),
   fields: z.array(
-    z.strictObject({
-      ...fieldShape,
-      from: z.array(
-        z.strictObject({
-          ...fromShape,
-          through: z.array(z.strictObject(throughShape)).min(1).optional(),
-        })
-      ),
-    })
+    z.union([
+      z.strictObject({
+        ...fieldShape,
+        from: z.array(
+          z.strictObject({
+            ...fromShape,
+            through: z.array(z.strictObject(throughShape)).min(1).optional(),
+          })
+        ),
+      }),
+      z.strictObject({
+        ...fieldShape,
+        computed: z.strictObject({
+          ...computedShape,
+          attribute: catalogEntryAttributeSchema,
+        }),
+      }),
+    ])
   ),
   measures: z.array(
     z.union([z.strictObject(aggregateShape), z.strictObject(derivedShape)])
@@ -265,20 +287,30 @@ export const runtimeReportSchema = catalogEntryReportSchema.extend({
     })
   ),
   fields: z.array(
-    z.strictObject({
-      ...fieldShape,
-      description,
-      from: z.array(
-        z.strictObject({
-          ...fromShape,
-          column: z.string(),
-          through: z
-            .array(z.strictObject({ ...throughShape, column: z.string() }))
-            .min(1)
-            .optional(),
-        })
-      ),
-    })
+    z.union([
+      z.strictObject({
+        ...fieldShape,
+        description,
+        from: z.array(
+          z.strictObject({
+            ...fromShape,
+            column: z.string(),
+            through: z
+              .array(z.strictObject({ ...throughShape, column: z.string() }))
+              .min(1)
+              .optional(),
+          })
+        ),
+      }),
+      z.strictObject({
+        ...fieldShape,
+        description,
+        computed: z.strictObject({
+          ...computedShape,
+          attribute: runtimeAttributeSchema,
+        }),
+      }),
+    ])
   ),
   measures: z.array(
     z.union([
@@ -366,6 +398,12 @@ export interface ReportPath<A> {
   steps: readonly ReportPathStep<A>[]
 }
 
+/** What a field computed by the code of the application belongs to. */
+export interface ReportComputedPath<A> {
+  /** The path to the object whose `id` the code gets; it ends with a reference. */
+  of: ReportPath<A>
+}
+
 /**
  * Why a reference names no field:
  * - `length` — more names than {@link REPORT_PATH_MAX};
@@ -391,8 +429,14 @@ export interface ReportFields<A> {
    */
   get(ref: string): A | undefined
   has(ref: string): boolean
-  /** The steps behind the field, or why there is none. */
-  path(ref: string): ReportPath<A> | { refused: ReportPathRefusal }
+  /**
+   * The steps behind the field, or why there is none. A field computed by code
+   * takes no column: it has the path to its object instead, and no path goes on
+   * after it.
+   */
+  path(
+    ref: string
+  ): ReportPath<A> | ReportComputedPath<A> | { refused: ReportPathRefusal }
 }
 
 /** What the settings, the judge and the sheet ask of the fields of a report. */
@@ -401,14 +445,20 @@ export type ReportColumns<A = CatalogEntryAttribute> = Pick<
   "get" | "has"
 >
 
-type DeclaredFrom = CatalogEntryReport["fields"][number]["from"][number]
+type DeclaredField = CatalogEntryReport["fields"][number]
+type TakenField = Extract<DeclaredField, { from: unknown }>
+type DeclaredFrom = TakenField["from"][number]
+type DeclaredFieldOf<A> =
+  TakenField | { id: string; computed: { of: string; attribute: A } }
 
 // Джерело одне до Р4б.
 const fromOf = (
   report: Pick<CatalogEntryReport, "sources">,
-  field: CatalogEntryReport["fields"][number]
+  field: DeclaredField
 ): DeclaredFrom | undefined =>
-  field.from.find((f) => f.source === report.sources[0]!.id)
+  "from" in field
+    ? field.from.find((f) => f.source === report.sources[0]!.id)
+    : undefined
 
 /**
  * How the settings name a field: the `id` of the declared one that takes the very
@@ -442,7 +492,9 @@ export function reportFieldRef(
  */
 // Каталог загальний: серверний і клієнтський мають тут ту саму форму.
 export function reportFields<A extends CatalogEntryAttribute>(
-  report: Pick<CatalogEntryReport, "id" | "sources" | "fields">,
+  report: Pick<CatalogEntryReport, "id" | "sources"> & {
+    fields: readonly DeclaredFieldOf<A>[]
+  },
   register: RegisterColumns<A> & {
     fields: readonly { id?: string | undefined; role: string }[]
   },
@@ -451,10 +503,11 @@ export function reportFields<A extends CatalogEntryAttribute>(
     attributes: readonly A[]
   })[]
 ): ReportFields<A> {
-  type Found = ReportPath<A> | { refused: ReportPathRefusal }
+  type Walked = ReportPath<A> | { refused: ReportPathRefusal }
+  type Found = Walked | ReportComputedPath<A>
   const columns = periodColumnsOf(register)
   /** Далі йде лише посилання з одним видом цілі на об'єкт каталогу. */
-  const walk = (root: A, names: readonly string[]): Found => {
+  const walk = (root: A, names: readonly string[]): Walked => {
     const steps: ReportPathStep<A>[] = []
     let from = root
     for (const name of names) {
@@ -469,7 +522,7 @@ export function reportFields<A extends CatalogEntryAttribute>(
     }
     return { root, steps }
   }
-  const declaredPath = (field: CatalogEntryReport["fields"][number]): Found => {
+  const declaredPath = (field: TakenField): Walked => {
     const { attribute, through = [] } = fromOf(report, field) ?? {}
     const root = columns.find(({ name }) => name === attribute)
     return root === undefined
@@ -479,7 +532,8 @@ export function reportFields<A extends CatalogEntryAttribute>(
           through.map((step) => step.attribute)
         )
   }
-  const freePath = (ref: string): Found => {
+  /** Вимір і кроки за ним; чи можна групувати за останнім, судить викликач. */
+  const fromDimension = (ref: string): Walked => {
     const [dimension, ...names] = reportPathNames(ref)
     if (names.length >= REPORT_PATH_MAX) return { refused: "length" }
     const root = columns.find(({ id }) => id === dimension)
@@ -488,7 +542,10 @@ export function reportFields<A extends CatalogEntryAttribute>(
       ({ id, role }) => id === dimension && role === "dimension"
     )
     if (!isDimension) return { refused: "root" }
-    const found = walk(root, names)
+    return walk(root, names)
+  }
+  const freePath = (ref: string): Walked => {
+    const found = fromDimension(ref)
     if ("refused" in found) return found
     const last = lastOf(found)
     return attributeGroupable(last) && isTargetKnown(last)
@@ -502,7 +559,7 @@ export function reportFields<A extends CatalogEntryAttribute>(
     )
   const lastOf = ({ root, steps }: ReportPath<A>) =>
     steps.at(-1)?.attribute ?? root
-  const columnOf = (ref: string, found: Found): A | undefined =>
+  const columnOf = (ref: string, found: Walked): A | undefined =>
     "refused" in found
       ? undefined
       : found.steps.length === 0
@@ -511,22 +568,44 @@ export function reportFields<A extends CatalogEntryAttribute>(
 
   // Аркуш питає поле на кожну клітинку, тож кожне розв'язується раз.
   const known = new Map<string, { path: Found; column: A | undefined }>()
-  const keep = (ref: string, path: Found) => {
-    const one = { path, column: columnOf(ref, path) }
+  const keepAs = (ref: string, one: { path: Found; column: A | undefined }) => {
     known.set(ref, one)
     return one
   }
+  const keep = (ref: string, path: Walked) =>
+    keepAs(ref, { path, column: columnOf(ref, path) })
   const declared = new Map<string, A>()
-  const declare = (id: string, path: Found) => {
-    const { column } = keep(id, path)
+  const declare = (
+    id: string,
+    { column }: { path: Found; column: A | undefined }
+  ) => {
     if (column !== undefined) declared.set(id, column)
   }
-  for (const field of report.fields) declare(field.id, declaredPath(field))
+  for (const field of report.fields) {
+    const { id } = field
+    if ("from" in field) {
+      declare(id, keep(id, declaredPath(field)))
+      continue
+    }
+    const { of, attribute } = field.computed
+    const path = fromDimension(of)
+    if ("refused" in path) keep(id, path)
+    // Без об'єкта питати нема про кого.
+    else if (lastOf(path).ref === undefined) keep(id, { refused: "step" })
+    else
+      declare(
+        id,
+        keepAs(id, {
+          path: { of: path },
+          column: throughColumn(id, attribute),
+        })
+      )
+  }
   const standard = reportStandardColumns(register)
-  for (const logicalName of REPORT_STANDARD_FIELDS)
-    declare(standardElementId(report.id, { logicalName }), {
-      ...{ root: standard[logicalName], steps: [] },
-    })
+  for (const logicalName of REPORT_STANDARD_FIELDS) {
+    const id = standardElementId(report.id, { logicalName })
+    declare(id, keep(id, { root: standard[logicalName], steps: [] }))
+  }
   const of = (ref: string) => known.get(ref) ?? keep(ref, freePath(ref))
   return {
     declared,
@@ -693,6 +772,21 @@ export function reportIssues(
       })
     })
     report.fields.forEach((field, f) => {
+      if ("computed" in field) {
+        const [, ...names] = reportPathNames(field.computed.of)
+        const isKnown = names.every((name) =>
+          objects.some(({ attributes }) =>
+            attributes.some(({ id }) => id === name)
+          )
+        )
+        if (!isKnown)
+          ctx.addIssue({
+            code: "custom",
+            path: ["reports", r, "fields", f, "computed", "of"],
+            message: "of names no attribute of the objects section",
+          })
+        return
+      }
       field.from.forEach(({ through = [] }, n) => {
         through.forEach(({ object, attribute }, step) => {
           if (

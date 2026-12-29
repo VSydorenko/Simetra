@@ -11,9 +11,8 @@ import { useWriter } from "simetra/data/react"
 import { reportName, reportLookOf, type LocalizedString } from "simetra/model"
 import { draftOwner, type MessageKey } from "simetra/ui/model"
 import { QuestionDialog } from "../../card/question-dialog"
-import { useCatalogIndex } from "../../catalog"
 import { useExitQuestion } from "../../exit-question"
-import { useTexts } from "../../messages"
+import { useTextOptions, useTexts } from "../../messages"
 import { Button } from "../../primitives/button"
 import { Dialog } from "../../primitives/dialog"
 import { Tabs } from "../../primitives/tabs"
@@ -48,7 +47,7 @@ import {
   type StructureItem,
 } from "./structure"
 import { limitText, StructureTree } from "./structure-tree"
-import { Note, useTableNames } from "./tab-parts"
+import { Note, useReportOf, useTableNames } from "./tab-parts"
 import { useFieldChoices, useStructureFaces } from "./use-structure"
 
 /** Вкладка, на якій стоїть частина налаштувань усього звіту. */
@@ -64,11 +63,11 @@ function useRefusals(
   { settings }: SettingsDraft
 ): readonly SettingsRefusal[] {
   const { message } = useTexts()
-  const catalog = useCatalogIndex()
+  const of = useReportOf({ entry })
+  const options = useTextOptions()
   return useMemo(
-    () =>
-      settingsRefusals({ report: entry, catalog }, settings, fixed, message),
-    [entry, catalog, settings, fixed, message]
+    () => settingsRefusals(of, settings, fixed, message, options),
+    [of, settings, fixed, message, options]
   )
 }
 

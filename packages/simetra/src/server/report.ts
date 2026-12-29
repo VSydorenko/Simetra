@@ -10,10 +10,12 @@ import {
   formulaMeasures,
   measureClosure,
   reportCellAttribute,
+  reportComputedPlaces,
   reportDocumentFilter,
   reportFields,
   reportFieldsWithout,
   reportFilterSides,
+  reportIsComputed,
   reportMeasureFacts,
   reportNamedRefs,
   reportNeedsBalance,
@@ -129,6 +131,19 @@ export interface ReportPart {
   where?: Filter
 }
 
+/** A field computed by the code of the application that the settings name. */
+export interface ReportComputedField {
+  /** The `id` of the field; its `name` is that of the function. */
+  id: string
+  name: string
+  /** The path to its object: fields with one path ask about the same rows. */
+  of: string
+  /** The first place of the request that names it. */
+  path: string
+  /** Numbers of the parts it acts in, at least one. */
+  parts: readonly number[]
+}
+
 /** A request resolved against the catalog. */
 export interface ResolvedReport {
   report: RuntimeReport
@@ -143,6 +158,8 @@ export interface ResolvedReport {
   columns: ReportColumns<RuntimeAttribute>
   /** The fields through references: the declared ones and the named paths. */
   through: readonly LevelsThrough[]
+  /** The fields computed by code; their `through` has no values yet. */
+  computed: readonly ReportComputedField[]
 }
 
 /**
@@ -355,7 +372,10 @@ function havingOf(
   }
 }
 
-/** Поля через посилання: об'єкти на шляху й реквізит, який поле бере. */
+/**
+ * Поля через посилання: об'єкти на шляху й реквізит, який поле бере. Поле з коду —
+ * лише назване: чисел без нього воно не міняє.
+ */
 function throughOf(
   { objects }: RuntimeCatalog,
   { fields: declared }: RuntimeReport,
@@ -363,27 +383,63 @@ function throughOf(
   settings: ReportRequestSettings
 ): LevelsThrough[] {
   const refs = new Set([
-    ...declared.map(({ id }) => id),
+    ...declared.flatMap((field) => ("computed" in field ? [] : [field.id])),
     ...reportNamedRefs(settings),
   ])
+  const stepOf = (id: string, columns?: string[]) => {
+    const object = objects.find((o) => o.id === id)!
+    const { key } = object
+    return { table: tableOf(object), key, columns: columns ?? [key] }
+  }
   return [...refs].flatMap((ref) => {
     // Показник шляху не має.
     const path = fields.path(ref)
-    if ("refused" in path || path.steps.length === 0) return []
+    if ("refused" in path) return []
+    const { root, steps } = "of" in path ? path.of : path
+    const taken = steps.map(({ object, attribute }) =>
+      stepOf(object, columnsOf(attribute))
+    )
+    const attribute = fields.get(ref)!
+    if (!("of" in path))
+      return taken.length === 0
+        ? []
+        : [{ attribute, dimension: root.column, steps: taken }]
+    // Останній крок — рядок самого об'єкта: код питають лише про видимі.
+    const { object } = (steps.at(-1)?.attribute ?? root).ref!
     return [
       {
-        attribute: fields.get(ref)!,
-        dimension: path.root.column,
-        steps: path.steps.map(({ object: id, attribute }) => {
-          const object = objects.find((o) => o.id === id)!
-          return {
-            table: tableOf(object),
-            key: object.key,
-            columns: columnsOf(attribute),
-          }
-        }),
+        ...{ attribute, dimension: root.column },
+        steps: [...taken, stepOf(object)],
+        computed: {},
       },
     ]
+  })
+}
+
+/**
+ * Поля з коду, які діють у запиті, кожне раз. Місця дає один обхід, спільний із
+ * межею й вікном; спільний порядок у частині зі своїм не діє.
+ */
+function computedOf(
+  report: RuntimeReport,
+  settings: ReportRequestSettings
+): ReportComputedField[] {
+  const places = reportComputedPlaces(settings, reportIsComputed(report))
+  const partsOf = ([head, index]: readonly PropertyKey[]) =>
+    head === "parts"
+      ? [Number(index)]
+      : settings.parts.flatMap((part, p) =>
+          head === "order" && part.order !== undefined ? [] : [p]
+        )
+  return [...new Set(places.map(({ ref }) => ref))].flatMap((id) => {
+    const own = places.filter(({ ref }) => ref === id)
+    const parts = [...new Set(own.flatMap(({ path }) => partsOf(path)))]
+    const first = own.find(({ path }) => partsOf(path).length > 0)
+    const field = report.fields.find((one) => one.id === id)!
+    if (first === undefined || !("computed" in field)) return []
+    const { name, computed } = field
+    const path = ["settings", ...first.path].join(".")
+    return [{ ...{ id, name, path, parts }, of: computed.of }]
   })
 }
 
@@ -530,6 +586,7 @@ function resolve(
     parts,
     columns,
     through: throughOf(catalog, report, columns, settings),
+    computed: computedOf(report, settings),
   }
 }
 

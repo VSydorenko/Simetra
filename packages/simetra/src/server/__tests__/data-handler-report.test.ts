@@ -14,6 +14,7 @@ import {
   type RuntimeCatalog,
 } from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
+import { takenBy } from "../../compiler/__tests__/fixtures/report-path"
 import { uuid } from "../../compiler/__tests__/helpers"
 import { createDataHandler } from "../data-handler"
 import type { RequestOrigin } from "../origin"
@@ -42,6 +43,8 @@ const HTTP: RequestOrigin = {
 const VALUE = { parts: [{ columns: [], rows: [] }] }
 
 const declared = () => catalog.reports![0]!
+const itemId = () =>
+  takenBy(declared().fields.find(({ name }) => name === "item")!)[0]!.dimension
 const settings = (change: Partial<ReportSettings> = {}): ReportSettings => ({
   variant: declared().variants[0]!.id,
   period: { from: null, to: null },
@@ -153,9 +156,7 @@ describe("refusals before the runtime", () => {
     "%s by a path with a step the catalog does not know is a stale client of the report",
     async (_, change) => {
       const { spy, send } = handlerOf()
-      const { dimension } = declared().fields.find(
-        ({ name }) => name === "item"
-      )!.from[0]!
+      const dimension = itemId()
       const response = await send(
         request({ settings: settings(change(`${dimension}/${uuid(98)}`)) })
       )
@@ -168,8 +169,7 @@ describe("refusals before the runtime", () => {
   )
 
   it("a path that every catalog refuses is invalid and not a stale client", async () => {
-    const { dimension } = declared().fields.find(({ name }) => name === "item")!
-      .from[0]!
+    const dimension = itemId()
     const item = catalog.objects.find(({ name }) => name === "Item")!
     const sku = item.attributes.find(({ name }) => name === "itemSku")!.id!
     const { send } = handlerOf()

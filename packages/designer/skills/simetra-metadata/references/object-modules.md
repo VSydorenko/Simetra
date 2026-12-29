@@ -58,6 +58,7 @@ export default defineObjectModule<Catalogs.Client>({
 - Keep modules out of the browser: form code never imports a module file. TanStack Start
   denies only `*.server.*`, and only to importers in `src/`, so extend it in `vite.config.ts`:
   `tanstackStart({ importProtection: { include: ["src/**", "metadata/**", "generated/**"], client: { files: ["**/*.server.*", "**/*.module.ts"] } } })`.
+- A report has a module too: `defineReportModule` with the functions of its fields that code computes.
 - A module file beside an object without hooks (a register, an enumeration) is refused by the
   compiler (`module.object-without-hooks`).
 - An object with a module file and no module in the map fails runtime creation
@@ -252,8 +253,8 @@ move a write».
   `Promise.all` saves no time. The first one that fails ends the command.
 - Groups (`groupBy`, `sum`) follow the rules of `data-read`, its warnings
   about tenants and `movements` too. In a module a sum of integers is a
-  `bigint` and a sum of `Numeric` a string; a refusal (`too-many-groups`) ends
-  the command like any refused read.
+  `bigint` and a sum of `Numeric` a string; a hook gets up to
+  5000 groups, and more (`too-many-groups`) end the command like any refused read.
 - A tabular section array in an `update` passed to `ctx.run` replaces the
   section: every existing row must be in the array or in `deleteIds`,
   otherwise the command fails with `command.invalid`

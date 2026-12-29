@@ -46,7 +46,7 @@ import {
   tabularOverLimit,
 } from "./phase"
 import {
-  CURRENT_USER,
+  currentUser,
   claimsText,
   hasActClaim,
   runTrial,
@@ -592,11 +592,7 @@ export async function runFill(
     tx.actClaim = hasActClaim(claims)
     // Першими операторами: рядок бази й код застосунку — лише після допуску.
     for (const { call, phase } of admits) await tx.enqueue([call], phase)
-    const { rows } = await tx.send(CURRENT_USER)
-    const user = rows[0]?.user_id
-    if (user == null) tx.abort({ code: "command.unauthenticated" })
-    if (typeof user !== "string") tx.anomaly(new Error("user id is not text"))
-    tx.user = user
+    tx.user = await currentUser(tx)
     return filled(tx, fill)
   })
 }

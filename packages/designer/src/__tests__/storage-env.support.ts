@@ -22,6 +22,7 @@ import {
   type Layer,
 } from "../../../simetra/test/support"
 import {
+  endPool,
   heldResource,
   seedMarker,
   seedRuntimeActor,
@@ -133,7 +134,7 @@ export const heldStorageEnv = (...layers: Layer[]) =>
                   reader: { ...reader, session: sessionOf(reader.user) },
                 })
               } finally {
-                await pool.end()
+                await endPool(pool)
               }
             },
             "runtime_files"

@@ -5,7 +5,7 @@ import {
   LIMIT_REASONS,
   KNOWN_MARKER,
   ORDER_BY_MAX,
-  READ_GROUPS_MAX,
+  READ_LIMITS,
   READ_COUNT_CAP,
   TABULAR_LINES_MAX,
   attributeGroupable,
@@ -19,6 +19,7 @@ import {
   knownSchema,
   metadataRefSchema,
   readQuerySchema,
+  readQuerySchemaOf,
   registerSource,
   reportGroupKey,
   SOURCE_PARAMETER_UNKNOWN,
@@ -35,6 +36,7 @@ import {
   type OrderBy,
   type ReadGroup,
   type ReadGroups,
+  type ReadLimits,
   type ReadPartValue,
   type ReadQuery,
   type ReadRows,
@@ -89,9 +91,10 @@ export const ident = (name: string) => `"${name.replaceAll('"', '""')}"`
 /** A string literal quoted for SQL text. */
 export const literal = (text: string) => `'${text.replaceAll("'", "''")}'`
 /** A `text[]` parameter: the port passes parameters as text only. */
-// Кожен елемент у лапках, щоб кома чи дужка в імені не розірвали його.
-export const textArray = (values: readonly string[]): string =>
-  `{${values.map((v) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(",")}}`
+// Кожен елемент у лапках, щоб кома чи дужка в імені не розірвали його; `NULL` без
+// лапок — порожній елемент, а не текст.
+export const textArray = (values: readonly (string | null)[]): string =>
+  `{${values.map((v) => (v === null ? "NULL" : `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`)).join(",")}}`
 /** The SQL text of a moment: fixed-width UTC with microseconds, as `normalDateTime`. */
 // Текст не залежить від поясу й `DateStyle` сесії. Функції — зі схемою: точніше
 // за типами перевантаження в `public` інакше підмінило б відповідь.
@@ -553,7 +556,8 @@ function buildReadPlan(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
   query: ReadQuery,
-  known: KnownVersions | undefined
+  known: KnownVersions | undefined,
+  limits: ReadLimits
 ): ReadPlan | { error: CommandError } {
   // Форму з `known` уже перевірив `prepareRead`: ТЧ його не мають. Імена
   // `include` для маркера беруться без перевірки: хибне ім'я відхилить
@@ -565,7 +569,8 @@ function buildReadPlan(
           object,
           query,
           known,
-          "include" in query ? (query.include ?? []) : []
+          "include" in query ? (query.include ?? []) : [],
+          limits
         )
   if ("error" in plan || !("include" in query) || query.include === undefined) {
     return plan
@@ -745,10 +750,7 @@ function groupsPlan(
     recorder,
     fold,
     rows,
-  }: GroupLevels & { fold?: LevelsFold; rows?: LevelRows } = {
-    levels: [query.groupBy.map(groupName)],
-    max: READ_GROUPS_MAX,
-  }
+  }: GroupLevels & { fold?: LevelsFold; rows?: LevelRows }
 ): GroupsPlan | { error: CommandError } {
   const planned: GroupKey[] = []
   for (const [i, group] of query.groupBy.entries()) {
@@ -953,11 +955,19 @@ function groupsPlan(
   }
 }
 
-/** `groupBy` читання: план груп з одним рівнем — самим ключем. */
-const groupsRead = (
-  plan: GroupsPlan | { error: CommandError }
-): ReadPlan | { error: CommandError } =>
-  "error" in plan ? plan : { ...plan, result: "groups" }
+/** `groupBy` запиту: план груп з одним рівнем — самим ключем; межу дає вхід. */
+function requestGroups(
+  query: Parameters<typeof groupsPlan>[0],
+  from: string,
+  where: string,
+  columns: ReadonlyMap<string, FilterColumn>,
+  binding: ReturnType<typeof binder>,
+  { groups: max }: ReadLimits
+): ReadPlan | { error: CommandError } {
+  const levels = [query.groupBy.map(groupName)]
+  const plan = groupsPlan(query, from, where, columns, binding, { levels, max })
+  return "error" in plan ? plan : { ...plan, result: "groups" }
+}
 
 type ObjectQuery = Exclude<ReadQuery, { tabularSection: string }>
 type SectionQuery = Extract<ReadQuery, { tabularSection: string }>
@@ -1026,7 +1036,8 @@ function buildObjectPlan(
   object: RuntimeObject,
   query: ObjectQuery,
   known: KnownVersions | undefined,
-  includes: readonly string[]
+  includes: readonly string[],
+  limits: ReadLimits
 ): ReadPlan | { error: CommandError } {
   const binding = binder()
   const { params, bind } = binding
@@ -1060,7 +1071,7 @@ function buildObjectPlan(
     where = ` WHERE ${rendered.sql}`
   }
   if ("groupBy" in query) {
-    return groupsRead(groupsPlan(query, `${table} t`, where, columns, binding))
+    return requestGroups(query, `${table} t`, where, columns, binding, limits)
   }
   if ("count" in query) {
     // Межа `READ_COUNT_CAP + 1` усередині: лічильник не сканує понад неї, а
@@ -1456,7 +1467,8 @@ function registerSelection(
 function buildRegisterPlan(
   catalog: RuntimeCatalog,
   register: RuntimeRegister,
-  query: RegisterReadQuery
+  query: RegisterReadQuery,
+  limits: ReadLimits
 ): ReadPlan | { error: CommandError } {
   const binding = binder()
   const { params, bind } = binding
@@ -1464,7 +1476,7 @@ function buildRegisterPlan(
   if ("error" in selection) return selection
   const { from, where, columns, filterColumns, key } = selection
   if ("groupBy" in query) {
-    return groupsRead(groupsPlan(query, from, where, filterColumns, binding))
+    return requestGroups(query, from, where, filterColumns, binding, limits)
   }
   if ("count" in query) {
     const limit = bind(String(READ_COUNT_CAP + 1))
@@ -1571,7 +1583,7 @@ export type ReadStatementRunner = (
  * transaction's database epoch `dbEpoch` ({@link renderKnown}), then one
  * statement per `include` target, all in the caller's transaction — and
  * builds the result; a tabular section over `TABULAR_LINES_MAX` lines and
- * groups over `READ_GROUPS_MAX` are an `error`. A register `target` reads one
+ * groups over the bound of the plan are an `error`. A register `target` reads one
  * statement, its rows decoded strictly by the source columns. Throws what `run` throws, and on a row of
  * the wrong shape (a marker the statement could not answer among them, a
  * register value outside the catalog); the caller maps the latter to
@@ -1960,24 +1972,34 @@ export function issueReason(error: z.ZodError): string | undefined {
   return issue === undefined ? undefined : reasonOf(issue)
 }
 
+/** Схема кожного входу одна на процес: складати її на кожне читання дорого. */
+const schemas = new Map<ReadLimits, typeof readQuerySchema>([
+  [READ_LIMITS, readQuerySchema],
+])
+function schemaOf(limits: ReadLimits): typeof readQuerySchema {
+  const schema = schemas.get(limits) ?? readQuerySchemaOf(limits)
+  schemas.set(limits, schema)
+  return schema
+}
+
 /**
  * Checks a read query, and the rows it knows when it is a part of a `read`
  * request, against the catalog and builds its plan; every failure is
  * `command.invalid` before the database. `known` is allowed only where
  * `knownFormAllowed` allows it, else `reason: "known-form"`. `object` — the
  * read target: a catalog object or, for a register form, the register.
- * `schema` holds the bounds of the entrance: a hook reads longer lists than a
- * request over the network.
+ * `limits` are the bounds of the entrance: a hook reads longer lists and more
+ * groups than a request over the network.
  */
 export function prepareRead(
   catalog: RuntimeCatalog,
   query: unknown,
   known?: unknown,
-  schema = readQuerySchema
+  limits: ReadLimits = READ_LIMITS
 ): { object: ReadTarget; plan: ReadPlan } | { error: CommandError } {
   let parsed: ReturnType<typeof readQuerySchema.safeParse>
   try {
-    parsed = schema.safeParse(query)
+    parsed = schemaOf(limits).safeParse(query)
   } catch {
     // Геттер, що кидає, чи відкликаний `Proxy` у запиті.
     return { error: { code: "command.invalid" } }
@@ -1985,7 +2007,7 @@ export function prepareRead(
   if (!parsed.success)
     return { error: readRefusal(catalog, query, parsed.error) }
   if ("register" in parsed.data) {
-    return prepareRegisterRead(catalog, parsed.data, known)
+    return prepareRegisterRead(catalog, parsed.data, known, limits)
   }
   const object = objectOf(catalog, parsed.data.object)
   // Невідомий об'єкт — виняток правила `object`: прив'язати шлях нема до чого.
@@ -2002,7 +2024,7 @@ export function prepareRead(
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, object) }
   }
-  const plan = buildReadPlan(catalog, object, parsed.data, versions)
+  const plan = buildReadPlan(catalog, object, parsed.data, versions, limits)
   // Шляхи будівника й фільтра — відносно об'єкта запиту.
   return "error" in plan
     ? { error: withObject(plan.error, object) }
@@ -2017,7 +2039,8 @@ export function prepareRead(
 function prepareRegisterRead(
   catalog: RuntimeCatalog,
   query: RegisterReadQuery,
-  known: unknown
+  known: unknown,
+  limits: ReadLimits
 ): { object: RuntimeRegister; plan: ReadPlan } | { error: CommandError } {
   const register = registerOf(catalog, query.register)
   if (register === undefined) return invalid("register", "structural")
@@ -2026,7 +2049,7 @@ function prepareRegisterRead(
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, register) }
   }
-  const plan = buildRegisterPlan(catalog, register, query)
+  const plan = buildRegisterPlan(catalog, register, query, limits)
   return "error" in plan
     ? { error: withObject(plan.error, register) }
     : { object: register, plan }
@@ -2052,30 +2075,126 @@ export type RegisterLevelsQuery = Omit<
     through?: readonly LevelsThrough[]
   }
 
+/** Частини відбору за місцем, де їх судять ({@link splitFilter}). */
+interface LevelsFilter {
+  source?: Filter
+  joined?: Filter
+  computed?: Filter
+}
+
 /**
- * Умова, яку судять до згортання, і решта. Лише гілки верхнього «і» діляться:
- * `or` чи `not` з полем через посилання має зміст тільки цілим.
+ * Умова, яку судять до згортання, після з'єднань і після значень із коду. Лише
+ * гілки верхнього «і» діляться: `or` чи `not` з полем через посилання має зміст
+ * тільки цілим.
  */
 function splitFilter(
   filter: Filter | undefined,
   through: readonly LevelsThrough[]
-): { source?: Filter; joined?: Filter } {
+): LevelsFilter {
   if (filter === undefined) return {}
-  const isJoined = (tree: Filter) =>
+  const names = (tree: Filter, of: readonly LevelsThrough[]) =>
     conditionLeaves<FilterCondition>(tree, "").some(({ leaf }) =>
-      through.some(({ attribute }) => attribute.name === leaf.attribute)
+      of.some(({ attribute }) => attribute.name === leaf.attribute)
     )
+  const coded = through.filter((one) => one.computed !== undefined)
+  const isJoined = (tree: Filter) => names(tree, through)
+  const isComputed = (tree: Filter) => names(tree, coded)
   if (!isJoined(filter)) return { source: filter }
   const branches = (tree: Filter): Filter[] =>
     "and" in tree ? tree.and.flatMap(branches) : [tree]
   const all = (trees: Filter[]) =>
     trees.length <= 1 ? trees[0] : { and: trees }
   const source = all(branches(filter).filter((tree) => !isJoined(tree)))
-  const joined = all(branches(filter).filter(isJoined))
+  const after = branches(filter).filter(isJoined)
+  const joined = all(after.filter((tree) => !isComputed(tree)))
+  const computed = all(after.filter(isComputed))
   return {
     ...(source === undefined ? {} : { source }),
     ...(joined === undefined ? {} : { joined }),
+    ...(computed === undefined ? {} : { computed }),
   }
+}
+
+/**
+ * The rows of a register source folded once, joined and filtered, and the columns
+ * a plan over them may name: one way for the numbers and for the objects the code
+ * of the application is asked about.
+ */
+function levelSelection(
+  catalog: RuntimeCatalog,
+  register: RuntimeRegister,
+  query: Pick<
+    RegisterLevelsQuery,
+    | "source"
+    | "narrow"
+    | "groupBy"
+    | "rowGroups"
+    | "max"
+    | "recorder"
+    | "fold"
+    | "through"
+  >,
+  { source: where, joined, computed }: LevelsFilter,
+  closingSource: LevelsClosing | undefined,
+  bind: ReturnType<typeof binder>["bind"]
+):
+  | { rows: LevelRows; filterColumns: ReadonlyMap<string, FilterColumn> }
+  | { error: CommandError } {
+  const select = (source: Parameters<typeof registerSelection>[2]["source"]) =>
+    registerSelection(
+      catalog,
+      register,
+      {
+        source,
+        rows: true,
+        ...(where === undefined ? {} : { where }),
+        ...(query.narrow === undefined ? {} : { narrow: query.narrow }),
+      },
+      bind
+    )
+  const selection = select(query.source)
+  if ("error" in selection) return selection
+  const through = shortThrough(
+    query.through ?? [],
+    [...selection.filterColumns.values()].flatMap(({ column, attribute }) =>
+      attribute === undefined ? [column] : columnsOf(attribute)
+    )
+  )
+  const filterColumns = new Map([
+    ...selection.filterColumns,
+    ...[...attributeColumns(through.map(({ attribute }) => attribute))].map(
+      ([name, column]): [string, FilterColumn] => [
+        name,
+        { ...column, hidden: hiddenColumn(column.attribute!) },
+      ]
+    ),
+  ])
+  for (const { leaf } of [joined, computed].flatMap((filter) =>
+    filter === undefined
+      ? []
+      : conditionLeaves<FilterCondition>(filter, "where")
+  )) {
+    const column = filterColumns.get(leaf.attribute)
+    if (column === undefined) return invalid("where", "structural")
+    if (
+      column.hidden === undefined &&
+      !columnsOf(column.attribute!).every((c) => selection.key.includes(c))
+    )
+      throw new Error("a filter over ungrouped rows names a column off the key")
+  }
+  const closing =
+    closingSource === undefined ? undefined : select(closingSource)
+  if (closing !== undefined && "error" in closing) return closing
+  const rows = levelRows(
+    { ...query, through },
+    filterColumns,
+    selection,
+    closing,
+    joined,
+    bind,
+    computed
+  )
+  return { rows, filterColumns }
 }
 
 /**
@@ -2097,75 +2216,92 @@ export function prepareRegisterLevels(
   const register = registerOf(catalog, query.register)
   if (register === undefined) return invalid("register", "structural")
   const binding = binder()
-  const plan = ((): GroupsPlan | { error: CommandError } => {
-    const { fold } = query
-    const { source: where, joined } = splitFilter(
-      query.where,
-      query.through ?? []
-    )
-    const select = (
-      source: Parameters<typeof registerSelection>[2]["source"]
-    ) =>
-      registerSelection(
-        catalog,
-        register,
-        {
-          source,
-          rows: true,
-          ...(where === undefined ? {} : { where }),
-          ...(query.narrow === undefined ? {} : { narrow: query.narrow }),
-        },
-        binding.bind
-      )
-    const selection = select(query.source)
-    if ("error" in selection) return selection
-    const through = shortThrough(
-      query.through ?? [],
-      [...selection.filterColumns.values()].flatMap(({ column, attribute }) =>
-        attribute === undefined ? [column] : columnsOf(attribute)
-      )
-    )
-    const filterColumns = new Map([
-      ...selection.filterColumns,
-      ...[...attributeColumns(through.map(({ attribute }) => attribute))].map(
-        ([name, column]): [string, FilterColumn] => [
-          name,
-          { ...column, hidden: hiddenColumn(column.attribute!) },
-        ]
-      ),
-    ])
-    for (const { leaf } of joined === undefined
-      ? []
-      : conditionLeaves<FilterCondition>(joined, "where")) {
-      const column = filterColumns.get(leaf.attribute)
-      if (column === undefined) return invalid("where", "structural")
-      if (
-        column.hidden === undefined &&
-        !columnsOf(column.attribute!).every((c) => selection.key.includes(c))
-      )
-        throw new Error(
-          "a filter over ungrouped rows names a column off the key"
-        )
-    }
-    const closing =
-      fold.balance === undefined ? undefined : select(fold.balance.source)
-    if (closing !== undefined && "error" in closing) return closing
-    const rows = levelRows(
-      { ...query, through },
-      filterColumns,
-      selection,
-      closing,
-      joined,
-      binding.bind
-    )
-    return groupsPlan(query, rows.from, "", filterColumns, binding, {
-      ...query,
-      rows,
-    })
-  })()
+  const selected = levelSelection(
+    catalog,
+    register,
+    query,
+    splitFilter(query.where, query.through ?? []),
+    query.fold.balance?.source,
+    binding.bind
+  )
+  if ("error" in selected)
+    return { error: withObject(selected.error, register) }
+  const { rows, filterColumns } = selected
+  const plan = groupsPlan(query, rows.from, "", filterColumns, binding, {
+    ...query,
+    rows,
+  })
   return "error" in plan
     ? { error: withObject(plan.error, register) }
     : { object: register, plan }
+}
+
+/** Where one part of a report takes the objects of a field computed by code. */
+export interface LevelsObjects extends Pick<
+  RegisterLevelsQuery,
+  "source" | "where" | "narrow" | "through"
+> {
+  /** The balance beside the source, when the part shows one. */
+  closing?: LevelsClosing
+}
+
+/**
+ * The statement of the objects the code of the application is asked about: `id` of
+ * every row the reader sees that the attribute `of` of `through` leads to in any
+ * of `parts`, once, at most one more than `max`. The rows are those of the numbers
+ * ({@link prepareRegisterLevels}) before a value of the code is needed: without
+ * the branches of `where` that name one, and also where the sums come to zero.
+ */
+export function prepareLevelObjects(
+  catalog: RuntimeCatalog,
+  {
+    register: ref,
+    parts,
+    of,
+    max,
+  }: {
+    register: RegisterLevelsQuery["register"]
+    parts: readonly LevelsObjects[]
+    of: string
+    max: number
+  }
+):
+  | { object: RuntimeRegister; statement: ReadStatement }
+  | { error: CommandError } {
+  const register = registerOf(catalog, ref)
+  if (register === undefined) return invalid("register", "structural")
+  const { params, bind } = binder()
+  const objects: string[] = []
+  for (const { closing, where, ...part } of parts) {
+    const through = part.through ?? []
+    const filter = splitFilter(where, through)
+    delete filter.computed
+    const query = {
+      ...part,
+      ...{ groupBy: [{ attribute: of }], fold: { measures: [] }, max },
+    }
+    const selected = levelSelection(
+      catalog,
+      register,
+      query,
+      filter,
+      closing,
+      bind
+    )
+    if ("error" in selected)
+      return { error: withObject(selected.error, register) }
+    const { rows, filterColumns } = selected
+    objects.push(
+      `SELECT t.${ident(filterColumns.get(of)!.column)} AS id FROM ${rows.from}`
+    )
+  }
+  return {
+    object: register,
+    statement: {
+      text: `SELECT DISTINCT t.id::text AS id FROM (${objects.join(" UNION ALL ")}) t WHERE t.id IS NOT NULL LIMIT ${bind(String(max + 1))}`,
+      params,
+    },
+  }
 }
 
 /**
