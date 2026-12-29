@@ -43,33 +43,21 @@ it("searches every file with a property on the switch", () => {
   expect(searched.sort()).toEqual(files.sort())
 })
 
-// Код із форку не має виконуватись поруч із правом писати issue.
-it("starts only by schedule and by hand", () => {
+// Пошук запускає людина чи агент, і читає його той самий: розкладу й запису
+// issue немає.
+it("starts only by hand and writes nothing", () => {
   const on = WORKFLOW.slice(
     WORKFLOW.indexOf("\non:"),
     WORKFLOW.indexOf("\npermissions:")
   )
   expect([...on.matchAll(/^ {2}(\w+):/gm)].map(([, name]) => name)).toEqual([
-    "schedule",
     "workflow_dispatch",
   ])
-})
-
-it("writes issues only from the report job, only for main", () => {
+  expect(WORKFLOW).not.toContain("schedule")
+  expect(WORKFLOW).not.toContain("issues: write")
   expect(WORKFLOW).toMatch(/\npermissions:\n {2}contents: read\n\n/)
-  expect(WORKFLOW.match(/: write\b/g)).toHaveLength(1)
-  const report = job("report")
-  expect(report).toMatch(
-    /\n {4}permissions:\n {6}contents: read\n {6}issues: write\n/
-  )
-  expect(report).toMatch(
-    /\n {4}if: \$\{\{ [^|]* && github\.ref == 'refs\/heads\/main' \}\}\n/
-  )
-  // Токен із правом запису не дістається коду залежностей і тестів.
-  for (const code of ["pnpm", "npm ", "vitest"])
-    expect(report).not.toContain(code)
-  expect(job("search")).not.toContain("permissions:")
-  expect(job("search")).not.toContain("github.token")
+  expect(WORKFLOW).not.toMatch(/: write\b/)
+  expect(WORKFLOW.match(/permissions:/g)).toHaveLength(1)
 })
 
 // Підстановка `${{ }}` у тексті команди виконала б чужий рядок.
@@ -98,11 +86,10 @@ it("ends a long search by its own limit, before the limit of the job", () => {
 })
 
 // Обірваний job пошуку має результат `cancelled`, а не `failure`.
-it("summarizes and reports a search that did not succeed, cut ones too", () => {
-  for (const name of ["summary", "report"])
-    expect(job(name)).toContain(
-      "if: ${{ !cancelled() && needs.search.result != 'success'"
-    )
+it("summarizes a search that did not succeed, a cut one too", () => {
+  expect(job("summary")).toContain(
+    "if: ${{ !cancelled() && needs.search.result != 'success'"
+  )
   expect(job("search")).toMatch(
     /if: always\(\)\n {8}uses: actions\/upload-artifact/
   )
