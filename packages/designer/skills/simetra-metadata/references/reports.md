@@ -1,6 +1,6 @@
 # Reports: `Report`
 
-Contents: when to declare one; the file; fields and measures; formulas;
+Contents: when to declare one; the file; fields and measures; a field your code computes; formulas;
 changing a report in use;
 variants; period and document; the look of a variant; on a card and on your own screen; the menu of a number; scope and rights; the request and the answer; refusals.
 
@@ -90,6 +90,84 @@ SQL, view or totals in application code for it.
   field answers `notApplicable`, unless the filters hold the field to one value
   (`eq`, `isNull` or `in` with one value, joined by "and"). A computed measure inherits it.
 
+## A field your code computes
+
+A value no attribute holds (a class ABC, a segment by the last purchase) is a field with
+`computed` instead of `from`. People and agents group, filter, order and drill down by it as by an
+attribute of its object.
+
+```json
+{
+  "name": "abcClass",
+  "title": { "en": "ABC class" },
+  "computed": { "of": ["product"], "type": { "type": "String", "length": 1 } }
+}
+```
+
+`of` is the path to the object the value belongs to: a dimension and references after it, 1 to 5
+names. `type` is one a report can group by: no array, no reference to several kinds, no text without a
+length. A `Ref` to an enumeration gives the person a list to filter by. The screen shows
+the field as "Product.ABC class", so do not repeat the object in `title`. A path does not go on after it.
+
+The function of the same name stands in `<Name>.module.ts` beside the report:
+
+```ts
+import { defineReportModule } from "simetra/model"
+
+export default defineReportModule({
+  fields: {
+    async abcClass({ ctx, ids }) {
+      // Every product, not only `ids`: see the rule below.
+      const { groups } = await ctx.read({
+        register: { kind: "AccumulationRegister", name: "Sales" },
+        source: { virtualTable: "turnovers", from: null, to: null },
+        groupBy: [{ attribute: "product" }],
+        sum: ["amount"],
+      })
+      const sold = groups
+        .map(({ key, sum }) => ({ id: String(key.product), amount: Number(sum?.amount) }))
+        .sort((a, b) => b.amount - a.amount || (a.id < b.id ? -1 : 1))
+      const total = sold.reduce((sum, { amount }) => sum + amount, 0)
+      const classes = new Map<string, string>()
+      let before = 0
+      for (const { id, amount } of sold) {
+        const share = before / total
+        classes.set(id, share < 0.8 ? "A" : share < 0.95 ? "B" : "C")
+        before += amount
+      }
+      return new Map(ids.map((id) => [id, classes.get(id) ?? "C"]))
+    },
+  },
+})
+```
+
+- **The value depends on the object alone.** `ids` says whom the report asks about, not who there
+  is: a filter, a drill-down and the rights of the person make it shorter. A class counted among
+  `ids` would be A for the one product of a drill-down, and its number would differ from
+  the cell. Read the whole with `ctx.read`, as above.
+- The function gets neither the period nor the filters of the report, for the same reason. Take
+  a period of your own, such as the last 12 months from `ctx.at()`.
+- Return a `Map` from the asked id to a value of `type`: `Numeric` is a text, a value of an
+  enumeration is its name, a reference is an id. No key, or `null`, is an empty value. Another key or
+  type fails the report (`report-computed-failed`).
+- `ctx` only reads: `user`, `act`, `read`, `at`, `diagnose`. `read` gives what the person may read, a
+  pinned agent only what is in its scopes: an object closed to the person comes without rows. It
+  may give more than the report: a tenant the person reads without `use` of this report. What you return
+  is shown as it is, so return nothing closed.
+- One `ctx.read` with `in` takes all the `ids`. With `groupBy` it gives at most 1 000 groups, more
+  is refused: over more objects sum page by page, or keep the value in the catalog.
+- A report takes at most 4 such fields and 5 000 objects for each. The time of the code is of the
+  budget of the report.
+- Several reports share a value through an ordinary function their modules call.
+- Under one `id` the content is fixed: `of` and `type`. The code may change.
+- After adding the field generate the catalogs; the host passes the generated `objectModules`.
+  Apply the database first, then start the host at once: the old host does not read the new catalog.
+
+`report.field-value` — both `from` and `computed`, or neither; `report.module-missing` — no module
+file beside the report; `report.module-unused` — a module without such a field;
+`report.computed-fields` — a variant names more than 4. The start of the host checks the functions against
+the fields: `object-modules.report-field-missing`, `object-modules.report-field-undeclared`.
+
 ## Formulas
 
 - Names of measures of this report, computed ones too (`result / income * 100`),
@@ -114,7 +192,7 @@ under an `id` never changes: another number would show under the old title.
 `report.content-changed`. A change that is already committed is seen only with
 `simetra compile --base origin/main`, so CI runs that.
 
-- Fixed: `object` of a source; every value in `from` of a field; `source`,
+- Fixed: `object` of a source; every value in `from` of a field, `of` and `type` in `computed`; `source`,
   `resource` and `value` of an aggregate; the formula of a computed measure.
 - Free: names, titles, order, `scale`, `onlyBy`, the variants; a rename with
   `simetra rename`, also of the register, its dimensions and resources.
@@ -529,6 +607,10 @@ where every reference is the `id` of a field or a measure, and `variant` is the
 | `command.invalid` with `path` | a field, measure, variant or operator outside the declaration |
 | `command.invalid`, `report-path` | a path leads to no field: an unknown id, a start that is no dimension, a step from an attribute that does not refer to one kind of object, or an end that cannot be grouped by. Build it again from the ids |
 | `command.invalid`, `report-same-field` | a declared field stands beside its own path: remove one of the two |
+| `command.invalid`, `report-computed-fields` | more than 4 different fields that code computes: remove the one at `path`, or repeat one already named |
+| `command.invalid`, `report-computed-objects` | such a field has over 5 000 objects: filter by its object or by an attribute of it, or remove the field. A filter by the field itself or a shorter period does not help |
+| `command.invalid`, `report-computed-host` | this host does not run the code of the application (`objectModules: "none"`): form the report in the application, or remove the field |
+| `command.internal`, `report-computed-failed` | the function of the field at `path` failed: the cause is in the technical journal, `runtime.hook-error` with the id of the report |
 | `command.invalid`, `report-recorder-balance` | a balance with a filter on `recorder` that is not one `eq`: change the filter, or remove the balance measures |
 | `command.invalid`, `report-filter-mixed` | one filter names a field and a measure: split it into two members of `filters` |
 | `command.invalid`, `report-blocks-balance` | a balance by periods of rows across several branches of columns: keep one branch in `cols`, or remove the balance measures and those computed from them from `measures`, `order` and `filters` |

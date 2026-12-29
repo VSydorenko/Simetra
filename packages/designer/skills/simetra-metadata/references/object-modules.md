@@ -58,6 +58,7 @@ export default defineObjectModule<Catalogs.Client>({
 - Keep modules out of the browser: form code never imports a module file. TanStack Start
   denies only `*.server.*`, and only to importers in `src/`, so extend it in `vite.config.ts`:
   `tanstackStart({ importProtection: { include: ["src/**", "metadata/**", "generated/**"], client: { files: ["**/*.server.*", "**/*.module.ts"] } } })`.
+- A report has a module too: `defineReportModule` with the functions of its fields that code computes.
 - A module file beside an object without hooks (a register, an enumeration) is refused by the
   compiler (`module.object-without-hooks`).
 - An object with a module file and no module in the map fails runtime creation

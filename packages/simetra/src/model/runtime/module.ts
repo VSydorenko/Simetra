@@ -107,8 +107,9 @@ export interface HookContext {
    */
   run(operation: HookOperation): Promise<Record<string, unknown> | null>
   /**
-   * Reads under the command role with the user's claims, in the command's
-   * transaction: object forms and register forms. `in` takes up to
+   * Reads with the user's claims in the transaction of the hook: under the
+   * command role in a command and in `filling`, under the role of the request in
+   * the code of a report field. Object forms and register forms. `in` takes up to
    * `TABULAR_LINES_MAX` values (200 for a polymorphic reference), and `limit`
    * up to as many rows: one read finds the rows for all lines of a document.
    */
