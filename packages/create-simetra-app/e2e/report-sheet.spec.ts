@@ -32,7 +32,7 @@ const part = (key, clients, columns) => {
   }
   row("total", [], [])
   return {
-    key, caption: undefined, isTable: key === "table", depth: 3, isEmpty: false, rows,
+    key, name: undefined, isTable: key === "table", depth: 3, isEmpty: false, rows,
     // Однорядкова шапка нижча за смугу над старими числами.
     corner: [key === "0" ? ["Client"] : ["Client", "Product", "Document"]],
     head: [Array.from({ length: columns }, (_, i) => ({
@@ -58,7 +58,7 @@ window.show = (state, parts = [part("0", 100, 3), part("1", 2, 12)]) => root.ren
 window.show("ready")
 window.table = () => window.show("ready", [part("table", 2, 12), part("1", 2, 3)])
 window.empty = () => window.show("ready", [part("0", 2, 30),
-  { ...part("1", 0, 1), caption: "Empty one " + "with a long name ".repeat(6), isEmpty: true, rows: [] }, part("2", 2, 3)])
+  { ...part("1", 0, 1), title: "Empty one " + "with a long name ".repeat(6), isEmpty: true, rows: [] }, part("2", 2, 3)])
 `
 
 let script: Promise<string> | undefined
@@ -307,6 +307,20 @@ test("every text of every palette reads in both themes", async ({ page }) => {
 
 test.describe("a finger", () => {
   test.use({ hasTouch: true, isMobile: true })
+  test("a number touched is not left underlined", async ({ page }) => {
+    await open(page, 390)
+    const number = page.locator("[data-leaf] td[data-place]").first()
+    await number.tap()
+    await expect(page.getByRole("menuitem", { name: "Act" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(number).toHaveAttribute("data-pressable")
+    expect(
+      await number
+        .locator("span")
+        .evaluate((text) => getComputedStyle(text).textDecorationLine)
+    ).toBe("none")
+  })
+
   test("a long name takes two lines of a row of the same height", async ({
     page,
   }) => {

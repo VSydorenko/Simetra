@@ -7,6 +7,7 @@ import {
   reportRecorderAvailable,
   reportStandardFieldOf,
   standardElementId,
+  type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
@@ -29,6 +30,9 @@ import {
 export interface ReportOf {
   readonly report: CatalogEntryReport
   readonly catalog: CatalogIndex
+  /** Whether the person may read any record of the object; none — not asked. */
+  readonly isReadable?:
+    ((object: Pick<CatalogEntry, "id">) => boolean) | undefined
 }
 
 /** The fields of a report, `period` and `recorder` among them. */
@@ -72,14 +76,23 @@ export const elementTitle = (
 ): string =>
   resolveTitle(`catalog.${reportName(report)}.${name}`, title, name, options)
 
+/** The title of an attribute of an object or of a register. */
+export const attributeTitle = (
+  of: MetadataRef,
+  { name, title }: Element,
+  options: TextOptions
+): string =>
+  resolveTitle(`catalog.${of.kind}.${of.name}.${name}`, title, name, options)
+
 /**
  * Назва поля чи групи; період групи зветься своїм кроком. Вільний шлях зве
  * найдовший початок, який звіт оголосив, — його назву дав розробник, — а без
  * такого вимір; далі назви реквізитів через крапку. Чого звіт не має, зветься
- * своїм записом.
+ * словами: запис поля — це `id`, і людині він нічого не каже. Так само шлях через
+ * об'єкт, закритий людині (`isReadable`).
  */
 export function fieldTitle(
-  { report, catalog }: ReportOf,
+  { report, catalog, isReadable = () => true }: ReportOf,
   { field, step }: ReportDrillGroup,
   options: TextOptions
 ): string {
@@ -95,17 +108,20 @@ export function fieldTitle(
     const ref = reportFieldRef(report, names.slice(0, length).join("/"))
     return report.fields.find(({ id }) => id === ref)
   }
-  const titled = (of: MetadataRef, one: Element) =>
-    resolveTitle(
-      `catalog.${of.kind}.${of.name}.${one.name}`,
-      ...[one.title, one.name, options]
-    )
   const whole = declaredAt(names.length)
   if (whole !== undefined) return elementTitle(report, whole, options)
   const path = reportColumns({ report, catalog }).path(field)
-  if ("refused" in path) return field
+  if (
+    "refused" in path ||
+    path.steps.some(
+      ({ object, attribute: { ref } }) =>
+        !isReadable({ id: object }) ||
+        (ref !== undefined && !isReadable({ id: ref.object }))
+    )
+  )
+    return resolveText("report.goneAccess", options)
   const after = path.steps.map(({ object, attribute }) =>
-    titled(catalog.byId.get(object)!, attribute)
+    attributeTitle(catalog.byId.get(object)!, attribute, options)
   )
   for (let length = names.length - 1; length > 0; length--) {
     const start = declaredAt(length)
@@ -116,5 +132,5 @@ export function fieldTitle(
       ].join(".")
   }
   const register = catalog.registerById.get(report.sources[0]!.register)!
-  return [titled(register, path.root), ...after].join(".")
+  return [attributeTitle(register, path.root, options), ...after].join(".")
 }

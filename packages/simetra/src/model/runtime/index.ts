@@ -60,6 +60,7 @@ export {
 export {
   fittingReportChoice,
   reportOwnVariantSchema,
+  REPORT_NAME_CHARS,
   reportVariantBodySchema,
   type FittingReportChoice,
   type KeptReportChoice,

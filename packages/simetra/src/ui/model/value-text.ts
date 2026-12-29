@@ -53,8 +53,7 @@ const uk: Format = {
     ...["січень", "лютий", "березень", "квітень", "травень", "червень"],
     ...["липень", "серпень", "вересень", "жовтень", "листопад", "грудень"],
   ],
-  quarter: (number, year) =>
-    `${["I", "II", "III", "IV"][number - 1]} квартал ${year}`,
+  quarter: (number, year) => `${number} квартал ${year}`,
 }
 
 /** Мова без власного формату читає `en`, як і тексти платформи. */
@@ -160,7 +159,7 @@ export type PeriodStep = "day" | "month" | "quarter" | "year"
 
 /**
  * The text of a period by its first day `YYYY-MM-DD`: «27.12.2026», «грудень
- * 2026», «IV квартал 2026», «2026». One for a register and a report.
+ * 2026», «4 квартал 2026», «2026». One for a register and a report.
  */
 export function periodText(
   start: string,

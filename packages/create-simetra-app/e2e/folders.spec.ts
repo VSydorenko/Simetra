@@ -36,7 +36,7 @@ test("a folder, a product in it, and only folders as the parent", async ({
         errors.push(message.text())
     })
     const description = page.getByRole("textbox", { name: "description" })
-    const parent = page.getByRole("combobox", { name: "Parent item" })
+    const parent = page.getByRole("combobox", { name: "Folder", exact: true })
     const save = page.getByRole("button", { name: "Save", exact: true })
     const saved = () => expect(page).toHaveURL(/\/products\/[0-9a-f-]{36}$/)
     const stored = () =>

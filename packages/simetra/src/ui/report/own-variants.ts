@@ -15,6 +15,7 @@ import {
   type ReportStart,
 } from "simetra/data/react"
 import {
+  REPORT_NAME_CHARS,
   filterFields,
   fittingReportChoice,
   reportLookOf,
@@ -202,11 +203,18 @@ export function ownVariantBody(
       // Чого вже ніхто не назве, те без назви: ключ людині нічого не каже.
       [...ids].flatMap((id) => {
         const name = nameOf(id)
-        return name === undefined ? [] : [[id, name]]
+        return name === undefined ? [] : [[id, fitting(name)]]
       })
     ),
   } as ReportVariantBody
 }
+
+/** Назва шляху — до шести назв разом, і понад межу варіант не зберігся б. */
+const fitting = (name: string) =>
+  name.length <= REPORT_NAME_CHARS
+    ? name
+    : // Межа могла розітнути пару символів навпіл.
+      `${name.slice(0, REPORT_NAME_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
 
 const contentOf = ({ settings, off = [], look }: ReportVariantBody) =>
   canonical([settings, off, look])

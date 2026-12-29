@@ -94,7 +94,7 @@ it("the texts are those of the person and of the application", () => {
   ).toMatch(/\.Група\.Господар$/)
 })
 
-it("what the report does not have is said as it is written", () => {
-  expect(titleOf(way(id(99)))).toBe(way(id(99)))
-  expect(titleOf(id(99))).toBe(id(99))
+it("what the report does not have is said in words, not by its id", () => {
+  expect(titleOf(way(id(99)))).toBe("Unavailable field")
+  expect(titleOf(id(99))).toBe("Unavailable field")
 })

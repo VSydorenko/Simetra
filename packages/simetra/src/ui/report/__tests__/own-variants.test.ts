@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import { createElement } from "react"
 import {
   afterEach,
@@ -14,6 +21,7 @@ import { createDataRuntime } from "simetra/data"
 import { DataRuntimeProvider, type ReportChoice } from "simetra/data/react"
 import {
   reportLookOf,
+  reportVariantBodySchema,
   reportVariantSettings,
   CommandFailure,
   type CatalogEntry,
@@ -58,6 +66,7 @@ import {
   part,
   runtimeRegister,
 } from "./sheet-examples"
+import { ownVariantBody } from "../own-variants"
 import { nested } from "../../../model/__tests__/report-tree"
 
 /*
@@ -89,6 +98,22 @@ const bodyOf = (
   settings: { ...reportVariantSettings(ENTRY.variants[1]!), ...over },
   look: { ...reportLookOf(ENTRY.variants[1]!), ...look },
   names: { [QUANTITY]: "Quantity", [STORE]: "Store", [SUM]: "Old sum" },
+})
+
+// Мутація: назва довша за межу тіла — варіант зі складеною назвою не зберігся б.
+it("a title longer than a variant holds is cut, not refused", () => {
+  const [variant] = ENTRY.variants
+  const body = (name: string) =>
+    ownVariantBody(
+      ...([ENTRY, variant!] as const),
+      { settings: reportVariantSettings(variant!) },
+      () => name
+    )
+  const cut = body(`${"я".repeat(398)}🙂${"я".repeat(300)}`)
+  expect(reportVariantBodySchema.safeParse(cut).success).toBe(true)
+  // Межа впала всередину знака: половини не лишається.
+  expect(cut.names![CLIENT]).toBe(`${"я".repeat(398)}…`)
+  expect(body("я".repeat(400)).names![CLIENT]).toHaveLength(400)
 })
 
 let documents: CatalogEntry
@@ -268,6 +293,16 @@ async function mount(
       ),
     settle: async () => {
       fireEvent.click(region().querySelector('[data-action="settings"]')!)
+      await flush()
+    },
+    /** Вибрати в дереві й натиснути кнопку над ним. */
+    arrange: async (name: string, press: string) => {
+      const window = document.querySelector<HTMLElement>(
+        '[data-region="report-settings"]'
+      )!
+      fireEvent.click(within(window).getByRole("treeitem", { name }))
+      await flush()
+      fireEvent.click(window.querySelector(`[data-press="${press}"]`)!)
       await flush()
     },
     /** Пункт «…». */
@@ -470,13 +505,20 @@ describe("saving", () => {
     const { title, off, ...asked } = parts[0]!
     expect([title, off]).toEqual([own.title, own.off])
     expect(lastRequest(o).parts).toStrictEqual([asked])
-    // «Структуру» відкрито, а змінено інше.
+    // Поле переставили й вернули, а змінено інше.
     await o.settle()
-    fireEvent.click(within(o.window()).getByRole("tab", { name: "Structure" }))
+    const fields = () => [
+      ...o.window().querySelectorAll<HTMLElement>('[role="treeitem"]'),
+    ]
+    expect(fields()).toHaveLength(7)
+    fireEvent.click(fields()[3]!)
     await o.flush()
-    expect(
-      o.window().querySelectorAll('[data-side="rows"] [data-arranged]')
-    ).toHaveLength(3)
+    for (const act of ["down", "up"]) {
+      fireEvent.click(o.window().querySelector(`[data-press="${act}"]`)!)
+      await o.flush()
+    }
+    fireEvent.click(fields()[0]!)
+    await o.flush()
     await o.tick("Measures", "Sum")
     await o.press("Save", o.window())
     expect(o.choice().settings.parts).toStrictEqual(parts)
@@ -501,21 +543,12 @@ describe("saving", () => {
       variants: ENTRY.variants.map((one) => ({ ...one, parts })),
     })
     const captions = (o: Opened) =>
-      [...o.region().querySelectorAll("[data-part] caption")].map(
-        (one) => one.textContent!.split(" · ")[0]
+      [...o.region().querySelectorAll("[data-part]")].map(
+        (one) => one.getAttribute("aria-label")!.split(" · ")[0]
       )
     const first = await mount([], { entry: entryOf(income, expense) })
     await first.settle()
-    fireEvent.click(
-      within(first.window()).getByRole("tab", { name: "Structure" })
-    )
-    await first.flush()
-    fireEvent.click(
-      first
-        .window()
-        .querySelector('.simetra-settings__table [data-part="down"]')!
-    )
-    await first.flush()
+    await first.arrange("List: Income", "down")
     await first.press("Form", first.window())
     await first.answer(2)
     expect(captions(first)).toEqual(["Expense", "Income"])
@@ -568,9 +601,7 @@ describe("saving", () => {
     const variants = [{ ...ENTRY.variants[0]!, parts }]
     const o = await mount([], { entry: { ...ENTRY, variants } })
     await o.settle()
-    fireEvent.click(within(o.window()).getByRole("tab", { name: "Structure" }))
-    await o.flush()
-    await o.press("Remove: List: Income", o.window())
+    await o.arrange("List: Income", "remove")
     await o.press("Form", o.window())
     await o.answer()
     expect(o.region().querySelector("[data-part] caption")!.textContent).toBe(
@@ -1297,6 +1328,27 @@ describe("what the report no longer has", () => {
     expect(note(o, "gone")).toContain("«Old sum»")
     expect(main().getAttribute("aria-disabled")).not.toBe("true")
     expect(main().hasAttribute("aria-describedby")).toBe(false)
+  })
+
+  // Мутація: зниклий показник без слів — вікно, єдиний вихід, падало.
+  it("with every measure gone the window opens, and a gone filter keeps its saved name", async () => {
+    const body = bodyOf({ measures: [SUM], filters: [FILTER(STORE)] })
+    const o = await mount([[1, "Mine", body]], {
+      entry: { ...without(STORE), measures: without(SUM).measures },
+    })
+    await o.choose("Mine")
+    fireEvent.click(o.region().querySelector('[data-action="settings"]')!)
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-region="report-settings"]')
+      ).not.toBeNull()
+    )
+    const { textContent } = document.querySelector(
+      '[data-region="report-settings"]'
+    )!
+    expect(textContent).toContain("Store")
+    expect(textContent).toContain("Unavailable field")
+    expect(textContent).not.toContain("00000000-")
   })
 
   it("a condition the field no longer takes is said apart from a field that is gone", async () => {

@@ -992,6 +992,8 @@ describe("tier zones", () => {
       "@base-ui/react/popover",
       "@base-ui/react/select",
       "@base-ui/react/tabs",
+      "@headless-tree/core",
+      "@headless-tree/react",
       "lucide-react",
       "simetra/model",
       "simetra/data",
@@ -1224,6 +1226,8 @@ describe("tier zones", () => {
       "@base-ui/react/popover",
       "@base-ui/react/select",
       "@base-ui/react/tabs",
+      "@headless-tree/core",
+      "@headless-tree/react",
       "lucide-react",
     ])("refuses %s with the model message", async (spec) => {
       for (const file of [inside, nested]) {
