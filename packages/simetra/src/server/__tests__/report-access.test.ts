@@ -102,20 +102,17 @@ describe("a scope named in a filter of a part or of a field", () => {
     (side: "rows" | "cols", at: 0 | 1) =>
     (where: Filter): ResolvedReport => {
       const { id, fields } = catalog.reports![0]!
+      const own = (level: number) =>
+        level === at ? { filters: [{ where }] } : {}
       const period = standardElementId(id, { logicalName: "period" })
       const tree = [
         {
           field: fields.find(({ name }) => name === "item")!.id,
-          rows: [{ field: period, step: "month" as const }],
+          rows: [{ field: period, step: "month" as const, ...own(1) }],
+          ...own(0),
         },
       ]
-      const of = resolved(false, [
-        { rows: [] },
-        { rows: [], ...{ [side]: tree } },
-      ])
-      const text = JSON.stringify(where).replaceAll(scope(0).attribute, "org")
-      of.parts[1]![side].nodes[at]!.group.where = JSON.parse(text) as Filter
-      return of
+      return resolved(false, [{ rows: [] }, { rows: [], ...{ [side]: tree } }])
     }
 
   it.each<

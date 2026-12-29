@@ -25,7 +25,6 @@ import {
   reportStandardColumns,
   reportStandardFieldOf,
   reportVariantSettings,
-  reportWritten,
   reportSettingsRefusals,
   reportRequestSettingsSchema,
   standardElementId,
@@ -95,6 +94,8 @@ export interface ReportSideNode {
   group: ReportGroup
   /** The order of its rows: its own, or that of the part. */
   order: NonNullable<ReportRequestSettings["order"]>
+  /** Its own filters by fields, as the settings name them. */
+  filters: { where: Filter }[]
   /** Its own filters by measures: a row they drop goes with all under it. */
   having?: ReportHaving
 }
@@ -430,20 +431,6 @@ function pathReason(
     : undefined
 }
 
-/**
- * Рушій ще не рахує відборів поля за полями: без відмови числа мовчки були б
- * ширші. Знімає її рушій, що їх уміє (#1716).
- */
-function refuseOwnOfNodes(
-  settings: ReportRequestSettings,
-  isMeasure: (ref: string) => boolean
-): void {
-  const nodes = reportWritten(settings).filter(({ at }) => at.length > 2)
-  for (const { at, filters } of nodes)
-    if (reportFilterSides(filters, isMeasure).fields.length > 0)
-      invalid(["settings", ...at, "filters"].join("."))
-}
-
 function resolve(
   catalog: RuntimeCatalog,
   report: RuntimeReport,
@@ -478,7 +465,6 @@ function resolve(
       refused.reason ?? pathReason(settings, refused.path, fields)
     )
   const facts = reportMeasureFacts(report)
-  refuseOwnOfNodes(settings, facts.isMeasure)
   const columns = available
     ? fields
     : reportFieldsWithout(
@@ -506,14 +492,16 @@ function resolve(
       nodes: places.map(({ node, chain }) => {
         const own = chain.at(-1)!
         const at = side === "rows" ? ([node] as const) : ([[], node] as const)
+        const { fields: filters, measures: having } = reportFilterSides(
+          own.filters,
+          facts.isMeasure
+        )
         return {
           node,
           group: groupOf(own),
           order: reportPlace(settings, p, ...at).order,
-          ...havingOf(
-            reportFilterSides(own.filters, facts.isMeasure).measures,
-            catalog.sortLanguage
-          ),
+          filters,
+          ...havingOf(having, catalog.sortLanguage),
         }
       }),
       chains:

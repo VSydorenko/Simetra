@@ -9,6 +9,7 @@ import {
 } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
+  standardElementId,
   diagnosticEventSchema,
   type ReportResult,
   type ReportSettings,
@@ -223,6 +224,56 @@ describe("reportNumbers", () => {
       { value: "1" },
       ...(held ? [{ value: "2" }, { value: "3" }] : [none, none]),
     ])
+  })
+
+  // Мутації: закріплене бачать лише за відборами частини; відбір поля закріплює
+  // й рядки над ним чи в сусідній гілці.
+  it("a field held by a filter of a field counts in its rows and inside, on either side", async () => {
+    const own = {
+      filters: [
+        {
+          where: { attribute: field("item"), op: "eq" as const, value: ITEM },
+        },
+      ],
+    }
+    const month = {
+      field: standardElementId(reportOf().id, { logicalName: "period" }),
+      step: "month" as const,
+    }
+    const company = { field: field("company") }
+    const line = (
+      level: string,
+      org: string | null,
+      period: string | null
+    ) => ({
+      ...row(
+        level,
+        { org_id: org, [JSON.stringify(["period", "month"])]: period },
+        { closing: "2" }
+      ),
+    })
+    const rows = [
+      line("3", null, null),
+      line("1", ORG, null),
+      line("0", ORG, "2026-03-01"),
+    ]
+    const cellsOf = async (parts: ReportSettings["parts"]) =>
+      (
+        (await numbers(rows, { parts, measures: [measure("closing")] }))
+          .result as ReportResult
+      ).parts[0]!.rows.map(({ cells }) => cells)
+    const [held, none] = [{ value: "2" }, { missing: "notApplicable" }]
+    expect(
+      await cellsOf([{ rows: [{ ...company, ...own, rows: [month] }] }])
+    ).toEqual([[none], [held], [held]])
+    expect(
+      await cellsOf([{ rows: [{ ...company, rows: [{ ...month, ...own }] }] }])
+    ).toEqual([[none], [none], [held]])
+    expect(
+      await cellsOf([
+        { rows: [], cols: [{ ...company, ...own, rows: [month] }] },
+      ])
+    ).toEqual([[none, held, held]])
   })
 
   it("a cell is the text of the database, undefined or notApplicable; an unknown shape is an anomaly", async () => {
