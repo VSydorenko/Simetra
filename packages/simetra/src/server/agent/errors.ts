@@ -197,6 +197,10 @@ const EXACT_HINTS: readonly {
     hint: "The place named in `path` repeats a field that already stands there under another name (report-same-field): the path of a declared field is that field, and a branch, a part across `rows` and `cols`, or an `order` takes a field once. Remove one of the two.",
   },
   {
+    where: { code: "command.invalid", reason: LIMIT_REASONS.reportPairField },
+    hint: "The field at the place named in `path` cannot stand in one row with others (report-pair-field): `period` has no other field in its row, and `recorder` stands only first, as `field`, with the others in its `with`. Move `period` to a field of its own, above in the tree or in the `rows` of this one; write `recorder` as `field` and the field that was there in `with`.",
+  },
+  {
     where: {
       code: "command.invalid",
       reason: LIMIT_REASONS.reportComputedFields,
