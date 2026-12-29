@@ -4,6 +4,7 @@ import type { ObjectModules } from "simetra/model"
 import module0 from "#metadata/documents/GoodsIssue/GoodsIssue.module.ts"
 import module1 from "#metadata/documents/GoodsReceipt/GoodsReceipt.module.ts"
 import module2 from "#metadata/documents/Payment/Payment.module.ts"
+import module3 from "#metadata/reports/Sales/Sales.module.ts"
 
 /**
  * The modules of the objects and reports, for `objectModules` of
@@ -18,4 +19,5 @@ export const objectModules: ObjectModules = {
   "Document.GoodsIssue": module0,
   "Document.GoodsReceipt": module1,
   "Document.Payment": module2,
+  "Report.Sales": module3,
 }

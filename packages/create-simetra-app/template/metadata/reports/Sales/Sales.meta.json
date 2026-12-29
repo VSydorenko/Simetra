@@ -41,6 +41,27 @@
       "from": {
         "sales": "product"
       }
+    },
+    {
+      "id": "a477cbcd-0097-438f-844b-08f8f037e54e",
+      "name": "abcClass",
+      "title": {
+        "uk": "Клас ABC",
+        "en": "ABC class"
+      },
+      "description": {
+        "uk": "Місце товару серед усіх продажів: A — перші 80 % кількості, B — наступні 15 %, C — решта",
+        "en": "The place of the product among all sales: A is the first 80% of the quantity, B the next 15%, C the rest"
+      },
+      "computed": {
+        "of": [
+          "product"
+        ],
+        "type": {
+          "type": "String",
+          "length": 1
+        }
+      }
     }
   ],
   "measures": [
@@ -164,6 +185,38 @@
             {
               "field": "period",
               "step": "month"
+            }
+          ]
+        }
+      ],
+      "measures": [
+        "quantity"
+      ],
+      "screen": [
+        "client",
+        "product"
+      ]
+    },
+    {
+      "id": "e4c7ef47-0ddf-4d77-baab-e128a1ad6cdb",
+      "name": "byClass",
+      "title": {
+        "uk": "За класами ABC",
+        "en": "By ABC class"
+      },
+      "period": {
+        "named": "thisMonth"
+      },
+      "parts": [
+        {
+          "rows": [
+            {
+              "field": "abcClass",
+              "rows": [
+                {
+                  "field": "product"
+                }
+              ]
             }
           ]
         }
