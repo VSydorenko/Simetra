@@ -254,9 +254,14 @@ export function StructureTree(props: {
         const isRow =
           item.kind === "field" && reportNodeFields(item.field).length > 1
         return inside === 0
-          ? message(isRow ? "report.hintRemoveRow" : "report.hintRemove", {
-              name: nameOf(item.key),
-            })
+          ? message(
+              !isRow
+                ? "report.hintRemove"
+                : item.side === "cols"
+                  ? "report.hintRemoveCol"
+                  : "report.hintRemoveRow",
+              { name: nameOf(item.key) }
+            )
           : message("report.hintRemoveAll", {
               ...{ name: nameOf(item.key), count: String(inside) },
             })

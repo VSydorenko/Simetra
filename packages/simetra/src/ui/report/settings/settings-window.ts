@@ -460,8 +460,14 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
           onTake: ({ field }) => {
             const next = structureWith(parts, item.key, inserting, field!)!
             setDraft(
-              setStructure(draft, next, (id) =>
-                screen.entry.measures.some((one) => one.id === id)
+              setStructure(
+                draft,
+                next,
+                // Поле в рядок вибраного не ставить самого рядка: свій порядок за
+                // часом дістає лише період чи документ, який щойно з'явився.
+                inserting === "beside"
+                  ? undefined
+                  : (id) => screen.entry.measures.some((one) => one.id === id)
               )
             )
             setChosen(next.selected)

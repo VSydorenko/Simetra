@@ -3214,6 +3214,29 @@ describe("the settings window", () => {
         ).toBe("One more field in the column “Client”")
         await take("Store")
         expect(tree().at(-1)).toBe("      Client, Store")
+        expect(beside()).toEqual(["Take “Store” out of the column"])
+        expect(
+          structure().querySelector('[data-press="remove"]')!.ariaLabel
+        ).toBe("Take away the whole column “Client, Store”")
+      })
+
+      // Мутація: рядок документа вважають щойно доданим, і він дістає свій порядок.
+      it("beside a document leaves the order of the person alone", async () => {
+        const order = [{ by: QUANTITY, direction: "desc" as const }]
+        await opened({
+          ...ENTRY,
+          variants: [
+            { ...BY_CLIENT, order, parts: [{ rows: [{ field: RECORDER }] }] },
+          ],
+        })
+        await choose("Document")
+        await add()
+        await take("Store")
+        await press("Form")
+        expect(sent[0]!.settings.order).toEqual(order)
+        expect(sent[0]!.settings.parts).toEqual([
+          { rows: [{ field: RECORDER, with: [{ field: STORE }] }] },
+        ])
       })
 
       // Мутація: порядок зве поле повним шляхом, а хрестик поруч — ні.

@@ -105,3 +105,25 @@ it("a filter by a measure takes a number, stands apart from fields and names a m
     "filters.2.where",
   ])
 })
+
+// Мутація: невідомий показник спиняє решту суду.
+it("an unknown measure does not hide the limit of the fields computed by code", () => {
+  const coded = [1, 2, 3, 4, 5].map((n) => ({
+    ...{ id: `mark${n}`, name: `mark${n}` },
+    computed: {},
+  }))
+  const of = { ...report, fields: [...report.fields, ...coded] } as never
+  const rows = coded.map(({ id }) => ({ field: id }))
+  // Суду потрібне лише те, що поля є: об'єкта значення з коду тут немає.
+  const columns = { has: () => true, get: () => undefined }
+  expect(
+    reportSettingsRefusals(
+      of,
+      { ...settings, parts: [{ rows }], measures: [GONE] },
+      { columns, recorderAvailable: true, sortLanguage: "en" }
+    ).map(({ path, reason }) => [path.join("."), reason])
+  ).toEqual([
+    ["measures.0", undefined],
+    ["parts.0.rows.4.field", "report-computed-fields"],
+  ])
+})

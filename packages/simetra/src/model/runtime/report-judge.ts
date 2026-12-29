@@ -172,13 +172,13 @@ export function reportSettingsRefusals(
         }
     })
 
-  if (isMeasured)
-    for (const { path, refusal } of refusedReportSettings(
-      settings,
-      reportStandardFieldOf,
-      recorderAvailable,
-      facts
-    ))
-      add(path, refusal)
+  // Невідомого показника факти не мають, тож решти суду він не спиняє.
+  for (const { path, refusal } of refusedReportSettings(
+    settings,
+    reportStandardFieldOf,
+    recorderAvailable,
+    facts
+  ))
+    add(path, refusal)
   return found
 }

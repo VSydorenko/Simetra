@@ -162,6 +162,8 @@ function FieldHead(
   const { message } = useTexts()
   const [first, ...beside] = titles
   const isPeriod = reportStandardFieldOf(item.field.field) === "period"
+  const remove =
+    item.side === "cols" ? "report.removeBesideCols" : "report.removeBeside"
   const why = useId()
   const head = useRef<HTMLDivElement>(null)
   return createElement(
@@ -188,10 +190,10 @@ function FieldHead(
             Button,
             {
               ...{ variant: "ghost", "data-part": "remove-beside" },
-              "aria-label": message("report.removeBeside", {
+              "aria-label": message(remove, {
                 name: beside[i]!,
               }),
-              title: message("report.removeBeside", { name: beside[i]! }),
+              title: message(remove, { name: beside[i]! }),
               onClick() {
                 onChange(
                   setParts(
