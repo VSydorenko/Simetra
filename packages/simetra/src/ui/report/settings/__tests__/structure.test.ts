@@ -15,6 +15,7 @@ import {
   structureOf,
   structureRefusal,
   structureWith,
+  structureWithout,
   withKeys,
   withoutKeys,
   type StructureAct,
@@ -182,17 +183,25 @@ describe("a chosen field", () => {
     ["instead", "a(b+c*(d))", "b", "a(f+c*(d))"],
     ["inside", "a+b", "a", "a+b(f)"],
     ["above", "a+b", "a", "f(a+b)"],
+    ["beside", "a(b*(d) c)", "b", "a(b+f*(d) c)"],
+    ["beside", "a+b", "a", "a+b+f"],
+    ["beside", "a × b", "b", "a × b+f"],
     ["newList", "a", "a", "a | f"],
     ["newTable", "a", "a", "a | f × "],
     ["above", "a", "P0", null],
     ["instead", "a", "report", null],
+    ["beside", "a", "P0", null],
   ] as const)("%s: %s, at %s → %s", (insert, from, at, to) => {
     const parts = make(from)
     const next = structureWith(parts, key(parts, at), insert, {
       field: FIELD["f"]!,
     })
     expect(next === undefined ? null : partsText(next.parts)).toBe(to)
-    if (next !== undefined) expect(nameAt(next.parts, next.selected)).toBe("f")
+    // Поле в рядок вибраного не міняє: рядок той самий.
+    if (next !== undefined)
+      expect(nameAt(next.parts, next.selected)).toBe(
+        insert === "beside" ? at : "f"
+      )
   })
 
   it("another field takes the step of the period away, and the period brings one", () => {
@@ -255,6 +264,51 @@ it("another field in the place of one drops the order and the rules by the old o
   expect(replaced({ field: a!, order: [order[0]!] }, b!)).toEqual({ field: b })
   // Те саме поле свого не губить.
   expect(replaced({ field: a!, ...own }, a!)).toEqual({ field: a, ...own })
+})
+
+// Мутації: порожній `with` лишився; порядок чи правило прибраного лишились.
+it("a field put in the row and taken out leaves the text as it was; its order and rules go", () => {
+  const [a, b, f] = ["a", "b", "f"].map((name) => FIELD[name]!)
+  const by = (field: string) => ({ by: field, direction: "asc" as const })
+  const rule = (attribute: string) => ({
+    when: { attribute, op: "eq" as const, value: "x" },
+    style: "red" as const,
+  })
+  const filters = [{ where: { attribute: f!, op: "eq" as const, value: "x" } }]
+  const itemOf = (parts: StructureParts) => {
+    const at = structureKeyAt(parts, ["parts", 0, "rows", 0])
+    const item = structureOf(parts).get(at)!
+    if (item.kind !== "field") throw new Error("not a field")
+    return item
+  }
+  const plain = [{ rows: [{ field: a!, rows: tree("c"), order: [by(a!)] }] }]
+  const parts = withKeys(plain)
+  const added = structureWith(parts, itemOf(parts).key, "beside", {
+    field: f!,
+  })!.parts
+  expect(Object.keys(added[0]!.rows[0]!)).toEqual([
+    ...["field", "with", "rows", "order"],
+  ])
+  expect(JSON.stringify(structureWithout(added, itemOf(added), f!))).toBe(
+    JSON.stringify(plain)
+  )
+  const own = withKeys([
+    {
+      rows: [
+        {
+          ...{ field: a!, with: [{ field: b! }, { field: f! }], filters },
+          order: [by(f!), by(b!)],
+          format: [rule(f!), rule(a!)],
+        },
+      ],
+    },
+  ])
+  expect(
+    withoutKeys(structureWithout(own, itemOf(own), f!))[0]!.rows[0]
+  ).toEqual({
+    ...{ field: a, with: [{ field: b }], filters },
+    ...{ order: [by(b!)], format: [rule(a!)] },
+  })
 })
 
 it("the keys are not in the settings: text and data are the same as without them", () => {

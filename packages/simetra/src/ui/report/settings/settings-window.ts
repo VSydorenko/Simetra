@@ -85,6 +85,10 @@ function useRefusals(
 function insertTitle(insert: StructureInsert, item: StructureItem): MessageKey {
   if (insert === "above") return "report.addAbove"
   if (insert === "instead") return "report.replaceField"
+  if (insert === "beside")
+    return "side" in item && item.side === "cols"
+      ? "report.addBesideCols"
+      : "report.addBesideRows"
   if (insert === "newTable") return "report.newTableField"
   if (insert === "newList" || item.kind === "report")
     return "report.newListField"
@@ -296,7 +300,7 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
   }
   const label = `${message("report.settingsTitle")}: ${name}`
   const paneOf = (one: Extract<StructureItem, { kind: "part" | "field" }>) => {
-    const { name: title, refusal } = faceOf(one)
+    const { name: title, refusal, fields = [title] } = faceOf(one)
     if (one.kind === "part")
       return createElement(PartPane, {
         ...{ ...tabProps, item: one, choices, name: names[one.at]!.title },
@@ -305,9 +309,16 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
         ...{ start: startOf(one.key), onPending: pendingAt(one.key) },
       })
     return createElement(FieldPane, {
-      ...{ ...tabProps, item: one, choices, name: title, refusal },
+      ...{
+        ...tabProps,
+        item: one,
+        choices,
+        name: title,
+        titles: fields,
+        refusal,
+      },
       ...{ tab: fieldTab, onTab: setFieldTab },
-      onInsert: () => setInserting("instead"),
+      onInsert: setInserting,
       ...{ start: startOf(one.key), onPending: pendingAt(one.key) },
     })
   }
@@ -431,7 +442,9 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     inserting === undefined
       ? null
       : createElement(FieldWindow, {
-          title: message(insertTitle(inserting, item)),
+          title: message(insertTitle(inserting, item), {
+            name: faceOf(item).name,
+          }),
           choices,
           refusalOf: ({ field }) =>
             field &&
@@ -447,8 +460,14 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
           onTake: ({ field }) => {
             const next = structureWith(parts, item.key, inserting, field!)!
             setDraft(
-              setStructure(draft, next, (id) =>
-                screen.entry.measures.some((one) => one.id === id)
+              setStructure(
+                draft,
+                next,
+                // Поле в рядок вибраного не ставить самого рядка: свій порядок за
+                // часом дістає лише період чи документ, який щойно з'явився.
+                inserting === "beside"
+                  ? undefined
+                  : (id) => screen.entry.measures.some((one) => one.id === id)
               )
             )
             setChosen(next.selected)

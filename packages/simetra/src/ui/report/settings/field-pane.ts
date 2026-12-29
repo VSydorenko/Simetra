@@ -1,4 +1,11 @@
-import { createElement, Fragment, useId, type ReactElement } from "react"
+import { Plus, X } from "lucide-react"
+import {
+  createElement,
+  Fragment,
+  useId,
+  useRef,
+  type ReactElement,
+} from "react"
 import {
   reportNodeFields,
   reportNodePath,
@@ -18,11 +25,12 @@ import {
   measuresOf,
   rulesOf,
   setFieldOwn,
+  setParts,
   type FieldOwn,
   type Order,
 } from "./settings-draft"
 import { useMemberTitles, type SettingsTabProps } from "./settings-tabs"
-import type { StructureItem } from "./structure"
+import { structureWithout, type StructureItem } from "./structure"
 import { Note, PlaceRefusal, Refusals, useReportOf } from "./tab-parts"
 
 /*
@@ -63,11 +71,12 @@ function OrderChoice(
   props: Pick<SettingsTabProps, "screen"> & {
     item: FieldItem
     name: string
+    titles: readonly string[]
     isTable: boolean
     onOrder(this: void, order: Order | undefined): void
   }
 ): ReactElement {
-  const { screen, item, name, isTable, onOrder } = props
+  const { screen, item, name, titles, isTable, onOrder } = props
   const { order = [] } = item.field
   const { message } = useTexts()
   const id = useId()
@@ -82,12 +91,13 @@ function OrderChoice(
     order: undefined,
   })
   // Рядок стоїть за всіма своїми полями: кількох самі слова порядку не різнять.
-  for (const { field } of fields) {
-    const start = fields.length === 1 ? "" : `${nameOf(field)}: `
+  fields.forEach(({ field }, i) => {
+    // Назви — ті самі, що біля хрестиків і в дереві.
+    const start = fields.length === 1 ? "" : `${titles[i]}: `
     const [asc, desc] = ownWords(field, filterAttribute(of, field))
     add(field, "asc", `${start}${message(asc)}`)
     add(field, "desc", `${start}${message(desc)}`)
-  }
+  })
   // Колонок показник не впорядковує.
   if (item.side === "rows")
     for (const one of screen.entry.measures) {
@@ -126,22 +136,109 @@ function OrderChoice(
   )
 }
 
-/** A field: another one in its place, and what it has of its own. */
-export function FieldPane(
-  props: SettingsTabProps & {
-    item: FieldItem
-    name: string
-    refusal: string | undefined
-    choices: FieldChoices
-    tab: string
-    onTab(this: void, tab: string): void
-    onInsert(this: void): void
-    start: RuleStart | undefined
-    onPending: RulePending
-  }
+type FieldPaneProps = SettingsTabProps & {
+  item: FieldItem
+  name: string
+  /** The titles of the fields of the row. */
+  titles: readonly string[]
+  refusal: string | undefined
+  choices: FieldChoices
+  tab: string
+  onTab(this: void, tab: string): void
+  /** Chooses another first field, or one more for the row. */
+  onInsert(this: void, insert: "instead" | "beside"): void
+  start: RuleStart | undefined
+  onPending: RulePending
+}
+
+/** The fields of the row: the first one is replaced, the rest come and go. */
+function FieldHead(
+  props: Pick<
+    FieldPaneProps,
+    "draft" | "onChange" | "item" | "titles" | "onInsert"
+  >
 ): ReactElement {
+  const { draft, onChange, item, titles, onInsert } = props
+  const { message } = useTexts()
+  const [first, ...beside] = titles
+  const isPeriod = reportStandardFieldOf(item.field.field) === "period"
+  const remove =
+    item.side === "cols" ? "report.removeBesideCols" : "report.removeBeside"
+  const why = useId()
+  const head = useRef<HTMLDivElement>(null)
+  return createElement(
+    Fragment,
+    null,
+    createElement(
+      "div",
+      { ref: head, className: "simetra-settings__head" },
+      createElement("h3", null, `${message("report.fieldOf")}: ${first}`),
+      createElement(
+        Button,
+        {
+          ...{ variant: "ghost", "data-action": "replace" },
+          onClick: () => onInsert("instead"),
+        },
+        message("report.replaceMore")
+      ),
+      (item.field.with ?? []).map(({ field }, i) =>
+        createElement(
+          "span",
+          { key: field, className: "simetra-settings__beside" },
+          beside[i],
+          createElement(
+            Button,
+            {
+              ...{ variant: "ghost", "data-part": "remove-beside" },
+              "aria-label": message(remove, {
+                name: beside[i]!,
+              }),
+              title: message(remove, { name: beside[i]! }),
+              onClick() {
+                onChange(
+                  setParts(
+                    draft,
+                    structureWithout(draft.settings.parts, item, field)
+                  )
+                )
+                // Кнопка зникає разом із полем: фокус лишається в тому самому рядку.
+                head.current
+                  ?.querySelector<HTMLElement>('[data-action="beside"]')
+                  ?.focus()
+              },
+            },
+            createElement(X, { size: 14, "aria-hidden": true })
+          )
+        )
+      ),
+      createElement(
+        Button,
+        {
+          ...{ variant: "ghost", "data-action": "beside" },
+          disabled: isPeriod,
+          "aria-describedby": isPeriod ? why : undefined,
+          onClick: () => onInsert("beside"),
+        },
+        createElement(Plus, { size: 14, "aria-hidden": true }),
+        message(
+          item.side === "cols" ? "report.besideCols" : "report.besideRows"
+        )
+      )
+    ),
+    isPeriod
+      ? createElement(
+          "p",
+          { id: why, className: "simetra-settings__note" },
+          message("report.pairPeriod")
+        )
+      : null
+  )
+}
+
+/** A field: another one in its place, and what it has of its own. */
+export function FieldPane(props: FieldPaneProps): ReactElement {
   const { screen, draft, refusals, onChange } = props
-  const { item, name, refusal, choices, tab, onTab, onInsert } = props
+  const { item, name, refusal, choices, tab, onTab } = props
   const { message } = useTexts()
   const { filters = [], off = [] } = item.field
   const set = (own: FieldOwn) => onChange(setFieldOwn(draft, item, own))
@@ -157,16 +254,7 @@ export function FieldPane(
   return createElement(
     Fragment,
     null,
-    createElement(
-      "div",
-      { className: "simetra-settings__head" },
-      createElement("h3", null, `${message("report.fieldOf")}: ${name}`),
-      createElement(
-        Button,
-        { variant: "ghost", "data-action": "replace", onClick: onInsert },
-        message("report.replaceMore")
-      )
-    ),
+    createElement(FieldHead, props),
     createElement(PlaceRefusal, { text: isSaid ? undefined : refusal }),
     createElement(Tabs, {
       label: `${message("report.fieldOf")}: ${name}`,
@@ -197,7 +285,7 @@ export function FieldPane(
             null,
             refusalsOf("order"),
             createElement(OrderChoice, {
-              ...{ screen, item, name },
+              ...{ screen, item, name, titles: props.titles },
               isTable: draft.settings.parts[item.at]!.cols !== undefined,
               onOrder: (order) => set({ order: order && [...order] }),
             })

@@ -3,6 +3,7 @@ import { elementIdSchema, parseStandardElementId } from "../schemas/element-id"
 import { MAX_PHYSICAL_NAME_BYTES } from "../schemas/identity"
 import { localizedStringSchema } from "../schemas/localized-string"
 import { metadataRefSchema } from "../schemas/metadata-ref"
+import { conditionLeaves } from "../kinds/presentation"
 import { LIMIT_REASONS } from "./errors"
 import { periodSelectionSchema } from "./period-selection"
 import {
@@ -46,6 +47,9 @@ export const REPORT_PARTS_MAX = 4
 
 /** Leaves of the tree of rows, and as many of the tree of columns, of one part. */
 export const REPORT_LEAVES_MAX = 4
+
+/** Different fields computed by code that one report may name. */
+export const REPORT_COMPUTED_FIELDS_MAX = 4
 
 /** Fields from the root to a leaf, the rows and the columns of one part together. */
 export const REPORT_DEPTH_MAX = 6
@@ -1247,6 +1251,8 @@ export interface ReportMeasureFacts {
   componentsOf: (ref: string) => readonly string[]
   /** `value` of an aggregate; `undefined` for anything else. */
   valueOf: (ref: string) => string | undefined
+  /** Whether the reference is a field computed by the code of the application. */
+  isComputed: (ref: string) => boolean
 }
 
 /**
@@ -1339,6 +1345,56 @@ export function reportDocumentFilter(
     : { document, rest, loose }
 }
 
+/** A place of the settings that names a field computed by code. */
+export interface ReportComputedPlace {
+  readonly path: Path
+  /** How the settings name the field: by name in a file, by `id` elsewhere. */
+  readonly ref: string
+}
+
+/**
+ * Every place of the numbers that names a field computed by code: the groups,
+ * then the filters and the order of the whole and of the parts. The look of a
+ * variant is not among them: it computes nothing.
+ */
+export function reportComputedPlaces(
+  body: ReportBody,
+  isComputed: (ref: string) => boolean
+): ReportComputedPlace[] {
+  const found: ReportComputedPlace[] = []
+  const add = (ref: string, path: Path) => {
+    if (isComputed(ref)) found.push({ path, ref })
+  }
+  for (const { field, path } of reportTreeFields(body.parts)) add(field, path)
+  for (const { at, filters = [], order = [] } of reportWritten(body)) {
+    filters.forEach(({ where }, i) => {
+      for (const { leaf, pointer } of conditionLeaves<FilterCondition>(
+        where as Filter,
+        [...at, "filters", i, "where"].join("/")
+      ))
+        add(leaf.attribute, [...pointer.split("/"), "attribute"])
+    })
+    order.forEach(({ by }, i) => add(by, [...at, "order", i, "by"]))
+  }
+  return found
+}
+
+/**
+ * The places beyond the first {@link REPORT_COMPUTED_FIELDS_MAX} different
+ * fields computed by code: one rule for a file, a request and the window.
+ */
+export function reportComputedBeyond(
+  body: ReportBody,
+  isComputed: (ref: string) => boolean
+): ReportComputedPlace[] {
+  const places = reportComputedPlaces(body, isComputed)
+  const taken = [...new Set(places.map(({ ref }) => ref))].slice(
+    0,
+    REPORT_COMPUTED_FIELDS_MAX
+  )
+  return places.filter(({ ref }) => !taken.includes(ref))
+}
+
 /** Why a report cannot answer settings of a valid form. */
 export type ReportRefusalReason =
   | typeof LIMIT_REASONS.reportRecorderUnavailable
@@ -1346,6 +1402,7 @@ export type ReportRefusalReason =
   | typeof LIMIT_REASONS.reportBlocksBalance
   | typeof LIMIT_REASONS.reportFilterMixed
   | typeof LIMIT_REASONS.reportColumnsMeasure
+  | typeof LIMIT_REASONS.reportComputedFields
 
 /** Перша з відмов на кожному місці: спільний відбір діє в кількох частинах. */
 const oncePerPath = <T extends { path: Path }>(list: readonly T[]): T[] => {
@@ -1356,20 +1413,43 @@ const oncePerPath = <T extends { path: Path }>(list: readonly T[]): T[] => {
   })
 }
 
+/** What the report cannot answer and where the settings ask it. */
+export interface ReportRefusal {
+  path: Path
+  refusal: ReportRefusalReason
+  /** The field computed by code that is over the limit, as the settings name it. */
+  ref?: string
+}
+
 /**
- * Members of valid settings that ask what the report cannot answer: a filter by
- * fields and measures at once, `recorder` where it is not available, a field of
- * columns filtered or ordered by a measure, a balance held to no one document, a
- * balance with a document in the filters of a field, and a balance by periods of
- * rows across several branches of columns; each with its path. The compiler and the
- * request refuse by this one list.
+ * Members of valid settings that ask what the report cannot answer: more fields
+ * computed by code than it takes, a filter by fields and measures at once,
+ * `recorder` where it is not available, a field of columns filtered or ordered by a
+ * measure, a balance held to no one document, a balance with a document in the
+ * filters of a field, and a balance by periods of rows across several branches of
+ * columns; each with its path. The compiler, the request, the window and the menu of
+ * a cell refuse by this one list.
  */
-export function refusedReportSettings(
+export const refusedReportSettings = (
+  ...of: Parameters<typeof refusedNumbers>
+): ReportRefusal[] => {
+  const [body, , , { isComputed }] = of
+  return [
+    ...reportComputedBeyond(body, isComputed).map((place) => ({
+      ...place,
+      refusal: LIMIT_REASONS.reportComputedFields,
+    })),
+    ...refusedNumbers(...of),
+  ]
+}
+
+/** Чого не дадуть самі числа: межа полів із коду від них не залежить. */
+function refusedNumbers(
   body: ReportBody,
   standardOf: ReportNaming["standardOf"],
   recorderAvailable: boolean,
   measures: ReportMeasureFacts
-): { path: Path; refusal: ReportRefusalReason }[] {
+): ReportRefusal[] {
   const { isMeasure } = measures
   const written = reportWritten(body)
   const mixed = written.flatMap(({ at, filters }) =>

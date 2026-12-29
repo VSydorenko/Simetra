@@ -30,7 +30,7 @@ import {
   type CatalogEntryReport,
 } from "../runtime/catalog-report"
 import { reportNamedRefs } from "../runtime/report-canonical"
-import { reportComputedPlaces } from "../runtime/report-judge"
+import { reportComputedPlaces } from "../runtime/report"
 import { periodColumn, recorderColumns } from "../kinds/standard"
 import { reportSchema } from "../schemas/report"
 import { nested } from "./report-tree"

@@ -168,7 +168,13 @@ export type StructureAct =
 /** Where a chosen field goes. */
 export type StructureInsert =
   /** Inside the selected item; on the whole report — a new list. */
-  "inside" | "above" | "instead" | "newList" | "newTable"
+  | "inside"
+  | "above"
+  | "instead"
+  /** In the row of the selected field, after the fields it has. */
+  | "beside"
+  | "newList"
+  | "newTable"
 
 export interface StructureChange {
   readonly parts: StructureParts
@@ -351,6 +357,37 @@ export function structureAfter(
   }
 }
 
+/**
+ * Вузол без порядку й правил за полем, якого в ньому вже немає: вони нічого не
+ * робили б. Відбір далі звужує рядки: його лишаємо людині.
+ */
+function withoutTraces(node: ReportNode, gone: string): ReportNode {
+  const order = node.order?.filter(({ by }) => by !== gone)
+  const format = node.format?.filter(({ when }) => when.attribute !== gone)
+  return inOrder({
+    ...node,
+    order: order?.length ? order : undefined,
+    format: format?.length ? format : undefined,
+  })
+}
+
+/** The structure without a field that stands beside the first one of the row. */
+export function structureWithout(
+  parts: StructureParts,
+  item: FieldItem,
+  beside: string
+): StructureParts {
+  const left = item.field.with?.filter(({ field }) => field !== beside)
+  return withNode(
+    parts,
+    item,
+    withoutTraces(
+      { ...item.field, with: left?.length ? left : undefined },
+      beside
+    )
+  )
+}
+
 /** The structure with a chosen field; `undefined` — no such place. */
 export function structureWith(
   parts: StructureParts,
@@ -394,23 +431,15 @@ export function structureWith(
       list.map((one, i) => {
         if (i !== at) return one
         if (insert === "above") return withRows(node, [one])
+        // Крок лише в періоду, а він у рядку сам: із кроком його й відмовить схема.
+        if (insert === "beside")
+          return inOrder({ ...one, with: [...(one.with ?? []), group] })
         // Ключ, діти й решта полів рядка лишаються: замінюють поле, а не місце в
         // дереві.
         const next = { ...one, field, step }
-        if (field === one.field) return inOrder(next)
-        // Порядок і правила за полем, якого тут уже немає, нічого не роблять, а
-        // відбір далі звужує рядки: його лишаємо людині.
-        const order = one.order?.filter(({ by }) => by !== one.field)
-        const format = one.format?.filter(
-          ({ when }) => when.attribute !== one.field
-        )
-        delete next.order
-        delete next.format
-        return inOrder({
-          ...next,
-          ...(order?.length ? { order } : {}),
-          ...(format?.length ? { format } : {}),
-        })
+        return field === one.field
+          ? inOrder(next)
+          : withoutTraces(next, one.field)
       })
     ),
     selected: insert === "above" ? selected : key,

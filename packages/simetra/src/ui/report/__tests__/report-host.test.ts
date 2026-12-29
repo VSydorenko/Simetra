@@ -2970,7 +2970,7 @@ describe("the settings window", () => {
       await opened({ ...ENTRY, variants: [{ ...BY_CLIENT, parts }] })
       await choose("Product, Store")
       expect(
-        inWindow().getByRole("heading", { name: "Field: Product, Store" })
+        inWindow().getByRole("heading", { name: "Field: Product" })
       ).not.toBeNull()
       const order = inWindow().getByRole("combobox", {
         name: "Order “Product, Store”",
@@ -3123,6 +3123,176 @@ describe("the settings window", () => {
       expect(await why("add", "Client")).toBe(
         `Client. ${en["report.twiceCols"]}`
       )
+    })
+
+    describe("one more field in the row", () => {
+      const pane = () =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-region="selected"] .simetra-settings__head'
+          ),
+        ].find((one) => one.closest("[hidden]") === null)!
+      const more = () =>
+        pane().querySelector<HTMLElement>('[data-action="beside"]')!
+      const add = async () => {
+        fireEvent.click(more())
+        await later()
+      }
+      const beside = () =>
+        [...pane().querySelectorAll('[data-part="remove-beside"]')].map((one) =>
+          one.getAttribute("aria-label")
+        )
+
+      it("is added, formed, and taken out again; the focus stays in the row", async () => {
+        const o = await opened()
+        const before = JSON.stringify(sent[0]!.settings)
+        await choose("Product")
+        expect(pane().querySelector("h3")!.textContent).toBe("Field: Product")
+        expect(more().textContent).toBe("One more field in this row…")
+        await add()
+        const choice = document.querySelector('[data-region="report-fields"]')!
+        expect(choice.querySelector("h2")!.textContent).toBe(
+          "One more field in the row “Product”"
+        )
+        // Те, що в рядку вже є, вимкнене з причиною; період — теж.
+        const labels = [...choice.querySelectorAll('[role="treeitem"]')].map(
+          (one) => one.getAttribute("aria-label")
+        )
+        expect(labels).toContain(`Product. ${en["report.twiceHere"]}`)
+        expect(labels).toContain(`Month. ${en["report.pairPeriod"]}`)
+        await take("Store")
+        expect(tree().slice(1)).toEqual([
+          "  List: Client / Product, Store",
+          ...["    Client", "      Product, Store"],
+        ])
+        // «Замінити» міняє лише перше поле, і назва каже лише його.
+        expect(pane().querySelector("h3")!.textContent).toBe("Field: Product")
+        expect(beside()).toEqual(["Take “Store” out of the row"])
+        await press("Form")
+        expect(sent[1]!.settings.parts[0]!.rows[0]!.rows).toEqual([
+          { field: PRODUCT, with: [{ field: STORE }] },
+        ])
+
+        await settle(o)
+        await choose("Product, Store")
+        expect(
+          structure().querySelector('[data-press="remove"]')!.ariaLabel
+        ).toBe("Take away the whole row “Product, Store”")
+        const cross = pane().querySelector<HTMLElement>(
+          '[data-part="remove-beside"]'
+        )!
+        cross.focus()
+        fireEvent.click(cross)
+        await later()
+        expect(beside()).toEqual([])
+        expect(document.activeElement).toBe(more())
+        await press("Form")
+        expect(JSON.stringify(sent[2]!.settings)).toBe(before)
+      })
+
+      it("a period stands alone and says why; a field of columns has words of its own", async () => {
+        await opened()
+        await act_("newTable")
+        await take("Month")
+        expect(more().getAttribute("aria-disabled")).toBe("true")
+        const why = document.getElementById(
+          more().getAttribute("aria-describedby")!
+        )!
+        expect(why.textContent).toBe(en["report.pairPeriod"])
+        await add()
+        expect(
+          document.querySelector('[data-region="report-fields"]')
+        ).toBeNull()
+        await choose("Columns")
+        await act_("add")
+        await take("Client")
+        expect(more().textContent).toBe("One more field in this column…")
+        await add()
+        expect(
+          document.querySelector('[data-region="report-fields"] h2')!
+            .textContent
+        ).toBe("One more field in the column “Client”")
+        await take("Store")
+        expect(tree().at(-1)).toBe("      Client, Store")
+        expect(beside()).toEqual(["Take “Store” out of the column"])
+        expect(
+          structure().querySelector('[data-press="remove"]')!.ariaLabel
+        ).toBe("Take away the whole column “Client, Store”")
+      })
+
+      // Мутація: рядок документа вважають щойно доданим, і він дістає свій порядок.
+      it("beside a document leaves the order of the person alone", async () => {
+        const order = [{ by: QUANTITY, direction: "desc" as const }]
+        await opened({
+          ...ENTRY,
+          variants: [
+            { ...BY_CLIENT, order, parts: [{ rows: [{ field: RECORDER }] }] },
+          ],
+        })
+        await choose("Document")
+        await add()
+        await take("Store")
+        await press("Form")
+        expect(sent[0]!.settings.order).toEqual(order)
+        expect(sent[0]!.settings.parts).toEqual([
+          { rows: [{ field: RECORDER, with: [{ field: STORE }] }] },
+        ])
+      })
+
+      // Мутація: порядок зве поле повним шляхом, а хрестик поруч — ні.
+      it("is ordered by under the name it has in the row", async () => {
+        const o = open(
+          ENTRY,
+          undefined,
+          {},
+          {
+            settings: {
+              ...reportVariantSettings(BY_CLIENT),
+              parts: [
+                { rows: [{ field: BUYER, with: [{ field: BUYER_PATH }] }] },
+              ],
+            },
+          }
+        )
+        await settle(o)
+        await choose("buyer, title")
+        fireEvent.click(
+          inWindow().getByRole("combobox", { name: "Order “buyer, title”" }),
+          { detail: 0 }
+        )
+        await later()
+        expect(
+          [...document.querySelectorAll('[role="option"]')].map(
+            (one) => one.textContent
+          )
+        ).toContain("title: by name, A to Z")
+      })
+
+      // Мутація: назву додаткового беруть повз права.
+      it("a closed one is not named, and can be taken out", async () => {
+        const o = open(
+          ENTRY,
+          undefined,
+          {},
+          {
+            settings: {
+              ...reportVariantSettings(BY_CLIENT),
+              parts: [
+                { rows: [{ field: CLIENT, with: [{ field: BUYER_PATH }] }] },
+              ],
+            },
+          }
+        )
+        rights.denied = "Catalog.Buyer"
+        await settle(o)
+        await choose("Client, Unavailable field")
+        expect(beside()).toEqual(["Take “Unavailable field” out of the row"])
+        fireEvent.click(
+          pane().querySelector<HTMLElement>('[data-part="remove-beside"]')!
+        )
+        await later()
+        expect(tree().at(-1)).toBe("    Client")
+      })
     })
 
     it("another field in the place of one keeps what stands inside it", async () => {

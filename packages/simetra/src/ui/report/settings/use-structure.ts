@@ -104,12 +104,11 @@ export function useStructureFaces(
         const isGone = fields.map(isUnnamed)
         // Знак — першого: рядок стоїть на його місці.
         const choice = isGone[0] ? undefined : choices.find(fields[0]!)
+        const titles = nodeTitles(of, item.field, options).map((title, i) =>
+          isGone[i] ? message("report.goneAccess") : title
+        )
         return {
-          name: nodeTitles(of, item.field, options)
-            .map((title, i) =>
-              isGone[i] ? message("report.goneAccess") : title
-            )
-            .join(", "),
+          ...{ name: titles.join(", "), fields: titles },
           sign:
             choice?.standard === undefined
               ? createElement(FieldSteps, { size: 15 })
