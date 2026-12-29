@@ -1,6 +1,7 @@
 import {
   canonicalize,
   loadSqlParser,
+  NUMBER_ASSIGN_FUNCTION,
   promotionRecordHash,
   type SqlParser,
 } from "simetra/compiler"
@@ -1089,7 +1090,7 @@ async function runAttempt(
   const carriers = block("carriers")
   if (carriers.length > 0) {
     phase("carriers")
-    await runCarrierSteps(tx, carriers, parse, (id) => phase("carriers", id))
+    await runCarrierBlock(tx, carriers, parse, (id) => phase("carriers", id))
   }
   // 11б. Блок `versions` (засів послідовності версій, епоха) — лише для
   // непорожнього блоку. Ці кроки пишуть версію з вимкненими тригерами, тож
@@ -1822,12 +1823,61 @@ async function requireOriginReplication(tx: ApplyTransaction): Promise<void> {
     throw stop("refused", "apply.replication-role", { value: session.role })
 }
 
+/** Таблиця й тригери, які крок вимикає й повертає (`triggerSql`). */
+type TriggerTarget = Pick<DataTable, "after" | "triggers">
+
+const NUMBER_ASSIGN_SQL = `
+select n.nspname::text as schema, c.relname::text as "table",
+  t.tgname::text as name, t.tgenabled::text as enabled
+from pg_catalog.pg_trigger t
+join pg_catalog.pg_class c on c.oid = t.tgrelid
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+join pg_catalog.pg_proc p on p.oid = t.tgfoid
+join pg_catalog.pg_namespace f on f.oid = p.pronamespace
+where f.nspname = $1 and p.proname = $2
+  and not t.tgisinternal and t.tgenabled in ('O', 'A')
+  and exists (
+    select from pg_catalog.json_to_recordset($3::pg_catalog.json) as x(schema text, name text)
+    where x.schema = n.nspname and x.name = c.relname
+  )
+order by n.nspname, c.relname, t.tgname
+`
+
+/**
+ * Увімкнені тригери призначення номера на таблицях, які пише технічний
+ * `UPDATE` застосування — кроки копій носіїв і заповнення `NULL` (спека промоції
+ * §7.2). Їх вимикають і повертають у прочитаному режимі (`triggerSql`): номер
+ * рядкові дає запис застосунку, а не крок плану. За функцією, а не за назвою
+ * тригера: назва довгої таблиці скорочена.
+ */
+async function readNumberAssign(
+  tx: ApplyTransaction,
+  tables: readonly { schema: string; name: string }[]
+): Promise<TriggerTarget[]> {
+  if (tables.length === 0) return []
+  const rows = await tx.query<{
+    schema: string
+    table: string
+    name: string
+    enabled: "O" | "A"
+  }>(NUMBER_ASSIGN_SQL, [
+    NUMBER_ASSIGN_FUNCTION.schema,
+    NUMBER_ASSIGN_FUNCTION.name,
+    JSON.stringify(tables.map(({ schema, name }) => ({ schema, name }))),
+  ])
+  return rows.map(({ schema, table, name, enabled }) => ({
+    after: { schema, table, key: "" },
+    triggers: [{ name, enabled }],
+  }))
+}
+
 /**
  * Кроки копій носіїв (спека промоції §7.2) — лише під `row_security = off`: під
  * `FORCE ROW LEVEL SECURITY` власник без `BYPASSRLS` інакше оновив би лише
  * рядки, які пропускають політики, і тихо лишив би решту без копій; з `off`
  * Postgres такий оператор відхиляє гучно. Не `DATA_SETTINGS`: крок нічого не
- * обчислює й не приводить, а тригери не вимикаються (тригер носіїв
+ * обчислює й не приводить, а тригери, крім призначення номера
+ * (`readNumberAssign`), не вимикаються (тригер носіїв
  * перевиводить ту саму копію, `contentChangeCondition` придушує механіку й
  * підписки), тож закріплений `search_path` зламав би тіло дослівного чи
  * прийнятого тригера, що називає об'єкти без схеми. Експорт — для DB-тесту.
@@ -1842,6 +1892,34 @@ export async function runCarrierSteps(
   await withLocalSettings(tx, CARRIER_STEP_SETTINGS, () =>
     runSteps(tx, steps, parse, onStep)
   )
+}
+
+/**
+ * Блок `carriers`: призначення номера вимкнено на всіх таблицях його кроків,
+ * зокрема на тих, які пише тригер поширення (`CarrierBackfillStatement`), —
+ * до першого кроку й до кінця блоку. Вмикається після `SET CONSTRAINTS`, бо
+ * `ALTER TABLE` з відкладеними подіями на таблиці падає `55006`.
+ */
+async function runCarrierBlock(
+  tx: ApplyTransaction,
+  steps: readonly PlanStep[],
+  parse: SqlParser,
+  statement: (id: string) => void
+): Promise<void> {
+  const disabled: { step: PlanStep; target: TriggerTarget }[] = []
+  // Уже вимкнений тригер читання не бачить, тож спільна таблиця двох кроків
+  // дає одну пару `DISABLE` — `ENABLE`
+  for (const step of steps)
+    for (const target of await readNumberAssign(tx, step.lockedTables)) {
+      for (const sql of triggerSql(target, false))
+        await stepQuery(tx, step, sql)
+      disabled.push({ step, target })
+    }
+  await runCarrierSteps(tx, steps, parse, statement)
+  if (disabled.length === 0) return
+  await constraintsNow(tx, "steps")
+  for (const { step, target } of disabled)
+    for (const sql of triggerSql(target, true)) await stepQuery(tx, step, sql)
 }
 
 /**
@@ -1860,7 +1938,7 @@ async function runVersionSteps(
 ): Promise<void> {
   const disabled: {
     step: PlanStep
-    target: Pick<DataTable, "after" | "triggers">
+    target: TriggerTarget
   }[] = []
   for (const step of steps) {
     const table = step.lockedTables[0]
@@ -1950,7 +2028,9 @@ async function runEngineBlock(
  * - живі тригери таблиці читаються тут, а не з плану: попередні кроки блоку
  *   створюють і знімають тригери, тож рівність «план = живе» дала б хибну
  *   відмову. Вимикаються лише показані тригери користувача
- *   (`backfillTriggers`);
+ *   (`backfillTriggers`) і призначення номера (`readNumberAssign`) — лише на
+ *   власній таблиці: поширення копій заповнення не запускає, бо носій прав —
+ *   посилання на об'єкт, а такий реквізит default не має;
  * - `UPDATE` — під `BACKFILL_SETTINGS`: роль бачить усі рядки або дає гучне
  *   `42501`, а не тихо лишає `NULL`;
  * - на кроці з дозволом рядків не більше, ніж план показав: згода власника
@@ -1989,7 +2069,10 @@ async function runBackfill(
     })
   const target = {
     after: { schema: facts.table.schema, table: facts.table.name, key: "" },
-    triggers: checked.disable,
+    triggers: [
+      ...checked.disable,
+      ...(await readNumberAssign(tx, [facts.table])).flatMap((t) => t.triggers),
+    ],
   }
   for (const sql of triggerSql(target, false)) await stepQuery(tx, step, sql)
   const rows = await withLocalSettings(tx, BACKFILL_SETTINGS, async () => {

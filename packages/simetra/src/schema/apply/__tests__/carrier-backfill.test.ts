@@ -322,6 +322,28 @@ describe("carrierBackfillSteps", () => {
     ])
   })
 
+  // Копії нижчих рівнів для плану живі, тож своїх кроків не мають, а пише їх
+  // тригер поширення — рівень за рівнем: раннер вимикає на них призначення
+  // номера, і замок для цього береться наперед
+  it("a step locks every table the propagation trigger writes after it", async () => {
+    const physical = (await compileRights(withRoles(containerChain()))).model!
+      .physical
+    const steps = carrierBackfillSteps(
+      physical,
+      [
+        {
+          table: { schema: "public", name: "task_comment" },
+          columns: ["task_id_project_id"],
+          overwrites: [],
+        },
+      ],
+      0
+    )
+    expect(steps.map((s) => s.lockedTables.map((t) => t.name))).toEqual([
+      ["task_comment", "task", "note", "reply"],
+    ])
+  })
+
   it("no steps without pending copies", async () => {
     const physical = (await compileRights(policyDomain())).model!.physical
     expect(carrierBackfillSteps(physical, [], 0)).toEqual([])
