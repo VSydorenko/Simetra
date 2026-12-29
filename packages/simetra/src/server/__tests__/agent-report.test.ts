@@ -405,6 +405,7 @@ describe("refusals", () => {
     [LIMIT_REASONS.reportSameField, "Remove one of the two"],
     [LIMIT_REASONS.reportComputedFields, "at most 4"],
     [LIMIT_REASONS.reportComputedHost, "Remove the field"],
+    [LIMIT_REASONS.reportComputedObjects, "at most 5000 records"],
     [LIMIT_REASONS.reportCrossings, "a branch of `cols` or a part"],
     [LIMIT_REASONS.tooManyGroups, "remove a field there"],
   ])("%s says what to change", async (reason, hint) => {

@@ -93,8 +93,15 @@ import {
   type ReadPlan,
   type ReadStatementRunner,
 } from "./read"
-import { prepareReport } from "./report"
-import { documentMoments, judgeReport, reportMoments } from "./report-access"
+import { prepareReport, type ResolvedReport } from "./report"
+import {
+  documentMoments,
+  judgeReport,
+  reportMoments,
+  type ReportAccess,
+  type ReportMoments,
+} from "./report-access"
+import { reportModuleOf, withComputedValues } from "./report-computed"
 import { reportResult } from "./report-result"
 import {
   ANONYMOUS_SNAPSHOT,
@@ -692,18 +699,21 @@ function checkedKind(session: SessionClaims): "user" | "anonymous" {
  * Зайвий у мапі виконується, тож правила не губить. Подія `filling` звіряється
  * в обидва боки: без функції форма мовчки лишилась би порожньою, а функція без
  * оголошення ніколи не виконалась би. Так само поля звіту, які рахує код:
- * `checkReportModule`. Вертає лише модулі об'єктів: хуки фази шукають тут.
+ * `checkReportModule`. Модулі об'єктів і звітів вертає нарізно: хуки фази шукають
+ * лише серед перших.
  */
 function checkModules(
   catalog: RuntimeCatalog,
   modules: ObjectModules
-): RuntimeState["objectModules"] {
+): Pick<RuntimeState, "objectModules" | "reportModules"> {
   const reports = catalog.reports ?? []
   for (const report of reports) checkReportModule(report, modules)
   const names = new Set(reports.map(reportName))
-  const own = Object.fromEntries(
-    Object.entries(modules).filter(([name]) => !names.has(name))
-  ) as RuntimeState["objectModules"]
+  const given = (isOfReport: boolean) =>
+    Object.fromEntries(
+      Object.entries(modules).filter(([name]) => names.has(name) === isOfReport)
+    )
+  const own = given(false) as RuntimeState["objectModules"]
   for (const [name, module] of Object.entries(own)) {
     if (!catalog.objects.some((o) => `${o.kind}.${o.name}` === name)) {
       throw new Error(
@@ -751,7 +761,10 @@ function checkModules(
             `Add { "event": "filling" } to "events" of "${name}" and generate the catalogs, or remove the function. [object-modules.filling-undeclared]`
     )
   }
-  return own
+  return {
+    objectModules: own,
+    reportModules: given(true) as RuntimeState["reportModules"],
+  }
 }
 
 /**
@@ -807,7 +820,7 @@ function checkReportModule(
     throw new Error(
       `objectModules: the module of "${name}" computes "${extra}", and the report has no such field with computed. ` +
         "A function runs only for a field the metadata declares. " +
-        `Declare { "name": "${extra}", "computed": { "of": ["<dimension>"], "type": { … } } } in fields of "${name}" and generate the catalogs, or remove the function. [object-modules.report-field-undeclared]`
+        `Add { "name": "${extra}", "computed": { "of": ["<dimension>"], "type": { … } } } to fields of "${name}" and generate the catalogs, or remove the function. [object-modules.report-field-undeclared]`
     )
 }
 
@@ -1063,7 +1076,10 @@ export async function createCommandRuntime(
     structuredClone(runtimeCatalogSchema.parse(options.catalog))
   )
   const modules = options.objectModules ?? {}
-  const objectModules = modules === "none" ? {} : checkModules(catalog, modules)
+  const checked =
+    modules === "none"
+      ? { objectModules: {}, reportModules: undefined }
+      : checkModules(catalog, modules)
   const maxAttempts = limitSchema.parse(options.maxAttempts) ?? 3
   const maxDepth = limitSchema.parse(options.maxDepth) ?? 8
   const readTimeout =
@@ -1090,7 +1106,7 @@ export async function createCommandRuntime(
   const state = await inCall(
     sink,
     () =>
-      start(options.database, options, catalog, objectModules, {
+      start(options.database, options, catalog, checked, {
         maxAttempts,
         maxDepth,
         maxBatch,
@@ -1134,7 +1150,7 @@ async function start(
   database: CommandDatabase,
   options: Pick<CommandRuntimeOptions, "defer" | "readFallback">,
   catalog: RuntimeCatalog,
-  objectModules: RuntimeState["objectModules"],
+  modules: Pick<RuntimeState, "objectModules" | "reportModules">,
   limits: Limits
 ): Promise<RuntimeState> {
   const roles = {
@@ -1160,7 +1176,7 @@ async function start(
   const state: RuntimeState = {
     database,
     catalog,
-    objectModules,
+    ...modules,
     defer: options.defer,
     ...limits,
     readRoles: {
@@ -2035,7 +2051,8 @@ async function readParts(
 /**
  * Звіт (спека звітів §5.4 «Виконання»): та сама оболонка, роль, бюджет і подія
  * журналу, що в {@link readParts}. Суд, моменти періоду й числа — один знімок;
- * кожен наступний оператор над ним іде тут же, до кінця тіла.
+ * кожен наступний оператор над ним іде тут же, до кінця тіла. Поле, яке рахує код
+ * застосунку, міняє лише режим оболонки: код потребує кадру, годинника й відкату.
  */
 async function report(
   state: RuntimeState,
@@ -2049,33 +2066,50 @@ async function report(
   const role = readRoleFor(state, session)
   const resolved = prepareReport(state.catalog, checkedKind(session), request)
   if ("error" in resolved) throw new CommandFailure(resolved.error)
-  const result = await inTransaction(
-    state,
-    "snapshot",
-    { claims, role },
-    async ({ send }) => {
-      const run: ReadStatementRunner = async (statement, target) =>
-        (await send(statement, { kind: "read", object: target })).rows
-      const access = await judgeReport(resolved, run)
-      if ("error" in access) return access
-      const moments = await reportMoments(state.catalog, resolved, access, run)
-      const documents = await documentMoments(
-        state.catalog,
-        resolved,
-        access,
-        moments,
-        run
-      )
-      return reportResult(
-        state.catalog,
-        resolved,
-        access,
-        moments,
-        documents,
-        run
-      )
-    }
-  ).then(valueOrThrow)
+  const { catalog } = state
+  /** Тіло звіту; `counted` дає ту саму форму зі значеннями полів із коду. */
+  const formed = async (
+    send: Send,
+    counted: (
+      access: ReportAccess,
+      moments: ReportMoments,
+      run: ReadStatementRunner
+    ) => Promise<ResolvedReport | { error: CommandError }>
+  ) => {
+    const run: ReadStatementRunner = async (statement, target) =>
+      (await send(statement, { kind: "read", object: target })).rows
+    const access = await judgeReport(resolved, run)
+    if ("error" in access) return access
+    const moments = await reportMoments(catalog, resolved, access, run)
+    const documents = await documentMoments(
+      catalog,
+      resolved,
+      access,
+      moments,
+      run
+    )
+    const whole = await counted(access, moments, run)
+    if ("error" in whole) return whole
+    return reportResult(catalog, whole, access, moments, documents, run)
+  }
+  const config = { claims, role }
+  const module = reportModuleOf(state, resolved)
+  const result = valueOrThrow(
+    module === undefined
+      ? await inTransaction(state, "snapshot", config, ({ send }) =>
+          formed(send, async () => resolved)
+        )
+      : await inTransaction(state, "codeSnapshot", config, (tx) => {
+          tx.act =
+            typeof session.act?.sub === "string"
+              ? { sub: session.act.sub }
+              : undefined
+          tx.actClaim = hasActClaim(claims)
+          return formed(tx.send, (access, moments, run) =>
+            withComputedValues(tx, module, resolved, access, moments, run)
+          )
+        })
+  )
   // Відмова без помилки бази транзакції не рве, як і в частини читання.
   if ("error" in result) throw new CommandFailure(result.error)
   return result

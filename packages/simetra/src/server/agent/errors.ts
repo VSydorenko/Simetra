@@ -6,7 +6,9 @@ import {
   LIMIT_REASONS,
   POSTING_IN_PROGRESS,
   RECORD_KEY_TAKEN,
+  REPORT_COMPUTED_FAILED,
   REPORT_COMPUTED_FIELDS_MAX,
+  REPORT_COMPUTED_OBJECTS_MAX,
   SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
@@ -206,6 +208,17 @@ const EXACT_HINTS: readonly {
       reason: LIMIT_REASONS.reportComputedHost,
     },
     hint: "The code of the application computes the field at the place named in `path`, and this host does not run that code (report-computed-host). Remove the field from the settings, or ask the user to open the report in the application.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.reportComputedObjects,
+    },
+    hint: `The code of the application computes the field at the place named in \`path\` for at most ${REPORT_COMPUTED_OBJECTS_MAX} records, and the report has more (report-computed-objects). Filter the report by the object the field belongs to or by its attributes, or remove the field. A filter by the field itself or a shorter period does not lower this number.`,
+  },
+  {
+    where: { code: "command.internal", reason: REPORT_COMPUTED_FAILED },
+    hint: "The code of the application failed to compute the field at the place named in `path` (report-computed-failed). The settings are right: remove the field to get the report without it, and tell the user that the developer must correct its function.",
   },
   {
     where: {
