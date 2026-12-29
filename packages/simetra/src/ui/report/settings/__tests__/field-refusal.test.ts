@@ -42,7 +42,8 @@ const words = (
   insert: Parameters<typeof fieldRefusal>[2],
   field: string,
   fields: readonly string[],
-  filtered: readonly string[] = []
+  filtered: readonly string[] = [],
+  ordered: readonly string[] = []
 ) => {
   const parts = withKeys([{ rows: rows(...fields) }])
   const settings = {
@@ -51,6 +52,7 @@ const words = (
     filters: filtered.map((attribute) => ({
       where: { attribute, op: "eq" as const, value: "x" },
     })),
+    order: ordered.map((by) => ({ by, direction: "asc" as const })),
   } as ReportSettings
   const keys = fields.map((_, i) =>
     structureKeyAt(parts, ["parts", 0, "rows", i, "field"])
@@ -84,4 +86,15 @@ it("a field already taken may be taken again, and put instead of another", () =>
     /^report\.computedFields/
   )
   expect(words(at(0), "inside", second!, FOUR)).toBeUndefined()
+})
+
+// Мутація: судять настройки до зведення — порядок за замінюваним полем лишився б.
+it("«Instead» judges the settings the replacement leaves: an order by the replaced field goes", () => {
+  expect(words(at(0), "instead", fifth!, FOUR, [], [first!])).toBeUndefined()
+})
+
+// Мутація: лічать місця за межею, а не те, чи поле вже взяте.
+it("a field already in the settings is taken also when they are over the limit", () => {
+  // Узяте п'яте, поставлене першим, зробило б зайвим поле з двома місцями.
+  expect(words(at(0), "above", fifth!, FOUR, [fourth!, fifth!])).toBeUndefined()
 })

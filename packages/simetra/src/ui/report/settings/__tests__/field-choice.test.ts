@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "vitest"
 import {
   fieldChoices,
+  isThrough,
   searchFields,
   type FieldChoiceOptions,
 } from "../field-choice"
@@ -213,6 +214,18 @@ describe("a field computed by code", () => {
     expect(titles(manager)).toEqual(["Post", "Department+", "SCORE"])
     expect(titles(childrenOf(manager[1]!))).toEqual(["Head"])
     expect(client.filter(({ isComputed }) => isComputed)).toHaveLength(2)
+    // Значення стоїть за посиланням, як реквізит: «крім» про це попереджає.
+    expect(isThrough(client[3]!)).toBe(true)
+  })
+
+  it("stands at the very place `of` names, not at another way to the same object", () => {
+    const { roots, childrenOf } = choices({}, CODE, OBJECTS, [
+      ...DIMENSIONS,
+      { ...ref("Payer", "client"), role: "dimension" },
+    ])
+    const payer = childrenOf(roots.find(({ title }) => title === "Payer")!)
+    expect(titles(payer)).toEqual(["City", "Manager+", "pair"])
+    expect(titles(childrenOf(payer[1]!))).toEqual(["Post", "Department+"])
   })
 
   it("is found by its title and its way, and by the settings that name it", () => {

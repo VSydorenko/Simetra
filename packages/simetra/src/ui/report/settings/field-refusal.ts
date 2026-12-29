@@ -1,6 +1,7 @@
 import {
   LIMIT_REASONS,
   reportComputedBeyond,
+  reportComputedPlaces,
   reportIsComputed,
   type ReportSettings,
 } from "simetra/model"
@@ -8,6 +9,7 @@ import type { TextOptions } from "simetra/ui/model"
 import type { useTexts } from "../../messages"
 import { computedRefusal } from "../computed-refusal"
 import type { ReportOf } from "../report-fields"
+import { setStructure, type SettingsDraft } from "./settings-draft"
 import {
   structureOf,
   structureRefusal,
@@ -37,7 +39,9 @@ export function fieldRefusal(
   if (why === undefined)
     return computedLimit(
       settings,
-      { ...settings, parts: next.parts },
+      // Та сама вставка, що й по «Вибрати»: порядок за полем, якого не стало,
+      // вона прибирає. Решти чернетки вона не читає.
+      setStructure({ settings } as SettingsDraft, next).settings,
       field,
       message,
       of,
@@ -59,8 +63,8 @@ export function fieldRefusal(
 
 /**
  * Why `next` settings have more fields worked out by code than a report takes, in
- * words that name the taken `field`; `undefined` — the field adds none, so a
- * field already in the report may be taken again or put instead of another.
+ * words that name the taken `field`; `undefined` — the settings are within the
+ * limit, or the field already stands in them: it may be taken again.
  */
 export function computedLimit(
   settings: ReportSettings,
@@ -73,8 +77,10 @@ export function computedLimit(
   const isComputed = reportIsComputed(of.report)
   if (
     !isComputed(field.field) ||
-    reportComputedBeyond(next, isComputed).length <=
-      reportComputedBeyond(settings, isComputed).length
+    reportComputedPlaces(settings, isComputed).some(
+      ({ ref }) => ref === field.field
+    ) ||
+    reportComputedBeyond(next, isComputed).length === 0
   )
     return undefined
   // Суд вказує на перше зайве місце за деревом, а воно буває чужим: слова — про
