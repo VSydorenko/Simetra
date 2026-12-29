@@ -69,8 +69,8 @@ import {
 import { planDerivedColumns } from "./derived-columns"
 import {
   appliedNumbering,
+  autonumberedTables,
   legacyNumberingDrops,
-  numberingBackfillRefusals,
   numberingSteps,
   type AppliedNumbering,
 } from "./numbering-steps"
@@ -1413,8 +1413,9 @@ export async function buildPlan(
   })
   if (!seeded.ok) return refused([...diagnostics, ...seeded.diagnostics])
   // 7а′. Кроки нумерації (`docs/architecture/numbering.md` «План застосування»)
-  // — після кроків двигуна й до копій носіїв, `versions` і засіву: реєстр і
-  // лічильник мусять бути готові до кроків, що оновлюють рядки. Знімок marker
+  // — після кроків двигуна й до копій носіїв, `versions` і засіву: засів
+  // вставляє рядки й бере номери, тож реєстр і лічильник мусять бути готові до
+  // нього. Знімок marker
   // читається лише для порівняння контрактів
   const numbering = numberingSteps({
     model,
@@ -1430,13 +1431,7 @@ export async function buildPlan(
     ),
     offset: planSteps.length,
   })
-  const numberingRefusals = numberingBackfillRefusals(
-    planSteps,
-    numbering.seededTables
-  )
-  if (numberingRefusals.length > 0)
-    return refused([...diagnostics, ...numberingRefusals])
-  const withNumbering = [...planSteps, ...numbering.steps]
+  const withNumbering = [...planSteps, ...numbering]
   // 7а. Кроки даних нових копій носіїв (`docs/architecture/rights.md` «Копії
   // носіїв», спека промоції §7.2) — після кроків двигуна, що створюють
   // колонки-копії: копію звіряємо зі знімком marker, а не з живою колонкою
@@ -1451,6 +1446,7 @@ export async function buildPlan(
           : undefined,
         createdByPlan(engineActions)
       ),
+      autonumberedTables(model),
       withNumbering.length
     ),
   ]
@@ -1980,13 +1976,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     ),
     offset: planSteps.length,
   })
-  const numberingRefusals = numberingBackfillRefusals(
-    planSteps,
-    numbering.seededTables
-  )
-  if (numberingRefusals.length > 0)
-    return refused([...withClone, ...numberingRefusals])
-  const withNumbering = [...planSteps, ...numbering.steps]
+  const withNumbering = [...planSteps, ...numbering]
 
   // Кроки даних нових копій носіїв (`docs/architecture/rights.md` «Копії
   // носіїв») — після наміру й двигуна, у нових іменах: знімок marker — у
@@ -2009,6 +1999,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
           return { schema, name }
         }
       ),
+      autonumberedTables(c.model),
       withNumbering.length
     ),
   ]

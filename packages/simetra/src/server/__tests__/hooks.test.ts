@@ -99,9 +99,9 @@ const rightsRolePhase = (id = OTHER, code = "R") => [
   context("administerRights", "rights_role", id),
   call("rights_role_save", SAVE, [JSON.stringify({ id, code }), null, null]),
 ]
-const readOf = (table: string, id: string) => ({
+const readOf = (table: string, id: string, columns = ["code"]) => ({
   text:
-    `SELECT to_jsonb(t.*)::text AS row FROM "public"."${table}" t` +
+    `SELECT jsonb_build_object(${["id", "version", ...columns].map((c) => `'${c}', t."${c}"`).join(", ")})::text AS row FROM "public"."${table}" t` +
     ' WHERE t."id" = $1::uuid LIMIT 1',
   params: [id],
 })
@@ -1727,7 +1727,13 @@ describe("depth and queue", () => {
     expect(db.calls).toEqual([
       ...OPEN,
       admitCreate("client"),
-      readOf("link", OTHER),
+      readOf("link", OTHER, [
+        "code",
+        "region_id",
+        "backup_id",
+        "ghost_id",
+        "archive_id",
+      ]),
       {
         text:
           `SELECT jsonb_build_object('id', t."id", 'version', t."version", 'code', t."code")::text` +

@@ -2115,20 +2115,6 @@ describe("messages catalog", () => {
     )
   })
 
-  it("plan.numbering-backfill names the step, the column and the table", () => {
-    const d = diagnostic("plan.numbering-backfill", "", "", {
-      step: "s3",
-      column: "region",
-      table: "public.item",
-    })
-    expect(d.message).toContain(
-      "Step s3 fills the NULL values of column region of public.item"
-    )
-    expect(d.hint).toBe(
-      "No plan was written. Apply the change in two steps: first the numbering change, then the change that makes the column NOT NULL."
-    )
-  })
-
   it("plan.update-of-narrowed names the trigger, the table and the columns", () => {
     const d = diagnostic("plan.update-of-narrowed", "", "", {
       trigger: "items_price",

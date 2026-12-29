@@ -445,8 +445,8 @@ describe("search fields: the column is not an entity field", () => {
     const save = model.sqlUnits.find((u) =>
       u.identity.startsWith(`function:public.${TICKET_TABLE}_save(`)
     )!
-    expect(save.sql).toMatch(
-      /v_result := \(to_jsonb\(v_row\) - 'description_search'\)/
-    )
+    const result = /v_result := (.*);/.exec(save.sql)![1]!
+    expect(result).toContain("'description', v_row.description")
+    expect(result).not.toContain("description_search")
   })
 })

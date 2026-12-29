@@ -96,6 +96,7 @@ export {
 export { folderLinesNames, hierarchyNames } from "./hierarchy-units"
 export { languageStateNames } from "./language-state-units"
 export {
+  NUMBER_ASSIGN_FUNCTION,
   numberingArgsFit,
   numberingKindOf,
   numberedTables,

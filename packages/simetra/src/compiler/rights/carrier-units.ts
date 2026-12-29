@@ -562,7 +562,45 @@ export interface CarrierBackfillStatement {
   source: QualifiedName
   /** Колонки-копії, які пише оператор: за ними план вирішує клас кроку. */
   columns: string[]
+  /** Інші таблиці, які після оператора пише тригер поширення. */
+  propagated: QualifiedName[]
   sql: string
+}
+
+/**
+ * Таблиці, до яких доходить поширення від запису колонок `columns` у `from`:
+ * тригер пише всі копії зв'язку, щойно змінилась прочитана ним колонка, і
+ * власна зміна залежної таблиці запускає наступний рівень. Своїх кроків ці
+ * таблиці можуть не мати: копія, чиє джерело не змінилось, для плану жива,
+ * хоча значення джерела стає іншим.
+ */
+function propagatedTables(
+  links: readonly CarrierLink[],
+  from: CarrierLink["table"],
+  columns: readonly string[]
+): QualifiedName[] {
+  const written = new Map([[tableKey(from), new Set(columns)]])
+  const reached = new Map<string, QualifiedName>()
+  const queue = [tableKey(from)]
+  for (const key of queue) {
+    const changed = written.get(key)!
+    for (const link of links) {
+      if (tableKey(link.source) !== key) continue
+      if (!link.copies.some((c) => changed.has(c.column))) continue
+      const to = tableKey(link.table)
+      const seen = written.get(to) ?? new Set<string>()
+      const fresh = link.copies.filter((c) => !seen.has(c.name))
+      if (fresh.length === 0) continue
+      for (const c of fresh) seen.add(c.name)
+      written.set(to, seen)
+      if (to !== tableKey(from))
+        reached.set(to, { schema: link.table.schema, name: link.table.name })
+      queue.push(to)
+    }
+  }
+  return [...reached.entries()]
+    .sort(([a], [b]) => compareStrings(a, b))
+    .map(([, table]) => table)
 }
 
 /**
@@ -612,7 +650,8 @@ export function carrierBackfillStatements(
       }
     }
   }
-  const backfills = carrierLinks(physical)
+  const links = carrierLinks(physical)
+  const backfills = links
     .map((link) => {
       const columns = wanted.get(tableKey(link.table))
       return {
@@ -668,6 +707,11 @@ export function carrierBackfillStatements(
       table: { schema: link.table.schema, name: link.table.name },
       source: { schema: link.source.schema, name: link.source.name },
       columns: copies.map((c) => c.name),
+      propagated: propagatedTables(
+        links,
+        link.table,
+        copies.map((c) => c.name)
+      ),
       sql:
         `UPDATE ${relation(link.table)} AS d SET (${copies.map((c) => q(c.name)).join(", ")}) = ` +
         `(SELECT ${copies.map((c) => `s.${q(c.column)}`).join(", ")} ${from}) ` +

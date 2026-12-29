@@ -14,7 +14,6 @@ import {
   conditionLeaves,
   isPlainObject,
   jsonbBuildObject,
-  rowWithoutSearch,
   knownFormAllowed,
   knownSchema,
   metadataRefSchema,
@@ -202,38 +201,14 @@ function attributePairs(
 }
 
 /**
- * Рядок картки — та сама форма, що й результат ядра (`to_jsonb` і
- * `numeric`/`bigint` текстом, ADR-0065), тож декодує його той самий декодер
- * шапки. Картка віддає й ліниві колонки.
+ * Рядок картки — та сама форма, що й результат ядра (колонки моделі без
+ * нормалізованих колонок пошуку, `numeric`/`bigint` текстом, ADR-0065), тож
+ * декодує його той самий декодер шапки. Картка віддає й ліниві колонки. Перелік
+ * явний: запасний шлях іде під роллю команд, якій видно й колонку поза моделлю,
+ * а роль користувача на цілий рядок права може не мати.
  */
 function cardProjection(object: RuntimeObject): string {
-  return rowProjection(object.attributes)
-}
-
-/**
- * Проєкція рядка картки за описами реквізитів: `to_jsonb(t.*)` таблиці об'єкта
- * без нормалізованих колонок пошуку. Джерела регістра — інша проєкція
- * ({@link sourceRowProjection}): функція з однією колонкою для `to_jsonb`
- * скалярна.
- */
-function rowProjection(attributes: readonly RuntimeAttribute[]): string {
-  const text = attributes.flatMap((a) => {
-    const cast = textCast(a)
-    return cast === undefined ? [] : [pairOf(a.column, cast)]
-  })
-  // Нормалізовані колонки пошуку — не поля: картка знімає їх тим самим
-  // правилом, що й результат ядра.
-  const json = rowWithoutSearch(
-    "to_jsonb(t.*)",
-    attributes.flatMap((a) =>
-      a.search === undefined ? [] : [{ name: a.search }]
-    )
-  )
-  // Приведень буває понад 50 — шматки, як у списку: інакше понад 100
-  // аргументів `jsonb_build_object`.
-  return text.length === 0
-    ? `${json}::text`
-    : `(${json} || ${jsonbBuildObject(text)})::text`
+  return objectProjection(object, true)
 }
 
 /**
@@ -243,12 +218,15 @@ function rowProjection(attributes: readonly RuntimeAttribute[]): string {
  * приведенням. Ключі ті самі, що в картки, тож декодер один.
  */
 function listProjection(object: RuntimeObject): string {
-  return `${jsonbBuildObject([
+  return objectProjection(object, false)
+}
+
+const objectProjection = (object: RuntimeObject, withLazy: boolean) =>
+  `${jsonbBuildObject([
     pairOf(object.key),
     pairOf(object.versionColumn),
-    ...attributePairs(object.attributes, "t"),
+    ...attributePairs(object.attributes, "t", withLazy),
   ])}::text`
-}
 
 // Позиція в `known` від нуля: `WITH ORDINALITY` рахує від одиниці.
 const KNOWN_POSITION = "simetra_known.simetra_known_position - 1"
@@ -317,9 +295,18 @@ function linesOf(section: RuntimeSection, limit: string): string {
   const correlated = parentKeyOf(section)
     .map(([column, target]) => `s.${ident(column)} = t.${ident(target)}`)
     .join(" AND ")
+  // Лише колонки моделі: `SELECT *` вимагав би права й на колонку поза нею.
+  const columns = [
+    section.key,
+    section.parent,
+    section.lineNumber,
+    ...section.attributes.flatMap((a) =>
+      a.pair === undefined ? [a.column] : [a.pair.typeColumn, a.column]
+    ),
+  ]
   return (
     `(SELECT coalesce(jsonb_agg(${lineProjection(section, "l")} ORDER BY l.${line}, l.${key}), '[]')` +
-    ` FROM (SELECT * FROM ${tableOf(section)} s WHERE ${correlated}` +
+    ` FROM (SELECT ${columns.map((c) => `s.${ident(c)}`).join(", ")} FROM ${tableOf(section)} s WHERE ${correlated}` +
     ` ORDER BY s.${line}, s.${key} LIMIT ${limit}) l)`
   )
 }

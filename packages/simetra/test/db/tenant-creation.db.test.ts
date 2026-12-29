@@ -37,6 +37,12 @@ import {
   setLocalSetting,
 } from "./connection"
 import {
+  OUTSIDE_COLUMN,
+  OUTSIDE_MARK,
+  addOutsideColumn,
+  wholeRowSql,
+} from "./outside-column.support"
+import {
   asOwnerLogin,
   assignmentRow,
   deploy,
@@ -323,6 +329,38 @@ describe("tenant creation: self-service with a required member attribute and the
       },
     ])
     expect(completed[2]).toEqual({ rows: [{ id: root }], rowCount: 1 })
+  })
+
+  it("answers with the root and member without a column outside the model", async () => {
+    const root = randomUUID()
+    const member = randomUUID()
+    const row = (table: string, id: string): CommandStep => ({
+      check: async (c) =>
+        (
+          await c.query(
+            `SELECT ${await wholeRowSql(c, table)} AS row, r.${OUTSIDE_COLUMN} AS mark FROM public.${table} r WHERE id = $1`,
+            [id]
+          )
+        ).rows[0],
+    })
+    const completed = succeeded(
+      await steps("creator", [
+        { check: (c) => addOutsideColumn(c, ORG, MEMBER) },
+        coreStep(ORG, { id: root }, MEMBER_VALUES, member),
+        row(ORG, root),
+        row(MEMBER, member),
+      ])
+    )
+    const [storedRoot, storedMember] = completed.slice(2) as {
+      row: object
+      mark: string
+    }[]
+    expect(storedRoot!.mark).toBe(OUTSIDE_MARK)
+    expect(storedMember!.mark).toBe(OUTSIDE_MARK)
+    expect(resultOf(completed, 1)).toEqual({
+      root: storedRoot!.row,
+      member: storedMember!.row,
+    })
   })
 
   it("appended typed row equals the live typed row", async () => {

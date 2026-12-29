@@ -282,6 +282,13 @@ interface Script {
   lost?: (label: string) => number
   /** Живі тригери користувача записуваної таблиці; типово немає. */
   triggers?: { name: string; enabled: string }[]
+  /** Увімкнені тригери призначення номера на таблицях бази; типово немає. */
+  numberAssign?: {
+    schema: string
+    table: string
+    name: string
+    enabled: string
+  }[]
   /** Не внутрішні тригери таблиці кроку заповнення; типово немає. */
   liveTriggers?: { name: string; enabled: string; definition: string }[]
   /** `rowCount` кроку заповнення; типово 2. */
@@ -378,6 +385,7 @@ function labelOf(sql: string): string | undefined {
   // і їхній фрагмент
   if (sql.includes("pg_get_triggerdef(t.oid) as definition"))
     return "live-triggers"
+  if (sql.includes("p.proname = $2")) return "number-assign"
   if (sql.includes("t.tgenabled::text as enabled")) return "triggers"
   if (sql.startsWith("WITH filled AS (UPDATE "))
     return `backfill ${/^WITH filled AS \(UPDATE (\S+)/.exec(sql)![1]!}`
@@ -516,6 +524,22 @@ function fakeDb(script: Script = {}) {
             }
             if (result !== "none")
               throw new ApplyDbError(JSON.stringify(result), "SIMFE")
+          }
+          if (label === "number-assign") {
+            const asked = JSON.parse(p![2] as string) as {
+              schema: string
+              name: string
+            }[]
+            // Як база: лише названі таблиці й лише ще не вимкнені тригери
+            return (script.numberAssign ?? []).filter(
+              (t) =>
+                asked.some(
+                  (a) => a.schema === t.schema && a.name === t.table
+                ) &&
+                !log.includes(
+                  `ALTER TABLE ${t.schema}.${t.table} DISABLE TRIGGER ${t.name}`
+                )
+            ) as unknown as R[]
           }
           const data = dataRows(label, script)
           if (data !== undefined) return data as R[]
@@ -1668,6 +1692,35 @@ describe("executePlan", () => {
       expect(seen["set-constraints"]![0]).toEqual(SESSION)
     })
 
+    // Спека промоції §7.2: заповнений рядок без номера його не дістає
+    it("disables the number assignment for the fill and restores its mode after SET CONSTRAINTS", async () => {
+      const { db, log } = fakeDb({
+        liveTriggers: [AUDIT],
+        numberAssign: [
+          { schema: "app", table: "t", name: "num_t", enabled: "A" },
+          { schema: "app", table: "other", name: "num_o", enabled: "O" },
+        ],
+      })
+      const outcome = await executePlan(db, target, withFill(), options)
+      expect(outcome).toMatchObject({ status: "committed" })
+      const update = filled(log)!
+      expect(
+        log
+          .slice(log.indexOf(setDefault.sql), log.indexOf(setNotNull.sql))
+          .filter(
+            (l) =>
+              / TRIGGER /.test(l) || l === "set-constraints" || l === update
+          )
+      ).toEqual([
+        "ALTER TABLE app.t DISABLE TRIGGER audit",
+        "ALTER TABLE app.t DISABLE TRIGGER num_t",
+        update,
+        "set-constraints",
+        "ALTER TABLE app.t ENABLE ALWAYS TRIGGER audit",
+        "ALTER TABLE app.t ENABLE ALWAYS TRIGGER num_t",
+      ])
+    })
+
     it("refuses an enabled trigger the plan did not show and fills nothing", async () => {
       const { db, log } = fakeDb({
         liveTriggers: [AUDIT, { ...AUDIT, name: "extra", enabled: "O" }],
@@ -2069,9 +2122,63 @@ describe("executePlan", () => {
       expect(log).not.toContain(carriers.sql)
     })
 
+    // Спека промоції §7.2: на час блоку вимкнено лише призначення номера — на
+    // кожній таблиці кроків, один раз; режим повертається той, що був, і лише
+    // після `SET CONSTRAINTS`
+    it("disables the number assignment for the block and restores its mode after SET CONSTRAINTS", async () => {
+      const table = (name: string) => ({ schema: "app", name })
+      const steps = [
+        { ...carriers, lockedTables: [table("c"), table("src")] },
+        step(`s${n + 1}`, "UPDATE app.d AS d SET y = NULL", {
+          origin: "carriers",
+          class: "dataStep",
+          lockClass: "shareRowExclusive",
+          lockedTables: [table("d"), table("c")],
+        }),
+      ]
+      const { db, log, params } = fakeDb({
+        numberAssign: [
+          { schema: "app", table: "c", name: "num_c", enabled: "A" },
+          { schema: "app", table: "d", name: "num_d", enabled: "O" },
+          { schema: "app", table: "other", name: "num_o", enabled: "O" },
+        ],
+      })
+      const outcome = await executePlan(
+        db,
+        target,
+        { ...withCarriers, steps: [intent, ...engineSteps, ...steps] },
+        options
+      )
+      expect(outcome).toMatchObject({ status: "committed" })
+      const from = log.indexOf(engineSteps.at(-1)!.sql) + 1
+      expect(
+        log
+          .slice(from)
+          .filter(
+            (l) =>
+              / TRIGGER /.test(l) ||
+              l === "set-constraints" ||
+              steps.some((s) => s.sql === l)
+          )
+      ).toEqual([
+        "ALTER TABLE app.c DISABLE TRIGGER num_c",
+        "ALTER TABLE app.d DISABLE TRIGGER num_d",
+        ...steps.map((s) => s.sql),
+        "set-constraints",
+        "ALTER TABLE app.c ENABLE ALWAYS TRIGGER num_c",
+        "ALTER TABLE app.d ENABLE TRIGGER num_d",
+        // Відкладене всього плану (фаза 13)
+        "set-constraints",
+      ])
+      expect(params["number-assign"]!.slice(0, 2)).toEqual([
+        "simetra",
+        "number_assign",
+      ])
+    })
+
     // Тригер носіїв перевиводить ту саму копію, а `contentChangeCondition`
-    // придушує механіку й підписки: вимикати нічого не треба
-    it("disables no triggers for carrier steps", async () => {
+    // придушує механіку й підписки: без нумерації вимикати нічого не треба
+    it("disables no triggers for carrier steps without a numbered table", async () => {
       const { db, log } = fakeDb()
       const outcome = await executePlan(db, target, withCarriers, options)
       expect(outcome).toMatchObject({ status: "committed" })

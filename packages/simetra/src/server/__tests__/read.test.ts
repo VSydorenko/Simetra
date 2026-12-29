@@ -145,15 +145,15 @@ const catalog = runtimeCatalogSchema.parse({
 })
 
 const FROM = `AS row FROM "public"."sample" t`
-const LIST =
-  `SELECT jsonb_build_object('id', t."id", 'version', t."version", ` +
+// Лінивих колонок тут немає, тож рядок картки й списку — той самий вираз.
+const ROW =
+  `jsonb_build_object('id', t."id", 'version', t."version", ` +
   `'code_col', t."code_col", 'count_col', t."count_col", ` +
   `'amount_col', t."amount_col"::text, 'bigs_col', t."bigs_col"::text[], ` +
   `'payload_col', t."payload_col", 'subject_type', t."subject_type", ` +
-  `'subject_col', t."subject_col", 'label_col', t."label_col")::text ${FROM}`
-const CARD =
-  `SELECT (to_jsonb(t.*) || jsonb_build_object('amount_col', t."amount_col"::text, ` +
-  `'bigs_col', t."bigs_col"::text[]))::text ${FROM}`
+  `'subject_col', t."subject_col", 'label_col', t."label_col")::text`
+const LIST = `SELECT ${ROW} ${FROM}`
+const CARD = LIST
 
 const statementOf = (query: unknown) => {
   const prepared = prepareRead(catalog, query)
@@ -180,7 +180,7 @@ async function execute(query: unknown, answers: Record<string, unknown>[][]) {
 }
 
 describe("prepareRead", () => {
-  it("a card reads the whole row by key", () => {
+  it("a card reads the named columns by key", () => {
     expect(statementOf({ object: ref, id: ID })).toEqual({
       text: `${CARD} WHERE t."id" = $1::uuid LIMIT 1`,
       params: [ID],
@@ -274,11 +274,15 @@ describe("prepareRead", () => {
 
   it("list omits a lazy text-encoded column, the card keeps it", () => {
     const listed = `jsonb_build_object('id', t."id", 'version', t."version", 'code_col', t."code_col")::text`
+    const card = listed.replace(
+      ")::text",
+      `, 'amount_col', t."amount_col"::text, 'blob_col', t."blob_col")::text`
+    )
     expect(statementOf({ object: LAZY, limit: 1 })).toMatchObject({
       text: `SELECT ${listed} ${FROM} ORDER BY t."id" LIMIT $1`,
     })
     expect(statementOf({ object: LAZY, id: ID })).toMatchObject({
-      text: `SELECT (to_jsonb(t.*) || jsonb_build_object('amount_col', t."amount_col"::text))::text ${FROM} WHERE t."id" = $1::uuid LIMIT 1`,
+      text: `SELECT ${card} ${FROM} WHERE t."id" = $1::uuid LIMIT 1`,
     })
   })
 
@@ -294,12 +298,15 @@ describe("prepareRead", () => {
     })
   })
 
-  it("a card with over 50 text casts projects them in chunks of 50 pairs", () => {
-    const pairs = wideColumns.map((c) => `'${c}', t."${c}"::text`)
+  it("a card with over 50 columns projects them in chunks of 50 pairs", () => {
+    const pairs = [
+      ...["id", "version"].map((c) => `'${c}', t."${c}"`),
+      ...wideColumns.map((c) => `'${c}', t."${c}"::text`),
+    ]
     expect(statementOf({ object: WIDE_TEXT, id: ID })).toMatchObject({
       text:
-        `SELECT (to_jsonb(t.*) || (jsonb_build_object(${pairs.slice(0, 50).join(", ")}) || ` +
-        `jsonb_build_object(${pairs.slice(50).join(", ")})))::text ${FROM} WHERE t."id" = $1::uuid LIMIT 1`,
+        `SELECT (jsonb_build_object(${pairs.slice(0, 50).join(", ")}) || ` +
+        `jsonb_build_object(${pairs.slice(50).join(", ")}))::text ${FROM} WHERE t."id" = $1::uuid LIMIT 1`,
     })
   })
 
@@ -522,6 +529,11 @@ describe("executeRead include", () => {
   const R1 = "77777777-7777-4777-8777-777777777777"
   const R2 = "88888888-8888-4888-8888-888888888888"
   const LINK_FROM = `AS row FROM "public"."link" t`
+  const LINK_CARD =
+    `jsonb_build_object('id', t."id", 'version', t."version", ` +
+    `'code', t."code", 'region_id', t."region_id", ` +
+    `'backup_id', t."backup_id", 'ghost_id', t."ghost_id", ` +
+    `'archive_id', t."archive_id")::text`
   const REGION =
     `SELECT jsonb_build_object('id', t."id", 'version', t."version", ` +
     `'code', t."code")::text AS row FROM "public"."region" t`
@@ -586,7 +598,7 @@ describe("executeRead include", () => {
     )
     expect(calls).toEqual([
       {
-        text: `SELECT to_jsonb(t.*)::text ${LINK_FROM} WHERE t."id" = $1::uuid LIMIT 1`,
+        text: `SELECT ${LINK_CARD} ${LINK_FROM} WHERE t."id" = $1::uuid LIMIT 1`,
         params: [ID],
         object: "Link",
       },
@@ -617,16 +629,16 @@ describe("tabular sections", () => {
     `'line_number', ${a}."line_number", 'qty_col', ${a}."qty_col", ` +
     `'firstOnly_col', ${a}."firstOnly_col", 'extra_col', ${a}."extra_col", ` +
     `'copy_id_col', ${a}."copy_id_col")`
+  const LINE_COLUMNS =
+    `s."id", s."parent_id", s."line_number", s."qty_col", ` +
+    `s."firstOnly_col", s."extra_col", s."copy_id_col"`
   const lineAgg = (table: string, corr: string, k: number) =>
     `(SELECT coalesce(jsonb_agg(${line("l")} ORDER BY l."line_number", l."id"), '[]')` +
-    ` FROM (SELECT * FROM "public"."${table}" s WHERE ${corr}` +
+    ` FROM (SELECT ${LINE_COLUMNS} FROM "public"."${table}" s WHERE ${corr}` +
     ` ORDER BY s."line_number", s."id" LIMIT $${k}) l)`
   const SINGLE = `s."parent_id" = t."id"`
   // Складений FK — кореляція за всіма колонками: інакше індекс `(org_id, parent_id)` не працює.
   const COMPOSITE = `s."org_id" = t."org_id" AND s."parent_id" = t."id"`
-  const CARD_HEAD =
-    `(to_jsonb(t.*) || jsonb_build_object('amount_col', t."amount_col"::text, ` +
-    `'bigs_col', t."bigs_col"::text[]))::text`
   const PAGE = (
     where: string,
     order = `t."line_number", t."id"`,
@@ -641,13 +653,13 @@ describe("tabular sections", () => {
     [
       "a card with every section",
       { object: ref, id: ID, tabularSections: true },
-      CARD_HEAD,
+      ROW,
       `jsonb_build_object('sample_lines', ${lineAgg("sample_lines", SINGLE, 2)})::text AS tabular FROM "public"."sample" t`,
     ],
     [
       "a card of a scoped owner",
       { object: SCOPED, id: ID, tabularSections: ["lines"] },
-      "to_jsonb(t.*)::text",
+      `jsonb_build_object('id', t."id", 'version', t."version", 'code_col', t."code_col")::text`,
       `jsonb_build_object('scoped_lines', ${lineAgg("scoped_lines", COMPOSITE, 2)})::text AS tabular FROM "public"."scoped" t`,
     ],
   ])("%s is one statement with a tabular column", (_, query, head, rest) => {
@@ -1314,7 +1326,7 @@ describe("conditional read with known", () => {
 })
 
 // Нормалізована колонка поля пошуку (спека П2 §5, «Поля пошуку») — не поле
-// рядка: картка знімає її з `to_jsonb(t)`, а список її не називає.
+// рядка: її не називають ні картка, ні список.
 describe("prepareRead: the normalized search column", () => {
   const SEARCHED = { kind: "Catalog" as const, name: "Searched" }
   const searched = runtimeCatalogSchema.parse({
@@ -1343,9 +1355,9 @@ describe("prepareRead: the normalized search column", () => {
     return renderKnown(prepared.plan, null).text
   }
 
-  it("the card drops it from the row", () => {
+  it("the card does not name it", () => {
     expect(read({ object: SEARCHED, id: ID })).toBe(
-      `SELECT (to_jsonb(t.*) - 'code_search')::text AS row FROM "public"."searched" t WHERE t."id" = $1::uuid LIMIT 1`
+      `SELECT jsonb_build_object('id', t."id", 'version', t."version", 'code_col', t."code_col", 'label_col', t."label_col")::text AS row FROM "public"."searched" t WHERE t."id" = $1::uuid LIMIT 1`
     )
   })
 
