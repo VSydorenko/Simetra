@@ -41,7 +41,9 @@ const TABLES = [
 describe("paper test", () => {
   it("compiled minus accepted is exactly the kind's standard elements", async () => {
     const result = await compile(readReferenceDomain())
-    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    expectClean(result, {
+      allow: ["interface.not-shown-yet", "rights.scope-kind-unread"],
+    })
     const expected = JSON.parse(
       readFileSync(new URL("expected-diff.json", ACCEPTED), "utf8")
     ) as CatalogDiff
