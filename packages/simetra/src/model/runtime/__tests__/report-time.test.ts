@@ -46,6 +46,7 @@ const refused = (
       isMeasure: (name) => Object.hasOwn(measures, name),
       componentsOf: (name) => measures[name]?.of ?? [],
       valueOf: (name) => measures[name]?.value,
+      isComputed: (name) => name.startsWith("computed"),
     }
   ).map(({ path, refusal }) => `${path.join(".")} ${refusal}`)
 
@@ -472,4 +473,35 @@ it.each<[ReportPeriodStep[], ReportPeriodStep | undefined]>([
   expect(finestPeriodStep([{}, ...steps.map((step) => ({ step }))])).toBe(
     finest
   )
+})
+
+describe("refusedReportSettings: fields computed by code", () => {
+  const rows = (...names: string[]) =>
+    names.map((name) => ({ field: `computed ${name}` }))
+
+  it("the fifth different one is refused at its place, whatever else is", () => {
+    expect(
+      refused({ parts: [{ rows: rows("a", "b", "c", "d") }] }, true)
+    ).toEqual([])
+    const [e] = rows("e")
+    const beside = { field: "client", with: [e!] }
+    const mixed = filters({
+      or: [
+        { attribute: "client", op: "isNull" },
+        { attribute: "receipt", op: "gt", value: "1" },
+      ],
+    })
+    expect(
+      refused(
+        {
+          parts: [{ rows: [...rows("a", "b", "c", "d", "a"), beside] }],
+          filters: mixed,
+        },
+        true
+      )
+    ).toEqual([
+      "parts.0.rows.5.with.0.field report-computed-fields",
+      "filters.0.where report-filter-mixed",
+    ])
+  })
 })

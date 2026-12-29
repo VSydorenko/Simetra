@@ -15,12 +15,9 @@ export { reportCellAttribute } from "./report-cell"
 export * from "./report-computed"
 export * from "./report-drill"
 export {
-  reportComputedBeyond,
-  reportComputedPlaces,
   reportIsComputed,
   reportMeasureFacts,
   reportSettingsRefusals,
-  type ReportComputedPlace,
   type ReportJudgeOptions,
   type ReportSettingsRefusal,
 } from "./report-judge"

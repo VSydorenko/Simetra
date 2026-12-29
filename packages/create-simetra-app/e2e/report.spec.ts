@@ -1217,6 +1217,77 @@ for (const width of [1280, 390])
     }
   })
 
+for (const width of [1280, 390])
+  test(`several fields in one row: added, formed, saved, taken out (${width} px)`, async ({
+    app,
+    browser,
+  }) => {
+    const context = await contextWithCookie(
+      browser,
+      app,
+      app.users.b.cookie,
+      width < 760 ? { hasTouch: true, isMobile: true } : {}
+    )
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(15_000)
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${app.origin}/reports/sales`)
+      await page.waitForSelector("html[data-hydrated]")
+      await choosePeriod(page, "01.03.2025", "31.12.2025")
+      const structure = structureOf(page)
+      const { window, choice } = structure
+      const settings = page.getByRole("button", { name: "Налаштування…" })
+      const apply = async () => {
+        await window.getByRole("button", { name: "Сформувати" }).click()
+        await expect(window).toHaveCount(0)
+      }
+      await settings.click()
+      await structure.withoutClient()
+      await structure.select("Товар")
+      await window.getByRole("button", { name: "Ще поле в цей рядок…" }).click()
+      await choice.getByRole("searchbox").fill("група товар")
+      await structure.take("Товар.Група")
+      await expect(structure.item("Товар, Група")).toBeVisible()
+      await apply()
+      // Гайка групи не має: порожнє поле того самого товару нічого не каже.
+      const PAIR = ["Болт, Метизи|31,000", "Гайка|17,000", "Разом|48,000"]
+      await expect.poll(() => lines(page)).toEqual(PAIR)
+
+      const more = async (item: string) => {
+        await page.getByRole("button", { name: "Інші дії зі звітом" }).click()
+        await page.getByRole("menuitem", { name: item, exact: true }).click()
+      }
+      await more("Зберегти як варіант…")
+      await page
+        .getByRole("textbox", { name: "Назва" })
+        .fill(`Товар із групою ${width}`)
+      await page.getByRole("button", { name: "Зберегти", exact: true }).click()
+      await expect(page.locator("[data-region=own-variant-name]")).toHaveCount(
+        0
+      )
+      await page.reload()
+      await page.waitForSelector("html[data-hydrated]")
+      await form(page)
+      await expect.poll(() => lines(page)).toEqual(PAIR)
+
+      await settings.click()
+      await structure.select("Товар, Група")
+      await window
+        .getByRole("button", { name: "Прибрати «Група» з рядка" })
+        .click()
+      await expect(structure.item("Товар")).toBeVisible()
+      await apply()
+      await expect
+        .poll(() => lines(page))
+        .toEqual(["Болт|31,000", "Гайка|17,000", "Разом|48,000"])
+      await more("Видалити варіант…")
+      await page.getByRole("button", { name: "Видалити", exact: true }).click()
+    } finally {
+      await context.close()
+    }
+  })
+
 /** Чистить за собою: збережений варіант бачать і сусідні перевірки. */
 for (const width of [1280, 390])
   test(`a field behind a reference: found, formed, saved, filtered by (${width} px)`, async ({

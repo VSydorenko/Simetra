@@ -10,7 +10,6 @@ import {
   parseExpression,
   refusedReportSettings,
   reportActingMeasures,
-  reportComputedBeyond,
   reportPlace,
   reportWritten,
   reportCellAttribute,
@@ -185,6 +184,7 @@ const REFUSAL_CODES: Record<ReportRefusalReason, Diagnostic["code"]> = {
   "report-blocks-balance": "report.blocks-balance",
   "report-filter-mixed": "report.filter-mixed",
   "report-columns-measure": "report.columns-measure",
+  "report-computed-fields": "report.computed-fields",
 }
 
 /** Чого звіт не дасть за налаштуваннями вірної форми: та сама відмова, що в запиті. */
@@ -196,6 +196,9 @@ function refusedDiagnostics(
 ): Diagnostic[] {
   const byName = new Map(report.measures.map((m) => [m.name, m]))
   const names = new Map(report.measures.map((m) => [m.id!, m.name]))
+  const computed = new Set(
+    report.fields.flatMap((field) => (field.computed ? [field.name] : []))
+  )
   return report.variants.flatMap((variant, v) => {
     return refusedReportSettings(variant, reportStandardFieldNamed, available, {
       isMeasure: (name) => byName.has(name),
@@ -209,11 +212,13 @@ function refusedDiagnostics(
           ? undefined
           : measure.value
       },
-    }).map(({ path, refusal }) =>
+      isComputed: (name) => computed.has(name),
+    }).map(({ path, refusal, ref }) =>
       diagnostic(
         REFUSAL_CODES[refusal],
         file,
-        toPointer(["variants", v, ...path])
+        toPointer(["variants", v, ...path]),
+        ref === undefined ? undefined : { name: ref }
       )
     )
   })
@@ -288,24 +293,6 @@ function componentScaleDiagnostics(
           }),
         ]
   })
-}
-
-/** Різних полів, які рахує код, варіант називає не більше за запит. */
-function computedLimitDiagnostics(file: string, report: Report): Diagnostic[] {
-  const computed = new Set(
-    report.fields.flatMap((field) => (field.computed ? [field.name] : []))
-  )
-  return report.variants.flatMap((variant, v) =>
-    reportComputedBeyond(variant, (name) => computed.has(name)).map(
-      ({ path, ref }) =>
-        diagnostic(
-          "report.computed-fields",
-          file,
-          toPointer(["variants", v, ...(path as (string | number)[])]),
-          { name: ref }
-        )
-    )
-  )
 }
 
 /** Межа різних агрегатів варіанта разом зі складниками формул (§5.3). */
@@ -635,7 +622,6 @@ function reportOf(
     ...measureDiagnostics(file, report, components),
     ...standardNameDiagnostics(file, report),
     ...aggregateLimitDiagnostics(file, report, targets, components),
-    ...computedLimitDiagnostics(file, report),
     ...duplicateFieldDiagnostics(file, report),
     ...replacesDiagnostics(file, report),
   ]

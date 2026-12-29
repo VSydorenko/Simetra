@@ -9,8 +9,12 @@ import { catalogEntryAttribute } from "../../../../model/runtime/__tests__/entri
 import {
   BUYER,
   CLIENT,
+  PERIOD,
+  PRODUCT,
   QUANTITY,
+  RECORDER,
   REPORT,
+  STORE,
   TARGET,
   catalog,
 } from "../../__tests__/sheet-examples"
@@ -44,7 +48,8 @@ const words = (
   field: string,
   fields: readonly (string | ReportNode)[],
   filtered: readonly string[] = [],
-  ordered: readonly string[] = []
+  ordered: readonly string[] = [],
+  step?: "month"
 ) => {
   const nodes = fields.map((one) =>
     typeof one === "string" ? rows(one)[0]! : one
@@ -62,7 +67,7 @@ const words = (
     structureKeyAt(parts, ["parts", 0, "rows", i, "field"])
   )
   return fieldRefusal(
-    ...([settings, key(keys), insert, { field }] as const),
+    ...([settings, key(keys), insert, { field, step }] as const),
     (id, params) =>
       params === undefined ? id : [id, ...Object.values(params)].join(" "),
     { report, catalog: index },
@@ -126,4 +131,25 @@ it("the fields of one row count each, and one of them may be taken again", () =>
   expect(words(at(0), "instead", second!, [row, fourth!])).toBe(
     "report.twiceHere"
   )
+})
+
+// Мутація: своє в рядку судять лише для «Замінити».
+it("one more field for the row is refused by what already stands", () => {
+  const row: ReportNode = { field: CLIENT, with: rows(BUYER) }
+  for (const field of [CLIENT, BUYER])
+    expect(words(at(0), "beside", field, [row])).toBe("report.twiceHere")
+  expect(
+    words(at(0), "beside", PRODUCT, [{ ...row, rows: rows(PRODUCT) }])
+  ).toBe("report.twiceBelow")
+  expect(words(at(0), "beside", RECORDER, [row])).toBe("report.pairDocument")
+  expect(words(at(0), "beside", PERIOD, [row], [], [], "month")).toBe(
+    "report.pairPeriod"
+  )
+  expect(words(at(0), "beside", PRODUCT, [row])).toBeUndefined()
+  // Кожне поле рядка лічиться в глибині.
+  const six = {
+    field: CLIENT,
+    with: rows(BUYER, PRODUCT, STORE, first!, second!),
+  }
+  expect(words(at(0), "beside", third!, [six])).toBe("report.fieldsLimit 6")
 })

@@ -4284,6 +4284,7 @@
 
   .simetra-settings__head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: calc(var(--spacing) * 2.5);
     min-height: var(--spacing-control-md);
@@ -4296,8 +4297,27 @@
     font-weight: var(--font-weight-semibold);
   }
 
+  /* Поле того самого рядка: назва й хрестик, що забирає лише його */
+  .simetra-settings__beside {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: var(--spacing-control-md);
+    padding-inline-start: calc(var(--spacing) * 2.5);
+    border: 1px solid var(--color-line-control);
+    border-radius: var(--radius-md);
+    overflow-wrap: anywhere;
+  }
+
+  .simetra-settings__beside > .simetra-button {
+    padding-inline: calc(var(--spacing) * 1.5);
+    border: 0;
+  }
+
   .simetra-settings__head > .simetra-input {
     flex: 1;
+    width: 0;
   }
 
   .simetra-settings__head > .simetra-settings__note {
@@ -4464,6 +4484,11 @@
   .simetra-lines__line > .simetra-period {
     grid-column: 4 / -1;
     gap: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  }
+
+  /* Порожній рядок помилки зсував би вибір угору від слова «Період» */
+  .simetra-lines__line > .simetra-period > .simetra-period__error:empty {
+    position: absolute;
   }
 
   /* Одна висота з кнопкою значення поруч */

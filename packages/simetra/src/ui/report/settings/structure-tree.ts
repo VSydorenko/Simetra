@@ -31,6 +31,7 @@ import {
   REPORT_DEPTH_MAX,
   REPORT_LEAVES_MAX,
   REPORT_PARTS_MAX,
+  reportNodeFields,
   type ReportSettings,
   type ReportStandardField,
 } from "simetra/model"
@@ -59,9 +60,12 @@ export interface StructureFace {
   readonly sign?: ReactNode
   /** Why the item is refused: a mark, and the words for a reader. */
   readonly refusal?: string | undefined
+  /** The titles of the fields of one row, the first one first; none for other items. */
+  readonly fields?: readonly string[]
 }
 
-type Press = StructureAct | Exclude<StructureInsert, "inside"> | "add"
+type Press =
+  StructureAct | Exclude<StructureInsert, "inside" | "beside"> | "add"
 
 const WORDS = {
   add: "report.addField",
@@ -246,8 +250,13 @@ export function StructureTree(props: {
             ? fieldsInside(item.field)
             : fieldsInside({ rows: item.part.rows }) +
               fieldsInside({ rows: item.part.cols })
+        // Кома в назві не каже, що натиск забере всі поля рядка, а не одне.
+        const isRow =
+          item.kind === "field" && reportNodeFields(item.field).length > 1
         return inside === 0
-          ? message("report.hintRemove", { name: nameOf(item.key) })
+          ? message(isRow ? "report.hintRemoveRow" : "report.hintRemove", {
+              name: nameOf(item.key),
+            })
           : message("report.hintRemoveAll", {
               ...{ name: nameOf(item.key), count: String(inside) },
             })

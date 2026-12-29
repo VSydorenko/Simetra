@@ -3,6 +3,7 @@ import {
   reportComputedBeyond,
   reportComputedPlaces,
   reportIsComputed,
+  reportNodeFields,
   type ReportSettings,
 } from "simetra/model"
 import type { TextOptions } from "simetra/ui/model"
@@ -50,11 +51,13 @@ export function fieldRefusal(
   if (why.by === "pair") return message(PAIR_WORDS[why.standard])
   if (why.by !== "duplicate") return limitText(why.by, message)
   const item = structureOf(settings.parts).get(key)
-  // «Замінити» не чіпає решти полів рядка: таке може бути серед них.
+  // Поле вже може бути серед полів самого рядка; «Замінити» забирає лише перше.
   if (
-    insert === "instead" &&
+    (insert === "instead" || insert === "beside") &&
     item?.kind === "field" &&
-    item.field.with?.some((one) => one.field === field.field) === true
+    reportNodeFields(item.field)
+      .slice(insert === "instead" ? 1 : 0)
+      .some((one) => one.field === field.field)
   )
     return message("report.twiceHere")
   // Нове поле нижче — такого вже досить над ним, вище — воно стоїть під ним.
