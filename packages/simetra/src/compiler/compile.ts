@@ -101,6 +101,8 @@ export interface CompiledModel {
   /** За (file, pointer). */
   references: ResolvedReference[]
   moduleFiles: { file: string; ownerObjectId: string }[]
+  /** Файли коду форм; за (file). Як і модулі, поза канонічним знімком. */
+  formFiles: { file: string; ownerObjectId: string }[]
   physical: PhysicalSnapshot
   /** Дослівні одиниці `.sql` і обгортки запитів рухів; за `identity`. */
   sqlUnits: SqlUnit[]

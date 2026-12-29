@@ -284,7 +284,7 @@ function objectOf(
   lists: ReadonlyMap<string, readonly CatalogRelatedList[]>,
   address: Address
 ): CatalogInterfaceObject {
-  const { singularTitle, form, contributions, list, openMode, changeHandler } =
+  const { singularTitle, form, contributions, list, openMode } =
     (object.data as { presentation?: Presentation }).presentation ?? {}
   const declared = objectEntity(model, object)!.elements
   const context = { address, pinned: personAttributes(model, object, entry) }
@@ -310,7 +310,10 @@ function objectOf(
     ...present("list", withOrder(list && listOf(list, address), object, entry)),
     commands: objectCommands(object, entry, model.references),
     ...present("openMode", openMode),
-    ...present("changeHandler", changeHandler),
+    // Код форми каже про себе самим файлом поруч: ключа в метаданих немає.
+    ...(model.formFiles.some((f) => f.ownerObjectId === object.id)
+      ? { changeHandler: true as const }
+      : {}),
     elements: {
       attributes: formFieldIds(entry).filter(
         (id) => declared.get(id)?.offerToUser !== false

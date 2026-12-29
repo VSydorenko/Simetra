@@ -1925,25 +1925,15 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? 'Remove "readOnly" from this element.'
           : `Set "filledByCode": true on the attribute if a command, a hook or the form code fills it${p.literal === "none" ? "" : ', or give the attribute a "defaultValue"'}; otherwise remove "readOnly" from this element.`,
   },
-  "form.module-missing": {
+  "form.module-unused": {
     message: (p) =>
-      `${p.kind} "${p.object}" declares presentation.changeHandler, but ${p.expected} does not exist`,
-    hint: (p) =>
-      `The form code of an object lives beside its metadata file. Create ${p.expected}, or remove "changeHandler" from presentation.`,
-  },
-  "form.module-undeclared": {
-    message: (p) =>
-      `${p.kind} "${p.object}" has a form code file, but its metadata does not declare it`,
-    hint: (p) =>
-      p.hasForm === "yes"
-        ? 'Undeclared form code never runs. Add "changeHandler": true to presentation of the object, or delete the file.'
-        : `Form code belongs to an object with a presentation, and a ${p.kind} has none. Delete the file.`,
+      `${p.kind} "${p.object}" has a form code file, but objects of this kind have no card`,
+    hint: "Form code runs on the card of a Catalog or a Document. Delete the file.",
   },
   "form.change-autosave": {
     message: (p) =>
-      `${p.kind} "${p.object}" declares presentation.changeHandler, but its save mode is autosave`,
-    hint: (p) =>
-      `Autosave writes each field on its own, so dependent values cannot come from the form. Set "saveMode": "explicit" on the object (without the key a ${p.kind} takes the default of its kind), or remove "changeHandler" and its file and compute the values in the beforeWrite hook.`,
+      `${p.kind} "${p.object}" has form code (${p.file}), but its save mode is autosave`,
+    hint: 'Autosave writes each field on its own, so dependent values cannot come from the form. Set "saveMode": "explicit" on the object, or delete the file and compute the values in the beforeWrite hook.',
   },
   "form.related-list-target": {
     message: (p) =>

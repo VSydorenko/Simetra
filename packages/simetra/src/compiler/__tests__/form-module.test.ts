@@ -15,15 +15,14 @@ import {
   project,
 } from "./helpers"
 
-// Код форми об'єкта: ключ `presentation.changeHandler` і супутній файл
-// `<Name>.form.ts` мусять бути разом (спека життєвого циклу §5.5).
+// Код форми об'єкта оголошує сам супутній файл `<Name>.form.ts` (спека життєвого
+// циклу §5.5).
 
 const DOC = "documents/Invoice/Invoice.meta.json"
 const DOC_FORM = "documents/Invoice/Invoice.form.ts"
 const PARTY = "catalogs/Party/Party.meta.json"
 const PARTY_FORM = "catalogs/Party/Party.form.ts"
 const FORM = "export default {}"
-const presentation = { changeHandler: true }
 
 async function diagnosticsOf(entries: Record<string, unknown>) {
   const result = await compile(
@@ -34,44 +33,40 @@ async function diagnosticsOf(entries: Record<string, unknown>) {
 const codesOf = async (entries: Record<string, unknown>) =>
   (await diagnosticsOf(entries)).map((d) => `${d.code} ${d.file} ${d.pointer}`)
 
-describe("the change handler of a form and its file", () => {
-  it("both present on an object saved explicitly are clean", async () => {
+describe("the form code of an object", () => {
+  it("the file alone declares it", async () => {
     expect(
       await codesOf({
-        [DOC]: document("Invoice", { presentation }),
+        [DOC]: document("Invoice"),
         [DOC_FORM]: FORM,
-        [PARTY]: catalog("Party", { presentation, saveMode: "explicit" }),
+        [PARTY]: catalog("Party", { saveMode: "explicit" }),
         [PARTY_FORM]: FORM,
       })
     ).toEqual([])
   })
 
-  it("the key without the file is form.module-missing", async () => {
-    expect(
-      await codesOf({ [DOC]: document("Invoice", { presentation }) })
-    ).toEqual([`form.module-missing ${DOC} /presentation/changeHandler`])
+  it("the removed key is an unknown one: its text names it and says to remove it", async () => {
+    const found = await diagnosticsOf({
+      [DOC]: document("Invoice", { presentation: { changeHandler: true } }),
+      [DOC_FORM]: FORM,
+    })
+    expect(found.map((d) => `${d.code} ${d.file} ${d.pointer}`)).toEqual([
+      `file.unknown-key ${DOC} /presentation/changeHandler`,
+    ])
+    const { message, hint } = renderMessage(found[0]!)
+    expect(message).toContain('"changeHandler"')
+    expect(hint).toContain("remove it")
   })
 
-  it.each([
-    ["without a presentation", {}],
-    ["with another presentation key", { presentation: { openMode: "page" } }],
-  ])("the file without the key is undeclared: %s", async (_, overrides) => {
-    expect(
-      await codesOf({
-        [DOC]: document("Invoice", overrides),
-        [DOC_FORM]: FORM,
-      })
-    ).toEqual([`form.module-undeclared ${DOC_FORM} `])
-  })
-
-  it("an object without a form is told to delete the file, not to declare it", async () => {
+  it("beside an object without a card the file is refused", async () => {
     const [found, ...rest] = await diagnosticsOf({
       "custom-tables/Log/Log.meta.json": customTable("Log"),
       "custom-tables/Log/Log.form.ts": FORM,
     })
     expect(rest).toEqual([])
-    expect(found!.code).toBe("form.module-undeclared")
-    expect(renderMessage(found!).hint).not.toContain("changeHandler")
+    expect(found!.code).toBe("form.module-unused")
+    expect(found!.file).toBe("custom-tables/Log/Log.form.ts")
+    expect(renderMessage(found!).hint).toContain("Delete the file")
   })
 
   it("a file without its object is an orphan, as a module is", async () => {
@@ -81,15 +76,15 @@ describe("the change handler of a form and its file", () => {
   })
 
   it.each([
-    ["the default of the kind", {}],
-    ["declared", { saveMode: "autosave" }],
-  ])("autosave refuses the change handler: %s", async (_, overrides) => {
+    ["the default of the kind", {}, ""],
+    ["declared", { saveMode: "autosave" }, "/saveMode"],
+  ])("autosave refuses form code: %s", async (_, overrides, pointer) => {
     const found = await diagnosticsOf({
-      [PARTY]: catalog("Party", { presentation, ...overrides }),
+      [PARTY]: catalog("Party", overrides),
       [PARTY_FORM]: FORM,
     })
     expect(found.map((d) => `${d.code} ${d.file} ${d.pointer}`)).toEqual([
-      `form.change-autosave ${PARTY} /presentation/changeHandler`,
+      `form.change-autosave ${PARTY} ${pointer}`,
     ])
     const { hint } = renderMessage(found[0]!)
     expect(hint).toContain('"saveMode": "explicit"')
@@ -98,14 +93,11 @@ describe("the change handler of a form and its file", () => {
 })
 
 describe("changeHandler in the client catalog", () => {
-  it("is on the declaring object only", async () => {
+  it("is on the object with the file only", async () => {
     const files = interfaceProject()
     const path = [...files.keys()].find((p) => p.endsWith("/Order.meta.json"))!
     const order = JSON.parse(files.get(path)!) as Record<string, unknown>
-    files.set(
-      path,
-      JSON.stringify({ ...order, saveMode: "explicit", presentation })
-    )
+    files.set(path, JSON.stringify({ ...order, saveMode: "explicit" }))
     files.set(path.replace(".meta.json", ".form.ts"), FORM)
     const result = await compile(files)
     expectClean(result)

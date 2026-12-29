@@ -26,7 +26,6 @@ import {
   type MetadataRef,
   type MovementDecl,
   type PhysicalTable,
-  type Presentation,
   type Project,
   type ReferenceRole,
   type SaveMode,
@@ -43,7 +42,6 @@ import {
   type Diagnostic,
   type RuleCode,
 } from "../diagnostics"
-import { FORM_SUFFIX } from "../companion-files"
 import {
   accepts,
   describeType,
@@ -294,7 +292,7 @@ export function checkIntegrity(
   diagnostics.push(...checkCompositeIndexes(objects, style, numberings))
   diagnostics.push(...checkSearchFields(objects, style, numberings))
   diagnostics.push(...checkSaveMode(objects))
-  diagnostics.push(...checkFormModule(objects, formFiles))
+  diagnostics.push(...checkFormFiles(objects, formFiles))
   diagnostics.push(...checkScope(objects, references, scopeKinds, byId, byKey))
   diagnostics.push(
     ...checkPosting(
@@ -1801,49 +1799,31 @@ function checkSaveMode(objects: readonly ParsedObject[]): Diagnostic[] {
 }
 
 /**
- * Код форми (спека життєвого циклу §5.5): ключ і файл `<Name>.form.ts` мусять
- * бути разом, інакше застосунок або не завантажив би форму, або мовчки не
- * виконав би написаний код. З autosave кожне поле пишеться окремо, тож
- * залежне значення, пораховане в браузері, розійшлося б із записаним.
+ * Код форми (спека життєвого циклу §5.5) оголошує сам файл `<Name>.form.ts`.
+ * Без картки його ніхто не виконає. З autosave кожне поле пишеться окремо,
+ * тож залежне значення, пораховане в браузері, розійшлося б із записаним.
  */
-function checkFormModule(
+function checkFormFiles(
   objects: readonly ParsedObject[],
   formFiles: FilesStageResult["formFiles"]
 ): Diagnostic[] {
   const formOf = new Map(formFiles.map((f) => [f.ownerFile, f.file]))
-  const pointer = "/presentation/changeHandler"
   return objects.flatMap((object) => {
-    const data = object.data as {
-      presentation?: Presentation
-      saveMode?: SaveMode
-    }
+    const file = formOf.get(object.file)
+    if (file === undefined) return []
     const names = { kind: object.kind, object: object.name }
-    const form = formOf.get(object.file)
-    if (data.presentation?.changeHandler === undefined) {
-      if (form === undefined) return []
-      const hasForm = KIND_REGISTRY[object.kind].presentation === true
-      return [
-        diagnostic("form.module-undeclared", form, "", {
-          ...names,
-          hasForm: hasForm ? "yes" : "no",
-        }),
-      ]
-    }
-    const found: Diagnostic[] = []
-    if (form === undefined) {
-      found.push(
-        diagnostic("form.module-missing", object.file, pointer, {
-          ...names,
-          expected: object.file.replace(/\.meta\.json$/, FORM_SUFFIX),
-        })
-      )
-    }
-    if (effectiveSaveMode(object.kind, data) === "autosave") {
-      found.push(
-        diagnostic("form.change-autosave", object.file, pointer, names)
-      )
-    }
-    return found
+    if (KIND_REGISTRY[object.kind].presentation !== true)
+      return [diagnostic("form.module-unused", file, "", names)]
+    const { saveMode } = object.data as { saveMode?: SaveMode }
+    if (effectiveSaveMode(object.kind, { saveMode }) !== "autosave") return []
+    return [
+      diagnostic(
+        "form.change-autosave",
+        object.file,
+        saveMode === undefined ? "" : "/saveMode",
+        { ...names, file }
+      ),
+    ]
   })
 }
 

@@ -259,17 +259,6 @@ describe("renameElement", () => {
 
   it("renames a document with its form file", async () => {
     const files = readReferenceDomain()
-    const accrual = json(files, SERVICE_ACCRUAL)
-    files.set(
-      SERVICE_ACCRUAL,
-      JSON.stringify({
-        ...accrual,
-        presentation: {
-          ...(accrual.presentation as Json | undefined),
-          changeHandler: true,
-        },
-      })
-    )
     const form = "documents/ServiceAccrual/ServiceAccrual.form.ts"
     files.set(form, "export default {}\n")
     const { result } = await renamed(

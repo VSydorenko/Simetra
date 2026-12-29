@@ -157,16 +157,16 @@ function checkForms(
   const missing = [...declared].filter((name) => !Object.hasOwn(forms, name))
   if (missing.length > 0) {
     throw new TypeError(
-      `simetraApp: forms has no loader for ${missing.join(", ")}, which declares presentation.changeHandler. ` +
-        "Every object with form code needs its import in forms, or the code never runs. " +
+      `simetraApp: forms has no loader for ${missing.join(", ")}, which has form code. ` +
+        "Every object with <Name>.form.ts beside its metadata file needs its import in forms, or the code never runs. " +
         `${fix} (ui.object-form-missing)`
     )
   }
   const undeclared = Object.keys(forms).filter((name) => !declared.has(name))
   if (undeclared.length > 0) {
     throw new TypeError(
-      `simetraApp: forms has ${undeclared.join(", ")}, which the catalog does not declare with presentation.changeHandler. ` +
-        "forms holds exactly the objects with form code. " +
+      `simetraApp: forms has ${undeclared.join(", ")}, which has no form code in the catalog. ` +
+        "forms holds exactly the objects with <Name>.form.ts beside their metadata file. " +
         `${fix} (ui.object-form-undeclared)`
     )
   }

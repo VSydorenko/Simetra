@@ -15,7 +15,6 @@ import {
 } from "./helpers"
 
 const FORM = "export default {}"
-const presentation = { changeHandler: true }
 
 // Без цих ролей немає функцій прав, а з ними жодного запису каталогу клієнта.
 const RIGHTS = Object.fromEntries(
@@ -53,12 +52,9 @@ const entriesOf = (file: string): string[] =>
 describe("object-forms.ts", () => {
   it("lists a lazy import of each form, ordered by the object", async () => {
     const model = await modelOf({
-      "documents/Invoice/Invoice.meta.json": document("Invoice", {
-        presentation,
-      }),
+      "documents/Invoice/Invoice.meta.json": document("Invoice"),
       "documents/Invoice/Invoice.form.ts": FORM,
       "catalogs/Party/Party.meta.json": catalog("Party", {
-        presentation,
         saveMode: "explicit",
       }),
       "catalogs/Party/Party.form.ts": FORM,
@@ -96,9 +92,7 @@ describe("object-forms.ts", () => {
     const result = await compile(
       metaFiles({
         "project.meta.json": project(),
-        "documents/Invoice/Invoice.meta.json": document("Invoice", {
-          presentation,
-        }),
+        "documents/Invoice/Invoice.meta.json": document("Invoice"),
         "documents/Invoice/Invoice.form.ts": FORM,
       })
     )

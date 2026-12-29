@@ -846,7 +846,7 @@ describe("stage 4: movement constructor, fix round 1", () => {
         dimensions: [attribute("item", ref("Item"))],
       }
     })
-    // Ні recorder-not-allowed, ні source-missing: причина одна.
+    // Без source-missing: причина одна.
     expect(codes(declaredOnly)).toEqual([
       ["posting.register-independent", SALE_FILE, "/registerMovements/1"],
     ])
