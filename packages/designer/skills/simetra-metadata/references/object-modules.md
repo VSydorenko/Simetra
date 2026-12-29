@@ -253,8 +253,8 @@ move a write».
   `Promise.all` saves no time. The first one that fails ends the command.
 - Groups (`groupBy`, `sum`) follow the rules of `data-read`, its warnings
   about tenants and `movements` too. In a module a sum of integers is a
-  `bigint` and a sum of `Numeric` a string; a refusal (`too-many-groups`) ends
-  the command like any refused read.
+  `bigint` and a sum of `Numeric` a string; a hook gets up to
+  5000 groups, and more (`too-many-groups`) end the command like any refused read.
 - A tabular section array in an `update` passed to `ctx.run` replaces the
   section: every existing row must be in the array or in `deleteIds`,
   otherwise the command fails with `command.invalid`

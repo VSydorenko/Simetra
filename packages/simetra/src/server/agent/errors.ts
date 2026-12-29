@@ -11,6 +11,7 @@ import {
   REPORT_COMPUTED_OBJECTS_MAX,
   SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
+  READ_LIMITS,
   RETRYABLE_CODES,
   type CommandError,
   type CommandFailure,
@@ -185,7 +186,7 @@ const EXACT_HINTS: readonly {
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },
-    hint: "The answer would have too many rows (too-many-groups); it is refused whole, never cut. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields; in a report a filter by a field, because one by a measure works after this limit. In a report `path` names what is too large: `rows` or `cols` of a part — remove a field there, or take a longer `step`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.",
+    hint: `The answer would have too many rows (too-many-groups); it is refused whole, never cut. A read with groupBy gives up to ${READ_LIMITS.groups} groups. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields; in a report a filter by a field, because one by a measure works after this limit. In a report \`path\` names what is too large: \`rows\` or \`cols\` of a part — remove a field there, or take a longer \`step\`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.`,
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.reportPath },

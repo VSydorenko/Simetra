@@ -112,6 +112,8 @@ export interface HookContext {
    * the code of a report field. Object forms and register forms. `in` takes up to
    * `TABULAR_LINES_MAX` values (200 for a polymorphic reference), and `limit`
    * up to as many rows: one read finds the rows for all lines of a document.
+   * `groupBy` gives up to as many groups; more are refused with
+   * `too-many-groups`, never cut.
    */
   read<Q extends ServerReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**

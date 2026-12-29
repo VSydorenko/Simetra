@@ -3,6 +3,7 @@ import {
   CommandFailure,
   FILTER_IN_MAX,
   HOOK_READ_LIMITS,
+  LIMIT_REASONS,
   WireEncodeError,
   dayInZone,
   encodeColumns,
@@ -11,7 +12,6 @@ import {
   isRetryableCode,
   metadataRefSchema,
   normalDateTime,
-  readQuerySchemaOf,
   shortageKeyAttributes,
   zonedDayEnd,
 } from "simetra/model"
@@ -347,21 +347,25 @@ const shownState = (
 function readLimitDetail(
   place: HookPlace,
   query: unknown,
-  { path = "" }: CommandError
+  { path = "", reason }: CommandError
 ): AttemptDetail | undefined {
+  const isGroups = reason === LIMIT_REASONS.tooManyGroups
   if (path !== "limit" && !isListAt(query, path)) return undefined
   const { kind, name } = place.object
   return hookError(
     place,
     new Error(
       `hook-read-limit: ctx.read in a hook of ${kind}.${name} was refused at ${path}. ` +
-        `In a hook one "in" takes 1 to ${HOOK_READ_LIMITS.in} values, ${FILTER_IN_MAX} for a polymorphic reference, and limit is 1 to ${HOOK_READ_LIMITS.page}. ` +
-        "Skip the read when the list is empty, and read a longer list in parts."
+        (isGroups
+          ? `In a hook a read with groupBy gives up to ${HOOK_READ_LIMITS.groups} groups, whole or refused (too-many-groups). ` +
+            'Narrow "where", group by fewer attributes, or read the objects in parts with "in".'
+          : `In a hook one "in" takes 1 to ${HOOK_READ_LIMITS.in} values, ${FILTER_IN_MAX} for a polymorphic reference, and limit is 1 to ${HOOK_READ_LIMITS.page}. ` +
+            "Skip the read when the list is empty, and read a longer list in parts.")
     )
   )
 }
 
-/** Чи стоїть за `path` запиту перелік `in`; геттер, що кидає, — ні. */
+/** Чи стоїть за `path` запиту перелік — `in` чи `groupBy`; геттер, що кидає, — ні. */
 function isListAt(query: unknown, path: string): boolean {
   try {
     return Array.isArray(
@@ -376,11 +380,6 @@ function isListAt(query: unknown, path: string): boolean {
     return false
   }
 }
-
-let readSchema: ReturnType<typeof readQuerySchemaOf> | undefined
-/** Схема `ctx.read`: та сама, що в запиту, лише з межами коду застосунку. */
-const hookReadSchema = () =>
-  (readSchema ??= readQuerySchemaOf(HOOK_READ_LIMITS))
 
 /** {@link callHook} for `filling`: its `ctx` only reads. */
 export function callFilling<T>(
@@ -539,7 +538,7 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
           tx.state.catalog,
           query,
           undefined,
-          hookReadSchema()
+          HOOK_READ_LIMITS
         )
         if ("error" in prepared)
           throw tx.close(
@@ -558,7 +557,11 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
             // `ctx.read` не має `known`: епоха бази оператора не змінює.
             null
           )
-          if ("error" in result) tx.abort(result.error)
+          if ("error" in result)
+            throw tx.close(
+              result.error,
+              readLimitDetail(phase, query, result.error)
+            )
           return result as ReadResultOf<Q>
         } catch (error) {
           // Відмова черги вже закрила спробу; інакше — відповідь не тієї форми.

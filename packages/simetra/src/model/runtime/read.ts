@@ -272,8 +272,9 @@ export const GROUP_BY_MAX = 4
 /** Upper bound of `sum` attributes in one read. */
 export const SUM_MAX = 16
 /**
- * Upper bound of groups a read returns; past it the read is refused with
- * `too-many-groups`, never truncated.
+ * Upper bound of groups a read over the network returns; past it the read is
+ * refused with `too-many-groups`, never truncated. `ctx.read` has its own
+ * ({@link HOOK_READ_LIMITS}).
  */
 export const READ_GROUPS_MAX = 1_000
 
@@ -579,6 +580,8 @@ export interface ReadLimits {
   readonly page: number
   /** Rows of a page of a register. */
   readonly registerPage: number
+  /** Groups of a read with `groupBy`. */
+  readonly groups: number
 }
 
 /** The bounds of every read that comes over the network. */
@@ -586,17 +589,19 @@ export const READ_LIMITS: ReadLimits = {
   in: FILTER_IN_MAX,
   page: READ_LIMIT_MAX,
   registerPage: REGISTER_READ_LIMIT_MAX,
+  groups: READ_GROUPS_MAX,
 }
 
 /**
- * The bounds of `ctx.read` in a hook: as many keys and rows as a tabular section
- * may have lines. One read then finds the prices of a whole document, and no
- * line is lost to a page. The code is the application's own, not a request.
+ * The bounds of `ctx.read` in a hook: as many keys, rows and groups as a tabular
+ * section may have lines. One read then finds the prices of a whole document or
+ * the sums of all objects of a report field, and no line is lost to a page. The code is the application's own, not a request.
  */
 export const HOOK_READ_LIMITS: ReadLimits = {
   in: TABULAR_LINES_MAX,
   page: TABULAR_LINES_MAX,
   registerPage: TABULAR_LINES_MAX,
+  groups: TABULAR_LINES_MAX,
 }
 
 /**

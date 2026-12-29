@@ -154,8 +154,8 @@ export default defineReportModule({
   pinned agent only what is in its scopes: an object closed to the person comes without rows. It
   may give more than the report: a tenant the person reads without `use` of this report. What you return
   is shown as it is, so return nothing closed.
-- One `ctx.read` with `in` takes all the `ids`. With `groupBy` it gives at most 1 000 groups, more
-  is refused: over more objects sum page by page, or keep the value in the catalog.
+- One `ctx.read` with `in` takes all the `ids`. With `groupBy` it gives at most 5 000 groups, more
+  is refused: over more objects sum in parts with `in`, or keep the value in the catalog.
 - A report takes at most 4 such fields and 5 000 objects for each. The time of the code is of the
   budget of the report.
 - Several reports share a value through an ordinary function their modules call.

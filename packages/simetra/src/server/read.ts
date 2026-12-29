@@ -5,7 +5,7 @@ import {
   LIMIT_REASONS,
   KNOWN_MARKER,
   ORDER_BY_MAX,
-  READ_GROUPS_MAX,
+  READ_LIMITS,
   READ_COUNT_CAP,
   TABULAR_LINES_MAX,
   attributeGroupable,
@@ -19,6 +19,7 @@ import {
   knownSchema,
   metadataRefSchema,
   readQuerySchema,
+  readQuerySchemaOf,
   registerSource,
   reportGroupKey,
   SOURCE_PARAMETER_UNKNOWN,
@@ -35,6 +36,7 @@ import {
   type OrderBy,
   type ReadGroup,
   type ReadGroups,
+  type ReadLimits,
   type ReadPartValue,
   type ReadQuery,
   type ReadRows,
@@ -554,7 +556,8 @@ function buildReadPlan(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
   query: ReadQuery,
-  known: KnownVersions | undefined
+  known: KnownVersions | undefined,
+  limits: ReadLimits
 ): ReadPlan | { error: CommandError } {
   // Форму з `known` уже перевірив `prepareRead`: ТЧ його не мають. Імена
   // `include` для маркера беруться без перевірки: хибне ім'я відхилить
@@ -566,7 +569,8 @@ function buildReadPlan(
           object,
           query,
           known,
-          "include" in query ? (query.include ?? []) : []
+          "include" in query ? (query.include ?? []) : [],
+          limits
         )
   if ("error" in plan || !("include" in query) || query.include === undefined) {
     return plan
@@ -746,10 +750,7 @@ function groupsPlan(
     recorder,
     fold,
     rows,
-  }: GroupLevels & { fold?: LevelsFold; rows?: LevelRows } = {
-    levels: [query.groupBy.map(groupName)],
-    max: READ_GROUPS_MAX,
-  }
+  }: GroupLevels & { fold?: LevelsFold; rows?: LevelRows }
 ): GroupsPlan | { error: CommandError } {
   const planned: GroupKey[] = []
   for (const [i, group] of query.groupBy.entries()) {
@@ -954,11 +955,19 @@ function groupsPlan(
   }
 }
 
-/** `groupBy` читання: план груп з одним рівнем — самим ключем. */
-const groupsRead = (
-  plan: GroupsPlan | { error: CommandError }
-): ReadPlan | { error: CommandError } =>
-  "error" in plan ? plan : { ...plan, result: "groups" }
+/** `groupBy` запиту: план груп з одним рівнем — самим ключем; межу дає вхід. */
+function requestGroups(
+  query: Parameters<typeof groupsPlan>[0],
+  from: string,
+  where: string,
+  columns: ReadonlyMap<string, FilterColumn>,
+  binding: ReturnType<typeof binder>,
+  { groups: max }: ReadLimits
+): ReadPlan | { error: CommandError } {
+  const levels = [query.groupBy.map(groupName)]
+  const plan = groupsPlan(query, from, where, columns, binding, { levels, max })
+  return "error" in plan ? plan : { ...plan, result: "groups" }
+}
 
 type ObjectQuery = Exclude<ReadQuery, { tabularSection: string }>
 type SectionQuery = Extract<ReadQuery, { tabularSection: string }>
@@ -1027,7 +1036,8 @@ function buildObjectPlan(
   object: RuntimeObject,
   query: ObjectQuery,
   known: KnownVersions | undefined,
-  includes: readonly string[]
+  includes: readonly string[],
+  limits: ReadLimits
 ): ReadPlan | { error: CommandError } {
   const binding = binder()
   const { params, bind } = binding
@@ -1061,7 +1071,7 @@ function buildObjectPlan(
     where = ` WHERE ${rendered.sql}`
   }
   if ("groupBy" in query) {
-    return groupsRead(groupsPlan(query, `${table} t`, where, columns, binding))
+    return requestGroups(query, `${table} t`, where, columns, binding, limits)
   }
   if ("count" in query) {
     // Межа `READ_COUNT_CAP + 1` усередині: лічильник не сканує понад неї, а
@@ -1457,7 +1467,8 @@ function registerSelection(
 function buildRegisterPlan(
   catalog: RuntimeCatalog,
   register: RuntimeRegister,
-  query: RegisterReadQuery
+  query: RegisterReadQuery,
+  limits: ReadLimits
 ): ReadPlan | { error: CommandError } {
   const binding = binder()
   const { params, bind } = binding
@@ -1465,7 +1476,7 @@ function buildRegisterPlan(
   if ("error" in selection) return selection
   const { from, where, columns, filterColumns, key } = selection
   if ("groupBy" in query) {
-    return groupsRead(groupsPlan(query, from, where, filterColumns, binding))
+    return requestGroups(query, from, where, filterColumns, binding, limits)
   }
   if ("count" in query) {
     const limit = bind(String(READ_COUNT_CAP + 1))
@@ -1572,7 +1583,7 @@ export type ReadStatementRunner = (
  * transaction's database epoch `dbEpoch` ({@link renderKnown}), then one
  * statement per `include` target, all in the caller's transaction — and
  * builds the result; a tabular section over `TABULAR_LINES_MAX` lines and
- * groups over `READ_GROUPS_MAX` are an `error`. A register `target` reads one
+ * groups over the bound of the plan are an `error`. A register `target` reads one
  * statement, its rows decoded strictly by the source columns. Throws what `run` throws, and on a row of
  * the wrong shape (a marker the statement could not answer among them, a
  * register value outside the catalog); the caller maps the latter to
@@ -1961,24 +1972,34 @@ export function issueReason(error: z.ZodError): string | undefined {
   return issue === undefined ? undefined : reasonOf(issue)
 }
 
+/** Схема кожного входу одна на процес: складати її на кожне читання дорого. */
+const schemas = new Map<ReadLimits, typeof readQuerySchema>([
+  [READ_LIMITS, readQuerySchema],
+])
+function schemaOf(limits: ReadLimits): typeof readQuerySchema {
+  const schema = schemas.get(limits) ?? readQuerySchemaOf(limits)
+  schemas.set(limits, schema)
+  return schema
+}
+
 /**
  * Checks a read query, and the rows it knows when it is a part of a `read`
  * request, against the catalog and builds its plan; every failure is
  * `command.invalid` before the database. `known` is allowed only where
  * `knownFormAllowed` allows it, else `reason: "known-form"`. `object` — the
  * read target: a catalog object or, for a register form, the register.
- * `schema` holds the bounds of the entrance: a hook reads longer lists than a
- * request over the network.
+ * `limits` are the bounds of the entrance: a hook reads longer lists and more
+ * groups than a request over the network.
  */
 export function prepareRead(
   catalog: RuntimeCatalog,
   query: unknown,
   known?: unknown,
-  schema = readQuerySchema
+  limits: ReadLimits = READ_LIMITS
 ): { object: ReadTarget; plan: ReadPlan } | { error: CommandError } {
   let parsed: ReturnType<typeof readQuerySchema.safeParse>
   try {
-    parsed = schema.safeParse(query)
+    parsed = schemaOf(limits).safeParse(query)
   } catch {
     // Геттер, що кидає, чи відкликаний `Proxy` у запиті.
     return { error: { code: "command.invalid" } }
@@ -1986,7 +2007,7 @@ export function prepareRead(
   if (!parsed.success)
     return { error: readRefusal(catalog, query, parsed.error) }
   if ("register" in parsed.data) {
-    return prepareRegisterRead(catalog, parsed.data, known)
+    return prepareRegisterRead(catalog, parsed.data, known, limits)
   }
   const object = objectOf(catalog, parsed.data.object)
   // Невідомий об'єкт — виняток правила `object`: прив'язати шлях нема до чого.
@@ -2003,7 +2024,7 @@ export function prepareRead(
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, object) }
   }
-  const plan = buildReadPlan(catalog, object, parsed.data, versions)
+  const plan = buildReadPlan(catalog, object, parsed.data, versions, limits)
   // Шляхи будівника й фільтра — відносно об'єкта запиту.
   return "error" in plan
     ? { error: withObject(plan.error, object) }
@@ -2018,7 +2039,8 @@ export function prepareRead(
 function prepareRegisterRead(
   catalog: RuntimeCatalog,
   query: RegisterReadQuery,
-  known: unknown
+  known: unknown,
+  limits: ReadLimits
 ): { object: RuntimeRegister; plan: ReadPlan } | { error: CommandError } {
   const register = registerOf(catalog, query.register)
   if (register === undefined) return invalid("register", "structural")
@@ -2027,7 +2049,7 @@ function prepareRegisterRead(
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, register) }
   }
-  const plan = buildRegisterPlan(catalog, register, query)
+  const plan = buildRegisterPlan(catalog, register, query, limits)
   return "error" in plan
     ? { error: withObject(plan.error, register) }
     : { object: register, plan }

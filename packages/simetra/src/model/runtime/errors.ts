@@ -66,7 +66,7 @@ export const LIMIT_REASONS = {
    * than `TABULAR_LINES_MAX`.
    */
   tabularTooLarge: "tabular-too-large",
-  /** A read with `groupBy` over `READ_GROUPS_MAX` groups. */
+  /** A read with `groupBy` over the groups of its entrance (`ReadLimits`). */
   tooManyGroups: "too-many-groups",
   /**
    * Report settings name `recorder`, and a document kind that writes the

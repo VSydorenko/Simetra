@@ -220,8 +220,9 @@ function valuesOf(
 
 /**
  * The report with the values of its fields computed by code: every field is asked
- * once, about the objects the reader sees in all parts it acts in. More objects than
- * `REPORT_COMPUTED_OBJECTS_MAX` are a `command.invalid`; a failure of the code is a
+ * once, about the objects the reader sees in the parts where it or another field with the
+ * same `of` acts: such fields share one list. More than
+ * `REPORT_COMPUTED_OBJECTS_MAX` objects in a list are a `command.invalid`; a failure of the code is a
  * `command.internal` at the place of the field.
  */
 export async function withComputedValues(
