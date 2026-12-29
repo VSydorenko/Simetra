@@ -3,6 +3,7 @@ import type { LockedTable } from "../../engine"
 import type { ApplyTransaction } from "../port"
 import { intentStep, type PlanStep } from "../steps"
 import { tableKey } from "../table-key"
+import { temporaryNames } from "./intent"
 
 /**
  * Обмеження, окремий індекс чи послідовність таблиці одиниці з канонічною
@@ -239,14 +240,7 @@ export function canonicalRenames(
 
   // Тимчасові імена — поза іменами копії: інакше «вільне» ім'я само
   // зайняло б чуже
-  const taken = new Set(clone.map((o) => o.name))
-  let n = 0
-  const tmp = (): string => {
-    let name: string
-    do name = `simetra_tmp_${++n}`
-    while (taken.has(name))
-    return name
-  }
+  const tmp = temporaryNames(new Set(clone.map((o) => o.name)))
 
   const moves: Move[] = []
   const tempNames = new Map<string, string>()

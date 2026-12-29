@@ -10,6 +10,7 @@ export {
   isTableOf,
   ordered,
   renameIntent,
+  temporaryNames,
   withFreedColumns,
   withTempNames,
   type RenameIntent,

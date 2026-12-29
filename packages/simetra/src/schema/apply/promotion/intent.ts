@@ -85,6 +85,17 @@ export function ordered<T extends Rename>(
   return out
 }
 
+/** `simetra_tmp_<n>` поза зайнятими: ім'я, яким цикл перейменувань розривають. */
+export function temporaryNames(taken: ReadonlySet<string>): () => string {
+  let n = 0
+  return () => {
+    let name: string
+    do name = `simetra_tmp_${++n}`
+    while (taken.has(name))
+    return name
+  }
+}
+
 /** Лічильник `<префікс><n>` від 1: детермінований у порядку запису. */
 function counter(prefix: string): () => string {
   let n = 0
