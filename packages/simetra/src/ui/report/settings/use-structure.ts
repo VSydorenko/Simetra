@@ -1,5 +1,5 @@
 import { createElement, useMemo, type ReactElement } from "react"
-import { REPORT_PATH_MAX } from "simetra/model"
+import { REPORT_PATH_MAX, reportNodeFields } from "simetra/model"
 import { useTextOptions, useTexts } from "../../messages"
 import {
   actionColumns,
@@ -16,6 +16,7 @@ import { FieldSteps } from "./setting-glyphs"
 import type { SettingsRefusal } from "./settings-tabs"
 import {
   structureKeyAt,
+  type StructureField,
   type StructureItem,
   type StructureParts,
 } from "./structure"
@@ -85,28 +86,34 @@ export function useStructureFaces(
           refusal,
         }
       case "field": {
-        const choice = choices.find(item.field)
-        const declared = entry.fields.find(({ id }) => id === item.field.field)
+        const fields = reportNodeFields(item.field)
         // Чого немає в каталозі чи закрито людині, не називаємо: ані `id`, ані
         // назви об'єкта. Оголошене поле свою назву має, крім значення з коду: його
         // назва починається з об'єкта.
-        if (
-          choice === undefined &&
-          (declared === undefined ||
-            ("computed" in declared && isFieldGone(of, declared.id)))
-        )
-          return {
-            name: message("report.goneAccess"),
-            sign: createElement(FieldSteps, { size: 15 }),
-            refusal: refusal ?? message("report.unavailable"),
-          }
+        const isUnnamed = (one: StructureField) => {
+          const declared = entry.fields.find(({ id }) => id === one.field)
+          return (
+            choices.find(one) === undefined &&
+            (declared === undefined ||
+              ("computed" in declared && isFieldGone(of, declared.id)))
+          )
+        }
+        const isGone = fields.map(isUnnamed)
+        // Знак — першого: рядок стоїть на його місці.
+        const choice = isGone[0] ? undefined : choices.find(fields[0]!)
         return {
-          name: titleOf(item.field),
+          name: fields
+            .map((one, i) =>
+              isGone[i] ? message("report.goneAccess") : titleOf(one)
+            )
+            .join(", "),
           sign:
             choice?.standard === undefined
               ? createElement(FieldSteps, { size: 15 })
               : fieldSign(choice),
-          refusal,
+          refusal:
+            refusal ??
+            (isGone.includes(true) ? message("report.unavailable") : undefined),
         }
       }
     }

@@ -46,7 +46,7 @@ import {
   type StructureInsert,
   type StructureItem,
 } from "./structure"
-import { limitText, StructureTree } from "./structure-tree"
+import { limitText, PAIR_WORDS, StructureTree } from "./structure-tree"
 import { Note, useReportOf, useTableNames } from "./tab-parts"
 import { useFieldChoices, useStructureFaces } from "./use-structure"
 
@@ -230,7 +230,15 @@ function SettingsCopy(props: SettingsWindowProps): ReactElement {
     const next = structureWith(parts, item.key, inserting!, field)
     const why = next && structureRefusal(draft.settings, next.parts)
     if (why === undefined) return undefined
+    if (why.by === "pair") return message(PAIR_WORDS[why.standard])
     if (why.by !== "duplicate") return limitText(why.by, message)
+    // «Замінити» не чіпає решти полів рядка: таке може бути серед них.
+    if (
+      inserting === "instead" &&
+      item.kind === "field" &&
+      item.field.with?.some((one) => one.field === field.field) === true
+    )
+      return message("report.twiceHere")
     // Нове поле нижче — такого вже досить над ним, вище — воно стоїть під ним.
     if (!why.across)
       return message(

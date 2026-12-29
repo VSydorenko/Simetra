@@ -12,6 +12,7 @@ import {
   setMeasures,
   setOrder,
   setOwnMeasures,
+  groupedFields,
   setParts,
   setScreen,
   setStructure,
@@ -100,6 +101,14 @@ describe("the order after a change of the structure", () => {
     expect(orderOf(setParts(one, [{ rows: branch(CLIENT) }]))).toEqual([
       { by: SUM, direction: "asc" },
     ])
+  })
+
+  // Мутація: поля дерева — лише перші у своїх рядках.
+  it("a field that stands beside another in a row keeps its member", () => {
+    const pair = { field: CLIENT, with: [{ field: PRODUCT }] }
+    const one = setParts(two, [{ rows: [pair] }])
+    expect(orderOf(one)).toHaveLength(2)
+    expect(groupedFields(one)).toEqual([CLIENT, PRODUCT])
   })
 
   it("a period without one of its steps still has its order", () => {

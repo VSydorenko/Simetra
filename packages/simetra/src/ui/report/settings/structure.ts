@@ -1,8 +1,11 @@
 import {
+  reportNodeFields,
+  reportNodes,
   reportSettingsSchema,
   type ReportNode,
   type ReportPeriodStep,
   type ReportSettings,
+  type ReportStandardField,
 } from "simetra/model"
 
 /*
@@ -365,7 +368,8 @@ export function structureWith(
       list.map((one, i) => {
         if (i !== at) return one
         if (insert === "above") return withRows(node, [one])
-        // Ключ і діти лишаються: замінюють поле, а не місце в дереві.
+        // Ключ, діти й решта полів рядка лишаються: замінюють поле, а не місце в
+        // дереві.
         const { step: before, ...kept } = one
         void before
         return { ...kept, ...group }
@@ -389,6 +393,8 @@ export type StructureRefusal =
       /** The key of the lower one, in columns when it is `across`. */
       readonly key: string
     }
+  /** A period beside another field of its row, or a document not the first there. */
+  | { readonly by: "pair"; readonly standard: ReportStandardField }
 
 /** Відмови самої структури: решту налаштувань судить вікно, а не кнопка. */
 function refusedStructure(
@@ -407,11 +413,13 @@ function refusedStructure(
   )
   return (error?.issues ?? []).flatMap((issue): StructureRefusal[] => {
     if (issue.code !== "custom" || issue.path[0] !== "parts") return []
-    const { rule, with: other } = issue.params ?? {}
+    const { rule, with: other, name } = issue.params ?? {}
     // Глибину схема відмовляє на полі, а листки — на цілому боці таблиці.
     if (rule === "report.limits")
       return [{ by: issue.path.at(-1) === "field" ? "depth" : "leaves" }]
     if (rule === "report.crossings") return [{ by: "crossings" }]
+    if (rule === "report.pair-field")
+      return [{ by: "pair", standard: name as ReportStandardField }]
     if (rule !== "report.duplicate") return []
     const key = structureKeyAt(parts, issue.path)
     return [{ by: "duplicate", across: other !== undefined, key }]
@@ -433,6 +441,7 @@ export function structureRefusal(
     : undefined
 }
 
-/** How many fields go away with the item, itself not counted. */
-export const fieldsInside = ({ rows = [] }: ReportNode): number =>
-  rows.reduce((sum, one) => sum + 1 + fieldsInside(one), 0)
+/** How many fields go away with the item, those of its own row not counted. */
+export const fieldsInside = ({ rows }: Pick<ReportNode, "rows">): number =>
+  reportNodes(rows).flatMap(({ chain }) => reportNodeFields(chain.at(-1)!))
+    .length

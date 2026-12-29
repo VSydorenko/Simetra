@@ -95,9 +95,10 @@ it("the tree calls a field computed by code of a closed object unavailable, as a
         [],
         []
       )
-      found = [MARK, PATH].map((field) => {
+      const pair = { field: CLIENT, with: [{ field: PATH }] }
+      found = [{ field: MARK }, { field: PATH }, pair].map((field) => {
         const { name, refusal } = faceOf({
-          ...{ kind: "field", key: field, field: { field } },
+          ...{ kind: "field", key: field.field, field },
         } as Parameters<typeof faceOf>[0])
         return [name, refusal]
       })
@@ -111,10 +112,14 @@ it("the tree calls a field computed by code of a closed object unavailable, as a
   expect(faces("")).toEqual([
     ["buyer.mark", undefined],
     ["buyer.title", undefined],
+    ["Client, buyer.title", undefined],
   ])
   const gone = [
     "Unavailable field",
     "The field is not in the program any more or is closed to you.",
   ]
-  expect(faces("Catalog.Buyer")).toEqual([gone, gone])
+  // Закрите поле рядка не забирає назви решти його полів.
+  expect(faces("Catalog.Buyer")).toEqual([
+    ...[gone, gone, [`Client, ${gone[0]}`, gone[1]]],
+  ])
 })

@@ -647,6 +647,20 @@ describe("saving", () => {
     })
   })
 
+  it("every field of a row is saved with its title", async () => {
+    const parts = [{ rows: [{ field: PRODUCT, with: [{ field: CLIENT }] }] }]
+    const { settings } = bodyOf({ parts })
+    const o = await mount([], { initial: { settings } })
+    await o.act("saveAs")
+    await o.name("Mine")
+    const { body } = o.fake.row(OBJECT, o.choice().own!.id)!
+      .values as unknown as { body: ReportVariantBody }
+    expect(body.settings.parts).toEqual(parts)
+    expect(body.names).toMatchObject({
+      ...{ [PRODUCT]: "Product", [CLIENT]: "Client" },
+    })
+  })
+
   it("a changed variant is saved over the base it was opened with", async () => {
     const o = await mount([MINE])
     await o.choose("Mine")

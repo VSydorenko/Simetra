@@ -1,4 +1,5 @@
 import {
+  reportNodeFields,
   standardElementId,
   type ReportNode,
   type ReportSettings,
@@ -6,6 +7,7 @@ import {
 import { describe, expect, it } from "vitest"
 import {
   REPORT_KEY,
+  fieldsInside,
   structureAfter,
   structureKeyAt,
   structureOf,
@@ -25,12 +27,19 @@ const nameOf = (field: string) =>
   NAMES.find((one) => FIELD[one] === field) ?? "?"
 const PERIOD = standardElementId(id(90), { logicalName: "period" })
 
-/** `a(b c(d))` ↔ дерево; `*` на полі — воно має своє (порядок). */
+/**
+ * `a(b c(d))` ↔ дерево; `*` на полі — воно має своє (порядок); `a+b` — двоє в
+ * одному рядку.
+ */
 const text = (nodes: readonly ReportNode[]): string =>
   nodes
     .map(
       (one) =>
-        `${nameOf(one.field)}${"mark" in one ? "*" : ""}${one.rows === undefined ? "" : `(${text(one.rows)})`}`
+        `${reportNodeFields(one)
+          .map(({ field }) => nameOf(field))
+          .join(
+            "+"
+          )}${"mark" in one ? "*" : ""}${one.rows === undefined ? "" : `(${text(one.rows)})`}`
     )
     .join(" ")
 const partsText = (parts: StructureParts) =>
@@ -39,11 +48,13 @@ const partsText = (parts: StructureParts) =>
       cols === undefined ? text(rows) : `${text(rows)} × ${text(cols)}`
     )
     .join(" | ")
+const beside = (sign: string) => ({ field: FIELD[sign[1]!]! })
 function tree(source: string): ReportNode[] {
   const stack: ReportNode[][] = [[]]
-  for (const [sign] of source.matchAll(/[a-f()*]/g)) {
+  for (const [sign] of source.matchAll(/\+?[a-f]|[()*]/g)) {
     const top = stack.at(-1)!
-    if (sign === "(") {
+    if (sign.startsWith("+")) (top.at(-1)!.with ??= []).push(beside(sign))
+    else if (sign === "(") {
       const rows: ReportNode[] = []
       top.at(-1)!.rows = rows
       stack.push(rows)
@@ -116,6 +127,14 @@ describe("a press on the selected item", () => {
     ["remove", "a(b(c d) e)", "b", "a(e)", "a"],
     ["remove", "a × b", "b", "a × ", "P0:cols"],
     ["remove", "a", "a", "", "P0"],
+    // Поля одного рядка їдуть разом, хоч би що натиснуто.
+    ["up", "a b+c*(d)", "b", "b+c*(d) a"],
+    ["in", "a b+c(d)", "b", "a(b+c(d))"],
+    ["out", "a(b+c(d))", "b", "a b+c(d)"],
+    ["swapUp", "a+e*(b c+d*(f))", "c", "c+d*(b a+e*(f))"],
+    ["swapDown", "a+e(b+c)", "a", "b+c(a+e)"],
+    ["remove", "a+e(b)", "a", "", "P0"],
+    ["down", "a+b | c", "P0", "c | a+b", "P1"],
     ["up", "a | b × c", "P1", "b × c | a", "P0"],
     ["down", "a | b", "P1", null],
     ["remove", "a | b", "P0", "b", "report"],
@@ -157,6 +176,10 @@ describe("a chosen field", () => {
     ["inside", "a", "report", "a | f"],
     ["above", "a(b* c)", "b", "a(f(b*) c)"],
     ["instead", "a(b*(d) c)", "b", "a(f*(d) c)"],
+    // Замінюють лише перше поле рядка: решта його полів на місці.
+    ["instead", "a(b+c*(d))", "b", "a(f+c*(d))"],
+    ["inside", "a+b", "a", "a+b(f)"],
+    ["above", "a+b", "a", "f(a+b)"],
     ["newList", "a", "a", "a | f"],
     ["newTable", "a", "a", "a | f × "],
     ["above", "a", "P0", null],
@@ -210,6 +233,10 @@ it("a refusal leads to the field it names", () => {
   expect(at("measures", 0)).toBe("report")
 })
 
+it("every field that goes away with one is counted, not those of its own row", () => {
+  expect(fieldsInside(tree("a+b(c+d(e) f)")[0]!)).toBe(4)
+})
+
 describe("what the report would not take", () => {
   const settings = (parts: StructureParts): ReportSettings => ({
     ...{ variant: id(80), period: { named: "thisMonth" }, parts },
@@ -233,9 +260,28 @@ describe("what the report would not take", () => {
       ...(["a b c d × e f | a b c d × e f"] as const),
       ...(["a b c d × e f | a b c d × e f | a × b", "crossings"] as const),
     ],
+    ["a field twice in one row", "a+b", "a+b+a", "inside a"],
+    ["a field of a row above it", "a+b(c)", "a+b(b)", "inside b"],
+    ["fields of one row are deep too", "a+b+c(d)", "a+b+c(d+e+f(a))", "depth"],
     ["a table without columns yet", "a", "a | b × ", undefined],
     ["a step out of a refused structure", "a(b(a)) c", "c a(b(a))", undefined],
   ])("%s", (_, from, to, answer) => {
     expect(refused(from, to)).toBe(answer)
+  })
+
+  it("a period and a second document do not share a row", () => {
+    const recorder = standardElementId(id(90), { logicalName: "recorder" })
+    const plain = withKeys(make("a+b"))
+    const pair = (field: string, other: string, step?: "month") =>
+      withKeys([{ rows: [{ field, step, with: [{ field: other }] }] }])
+    const why = (next: StructureParts) =>
+      structureRefusal(settings(plain), next)
+    expect(why(pair(PERIOD, FIELD["b"]!, "month"))).toEqual({
+      ...{ by: "pair", standard: "period" },
+    })
+    expect(why(pair(FIELD["b"]!, recorder))).toEqual({
+      ...{ by: "pair", standard: "recorder" },
+    })
+    expect(why(pair(recorder, FIELD["b"]!))).toBeUndefined()
   })
 })

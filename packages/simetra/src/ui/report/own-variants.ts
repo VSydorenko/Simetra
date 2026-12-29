@@ -19,8 +19,8 @@ import {
   filterFields,
   fittingReportChoice,
   reportLookOf,
-  reportNodes,
   reportStartSettings,
+  reportTreeFields,
   reportWritten,
   type CatalogEntryReport,
   type Filter,
@@ -183,11 +183,7 @@ export function ownVariantBody(
       ...order.map(({ by }) => by),
       ...format.map(({ when }) => when.attribute),
     ]),
-    ...parts.flatMap(({ rows, cols }) =>
-      [...reportNodes(rows), ...reportNodes(cols)].map(
-        ({ chain }) => chain.at(-1)!.field
-      )
-    ),
+    ...reportTreeFields(parts).map(({ field }) => field),
     ...[
       ...written.flatMap(({ filters = [], off: aside = [] }) => [
         ...filters,

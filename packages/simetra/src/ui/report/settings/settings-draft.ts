@@ -1,7 +1,7 @@
 import {
-  reportNodes,
   reportPlace,
   reportStandardFieldOf,
+  reportTreeFields,
   type ReportLook,
   type ReportSettings,
 } from "simetra/model"
@@ -43,13 +43,7 @@ export const setOrder = (
 type Part = ReportSettings["parts"][number]
 /** The fields of every table, each once: what can be ordered by. */
 export const groupedFields = ({ settings }: SettingsDraft): string[] => [
-  ...new Set(
-    settings.parts.flatMap(({ rows, cols }) =>
-      [...reportNodes(rows), ...reportNodes(cols)].map(
-        ({ chain }) => chain.at(-1)!.field
-      )
-    )
-  ),
+  ...new Set(reportTreeFields(settings.parts).map(({ field }) => field)),
 ]
 
 /** Порядок за полем, за яким уже не групує жодна таблиця, нічого не впорядковує. */

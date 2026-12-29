@@ -2366,6 +2366,46 @@ describe("the settings window", () => {
       ])
     })
 
+    it("fields of one row move together, and a period does not take the place of one", async () => {
+      const rows = [
+        { field: CLIENT },
+        { field: PRODUCT, with: [{ field: STORE }] },
+      ]
+      await opened({
+        ...ENTRY,
+        variants: [{ ...BY_CLIENT, parts: [{ rows }] }],
+      })
+      expect(tree().slice(1)).toEqual([
+        "  List: Client and Product, Store",
+        ...["    Client", "    Product, Store"],
+      ])
+      await choose("Product, Store")
+      await act_("in")
+      expect(tree().slice(2)).toEqual(["    Client", "      Product, Store"])
+      await act_("instead")
+      const why = (name: string) =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-region="report-fields"] [role="treeitem"]'
+          ),
+        ]
+          .find(
+            (one) =>
+              one.querySelector(".simetra-tree__name")!.textContent === name
+          )!
+          .getAttribute("aria-label")
+      expect(why("Store")).toBe(`Store. ${en["report.twiceHere"]}`)
+      await take("Document")
+      expect(tree().slice(2)).toEqual(["    Client", "      Document, Store"])
+      await press("Form")
+      expect(sent[0]!.settings.parts[0]!.rows).toEqual([
+        {
+          field: CLIENT,
+          rows: [{ field: RECORDER, with: [{ field: STORE }] }],
+        },
+      ])
+    })
+
     it("a choice left without a field leaves no empty table behind", async () => {
       const o = await opened()
       const before = tree()
