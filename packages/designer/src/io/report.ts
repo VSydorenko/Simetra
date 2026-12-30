@@ -171,12 +171,13 @@ export function renderPlan(
   o: { ok: boolean; written: boolean }
 ): string {
   // Сироти прав незмінного плану — у даних JSON-виводу й у попередженні
-  // звіту, тож текст лишається одним рядком
+  // звіту, тож текст їх не повторює
   if (d === undefined || "unchanged" in d)
     return [
       o.ok
         ? "plan: nothing to apply; the database is at the metadata"
         : "plan: no plan written: the plan was refused or has errors",
+      ...deferredLines(d?.deferredColumns ?? []),
       report,
     ].join("\n")
   const needs = new Set(d.requiredPermissions)
@@ -245,11 +246,27 @@ export function renderPlan(
     lines.push(
       `implicit lock: ${qualified(l.schema, l.name)} ${LOCK_MODE_SQL[l.mode]} taken by step ${l.step}, not up front: the apply role may not lock it explicitly`
     )
+  lines.push(...deferredLines(d.deferredColumns))
   lines.push(`plpgsql_check: ${PLPGSQL_CHECK_LABEL[d.plpgsqlCheck]}`)
   lines.push(hostsLine(d.hostCompatibility))
   lines.push(report)
   return lines.join("\n")
 }
+
+/**
+ * Відкладені колонки (спека промоції §5): їх немає в метаданих, тож без цього
+ * рядка про них нагадала б лише база.
+ */
+const deferredLines = (columns: PlanData["deferredColumns"]): string[] =>
+  columns.length === 0
+    ? []
+    : [
+        `deferred columns (${columns.length}): old columns of moved tables that the metadata does not describe; the plan keeps them`,
+        ...columns.map(
+          (c) =>
+            `  ${qualified(c.schema, c.table)}.${quoteIdent(c.column)} ${c.type}`
+        ),
+      ]
 
 /**
  * Підсумок застосування; репетиція нагадує, що блокування були справжні.

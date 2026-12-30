@@ -11,10 +11,12 @@ import {
 } from "simetra/compiler"
 import {
   buildPlan,
+  NO_DEFERRED,
   desiredForApply,
   engineScope,
   executePlan,
   type ApplyDatabase,
+  type DeferredColumns,
   type EngineScope,
   type PlanArtifact,
   type PlanOutcome,
@@ -177,9 +179,10 @@ export const plan = (
  */
 export async function rehearsalOf(
   model: CompiledModel,
-  artifact: PlanArtifact
+  artifact: PlanArtifact,
+  deferred: DeferredColumns = NO_DEFERRED
 ): Promise<RehearsalProof> {
-  const desired = await desiredForApply(model)
+  const desired = await desiredForApply(model, deferred)
   const shadow = await engine.withDesiredShadow(
     { target: stack },
     desired.sql,
@@ -437,7 +440,7 @@ export async function promoted(
  * промоція приймає лише ціль, рівну marker (ADR-0193), а предмет тесту —
  * стан, який прийнята база мала ще до промоції, а не дрейф.
  */
-async function settle(url: string): Promise<void> {
+export async function settle(url: string): Promise<void> {
   const [row] = await query<{ scope: EngineScope }>(
     url,
     "select scope from simetra.marker"

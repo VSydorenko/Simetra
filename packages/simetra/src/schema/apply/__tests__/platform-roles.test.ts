@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { compile, loadSqlParser, renderMessage } from "simetra/compiler"
 import { PLATFORM_LOGIN_ROLES, PLATFORM_ROLES } from "simetra/model"
 import {
+  NO_DEFERRED,
   desiredForApply,
   ApplyDbError,
   ensurePlatformRoles,
@@ -817,7 +818,7 @@ describe("requiredRoles", () => {
       })
     )
     expect(plain.diagnostics).toEqual([])
-    const withoutUsers = await desiredForApply(plain.model!)
+    const withoutUsers = await desiredForApply(plain.model!, NO_DEFERRED)
     // Група споживача сигналів — з грантів outbox, що є в кожному проєкті
     expect(requiredRoles(withoutUsers.sql, parse)).toEqual({
       platform: [PLATFORM_ROLES.command, PLATFORM_ROLES.signalConsumer],
@@ -827,7 +828,7 @@ describe("requiredRoles", () => {
     // З «Користувачами» ті самі гранти дає платформний шар
     const users = await compileRights(rightsFiles())
     expect(users.diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    const withUsers = await desiredForApply(users.model!)
+    const withUsers = await desiredForApply(users.model!, NO_DEFERRED)
     expect(requiredRoles(withUsers.sql, parse)).toEqual({
       platform: [PLATFORM_ROLES.command, PLATFORM_ROLES.signalConsumer],
       // Ролі запиту API провайдера

@@ -1,6 +1,6 @@
 import type pg from "pg"
 import { compile } from "simetra/compiler"
-import { desiredForApply, type ApplyDesired } from "simetra/schema"
+import { desiredForApply, NO_DEFERRED, type ApplyDesired } from "simetra/schema"
 import { beforeAll, expect } from "vitest"
 import { readOnlyQuery } from "../read-only"
 import { catalog, metaFiles, project } from "../../../../simetra/test/support"
@@ -29,7 +29,7 @@ export function useApplyDesired(): void {
       })
     )
     expect(compiled.diagnostics).toEqual([])
-    desired = await desiredForApply(compiled.model!)
+    desired = await desiredForApply(compiled.model!, NO_DEFERRED)
   })
 }
 

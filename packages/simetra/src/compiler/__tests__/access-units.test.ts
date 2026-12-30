@@ -685,6 +685,25 @@ describe("buildAccessUnits", () => {
     expect(grants.filter((g) => g.startsWith("GRANT"))).toHaveLength(3)
   })
 
+  it("a column list replaces the table read of every reader but the command role", () => {
+    const command = { insert: ["title"], update: ["title"], delete: true }
+    const readers = ["user", "anonymous", "command"] as const
+    const wide = tableGrants(ITEM, readers, command, ["id"])
+    const narrow = tableGrants(ITEM, readers, command, ["id"], ["id", "Title"])
+    // Ключ заміни — місце в переліку, тож міняються лише два рядки
+    expect(narrow).toHaveLength(wide.length)
+    expect(narrow.filter((sql, i) => sql !== wide[i])).toEqual([
+      'GRANT SELECT (id, "Title") ON TABLE public.item TO simetra_user;',
+      'GRANT SELECT (id, "Title") ON TABLE public.item TO simetra_anon;',
+    ])
+    expect(narrow).toContain(
+      "GRANT SELECT ON TABLE public.item TO simetra_command;"
+    )
+    expect(narrow).toContain(
+      "GRANT SELECT (id) ON TABLE public.item TO simetra_anon;"
+    )
+  })
+
   it("scoped table gets restrictive scope policies for every command", async () => {
     // межа тенанта — `RESTRICTIVE` (`docs/architecture/rights.md`
     // «Політики читання»), тож жодна `PERMISSIVE`-політика прав її не розширює;

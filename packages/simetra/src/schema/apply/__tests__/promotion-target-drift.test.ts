@@ -1,7 +1,7 @@
 import { loadSqlParser } from "simetra/compiler"
 import type { CatalogDifference, CatalogModel } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { promotionDriftRefusal } from "../promotion"
+import { groupDriftRefusal, promotionDriftRefusal } from "../promotion"
 
 const parse = await loadSqlParser()
 
@@ -159,5 +159,54 @@ describe("promotionDriftRefusal", () => {
         { ...EMPTY, units: [u] }
       )!.params
     ).toMatchObject(expected)
+  })
+})
+
+describe("groupDriftRefusal", () => {
+  const judge = (paths: string[], proven = false) =>
+    groupDriftRefusal({
+      verdict: {
+        ok: true,
+        fromHash: "0",
+        drift: { reason: "drift", sections: ["columns"], paths: [] },
+        proven,
+        differences: paths.map(difference),
+        diagnostics: [],
+      },
+      tables: [{ schema: "app", name: "t1" }],
+      applied: EMPTY,
+      live: EMPTY,
+      parse,
+    })
+
+  it("judges only the tables of the group", () => {
+    expect(judge([], true)).toBeUndefined()
+    expect(judge(["tables.app.t10", "tables.app.t2.columns.a"])).toBeUndefined()
+    const found = judge(["tables.app.t2", "tables.app.t1.columns.a"])
+    expect(found).toMatchObject({
+      code: "plan.promotion-drift",
+      params: { objects: "tables.app.t1.columns.a", elsewhere: "no" },
+    })
+    expect(found!.message).not.toContain("undefined")
+  })
+
+  it("refuses a difference that names no object: it may be in the group", () => {
+    expect(judge([])?.params).toMatchObject({ cause: "drift", objects: "" })
+    const unread = groupDriftRefusal({
+      verdict: {
+        ok: true,
+        fromHash: "0",
+        drift: null,
+        proven: false,
+        differences: [],
+        diagnostics: [],
+      },
+      tables: [],
+      applied: EMPTY,
+      live: EMPTY,
+      parse,
+    })
+    expect(unread?.params).toEqual({ cause: "unverified" })
+    expect(unread!.message).not.toContain("undefined")
   })
 })

@@ -13,6 +13,7 @@ import {
   ApplyDbError,
   buildPlan,
   compareWithDesired,
+  NO_DEFERRED,
   desiredForApply,
   executePlan,
   FINGERPRINT_SECTIONS,
@@ -70,7 +71,7 @@ async function compilePartyModel(): Promise<CompiledModel> {
  * спільним `inTarget`: бажаний SQL і межу дає модель, а не викликач.
  */
 async function inAppliedTarget<T>(fn: (url: string) => Promise<T>): Promise<T> {
-  const desired = await desiredForApply(await partyModel())
+  const desired = await desiredForApply(await partyModel(), NO_DEFERRED)
   return inTarget(desired.sql, desired.scope, fn)
 }
 
@@ -171,7 +172,7 @@ async function applied(url: string): Promise<void> {
 describe("desiredForApply", () => {
   it("loads into a shadow and reconciles with itself", async () => {
     const model = await partyModel()
-    const desired = await desiredForApply(model)
+    const desired = await desiredForApply(model, NO_DEFERRED)
     expect(desired.scope.schemas).toContain("simetra")
     const result = await inAppliedTarget((url) =>
       compareWithDesired(

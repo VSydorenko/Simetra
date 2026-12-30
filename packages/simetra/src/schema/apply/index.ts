@@ -11,6 +11,12 @@ export type {
   FingerprintComparison,
   FingerprintSection,
 } from "./fingerprint"
+export {
+  deferredColumns,
+  NO_DEFERRED,
+  type DeferredColumns,
+  type DeferredTableColumn,
+} from "./deferred"
 export { desiredForApply, type ApplyDesired } from "./desired"
 export {
   APPLY_STATE_FORMAT,
@@ -128,6 +134,24 @@ export {
   type RenameIntent,
   type TransitionVerdict,
 } from "./promotion"
+export {
+  buildGroupMove,
+  groupMoveSteps,
+  readLiveColumns,
+  type ColumnReleases,
+  type DeferredColumn,
+  type GroupDescription,
+  type GroupJoin,
+  type GroupMove,
+  type GroupMoveInput,
+  type GroupMoveResult,
+  type GroupTable,
+  type GroupTableDescription,
+  type IdentityOptions,
+  type LiveColumn,
+  type LiveColumns,
+  type OwnerScope,
+} from "./group-move"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"
 export {
   BACKFILL_SETTINGS,
@@ -269,6 +293,7 @@ export {
   verifyPlanHash,
   type ParsedPlan,
   type PlanArtifact,
+  type PlanDraft,
   type PreservedTable,
   type PromotionSection,
   type SectionTable,

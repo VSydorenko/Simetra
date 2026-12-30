@@ -11,6 +11,7 @@ import {
   SEARCH_PREFIX_CHARS,
 } from "simetra/model"
 import {
+  NO_DEFERRED,
   desiredForApply,
   renderApplyState,
   renderDesiredState,
@@ -708,7 +709,7 @@ describe("diff and the apply state", () => {
     // база з шаром і послідовністю, але без таблиць і функцій стану, вважалася
     // б відсутнім станом, і різниця зникала б мовчки
     const { dir, model } = await usersProject()
-    const { scope } = await desiredForApply(model)
+    const { scope } = await desiredForApply(model, NO_DEFERRED)
     await inTarget(renderDesiredState(model).sql, [...scope.schemas], (url) =>
       diffData(dir, { [ENV]: url }).then((data) => {
         expect(data.applyState).toBe("present")
@@ -743,7 +744,7 @@ describe("diff and the apply state", () => {
 
   it("a deployed platform layer without the apply state matches", async () => {
     const { dir, model } = await usersProject()
-    const { scope } = await desiredForApply(model)
+    const { scope } = await desiredForApply(model, NO_DEFERRED)
     // Послідовність версій — об'єкт стану застосування, тож «без стану» її
     // теж немає
     await inTarget(withoutSequence(model), [...scope.schemas], (url) =>
@@ -760,7 +761,7 @@ describe("diff and the apply state", () => {
 
   it("the filter never hides the platform layer", async () => {
     const { dir, model } = await usersProject()
-    const { scope } = await desiredForApply(model)
+    const { scope } = await desiredForApply(model, NO_DEFERRED)
     await inTarget(
       `${withoutSequence(model)}\n\nDROP TABLE simetra.identities;`,
       [...scope.schemas],
@@ -782,7 +783,7 @@ describe("diff and the apply state", () => {
 describe("introspect and the platform schema", () => {
   it("introspect never reads the apply state into metadata", async () => {
     const { dir, model } = await usersProject()
-    const desired = await desiredForApply(model)
+    const desired = await desiredForApply(model, NO_DEFERRED)
     await inTarget(desired.sql, [...desired.scope.schemas], async (url) => {
       const r = await call("introspect", {}, options(dir, { [ENV]: url }))
       expect(errors(r)).toEqual([])

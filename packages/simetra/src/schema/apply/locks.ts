@@ -364,7 +364,8 @@ export function footprintSubjects(
  * для створеного), без розбору рядкових ідентичностей. Крок наміру —
  * перейменування — займає лише власну таблицю, і його таблиці вже у
  * вихідних іменах: при обміні імен старе ім'я одного — нове ім'я іншого,
- * тож перекладати їх не можна. Крок заповнення (платформна
+ * тож перекладати їх не можна. Так само крок групи: FK, які він знімає, називає
+ * його перелік таблиць. Крок заповнення (платформна
  * спека §6.6) займає свою таблицю, як крок двигуна: `UPDATE` не створює й
  * не знімає FK, а `ALTER TABLE … TRIGGER` раннера бере слабший за `ACCESS
  * EXCLUSIVE` замок тієї самої таблиці.
@@ -373,7 +374,7 @@ export function stepFootprint(step: PlanStep, m: FootprintModels): TableLock[] {
   const own = lockClassMode(step.lockClass)
   const tables: TableLock[] =
     own === undefined ? [] : step.lockedTables.map((t) => ({ ...t, mode: own }))
-  if (step.origin === "intent") return merged(tables)
+  if (step.origin === "intent" || step.origin === "group") return merged(tables)
   const effects = foreignKeyEffects(step, m)
   return merged([
     ...[...tables, ...effects.locks].map((t) => ({

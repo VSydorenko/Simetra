@@ -21,6 +21,7 @@ import {
   PERMISSION_KINDS,
   checkOwnerAttributes,
   checkRoles,
+  deferredColumns,
   desiredForApply,
   executePlan,
   FINGERPRINT_VERSION,
@@ -34,6 +35,7 @@ import {
   verifyPlanHash,
   type ApplyTimeouts,
   type BackfillResult,
+  type DeferredTableColumn,
   type DriftReport,
   type EngineDiagnostic,
   type EngineIdentity,
@@ -48,6 +50,7 @@ import {
   type RehearsalReport,
   type RightsOrphans,
   type TableLock,
+  readApplyState,
   readShadowEnvironment,
 } from "simetra/schema"
 import { z } from "zod"
@@ -86,6 +89,17 @@ export type PlanDataStep = Pick<
   "id" | "origin" | "class" | "lockClass" | "sql" | "backfill"
 > & { conversion?: ConversionClass }
 
+/**
+ * Відкладена колонка перенесеної таблиці (спека промоції §5): її немає в
+ * метаданих, але план її не прибирає й на читання не відкриває.
+ */
+export interface PlanDeferredColumn {
+  schema: string
+  table: string
+  column: string
+  type: string
+}
+
 /** Те з артефакту, що людина чи агент переглядає перед `apply`. */
 export interface PlanData {
   /** Шлях артефакту відносно кореня проєкту — вхід `plan` для `apply`. */
@@ -117,6 +131,7 @@ export interface PlanData {
    * плану»).
    */
   rightsOrphans: RightsOrphans
+  deferredColumns: PlanDeferredColumn[]
   /**
    * Чи стартують після застосування хости з каталогом попереднього
    * застосування (ADR-0159): оператор бачить це до `apply`.
@@ -133,6 +148,7 @@ export interface PlanData {
 export interface UnchangedPlanData {
   unchanged: true
   rightsOrphans: RightsOrphans
+  deferredColumns: PlanDeferredColumn[]
 }
 
 /** Результат колбека `withDatabase`: застосування або відмова бажаної тіні. */
@@ -200,11 +216,22 @@ function planPromotion(
   }
 }
 
+const planDeferred = (
+  columns: readonly DeferredTableColumn[]
+): PlanDeferredColumn[] =>
+  columns.map(({ schema, table, column }) => ({
+    schema,
+    table,
+    column: column.name,
+    type: column.type,
+  }))
+
 function planData(
   file: string,
   artifact: PlanArtifact,
   model: CompiledModel,
-  rightsOrphans: RightsOrphans
+  rightsOrphans: RightsOrphans,
+  deferred: readonly DeferredTableColumn[]
 ): PlanData {
   const conversions = new Map(
     (artifact.promotion?.conversions ?? []).map((c) => [c.step, c.class])
@@ -239,6 +266,7 @@ function planData(
     permissionItems: artifact.permissionItems,
     plpgsqlCheck: artifact.plpgsqlCheck,
     rightsOrphans,
+    deferredColumns: planDeferred(deferred),
     hostCompatibility: artifact.hostCompatibility,
   }
 }
@@ -362,7 +390,11 @@ export const planTool = defineTool({
           changes: [],
           diagnostics,
           artifacts: [],
-          data: { unchanged: true, rightsOrphans: outcome.rightsOrphans },
+          data: {
+            unchanged: true,
+            rightsOrphans: outcome.rightsOrphans,
+            deferredColumns: planDeferred(outcome.deferred),
+          },
         }
       case "planned": {
         const { artifact } = outcome
@@ -372,7 +404,13 @@ export const planTool = defineTool({
           changes: [],
           diagnostics,
           artifacts: [{ path: file, content: serializePlan(artifact) }],
-          data: planData(file, artifact, model, outcome.rightsOrphans),
+          data: planData(
+            file,
+            artifact,
+            model,
+            outcome.rightsOrphans,
+            outcome.deferred
+          ),
         }
       }
     }
@@ -615,12 +653,21 @@ export const applyTool = defineTool({
         // Репетиція доводить стан повним планом двигуна на тому самому
         // з'єднанні, тож бажану тінь будують до відкриття транзакції цілі
         // (спека промоції §7.2): під замками плану її не будують
-        const desired = await desiredForApply(model)
         // Роль без BYPASSRLS — відмова до платформних ролей і до створення тіні
-        const ownerGate = await (
+        const { ownerGate, state } = await (
           await applyDatabase({ readOnly: true })
-        ).transaction(db.target, "rollback", (tx) => checkOwnerAttributes(tx))
+        ).transaction(db.target, "rollback", async (tx) => ({
+          ownerGate: await checkOwnerAttributes(tx),
+          state: await readApplyState(tx),
+        }))
         if (ownerGate !== undefined) return { rolesRefused: [ownerGate] }
+        if (state.status === "corrupt")
+          return { rolesRefused: [state.diagnostic] }
+        // Marker ще описує таблиці групи старими: відкладене ними каже артефакт
+        const desired = await desiredForApply(
+          model,
+          deferredColumns(state, model, artifact.group ?? undefined)
+        )
         // Усі ролі гранту бажаного SQL — до тіні, як у плані (спека designer §3.2)
         const roles = await checkRoles(
           await applyDatabase({ readOnly: true }),

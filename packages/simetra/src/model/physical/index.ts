@@ -23,6 +23,7 @@ export {
   searchPrefixNormalization,
   SEARCH_PREFIX_CHARS,
   chooseConstraintName,
+  DEFERRED_COLUMN_PREFIX,
   clipBytes,
 } from "./pg-names"
 export { isSqlReservedWord } from "./pg-keywords"

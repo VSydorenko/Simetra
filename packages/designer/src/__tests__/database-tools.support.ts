@@ -17,6 +17,7 @@ import {
 } from "simetra/compiler"
 import {
   applyStateOwnership,
+  NO_DEFERRED,
   desiredForApply,
   renderApplyState,
   renderDesiredState,
@@ -396,7 +397,7 @@ export function describeToolPathInvariants(): void {
         compiled.diagnostics.filter((d) => d.severity === "error")
       ).toEqual([])
       const model = compiled.model!
-      const { scope } = await desiredForApply(model)
+      const { scope } = await desiredForApply(model, NO_DEFERRED)
       await inTarget(
         `${renderDesiredState(model).sql}\n\n${renderApplyState(model)}`,
         [...scope.schemas],

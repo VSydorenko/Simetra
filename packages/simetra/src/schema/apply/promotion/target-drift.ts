@@ -44,18 +44,67 @@ export function promotionDriftRefusal(p: {
   parse: SqlParser
   file: string
 }): EngineDiagnostic | undefined {
-  const { verdict, file, parse } = p
+  const { verdict, file } = p
   if (verdict.proven) return undefined
-  if (verdict.differences.length === 0 && verdict.drift?.reason !== "drift")
+  if (unverified(verdict))
     return applyDiagnostic("plan.promotion-drift", "error", {
       file,
       cause: "unverified",
     })
-  const paths = verdict.differences.map((d) => d.path)
-  const ordered = [
-    ...paths.filter(isGrant),
-    ...paths.filter((path) => !isGrant(path)),
-  ]
+  const { own, named } = differenceReader(p)
+  return applyDiagnostic("plan.promotion-drift", "error", {
+    file,
+    cause: "drift",
+    ...named(verdict.differences),
+    // Секція відбитка без різниці моделі об'єкта не називає: і про належність
+    // до одиниці тоді нічого не відомо
+    elsewhere:
+      verdict.differences.length > 0 && !verdict.differences.some(own)
+        ? "yes"
+        : "no",
+  })
+}
+
+/**
+ * Дрейф таблиць групи (спека промоції §7.2): перехід будується від marker, тож
+ * таблиця групи мусить бути такою, якою її marker знає. Решту бази судить
+ * звичайний гейт з дозволом `drift`. Різниця без жодного названого об'єкта може
+ * бути й у таблиці групи — тож теж відмова.
+ */
+export function groupDriftRefusal(
+  p: Omit<Parameters<typeof promotionDriftRefusal>[0], "file">
+): EngineDiagnostic | undefined {
+  const { verdict } = p
+  if (verdict.proven) return undefined
+  if (unverified(verdict))
+    return applyDiagnostic("plan.promotion-drift", "error", {
+      cause: "unverified",
+    })
+  const { own, named } = differenceReader(p)
+  const ours = verdict.differences.filter(own)
+  if (ours.length === 0 && verdict.differences.length > 0) return undefined
+  return applyDiagnostic("plan.promotion-drift", "error", {
+    cause: "drift",
+    ...named(ours),
+    elsewhere: "no",
+  })
+}
+
+type ProvenVerdict = Extract<DriftVerdict, { ok: true }>
+
+/** Відбитки не порівняно, а моделі різниці не показали: рівності не доведено. */
+const unverified = (verdict: ProvenVerdict): boolean =>
+  verdict.differences.length === 0 && verdict.drift?.reason !== "drift"
+
+/** Чия відмінність і як її назвати у відмові — одне для обох форм переходу. */
+function differenceReader(p: {
+  verdict: ProvenVerdict
+  tables: readonly { schema: string; name: string }[]
+  applied: CatalogModel | undefined
+  live: CatalogModel
+  parse: SqlParser
+}) {
+  const { verdict, parse } = p
   const units = new Map(
     [...(p.applied?.units ?? []), ...p.live.units].map((u) => [u.identity, u])
   )
@@ -96,31 +145,33 @@ export function promotionDriftRefusal(p: {
       )
     })
   }
-  const roles = new Set(
-    paths.filter(isGrant).flatMap((path) => {
-      const tree = statement(path)?.read?.tree as
-        | {
-            GrantStmt?: { grantees?: Node[] }
-            AlterDefaultPrivilegesStmt?: { action?: { grantees?: Node[] } }
-          }
-        | undefined
-      return granteeNames(
-        (tree?.GrantStmt ?? tree?.AlterDefaultPrivilegesStmt?.action)?.grantees
-      ).map((role) => (role === PUBLIC ? role : quoteIdent(role)))
-    })
-  )
-  return applyDiagnostic("plan.promotion-drift", "error", {
-    file,
-    cause: "drift",
-    sections: (verdict.drift?.sections ?? []).join(", "),
-    objects: ordered.slice(0, NAMED_LIMIT).join(", "),
-    omitted: Math.max(0, ordered.length - NAMED_LIMIT),
-    roles: [...roles].sort().join(", "),
-    // Секція відбитка без різниці моделі об'єкта не називає: і про належність
-    // до одиниці тоді нічого не відомо
-    elsewhere:
-      verdict.differences.length > 0 && !verdict.differences.some(own)
-        ? "yes"
-        : "no",
-  })
+  const rolesOf = (paths: readonly string[]) =>
+    new Set(
+      paths.filter(isGrant).flatMap((path) => {
+        const tree = statement(path)?.read?.tree as
+          | {
+              GrantStmt?: { grantees?: Node[] }
+              AlterDefaultPrivilegesStmt?: { action?: { grantees?: Node[] } }
+            }
+          | undefined
+        return granteeNames(
+          (tree?.GrantStmt ?? tree?.AlterDefaultPrivilegesStmt?.action)
+            ?.grantees
+        ).map((role) => (role === PUBLIC ? role : quoteIdent(role)))
+      })
+    )
+  const named = (differences: readonly CatalogDifference[]) => {
+    const paths = differences.map((d) => d.path)
+    const ordered = [
+      ...paths.filter(isGrant),
+      ...paths.filter((path) => !isGrant(path)),
+    ]
+    return {
+      sections: (verdict.drift?.sections ?? []).join(", "),
+      objects: ordered.slice(0, NAMED_LIMIT).join(", "),
+      omitted: Math.max(0, ordered.length - NAMED_LIMIT),
+      roles: [...rolesOf(paths)].sort().join(", "),
+    }
+  }
+  return { own, named }
 }

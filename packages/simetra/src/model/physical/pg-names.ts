@@ -83,6 +83,13 @@ export function chooseConstraintName(
 }
 
 /**
+ * Prefix of a column that a table transition sets aside with its old values.
+ * The compiler reserves it: an attribute with such a physical name would
+ * silently take the set-aside column over.
+ */
+export const DEFERRED_COLUMN_PREFIX = "simetra_old_"
+
+/**
  * Physical name of the normalized search column of a field (P2 spec §5,
  * "Поля пошуку"): derived from the field's own physical name, which is
  * assigned once, so it never changes with a rename.

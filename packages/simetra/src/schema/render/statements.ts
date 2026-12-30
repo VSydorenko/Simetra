@@ -1,8 +1,8 @@
 import {
   quoteIdent,
+  type CatalogEnumType,
   type PgQualifiedName,
   type PhysicalColumn,
-  type PhysicalEnumType,
   type PhysicalIndexKey,
   type PhysicalTable,
 } from "simetra/model"
@@ -172,7 +172,7 @@ export function renderForeignKeys(table: PhysicalTable): RenderedStatement[] {
 }
 
 /** Renders `CREATE TYPE … AS ENUM` with the values in their declared order. */
-export function renderEnumType(type: PhysicalEnumType): RenderedStatement {
+export function renderEnumType(type: CatalogEnumType): RenderedStatement {
   return {
     kind: "enumType",
     object: `${type.schema}.${type.name}`,

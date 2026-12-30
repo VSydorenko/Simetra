@@ -104,6 +104,7 @@ describe("promotion commit", () => {
       expect(again.data).toEqual({
         unchanged: true,
         rightsOrphans: { roles: [], assignments: [], deltas: [] },
+        deferredColumns: [],
       })
       expect(again.artifacts).toEqual([])
     })

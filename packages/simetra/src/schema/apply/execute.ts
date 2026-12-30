@@ -99,6 +99,7 @@ import {
   registerCheckParams,
   type RegisterCheck,
 } from "./register-keys"
+import { groupStepSettings } from "./group-move"
 import { isRetryable } from "./retry"
 import { readInvalidObjects } from "./validity"
 import {
@@ -185,6 +186,7 @@ export type ExecutablePlan = Pick<
   | "platformFunctions"
   | "desiredInvalid"
   | "promotion"
+  | "group"
   | "resultCatalog"
 >
 
@@ -309,6 +311,7 @@ export const CLUSTER_ADVISORY_LOCK = "1397312837, 2"
  */
 const ORIGIN_ORDER = [
   "intent",
+  "group",
   "engine",
   "numbering",
   "carriers",
@@ -322,6 +325,10 @@ const ORIGIN_ORDER = [
  */
 const blockOf = (s: PlanStep): (typeof ORIGIN_ORDER)[number] =>
   s.origin === "backfill" ? "engine" : s.origin
+
+/** План переносить прийняті таблиці: перевірка тіл `plpgsql_check` обов'язкова. */
+const movesTables = (plan: Pick<ExecutablePlan, "promotion" | "group">) =>
+  plan.promotion !== null || plan.group !== null
 
 /**
  * `LOCK TABLE` на таблиці, що зникла (`42P01`) чи змінила вид (`42809`) після
@@ -467,11 +474,15 @@ export async function executePlan(
   // будь-якої транзакції: копія й ціль — різні бази, і звіт з іншого плану,
   // сервера чи історії застосувань нічого не каже про цю
   let report: { value: RehearsalReport; hash: string } | undefined
+  if (
+    o.mode === "apply" &&
+    movesTables(plan) &&
+    plan.plpgsqlCheck === "unavailable"
+  )
+    throw new Error(
+      "a promotion plan without plpgsql_check cannot be applied: the plan refuses such a promotion"
+    )
   if (o.mode === "apply" && plan.promotion !== null) {
-    if (plan.plpgsqlCheck === "unavailable")
-      throw new Error(
-        "a promotion plan without plpgsql_check cannot be applied: the plan refuses such a promotion"
-      )
     const stale = rehearsalRefusals(plan, o.planHash, o.report)
     if (stale.length > 0)
       return { status: "refused", attempts: 0, diagnostics: stale }
@@ -1034,6 +1045,14 @@ async function runAttempt(
   // 9. Кроки наміру — під налаштуваннями транзакції
   phase("intent")
   await runSteps(tx, block("intent"), parse, (id) => phase("intent", id))
+
+  // 9а. Перехід групи (спека промоції §5, кроки 1–5) — до двигуна: далі двигун
+  // бачить канонічні назви з обох боків
+  const group = block("group")
+  if (group.length > 0) {
+    phase("group")
+    await runGroupBlock(tx, group, parse, (id) => phase("group", id))
+  }
 
   // 10. Запис кроків даних — після наміру (колонка-ціль уже є) і до кроків
   // двигуна (сторож звуження бачить записане, `SET NOT NULL` іде після).
@@ -1798,10 +1817,10 @@ async function readPlpgsqlChecked(
       throw stop("failed", "apply.plpgsql-check-unavailable", params)
     const copy = applyDiagnostic(
       "plan.plpgsql-check-unavailable",
-      plan.promotion === null ? "warning" : "error",
+      movesTables(plan) ? "error" : "warning",
       { on: "copy", ...params }
     )
-    if (plan.promotion !== null) throw new AttemptStop("failed", [copy])
+    if (movesTables(plan)) throw new AttemptStop("failed", [copy])
     warnings.push(copy)
     return "skipped"
   }
@@ -1892,6 +1911,25 @@ export async function runCarrierSteps(
   await withLocalSettings(tx, CARRIER_STEP_SETTINGS, () =>
     runSteps(tx, steps, parse, onStep)
   )
+}
+
+/**
+ * Блок групи (спека промоції §7.2): кожен крок — під своїми налаштуваннями
+ * (`groupStepSettings`). Порядок кроків тримає план, а `SET CONSTRAINTS ALL
+ * IMMEDIATE` після запису — окремий крок групи.
+ */
+async function runGroupBlock(
+  tx: ApplyTransaction,
+  steps: readonly PlanStep[],
+  parse: SqlParser,
+  statement: (id: string) => void
+): Promise<void> {
+  if (steps.some((s) => s.data !== undefined))
+    await requireOriginReplication(tx)
+  for (const step of steps)
+    await withLocalSettings(tx, groupStepSettings(step), () =>
+      runSteps(tx, [step], parse, statement)
+    )
 }
 
 /**

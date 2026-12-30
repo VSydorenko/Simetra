@@ -7,7 +7,10 @@ export {
 } from "./transition"
 export {
   addedColumns,
+  isTableOf,
+  ordered,
   renameIntent,
+  temporaryNames,
   withFreedColumns,
   withTempNames,
   type RenameIntent,
@@ -39,7 +42,7 @@ export {
   readAccessDependents,
   type AccessChange,
 } from "./access"
-export { promotionDriftRefusal } from "./target-drift"
+export { groupDriftRefusal, promotionDriftRefusal } from "./target-drift"
 export { readReservedNames } from "./reserved-names"
 export {
   platformReplacements,
@@ -63,6 +66,7 @@ export {
   functionChangeRefusals,
   readDataFacts,
   readDescendants,
+  readWriteSession,
   readTypePresence,
   readUserTriggers,
   readWriteFacts,

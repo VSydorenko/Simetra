@@ -86,9 +86,19 @@ import {
   seedVerdict,
   type SeedVerdict,
 } from "./predefined-seed"
+import { deferredColumns, type DeferredTableColumn } from "./deferred"
+import {
+  groupNames,
+  groupWrites,
+  readGroup,
+  rightsOutside,
+  type GroupStart,
+} from "./group-plan"
+import { groupStepSettings, type GroupDescription } from "./group-move"
+import { withLocalSettings } from "./settings"
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
-import { driftGate } from "./drift"
+import { driftGate, type DriftVerdict } from "./drift"
 import { executePlan, type ExecutablePlan } from "./execute"
 import {
   blindWarning,
@@ -240,11 +250,14 @@ export type PlanOutcome =
       artifact: PlanArtifact
       diagnostics: EngineDiagnostic[]
       rightsOrphans: RightsOrphans
+      /** Відкладені колонки бажаного стану: їх називає вивід `plan`. */
+      deferred: DeferredTableColumn[]
     }
   | {
       status: "unchanged"
       diagnostics: EngineDiagnostic[]
       rightsOrphans: RightsOrphans
+      deferred: DeferredTableColumn[]
     }
   | { status: "refused"; diagnostics: EngineDiagnostic[] }
 
@@ -366,9 +379,6 @@ interface TargetNames {
   /** `table` — ім'я дії. */
   column: (table: TableName, column: string) => string
 }
-
-/** Без промоції імена дій — імена цілі. */
-const SAME_NAMES: TargetNames = { table: (t) => t, column: (_t, c) => c }
 
 const onTarget = (names: TargetNames, t: BackfillTarget): BackfillTarget => {
   const named = {
@@ -973,13 +983,17 @@ async function readIdentityTableFacts(
  * `promotions` — записи промоції з `plans/`; порожній масив передається
  * явно: перехід виявляється з ідентичності, а записи з ним лише звіряються
  * (спека промоції §7.1). План із промоцією будує `planPromotion`.
+ *
+ * `group` — опис групи (спека промоції §7.2). Внутрішній вхід: жоден інструмент
+ * його не передає, доки опис не дає `promote`.
  */
 export async function buildPlan(
   engine: SchemaEngine,
   dbs: PlanDatabases,
   model: CompiledModel,
   o: ShadowOptions,
-  promotions: readonly PromotionInput[]
+  promotions: readonly PromotionInput[],
+  group?: GroupDescription
 ): Promise<PlanOutcome> {
   const witness = async (
     db: DbConnection,
@@ -994,9 +1008,8 @@ export async function buildPlan(
     return { extracted, ...read }
   }
 
-  // 1–2. Бажаний стан і стан застосування цілі; пошкоджений стан лагодять
+  // 1–2. Стан застосування цілі й бажаний стан; пошкоджений стан лагодять
   // вручну, а не дозволом
-  const desired = await desiredForApply(model)
   // Факти сервера й голова ledger — тією самою транзакцією READ ONLY, що й
   // стан: доказ копії репетиції (спека промоції §8) звіряє з ними базу
   // того самого моменту, що й ланцюжок. Сервер, старіший за мінімум
@@ -1048,6 +1061,9 @@ export async function buildPlan(
   if (!read.ok) return refused([read.unsupported])
   const { state, identity } = read
   if (state.status === "corrupt") return refused([state.diagnostic])
+  // Після стану: відкладені колонки цілі знає лише її marker
+  let deferred = deferredColumns(state, model, undefined)
+  let desired = await desiredForApply(model, deferred)
   // Наявний об'єкт, що вперше стає каталогом прав, — відмова на кожному плані,
   // а не лише в переході промоції (`docs/architecture/rights-administration.md`
   // «Розгортання: перевірки плану»)
@@ -1186,6 +1202,38 @@ export async function buildPlan(
   if (!verdict.ok) return refused(verdict.diagnostics)
   const { drift, fromHash } = verdict
 
+  // 3′. Перехід групи (спека промоції §7.2) — з живої цілі, після гейта: він
+  // спирається на те, що таблиці групи такі, якими їх знає marker. Бажаний стан
+  // відтоді тримає й колонки, які група відкладає
+  const started =
+    group === undefined
+      ? undefined
+      : await startGroup({
+          group,
+          reader: dbs.reader,
+          target: o.target,
+          state,
+          verdict,
+          applied,
+          model,
+          live: live.extracted.model,
+          role: targetOwners.session,
+          parse,
+        })
+  if (started?.ok === false)
+    return refused(
+      dedupe([
+        ...verdict.diagnostics,
+        ...sources.warnings,
+        ...started.diagnostics,
+      ])
+    )
+  const move = started?.move
+  if (move !== undefined) {
+    deferred = deferredColumns(state, model, move)
+    desired = await desiredForApply(model, deferred)
+  }
+
   // 3а. Перехід промоції — з ідентичності marker і бажаної моделі; записи
   // звіряються з ним за таблицею рішень (спека промоції §7.1)
   const appliedHashes = await dbs.reader.transaction(
@@ -1195,7 +1243,13 @@ export async function buildPlan(
   )
   const transition = await promotionTransition({
     state,
-    model,
+    // Об'єкти групи переходять за її описом, а не за записом
+    model: {
+      ...model,
+      objects: model.objects.filter(
+        (x) => move?.tables.some((t) => t.id === x.id) !== true
+      ),
+    },
     records: promotions,
     appliedHashes,
     liveTables: new Set(
@@ -1211,6 +1265,8 @@ export async function buildPlan(
       ])
     )
   if (transition.status === "promotion") {
+    if (move !== undefined)
+      throw new Error("a plan carries a group or a promotion record, not both")
     // Вердикт несе той самий об'єкт запису, що прийшов на вхід
     const input = promotions.find((p) => p.record === transition.record)
     if (input === undefined)
@@ -1243,6 +1299,7 @@ export async function buildPlan(
       scope,
       live,
       desired,
+      deferred: deferred.columns,
       fromHash,
       identity,
       targetOwners,
@@ -1295,7 +1352,7 @@ export async function buildPlan(
       ])
     )
   const target = shadow.value
-  const diagnostics = dedupe([
+  let diagnostics = dedupe([
     ...verdict.diagnostics,
     ...sources.warnings,
     ...transition.diagnostics,
@@ -1312,13 +1369,40 @@ export async function buildPlan(
   // роль, що застосовує. Двигун підміну власника не сходить, а прийняти її
   // базою означало б узаконити чужого власника, що обходить RLS. Доки кроку
   // відновлення власника немає, це відмова з порадою
-  const mismatched = ownerMismatches(targetOwners, target.owners)
+  const names = groupNames(move)
+  const mismatched = ownerMismatches(
+    targetOwners,
+    ownersInOldNames(target.owners, names.tablesNewToOld)
+  )
   if (mismatched.length > 0)
     return refused([
       ...diagnostics,
       ownersDiagnostic("plan.owner-mismatch", mismatched),
     ])
-  const { actions } = target.enginePlan
+  // Вихідний стан кроків двигуна: копія цілі після кроків групи, а без групи —
+  // сама ціль (спека промоції §7.2)
+  const groupSteps = started?.steps ?? []
+  const source =
+    move === undefined
+      ? {
+          ok: true as const,
+          model: live.extracted.model,
+          enginePlan: target.enginePlan,
+          diagnostics: [] as EngineDiagnostic[],
+        }
+      : await afterGroup({
+          engine,
+          scratch: dbs.scratch,
+          o,
+          scope,
+          live: live.extracted,
+          steps: groupSteps,
+          desired: target.extracted.catalog,
+        })
+  diagnostics = dedupe([...diagnostics, ...source.diagnostics])
+  if (!source.ok) return refused(diagnostics)
+  const offset = groupSteps.length
+  const { actions } = source.enginePlan
 
   // 6. Нічого застосовувати лише тоді, коли немає ні кроків, ні нового
   // знімка, ні дрейфу. Дрейф без кроків (зміна версій) — план із нулем кроків:
@@ -1329,6 +1413,7 @@ export async function buildPlan(
   // інакше нові хости не стартували б ніколи
   // (`docs/architecture/metadata-pipeline.md` «Каталог рантайму»)
   if (
+    move === undefined &&
     actions.length === 0 &&
     fromHash === model.hash &&
     drift === null &&
@@ -1336,11 +1421,16 @@ export async function buildPlan(
     state.rowVersionEpoch &&
     canonicalize(state.marker.runtimeCatalog) === canonicalize(runtimeCatalog)
   )
-    return { status: "unchanged", diagnostics, rightsOrphans }
+    return {
+      status: "unchanged",
+      diagnostics,
+      rightsOrphans,
+      deferred: deferred.columns,
+    }
 
-  // 7. Класи — від моделі вихідного стану плану, тобто живої цілі: з
+  // 7. Класи — від моделі вихідного стану плану (`source`): з
   // порожньою моделлю кожна зміна типу стала б `destructive`
-  const unparsable = unparsableSteps(actions, parse)
+  const unparsable = unparsableSteps(actions, parse, offset)
   if (unparsable.length > 0) return refused([...diagnostics, ...unparsable])
   // 7′. Заповнення `NULL` перед `NOT NULL` (платформна спека §6.6) — на
   // рівні дій, до класифікації: id, сторожі й позиційні правила рахуються
@@ -1351,14 +1441,15 @@ export async function buildPlan(
     input: {
       actions,
       parse,
-      source: live.extracted.model,
+      source: source.model,
       desired: target.extracted.model,
       physical: model.physical,
       objects: model.objects,
       folders: model.folders,
       registers: registerKeyContracts(model),
+      ...(move === undefined ? {} : { promotion: groupWrites(move) }),
     },
-    names: SAME_NAMES,
+    names,
     applied:
       state.status === "applied" ? markerTables(state.marker) : undefined,
   })
@@ -1369,19 +1460,19 @@ export async function buildPlan(
   const foreign = foreignChanges(
     engineActions,
     applied,
-    live.extracted.model,
-    0
+    source.model,
+    offset,
+    names.original
   )
-  const classified = classifySteps(
-    engineActions,
-    live.extracted.model,
-    parse,
-    0,
-    {
-      foreign,
-      conditionalToPlain: conditionalToPlain(engineActions, applied, 0),
-    }
-  )
+  const classified = classifySteps(engineActions, source.model, parse, offset, {
+    foreign,
+    conditionalToPlain: conditionalToPlain(
+      engineActions,
+      applied,
+      offset,
+      names.original
+    ),
+  })
   const undeclared = undeclaredProviderTriggers(engineActions, foreign)
   // Зняти тригер провізії з чужої таблиці може лише її власник: відмова з
   // порадою до будь-якого кроку, а не падіння застосування
@@ -1392,8 +1483,11 @@ export async function buildPlan(
   if (locked.length > 0) return refused([...diagnostics, ...locked])
   // Зміна типу, якій сторожа не побудувати, — відмова, а не крок без
   // перевірки: інакше дозвіл на `destructive` знову означав би «обріж мовчки»
-  const guarded = guardedChanges(classified, live.extracted.model, parse)
-  const lint = [...lintSteps(classified, parse), ...guarded.refusals]
+  const guarded = guardedChanges(classified, source.model, parse)
+  const lint = [
+    ...lintSteps([...groupSteps, ...classified], parse),
+    ...guarded.refusals,
+  ]
   if (lint.length > 0) return refused([...diagnostics, ...lint])
   const checked = await backfillChecks({
     reader: dbs.reader,
@@ -1404,17 +1498,17 @@ export async function buildPlan(
     desired: target.extracted.model,
     folders: model.folders,
     registers: registerKeyContracts(model),
-    names: SAME_NAMES,
+    names,
   })
   if (!checked.ok) return refused([...diagnostics, ...checked.diagnostics])
-  const planSteps = checked.steps
+  const planSteps = [...groupSteps, ...checked.steps]
   // 7′′. Звірка засіву з ціллю (Р-B2-8) — на плані, до будь-якого кроку
   const seeded = await seedChecks({
     reader: dbs.reader,
     target: o.target,
     model,
     live: live.extracted.model,
-    names: SAME_NAMES,
+    names,
   })
   if (!seeded.ok) return refused([...diagnostics, ...seeded.diagnostics])
   // 7а′. Кроки нумерації (`docs/architecture/numbering.md` «План застосування»)
@@ -1428,10 +1522,10 @@ export async function buildPlan(
       state.status === "applied"
         ? appliedNumbering(state.marker.snapshot)
         : undefined,
-    promoted: new Set(),
+    promoted: new Set(move?.tables.map((t) => t.id)),
     legacyDropped: legacyNumberingDrops(
       model,
-      live.extracted.model,
+      source.model,
       target.extracted.model
     ),
     offset: planSteps.length,
@@ -1449,7 +1543,8 @@ export async function buildPlan(
         state.status === "applied"
           ? { tables: markerTables(state.marker) }
           : undefined,
-        createdByPlan(engineActions)
+        createdByPlan(engineActions),
+        names.table
       ),
       autonumberedTables(model),
       withNumbering.length
@@ -1466,6 +1561,7 @@ export async function buildPlan(
       engineSteps: planSteps,
       parse,
       offset: withCarriers.length,
+      liveName: names.table,
     }),
   ]
   // 7б′. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`
@@ -1477,7 +1573,7 @@ export async function buildPlan(
   // (платформна спека §6.6)
   const permissionItems = [
     ...fullAccessLoss,
-    ...widenedRights(live.rights, target.rights),
+    ...widenedRights(rightsOutside(live.rights, move), target.rights),
   ].sort(comparePermissionItems)
   const permissions = requiredPermissions({
     steps,
@@ -1500,18 +1596,21 @@ export async function buildPlan(
     role: targetOwners.session,
     steps,
     parse,
-    promotion: false,
+    promotion: move !== undefined,
     platformFunctions: planPlatformFunctions(model),
     data: [],
     models: {
-      source: live.extracted.model,
+      source: source.model,
       desired: target.extracted.model,
       typeChanges: guarded.changes,
-      newToOld: new Map(),
-      columnsNewToOld: new Map(),
+      newToOld: names.tablesNewToOld,
+      columnsNewToOld: names.columnsNewToOld,
     },
   })
-  const { preamble } = target.enginePlan
+  // Перехід без `plpgsql_check` — відмова до доказу (спека промоції §7.2)
+  if (hasError(checkDiagnostics))
+    return refused([...diagnostics, ...checkDiagnostics])
+  const { preamble } = source.enginePlan
 
   // 8–10. Доказ на копії. План доказу несе той самий дрейф, тож дозволи
   // `requiredPermissions` йому відповідають
@@ -1541,6 +1640,7 @@ export async function buildPlan(
       platformFunctions: planPlatformFunctions(model),
       desiredInvalid: target.desiredInvalid,
       promotion: null,
+      group: move ?? null,
       targetFingerprint: live.fingerprint,
       desiredFingerprint: target.fingerprint,
       // Модель бажаної тіні лише для marker копії, яку буде викинуто;
@@ -1576,6 +1676,7 @@ export async function buildPlan(
     platformFunctions: planPlatformFunctions(model),
     desiredInvalid: target.desiredInvalid,
     promotion: null,
+    group: move ?? null,
     hostCompatibility: hosts,
     resultCatalog: proof.resultCatalog,
   })
@@ -1583,6 +1684,7 @@ export async function buildPlan(
     status: "planned",
     artifact,
     rightsOrphans,
+    deferred: deferred.columns,
     diagnostics: dedupe([
       ...diagnostics,
       ...undeclared,
@@ -1592,6 +1694,89 @@ export async function buildPlan(
       ...proof.diagnostics,
       applyDiagnostic("plan.schema-only-proof", "warning"),
     ]),
+  }
+}
+
+/** Група потребує застосованого стану: ідентичність «до» знає лише marker. */
+async function startGroup(p: {
+  group: GroupDescription
+  reader: ApplyDatabase
+  target: DbConnection
+  state: Exclude<ApplyState, { status: "corrupt" }>
+  verdict: Extract<DriftVerdict, { ok: true }>
+  applied: CatalogModel | undefined
+  model: CompiledModel
+  live: CatalogModel
+  role: string
+  parse: SqlParser
+}): Promise<GroupStart> {
+  const { state, applied, model, ...rest } = p
+  if (state.status === "fresh" || applied === undefined)
+    throw new Error("a group needs the applied state of the target")
+  return readGroup({
+    ...rest,
+    applied,
+    before: { tables: markerTables(state.marker) },
+    after: model.physical,
+  })
+}
+
+/**
+ * Копія цілі після кроків групи — вихідний стан звичайного плану (спека
+ * промоції §7.2): двигун бачить з обох боків однакові назви й перейменувань не
+ * вгадує. Опції плану — від живої цілі: застосовують його до неї.
+ */
+async function afterGroup(p: {
+  engine: SchemaEngine
+  scratch: ApplyDatabase
+  o: ShadowOptions
+  scope: EngineScope
+  live: Extracted
+  steps: readonly PlanStep[]
+  desired: Extracted["catalog"]
+}): Promise<
+  | {
+      ok: true
+      model: CatalogModel
+      enginePlan: EnginePlan
+      diagnostics: EngineDiagnostic[]
+    }
+  | { ok: false; diagnostics: EngineDiagnostic[] }
+> {
+  const { engine, scratch, scope, live } = p
+  try {
+    const cloned = await engine.withTargetClone(
+      p.o,
+      live,
+      scope,
+      async (clone) => {
+        await runOnClone(scratch, clone, p.steps)
+        const moved = await engine.extract(clone, scope)
+        return {
+          moved,
+          enginePlan: engine.plan(moved.catalog, p.desired, scope, {
+            optionsFrom: live.catalog,
+          }),
+        }
+      }
+    )
+    if (cloned.status === "shadow-failed")
+      return { ok: false, diagnostics: cloned.diagnostics }
+    const { moved, enginePlan } = cloned.value
+    const diagnostics = [
+      ...cloned.diagnostics,
+      ...moved.diagnostics.map(forPlan),
+      ...enginePlan.diagnostics,
+    ]
+    return hasError(diagnostics)
+      ? { ok: false, diagnostics }
+      : { ok: true, model: moved.model, enginePlan, diagnostics }
+  } catch (error) {
+    if (error instanceof IntentStepFailed)
+      return { ok: false, diagnostics: [error.diagnostic] }
+    if (error instanceof ApplyConnectionLost)
+      return { ok: false, diagnostics: [cloneLost()] }
+    throw error
   }
 }
 
@@ -1605,6 +1790,8 @@ interface PromotionContext {
   scope: EngineScope
   live: Witness
   desired: ApplyDesired
+  /** Відкладені колонки, які `desired` уже містить. */
+  deferred: DeferredTableColumn[]
   fromHash: string | null
   /** Факти сервера й голова ledger цілі, прочитані разом зі станом. */
   identity: Pick<PlanArtifact, "server" | "ledgerHead">
@@ -2166,6 +2353,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       platformFunctions: planPlatformFunctions(c.model),
       desiredInvalid: target.desiredInvalid,
       promotion: section,
+      group: null,
       targetFingerprint: live.fingerprint,
       desiredFingerprint: target.fingerprint,
       resultCatalog: target.extracted.model,
@@ -2198,6 +2386,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     platformFunctions: planPlatformFunctions(c.model),
     desiredInvalid: target.desiredInvalid,
     promotion: section,
+    group: null,
     hostCompatibility: c.hostCompatibility,
     resultCatalog: proof.resultCatalog,
   })
@@ -2205,6 +2394,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     status: "planned",
     artifact,
     rightsOrphans: c.rightsOrphans,
+    deferred: c.deferred,
     diagnostics: dedupe([
       ...withClone,
       ...lockWarnings,
@@ -2282,7 +2472,14 @@ class IntentStepFailed extends Error {
   }
 }
 
-/** Кроки наміру на копії однією транзакцією з `COMMIT`. */
+/** Обрив з'єднання з копією переходу: план не побудовано, а ціль не чіпано. */
+const cloneLost = (): EngineDiagnostic =>
+  applyDiagnostic("engine.clone-failed", "error", {
+    detail:
+      "the connection to the copy was lost while planning the promotion, so the plan could not be built; nothing was written to the database",
+  })
+
+/** Кроки наміру чи групи на копії однією транзакцією з `COMMIT`. */
 async function runOnClone(
   scratch: ApplyDatabase,
   clone: DbConnection,
@@ -2292,7 +2489,9 @@ async function runOnClone(
   await scratch.transaction(clone, "commit", async (tx) => {
     for (const step of steps) {
       try {
-        await tx.query(step.sql)
+        await withLocalSettings(tx, groupStepSettings(step), () =>
+          tx.query(step.sql)
+        )
       } catch (error) {
         if (!(error instanceof ApplyDbError)) throw error
         throw new IntentStepFailed(
@@ -2522,15 +2721,7 @@ async function analyseOnClone(p: {
       return { ok: false, diagnostics: [error.diagnostic] }
     // Копія жертовна: обрив з'єднання з нею — недоведеність, а не стан цілі
     if (error instanceof ApplyConnectionLost)
-      return {
-        ok: false,
-        diagnostics: [
-          applyDiagnostic("engine.clone-failed", "error", {
-            detail:
-              "the connection to the copy was lost while planning the promotion, so the plan could not be built; nothing was written to the database",
-          }),
-        ],
-      }
+      return { ok: false, diagnostics: [cloneLost()] }
     throw error
   }
 }

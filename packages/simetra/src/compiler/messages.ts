@@ -136,6 +136,12 @@ const registerPeriodFix = (p: DiagnosticParams) =>
       ? `In this order: 1) keep the periodicity and the time zone as they are and cancel the posting of the documents that wrote these records; 2) plan and apply the change; 3) post the documents again. The records: ${p.show}.`
       : `In this order: 1) before the change, leave one record per key in each new period and set its period to the start of that period; the records to change: ${p.show}; 2) plan and apply the change. Do step 1 with SQL as the owner of the database, or with the operation write (runtime.run) in one batch: mode "replace" with the whole key in filter, period included, and empty records for each record to remove, then mode "merge" with the period at the start of the new period and with every field to keep. A batch holds up to ${BATCH_MAX} operations: send more records in several batches, name the whole key of each record and keep all operations on one key in one batch. ${REGISTER_WRITE_LIMITS} Records written before the table had this rule are changed only with SQL: the operation does not find a period that is not cut. If the time zone changes, also together with the periodicity, first apply periodicity "Second", then do step 1, then apply the time zone together with the periodicity you need.`
 
+/** Перехід групи файлу запису не має: він судить лише свої таблиці. */
+const driftSubject = (p: DiagnosticParams) =>
+  p.file === undefined
+    ? "This plan moves a group of adopted tables, which must be"
+    : `The promotion ${p.file} needs a target`
+
 const registerKeyFix = (p: DiagnosticParams) =>
   p.show === undefined
     ? `The default of a new field, or of a field that becomes required, writes the key. Make it give one record per key, fill the empty values before the change, or keep the former field in the key.`
@@ -3106,6 +3112,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Physical name ${p.name} is a PostgreSQL keyword; some positions need it quoted`,
     hint: "It works when quoted, but new elements should not take reserved words.",
   },
+  "physical.reserved-prefix": {
+    message: (p) =>
+      `Column ${p.name} of table ${p.table} starts with ${p.prefix}, a prefix the platform reserves`,
+    hint: (p) =>
+      `Promotion gives the prefix ${p.prefix} to the old columns it sets aside, so an attribute with such a column would silently take their old values. Set another "physicalName" for this element. To derive one from the name, rename the element, remove "physicalName" and run simetra fix.`,
+  },
   "physical.constraint-name-required": {
     message: () =>
       "Postgres names this constraint or index from its expression, so the name cannot be derived",
@@ -3342,6 +3354,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     message: (p) =>
       `Fill expression ${p.expression} is not allowed: ${fillProblem(p.reason)}`,
     hint: "A fill expression is one deterministic scalar expression over the columns of its own table, in old names: no subqueries, aggregates without OVER, or other tables, and a window ordered by the table key; the table needs a single-column key. It calls only IMMUTABLE functions of pg_catalog and functions of the model declared IMMUTABLE, the latter qualified with their schema: the step runs with search_path = pg_catalog, pg_temp. Transaction time (now(), current_timestamp, 'now'::timestamptz) is allowed except in a repair, that is, a mapped target written other than coalesce(<its column>, <value>), and a repair casts to a date or time type only a plain string literal.",
+  },
+  "promote.owner-value-derived": {
+    message: (p) =>
+      `The group description gives a value to column ${p.column} of the table that replaces ${p.table}, and the platform derives that value itself: ${
+        p.value === "scope"
+          ? "a row takes its scope from the new row of its owner"
+          : p.value === "owner"
+            ? "the table has exactly one foreign key to the primary key of the owner's table, and that key names the owner"
+            : p.value === "lineNumber"
+              ? "it numbers the rows of each owner"
+              : "the column belongs to no attribute, the platform adds and fills it"
+      }`,
+    hint: (p) =>
+      p.value === "lineNumber"
+        ? "A derived value has one source. Remove the value from the description and name the order of the rows instead: the old columns with a direction."
+        : "A derived value has one source. Remove the value from the description.",
   },
   "promote.debt-text-reference": {
     message: (p) =>
@@ -3989,12 +4017,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "plan.promotion-drift": {
     message: (p) =>
       p.cause === "unverified"
-        ? `The promotion ${p.file} needs a target equal to the state recorded at the last apply, and this platform version cannot compare the two catalog fingerprints`
-        : `The promotion ${p.file} needs a target equal to the state recorded at the last apply, and the target differs${p.objects === "" ? "" : `: ${p.objects}${Number(p.omitted) > 0 ? ` and ${p.omitted} more (grants are listed first)` : ""}`}${p.sections === "" ? "" : `; catalog fingerprint sections: ${p.sections}`}${p.roles === "" ? "" : `; the differing grants name ${p.roles}`}${p.elsewhere === "yes" ? "; none of these objects belongs to the promoted tables: the whole database must match, not only them" : ""}`,
+        ? `${driftSubject(p)} equal to the state recorded at the last apply, and this platform version cannot compare the two catalog fingerprints`
+        : `${driftSubject(p)} equal to the state recorded at the last apply, and the target differs${p.objects === "" ? "" : `: ${p.objects}${Number(p.omitted) > 0 ? ` and ${p.omitted} more (grants are listed first)` : ""}`}${p.sections === "" ? "" : `; catalog fingerprint sections: ${p.sections}`}${p.roles === "" ? "" : `; the differing grants name ${p.roles}`}${p.elsewhere === "yes" ? "; none of these objects belongs to the promoted tables: the whole database must match, not only them" : ""}`,
     hint: (p) =>
       p.cause === "unverified"
         ? "No plan was written. Apply the commit before the promotion with this platform version first, then plan the promotion."
-        : "No plan was written. The promotion judges who writes a table from the files, so the database must equal them; no permission opens it. Apply the commit before the promotion first. That apply REVOKES every grant the files do not declare, so move its writer to commands before it. To keep a grant, declare it in sql/ and apply that; a write grant on a promoted table then stops promote with the role, the file and the line.",
+        : p.file === undefined
+          ? "No plan was written, and no permission opens a difference of a table the group moves. Plan and apply the metadata from before the move first: that apply puts these tables back and REVOKES every grant the files do not declare. To keep a change, declare it in the metadata and apply that. Then plan the move."
+          : "No plan was written. The promotion judges who writes a table from the files, so the database must equal them; no permission opens it. Apply the commit before the promotion first. That apply REVOKES every grant the files do not declare, so move its writer to commands before it. To keep a grant, declare it in sql/ and apply that; a write grant on a promoted table then stops promote with the role, the file and the line.",
   },
   "plan.promotion-record-mismatch": {
     message: (p) =>
@@ -4031,7 +4061,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : p.reason === "sequenceSchema"
             ? `Column ${p.column} of ${p.table} in the promotion ${p.file} depends on the sequence ${p.sequence} outside the table's schema, so the plan would recreate the sequence and reset its counter`
             : p.reason === "descendants"
-              ? `Table ${p.table} of the promotion ${p.file} ${p.children === "" ? "is partitioned" : `has inheritance children or partitions (${p.children})`}, so reading the table of the kind would return rows that commands do not write`
+              ? `Table ${p.table} of the ${p.file === undefined ? "moved group" : `promotion ${p.file}`} ${p.children === "" ? "is partitioned" : `has inheritance children or partitions (${p.children})`}, so reading the table of the kind would return rows that commands do not write`
               : p.reason === "dataStepTable"
                 ? p.detail === "rule"
                   ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
@@ -4048,7 +4078,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
                     ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
                     : p.reason === "dataStepReferenced"
                       ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
-                      : `Table ${p.table} of the promotion ${p.file} has no primary key, so the plan cannot prove that rows keep their values`,
+                      : `Table ${p.table} of the ${p.file === undefined ? "moved group" : `promotion ${p.file}`} has no primary key, so the plan cannot prove that rows keep their values`,
     hint: (p) =>
       p.write === "backfill"
         ? p.reason === "dataStepTable"

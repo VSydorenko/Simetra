@@ -48,6 +48,7 @@ vi.mock("simetra/schema", async (importOriginal) => {
     ...actual,
     checkRoles: () => Promise.resolve({}),
     checkOwnerAttributes: () => Promise.resolve(undefined),
+    readApplyState: () => Promise.resolve({ status: "fresh" }),
     readShadowEnvironment: () => Promise.resolve({ ok: true, statements: [] }),
     executePlan: () => Promise.resolve(committed),
   }

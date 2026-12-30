@@ -379,6 +379,7 @@ describe.concurrent("plan", () => {
       expect(next.data).toEqual({
         unchanged: true,
         rightsOrphans: { roles: [], assignments: [], deltas: [] },
+        deferredColumns: [],
       })
       expect(next.artifacts).toEqual([])
     })

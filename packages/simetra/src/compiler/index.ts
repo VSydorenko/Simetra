@@ -30,7 +30,7 @@ export {
   type SourceObject,
 } from "./compile"
 export { OBJECT_CODE_SUFFIXES } from "./companion-files"
-export { accessPolicyNames } from "./access-units"
+export { accessPolicyNames, withColumnReads } from "./access-units"
 export { adoptedLayer } from "./adopted-layer"
 export { adoptedReferenceGrant } from "./adopted-references"
 export { readProjectFile } from "./stages/files"

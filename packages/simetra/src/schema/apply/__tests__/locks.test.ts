@@ -238,7 +238,7 @@ describe("stepFootprint", () => {
     ])
   })
 
-  it("translates engine tables to old names and keeps intent tables as they are", () => {
+  it("translates engine tables to old names and keeps intent and group tables as they are", () => {
     // Обмін: нове `c` — старе `p`, і навпаки. Крок наміру вже несе старе ім'я
     const newToOld = new Map([
       [tableKey("app", "c"), tableKey("app", "p")],
@@ -248,9 +248,10 @@ describe("stepFootprint", () => {
       ...intentStep("ALTER TABLE app.c RENAME TO tmp", [t("app", "c")]),
       id: "s1",
     }
-    expect(stepFootprint(intent, models({ newToOld }))).toEqual([
-      { schema: "app", name: "c", mode: "accessExclusive" },
-    ])
+    for (const origin of ["intent", "group"] as const)
+      expect(
+        stepFootprint({ ...intent, origin }, models({ newToOld }))
+      ).toEqual([{ schema: "app", name: "c", mode: "accessExclusive" }])
     const drop = engineStep("s2", "accessExclusive", [t("app", "c")], {
       verb: "drop",
       destroyed: [constraint("c_p_fk")],
