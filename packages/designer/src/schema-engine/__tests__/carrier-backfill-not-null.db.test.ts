@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import {
   buildRuntimeCatalog,
   canonicalSnapshot,
@@ -87,9 +87,6 @@ async function expectNumberingBack(
   await query(url, insert(id))
   expect(await codeOf(url, table, id)).toBe("000000001")
 }
-
-// Чотири тести ділять один потік: на завантаженому CI кожен триває майже хвилину
-vi.setConfig({ testTimeout: 180_000 })
 
 /**
  * Носій прав, тригер якого створює пізніший крок того самого плану, має
