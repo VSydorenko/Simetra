@@ -358,3 +358,7 @@ export const required = (c: Court, s: Sides, column: string): boolean =>
       columnField(arg.ColumnRef.fields ?? []) === column
     )
   })
+
+/** Форма, у якій правило стало в повторі; `undefined` — не стало. */
+export const keyOf = (o: ReplayOutcome | undefined): string | undefined =>
+  o?.status === "object" ? o.object.key : undefined
