@@ -4,6 +4,7 @@ import {
   createElement,
   Fragment,
   useSyncExternalStore,
+  type FunctionComponent,
   type ReactNode,
 } from "react"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
@@ -18,12 +19,13 @@ import {
   catalogEntrySection,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
+import { useCatalogEntry } from "../../catalog"
 import { namedColumns } from "../../fields"
 import type { ListChoice } from "../../list/list-choice"
 import type { OfferedColumns } from "../../list/list-columns"
 import { OBJECT } from "../../settings/__tests__/documents.support"
 import { fillColumns } from "../../settings/__tests__/port.support"
-import { useSectionChoice } from "../card-choice"
+import { CardTablesProvider, useSectionChoice } from "../card-choice"
 import { CardHost } from "../card-host"
 import {
   cardBody as kept,
@@ -119,6 +121,8 @@ async function mount(
     /** Права зберегти вибір немає. */
     denied?: true
     sections?: readonly CatalogEntrySection[]
+    /** Що стоїть замість картки. */
+    host?: FunctionComponent<{ object: string }>
     prepare?(fake: FakeSource): void
   } = {}
 ) {
@@ -135,6 +139,7 @@ async function mount(
     ...(options.saved && {
       host: ({ object }) => createElement(CardHost, { object, id: key(1) }),
     }),
+    ...(options.host && { host: options.host }),
     seed(fake) {
       fillColumns(fake)
       if (body !== undefined) seedChoice(fake, body)
@@ -332,6 +337,59 @@ describe("the choice of a card", () => {
     expect(o.stored()).toStrictEqual([
       kept({ [LINES.id]: { widths: { [A]: 310 } } }),
     ])
+  })
+
+  it("two cards of one object in one page: neither loses what the other chose", async () => {
+    const cards: Record<string, ListChoice>[] = [{}, {}]
+    const Slice = (props: { at: number; id: string }) => {
+      cards[props.at]![props.id] = useSectionChoice(
+        props.id,
+        OFFERED[props.id]!
+      )
+      return null
+    }
+    const Two = ({ object }: { object: string }) => {
+      const entry = useCatalogEntry(object)
+      return createElement(
+        Fragment,
+        null,
+        ...[0, 1].map((at) =>
+          createElement(CardTablesProvider, {
+            key: at,
+            entry,
+            children: [LINES.id, PARTS.id].map((id) =>
+              createElement(Slice, { key: id, at, id })
+            ),
+          })
+        )
+      )
+    }
+    const gone = { widths: { "x/y": 90 } }
+    const o = await mount(kept({ "gone#section": gone }), { host: Two })
+    const width = async (
+      at: number,
+      id: string,
+      column: string,
+      px: number
+    ) => {
+      await o.doing(() => cards[at]![id]!.setWidths({ [column]: px }, "now"))
+      await flush()
+    }
+    await width(0, LINES.id, A, 300)
+    await width(1, PARTS.id, B, 200)
+    expect(cards[0]![PARTS.id]!.widths).toEqual({ [B]: 200 })
+    await width(0, LINES.id, A, 310)
+    expect(o.stored()).toStrictEqual([
+      kept({
+        "gone#section": gone,
+        [LINES.id]: { widths: { [A]: 310 } },
+        [PARTS.id]: { widths: { [B]: 200 } },
+      }),
+    ])
+    await o.doing(() => cards[1]![LINES.id]!.edit!.reset())
+    await flush()
+    expect(cards[0]![LINES.id]!.widths).toEqual({})
+    expect(cards[0]![PARTS.id]!.widths).toEqual({ [B]: 200 })
   })
 
   it("a card without sections reads nothing", async () => {

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import { useCanEach } from "simetra/data/react"
 import {
   COLUMN_WIDTH_MAX,
@@ -95,30 +102,65 @@ const SAVE_PAUSE_MS = 1_000
 /** No widths: every column has its usual one. */
 export const NO_WIDTHS: ColumnWidths = {}
 
+/** Зміна цього екрана, накладена на прочитане. */
+interface OwnChange<S> {
+  readonly apply: (latest: S) => S
+  /** Її записано; прочитане, яке екран показував у ту мить. */
+  readonly writtenAt?: string
+}
+
+/** Яке тіло прочитано: змінюється з кожним записом, хоч би хто його зробив. */
+const momentOf = <K extends DocumentKind>(current: ChosenState<K>): string =>
+  JSON.stringify(
+    current.state === "ready"
+      ? [current.id, current.base.versionEpoch, current.base.version]
+      : current.state === "none"
+        ? [current.reason]
+        : [current.state]
+  )
+
 /**
  * The choice kept in one document. What the person has just chosen stays on
- * the screen whatever happens to the write. `form` is a stable value.
+ * the screen whatever happens to the write, and once it is written gives way to
+ * the next body read: another list or card of the page may have changed it.
+ * `change` takes a function that gives the same result when applied twice.
+ * `form` is a stable value.
  */
 export function useChoiceWriter<K extends DocumentKind, S>(
   choice: ChosenDocumentChoice<K>,
   form: ChoiceForm<K, S>
 ): ChoiceWriter<S> {
+  /**
+   * Зміни цього екрана по черзі, а не готове тіло: тіло перекрило б те, що
+   * записав інший список чи картка цієї сторінки. Записана зміна лишається,
+   * доки прочитане не зрушило: доти воно може бути ще старим. Якщо воно вже
+   * нове, накладена вдруге зміна нічого не міняє.
+   */
+  const [changes, setChanges] = useState<readonly OwnChange<S>[]>([])
+  const changesNow = useRef(changes)
+  const keepChanges = useCallback((next: readonly OwnChange<S>[]) => {
+    changesNow.current = next
+    setChanges(next)
+  }, [])
+
   // Перечитування не скидає показаного: доки воно йде, діє прочитане раніше.
+  // Збій теж: зміни, накладені на порожнє, загубили б решту тіла.
+  const held =
+    choice.current.state === "reading" ||
+    (choice.current.state === "failed" && changes.length > 0)
   const [settled, setSettled] = useState<ChosenState<K>>(choice.current)
-  if (choice.current.state !== "reading" && choice.current !== settled)
-    setSettled(choice.current)
-  const current = choice.current.state === "reading" ? settled : choice.current
+  if (!held && choice.current !== settled) setSettled(choice.current)
+  const current = held ? settled : choice.current
+  const moment = momentOf(current)
   const base = useMemo(
     () => (current.state === "ready" ? form.read(current.body) : form.empty),
     [current, form]
   )
+  const shown = useMemo(
+    () => pending(changes, moment).reduce((all, { apply }) => apply(all), base),
+    [changes, moment, base]
+  )
 
-  /**
-   * Вибір цього екрана, увесь; `undefined` — як у базі. Запис складає тіло з
-   * нього: прочитане не знає ні сусідньої зміни, ні тієї, що ще пишеться.
-   */
-  const [own, setOwn] = useState<S>()
-  const ownNow = useRef<S | undefined>(undefined)
   const [failed, setFailed] = useState<{
     error: SettingsError
     retry: () => void
@@ -142,25 +184,43 @@ export function useChoiceWriter<K extends DocumentKind, S>(
     [current]
   )
 
+  const momentNow = useRef(moment)
+  // До малювання: відкинуте не має повернутись, коли прочитане стане колишнім.
+  useLayoutEffect(() => {
+    momentNow.current = moment
+    const left = pending(changesNow.current, moment)
+    if (left.length < changesNow.current.length) keepChanges(left)
+  }, [moment, keepChanges])
+
   const unsaved = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   /** Номер останньої дії: збій старішої вже нічого не каже й не вертає. */
   const turn = useRef(0)
   const save = useCallback(() => {
     clearTimeout(timer.current)
-    const state = ownNow.current
-    if (!unsaved.current || state === undefined) return
+    if (!unsaved.current) return
     if (set === undefined || clear === undefined) return
     const mine = ++turn.current
     unsaved.current = false
     setFailed(undefined)
-    const body = form.write(state)
+    const written = pending(changesNow.current, moment)
+    const body = form.write(
+      written.reduce((all, { apply }) => apply(all), base)
+    )
     void (body === undefined ? clear(seen) : set(body, seen)).then((done) => {
+      if (done.ok)
+        keepChanges(
+          changesNow.current.map((one) =>
+            written.includes(one)
+              ? { ...one, writtenAt: momentNow.current }
+              : one
+          )
+        )
       if (done.ok || mine !== turn.current) return
       unsaved.current = true
       setFailed({ error: done.error, retry: () => latest.current() })
     })
-  }, [set, clear, seen, form])
+  }, [set, clear, seen, form, base, moment, keepChanges])
   // Пауза, повтор і зникнення екрана пишуть тим, що діє в ту мить.
   const latest = useRef(save)
   useEffect(() => {
@@ -171,21 +231,20 @@ export function useChoiceWriter<K extends DocumentKind, S>(
 
   const change = useCallback(
     (next: (latest: S) => S, when: SaveTime) => {
-      ownNow.current = next(ownNow.current ?? base)
-      setOwn(ownNow.current)
+      keepChanges([...changesNow.current, { apply: next }])
       turn.current++
       unsaved.current = true
       clearTimeout(timer.current)
       if (when === "now") latest.current()
       else timer.current = setTimeout(() => latest.current(), SAVE_PAUSE_MS)
     },
-    [base]
+    [keepChanges]
   )
   const flush = useCallback(() => latest.current(), [])
 
   const problem = ((): ChoiceProblem | undefined => {
     if (failed !== undefined) return { kind: "not-saved", ...failed }
-    if (own !== undefined) return undefined
+    if (pending(changes, moment).length > 0) return undefined
     if (current.state === "failed")
       return { kind: "not-read", error: current.error, retry: current.retry }
     if (current.state !== "none" || current.reason === undefined)
@@ -196,7 +255,7 @@ export function useChoiceWriter<K extends DocumentKind, S>(
   })()
 
   // Хто зберегти вибір не може, того й не чекає: типові колонки діють одразу.
-  const state = own ?? (current.state === "reading" && keeps ? undefined : base)
+  const state = current.state === "reading" && keeps ? undefined : shown
   const closed =
     state === undefined ||
     (problem !== undefined && problem.kind !== "not-saved")
@@ -207,6 +266,15 @@ export function useChoiceWriter<K extends DocumentKind, S>(
     save: flush,
   }
 }
+
+/** Зміни, яких прочитане ще може не мати. */
+const pending = <S>(
+  changes: readonly OwnChange<S>[],
+  moment: string
+): readonly OwnChange<S>[] =>
+  changes.filter(
+    ({ writtenAt }) => writtenAt === undefined || writtenAt === moment
+  )
 
 /** What nothing keeps: it acts as long as its owner is shown. */
 export interface Session<T> {
