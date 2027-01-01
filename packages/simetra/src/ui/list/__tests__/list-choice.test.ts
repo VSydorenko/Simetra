@@ -590,7 +590,8 @@ describe("the widths a person set", () => {
     ])
   })
 
-  it("set while the choice was not read do not hide the columns read later", async () => {
+  /** Ширину поставлено, доки вибір читався; далі його прочитано. */
+  async function setBeforeRead() {
     const o = await mountHook(chosen(id("status")), {
       prepare: (fake) => {
         fake.hold = (read) => read.query?.object.name === documents.name
@@ -603,6 +604,11 @@ describe("the widths a person set", () => {
     o.fake.hold = undefined
     act(() => o.fake.deliverAll())
     await flush()
+    return o
+  }
+
+  it("set while the choice was not read do not hide the columns read later", async () => {
+    const o = await setBeforeRead()
     expect(o.names()).toEqual(["status"])
     expect(o.now().widths).toEqual({ [id("title")]: 300 })
     await o.doing((c) => c.setWidths({ [id("title")]: 310 }, "now"))
@@ -610,6 +616,20 @@ describe("the widths a person set", () => {
     expect(o.now().widths).toEqual({ [id("title")]: 310 })
     expect(o.stored()).toStrictEqual([
       kept({ columns: [id("status")], widths: { [id("title")]: 310 } }),
+    ])
+  })
+
+  it("set before the choice was read go with the usual columns and do not come back", async () => {
+    const o = await setBeforeRead()
+    expect(o.now().widths).toEqual({ [id("title")]: 300 })
+    await o.doing((c) => c.edit!.reset())
+    expect(o.now().widths).toEqual({})
+    await flush()
+    expect(o.stored()).toEqual([])
+    await o.doing((c) => c.setWidths({ [id("status")]: 200 }, "now"))
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({ widths: { [id("status")]: 200 } }),
     ])
   })
 })
