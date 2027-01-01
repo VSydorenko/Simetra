@@ -538,7 +538,9 @@ function commonOf(tx: TransactionHandle, phase: HookPlace, scope: Scope) {
           tx.state.catalog,
           query,
           undefined,
-          HOOK_READ_LIMITS
+          HOOK_READ_LIMITS,
+          // Хук діє роллю команд, а поле звіту — роллю людини: гостеві звіту немає.
+          "user"
         )
         if ("error" in prepared)
           throw tx.close(

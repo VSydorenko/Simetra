@@ -1172,6 +1172,109 @@ describe("CommandRuntime.readParts", () => {
     ])
   })
 
+  describe("fields through references", () => {
+    // Крок шляху називають за `id`, а реквізити фікстури його не мають.
+    const foreignCatalog = runtimeCatalogSchema.parse({
+      ...linkCatalog,
+      objects: linkCatalog.objects.map((o) => ({
+        ...o,
+        attributes: o.attributes.map((a) => ({
+          ...a,
+          id: `${o.id}#${a.name}`,
+        })),
+      })),
+    })
+    const where = { attribute: "region.code", op: "isNull" as const }
+    const page: ReadPart = {
+      type: "query",
+      query: {
+        object: LINK,
+        limit: 5,
+        orderBy: [{ attribute: "region.code", direction: "asc" }],
+      },
+    }
+    const count: ReadPart = {
+      type: "query",
+      query: { object: LINK, count: true, where },
+    }
+    const NARROW = { ...TIMEOUT, reason: "narrow-filter" }
+    const answers: Override = (text, params) =>
+      text.includes("count(*)")
+        ? { rows: [{ n: "3" }] }
+        : text.includes('"public"."link"')
+          ? { rows: [] }
+          : cards(text, params)
+
+    it("refuses only the third read with them, before its statement", async () => {
+      const { db, runtime } = await setup(answers, { catalog: foreignCatalog })
+      const { items } = await runtime.readParts(session, [
+        page,
+        card(OTHER),
+        count,
+        count,
+      ])
+      expect(items).toEqual([
+        ok({ rows: [], cells: [] }),
+        ok(valueOf(OTHER)),
+        ok({ count: 3 }),
+        fail({
+          code: "command.invalid",
+          path: "where.attribute",
+          pathKind: "structural",
+          reason: "foreign-reads-too-many",
+          object: LINK,
+        }),
+      ])
+      const counts = db.calls.filter(
+        (c) => "text" in c && c.text.includes("count(*)")
+      )
+      expect(counts).toHaveLength(1)
+    })
+
+    it("a timeout of the database says to narrow the condition, of them alone", async () => {
+      const slow = { error: { code: "57014", message: "canceling statement" } }
+      const { runtime } = await setup(
+        (text, params) =>
+          text.includes("region") ? slow : answers(text, params),
+        { catalog: foreignCatalog }
+      )
+      const { items } = await runtime.readParts(session, [card(OTHER), page])
+      expect(items).toEqual([ok(valueOf(OTHER)), fail(NARROW)])
+    })
+
+    it("so does the spent time budget, and the read beside keeps its error", async () => {
+      vi.useFakeTimers()
+      try {
+        const { runtime } = await setup(
+          (text, params) => {
+            if (text.includes("row_version_epoch"))
+              vi.advanceTimersByTime(20_000)
+            return answers(text, params)
+          },
+          { catalog: foreignCatalog }
+        )
+        const { items } = await runtime.readParts(session, [page, card(OTHER)])
+        expect(items).toEqual([fail(NARROW), fail(TIMEOUT)])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("the table a guest does not read stays out of the statement", async () => {
+      const textOf = async (claims: typeof session) => {
+        const { db, runtime } = await setup(answers, {
+          catalog: foreignCatalog,
+        })
+        await runtime.readParts(claims, [page])
+        return db.calls.flatMap((c) => ("text" in c ? [c.text] : [])).join()
+      }
+      expect(await textOf(session)).toContain('"public"."region"')
+      const guest = await textOf({ ...session, is_anonymous: true })
+      expect(guest).toContain("f0_hidden")
+      expect(guest).not.toContain('"public"."region"')
+    })
+  })
+
   const linkPart = (include: string[]): ReadPart => ({
     type: "query",
     query: { object: LINK, id: ID, include },

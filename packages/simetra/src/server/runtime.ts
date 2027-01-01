@@ -17,6 +17,7 @@ import {
   isAnonymousClaimValue,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
+  READ_BATCH_FOREIGN_MAX,
   READ_BATCH_MAX,
   READ_BATCH_STATEMENTS_MAX,
   RIGHTS_MY_SCOPES_FUNCTION_NAME,
@@ -61,7 +62,7 @@ import {
   type ReconcileReport,
   type ReconcileSource,
 } from "./reconcile"
-import { type ReadTarget } from "./errors"
+import { withObject, type ReadTarget } from "./errors"
 import { invitationSecretHash } from "./invitation-secret"
 import {
   isPrincipalKeyText,
@@ -1815,6 +1816,14 @@ type PlannedPart =
   | { index: number; object: ReadTarget; plan: ReadPlan; inPasses: boolean }
 
 const TIMEOUT: CommandError = { code: "command.timeout" }
+/** Відмова частини: на межі часу читання з чужим полем каже, що звузити. */
+const partFailure = (entry: PlannedPart, error: CommandError): CommandError =>
+  error.code === TIMEOUT.code &&
+  "plan" in entry &&
+  entry.plan.foreign !== undefined
+    ? { ...error, reason: LIMIT_REASONS.narrowFilter }
+    : error
+
 const INTERNAL: CommandError = { code: "command.internal" }
 const UNAVAILABLE: CommandError = { code: "command.unavailable" }
 const ABORTED: CommandError = {
@@ -1872,6 +1881,7 @@ async function readParts(
   const items: ReadPartOutcome[] = new Array(parts.length)
   const planned: PlannedPart[] = []
   let statements = 0
+  let foreignReads = 0
   parts.forEach((part, index) => {
     if (part.type === "rights") {
       // Без функцій прав у проєкті немає й функції знімка.
@@ -1885,9 +1895,32 @@ async function readParts(
       if (!anonymous) statements += 1
       return
     }
-    const prepared = prepareRead(state.catalog, part.query, part.known)
+    const prepared = prepareRead(
+      state.catalog,
+      part.query,
+      part.known,
+      undefined,
+      anonymous ? "guest" : "user"
+    )
     if ("error" in prepared) {
       items[index] = { ok: false, error: prepared.error }
+      return
+    }
+    const { foreign } = prepared.plan
+    // Понад межу відмовляє лише зайве читання: список і його лічильник лишаються.
+    if (foreign !== undefined && ++foreignReads > READ_BATCH_FOREIGN_MAX) {
+      items[index] = {
+        ok: false,
+        error: withObject(
+          {
+            code: "command.invalid",
+            path: foreign.at,
+            pathKind: "structural",
+            reason: LIMIT_REASONS.foreignReadsTooMany,
+          },
+          prepared.object
+        ),
+      }
       return
     }
     planned.push({ index, ...prepared, inPasses: false })
@@ -1913,8 +1946,8 @@ async function readParts(
   }
   // Невиконаним частинам, починаючи з `from`-ї з плану, — `error`.
   const rest = (from: number, error: CommandError) => {
-    for (const { index } of planned.slice(from)) {
-      items[index] = { ok: false, error }
+    for (const entry of planned.slice(from)) {
+      items[entry.index] = { ok: false, error: partFailure(entry, error) }
     }
   }
   // Значення частини `rights` з уже відомого знімка; `true` — бюджет відповіді
@@ -2009,7 +2042,7 @@ async function readParts(
           // бази (рядок не тієї форми) оболонка внесе в журнал сама.
           const failure =
             error instanceof CommandFailure ? error.error : INTERNAL
-          items[index] = { ok: false, error: failure }
+          items[index] = { ok: false, error: partFailure(entry, failure) }
           rest(
             n + 1,
             failure.code === "command.unavailable" ? UNAVAILABLE : ABORTED
