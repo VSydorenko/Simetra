@@ -18,6 +18,7 @@ import {
 import type { RowView } from "simetra/data/react"
 import { useReturnFocus } from "../return-focus"
 import { createRowHeight, slotHeight } from "./row-height"
+import { stripeBase } from "./row-stripe"
 
 /** What the list needs of a row: a key that stays with it. */
 export interface VirtualListRow {
@@ -91,6 +92,9 @@ const noopSubscribe = () => () => {}
  * page itself, so a change of the variable needs no render, and the first
  * visible row keeps its place (exactly so for a whole number of pixels).
  *
+ * Every second slot has `data-stripe` for the look of the host. The stripe stays
+ * with its row: rows that come or go above it do not move it.
+ *
  * Slots are keyed by the row key and stand under one `translateY`. Rows added
  * or trimmed at the edges leave the first visible row in place, except while the
  * loading slot of the start edge is in view: then that slot keeps its place, and
@@ -160,6 +164,13 @@ function Scroller<Row extends VirtualListRow>(
           : "@after",
     [rows, before, rowHeight]
   )
+  // Рядки й основу пам'ятаємо лише з кадру, який став на екран: покинутий
+  // рендер залишив би основу рядків, яких людина не бачила.
+  const striped = useRef({ rows, base: 0 })
+  const base = stripeBase(striped.current.rows, rows, striped.current.base)
+  useLayoutEffect(() => {
+    striped.current = { rows, base }
+  }, [rows, base])
   const el = useRef<HTMLDivElement | null>(null)
   // Звіряє число зі справжньою висотою слота. Слоти однакові, тож годиться
   // будь-який.
@@ -370,6 +381,7 @@ function Scroller<Row extends VirtualListRow>(
               "data-index": it.index,
               "data-row-key": String(row.key),
               "data-state": props.rowState?.(row),
+              "data-stripe": (base + i) % 2 === 1 ? "" : undefined,
               className: SLOT,
             },
             props.renderRow(row, i)
