@@ -1,8 +1,10 @@
 import { execFile, spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { once } from "node:events"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
 import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
@@ -15,6 +17,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest"
 import { runTag } from "../../../../simetra/test/support"
@@ -135,6 +138,7 @@ describe("a running copy server", () => {
     server = await startCopyServer({ lockLimits: LIMITS, labels: own.labels })
   }, 150_000)
   afterAll(() => server?.close())
+  afterEach(() => vi.unstubAllEnvs())
 
   it("has no network, the lock limits of the target and room for parallel queries", async () => {
     const { id } = await runningCopy(attempt)
@@ -178,6 +182,20 @@ describe("a running copy server", () => {
     }
   })
 
+  // Змінні цілі в оточенні розробника; кожна сама не пускала б на копію
+  it.each([
+    ["PGSSLMODE", "require"],
+    ["PGSSLNEGOTIATION", "direct"],
+    ["PGOPTIONS", "-c role=role_of_the_target"],
+    ["PGREPLICATION", "database"],
+  ])("lets in with %s=%s in the environment", async (variable, value) => {
+    vi.stubEnv(variable, value)
+    const { rows } = await connected(server.adminUrl, (c) =>
+      c.query("SELECT $1::int AS one", [1])
+    )
+    expect(rows).toEqual([{ one: 1 }])
+  })
+
   it("shows the password nowhere and keeps no server log", async () => {
     const { id } = await runningCopy(attempt)
     const marker = `row-${randomUUID()}`
@@ -205,7 +223,9 @@ describe("a running copy server", () => {
 
   it("passes a command its secret, its exit code and both outputs", async () => {
     expect(
-      await server.exec(["bash", "-c", "cat; echo bad >&2; exit 7"], "secret")
+      await server.exec(["bash", "-c", "cat; echo bad >&2; exit 7"], {
+        input: "secret",
+      })
     ).toEqual({ code: 7, stdout: "secret", stderr: "bad\n" })
   })
 
@@ -236,8 +256,11 @@ describe("a running copy server", () => {
         `umask 077; cat >/dev/shm/service; export PGSERVICEFILE=/dev/shm/service
          pg_dump -d service=target -Fc -Z0 | pg_restore -d service=copy --exit-on-error`,
       ],
-      service("target", passage.port, "postgres") +
-        service("copy", 5432, "restored")
+      {
+        input:
+          service("target", passage.port, "postgres") +
+          service("copy", 5432, "restored"),
+      }
     )
     passage.close()
     expect(result).toEqual({ code: 0, stdout: "", stderr: "" })
@@ -297,7 +320,103 @@ describe("a running copy server", () => {
   })
 })
 
+/** Процес зі своєю групою, як у команди термінала. */
+function spawnHolder(labels: Record<string, string>, env = process.env) {
+  const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href
+  return spawn(
+    process.execPath,
+    [
+      "--import",
+      tsx,
+      join(import.meta.dirname, "copy-holder.ts"),
+      JSON.stringify({ lockLimits: LIMITS, labels }),
+    ],
+    { stdio: ["ignore", "pipe", "inherit"], detached: true, env }
+  )
+}
+
+/**
+ * Тека з командою `docker`, яка виконує `script`, а решту віддає справжній.
+ * Третій аргумент — назва команди: перші два називають кінцеву точку.
+ */
+async function stubbedPath(script: string) {
+  const dir = await mkdtemp(join(tmpdir(), "simetra-copy-docker-"))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  await writeFile(
+    join(dir, "docker"),
+    `#!/bin/sh\nPATH='${process.env.PATH}'\n${script}\nexec docker "$@"\n`,
+    { mode: 0o755 }
+  )
+  return `${dir}:${process.env.PATH}`
+}
+
 describe("the life of a copy server", () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  // `docker run` — це створення й пуск; підміна розтягує проміжок між ними
+  it("ends when a signal hits the whole process group before the container starts", async () => {
+    const { attempt, labels } = labelled()
+    const PATH = await stubbedPath(`if [ "$3" = run ]; then
+  endpoint=$2; shift 3
+  id=$(docker --host "$endpoint" create "$@") || exit 1
+  sleep 3
+  exec docker --host "$endpoint" start --attach --interactive "$id"
+fi`)
+    const holder = spawnHolder(labels, { ...process.env, PATH })
+    const exited = once(holder, "exit")
+    try {
+      while ((await containersOf(attempt)).length === 0) await delay(50)
+      const { id, volume } = await runningCopy(attempt)
+      process.kill(-holder.pid!, "SIGKILL")
+      await exited
+      expect(
+        (await docker("inspect", "--format", "{{.State.Status}}", id)).trim()
+      ).toBe("created")
+      await expectGone(attempt, volume)
+    } finally {
+      holder.kill("SIGKILL")
+    }
+  })
+
+  it("does not wait for a docker that hangs", async () => {
+    vi.stubEnv(
+      "PATH",
+      await stubbedPath('if [ "$3" = run ]; then exec sleep 40; fi')
+    )
+    const { labels } = labelled()
+    const signal = AbortSignal.timeout(1_000)
+    const since = performance.now()
+    const error = await startCopyServer({
+      lockLimits: LIMITS,
+      labels,
+      signal,
+    }).catch((thrown: unknown) => thrown)
+    expect(signal.aborted).toBe(true)
+    expect(error).toBe(signal.reason)
+    expect(performance.now() - since).toBeLessThan(25_000)
+  })
+
+  it("stops the pull of the image with an aborted start", async () => {
+    vi.stubEnv(
+      "PATH",
+      await stubbedPath(`case "$3" in
+  image) exit 1 ;;
+  pull) exec sleep 40 ;;
+esac`)
+    )
+    const { labels } = labelled()
+    const signal = AbortSignal.timeout(1_500)
+    const since = performance.now()
+    const error = await startCopyServer({
+      lockLimits: LIMITS,
+      labels,
+      signal,
+    }).catch((thrown: unknown) => thrown)
+    expect(signal.aborted).toBe(true)
+    expect(error).toBe(signal.reason)
+    expect(performance.now() - since).toBeLessThan(15_000)
+  })
+
   it("ends with the run: the container, its data and the open connections", async () => {
     const { attempt, labels } = labelled()
     const server = await startCopyServer({ lockLimits: LIMITS, labels })
@@ -310,23 +429,67 @@ describe("the life of a copy server", () => {
     await closed
     await dropped
     await server.close()
+    const target = createServer().listen(0, "127.0.0.1")
+    await once(target, "listening")
+    const { port } = target.address() as AddressInfo
+    await expect(
+      server.openPassage({ host: "127.0.0.1", port })
+    ).rejects.toThrow("did not open")
+    target.close()
+  })
+
+  it("ends with the run while a passage is still connecting", async () => {
+    const { labels } = labelled()
+    const server = await startCopyServer({ lockLimits: LIMITS, labels })
+    // Пошук адреси, що не відповідає: з'єднання саме не скінчиться
+    const opening = server
+      .openPassage({ host: "target.invalid", port: 5432, lookup: () => {} })
+      .then(
+        () => "opened",
+        (error: Error) => error.message
+      )
+    await server.close()
+    expect(await Promise.race([opening, delay(2_000, "pending")])).toContain(
+      "did not open"
+    )
+  })
+
+  it("ends with an aborted command", async () => {
+    const { attempt, labels } = labelled()
+    const server = await startCopyServer({ lockLimits: LIMITS, labels })
+    const { volume } = await runningCopy(attempt)
+    const abort = new AbortController()
+    const command = server.exec(["sleep", "30"], { signal: abort.signal })
+    const ended = command.then(
+      (result) => result,
+      (error: unknown) => error
+    )
+    await delay(500)
+    const reason = new Error("the call was cancelled")
+    abort.abort(reason)
+    expect(await ended).toBe(reason)
+    await expectGone(attempt, volume)
+  })
+
+  it("ends with an aborted start", async () => {
+    const { attempt, labels } = labelled()
+    const abort = new AbortController()
+    const ended = startCopyServer({
+      lockLimits: LIMITS,
+      labels,
+      signal: abort.signal,
+    }).catch((error: unknown) => error)
+    while ((await containersOf(attempt)).length === 0) await delay(50)
+    const { volume } = await runningCopy(attempt)
+    const reason = new Error("the call was cancelled")
+    abort.abort(reason)
+    expect(await ended).toBe(reason)
+    await expectGone(attempt, volume)
   })
 
   it("ends with a killed process of the tool", async () => {
     const { attempt, labels } = labelled()
-    const tsx = pathToFileURL(
-      createRequire(import.meta.url).resolve("tsx")
-    ).href
-    const holder = spawn(
-      process.execPath,
-      [
-        "--import",
-        tsx,
-        join(import.meta.dirname, "copy-holder.ts"),
-        JSON.stringify({ lockLimits: LIMITS, labels }),
-      ],
-      { stdio: ["ignore", "pipe", "inherit"] }
-    )
+    const holder = spawnHolder(labels)
     try {
       const [line] = (await once(holder.stdout, "data")) as [Buffer]
       expect(line.toString()).toBe("ready\n")

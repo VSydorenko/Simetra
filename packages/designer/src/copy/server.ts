@@ -28,6 +28,19 @@ import { DIAL, LISTEN, joinRelay } from "./relay"
 const DAEMON_MS = 30_000
 /** `initdb` і перший старт; довше — сервер уже не підніметься. */
 const START_MS = 120_000
+/** Здоровий демон прибирає контейнер за частки секунди. */
+const CLOSE_MS = 10_000
+
+/**
+ * `pg` бере з оточення все, чого не каже адреса, а `PG*` розробника стосуються
+ * цілі: `PGSSLMODE=require` чи роль у `PGOPTIONS` не пустили б на копію. TLS
+ * тут немає від чого боронити: шлях — 127.0.0.1 і ввід процесу. Пробіл в
+ * `options` — порожній перелік: порожній рядок `pg` вважає відсутнім.
+ */
+const OWN_SETTINGS =
+  "sslmode=disable&sslnegotiation=postgres&replication=false&options=%20"
+
+const PASSAGE_FAILED = "the passage in the copy container did not open"
 
 /**
  * Головний процес контейнера. Кінець вводу — кінець прогону або зниклий
@@ -87,8 +100,13 @@ export interface CopyServer {
   /**
    * Runs `command` in the container. A secret goes only into `input`, never
    * into `command`: arguments are visible to every process of the machine.
+   * An aborted call closes the whole server and throws the abort reason: a
+   * command in a container outlives its docker client.
    */
-  exec(command: readonly string[], input?: string): Promise<CopyCommandResult>
+  exec(
+    command: readonly string[],
+    o?: { input?: string; signal?: AbortSignal }
+  ): Promise<CopyCommandResult>
   /**
    * Opens a connection from this process to `target` and returns the port on
    * 127.0.0.1 inside the container that leads to it. One passage carries one
@@ -104,14 +122,19 @@ export interface CopyServer {
 /**
  * Starts the temporary Postgres server of a rehearsal copy. It has no network
  * and lives until {@link CopyServer.close} or the end of this process,
- * whatever ends it. Throws {@link CopyServerRefused}.
+ * whatever ends it. Throws {@link CopyServerRefused}. `signal` stops only the
+ * start, the pull of the image included: it removes the container and throws
+ * the abort reason.
  */
 export async function startCopyServer(o: {
   lockLimits: LockLimits
   labels?: Readonly<Record<string, string>>
+  signal?: AbortSignal
 }): Promise<CopyServer> {
-  const host = ["--host", await localEndpoint()]
-  await ensureImage(host)
+  const { signal } = o
+  signal?.throwIfAborted()
+  const host = ["--host", await localEndpoint(signal)]
+  await ensureImage(host, signal)
 
   const name = `simetra-copy-${randomBytes(6).toString("hex")}`
   const password = randomBytes(24).toString("base64url")
@@ -139,7 +162,14 @@ export async function startCopyServer(o: {
       "main",
       ...Object.entries(o.lockLimits).flatMap(([k, v]) => ["-c", `${k}=${v}`]),
     ],
-    { stdio: ["pipe", "ignore", "ignore"] }
+    {
+      stdio: ["pipe", "ignore", "ignore"],
+      // Своя група процесів: Ctrl-C іде всій групі термінала, а клієнт, убитий
+      // між створенням і пуском контейнера, лишив би його назавжди — `--rm`
+      // діє лише на запущений. Кінець вводу клієнт побачить і сам
+      detached: true,
+      windowsHide: true,
+    }
   )
   let ended: { code: number | null } | undefined
   const gone = new Promise<void>((resolve) => {
@@ -171,17 +201,23 @@ export async function startCopyServer(o: {
     door.close()
     for (const socket of sockets) socket.destroy()
     container.stdin.end()
+    // Завислий демон не мусить тримати ні прогону, ні відмови старту
+    const timer = setTimeout(() => container.kill("SIGKILL"), CLOSE_MS)
     await gone
+    clearTimeout(timer)
   }
 
   try {
     door.listen(0, "127.0.0.1")
     await once(door, "listening")
     const { port } = door.address() as AddressInfo
-    const adminUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`
+    const adminUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres?${OWN_SETTINGS}`
 
     const until = Date.now() + START_MS
-    while (!(await answers(adminUrl))) {
+    for (;;) {
+      const up = await answers(adminUrl)
+      signal?.throwIfAborted()
+      if (up) break
       if (ended !== undefined)
         throw new CopyServerRefused("apply.copy-server-failed", {
           exitCode: ended.code ?? "unknown",
@@ -195,15 +231,24 @@ export async function startCopyServer(o: {
 
     return {
       adminUrl,
-      async exec(command, input = "") {
+      async exec(command, { input = "", signal } = {}) {
         const child = run(command)
+        const stop = () => child.kill("SIGKILL")
+        signal?.addEventListener("abort", stop)
+        if (signal?.aborted) stop()
         const stdout: Buffer[] = []
         const stderr: Buffer[] = []
         child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk))
         child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk))
         child.stdin.on("error", () => undefined)
         child.stdin.end(input)
-        const [code] = (await once(child, "close")) as [number | null]
+        const [code] = (await once(child, "close").finally(() =>
+          signal?.removeEventListener("abort", stop)
+        )) as [number | null]
+        if (signal?.aborted) {
+          await close()
+          throw signal.reason
+        }
         return {
           code,
           stdout: Buffer.concat(stdout).toString("utf8"),
@@ -219,13 +264,20 @@ export async function startCopyServer(o: {
           noDelay: true,
         })
         track(socket)
-        await once(socket, "connect")
+        await new Promise<void>((resolve, reject) => {
+          socket.once("connect", resolve)
+          socket.once("error", reject)
+          // `close()` сервера обриває з'єднання без помилки
+          socket.once("close", () => reject(new Error(PASSAGE_FAILED)))
+        })
         const relay = run(LISTEN)
         const port = new Promise<number>((resolve, reject) => {
-          relay.stderr.once("data", (line: Buffer) => resolve(Number(line)))
-          relay.once("close", () =>
-            reject(new Error("the passage in the copy container did not open"))
-          )
+          // Збій самого `docker exec` приходить тим самим потоком
+          relay.stderr.once("data", (line: Buffer) => {
+            if (/^\d+\n$/.test(line.toString())) resolve(Number(line))
+            else reject(new Error(PASSAGE_FAILED))
+          })
+          relay.once("close", () => reject(new Error(PASSAGE_FAILED)))
         })
         joinRelay(socket, relay)
         return { port: await port, close: () => void socket.destroy() }
@@ -243,13 +295,14 @@ export async function startCopyServer(o: {
  * інший термінал міг би перемкнути контекст між перевіркою й пуском. Копія
  * несе дані людей, тож дозволено лише сокет цієї машини.
  */
-async function localEndpoint(): Promise<string> {
+async function localEndpoint(signal?: AbortSignal): Promise<string> {
   const endpoint = await docker(
     ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
-    { timeoutMs: DAEMON_MS }
+    { timeoutMs: DAEMON_MS, signal }
   ).then(
     (out) => out.trim(),
     () => {
+      signal?.throwIfAborted()
       throw new CopyServerRefused("apply.copy-docker-unavailable")
     }
   )
@@ -263,13 +316,23 @@ async function localEndpoint(): Promise<string> {
 }
 
 /** Демон відповідає, і образ є на машині. */
-async function ensureImage(host: readonly string[]): Promise<void> {
-  await docker([...host, "version"], { timeoutMs: DAEMON_MS }).catch(() => {
+async function ensureImage(
+  host: readonly string[],
+  signal?: AbortSignal
+): Promise<void> {
+  await docker([...host, "version"], {
+    timeoutMs: DAEMON_MS,
+    signal,
+  }).catch(() => {
+    signal?.throwIfAborted()
     throw new CopyServerRefused("apply.copy-docker-unavailable")
   })
-  await docker([...host, "image", "inspect", COPY_SERVER_IMAGE])
-    .catch(() => docker([...host, "pull", COPY_SERVER_IMAGE], { timeoutMs: 0 }))
+  await docker([...host, "image", "inspect", COPY_SERVER_IMAGE], { signal })
+    .catch(() =>
+      docker([...host, "pull", COPY_SERVER_IMAGE], { timeoutMs: 0, signal })
+    )
     .catch(() => {
+      signal?.throwIfAborted()
       throw new CopyServerRefused("apply.copy-image-unavailable", {
         image: COPY_SERVER_IMAGE,
       })

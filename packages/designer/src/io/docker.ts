@@ -14,6 +14,7 @@ export function docker(
     env?: Readonly<Record<string, string>>
     /** `0` — без межі: образ тягнеться стільки, скільки дозволяє мережа. */
     timeoutMs?: number
+    signal?: AbortSignal
   } = {}
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -24,6 +25,7 @@ export function docker(
         encoding: "utf8",
         timeout: o.timeoutMs ?? DOCKER_MS,
         killSignal: "SIGKILL",
+        signal: o.signal,
         env: { ...process.env, ...o.env },
       },
       (error, stdout, stderr) =>
