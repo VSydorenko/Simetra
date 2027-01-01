@@ -130,15 +130,18 @@ test("the settings beside a list: the last column comes out from under them, a p
       .toEqual({ x: 720, y: 0, width: 720, height: 800 })
     await expect(settings.getByRole("searchbox")).toBeFocused()
     expect(await widths()).toEqual(usual)
-    // Нова колонка стає в кінець, а він під вікном: таблиця їде до неї сама
+    // Нова колонка стає в кінець, а він під вікном: таблиця їде до неї сама.
+    // Між закріпленою колонкою й вікном вона вся не стає, тож видно її початок
     await settings.getByRole("checkbox", { name: "Created at" }).click()
     const added = page.locator("[role=columnheader][data-column=createdAt]")
+    const pinnedEnd = await page
+      .locator("[role=columnheader][data-column]")
+      .first()
+      .evaluate((cell) => cell.getBoundingClientRect().right + 10)
+    expect(pinnedEnd).toBeLessThan(720)
     await expect
-      .poll(async () => {
-        const box = (await added.boundingBox())!
-        return Math.round(box.x + box.width)
-      })
-      .toBeLessThanOrEqual(720)
+      .poll(async () => Math.round((await added.boundingBox())!.x))
+      .toBe(pinnedEnd)
     // Прокрутка до неї плавна: рівняють місце, коли вона стала
     let last = -1
     await expect

@@ -98,6 +98,43 @@ const boxes = (page: Page) =>
       )
   )
 
+/** Колір точок екрана: лінію й тло видно лише намальованими. */
+const colors = async (page: Page, points: readonly (readonly number[])[]) => {
+  const shot = (await page.screenshot({ scale: "css" })).toString("base64")
+  return page.evaluate(
+    async ([image, at]) => {
+      const blob = await (await fetch(`data:image/png;base64,${image}`)).blob()
+      const bitmap = await createImageBitmap(blob)
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+      const context = canvas.getContext("2d")!
+      context.drawImage(bitmap, 0, 0)
+      return at.map(([x, y]) =>
+        context.getImageData(Math.floor(x!), Math.floor(y!), 1, 1).data.join()
+      )
+    },
+    [shot, points] as const
+  )
+}
+
+/** Знімок закріпленого в рядку: однаковий до й після зсуву — нічого не просвітило. */
+const pinnedPart = async (page: Page, row: Locator, cell: Locator) => {
+  const [line, first] = [
+    (await row.boundingBox())!,
+    (await cell.boundingBox())!,
+  ]
+  const area = (await row
+    .locator("xpath=ancestor::*[@data-scroll or @role='region'][1]")
+    .boundingBox())!
+  return page.screenshot({
+    clip: {
+      x: area.x + 1,
+      y: line.y,
+      width: first.x + first.width - area.x - 1,
+      height: line.height,
+    },
+  })
+}
+
 const visit = async (
   app: App,
   context: Promise<BrowserContext>,
@@ -175,7 +212,76 @@ test("a dragged border moves the column with its rows and stays after a reload",
       expect(page.url()).toBe(url)
 
       const width = lead![1]! + by
+      await app.query(
+        `UPDATE app.personal_variants SET body = body || '{"look":{"stripes":true,"lines":true}}' WHERE document_kind = 'listVariant'`
+      )
       expect(await reloaded(page, url, "description")).toEqual([width, width])
+
+      // Закріплену накриває все, що під неї заїжджає: смуга, наведення, текст
+      const area = page.locator("[data-scroll]")
+      const row = page.locator("[data-row-key]").nth(1)
+      const cell = row.locator(".simetra-list__cell").first()
+      await row.hover({ position: { x: 40, y: 20 } })
+      const rested = await pinnedPart(page, row, cell)
+      const mark = await middle(handle(page, "description"))
+      const { y } = await middle(page.locator("[data-row-key]").first())
+      const [head, before1, line, after1] = await colors(page, [
+        [mark.x, mark.y],
+        [mark.x - 1, y],
+        [mark.x, y],
+        [mark.x + 1, y],
+      ])
+      // Лінія — рівно під рискою ручки, завширшки в піксель
+      expect(before1).toBe(after1)
+      expect(line).not.toBe(before1)
+      expect(head).not.toBe(before1)
+      const shift = await area.evaluate((node) => {
+        node.scrollLeft = node.scrollWidth
+        return node.scrollLeft
+      })
+      expect(shift).toBeGreaterThan(100)
+      await expect(area).toHaveAttribute("data-moved", "")
+      expect((await pinnedPart(page, row, cell)).equals(rested)).toBe(true)
+      // Ручка закріпленої лишається зверху, а фокус сусіда виходить з-під неї
+      expect(await middle(handle(page, "description"))).toEqual(mark)
+      const hit = await page.evaluate(
+        ([x, at]) =>
+          document
+            .elementFromPoint(x!, at!)
+            ?.closest("[data-column]")
+            ?.getAttribute("data-column"),
+        [mark.x + 2, mark.y]
+      )
+      expect(hit).toBe("description")
+      const next = header(page, "status").locator("button")
+      await next.focus()
+      expect((await next.boundingBox())!.x).toBeGreaterThan(mark.x)
+
+      // Інша щільність лишає перший видимий рядок на місці
+      const firstRow = () =>
+        area.evaluate((node) => {
+          const top =
+            node.getBoundingClientRect().top +
+            node.querySelector(".simetra-virtual__header")!.clientHeight
+          const seen = [...node.querySelectorAll("[data-row-key]")].find(
+            (one) => one.getBoundingClientRect().bottom > top + 1
+          )!
+          return [
+            seen.getAttribute("data-row-key"),
+            Math.round(seen.getBoundingClientRect().top - top),
+          ]
+        })
+      const rowHeight = async () => (await row.boundingBox())!.height
+      await area.evaluate((node) => {
+        node.scrollTop = 20 * 40
+      })
+      await expect.poll(rowHeight).toBe(40)
+      const was = await firstRow()
+      await page
+        .getByRole("grid")
+        .evaluate((grid) => grid.setAttribute("data-density", "compact"))
+      await expect.poll(rowHeight).toBe(34)
+      await expect.poll(firstRow).toEqual(was)
     }
   )
 })
@@ -441,6 +547,49 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         await expect.poll(() => keptSections(app)).toEqual([[[width - 40]]])
         await expect(quantity).toHaveValue(/^7/)
         await expect(save).toBeEnabled()
+
+        // Вигляд: «…» і закріплене стоять на місці й непрозорі, поле з фокусом
+        // виходить з-під них, а набране лишається
+        const box = page.locator(".simetra-card__table-box")
+        const row = page.locator("[data-line-key]").nth(1)
+        const more = row.locator('[data-action="more"]')
+        const first = row.locator("td").first()
+        const moreAt = (await more.boundingBox())!
+        await box.evaluate((node) =>
+          node.querySelector("table")!.setAttribute("data-pinned", "")
+        )
+        const mark = await middle(handle(page, "product"))
+        const lineY = (await middle(row)).y
+        const around = [-1, 0, 1].map((by) => [mark.x + by, lineY])
+        const [left, line, right] = await colors(page, around)
+        expect(left).toBe(right)
+        expect(line).not.toBe(left)
+        const rested = await pinnedPart(page, row, first)
+        const shift = await box.evaluate((node) => {
+          node.scrollLeft = node.scrollWidth
+          return node.scrollLeft
+        })
+        expect(shift).toBeGreaterThan(40)
+        await expect(box).toHaveAttribute("data-moved", "")
+        expect((await pinnedPart(page, row, first)).equals(rested)).toBe(true)
+        expect(await more.boundingBox()).toEqual(moreAt)
+        const second = row.locator('input[data-field="quantity"]')
+        await second.focus()
+        // Межа колонки — лівий край пікселя, посеред якого стоїть риска
+        expect((await second.boundingBox())!.x).toBeGreaterThanOrEqual(
+          Math.floor(mark.x)
+        )
+        expect((await row.boundingBox())!.height).toBe(36)
+        // Найдовше звичне число стоїть цілим
+        const price = row.locator('input[data-field="price"]')
+        await price.fill("999999999.99")
+        await price.blur()
+        expect(
+          await price.evaluate(
+            (input: HTMLInputElement) => input.scrollWidth - input.clientWidth
+          )
+        ).toBe(0)
+        await expect(quantity).toHaveValue(/^7/)
 
         await page.getByRole("button", { name: "Settings…" }).click()
         const form = page.getByRole("dialog", { name: /^Settings: / })
