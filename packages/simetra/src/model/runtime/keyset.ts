@@ -81,7 +81,10 @@ function termsOf(
     attribute: entry.attribute,
     desc: entry.direction === "desc",
     nullsFirst: nullsFirstOf(entry),
-    nullable: entry.attribute !== keyName && nullable(entry.attribute),
+    // Чуже поле порожнє, коли порожнє посилання, хай яка колонка цілі.
+    nullable:
+      entry.attribute !== keyName &&
+      (foreign(entry.attribute) || nullable(entry.attribute)),
     foreign: entry.attribute !== keyName && foreign(entry.attribute),
   }))
   // Порядок, що вже закінчується ключем, ключ удруге не дописує.
@@ -186,8 +189,9 @@ function build(
  * attributes may hold NULL: only those get `isNull` branches, so the leading
  * bound of a required column stays a plain range the database can use as an
  * index condition. The key is never nullable. `foreign` says which attributes
- * are fields through references: such a field may also be hidden, and hidden
- * rows stand past NULL, farther from the values, in either order. Throws
+ * are fields through references: such a field may always be NULL, whatever
+ * `nullable` says, and may also be hidden; hidden rows stand past NULL, farther
+ * from the values, in either order. Throws
  * `TypeError` when the cursor has no key or hides a field that is not foreign.
  */
 export function keysetFilter(

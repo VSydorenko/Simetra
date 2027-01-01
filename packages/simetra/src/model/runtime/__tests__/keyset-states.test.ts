@@ -24,6 +24,8 @@ interface Row {
 // Чужі поля звуться інакше за власні: правило судить предикат, а не ім'я.
 const isForeign = (attribute: string) => attribute.startsWith("f")
 const NULLABLE = () => true
+// Так відповідає клієнт: `nullableOf` знає лише власні поля, шляху серед них немає.
+const OWN_NULLABLE = (attribute: string) => !isForeign(attribute)
 
 type Truth = boolean | undefined
 
@@ -137,7 +139,7 @@ function walk(
             orderBy,
             cursorAt(last, names, direction),
             KEY,
-            NULLABLE,
+            OWN_NULLABLE,
             isForeign
           )
     const page = read

@@ -223,6 +223,11 @@ describe("a field of a list", () => {
     ["an unknown step", way(ID.client, id(98)), "unknown"],
     ["an attribute of another object", way(ID.client, ID.region), "unknown"],
     ["no name after the slash", way(ID.client, ""), "unknown"],
+    [
+      "a step into an object out of the catalog",
+      way(ID.client, ID.old, ID.title),
+      "unknown",
+    ],
     ["a step after a value", way(ID.total, ID.title), "step"],
     ["a step after an array", way(ID.clients, ID.title), "step"],
     ["a step after several kinds", way(ID.client, ID.owner, ID.title), "step"],
