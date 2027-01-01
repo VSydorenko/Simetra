@@ -28,9 +28,6 @@ export const closeTableSettings = (table: SettingsTable): void => {
   if (opened === table) set(undefined)
 }
 
-/** Whether the settings of any table are open now. */
-export const hasOpenSettings = (): boolean => opened !== undefined
-
 const subscribe = (tell: () => void) => {
   listeners.add(tell)
   return () => void listeners.delete(tell)

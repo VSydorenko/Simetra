@@ -19,7 +19,6 @@ import {
 } from "./columns-section"
 import {
   closeTableSettings,
-  hasOpenSettings,
   openTableSettings,
   useIsSettingsOpen,
   type SettingsTable,
@@ -75,8 +74,7 @@ export function TableSettingsButton(
           key: id,
           ...props,
           edit,
-          // Вікно поступилось іншому — фокус уже його.
-          finalFocus: () => !hasOpenSettings() && (button() ?? false),
+          finalFocus: () => button() ?? false,
           isHidden: () => button()?.closest("[hidden]") != null,
         })
       : null
