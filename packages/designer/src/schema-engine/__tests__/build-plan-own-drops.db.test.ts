@@ -97,6 +97,78 @@ async function domain(o: {
   return result.model!
 }
 
+/**
+ * `OrgFlag`, який читає лише дослівна функція множини скоупів: регістр виду чи
+ * прийнята таблиця з тим самим id і тими самими колонками.
+ */
+async function flagged(adopted: boolean): Promise<CompiledModel> {
+  const scope = unmarkedOrgScope()
+  const column = (id: number, name: string, physicalName: string) => ({
+    id: uuid(id),
+    name,
+    physicalName,
+    type: "UUID",
+    notNull: true,
+  })
+  const foreignKey = (name: string, field: string, target: string) => ({
+    name,
+    columns: [field],
+    references: { object: ref("Catalog", target), key: "ref" },
+  })
+  const flag = { id: uuid(6794), name: "OrgFlag", physicalName: "org_flag" }
+  const sql = Object.fromEntries(
+    Object.entries(scope.sql).map(([path, text]) => [
+      path,
+      text.replace(
+        " AND NOT o.deletion_mark",
+        "$& AND EXISTS (SELECT 1 FROM public.org_flag f WHERE f.org_id = m.org_id)"
+      ),
+    ])
+  )
+  const files = withSql(
+    policyDomain(
+      scope.layer,
+      adopted
+        ? {
+            "custom-tables/OrgFlag/OrgFlag.meta.json": {
+              ...flag,
+              kind: "CustomTable",
+              scope: "org",
+              scopeColumn: "orgId",
+              columns: [
+                column(6795, "orgId", "org_id"),
+                column(6796, "member", "member_id"),
+              ],
+              foreignKeys: [
+                foreignKey("org_flag_org_fk", "orgId", "Organization"),
+                foreignKey("org_flag_member_fk", "member", "OrgMember"),
+              ],
+            },
+          }
+        : {
+            "information-registers/OrgFlag/OrgFlag.meta.json": {
+              ...flag,
+              kind: "InformationRegister",
+              kindLabel: "org_flag",
+              scope: "org",
+              dimensions: [
+                refAttribute(
+                  6796,
+                  "member",
+                  "member_id",
+                  ref("Catalog", "OrgMember")
+                ),
+              ],
+            },
+          }
+    ),
+    { layer: {}, sql }
+  )
+  const result = await compile(files)
+  expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+  return result.model!
+}
+
 /** Класи кроків, що знімають названий об'єкт. */
 const dropped = (artifact: PlanArtifact, name: string) =>
   stepMatching(artifact, new RegExp(`DROP (POLICY|TRIGGER) "?${name}"? `)).map(
@@ -130,6 +202,18 @@ describe.concurrent("buildPlan: own policies and triggers", () => {
       })
       const widened = planned(await plan(url, open))
       expect(dropped(widened, "board_read_any")).toEqual(ASKED)
+    })
+  })
+
+  it("asks to drop the rights snapshot of a table that became adopted", async () => {
+    const before = await flagged(false)
+    const after = await flagged(true)
+    await inModelTarget(before, async (url) => {
+      await establish(url, before)
+      const artifact = planned(await plan(url, after))
+      expect(dropped(artifact, "org_flag_simetra_rights_snapshot")).toEqual(
+        ASKED
+      )
     })
   })
 
