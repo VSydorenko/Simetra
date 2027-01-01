@@ -6,14 +6,21 @@ import {
   type PromotionRecord,
 } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
-import { LOCK_MODE_SQL, type RowCheck } from "simetra/schema"
+import {
+  LOCK_MODE_SQL,
+  type EngineSetting,
+  type RowCheck,
+  type RowCount,
+} from "simetra/schema"
 import type {
   ApplyData,
+  ApplyRows,
   PlanData,
   PlanPromotion,
   UnchangedPlanData,
 } from "../tools/apply-tools"
 import type { DiffData } from "../tools/database-tools"
+import type { PresentationView } from "../tools/types"
 
 export interface ReportOptions {
   dir: string
@@ -280,6 +287,41 @@ const ROW_CHECK_LABEL: Record<RowCheck["kind"], string> = {
   violation: "the row breaks a rule of the table",
 }
 
+/** Перевірка, її таблиця й реквізити — спільно для плану й репетиції. */
+const checkTitle = (
+  kind: RowCheck["kind"],
+  table: { schema: string; name: string },
+  columns: readonly string[],
+  rule: string | undefined
+): string =>
+  `${kind} ${qualified(table.schema, table.name)} (${columns.map(quoteIdent).join(", ")})${rule === undefined ? "" : ` ${quoteIdent(rule)}`}`
+
+const checkReason = (c: Pick<RowCheck, "kind" | "length">): string =>
+  c.length === undefined
+    ? ROW_CHECK_LABEL[c.kind]
+    : `the number after it does not fit in length ${c.length}`
+
+const periodLines = (period: RowCheck["period"]): string[] =>
+  period === undefined
+    ? []
+    : [
+        `    truncate the period in the expression of the description to the start of its period: periodicity ${period.periodicity}, time zone ${period.timezone}`,
+      ]
+
+const queryLines = (query: string | null): string[] =>
+  query === null
+    ? ["    no query: it would fail on the first such row"]
+    : query.split("\n").map((line) => `    ${line}`)
+
+const settingsLines = (settings: readonly EngineSetting[]): string[] => [
+  "  run them in one transaction after these settings, or the list can differ:",
+  "    BEGIN;",
+  ...settings.map(
+    ({ name, value }) =>
+      `    SELECT pg_catalog.set_config(${sqlLiteral(name)}, ${sqlLiteral(value)}, true);`
+  ),
+]
+
 /**
  * Звірка рядків групи (спека промоції §8.2): план рядків не читає, тож показує
  * запити, якими людина побачить їх сама.
@@ -289,25 +331,70 @@ function rowCheckLines(rows: PlanData["rowChecks"]): string[] {
   const { settings, checks } = rows
   return [
     `row checks (${checks.length}): each query lists the rows of the moved tables that fail; the plan itself reads no rows`,
-    "  run them in one transaction after these settings, or the list can differ:",
-    "    BEGIN;",
-    ...settings.map(
-      ({ name, value }) =>
-        `    SELECT pg_catalog.set_config(${sqlLiteral(name)}, ${sqlLiteral(value)}, true);`
-    ),
+    ...settingsLines(settings),
     ...checks.flatMap((c) => [
-      `  ${c.kind} ${qualified(c.table.schema, c.table.name)} (${c.columns.map(quoteIdent).join(", ")})${c.rule === undefined ? "" : ` ${quoteIdent(c.rule)}`}: ${c.length === undefined ? ROW_CHECK_LABEL[c.kind] : `the number after it does not fit in length ${c.length}`}`,
-      ...(c.period === undefined
-        ? []
-        : [
-            `    truncate the period in the expression of the description to the start of its period: periodicity ${c.period.periodicity}, time zone ${c.period.timezone}`,
-          ]),
-      ...(c.query === null
-        ? ["    no query: it would fail on the first such row"]
-        : c.query.split("\n").map((line) => `    ${line}`)),
+      `  ${checkTitle(c.kind, c.table, c.columns, c.rule)}: ${checkReason(c)}`,
+      ...periodLines(c.period),
+      ...queryLines(c.query),
     ]),
   ]
 }
+
+/**
+ * Список репетиції: приклади зі старими значеннями, повна кількість, а коли
+ * показано не всі рядки — запит решти.
+ */
+function foundRowLines(
+  rows: ApplyRows,
+  channel: PresentationView["channel"]
+): string[] {
+  const cut = rows.findings.some((f) => f.examples.length < f.rows)
+  return [
+    rows.findings.length === 0
+      ? "row findings: none"
+      : `row findings (${rows.findings.length}): the values are the ones the rows have now`,
+    ...(cut ? settingsLines(rows.settings) : []),
+    ...rows.findings.flatMap((f) => [
+      `  ${checkTitle(f.kind, { schema: f.schema, name: f.table }, f.columns, f.rule)}: ${f.rows} row(s), ${checkReason(f)}`,
+      ...periodLines(f.period),
+      ...f.examples.map(
+        (e) => `    key ${JSON.stringify(e.key)} was ${JSON.stringify(e.was)}`
+      ),
+      ...(f.examples.length < f.rows
+        ? [
+            `    ${f.examples.length} of ${f.rows} rows shown; the query for all of them:`,
+            ...queryLines(f.query),
+          ]
+        : []),
+    ]),
+    ...rows.notChecked.map(
+      (t) =>
+        `not checked: ${qualified(t.schema, t.table)} has no rows in this database`
+    ),
+    ...(rows.allow.length === 0
+      ? []
+      : [
+          `apply needs your consent to these losses: ${allowArgument(rows.allow, channel)}`,
+        ]),
+  ]
+}
+
+/** Готовий аргумент `apply` у формі каналу; репетиція таких пунктів не бере. */
+function allowArgument(
+  tokens: readonly string[],
+  channel: PresentationView["channel"]
+): string {
+  if (channel === "mcp") return `allow: ${JSON.stringify(tokens)}`
+  const list = tokens.join(",")
+  // Ім'я в лапках чи з пробілом оболонка інакше розірвала б
+  return `--allow ${/^[\w.:,-]+$/.test(list) ? list : `'${list.replaceAll("'", `'\\''`)}'`}`
+}
+
+const lossLines = (losses: readonly RowCount[] = []): string[] =>
+  losses.map(
+    (l) =>
+      `  ${checkTitle(l.kind, { schema: l.schema, name: l.table }, l.columns, l.rule)}: ${l.rows} row(s)`
+  )
 
 /**
  * Підсумок застосування; репетиція нагадує, що блокування були справжні.
@@ -318,7 +405,8 @@ function rowCheckLines(rows: PlanData["rowChecks"]): string[] {
 export function renderApply(
   d: ApplyData | undefined,
   diagnostics: readonly Diagnostic[],
-  report: string
+  report: string,
+  channel: PresentationView["channel"] = "cli"
 ): string {
   const unknown = diagnostics.find(
     (x) => x.code === "apply.connection-lost" && x.params?.outcome === "unknown"
@@ -330,7 +418,9 @@ export function renderApply(
         : `apply: outcome unknown — check simetra.ledger for apply id ${String(unknown.params?.applyId)}`
       : d.status === "committed"
         ? `apply: committed in ${d.attempts} attempt(s)`
-        : `rehearse: rolled back after ${d.attempts} attempt(s); the database was not changed; ${d.report === null ? "no rehearsal report was written" : `rehearsal report written to ${d.report}`}. The rehearsal took the plan's locks, as apply does.`
+        : d.status !== "rolledBack"
+          ? `rehearse: ${d.status} by the row checks; the database was not changed and no rehearsal report was written`
+          : `rehearse: rolled back after ${d.attempts} attempt(s); the database was not changed; ${d.report === null ? "no rehearsal report was written" : `rehearsal report written to ${d.report}`}. The rehearsal took the plan's locks, as apply does.`
   // Заповнення (платформна спека §6.6): фактична кількість поруч із тією,
   // що показав план, — різниця означає рядки, що з'явилися після плану
   const backfills = (d?.backfills ?? []).map(
@@ -344,6 +434,8 @@ export function renderApply(
   return [
     head,
     ...backfills,
+    ...lossLines(d?.losses),
+    ...(d?.rows === undefined ? [] : foundRowLines(d.rows, channel)),
     ...(d === undefined ? [] : [hostsLine(d.hostCompatibility)]),
     report,
   ].join("\n")
