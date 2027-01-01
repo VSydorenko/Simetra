@@ -22,6 +22,7 @@ export interface CliArgs {
   "plan-hash"?: string
   allow?: string
   rehearse?: boolean
+  "copy-url-env"?: string
   "dev-passwords"?: boolean
   "lock-timeout-ms"?: string
   "statement-timeout-ms"?: string
@@ -94,6 +95,7 @@ export async function cliInput(
     | "plan-hash"
     | "allow"
     | "rehearse"
+    | "copy-url-env"
     | "dev-passwords"
     | "lock-timeout-ms"
     | "statement-timeout-ms"
@@ -181,6 +183,9 @@ export async function cliInput(
           : { planHash: args["plan-hash"] }),
         ...(args.allow === undefined ? {} : { allow: allowItems(args.allow) }),
         ...(args.rehearse === true ? { rehearse: true } : {}),
+        ...(args["copy-url-env"] === undefined
+          ? {}
+          : { copyUrlEnv: args["copy-url-env"] }),
         ...(lockTimeout === undefined
           ? {}
           : { lockTimeoutMs: Number(lockTimeout) }),

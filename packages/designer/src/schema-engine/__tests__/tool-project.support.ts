@@ -14,7 +14,8 @@ export const call = (
   name: string,
   dir: string,
   url: string,
-  input: unknown = {}
+  input: unknown = {},
+  env?: Record<string, string>
 ) =>
   invoke(toolByName(name)!, input, {
     dir,
@@ -24,6 +25,7 @@ export const call = (
     confirmed: true,
     channel: "cli",
     database: databaseResource({ [ENV]: url }, { url: ENV }),
+    ...(env === undefined ? {} : { env }),
   })
 
 export async function write(
