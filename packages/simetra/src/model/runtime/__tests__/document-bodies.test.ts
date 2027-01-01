@@ -15,13 +15,19 @@ describe("judgeDocumentBody", () => {
 
   it("registers the production kinds and the formats each is read in", () => {
     expect(Object.keys(DOCUMENT_BODY_SCHEMAS)).toEqual([
+      "cardVariant",
       "defaultVariant",
       "listVariant",
       "reportVariant",
     ])
     expect(Object.keys(DOCUMENT_BODY_SCHEMAS.defaultVariant)).toEqual(["1"])
     // Збережене людиною у старому форматі читається й далі.
-    expect(Object.keys(DOCUMENT_BODY_SCHEMAS.listVariant)).toEqual(["1", "2"])
+    expect(Object.keys(DOCUMENT_BODY_SCHEMAS.listVariant)).toEqual([
+      "1",
+      "2",
+      "3",
+    ])
+    expect(Object.keys(DOCUMENT_BODY_SCHEMAS.cardVariant)).toEqual(["1", "2"])
   })
 
   it.each<[string, unknown, string]>([
@@ -91,8 +97,116 @@ describe("judgeDocumentBody", () => {
       "widths",
     ],
     ["an unknown field", { columns: ["b"], sort: 1 }, "sort"],
+    // Старий формат незмінний: цих полів і таких id стара збірка не писала.
+    ["a look", { columns: ["b"], look: { lines: true } }, "look"],
+    ["an id too long", { columns: ["a".repeat(201)] }, "columns.0"],
   ])("list variant, format 2: %s", (_name, fields, detail) => {
     expect(judgeDocumentBody({ ...second, ...fields })).toEqual(
+      detail === undefined
+        ? { ok: true }
+        : { ok: false, reason: "body-shape", detail }
+    )
+  })
+
+  // Правила вибору однієї таблиці спільні: список несе його сам, картка — за id
+  // частини. Межа id — шлях на шість кроків.
+  describe.each<[string, (choice: object) => object, string]>([
+    [
+      "list variant, format 3",
+      (one) => ({ kind: "listVariant", format: 3, ...one }),
+      "",
+    ],
+    [
+      "card variant, format 2",
+      (one) => ({ kind: "cardVariant", format: 2, sections: { a: one } }),
+      "sections.a",
+    ],
+  ])("%s", (_kind, bodyOf, at) => {
+    it.each<[string, Record<string, unknown>, string | undefined]>([
+      ["columns alone", { columns: ["a/b#code", "b"] }, undefined],
+      ["widths alone", { widths: { "a/b#code": 60 } }, undefined],
+      ["a look alone", { look: { stripes: true } }, undefined],
+      ["a look that is only off", { look: { pinned: false } }, undefined],
+      [
+        "everything",
+        {
+          columns: ["b"],
+          widths: { b: 2000 },
+          look: { stripes: true, lines: false, pinned: true, dense: false },
+        },
+        undefined,
+      ],
+      ["nothing", {}, ""],
+      ["an empty look", { columns: ["b"], look: {} }, "look"],
+      ["a look not as a flag", { look: { dense: 1 } }, "look.dense"],
+      ["an unknown look", { look: { zebra: true } }, "look.zebra"],
+      ["a column twice", { columns: ["b", "b"] }, "columns"],
+      ["too narrow", { widths: { b: 59 } }, "widths.b"],
+      ["a long path", { columns: ["a".repeat(541)] }, undefined],
+      ["a path too long", { columns: ["a".repeat(542)] }, "columns.0"],
+      [
+        "a width of a long path",
+        { widths: { ["a".repeat(541)]: 90 } },
+        undefined,
+      ],
+      [
+        "a width of a path too long",
+        { widths: { ["a".repeat(542)]: 90 } },
+        `widths.${"a".repeat(542)}`,
+      ],
+    ])("%s", (_name, fields, detail) => {
+      expect(judgeDocumentBody(bodyOf(fields))).toEqual(
+        detail === undefined
+          ? { ok: true }
+          : {
+              ok: false,
+              reason: "body-shape",
+              detail: [at, detail].filter((part) => part !== "").join("."),
+            }
+      )
+    })
+  })
+
+  it("card variant, format 2: the id of a section keeps its limit", () => {
+    const id = "a".repeat(201)
+    const sections = { [id]: { look: { lines: true } } }
+    expect(
+      judgeDocumentBody({ kind: "cardVariant", format: 2, sections })
+    ).toEqual({ ok: false, reason: "body-shape", detail: `sections.${id}` })
+  })
+
+  const choice = { columns: ["b"], widths: { b: 120 } }
+  it.each<[string, unknown, string | undefined]>([
+    ["of several sections", { "a#lines": choice, c: choice }, undefined],
+    ["a width alone", { a: { widths: { b: 120 } } }, undefined],
+    // Id секції й колонки — непрозорі рядки: шлях «реквізит/реквізит» теж.
+    ["opaque ids", { "x y": { columns: ["a/b"] } }, undefined],
+    ["no section", {}, "sections"],
+    ["a section with nothing chosen", { a: {} }, "sections.a"],
+    ["an empty id", { "": choice }, "sections."],
+    [
+      "an id too long",
+      { ["a".repeat(201)]: choice },
+      `sections.${"a".repeat(201)}`,
+    ],
+    [
+      "a width out of the limits",
+      { a: { widths: { b: 59 } } },
+      "sections.a.widths.b",
+    ],
+    ["an unknown field", { a: { ...choice, sort: 1 } }, "sections.a.sort"],
+    ["a look", { a: { ...choice, look: { lines: true } } }, "sections.a.look"],
+    [
+      "too many sections",
+      Object.fromEntries(
+        Array.from({ length: 201 }, (_, i) => [`s${i}`, choice])
+      ),
+      "sections",
+    ],
+  ])("card variant: %s", (_name, sections, detail) => {
+    expect(
+      judgeDocumentBody({ kind: "cardVariant", format: 1, sections })
+    ).toEqual(
       detail === undefined
         ? { ok: true }
         : { ok: false, reason: "body-shape", detail }

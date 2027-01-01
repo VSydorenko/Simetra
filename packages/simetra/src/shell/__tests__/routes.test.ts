@@ -28,6 +28,7 @@ import {
   testCatalog,
 } from "../../data/store/testing/test-runtime"
 import {
+  SECTION_ID,
   catalogEntry,
   catalogEntryAttribute,
   catalogEntrySection,
@@ -296,6 +297,91 @@ describe("entityCardRoute", () => {
     expect(router.state.matches.map((match) => match.status)).not.toContain(
       "error"
     )
+  })
+
+  // Таблиці картки мають стати одразу з вибраними колонками.
+  it.each<[string, string, boolean]>([
+    ["card", `/tasks/${key(2)}`, true],
+    ["new record", "/tasks/new", true],
+    ["card without sections", `/tasks/${key(2)}`, false],
+    ["new record without sections", "/tasks/new", false],
+  ])(
+    "the choice of the sections is read by the loader, not by the host: %s",
+    async (_, initial, withSections) => {
+      const { rights, ...documents } = documentsEntry(await documentsCatalog())
+      expect(rights).toBeDefined()
+      const entry = withSections
+        ? taskEntry
+        : { ...taskEntry, tabularSections: [] }
+      const { app, fake, holder } = harness({
+        objects: [entry, org, documents],
+      })
+      fake.insert(OBJECT, {
+        ref: key(500),
+        description: "cardVariant",
+        documentKind: "cardVariant",
+        target: taskEntry.id,
+        sharing: "personal",
+        deletionMark: false,
+        createdAt: "2031-01-01T00:00:00Z",
+        updatedAt: "2031-01-01T00:00:00Z",
+        body: {
+          kind: "cardVariant",
+          format: 1,
+          sections: { [SECTION_ID]: { widths: { a: 120 } } },
+        },
+      })
+      const { router, element } = memoryRouter({
+        app,
+        data: holder,
+        selectedScope: { org: S },
+        initial,
+        routes: (root) => [
+          route(root, "/tasks/new", entityNewRoute(app.object(task))),
+          route(root, "/tasks/$id", entityCardRoute(app.object(task))),
+        ],
+      })
+      await router.load()
+      // Нового запису перехід не чекає, а читання loader уже летять.
+      await settle()
+      const loaded = readsOf(fake, OBJECT).length
+      expect(loaded > 0).toBe(withSections)
+      const { container } = render(element)
+      await flush()
+      // Форму справді відкрито: закрита картка вибору не читала б і так.
+      expect(
+        container.querySelector('input[data-field="title"]')
+      ).not.toBeNull()
+      expect(readsOf(fake, OBJECT)).toHaveLength(loaded)
+    }
+  )
+
+  // Форма нового запису стає одразу: таблиці дочекаються вибору самі.
+  it.each([
+    ["the browser opens the form without the choice", true],
+    ["the server waits for it", false],
+  ])("new record: %s", async (_, inBrowser) => {
+    const { rights, ...documents } = documentsEntry(await documentsCatalog())
+    expect(rights).toBeDefined()
+    const { app, fake, holder } = harness({
+      objects: [taskEntry, org, documents],
+    })
+    fake.hold = (read) => read.query?.object.name === documents.name
+    const { handler } = entityNewRoute(app.object(task)).loader
+    const opened = vi.fn()
+    const browser = window
+    if (!inBrowser) vi.stubGlobal("window", undefined)
+    const loading = handler({
+      context: { data: holder } as Parameters<typeof handler>[0]["context"],
+    }).then(opened)
+    vi.stubGlobal("window", browser)
+    await settle()
+    vi.unstubAllGlobals()
+    expect(opened).toHaveBeenCalledTimes(inBrowser ? 1 : 0)
+    expect(fake.pending.length).toBeGreaterThan(0)
+    fake.hold = undefined
+    fake.deliverAll()
+    await loading
   })
 
   const offline = () => Promise.reject(new Error("offline"))

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { createElement, useState } from "react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { createElement, useState, type ReactElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { en } from "simetra/ui/model"
 import {
@@ -14,6 +14,7 @@ import {
   pressOutside,
   settleFocus,
 } from "../../__tests__/dialog.support"
+import { Combobox } from "../combobox"
 import { Dialog, Question } from "../dialog"
 
 afterEach(() => {
@@ -166,6 +167,161 @@ describe("the rest of a press that closed the window", () => {
     expect(enter(false)).toBe(true)
     expect(enter(true)).toBe(true)
     expect(onKey).toHaveBeenCalledTimes(2)
+  })
+})
+
+/** A field with a list: `Esc` closes the list, or takes the typed text back. */
+function Field({ isListed }: { isListed: boolean }) {
+  const [open, setOpen] = useState(isListed)
+  const [text, setText] = useState("typed")
+  return createElement(Combobox, {
+    ...{ "aria-label": "ref", value: null, text, open },
+    revertible: text !== "",
+    onOpenChange(next) {
+      setOpen(next)
+      if (!next) setText("")
+    },
+    onType: setText,
+    onChoose: () => true,
+  })
+}
+
+describe("a wide panel", () => {
+  /** A card in a dialog, a row beside it, and a wide panel opened from the card. */
+  function over(view: "window" | "panel", field?: ReactElement) {
+    const onCard = vi.fn()
+    const onPanel = vi.fn()
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return createElement(
+        "div",
+        null,
+        createElement("input", { "aria-label": "search" }),
+        createElement(
+          Dialog,
+          { label: "Card", view, onClose: onCard },
+          createElement("input", { "aria-label": "cell" }),
+          field,
+          createElement("button", null, "settings"),
+          open
+            ? createElement(
+                Dialog,
+                {
+                  ...{ label: "Record", view: "panel", isWide: true },
+                  onClose() {
+                    onPanel()
+                    setOpen(false)
+                  },
+                  finalFocus: () => screen.getByText("settings"),
+                },
+                createElement("input", { "aria-label": "field" })
+              )
+            : null
+        )
+      )
+    }
+    render(createElement(Host))
+    return { onCard, onPanel }
+  }
+
+  describe.each(["window", "panel"] as const)("over a %s", (view) => {
+    it("Esc pressed in a cell under it closes it first, and the focus stays in the cell", async () => {
+      const { onCard, onPanel } = over(view)
+      await settleFocus()
+      const cell = screen.getByLabelText("cell")
+      act(() => cell.focus())
+      pressEscape()
+      expect(onPanel).toHaveBeenCalledOnce()
+      expect(onCard).not.toHaveBeenCalled()
+      await settleFocus()
+      expect(document.activeElement).toBe(cell)
+      newPress()
+      pressEscape()
+      expect(onCard).toHaveBeenCalledOnce()
+    })
+
+    it("Esc pressed in it gives the focus to what it names", async () => {
+      over(view)
+      await settleFocus()
+      act(() => screen.getByLabelText("field").focus())
+      pressEscape()
+      await settleFocus()
+      expect(document.activeElement).toBe(screen.getByText("settings"))
+    })
+  })
+
+  it.each([
+    ["an open list", true],
+    ["a typed text that is no choice", false],
+  ])(
+    "Esc a field under it uses for %s goes no further; the next one closes it",
+    async (_, isListed) => {
+      const { onPanel } = over("window", createElement(Field, { isListed }))
+      await settleFocus()
+      const field = screen.getByRole<HTMLInputElement>("combobox")
+      act(() => field.focus())
+      expect(field.value).toBe("typed")
+      expect(field.getAttribute("aria-expanded")).toBe(String(isListed))
+      act(pressEscape)
+      await settleFocus()
+      expect(field.value).toBe("")
+      expect(onPanel).not.toHaveBeenCalled()
+      newPress()
+      act(pressEscape)
+      expect(onPanel).toHaveBeenCalledOnce()
+    }
+  )
+
+  it("Esc of the page beside both panels closes neither", async () => {
+    const { onCard, onPanel } = over("panel")
+    await settleFocus()
+    act(() => screen.getByLabelText("search").focus())
+    pressEscape()
+    expect(onPanel).not.toHaveBeenCalled()
+    expect(onCard).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["beside the page: Esc of the page is not its own", false, 0],
+    ["over the whole phone: every Esc is its own", true, 1],
+  ] as const)("%s", async (_, isPhone, times) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: isPhone }))
+    const onClose = vi.fn()
+    render(
+      createElement(
+        "div",
+        null,
+        createElement("input", { "aria-label": "search" }),
+        createElement(Dialog, {
+          ...{ label: "Record", view: "panel", isWide: true, onClose },
+        })
+      )
+    )
+    vi.unstubAllGlobals()
+    await settleFocus()
+    act(() => screen.getByLabelText("search").focus())
+    pressEscape()
+    expect(onClose).toHaveBeenCalledTimes(times)
+  })
+
+  it.each([
+    ["beside the page: its search takes the focus", false, "search of it"],
+    ["over the whole phone: the window takes the focus", true, "Record"],
+  ] as const)("%s", async (_, isPhone, focused) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: isPhone }))
+    render(
+      createElement(
+        Dialog,
+        {
+          ...{ label: "Record", view: "panel", isWide: true },
+          ...{ startsWithInput: true, onClose() {} },
+        },
+        createElement("input", { "aria-label": "search of it" })
+      )
+    )
+    vi.unstubAllGlobals()
+    await settleFocus()
+    expect(document.activeElement).toBe(screen.getByLabelText(focused))
   })
 })
 

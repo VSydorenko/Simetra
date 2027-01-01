@@ -125,6 +125,8 @@ export interface ToolContext {
    * MCP змін поза `fix` не перевіряє.
    */
   baseline?: ReadonlyMap<string, string>
+  /** Скасування виклику; читає його лише репетиція на копії. */
+  signal?: AbortSignal
 }
 
 /**
@@ -313,6 +315,8 @@ export interface InvokeOptions {
   launchArgs?: readonly string[]
   /** Середовище запуску (див. `ToolContext.env`). */
   env?: Readonly<Record<string, string | undefined>>
+  /** Див. `ToolContext.signal`; у командного рядка сигналу немає. */
+  signal?: AbortSignal
 }
 
 /** Виводить типи входу й даних з аргументів, щоб записи не писали generics. */

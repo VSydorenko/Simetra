@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, beforeAll, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
+import type { CatalogEntry } from "simetra/model"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { en } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
@@ -27,6 +28,8 @@ import {
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import { settleFocus } from "../../__tests__/dialog.support"
+import { personalDocuments } from "../../card/__tests__/card-choice.support"
 import { CatalogProvider } from "../../catalog"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../../list/geometry"
 import { NavigationProvider } from "../../navigation"
@@ -58,12 +61,14 @@ const price = (goods: string, day: string, value: string) => ({
 
 async function opened(
   register: string,
-  fill: (fake: ReturnType<typeof createFakeSource>) => void
+  fill: (fake: ReturnType<typeof createFakeSource>) => void,
+  /** Ще об'єкти каталогу: документи, у яких живе вибір людини. */
+  targets: readonly CatalogEntry[] = []
 ) {
-  const objects = POSTING_OBJECTS.map((o) => ({
-    ...o,
-    rights: catalogRights(),
-  }))
+  const objects = [
+    ...POSTING_OBJECTS.map((o) => ({ ...o, rights: catalogRights() })),
+    ...targets,
+  ]
   const registers = [STOCK, SALES, PRICES, DOC_PRICES]
   const fake = createFakeSource({ objects, registers, epoch: "e".repeat(64) })
   fake.insert(TASK, taskValues(1, { posted: true, deletionMark: false }))
@@ -143,6 +148,31 @@ it("рух відкриває свій документ, а недоступно
   fireEvent.click(foreign!)
   expect(screen.openCard).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  ["миша", (row: HTMLElement) => fireEvent.click(row)],
+  ["Enter", (row: HTMLElement) => fireEvent.keyDown(row, { key: "Enter" })],
+])(
+  "рух, який відкриває документ (%s), закриває «Налаштування…»",
+  async (_, press) => {
+    const screen = await opened(
+      STOCK_NAME,
+      (fake) =>
+        fake.setRegisterRows(STOCK_NAME, "movements", [movement(1, key(1))]),
+      [await personalDocuments()]
+    )
+    const settings = () =>
+      document.querySelector('[data-region="table-settings"]')
+    fireEvent.click(
+      screen.container.querySelector('[data-action="table-settings"]')!
+    )
+    await settleFocus()
+    expect(settings()).not.toBeNull()
+    act(() => void press(screen.rows()[0]!))
+    expect(screen.openCard).toHaveBeenCalledExactlyOnceWith(TASK, key(1))
+    expect(settings()).toBeNull()
+  }
+)
 
 it("регістр відомостей, який пишуть документи: рядок і чинний запис відкривають документ", async () => {
   const screen = await opened("InformationRegister.DocPrices", (fake) => {

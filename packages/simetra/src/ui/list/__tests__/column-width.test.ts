@@ -2,7 +2,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { fitColumnWidths, textMeasure } from "../column-fit"
-import { columnVariables, columnWidth, rowWidth } from "../column-width"
+import {
+  columnVariable,
+  columnVariables,
+  columnWidth,
+  rowWidth,
+} from "../column-width"
 
 const column = (name: string, id: string | undefined, over: object = {}) => ({
   name,
@@ -45,6 +50,33 @@ describe("ширина колонки", () => {
     ])
   })
 
+  // Кнопка календаря стоїть у самому полі й забирає місце в значення.
+  it("редактор дати ширший за її показ; числа — ні, а вибрану ширину не міняє", () => {
+    const moment = column("moment", "a7", { type: "DateTime" })
+    const edited = new Set(["day", "moment", "sum"])
+    expect(
+      columnVariables([day, moment, sum], {}, undefined, { edited })
+    ).toEqual({
+      "--column-width-day":
+        "calc(var(--spacing-column-date) + var(--spacing-column-editor))",
+      "--column-width-moment":
+        "calc(var(--spacing-column-moment) + var(--spacing-column-editor))",
+      "--column-width-sum": "var(--spacing-column-number)",
+    })
+    expect(columnVariables([day], { a5: 90 }, undefined, { edited })).toEqual({
+      "--column-width-day": "90px",
+    })
+  })
+
+  it("ширину головної колонки може дати таблиця, але не числу", () => {
+    const variables = (lead: typeof title) =>
+      Object.values(
+        columnVariables([lead], {}, lead, { leadWidth: "var(--own)" })
+      )
+    expect(variables(title)).toEqual(["var(--own)"])
+    expect(variables(sum)).toEqual(["var(--spacing-column-number)"])
+  })
+
   it("посилання не в головній колонці лишається звичайним", () => {
     expect(columnWidth(good)).toBe(
       "var(--column-width-good, var(--spacing-column-text))"
@@ -58,6 +90,33 @@ describe("ширина колонки", () => {
     expect(columnWidth(title, true)).toBe(
       "var(--column-width-title, var(--spacing-column-lead))"
     )
+  })
+
+  it.each([
+    ["dueDate-2", "--column-width-dueDate-2"],
+    ["due_date", "--column-width-due_5f_date"],
+    ["client/name", "--column-width-client_2f_name"],
+    ["line#sum", "--column-width-line_23_sum"],
+    ["client.name", "--column-width-client_2e_name"],
+    ["Сума", "--column-width-_421__443__43c__430_"],
+  ])("ім'я змінної для «%s»: знак поза латиницею стоїть кодом", (name, css) => {
+    expect(columnVariable(name)).toBe(css)
+  })
+
+  // Без коду для «_» чи без межі після нього дві колонки мали б одну ширину.
+  it("різні імена не дають однієї змінної", () => {
+    const names = [
+      "a/b",
+      "a#b",
+      "a.b",
+      "a_b",
+      "ab",
+      "a_2f_b",
+      "a_2fb",
+      "a\u02fab",
+    ]
+    expect(new Set([...names, "a/"].map(columnVariable)).size).toBe(9)
+    expect(columnVariable("/a")).not.toBe(columnVariable("\u02fa"))
   })
 
   it("рядок — сума тих самих змінних", () => {

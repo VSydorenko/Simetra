@@ -15,6 +15,7 @@ import {
   OPERATOR_REASONS,
   PLATFORM_SCHEMA,
   PROVIDER_IDENTITY_SOURCES,
+  quoteIdent,
 } from "simetra/model"
 import type {
   Diagnostic,
@@ -348,6 +349,24 @@ const COPY_REMAKE_HINT =
   "Nothing was written. Make the copy from the target after the plan was built, on a server with the same major version, encoding and collation, ctype and locale, then rehearse again."
 const COPY_LEDGER_HINT =
   "A database that received the same plans by separate applies is not a copy: every apply records a random id, so its ledger head differs."
+
+/**
+ * Вихід кожної відмови тимчасової копії (спека промоції §8.4): машина
+ * розробника не мусить мати docker, а власна копія докеру не потребує.
+ */
+const OWN_COPY_HINT =
+  ", or give the address of your own copy with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP)."
+
+/**
+ * Порада розбіжності копії з ціллю (спека промоції §8.4). Тимчасову копію
+ * робить платформа, тож команда на ній нікому не допоможе.
+ */
+const copyFix =
+  (fix: (p: DiagnosticParams) => string) =>
+  (p: DiagnosticParams): string =>
+    p.made === "temporary"
+      ? `Nothing was written, and the temporary copy is removed. Rehearse again, because the target can change while its copy is made; if the difference stays, make a copy yourself and give its address with \`--copy-url-env <VAR>\` (\`copyUrlEnv\` in MCP).`
+      : `Nothing was written. ${fix(p)} Then rehearse again.`
 
 /** Етапи `apply.default-privileges` (спека промоції §7.2). */
 const DEFAULT_PRIVILEGES_STAGE: Readonly<Record<string, string>> = {
@@ -3772,7 +3791,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "apply.rehearsal-required": {
     message: () =>
       "The plan moves tables into kinds (a promotion or a group), and such a plan is applied with COMMIT only with a valid rehearsal report, but this plan has none",
-    hint: "Nothing was written. Rehearse the plan first on a copy of the target with data (`apply --rehearse` against the copy): a successful rehearsal writes its report next to the plan; then apply again.",
+    hint: "Nothing was written. Rehearse the plan first on a copy of the target with data: for a table group `apply --rehearse` makes the copy itself, for a promotion run it against your copy. A successful rehearsal writes its report next to the plan; then apply again.",
   },
   "apply.rehearsal-stale": {
     message: (p) =>
@@ -3793,6 +3812,164 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     message: (p) =>
       `The statement timeout computed from the rehearsal report (${p.computed} ms) exceeds what Postgres accepts, so it was capped at ${p.limit} ms: no statement of this apply is effectively limited in time`,
     hint: "Set the statement timeout explicitly with statementTimeoutMs, or rehearse on a copy closer to the target's size.",
+  },
+  "apply.copy-docker-unavailable": {
+    message: () =>
+      "The rehearsal makes a copy of the target in a temporary Docker container, but the docker command is missing or its daemon does not answer",
+    hint: `Nothing was written. Install or start Docker (\`docker version\` must name a server), then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-docker-remote": {
+    message: (p) =>
+      `Docker is connected to a ${p.scheme} endpoint, not to a socket of this machine: the copy of the target holds people's data and may lie only on the machine that runs the rehearsal`,
+    hint: `Nothing was written and nothing was sent to that endpoint. Unset DOCKER_HOST or select the local engine with \`docker context use\`, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-image-unavailable": {
+    message: (p) =>
+      `The image of the temporary Postgres server, ${p.image}, is not on this machine and could not be pulled`,
+    hint: (p) =>
+      `Nothing was written. Run \`docker pull ${p.image}\` to see the reason (network, registry access or disk space), fix it, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-server-failed": {
+    message: (p) =>
+      `The temporary Postgres server for the copy of the target did not start: ${p.exitCode === undefined ? `it accepted no connection in ${p.seconds} s` : `its container ended with exit code ${p.exitCode}`}`,
+    hint: `Nothing was written, and the container is removed. The usual cause is a lack of disk space or memory for Docker: check them with \`docker system df\` and \`docker info\`, free some, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-address-invalid": {
+    message: (p) =>
+      `The address of the target cannot be read${p.reason === undefined ? "" : ` (${p.reason})`}. It must be a connection URL that the other commands accept, without line breaks in any part; its text is withheld, because it can hold the password`,
+    hint: `Nothing was written. Percent-encode special characters of the user and the password (\`/\` is \`%2F\`, \`@\` is \`%40\`), check that the certificate files it names exist, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-target-unreachable": {
+    message: (p) =>
+      `The snapshot for the copy could not connect to the target${p.seconds === undefined ? "" : `: it was silent for ${p.seconds} s`}${p.reason === undefined ? "" : ` (${p.reason})`}. A copy starts only after one plain connection works`,
+    hint: `Nothing was written, and no copy was started. Check that the host, the port, the user, the password and the TLS settings of the address let in an ordinary client from this machine, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-address-parameter": {
+    message: (p) =>
+      `The address of the target has ${p.parameter === undefined ? "an unknown parameter" : `the parameter ${p.parameter}`}, which the snapshot for the copy cannot pass on: it takes only parameters whose effect on pg_dump is known`,
+    hint: (p) =>
+      `Nothing was written and no connection was opened. ${p.parameter === undefined ? "Percent-encode special characters of the password (`?` is `%3F`, `&` is `%26`), or remove the parameter for the rehearsal" : `Remove ${p.parameter} from the address for the rehearsal`}${OWN_COPY_HINT}`,
+  },
+  "apply.copy-pooler": {
+    message: () =>
+      "The address of the target leads to a transaction-mode pooler: statements of one connection ran in different server processes. The snapshot for the copy needs a direct or session-mode connection, because the session settings of pg_dump would stay on a server connection that the working application takes next",
+    hint: `Nothing was written and pg_dump did not run. Use the direct address of the database, or the session-mode port of the pooler, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-target-unsupported": {
+    message: (p) =>
+      `The temporary Postgres server cannot stand in for the target: ${p.extension === undefined ? `it differs in ${p.facts}` : `its image has no extension ${p.extension} of version ${p.version}`}. A copy must have the same server facts and extensions, or the rehearsal proves nothing about the target`,
+    hint: "Nothing was written, and the temporary server is removed. Make a copy yourself on a server like the target and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
+  },
+  "apply.copy-foreign-options": {
+    message: (p) =>
+      `The copy cannot create the foreign object ${p.object} without its options${p.sqlstate === undefined ? "" : ` (SQLSTATE ${p.sqlstate})`}. The snapshot never copies values of OPTIONS, because keys of external systems live there, and this foreign-data wrapper requires them`,
+    hint: "Nothing was written to the target, and the copy is removed. Make a copy yourself and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
+  },
+  "apply.copy-key-omitted": {
+    message: (p) =>
+      `The copy has no foreign key ${p.key} of the partitioned table ${p.table}: it leads to rows that the snapshot does not copy, and Postgres cannot add such a key unverified`,
+    hint: "The rehearsal goes on without this key. To rehearse with it, make a copy yourself and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
+  },
+  "apply.copy-view-not-refreshed": {
+    message: (p) =>
+      `The materialized view ${p.view} is empty on the copy: its query failed there (SQLSTATE ${p.sqlstate}). A query may read only what the snapshot copies, and people are only keys there`,
+    hint: "A step of the plan that reads this view fails on the copy. To rehearse it, make a copy yourself and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
+  },
+  "apply.copy-snapshot-failed": {
+    message: (p) =>
+      `The copy of the target failed at the step "${p.step}"${p.seconds === undefined ? "" : `: the target sent no data for ${p.seconds} s`}${p.sqlstate === undefined ? "" : `, SQLSTATE ${p.sqlstate}`}${p.object === undefined ? "" : `, object ${p.object}`}. The text of the tool is withheld, because it can hold values of rows`,
+    hint: `Nothing was written to the target, and the copy is removed. Check that the role of the plan may read the named object and every table of the database, and that no object of the application depends on a table of the identity provider other than its user table, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-is-target": {
+    message: () =>
+      "The address of the copy leads to the target itself: a lock held on the target is taken there too. A table group is rehearsed only on a copy, because the rehearsal takes the locks of the plan and would stop the working application",
+    hint: "Nothing was written. Name a variable with the address of another database in `--copy-url-env <VAR>` (`copyUrlEnv` in MCP), or leave it out: the rehearsal then makes a temporary copy itself.",
+  },
+  "apply.copy-server-differs": {
+    message: (p) =>
+      `The copy is on another kind of server: ${p.fact} is ${p.copy}, and on the target it is ${p.target}. A copy must have the server facts of the target, or the same rows sort and compare differently`,
+    hint: copyFix(
+      (p) =>
+        `No command changes this in the database: restore the copy on a server with ${p.fact} ${p.target} (the same Postgres version and system image as the target).`
+    ),
+  },
+  "apply.copy-database-differs": {
+    message: (p) =>
+      `The database of the copy was created with other properties: ${p.facts} is ${p.copy}, and on the target it is ${p.target}. A copy must have the server facts of the target, or the same rows sort and compare differently`,
+    hint: copyFix(
+      (p) =>
+        `Postgres sets them only when it creates a database: run \`CREATE DATABASE <copy> TEMPLATE template0 ${p.options};\` and restore the target into it.${p.collationVersion === undefined ? "" : ` The command cannot set the version of the collation: if it is not ${p.collationVersion} in the new database, take a server with the same system image as the target.`}`
+    ),
+  },
+  "apply.copy-extension-missing": {
+    message: (p) =>
+      `The copy has no extension ${p.extension}, which the target has. A copy must have every extension of the target, or the plan and the checks of function bodies run without it`,
+    hint: copyFix((p) => {
+      const schema = quoteIdent(String(p.schema))
+      // Схему `pg_catalog` Postgres не створює навіть з IF NOT EXISTS
+      const create =
+        p.schema === "pg_catalog"
+          ? ""
+          : `CREATE SCHEMA IF NOT EXISTS ${schema}; `
+      return `Run on the copy as a superuser: \`${create}CREATE EXTENSION ${quoteIdent(String(p.extension))} SCHEMA ${schema} VERSION '${p.version}';\`. If the server does not offer the extension (pg_available_extensions), install its package first.`
+    }),
+  },
+  "apply.copy-extension-differs": {
+    message: (p) =>
+      `The extension ${p.extension} is ${p.copyVersion} in the schema ${p.copySchema} on the copy, and ${p.version} in the schema ${p.schema} on the target. Its functions must be the same ones under the same names, or the rehearsal runs other code than the apply`,
+    hint: copyFix((p) =>
+      p.commands === undefined
+        ? `pg_dump does not write the version of an extension, so the copy got the default one of its server, and that server does not offer ${p.version}. Make the copy on a server with the same set of extensions as the target.`
+        : `pg_dump does not write the version of an extension, so the copy got the default one of its server. Run on the copy as a superuser: \`${p.commands}\`. DROP EXTENSION also removes the rows in the extension's own tables. If the extension keeps data, or DROP EXTENSION refuses because of objects that use it, make the copy again and create the extension at this version and in this schema before the restore.`
+    ),
+  },
+  "apply.copy-schema-usage": {
+    message: (p) =>
+      `The role of the plan, ${p.role}, may not use the schema ${p.schema} on the copy, and on the target it may. The plan calls functions of the extensions in that schema, so the copy must give the same right`,
+    hint: copyFix(
+      (p) =>
+        `Run on the copy as the owner of the schema or a superuser: \`GRANT USAGE ON SCHEMA ${quoteIdent(String(p.schema))} TO ${quoteIdent(String(p.role))};\`.`
+    ),
+  },
+  "apply.copy-role": {
+    message: (p) =>
+      `The address of the copy leads in as ${p.current}, but the plan was built for role ${p.plan}: its locks, owners and write path hold for that role only`,
+    hint: copyFix(
+      (p) =>
+        `Use an address of the copy that logs in as ${p.plan}, or let the login act as it: \`ALTER ROLE ${quoteIdent(String(p.current))} IN DATABASE <copy> SET role TO ${quoteIdent(String(p.plan))};\`. If the server of the copy has no such role, restore the roles of the target first (\`pg_dumpall --roles-only\`).`
+    ),
+  },
+  "apply.copy-role-attributes": {
+    message: (p) =>
+      `The role of the plan, ${p.role}, is ${p.copy} on the copy and ${p.target} on the target. With other powers the rehearsal can pass where the apply is refused a right, or the other way round`,
+    hint: copyFix(
+      (p) =>
+        `Run on the copy's server as another superuser: \`ALTER ROLE ${quoteIdent(String(p.role))} ${p.target};\`. Postgres refuses to take SUPERUSER from the role that created the server: then make the copy on a server created with a superuser of another name.`
+    ),
+  },
+  "apply.copy-stale": {
+    message: (p) =>
+      `The copy is not the target of this plan: ${p.part === "ledger" ? "the head of its apply ledger differs" : `its catalog differs in ${p.sections}`}. A rehearsal proves a plan only on the state the plan was built from`,
+    hint: copyFix(
+      (p) =>
+        `Make the copy from the target again, after the plan was built: restore the roles first (\`pg_dumpall --roles-only\`), then one \`pg_dump\` of the whole database with its rights.${p.part === "ledger" ? ` ${COPY_LEDGER_HINT}` : ""}`
+    ),
+  },
+  "apply.copy-owners": {
+    message: (p) =>
+      `The objects of the copy have other owners than on the target, so their rights differ too. On the copy they must belong to the same roles, and the plan acts as ${p.role}`,
+    hint: copyFix(
+      (p) =>
+        `Restore the copy as ${p.role} with \`pg_restore --no-owner\`, or give the objects back with \`ALTER … OWNER TO\`.`
+    ),
+  },
+  "apply.copy-lock-limits": {
+    message: (p) =>
+      `The lock table of the copy's server holds ${p.copy} locks, and the one of the target ${p.target}. The plan locks every table it changes at once, so a smaller server can run out of locks where the target does not`,
+    hint: copyFix(
+      (p) =>
+        `Run on the copy's server as a superuser: \`ALTER SYSTEM SET max_locks_per_transaction = ${p.value};\`, and restart it.`
+    ),
   },
   "apply.temp-name-taken": {
     message: (p) =>
@@ -3893,7 +4070,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "plan.clone-mismatch": {
     message: (p) =>
       `The copy of the database for the proof does not match the database (${p.how}): ${p.detail}`,
-    hint: "No plan was written. The schema engine cannot reproduce part of the current database, so the plan cannot be proved; bring the named objects to a form the engine models, or fix the drift by hand and plan again.",
+    hint: "No plan was written. The schema engine cannot reproduce part of the current database, so the plan cannot be proved; bring the named objects to a form the engine models, or fix the drift by hand and plan again. An expression with a cast over an array of only columns or calls, `(ARRAY[a, f(b)])::text[]`, is such a form: write the cast on each element, `ARRAY[a::text, f(b)::text]`, in the database and in the metadata; for a double cast that only adds a length, `ARRAY['a']::varchar[]::varchar(1)[]`, keep the last cast alone.",
   },
   "plan.proof-not-empty": {
     message: (p) =>

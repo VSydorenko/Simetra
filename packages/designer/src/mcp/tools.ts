@@ -215,7 +215,7 @@ export function registerCatalog(server: McpServer, o: McpToolOptions): void {
           destructiveHint: tool.destructive || tool.data === "write",
         },
       },
-      async (args: unknown) => {
+      async (args: unknown, ctx) => {
         const {
           dryRun: dry,
           confirm: confirmed,
@@ -239,6 +239,7 @@ export function registerCatalog(server: McpServer, o: McpToolOptions): void {
           ...(o.dataEnv === undefined ? {} : { dataEnv: o.dataEnv }),
           launchArgs: o.launchArgs,
           ...(o.env === undefined ? {} : { env: o.env }),
+          signal: ctx.mcpReq.signal,
         })
         return toResponse(tool, result, o, dry === true)
       }

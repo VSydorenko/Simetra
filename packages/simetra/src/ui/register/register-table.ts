@@ -23,6 +23,7 @@ import { useNavigation } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
 import { Mark } from "../primitives/mark"
 import { useRecordTitles, type RecordTitle } from "../record-title"
+import { closeTableSettings } from "../table-settings/open-settings"
 import {
   recorderOf,
   registerLines,
@@ -280,6 +281,13 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
       const cell = cellOf(row)
       const document = opened(row)
       const openRecord = props.onOpenRecord?.(row)
+      const open =
+        openRecord ??
+        (document &&
+          ((_: string, page: boolean) =>
+            page
+              ? openCard(document.object, document.id, { page })
+              : openCard(document.object, document.id)))
       return tableRow({
         row,
         index,
@@ -307,12 +315,12 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
           ),
         selected: props.isOpened?.(row) || undefined,
         onOpen:
-          openRecord ??
-          (document &&
-            ((_, page) =>
-              page
-                ? openCard(document.object, document.id, { page })
-                : openCard(document.object, document.id))),
+          open &&
+          ((key, page) => {
+            // Вікно запису, яке вже стоїть, змінилось би під налаштуваннями невидимо.
+            closeTableSettings(props.grid)
+            open(key, page)
+          }),
       })
     },
   })

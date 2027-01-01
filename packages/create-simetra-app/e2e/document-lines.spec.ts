@@ -125,6 +125,12 @@ test("keyboard only: two lines, moved, a third removed, saved and shown by name"
     await page.keyboard.press("Enter")
     await expectFocus(page, "1.product")
     await pick(page, "Product 2")
+    // Сховане для диктора під датою останнього рядка рамки не розтягує
+    expect(
+      await page
+        .locator(".simetra-card__table-box")
+        .evaluate((box) => box.scrollHeight - box.clientHeight)
+    ).toBe(0)
     await tabTo(page, "1.quantity")
     await page.keyboard.type("2.5")
     await expect(page.locator(":focus")).toHaveValue("2.5")
@@ -261,5 +267,157 @@ test("the first save arrives late and is repeated: one document, every line once
     expect(await linesOf(app, COMMENT)).toEqual(written)
   } finally {
     await context.close()
+  }
+})
+
+test("a hidden column with an unfinished date stays last until the date is done", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await pageOfB(app, browser)
+  try {
+    await page.goto(`${app.origin}/orders/new`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.locator('[data-do="addLine"]').click()
+    const lines = page.locator('[data-section="lines"]')
+    const columns = () =>
+      lines
+        .locator("th[data-column]")
+        .evaluateAll((cells) =>
+          cells.map((cell) => (cell as HTMLElement).dataset.column)
+        )
+    const usual = await columns()
+    expect(usual.at(-1)).not.toBe("deliverOn")
+    const date = lines.locator('input[data-field="deliverOn"]')
+    await date.fill("2026-12-")
+    await date.press("Tab")
+
+    const widths = () =>
+      lines
+        .locator("th[data-column]")
+        .evaluateAll((cells) =>
+          cells.map((cell) => cell.getBoundingClientRect().width)
+        )
+    const before = await widths()
+    await page.getByRole("button", { name: "Settings…" }).click()
+    const settings = page.getByRole("dialog", { name: "Settings: Lines" })
+    // Кінець таблиці виходить з-під вікна, а колонки лишаються своєї ширини
+    const edge = (await settings.boundingBox())!.x
+    const lastEnd = await lines
+      .locator("th[data-column]")
+      .last()
+      .evaluate((cell) => {
+        cell.closest(".simetra-card__table-box")!.scrollLeft = 10_000
+        return cell.getBoundingClientRect().right
+      })
+    expect(lastEnd).toBeLessThanOrEqual(edge)
+    expect(await widths()).toEqual(before)
+    await settings.getByRole("checkbox", { name: "Deliver on" }).click()
+    await page.keyboard.press("Escape")
+    const rest = usual.filter((name) => name !== "deliverOn")
+    await expect.poll(columns).toEqual([...rest, "deliverOn"])
+    await expect(date).toHaveValue("2026-12-")
+
+    await date.fill("2026-12-25")
+    await lines.locator('input[data-field="quantity"]').focus()
+    await expect.poll(columns).toEqual(rest)
+  } finally {
+    await context.close()
+    await app.query(
+      "DELETE FROM app.personal_variants WHERE document_kind = 'cardVariant'"
+    )
+  }
+})
+
+test("one settings window for two tables of a page; it closes without a jump", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await pageOfB(app, browser)
+  page.setDefaultTimeout(10_000)
+  try {
+    await page.setViewportSize({ width: 1440, height: 600 })
+    await page.goto(`${app.origin}/two-lists`)
+    await page.waitForSelector("html[data-hydrated]")
+    const buttons = page.getByRole("button", { name: "Settings…" })
+    const windows = page.getByRole("dialog")
+    await buttons.first().click()
+    await expect(windows).toHaveAccessibleName("Settings: Products")
+    // Друга таблиця нижче за екран: до неї гортають, вікно стоїть
+    await buttons.last().scrollIntoViewIfNeeded()
+    await buttons.last().focus()
+    // Кожен кадр зміни таблиці: вікно стоїть на своєму місці й не зникає
+    await page.evaluate(() => {
+      const seen: (number | null)[] = []
+      Object.assign(window, { seen })
+      const step = () => {
+        const shown = document.querySelector('[role="dialog"]')
+        seen.push(shown && shown.getBoundingClientRect().left)
+        if (seen.length < 30) requestAnimationFrame(step)
+      }
+      requestAnimationFrame(step)
+    })
+    await page.keyboard.press("Enter")
+    await expect(windows).toHaveCount(1)
+    await expect(windows).toHaveAccessibleName("Settings: Clients")
+    await expect(windows.getByRole("searchbox")).toBeFocused()
+    const seen = () =>
+      page.evaluate(() => (window as unknown as { seen: number[] }).seen)
+    await expect.poll(async () => (await seen()).length).toBe(30)
+    expect(new Set(await seen())).toEqual(new Set([720]))
+
+    const place = () =>
+      page.evaluate(() => [
+        window.scrollY,
+        ...[...document.querySelectorAll("[data-scroll]")].map(
+          (area) => area.scrollTop
+        ),
+      ])
+    const before = await place()
+    await windows.getByRole("button", { name: "Done" }).click()
+    await expect(windows).toHaveCount(0)
+    await expect(buttons.last()).toBeFocused()
+    expect(await place()).toEqual(before)
+  } finally {
+    await context.close()
+  }
+})
+
+test("Esc in a cell of a card in a window closes the settings over it, and the cell keeps what is typed", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await pageOfB(app, browser)
+  page.setDefaultTimeout(10_000)
+  try {
+    await page.goto(`${app.origin}/orders/new`)
+    await page.waitForSelector("html[data-hydrated]")
+    const client = page.getByRole("combobox", { name: "Client" })
+    await client.click()
+    await page.keyboard.type("Window client")
+    await page.getByRole("option", { name: "Create «Window client»" }).click()
+    const card = page.getByRole("dialog", { name: "Clients", exact: true })
+    await card.getByRole("tab", { name: "Contacts" }).click()
+    await card.locator('[data-do="addLine"]').click()
+    const cell = card.locator('input[data-field="name"]')
+    await cell.fill("Ann")
+    await card.getByRole("button", { name: "Settings…" }).click()
+    const settings = page.getByRole("dialog", { name: "Settings: Contacts" })
+    await expect(settings.getByRole("searchbox")).toBeFocused()
+    // `Enter` у пошуку поля рядка не додає
+    await page.keyboard.press("Enter")
+    await settings.getByRole("button", { name: "Move up: Phone" }).click()
+    await cell.focus()
+    await page.keyboard.press("Escape")
+    await expect(settings).toHaveCount(0)
+    await expect(card).toBeVisible()
+    await expect(cell).toBeFocused()
+    await expect(cell).toHaveValue("Ann")
+    await expect(card.locator("[data-line-key]")).toHaveCount(1)
+  } finally {
+    await context.close()
+    await app.query(
+      "DELETE FROM app.personal_variants WHERE document_kind = 'cardVariant'"
+    )
   }
 })

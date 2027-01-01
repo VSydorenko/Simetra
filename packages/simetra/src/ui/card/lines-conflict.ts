@@ -1,11 +1,5 @@
 import { Check } from "lucide-react"
-import {
-  createElement,
-  useId,
-  useMemo,
-  type ReactElement,
-  type ReactNode,
-} from "react"
+import { createElement, useId, type ReactElement, type ReactNode } from "react"
 import { isUnknownValue } from "simetra/data"
 import type { CatalogEntrySection } from "simetra/model"
 import type {
@@ -15,10 +9,16 @@ import type {
   MessageKey,
   ServerLines,
 } from "simetra/ui/model"
-import { RefView, namedColumns, useLineTargets, type RowScope } from "../fields"
+import {
+  RefView,
+  useLineTargets,
+  type FieldColumn,
+  type RowScope,
+} from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { lineMarks } from "./line-marks"
+import { useSectionColumns, type EnteredColumns } from "./section-columns"
 import {
   ReadLine,
   SectionBox,
@@ -99,6 +99,9 @@ export function LinesChoiceBar(props: {
   )
 }
 
+/** Доки вибір колонок читається. */
+const NO_COLUMNS: readonly FieldColumn[] = []
+
 /** The server lines of a section, for display only, with what differs. */
 export function ServerLinesTable(props: {
   object: string
@@ -106,13 +109,16 @@ export function ServerLinesTable(props: {
   server: ServerLines
   /** The columns the form names; without them — every one. */
   columns?: readonly string[] | undefined
+  /** As the table of the entered lines above: both show the same columns. */
+  entered: EnteredColumns
   rowScope: RowScope | null | undefined
 }): ReactElement {
   const { object, section, server, rowScope, columns: names } = props
   const headingId = useId()
   const { message, title } = useTexts()
-  const columns = useMemo(() => namedColumns(section, names), [section, names])
-  const titles = useColumnTitles(object, section, columns)
+  const choice = useSectionColumns(object, section, names, props.entered)
+  const columns = choice.shown ?? NO_COLUMNS
+  const titles = useColumnTitles(object, section, choice.offered)
   const lines = server.read ? server.lines : []
   const targetOf = useLineTargets(columns, lines)
   const box = { object, section, headingId, side: "server" as const }
@@ -147,7 +153,7 @@ export function ServerLinesTable(props: {
       : null,
     createElement(
       SectionTable,
-      { object, section, headingId, columns, entry: true },
+      { object, section, headingId, choice, entry: true, marked: true },
       ...lines.map((line, index) =>
         createElement(ReadLine, {
           key: line.key,

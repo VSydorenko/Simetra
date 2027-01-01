@@ -35,6 +35,7 @@ import {
   withNotNullChecks,
   withShownTriggers,
   writeFactRefusals,
+  readLiveTriggers,
   type ApplyTransaction,
   type BackfillInput,
   type BackfillTarget,
@@ -1848,6 +1849,36 @@ describe("the folder rule of an own attribute", () => {
       undefined,
       undefined,
       undefined,
+    ])
+  })
+})
+
+describe("readLiveTriggers", () => {
+  it("gives the condition in the form of the desired model, whichever print the target keeps", async () => {
+    const definition = (list: string) =>
+      `CREATE TRIGGER t BEFORE UPDATE ON app.t FOR EACH ROW WHEN (((new.v)::text = ANY (${list}))) EXECUTE FUNCTION app.f()`
+    const tx = {
+      query: async (sql: string) =>
+        sql.includes("pg_get_triggerdef")
+          ? [
+              {
+                name: "t",
+                enabled: "O",
+                definition: definition(
+                  "(ARRAY['b'::character varying, 'a'::character varying])::text[]"
+                ),
+              },
+            ]
+          : [{ value: "" }],
+    } as unknown as ApplyTransaction
+    expect(await readLiveTriggers(tx, { schema: "app", name: "t" })).toEqual([
+      {
+        name: "t",
+        enabled: "O",
+        definition: definition(
+          "ARRAY[('b'::character varying)::text, ('a'::character varying)::text]"
+        ),
+      },
     ])
   })
 })
