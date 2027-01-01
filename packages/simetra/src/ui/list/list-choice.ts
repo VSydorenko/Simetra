@@ -48,7 +48,10 @@ export interface ChoiceForm<K extends DocumentKind, S> {
 
 /** One choice and its one writer. */
 export interface ChoiceWriter<S> {
-  /** What is chosen now; `undefined` — it is still being read. */
+  /**
+   * What is chosen now; `undefined` — it is still being read. A person known to
+   * have no right to keep a choice does not wait: nothing is chosen until then.
+   */
   readonly state: S | undefined
   readonly problem: ChoiceProblem | undefined
   /**

@@ -346,7 +346,10 @@ describe("entityCardRoute", () => {
       expect(loaded > 0).toBe(withSections)
       const { container } = render(element)
       await flush()
-      expect(container.querySelector('[data-region="card"]')).not.toBeNull()
+      // Форму справді відкрито: закрита картка вибору не читала б і так.
+      expect(
+        container.querySelector('input[data-field="title"]')
+      ).not.toBeNull()
       expect(readsOf(fake, OBJECT)).toHaveLength(loaded)
     }
   )
