@@ -442,10 +442,14 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         await expect(quantity).toHaveValue(/^7/)
         await expect(save).toBeEnabled()
 
-        await page.getByRole("button", { name: "Columns", exact: true }).click()
-        const form = page.getByRole("dialog", { name: "Columns" })
-        await expect(form.getByRole("switch", { name: "Price" })).toBeDisabled()
-        await expect(form.getByRole("switch", { name: "Amount" })).toBeEnabled()
+        await page.getByRole("button", { name: "Settings…" }).click()
+        const form = page.getByRole("dialog", { name: /^Settings: / })
+        await expect(
+          form.getByRole("checkbox", { name: "Price" })
+        ).toBeDisabled()
+        await expect(
+          form.getByRole("checkbox", { name: "Amount" })
+        ).toBeEnabled()
       }
     )
   } finally {
@@ -488,11 +492,11 @@ test("a section of a catalog: a dragged border, a hidden column keeps its data",
         await page.mouse.up()
         await expect.poll(() => keptSections(app)).toEqual([[[width]]])
 
-        await page.getByRole("button", { name: "Columns", exact: true }).click()
-        const form = page.getByRole("dialog", { name: "Columns" })
+        await page.getByRole("button", { name: "Settings…" }).click()
+        const form = page.getByRole("dialog", { name: /^Settings: / })
         await form.getByRole("button", { name: "Move up: Phone" }).click()
         await expect.poll(names).toEqual(["phone", "name"])
-        await form.getByRole("switch", { name: "Phone" }).click()
+        await form.getByRole("checkbox", { name: "Phone" }).click()
         await expect.poll(names).toEqual(["name"])
         await page.keyboard.press("Escape")
         await page
