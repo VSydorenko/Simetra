@@ -206,6 +206,8 @@ export {
   LOST_RULES_HEADER,
   lostRuleText,
   removalItems,
+  removalReport,
+  groupSummaryText,
 } from "./group-rules-text"
 export {
   groupSummary,

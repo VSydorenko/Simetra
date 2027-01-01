@@ -1,7 +1,14 @@
 import { quoteIdent } from "simetra/model"
-import type { ActionChange, LostRule } from "./group-rules"
+import type {
+  ActionChange,
+  LostRule,
+  OutsideKey,
+  ReplacedRule,
+  RuleRef,
+} from "./group-rules"
 import type { ForeignKeyAction } from "./group-rules-facts"
 import type { UniqueExit } from "./group-rules-unique"
+import type { GroupSummary } from "./group-summary"
 import type { PermissionItem, PermissionToken } from "./steps"
 
 /**
@@ -201,16 +208,23 @@ function ruleText(rule: LostRule): string {
   // Визначення правила перезапису Postgres друкує кількома рядками
   const definition = `[${rule.definition.replace(/\s*\n\s*/g, " ")}]`
   const word = KIND_WORDS[rule.kind]
-  // Ім'я колонки вже назвав наслідок; ім'я типу — кваліфіковане й у лапках
+  // Ім'я колонки вже назвав наслідок
   if (rule.column === rule.name) return `${word} ${definition}`
+  return `${ruleName(rule)} ${definition}`
+}
+
+/** Правило без визначення: вид, ім'я, колонка. */
+function ruleName(rule: RuleRef): string {
+  if (rule.kind === "notNull") return `NOT NULL ${quoteIdent(rule.name)}`
+  const word = KIND_WORDS[rule.kind]
+  if (rule.column === rule.name) return `${word} ${quoteIdent(rule.name)}`
+  // Ім'я типу вже кваліфіковане й у лапках
   const typed = rule.column !== undefined && rule.domain === undefined
-  const name = typed ? rule.name : quoteIdent(rule.name)
   return [
     word,
-    name,
+    typed ? rule.name : quoteIdent(rule.name),
     ...(rule.domain === undefined ? [] : [`of ${rule.domain}`]),
     ...(rule.column === undefined ? [] : [`on ${quoteIdent(rule.column)}`]),
-    definition,
   ].join(" ")
 }
 
@@ -222,4 +236,187 @@ export function removalItems(lost: readonly LostRule[]): PermissionItem[] {
     items.set(token, [...(items.get(token) ?? []), lostRuleText(rule)])
   }
   return [...items].map(([token, summary]) => ({ token, summary }))
+}
+
+/** Форма тригера без його імені й таблиці; іншу форму не групуємо. */
+const triggerShape = (definition: string): string =>
+  definition
+    .replace(/^(CREATE (?:CONSTRAINT )?TRIGGER) \S+ /, "$1 * ")
+    .replace(/ ON \S+ /, " ON * ")
+
+/**
+ * Пункти `remove:` для виводу людині. Той самий тригер на кількох таблицях
+ * (власна функція `updated_at`) дав би однаковий довгий рядок під кожною: він
+ * друкується раз у `shared`, а згода лишається на таблицю. Пункти плану, які
+ * погоджують, ця функція не міняє.
+ */
+export function removalReport(lost: readonly LostRule[]): {
+  shared: string[]
+  items: PermissionItem[]
+} {
+  const same = new Map<string, { reaction: string; rules: LostRule[] }>()
+  for (const rule of lost) {
+    if (rule.consequence !== "reactionLost" || rule.kind !== "trigger") continue
+    const key = JSON.stringify([rule.reaction, triggerShape(rule.definition)])
+    const group = same.get(key) ?? { reaction: rule.reaction, rules: [] }
+    group.rules.push(rule)
+    same.set(key, group)
+  }
+  const shared: string[] = []
+  const pointers = new Map<LostRule, string>()
+  for (const { reaction, rules } of same.values()) {
+    const tables = [...new Set(rules.map(tableOf))]
+    if (tables.length < 2) continue
+    const first = rules[0]!
+    shared.push(
+      `The same trigger on ${tables.length} tables (${tables.join(", ")}), as on ${tableOf(first)}: ${lostRuleText(first)}`
+    )
+    for (const rule of rules)
+      pointers.set(
+        rule,
+        `${reaction} is no longer called: ${ruleName(rule)} goes (the same trigger as above).`
+      )
+  }
+  const items = new Map<PermissionToken, string[]>()
+  for (const rule of lost) {
+    const token = removalToken(rule)
+    items.set(token, [
+      ...(items.get(token) ?? []),
+      pointers.get(rule) ?? lostRuleText(rule),
+    ])
+  }
+  return {
+    shared,
+    items: [...items].map(([token, summary]) => ({ token, summary })),
+  }
+}
+
+/** Правила переліком по таблицях. */
+function byTable<T extends { schema: string; table: string }>(
+  refs: readonly T[],
+  name: (ref: T) => string
+): string[] {
+  const tables = new Map<string, string[]>()
+  for (const ref of refs) {
+    const table = tableOf(ref)
+    tables.set(table, [...(tables.get(table) ?? []), name(ref)])
+  }
+  return [...tables].map(([table, names]) => `  ${table}: ${names.join(", ")}`)
+}
+
+const titled = (title: string, rows: readonly string[]): string[] =>
+  rows.length === 0 ? [] : [title, ...rows]
+
+const ruleList = (title: string, rules: readonly RuleRef[]): string[] =>
+  titled(
+    `${title} (${rules.length}):`,
+    rules.length === 0 ? [] : byTable(rules, ruleName)
+  )
+
+const REMOVED_WORDS: Record<keyof GroupSummary["removed"], string> = {
+  indexes: "indexes",
+  defaults: "default values",
+  comments: "comments",
+  publications: "publication memberships",
+  replicaIdentities: "REPLICA IDENTITY settings",
+  sequences: "sequences",
+}
+
+function replacedRows(replaced: readonly ReplacedRule[]): string[] {
+  const plain = replaced.filter(
+    (r) => r.narrowed === undefined && r.by === undefined
+  )
+  const narrowed = replaced.filter((r) => r.narrowed !== undefined)
+  const numbered = replaced.filter((r) => r.by === "lineNumber")
+  return titled(`replaced rules (${replaced.length}):`, [
+    ...byTable(plain, ruleName),
+    ...byTable(
+      narrowed,
+      (r) =>
+        `${ruleName(r)} is now a subscription, which for ${r.narrowed!.map(quoteIdent).join(", ")} reacts only when the value really changes`
+    ),
+    ...byTable(numbered, ruleName).map(
+      (row) => `${row} (the platform keeps the line number)`
+    ),
+  ])
+}
+
+const outsideKey = (k: OutsideKey): string =>
+  [
+    `${ruleName(k)} -> ${tableOf({ schema: k.toSchema, table: k.toTable })}`,
+    ...(k.onDelete === "a" ? [] : [`ON DELETE ${ACTIONS[k.onDelete]}`]),
+    ...(k.onUpdate === "a" ? [] : [`ON UPDATE ${ACTIONS[k.onUpdate]}`]),
+  ].join(" ")
+
+function rightsRows(rights: GroupSummary["rights"]): string[] {
+  return titled(
+    "policies and grants of the old tables that go, the rights of the new objects apply instead:",
+    rights.flatMap((t) => {
+      const table = tableOf(t)
+      const counts = [
+        ...(t.policies === 0 ? [] : [`policies: ${t.policies}`]),
+        ...(t.grants === 0 ? [] : [`grants: ${t.grants}`]),
+      ]
+      return [
+        ...(counts.length === 0 ? [] : [`  ${table}: ${counts.join(", ")}`]),
+        ...t.access.map(
+          ({ role, read, write }) =>
+            `  ${table}: role ${role === "PUBLIC" ? role : quoteIdent(role)} loses ${[...(read ? ["SELECT"] : []), ...write].join(", ")}`
+        ),
+      ]
+    })
+  )
+}
+
+/**
+ * Підсумок групи рядками (спека промоції §8.1, «Підсумок, без згоди»). Порожній
+ * перелік і нульова кількість рядка не дають.
+ */
+export function groupSummaryText(summary: GroupSummary): string[] {
+  const removed = Object.entries(REMOVED_WORDS).flatMap(([key, word]) => {
+    const n = summary.removed[key as keyof GroupSummary["removed"]]
+    return n === 0 ? [] : [`${word}: ${n}`]
+  })
+  const dates = byTable(
+    summary.filled,
+    (c) => `${quoteIdent(c.column)} (${c.default})`
+  )
+  return [
+    ...replacedRows(summary.replaced),
+    ...ruleList(
+      "rules over columns that no attribute takes, they go",
+      summary.unclaimed
+    ),
+    ...ruleList(
+      "rules that did not act on the target, they go",
+      summary.inactive
+    ),
+    ...titled(
+      "foreign keys from tables outside the plan stay with their actions:",
+      byTable(summary.outsideKeys, outsideKey)
+    ),
+    ...(summary.widened.length === 0
+      ? []
+      : [
+          `columns whose length or precision limit gets wider or goes: ${summary.widened.length}`,
+        ]),
+    ...(removed.length === 0
+      ? []
+      : [`removed from the old tables: ${removed.join(", ")}`]),
+    ...titled(
+      "old columns that no attribute or expression takes, they stay as deferred columns:",
+      byTable(
+        summary.deferred.filter((c) => c.use === "unused"),
+        (c) =>
+          c.column === c.to
+            ? quoteIdent(c.column)
+            : `${quoteIdent(c.column)} (now ${quoteIdent(c.to)})`
+      )
+    ),
+    ...titled(
+      "dates that the description does not give, existing rows take the default:",
+      dates
+    ),
+    ...rightsRows(summary.rights),
+  ]
 }
