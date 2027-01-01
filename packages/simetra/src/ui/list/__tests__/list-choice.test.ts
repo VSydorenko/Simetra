@@ -565,9 +565,17 @@ describe("the settings window of a list", () => {
     expect(document.activeElement).toBe(inRow("title", "remove"))
     await press("subject", "remove")
     expect(document.activeElement).toBe(inRow("title", "remove"))
-    // Порожній список себе не пояснює: остання лишається.
+    // Порожній список себе не пояснює: остання лишається, і сказано чому.
     await press("title", "remove")
     expect(o.headers()).toEqual(["title"])
+    for (const one of [
+      inRow("title", "remove"),
+      part("all-fields").querySelector('[data-column="title"] input')!,
+    ])
+      expect(
+        document.getElementById(one.getAttribute("aria-describedby")!)
+          ?.textContent
+      ).toBe(en["columns.last"])
   })
 
   it("is one on the page: the settings of another table take its place and write its changes", async () => {

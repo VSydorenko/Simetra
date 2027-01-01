@@ -56,27 +56,33 @@ export function ColumnsSection(
   })
 
   const isShown = (name: string) => chosen.some((one) => one.name === name)
-  // Порожній список себе не пояснює: остання колонка лишається.
-  const isFixed = (column: FieldColumn) =>
-    chosen.length === 1 || lockOf?.(column) !== undefined
+  /** Why the shown column stays; `undefined` — it can be hidden. */
+  const reasonOf = (column: FieldColumn) =>
+    lockOf?.(column) ??
+    // Порожній список себе не пояснює: остання колонка лишається.
+    (chosen.length === 1 ? message("columns.last") : undefined)
   const hide = (name: string) =>
     edit.show(chosen.filter((one) => one.name !== name))
 
   const row = (column: FieldColumn, at: number) => {
     const { name } = column
     const title = titleOf(column)
+    const reason = reasonOf(column)
+    const reasonId = `${id}-${name}`
     const action = (
       part: string,
       glyph: typeof ArrowUp,
       label: MessageKey,
       disabled: boolean,
-      run: () => void
+      run: () => void,
+      describedBy?: string
     ) =>
       createElement(
         Button,
         {
           ...{ variant: "ghost", "data-part": part, disabled },
           "aria-label": `${message(label)}: ${title}`,
+          "aria-describedby": describedBy,
           title: message(label),
           onClick() {
             keepFocus(name, `[data-part="${part}"]`)
@@ -103,7 +109,21 @@ export function ColumnsSection(
       action("down", ArrowDown, "columns.down", at === chosen.length - 1, () =>
         edit.show(moved(chosen, at, 1))
       ),
-      action("remove", X, "action.remove", isFixed(column), () => hide(name))
+      action(
+        "remove",
+        X,
+        "action.remove",
+        reason !== undefined,
+        () => hide(name),
+        reason && reasonId
+      ),
+      // Окремо від слів ліворуч: пошук може сховати той рядок.
+      reason &&
+        createElement(
+          "span",
+          { id: reasonId, className: "simetra-hidden-text" },
+          reason
+        )
     )
   }
 
@@ -117,8 +137,7 @@ export function ColumnsSection(
           name: column.name,
           title: titleOf(column),
           isShown: on,
-          isFixed: on && isFixed(column),
-          lock: on ? lockOf?.(column) : undefined,
+          lock: on ? reasonOf(column) : undefined,
         }
       }),
       onShow(name, on) {

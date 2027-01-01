@@ -8,8 +8,7 @@ export interface FieldLine {
   readonly name: string
   readonly title: string
   readonly isShown: boolean
-  /** The mark cannot be changed; `lock` says why, in words. */
-  readonly isFixed: boolean
+  /** Why the mark cannot be changed, in words. */
   readonly lock?: string | undefined
 }
 
@@ -42,7 +41,7 @@ export function FieldList(props: {
       createElement(
         "ul",
         { "aria-labelledby": id },
-        found.map(({ name, title, isShown, isFixed, lock }) =>
+        found.map(({ name, title, isShown, lock }) =>
           createElement(
             "li",
             {
@@ -56,7 +55,7 @@ export function FieldList(props: {
               createElement("input", {
                 type: "checkbox",
                 checked: isShown,
-                disabled: isFixed,
+                disabled: lock !== undefined,
                 "aria-describedby":
                   lock === undefined ? undefined : `${id}-${name}`,
                 onChange: () => onShow(name, !isShown),

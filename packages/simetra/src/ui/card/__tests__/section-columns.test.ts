@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen } from "@testing-library/react"
-import { createElement, Profiler, type ComponentProps } from "react"
+import {
+  createElement,
+  Profiler,
+  type ComponentProps,
+  type ReactElement,
+} from "react"
 import {
   afterEach,
   beforeAll,
@@ -26,6 +31,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import type { CalendarProps } from "../../calendar-source"
 import { fillColumns } from "../../settings/__tests__/port.support"
+import { SettingsPlace } from "../../table-settings/settings-place"
 import { CardHost } from "../card-host"
 import { NewCardHost } from "../new-card-host"
 import {
@@ -163,9 +169,11 @@ async function open(
     stored?: readonly Record<string, unknown>[]
     form?: CatalogForm["elements"]
     prepare?(fake: FakeSource): void
+    /** Що стоїть довкола картки. */
+    around?(card: ReactElement): ReactElement
   } = {}
 ) {
-  const { stored } = options
+  const { stored, around = (card) => card } = options
   const o = await opened({
     entry: { tabularSections: [...(options.sections ?? [LINES])] },
     targets: options.targets ?? [documents],
@@ -174,9 +182,11 @@ async function open(
       createElement(
         Profiler,
         { id: "card", onRender: commits },
-        stored
-          ? createElement(CardHost, { object, id: key(1) })
-          : createElement(NewCardHost, { object })
+        around(
+          stored
+            ? createElement(CardHost, { object, id: key(1) })
+            : createElement(NewCardHost, { object })
+        )
       ),
     calendar: () => Promise.resolve({ Calendar }),
     seed(fake) {
@@ -392,6 +402,16 @@ describe("колонки табличної частини", () => {
         switchOf("good").getAttribute("aria-describedby")!
       )?.textContent
     ).toBe(en["columns.required"])
+    // «Прибрати» каже те саме, і тоді, коли рядок ліворуч сховав пошук.
+    fireEvent.change(focused(), { target: { value: "qty" } })
+    expect(
+      screen
+        .getByRole("button", {
+          name: `${en["action.remove"]}: good`,
+          description: en["columns.required"],
+        })
+        .getAttribute("aria-disabled")
+    ).toBe("true")
     expect(switchOf("qty").disabled).toBe(false)
     act(() => void fireEvent.click(switchOf("qty")))
     expect(o.columns()).toEqual(["due", "good"])
@@ -691,20 +711,36 @@ describe("«Налаштування…» в картці", () => {
     expect(o.stored()).toEqual([chosen(["good", "qty", "price"])])
   })
 
-  it("події вікна до таблиці не доходять: Enter у пошуку рядка не додає, фокус лишається у вікні", async () => {
-    const o = await open()
+  it("події вікна не доходять ні до частини, ні до того, що довкола неї", async () => {
+    const heard = vi.fn()
+    const hear = ({ type }: { type: string }) => heard(type)
+    const o = await open(undefined, {
+      // Місце вікна стоїть поза формою, а все, що в ній, — під її обробниками.
+      around: (card) =>
+        createElement(
+          SettingsPlace,
+          null,
+          createElement(
+            "form",
+            { onKeyDown: hear, onFocus: hear, onSubmit: hear },
+            card
+          )
+        ),
+    })
     await fill([{ good: "a" }])
+    act(() => o.at(0, "good").focus())
+    act(() => void fireEvent.keyDown(focused(), { key: "a" }))
+    expect(heard.mock.calls).toEqual([["focus"], ["keydown"]])
     await o.form()
-    expect((focused() as HTMLInputElement).type).toBe("search")
+    heard.mockClear()
     act(() => void fireEvent.keyDown(focused(), { key: "Enter" }))
-    await flush()
-    expect(o.rows()).toHaveLength(1)
     const remove = screen.getByLabelText(`${en["action.remove"]}: due`)
     act(() => remove.focus())
     await act(async () => remove.click())
     await flush()
     expect(remove.isConnected).toBe(false)
     expect(settings()!.contains(focused())).toBe(true)
+    expect(heard).not.toHaveBeenCalled()
   })
 
   it("«Налаштування…» іншої частини міняє таблицю в тому самому вікні", async () => {

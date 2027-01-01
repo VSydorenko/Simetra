@@ -4456,7 +4456,9 @@
     margin: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2);
   }
 
+  /* Схований текст рядків лишається в прокрутці переліку */
   .simetra-table-settings__list {
+    position: relative;
     flex: 1;
     min-height: 0;
     padding-bottom: calc(var(--spacing) * 2.5);

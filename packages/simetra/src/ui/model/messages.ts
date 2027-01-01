@@ -198,6 +198,7 @@ export const en = {
   "columns.narrowLines":
     "On a narrow screen the first column names the line, the last number stands beside it, and the rest stand under them.",
   "columns.required": "needed for entry",
+  "columns.last": "the only one shown",
   "columns.up": "Move up",
   "columns.down": "Move down",
   "columns.width": "Width of column “{name}”",
@@ -929,6 +930,7 @@ export const uk: Record<MessageKey, string> = {
   "columns.narrowLines":
     "На вузькому екрані перша колонка називає рядок, останнє число стоїть поруч, решта — під ними.",
   "columns.required": "потрібна для введення",
+  "columns.last": "єдина в таблиці",
   "columns.up": "Вище",
   "columns.down": "Нижче",
   "columns.width": "Ширина колонки «{name}»",
