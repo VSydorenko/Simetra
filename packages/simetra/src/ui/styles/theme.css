@@ -21,6 +21,30 @@
       oklch(97% 0.004 91),
       oklch(26.4% 0.002 0)
     );
+    /*
+     * Тло рядка таблиці. Завжди непрозоре: під закріпленою колонкою їде решта.
+     * Рядок під курсором видно й на смузі: вона посередині між ним і поверхнею
+     */
+    --color-row: var(--color-surface);
+    --color-row-stripe: color-mix(
+      in oklab,
+      var(--color-text) 3.5%,
+      var(--color-surface)
+    );
+    --color-row-hover: color-mix(
+      in oklab,
+      var(--color-text) 7%,
+      var(--color-surface)
+    );
+    --color-row-selected: color-mix(
+      in oklab,
+      var(--color-accent) 10%,
+      var(--color-surface)
+    );
+    /* Домішка, а не колір: лінію видно й на рядку під курсором чи вибраному */
+    --color-row-line: color-mix(in oklab, var(--color-text) 6%, transparent);
+    /* Маркер стану на краї рядка */
+    --color-row-mark: transparent;
     --color-surface-muted: light-dark(
       oklch(94.6% 0.005 95),
       oklch(29.6% 0.004 107)
@@ -142,6 +166,8 @@
       0 18px 40px -10px light-dark(transparent, oklch(0% 0 0 / 0.7)),
       0 0 0 1px var(--color-line-strong);
     --shadow-panel: -18px 0 40px -24px oklch(0% 0 0 / 0.25);
+    /* Край закріпленої колонки, під яку щось зайшло */
+    --shadow-pinned: 8px 0 10px -10px oklch(0% 0 0 / 0.4);
     --shadow-accent-inset: inset 0 -1px 0 oklch(0% 0 0 / 0.12);
     --shadow-sidebar-item-active:
       0 1px 2px light-dark(oklch(21.5% 0.011 81 / 0.05), transparent),
@@ -191,8 +217,13 @@
     --spacing-control-sm: 26px;
     --spacing-control-md: 32px;
     --spacing-control-lg: 36px;
-    /* Ціле число px: дробове зсуває рядки після зміни висоти */
-    --spacing-row: 40px;
+    /*
+     * Ціле число px: дробове зсуває рядки після зміни висоти. Дві щільності —
+     * одні для всіх таблиць і для тієї, де людина вибрала свою
+     */
+    --spacing-row-comfortable: 40px;
+    --spacing-row-compact: 34px;
+    --spacing-row: var(--spacing-row-comfortable);
     --spacing-topbar: 46px;
     --spacing-sidebar-row: 30px;
     --spacing-sidebar: 252px;
@@ -202,6 +233,9 @@
     --spacing-panel-wide: 720px;
     /* Скільки кінця таблиці накрила панель її налаштувань: ставить сама панель */
     --spacing-table-cover: 0px;
+    /* Перша колонка й номер рядка: скільки закриває закріплене, ставить таблиця */
+    --spacing-table-pinned: 0px;
+    --spacing-table-number: 0px;
     --spacing-card: 10px;
     --spacing-spinner: 14px;
     --spacing-glyph: 22px;
@@ -250,6 +284,8 @@
     --spacing-column-lead: 340px;
     /* У табличній частині місця менше: п'ять колонок стоять без прокрутки вбік */
     --spacing-column-lead-section: 240px;
+    /* Відступи тут — у самій клітинці, а «999 999 999,99» має стояти цілим */
+    --spacing-column-number-section: 132px;
     /* Місце кнопки календаря в полі дати: типова ширина дати його не має */
     --spacing-column-editor: 32px;
     /* Номер рядка табличної частини; зі словом різниці; кнопка «…» */
@@ -388,7 +424,7 @@
   }
 
   :root[data-density="compact"] {
-    --spacing-row: 34px;
+    --spacing-row: var(--spacing-row-compact);
     --spacing-card: 8px;
     --spacing-sidebar-row: 26px;
   }
