@@ -480,7 +480,10 @@ describe("checkCompatibility: a path through references", () => {
     ),
   })
   const paths = catalogIndex([
-    named(link, { region: REGION_STEP, code: at(4), archive: LAZY_STEP }),
+    {
+      ...named(link, { region: REGION_STEP, code: at(4), archive: LAZY_STEP }),
+      tabularSections: sample.tabularSections,
+    },
     named(region, { code: CODE_STEP }),
   ])
   const query = (rest: object) =>
@@ -516,6 +519,10 @@ describe("checkCompatibility: a path through references", () => {
       query({ count: true, ...where(`${UNKNOWN}/${CODE_STEP}`) }),
     ],
     ["one step by id", query({ count: true, ...where(REGION_STEP) })],
+    [
+      "a page of a section, by a path of the head",
+      query({ tabularSection: SECTION, limit: 1, ...where(good) }),
+    ],
     ["groups", query({ groupBy: [{ attribute: good }] })],
     ["the condition of groups", query({ groupBy: [], ...where(good) })],
   ])("%s is stale-client", (_, body) => {

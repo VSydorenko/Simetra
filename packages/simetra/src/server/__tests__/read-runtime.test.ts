@@ -32,6 +32,7 @@ import {
   linkCatalog,
   rootCatalog,
   taskCatalog,
+  sample,
 } from "./fixtures"
 import {
   EPOCH,
@@ -1176,7 +1177,7 @@ describe("CommandRuntime.readParts", () => {
     // Крок шляху називають за `id`, а реквізити фікстури його не мають.
     const foreignCatalog = runtimeCatalogSchema.parse({
       ...linkCatalog,
-      objects: linkCatalog.objects.map((o) => ({
+      objects: [...linkCatalog.objects, sample].map((o) => ({
         ...o,
         attributes: o.attributes.map((a) => ({
           ...a,
@@ -1229,6 +1230,38 @@ describe("CommandRuntime.readParts", () => {
         (c) => "text" in c && c.text.includes("count(*)")
       )
       expect(counts).toHaveLength(1)
+    })
+
+    it("refuses a path that it may not take without any database call", async () => {
+      const { db, runtime } = await setup(answers, { catalog: foreignCatalog })
+      const query = (rest: object) =>
+        ({ type: "query", query: { object: LINK, ...rest } }) as ReadPart
+      const { items } = await runtime.readParts(session, [
+        query({ count: true, where: { ...where, attribute: "region.nope" } }),
+        query({ groupBy: [{ attribute: "code" }], where }),
+        query({ groupBy: [{ attribute: "region.code" }] }),
+        query({
+          limit: 5,
+          orderBy: [{ attribute: "region", direction: "asc" }],
+        }),
+        {
+          type: "query",
+          query: {
+            ...{ object: { kind: "Catalog", name: "Sample" }, limit: 5 },
+            ...{ tabularSection: "lines", where },
+          },
+        },
+      ])
+      expect(
+        items.map((item) => ("error" in item ? item.error.path : "accepted"))
+      ).toEqual([
+        "where.attribute",
+        "where.attribute",
+        "groupBy.0.attribute",
+        "orderBy.0.attribute",
+        "where.attribute",
+      ])
+      expect(db.calls).toEqual([])
     })
 
     it("a timeout of the database says to narrow the condition, of them alone", async () => {
