@@ -732,6 +732,8 @@ it("gives one content hash on a copy and on its target, another one for another 
         idCol(n * 10),
         col(n * 10 + 1, "title", "title", { type: "Text", notNull: true }),
         col(n * 10 + 2, "rank", "rank", { type: "Integer" }),
+        col(n * 10 + 3, "state", "state", { type: "String", length: 9 }),
+        col(n * 10 + 4, "mark", "mark", { type: "Raw", pgType: "app.mark" }),
       ],
       primaryKey: { name: `${physicalName}_pkey`, columns: ["id"] },
     })
@@ -741,15 +743,21 @@ it("gives one content hash on a copy and on its target, another one for another 
       physicalName,
       kindLabel: name.toLowerCase(),
       descriptionLength: 100,
-      attributes: [col(n * 10 + 2, "rank", "rank", { type: "Integer" })],
+      attributes: [
+        col(n * 10 + 2, "rank", "rank", { type: "Integer" }),
+        col(n * 10 + 3, "state", "state", { type: "String", length: 9 }),
+        col(n * 10 + 4, "mark", "mark", { type: "Text" }),
+      ],
     })
   const old = {
     [ct("Case")]: adopted(7501, "Case", "cases"),
     [ct("Tray")]: adopted(7502, "Tray", "trays"),
   }
-  const before = await compiled({ ...anchor, ...old })
+  const mark = { "sql/app/mark.sql": "CREATE DOMAIN app.mark AS varchar(9);" }
+  const before = await compiled({ ...anchor, ...mark, ...old })
   const onlyCase = await compiled({
     ...anchor,
+    ...mark,
     [cat("Case")]: kind(7501, "Case", "case_file"),
     [ct("Tray")]: old[ct("Tray")],
   })
@@ -764,8 +772,37 @@ it("gives one content hash on a copy and on its target, another one for another 
       code: `'${prefix}-' || rank`,
       description: "title",
       rank: "rank",
+      state: "state",
+      mark: "mark",
     })
   const group = [table("cases"), table("trays")]
+  /** Правила в першому друку: `varchar IN (…)` у кожному місці, де вираз може бути. */
+  const RULES = `
+alter table app.cases add constraint cases_state check (state in ('a', 'b'));
+create unique index cases_state_idx on app.cases (state) where state in ('a', 'b');
+create function app.seen() returns trigger language plpgsql as $$begin return new; end$$;
+create trigger cases_seen before insert on app.cases for each row
+  when (new.state in ('a', 'b')) execute function app.seen();
+alter domain app.mark add constraint mark_check check (value in ('a', 'b'));`
+  const prints = (url: string) =>
+    query<{ name: string; def: string }>(
+      url,
+      `select conname as name, pg_get_constraintdef(oid) as def from pg_constraint where conname in ('cases_state', 'mark_check')
+       union all select 'cases_state_idx', pg_get_indexdef('app.cases_state_idx'::regclass)
+       union all select tgname, pg_get_triggerdef(oid) from pg_trigger where tgname = 'cases_seen'
+       order by 1`
+    )
+  /** Так само відтворює базу `pg_dump`: з її друку. */
+  const recreate = async (url: string) => {
+    const [seen, state, index, domain] = (await prints(url)).map((p) => p.def)
+    await query(
+      url,
+      `alter table app.cases drop constraint cases_state, add constraint cases_state ${state!};
+       drop index app.cases_state_idx; ${index!};
+       drop trigger cases_seen on app.cases; ${seen!};
+       alter domain app.mark drop constraint mark_check; alter domain app.mark add constraint mark_check ${domain!}`
+    )
+  }
   /** План групи на своїй базі з `rows` рядками. */
   const planOn = (
     rows: number,
@@ -778,12 +815,22 @@ it("gives one content hash on a copy and on its target, another one for another 
         `insert into app.cases select gen_random_uuid(), 'case ' || n, n from generate_series(1, ${rows}) n;
          insert into app.trays select gen_random_uuid(), 'tray ' || n, n from generate_series(2, ${rows}) n;`
       )
+      await query(url, RULES)
+      const first = await prints(url)
       await more(url)
+      // Передумова: друк копії справді інший, ніж у цілі
+      const now = await prints(url)
+      expect(now.map((p, i) => p.def === first[i]!.def)).toEqual(
+        now.map(() => rows !== 1)
+      )
+      await settle(url)
       return fromFile(await planGroup(url, both, group))
     })
 
   const target = await planOn(40)
   const copy = await planOn(1, async (url) => {
+    await recreate(url)
+    await settle(url)
     const base = await planGroup(url, both, group)
     const hash = fromFile(base).contentHash
     const other = async (
@@ -805,5 +852,13 @@ it("gives one content hash on a copy and on its target, another one for another 
   expect(copy.ledgerHead).not.toBeNull()
   expect(copy.ledgerHead).not.toBe(target.ledgerHead)
   expect(copy.planHash).not.toBe(target.planHash)
+  expect(
+    target
+      .groupRules!.lost.filter(
+        (r) => r.table === "cases" && /state|seen|mark/.test(r.name)
+      )
+      .map((r) => r.name)
+  ).toEqual(["cases_state", "mark_check", "cases_seen", "cases_state_idx"])
+  expect(copy.groupRules!.lost).toEqual(target.groupRules!.lost)
   expect(copy.contentHash).toBe(target.contentHash)
 }, 300_000)

@@ -1,5 +1,6 @@
 import {
   findStyleFreeColumn,
+  reparsedPrint,
   sqlLiteral,
   type Node,
   type SqlParser,
@@ -560,7 +561,18 @@ export async function readLiveColumns(
       columnFactKey(r.schema, r.table, r.column),
       {
         ...(r.domainBase === null ? {} : { domainBase: r.domainBase }),
-        ...(r.domains === null ? {} : { domains: r.domains }),
+        ...(r.domains === null
+          ? {}
+          : {
+              // Та сама форма друку, що й у правил таблиці (`readGroupRules`)
+              domains: r.domains.map((link) => ({
+                ...link,
+                checks: link.checks.map((k) => ({
+                  ...k,
+                  definition: reparsedPrint(k.definition),
+                })),
+              })),
+            }),
         ...(r.enumLabels === null ? {} : { enumLabels: r.enumLabels }),
         ...(r.arrayOf === null ? {} : { arrayOf: r.arrayOf }),
         ...(r.collation === null ? {} : { collation: r.collation }),

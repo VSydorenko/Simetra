@@ -441,6 +441,7 @@ describe("the fate of a column", () => {
       schema: "app",
       table: "goods",
       domainBase: null,
+      domains: null,
       start: null,
       increment: null,
       min: null,

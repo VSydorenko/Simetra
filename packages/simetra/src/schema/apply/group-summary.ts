@@ -1,3 +1,4 @@
+import { reparsedPrint } from "simetra/compiler"
 import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
@@ -143,13 +144,19 @@ JOIN pg_catalog.pg_attribute a ON a.attrelid = g.oid AND a.attnum = d.refobjsubi
 `
 
 /** Частини таблиць за назвами — на цілі й бажаній тіні, під `DATA_SETTINGS`. */
-export const readTableParts = (
+export const readTableParts = async (
   tx: ApplyTransaction,
   tables: readonly { schema: string; name: string }[]
 ): Promise<TablePart[]> =>
-  tx.query<TablePart>(PARTS_SQL, [
-    JSON.stringify(tables.map((t) => ({ schema: t.schema, name: t.name }))),
-  ])
+  (
+    await tx.query<TablePart>(PARTS_SQL, [
+      JSON.stringify(tables.map((t) => ({ schema: t.schema, name: t.name }))),
+    ])
+  ).map((x) =>
+    x.kind === "default" && x.value !== null
+      ? { ...x, value: reparsedPrint(x.value) }
+      : x
+  )
 
 export interface GroupSummaryInput {
   move: GroupMove

@@ -1,3 +1,4 @@
+import { reparsedPrint } from "simetra/compiler"
 import type { ApplyTransaction } from "./port"
 
 /**
@@ -197,12 +198,31 @@ WHERE k.contype = 'f'
 /**
  * Правила таблиць за їхніми назвами — на цілі, копії й бажаній тіні. Викликач
  * ставить `DATA_SETTINGS`: під ними визначення називає кожен об'єкт зі схемою, а
- * дати й проміжки в літералах друкує однаково в кожній базі.
+ * дати й проміжки в літералах друкує однаково в кожній базі. Друк виразів — у
+ * формі, яку дає й копія, відтворена з нього (`reparsedPrint`): визначення
+ * входить до `contentHash`, а згода, дана на копії, чинна на цілі.
  */
-export const readGroupRules = (
+export const readGroupRules = async (
   tx: ApplyTransaction,
   tables: readonly { schema: string; name: string }[]
 ): Promise<GroupRule[]> =>
-  tx.query<GroupRule>(RULES_SQL, [
-    JSON.stringify(tables.map((t) => ({ schema: t.schema, name: t.name }))),
-  ])
+  (
+    await tx.query<GroupRule>(RULES_SQL, [
+      JSON.stringify(tables.map((t) => ({ schema: t.schema, name: t.name }))),
+    ])
+  ).map(withStablePrints)
+
+function withStablePrints(rule: GroupRule): GroupRule {
+  const { facts } = rule
+  if (facts === null) return rule
+  return {
+    ...rule,
+    facts: {
+      ...facts,
+      definition: reparsedPrint(facts.definition),
+      ...("predicate" in facts && facts.predicate !== null
+        ? { predicate: reparsedPrint(facts.predicate) }
+        : {}),
+    },
+  } as GroupRule
+}

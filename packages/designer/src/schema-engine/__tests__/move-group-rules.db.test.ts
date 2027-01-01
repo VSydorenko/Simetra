@@ -153,11 +153,9 @@ const group = [
     description: "coalesce(goods.label, '') || goods.code",
   }),
 ]
-// Перелік — у формі, яку Postgres друкує після повторного розбору: першу форму
-// `varchar IN (…)` копія доказу друкує інакше, ніж ціль
 const RULES = `
 alter table app.goods
-  add constraint k_state check (status::text = any (array['b'::varchar::text, 'a'::varchar::text])),
+  add constraint k_state check (status in ('b', 'a')),
   add constraint k_len check (length(code) > 2) not valid,
   add constraint k_stage check (stage <> 'a'),
   add constraint k_sum check (sum > 0),
@@ -547,6 +545,7 @@ create schema crm;
 alter table app.goods
   add code varchar(20) not null unique,
   add lot uuid unique,
+  add tag varchar(9),
   add sum integer,
   add stage app.stage,
   add state text,
@@ -579,6 +578,7 @@ alter table app.goods
   add constraint k_gone foreign key (gone) references app.goods (id);
 create unique index k_lower on app.goods (lower(code)) where sum > 0;
 create unique index k_upper on app.goods (upper(code));
+create unique index k_tag on app.goods (tag) where tag in ('x', 'y');
 create unique index k_sum_key on app.goods (sum);
 create function app.touch() returns trigger language plpgsql as $$begin return new; end$$;
 create function app.audit() returns trigger language plpgsql as $$begin return new; end$$;
@@ -604,6 +604,7 @@ alter table app.good
   alter number add generated always as identity;
 create unique index n_lower on app.good (lower(sku)) where amount > 0;
 create unique index n_phase on app.good (phase);
+create unique index n_tag on app.good (tag) where tag in ('x', 'y');
 create unique index n_sum_key on app.good (amount);
 create function app.touch() returns trigger language plpgsql as $$begin return new; end$$;
 create trigger n_touch before update on app.good for each row
@@ -689,6 +690,7 @@ const judgedModels = async () => {
           good(7818, "parent"),
           good(7819, "twin"),
           text(7820, "gone", "gone"),
+          col(7821, "tag", "tag", { type: "String", length: 9 }),
         ],
         [
           {
@@ -752,6 +754,7 @@ it("judges old rules of every kind against the desired state", async () => {
             id: "id",
             sku: "code",
             lot: "lot",
+            tag: "tag",
             amount: "sum",
             phase: "stage",
             mode: "state",
@@ -834,6 +837,7 @@ it("judges old rules of every kind against the desired state", async () => {
         "primaryKey tariffs.tariffs_pkey": "rowsMayRepeat",
         "unique goods.goods_code_key": "replaced",
         "unique goods.k_lower": "replaced",
+        "unique goods.k_tag": "replaced",
         "unique goods.k_stage_key": "replaced",
         "unique goods.k_sum_key": "replaced",
         "unique goods.goods_lot_key": "valuesMayRepeat",
