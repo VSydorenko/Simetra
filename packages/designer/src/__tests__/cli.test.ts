@@ -1085,24 +1085,27 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "transient",
         rightsOrphans: NO_ORPHANS,
         deferredColumns: [],
-        rowChecks: [
-          { kind: "unfit", table, columns: ["price"], query: null },
-          {
-            kind: "violation",
-            table,
-            columns: ["period"],
-            rule: "rate_period_truncated",
-            period: { periodicity: "Month", timezone: "Europe/Kyiv" },
-            query: "SELECT 1\nFROM x",
-          },
-          {
-            kind: "violation",
-            table,
-            columns: ["code"],
-            length: 9,
-            query: "SELECT 2",
-          },
-        ],
+        rowChecks: {
+          settings: [{ name: "DateStyle", value: "ISO, MDY" }],
+          checks: [
+            { kind: "unfit", table, columns: ["price"], query: null },
+            {
+              kind: "violation",
+              table,
+              columns: ["period"],
+              rule: "rate_period_truncated",
+              period: { periodicity: "Month", timezone: "Europe/Kyiv" },
+              query: "SELECT 1\nFROM x",
+            },
+            {
+              kind: "violation",
+              table,
+              columns: ["code"],
+              length: 9,
+              query: "SELECT 2",
+            },
+          ],
+        },
         hostCompatibility: { status: "compatible" },
       }
       const lines = renderResult(
@@ -1118,8 +1121,11 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         { dir: "metadata", format: "text" }
       ).stdout.split("\n")
       const at = lines.findIndex((l) => l.startsWith("row checks"))
-      expect(lines.slice(at, at + 9)).toEqual([
+      expect(lines.slice(at, at + 12)).toEqual([
         "row checks (3): each query lists the rows of the moved tables that fail; the plan itself reads no rows",
+        "  run them in one transaction after these settings, or the list can differ:",
+        "    BEGIN;",
+        "    SELECT pg_catalog.set_config('DateStyle', 'ISO, MDY', true);",
         "  unfit app.rates (price): the expression or the cast fails",
         "    no query: it would fail on the first such row",
         "  violation app.rates (period) rate_period_truncated: the row breaks a rule of the table",

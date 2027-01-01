@@ -1,8 +1,9 @@
-import type {
-  Diagnostic,
-  Explanation,
-  FunctionExplanation,
-  PromotionRecord,
+import {
+  sqlLiteral,
+  type Diagnostic,
+  type Explanation,
+  type FunctionExplanation,
+  type PromotionRecord,
 } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
 import { LOCK_MODE_SQL, type RowCheck } from "simetra/schema"
@@ -247,7 +248,7 @@ export function renderPlan(
       `implicit lock: ${qualified(l.schema, l.name)} ${LOCK_MODE_SQL[l.mode]} taken by step ${l.step}, not up front: the apply role may not lock it explicitly`
     )
   lines.push(...deferredLines(d.deferredColumns))
-  lines.push(...rowCheckLines(d.rowChecks ?? []))
+  lines.push(...rowCheckLines(d.rowChecks))
   lines.push(`plpgsql_check: ${PLPGSQL_CHECK_LABEL[d.plpgsqlCheck]}`)
   lines.push(hostsLine(d.hostCompatibility))
   lines.push(report)
@@ -283,10 +284,17 @@ const ROW_CHECK_LABEL: Record<RowCheck["kind"], string> = {
  * Звірка рядків групи (спека промоції §8.2): план рядків не читає, тож показує
  * запити, якими людина побачить їх сама.
  */
-function rowCheckLines(checks: NonNullable<PlanData["rowChecks"]>): string[] {
-  if (checks.length === 0) return []
+function rowCheckLines(rows: PlanData["rowChecks"]): string[] {
+  if (rows === undefined) return []
+  const { settings, checks } = rows
   return [
     `row checks (${checks.length}): each query lists the rows of the moved tables that fail; the plan itself reads no rows`,
+    "  run them in one transaction after these settings, or the list can differ:",
+    "    BEGIN;",
+    ...settings.map(
+      ({ name, value }) =>
+        `    SELECT pg_catalog.set_config(${sqlLiteral(name)}, ${sqlLiteral(value)}, true);`
+    ),
     ...checks.flatMap((c) => [
       `  ${c.kind} ${qualified(c.table.schema, c.table.name)} (${c.columns.map(quoteIdent).join(", ")})${c.rule === undefined ? "" : ` ${quoteIdent(c.rule)}`}: ${c.length === undefined ? ROW_CHECK_LABEL[c.kind] : `the number after it does not fit in length ${c.length}`}`,
       ...(c.period === undefined

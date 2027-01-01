@@ -17,6 +17,7 @@ import { PLATFORM_VERSION } from "simetra/model"
 import {
   buildPlan,
   checkPermissions,
+  DATA_SETTINGS,
   DRIFT_PERMISSION,
   PERMISSION_KINDS,
   checkOwnerAttributes,
@@ -39,6 +40,7 @@ import {
   type DriftReport,
   type EngineDiagnostic,
   type EngineIdentity,
+  type EngineSetting,
   type ExecuteOutcome,
   type ImplicitLock,
   type PermissionItem,
@@ -137,9 +139,13 @@ export interface PlanData {
    * Звірка рядків таблиць, які план переносить (спека промоції §8.2); поле є
    * лише з ними. `query` — у назвах цілі, його людина виконує сама.
    */
-  rowChecks?: (Omit<RowCheck, "data" | "sql" | "rest"> & {
-    query: string | null
-  })[]
+  rowChecks?: {
+    /** Налаштування, під якими запити дають той самий список, що й звірка. */
+    settings: readonly EngineSetting[]
+    checks: (Omit<RowCheck, "data" | "sql" | "rest"> & {
+      query: string | null
+    })[]
+  }
   /**
    * Чи стартують після застосування хости з каталогом попереднього
    * застосування (ADR-0159): оператор бачить це до `apply`.
@@ -278,17 +284,20 @@ function planData(
     ...(artifact.groupRows === null
       ? {}
       : {
-          rowChecks: artifact.groupRows.checks.map(
-            ({ kind, table, columns, rule, period, length, rest }) => ({
-              kind,
-              table,
-              columns,
-              ...(rule === undefined ? {} : { rule }),
-              ...(period === undefined ? {} : { period }),
-              ...(length === undefined ? {} : { length }),
-              query: rest,
-            })
-          ),
+          rowChecks: {
+            settings: DATA_SETTINGS,
+            checks: artifact.groupRows.checks.map(
+              ({ kind, table, columns, rule, period, length, rest }) => ({
+                kind,
+                table,
+                columns,
+                ...(rule === undefined ? {} : { rule }),
+                ...(period === undefined ? {} : { period }),
+                ...(length === undefined ? {} : { length }),
+                query: rest,
+              })
+            ),
+          },
         }),
     hostCompatibility: artifact.hostCompatibility,
   }
