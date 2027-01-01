@@ -295,30 +295,58 @@ async function restore(
       .filter((e) => e.schema !== "public")
       .map((e) => `2615 ${e.schemaOid}`),
   ])
+  /** Записи змісту форми; `of` — записи, від яких запис залежить, лише з `-v`. */
+  const contentsOf = async (options: string) => {
+    const contents = await run("form", `pg_restore -l ${options} ${FILES}/form`)
+    const found: {
+      line: string
+      id: string
+      object: string
+      type: string
+      of: string[]
+    }[] = []
+    for (const line of contents.split("\n")) {
+      const of = /^;\s+depends on:((?: \d+)+)$/.exec(line)?.[1]
+      if (of !== undefined) found.at(-1)?.of.push(...of.trim().split(" "))
+      if (line === "" || line.startsWith(";")) continue
+      // `s`: назва може мати й такий кінець рядка, як U+2028
+      const [, id, object, type] = /^(\d+); (\d+ \d+) (.*)$/s.exec(line) ?? []
+      // Нерозпізнаний запис міг би пронести те, що нижче відсіяно
+      if (id === undefined || object === undefined || type === undefined)
+        throw refused("read the contents of the form", "", names)
+      found.push({ line, id, object, type, of: [] })
+    }
+    return found
+  }
+  // Коментар ключа свого oid не має: за відкладеним ключем його видно лише із
+  // залежності. Коментар схеми розширення лишається: сама схема вже є. Окремим
+  // читанням, бо `-v` друкує всі записи, хоч би яку частину просили
+  const whole = await contentsOf("-v")
+  const later = new Set(
+    whole
+      .filter((e) => e.object.startsWith("2606 ") && skipped.has(e.object))
+      .map((e) => e.id)
+  )
+  const comments = new Set(
+    whole
+      .filter((e) => e.type.startsWith("COMMENT "))
+      .filter((e) => e.of.some((id) => later.has(id)))
+      .map((e) => e.id)
+  )
   /**
    * Записи частини форми. Поділ — лише тут: права й коментарі свого розділу не
    * мають, `pg_restore` бере його від попереднього запису, а в шматку переліку
    * попереднього може не бути.
    */
-  const entries = async (section: string) => {
-    const contents = await run(
-      "form",
-      `pg_restore -l --section=${section} ${FILES}/form`
+  const entries = async (section: string) =>
+    (await contentsOf(`--section=${section}`)).filter(
+      (e) =>
+        !skipped.has(e.object) &&
+        !comments.has(e.id) &&
+        // `USER MAPPING` несе пароль чужого сервера, а свого ключа `pg_dump` для
+        // нього не має
+        !e.type.startsWith("USER MAPPING ")
     )
-    return contents.split("\n").flatMap((line) => {
-      if (line === "" || line.startsWith(";")) return []
-      // `s`: назва може мати й такий кінець рядка, як U+2028
-      const [, object, type] = /^\d+; (\d+ \d+) (.*)$/s.exec(line) ?? []
-      // Нерозпізнаний запис міг би пронести те, що нижче відсіяно
-      if (object === undefined || type === undefined)
-        throw refused("read the contents of the form", "", names)
-      // `USER MAPPING` несе пароль чужого сервера, а свого ключа `pg_dump` для
-      // нього не має
-      return skipped.has(object) || type.startsWith("USER MAPPING ")
-        ? []
-        : [{ line, object }]
-    })
-  }
   const read = `pg_restore -f - --no-tablespaces -L ${FILES}/contents ${FILES}/form`
   const list = (part: readonly { line: string }[]) =>
     put("contents", part.map((e) => e.line).join("\n"))

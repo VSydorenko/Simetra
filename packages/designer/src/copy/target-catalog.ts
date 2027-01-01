@@ -215,7 +215,10 @@ export async function readTarget(tx: ApplyTransaction, scope: EngineScope) {
       `SELECT f.oid::text AS oid, f.conname AS key, n.nspname || '.' || c.relname AS table,
               -- Для партиціонованої таблиці Postgres не має NOT VALID
               CASE c.relkind WHEN 'p' THEN NULL ELSE format('ALTER TABLE ONLY %I.%I ADD CONSTRAINT %I %s NOT VALID',
-                n.nspname, c.relname, f.conname, pg_get_constraintdef(f.oid)) END AS sql
+                n.nspname, c.relname, f.conname, pg_get_constraintdef(f.oid))
+                -- Коментар має лише той ключ, що з'явився
+                || format('; COMMENT ON CONSTRAINT %I ON %I.%I IS %L',
+                     f.conname, n.nspname, c.relname, obj_description(f.oid, 'pg_constraint')) END AS sql
          FROM pg_constraint f JOIN pg_class c ON c.oid = f.conrelid
          JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE f.contype = 'f' AND f.convalidated

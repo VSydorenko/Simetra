@@ -43,6 +43,9 @@ const SHOP = `
   ${PEOPLE}
   create extension pg_trgm;
   alter schema public owner to boss;
+  create schema tools;
+  comment on schema tools is 'tools schema';
+  create extension hstore schema tools;
   create extension postgres_fdw;
   grant usage on foreign data wrapper postgres_fdw to ${PLAN_ROLE};
   create schema shop authorization ${PLAN_ROLE};
@@ -69,6 +72,7 @@ const SHOP = `
   grant usage on foreign data wrapper plain to team;
   grant usage on foreign server remote, second, "line\u2028break" to team;
   grant select on shop.remote_orders, shop.remote_zones to team;
+  create user mapping for worker server remote options (password 'KEY-MAPPING');
   comment on foreign data wrapper plain is 'plain wrapper';
   comment on server remote is 'first server';
   comment on foreign table shop.remote_orders is 'first table';`
@@ -92,6 +96,9 @@ const KEYS = `
   insert into legacy.zones values (1, 1, 1);
   create table shop.shops (city int references legacy.cities, zone int references legacy.zones);
   insert into shop.shops values (1, null), (null, 1);
+  comment on constraint cities_country_fkey on legacy.cities is 'it''s a key';
+  comment on constraint zones_planet on legacy.zones is 'omitted key';
+  comment on constraint shops_city_fkey on shop.shops is 'whole key';
   create table shop."back\\slash" (note text);
   insert into shop."back\\slash" values ('${ROW}');
   create table shop.owners (person uuid references better_auth."user");
@@ -188,6 +195,9 @@ beforeAll(async () => {
 
 afterAll(removeCopies, 60_000)
 
+const COMMENTS = `select conname as key, obj_description(oid, 'pg_constraint') as comment
+  from pg_constraint where contype = 'f' and obj_description(oid, 'pg_constraint') is not null order by 1`
+
 describe("a copy of a cluster that is not like the temporary server", () => {
   let copy: TargetCopy
   let on: ReturnType<typeof reading>
@@ -278,6 +288,17 @@ describe("a copy of a cluster that is not like the temporary server", () => {
     ])
   })
 
+  // Ні самої схеми розширення, ні входу до чужого сервера форма не відновлює
+  it("keeps the comment of a schema made for an extension, and no user mapping", async () => {
+    const rows = await same(
+      "select obj_description('tools'::regnamespace, 'pg_namespace') as comment"
+    )
+    expect(rows).toEqual([{ comment: "tools schema" }])
+    expect(await on("select count(*)::int as n from pg_user_mapping")).toEqual([
+      { n: 0 },
+    ])
+  })
+
   it("keeps the grants, the comments and the statistics of foreign objects", async () => {
     const [rows] = await same(
       `select (select fdwacl::text from pg_foreign_data_wrapper where fdwname = 'plain') wrapper,
@@ -320,6 +341,11 @@ it("copies a database named postgres with keys on partitioned tables and a backs
       { from: "shop.owners", to: 'better_auth."user"', convalidated: true },
       { from: "shop.shops", to: "legacy.cities", convalidated: true },
       { from: "shop.shops", to: "legacy.zones", convalidated: true },
+    ])
+    // Коментар іде за своїм ключем: і відкладеним, і пропущеним
+    expect(await on(COMMENTS)).toEqual([
+      { key: "cities_country_fkey", comment: "it's a key" },
+      { key: "shops_city_fkey", comment: "whole key" },
     ])
     // Під RLS цілі видно не всіх людей, а правил копія не має: ключа не читає
     // ніхто, крім власника, від якого йде перевірка зовнішнього ключа
