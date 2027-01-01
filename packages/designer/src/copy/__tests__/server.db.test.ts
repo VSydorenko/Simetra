@@ -20,9 +20,15 @@ import {
   onTestFinished,
   vi,
 } from "vitest"
-import { runTag } from "../../../../simetra/test/support"
-import { runContainerLabels } from "../../../../simetra/test/db/external"
 import { startCopyServer, type CopyServer } from "../server"
+import {
+  containersOf,
+  docker,
+  expectGone,
+  labelled,
+  removeCopies,
+  runningCopy,
+} from "./copy-container.support"
 
 // DB-рівень: життя контейнера, вхід і прохід вирішують справжні docker і
 // Postgres, а не виклики, які їм передано
@@ -32,66 +38,6 @@ const LIMITS = {
   max_connections: 23,
   max_prepared_transactions: 5,
 }
-/** Сервер зникає за частки секунди; межа — запас на завантажену машину. */
-const GONE_MS = 10_000
-
-const docker = async (...args: string[]) => {
-  const { stdout, stderr } = await promisify(execFile)("docker", args)
-  return stdout + stderr
-}
-
-// Кожен старт має власну мітку: оракул і прибирання бачать лише свій
-// контейнер, а мітки прогону показують його сторожеві стека
-const ATTEMPT = "simetra-copy-test"
-const attempts: string[] = []
-function labelled() {
-  const attempt = randomUUID()
-  attempts.push(attempt)
-  const labels = Object.fromEntries(
-    runContainerLabels(runTag())
-      .filter((arg) => arg !== "--label")
-      .map((arg) => arg.split("=", 2) as [string, string])
-  )
-  return { attempt, labels: { ...labels, [ATTEMPT]: attempt } }
-}
-
-const containersOf = async (attempt: string) =>
-  (
-    await docker(
-      "ps",
-      "-aq",
-      "--no-trunc",
-      "--filter",
-      `label=${ATTEMPT}=${attempt}`
-    )
-  )
-    .split("\n")
-    .filter((id) => id !== "")
-
-/** Єдиний контейнер спроби і його том; без них перевірка зникнення порожня. */
-async function runningCopy(attempt: string) {
-  const ids = await containersOf(attempt)
-  expect(ids).toHaveLength(1)
-  const volume = await docker(
-    "inspect",
-    "--format",
-    "{{range .Mounts}}{{.Name}}{{end}}",
-    ids[0]!
-  )
-  expect(volume.trim()).toMatch(/^[0-9a-f]{64}$/)
-  return { id: ids[0]!, volume: volume.trim() }
-}
-
-async function expectGone(attempt: string, volume: string) {
-  const until = Date.now() + GONE_MS
-  while ((await containersOf(attempt)).length > 0 && Date.now() < until)
-    await delay(100)
-  expect(await containersOf(attempt)).toEqual([])
-  expect(await docker("volume", "ls", "-q", "--filter", `name=${volume}`)).toBe(
-    ""
-  )
-}
-
 async function connected<T>(url: string, fn: (c: pg.Client) => Promise<T>) {
   const client = new pg.Client({ connectionString: url })
   client.on("error", () => undefined)
@@ -102,6 +48,8 @@ async function connected<T>(url: string, fn: (c: pg.Client) => Promise<T>) {
     await client.end()
   }
 }
+
+afterAll(removeCopies)
 
 const withUrl = (url: string, change: (url: URL) => void) => {
   const changed = new URL(url)
@@ -120,13 +68,6 @@ const refusalOf = (start: Promise<CopyServer>) =>
       return error.diagnostic
     }
   )
-
-// Червоний тест чи мутація не лишає контейнера: лише свої, за точним id
-afterAll(async () => {
-  for (const attempt of attempts)
-    for (const id of await containersOf(attempt))
-      await docker("rm", "-f", "-v", id)
-})
 
 describe("a running copy server", () => {
   let server: CopyServer
