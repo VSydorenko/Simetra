@@ -716,7 +716,14 @@ describe("таблиця рядків — документ на сервері �
   })
 
   it("обидві таблиці мають ті самі колонки за вибором людини; різницю в схованій названо", async () => {
-    const section = withIds(catalogEntrySection({ attributes: ATTRIBUTES }))
+    const section = withIds(
+      catalogEntrySection({
+        // Старий вибір ховає й обов'язкову: її показують обидві.
+        attributes: ATTRIBUTES.map((one) =>
+          one.name === "price" ? { ...one, requiredOnPost: true } : one
+        ),
+      })
+    )
     const columns = ["comment", "qty"].map((name) => `${section.id}#${name}`)
     const o = await conflicted(
       {
@@ -745,8 +752,8 @@ describe("таблиця рядків — документ на сервері �
         .style.getPropertyValue("--column-width-qty"),
     }))
     expect(tables).toEqual([
-      { columns: ["comment", "qty"], width: "90px" },
-      { columns: ["comment", "qty"], width: "90px" },
+      { columns: ["comment", "qty", "price"], width: "90px" },
+      { columns: ["comment", "qty", "price"], width: "90px" },
     ])
     expect(o.c.querySelector('[data-hidden-difference="due"]')).not.toBeNull()
   })

@@ -10,7 +10,11 @@ import {
   it,
   vi,
 } from "vitest"
-import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
+import type {
+  CatalogEntry,
+  CatalogEntryAttribute,
+  CatalogForm,
+} from "simetra/model"
 import { en, type FormController } from "simetra/ui/model"
 import { key, TASK } from "../../../data/store/__tests__/core-support"
 import type { FakeSource } from "../../../data/store/testing/fake-source"
@@ -80,6 +84,11 @@ const LINES = withIds(
     ],
   })
 )
+/** Записаних рядків не правлять: картка показує їх без таблиці введення. */
+const READ_ONLY = {
+  ...LINES,
+  attributes: LINES.attributes.map((one) => ({ ...one, update: false })),
+}
 const WITH_MOMENT = withIds({
   ...LINES,
   attributes: [...LINES.attributes, attribute("moment", { type: "DateTime" })],
@@ -128,6 +137,7 @@ async function open(
     targets?: readonly CatalogEntry[]
     /** Картка наявного запису з цими рядками. */
     stored?: readonly Record<string, unknown>[]
+    form?: CatalogForm["elements"]
     prepare?(fake: FakeSource): void
   } = {}
 ) {
@@ -135,6 +145,7 @@ async function open(
   const o = await opened({
     entry: { tabularSections: [...(options.sections ?? [LINES])] },
     targets: options.targets ?? [documents],
+    ...(options.form && { form: options.form }),
     host: ({ object }) =>
       createElement(
         Profiler,
@@ -261,9 +272,16 @@ describe("колонки табличної частини", () => {
 
   it("картка без введення показує ті самі колонки", async () => {
     const o = await open(chosen(["price", "good"]), {
+      sections: [READ_ONLY],
       stored: [{ ref: key(11), lineNumber: 1, good: "a", qty: 1, price: 2 }],
     })
+    expect(o.table()!.className).not.toContain("--entry")
     expect(o.columns()).toEqual(["price", "good"])
+    expect(
+      [...o.rows()[0]!.querySelectorAll<HTMLElement>("td [data-field]")].map(
+        (one) => one.dataset.field
+      )
+    ).toEqual(["price", "good"])
   })
 
   it("рух межі не малює React, відпускання пише документ; набір і далі малює один рядок", async () => {
@@ -521,6 +539,37 @@ describe("«Колонки» в картці", () => {
       ["true", words],
       ["true", words],
     ])
+  })
+
+  it("частини на різних вкладках: причину сказано на відкритій", async () => {
+    const own = { movable: true }
+    const tableOf = ({ id, attributes }: typeof LINES) => ({
+      ...{ type: "table" as const, section: id, ...own },
+      children: attributes.map((one) => ({
+        ...{ type: "column" as const, attribute: one.id!, ...own },
+      })),
+    })
+    const tab = (id: string, section: typeof LINES) => ({
+      ...{ type: "tab" as const, id, title: { en: id }, ...own },
+      children: [tableOf(section)],
+    })
+    const o = await open("damaged", {
+      sections: [LINES, PARTS],
+      form: [
+        {
+          ...{ type: "tabs", id: "tabs", ...own },
+          children: [tab("one", LINES), tab("two", PARTS)],
+        },
+      ],
+    })
+    const told = () =>
+      o.c
+        .querySelector('[data-region="columns-problem"]')!
+        .closest(".simetra-card__section")
+    expect(told()).toBe(o.table()!.closest(".simetra-card__section"))
+    act(() => void fireEvent.click(screen.getByRole("tab", { name: /^two/ })))
+    await flush()
+    expect(told()).toBe(o.table("parts")!.closest(".simetra-card__section"))
   })
 
   it("перша частина без таблиці: причину сказано над наступною, і вибір там скидають", async () => {
