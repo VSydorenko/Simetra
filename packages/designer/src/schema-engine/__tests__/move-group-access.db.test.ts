@@ -221,8 +221,12 @@ it("counts by key who gains and who loses rows, and never takes an unread table 
     ): Promise<RowAccess> => {
       const outcome = await rehearseGroup(url, artifact, after, db, clock)
       const report = serializeRehearsal(reportOf(artifact, outcome))
-      // Людей немає ні у звіті, ні в плані
-      for (const file of [report, serializePlan(artifact)])
+      // Людей немає ні у звіті, ні в плані, ні в діагностиках
+      for (const file of [
+        report,
+        serializePlan(artifact),
+        JSON.stringify(outcome.diagnostics),
+      ])
         for (const { user } of [one, two]) expect(file).not.toContain(user)
       if (outcome.status !== "rolledBack") throw new Error(outcome.status)
       return outcome.access!

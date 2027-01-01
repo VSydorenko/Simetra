@@ -137,16 +137,20 @@ version and system image:
 ```bash
 pg_dumpall --roles-only --no-role-passwords -d "$TARGET" | psql -d "$COPY_SERVER"
 psql -d "$COPY_SERVER" -c 'CREATE DATABASE <copy> TEMPLATE template0 OWNER <role of the plan>'
-pg_dump -Fc -d "$TARGET" \
+umask 077
+pg_dump -Fc -d "$TARGET" -f copy.dump --no-subscriptions --no-large-objects \
   --exclude-table-data='better_auth.[^u]*' \
   --exclude-table-data='agent_oauth.*' \
-  --exclude-table-data='simetra.(invitations|principal_keys)' | pg_restore --exit-on-error -d "$COPY_ADMIN"
+  --exclude-table-data='simetra.(invitations|principal_keys)'
+pg_restore -l copy.dump | grep -vE '^[0-9]+; [0-9]+ [0-9]+ USER MAPPING ' > copy.list
+pg_restore --exit-on-error -L copy.list -d "$COPY_ADMIN" copy.dump
+rm copy.dump copy.list
 simetra roles --yes --database-url-env COPY_ADMIN
 simetra apply <plan> --plan-hash <hash> --rehearse --yes --copy-url-env COPY
 ```
 
-`COPY_ADMIN` is the address of the copy for a superuser of its server; run the
-first four commands as superusers. `simetra roles` adds the template the rehearsal
+`COPY_ADMIN` is the address of the copy for a superuser of its server; run
+every command before `simetra apply` as a superuser. `simetra roles` adds the template the rehearsal
 builds its shadow database from; without it the rehearsal refuses. "role already
 exists" in the first command is expected. In `CREATE DATABASE`, repeat the
 encoding, the locale and its provider of the target. `COPY` in the last command is
@@ -155,11 +159,22 @@ answer names every mismatch of the copy, each with the command that fixes it;
 repeat the last command after the fixes. Dump the whole database in one
 `pg_dump`: a copy with fewer rows proves less.
 
-The excluded rows are passwords, sessions, tokens and hashes of login keys: they
-must not leave the target, and the rehearsal does not need them. Of the sign-in
-provider's schema only the table `user` keeps its rows; if a plugin added another
-table whose name starts with `u`, exclude it too. The copy still holds names and
-emails, so protect its server as the target and drop the copy after the rehearsal.
+What stays out of the copy, because it must not leave the target and the rehearsal
+does not need it:
+
+- Rows with passwords, sessions, tokens and hashes of login keys. Of the sign-in
+  provider's schema only the table `user` keeps its rows; if a plugin added another
+  table whose name starts with `u`, exclude it too.
+- Replication subscriptions: their connection string holds a password, and
+  `DROP SUBSCRIPTION` on the copy could drop the slot the target uses.
+- `USER MAPPING`: the password of a foreign server. `pg_dump` has no switch for it,
+  so the list leaves it out of the restore, but `copy.dump` still holds it: remove
+  the file as shown.
+
+What the copy does get, and may hold keys: the `OPTIONS` of foreign servers and
+foreign tables, and the settings of `ALTER ROLE … SET`. Check them yourself and
+clear the secret ones on the copy. The copy also holds names and emails, so protect
+its server as the target and drop the copy after the rehearsal.
 
 ## Which connection to use
 
