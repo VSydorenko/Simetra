@@ -1,6 +1,9 @@
 import {
   createElement,
+  useImperativeHandle,
   useMemo,
+  useRef,
+  type CSSProperties,
   type FocusEvent,
   type KeyboardEvent,
   type ReactElement,
@@ -24,9 +27,20 @@ import {
   type HostTarget,
   type RowScope,
 } from "../fields"
+import { ColumnHandle } from "../list/column-handle"
+import { columnVariable, columnVariables } from "../list/column-width"
+import { PART_ROWS_EMPTY } from "../list/geometry"
+import type { ColumnWidths, SaveTime } from "../list/list-choice"
 import { useTextOptions, useTexts } from "../messages"
-import { RequiredMark, type RequiredFor } from "../primitives/field"
+import { RequiredMark } from "../primitives/field"
+import { Skeleton } from "../primitives/skeleton"
+import { useDocumentFields } from "../settings/settings-documents"
+import { ChoiceNotice } from "../table-settings/choice-notice"
+import { TableSettingsButton } from "../table-settings/settings-button"
 import { MarkText, type LineMark } from "./line-marks"
+import type { SectionColumns } from "./section-columns"
+import { holdFarLines } from "./section-drag"
+import { fitSectionColumn } from "./section-fit"
 
 /*
  * Спільне двох таблиць ТЧ: рядків запису (`card-host.ts::Section`) і рядків,
@@ -39,6 +53,14 @@ const SIDES = {
   server: ["lines.onServer", "lines.sideServer"],
 } as const satisfies Record<LinesSide, readonly [MessageKey, MessageKey]>
 
+/** Where the card tells that the choice of columns does not act; one for all sections. */
+export interface ChoiceProblemPlace {
+  /** The id of the words: the button «Settings…» is described by them. */
+  readonly id: string
+  /** The first section with a table on the open tab. */
+  readonly section: string | undefined
+}
+
 /** The heading of a section with its place in the card. */
 export function SectionBox(props: {
   object: string
@@ -49,6 +71,10 @@ export function SectionBox(props: {
   side?: LinesSide
   /** The tab says the title of the section: the heading is for a reader only. */
   alone?: boolean | undefined
+  /** The choice of the columns: its problem and, at the title, «Settings…». */
+  choice?: SectionColumns
+  /** Where the problem of the choice is told; without it the box has no choice. */
+  problemAt?: ChoiceProblemPlace
   /** Gets the element of the section. */
   place?: Ref<HTMLDivElement>
   onFocus?(event: FocusEvent): void
@@ -57,7 +83,8 @@ export function SectionBox(props: {
   children?: ReactNode
 }): ReactElement {
   const { object, section, headingId, place } = props
-  const { onFocus, onBlur, onKeyDown } = props
+  const { onFocus, onBlur, onKeyDown, choice, problemAt } = props
+  const store = useDocumentFields()?.object
   const { message, title } = useTexts()
   // Єдиної ТЧ не називаємо: «Рядки: ваші рядки» було б повтором.
   const single = useCatalogEntry(object).tabularSections.length === 1
@@ -72,23 +99,72 @@ export function SectionBox(props: {
       ...{ ref: place, className: "simetra-card__section" },
       ...{ onFocus, onBlur, onKeyDown },
     },
+    store !== undefined && problemAt?.section === section.name
+      ? createElement(ChoiceNotice, {
+          ...{ store, problem: choice?.problem, id: problemAt.id },
+        })
+      : null,
     createElement(
-      "h2",
-      {
-        id: headingId,
-        className:
-          props.alone === true && props.side === undefined
-            ? "simetra-hidden-text"
-            : "simetra-card__section-title",
-      },
-      props.side === undefined
-        ? name
-        : single
-          ? message(SIDES[props.side][0])
-          : `${name}: ${message(SIDES[props.side][1])}`
+      "div",
+      { className: "simetra-card__section-head" },
+      createElement(
+        "h2",
+        {
+          id: headingId,
+          className:
+            props.alone === true && props.side === undefined
+              ? "simetra-hidden-text"
+              : "simetra-card__section-title",
+        },
+        props.side === undefined
+          ? name
+          : single
+            ? message(SIDES[props.side][0])
+            : `${name}: ${message(SIDES[props.side][1])}`
+      ),
+      store === undefined || choice === undefined || problemAt === undefined
+        ? null
+        : createElement(SectionSettings, {
+            ...{ object, section, store, choice, name },
+            reasonId: problemAt.id,
+          })
     ),
     props.children
   )
+}
+
+/** «Settings…» of a section. */
+function SectionSettings(props: {
+  object: string
+  section: CatalogEntrySection
+  store: string
+  choice: SectionColumns
+  /** The title of the section. */
+  name: string
+  reasonId: string
+}): ReactElement {
+  const { object, section, store, choice, name, reasonId } = props
+  const { offered, chosen, required, edit, problem, holder, fit } = choice
+  const { message } = useTexts()
+  const titles = useColumnTitles(object, section, offered)
+  return createElement(TableSettingsButton, {
+    ...{ table: holder, name, store, edit, problem, reasonId },
+    available: offered,
+    // Без показаних лише через відмову: вікно записало б їх у вибір.
+    chosen: chosen ?? [],
+    titleOf: ({ name }) => titles[name]!,
+    lockOf: ({ name }) =>
+      required[name] === undefined ? undefined : message("columns.required"),
+    area: () =>
+      holder.current?.closest<HTMLElement>(".simetra-card__table-box") ?? null,
+    // Рядок вузької картки складено: колонок таблиця не має.
+    narrowHint: () =>
+      holder.current !== null &&
+      getComputedStyle(holder.current).display === "none"
+        ? "columns.narrowLines"
+        : undefined,
+    onFit: () => fit.current?.(),
+  })
 }
 
 /** Under a table without lines. */
@@ -108,8 +184,6 @@ export const columnId = (headingId: string, column: FieldColumn): string =>
 /** The id of the words that say why the column has to be filled. */
 export const requiredId = (headingId: string, column: FieldColumn): string =>
   `${columnId(headingId, column)}-required`
-
-export type RequiredColumns = Readonly<Record<string, RequiredFor | undefined>>
 
 /** What the header cell and the cells of one column share. */
 export const cellProps = ({ name, attribute }: FieldColumn) => ({
@@ -167,18 +241,25 @@ export function useColumnTitles(
   )
 }
 
-/** The table of a section in its scrolling frame. */
+/** Номер рядка й дії: без власної ширини вони ділили б вільне місце з кінцем. */
+const fixedColumn = (width: string) =>
+  createElement("col", { key: width, style: { width: `var(${width})` } })
+
+/**
+ * The table of a section in its scrolling frame; while the choice of columns is
+ * being read — the place of the table.
+ */
 export function SectionTable(props: {
   object: string
   section: CatalogEntrySection
   headingId: string
-  columns: readonly FieldColumn[]
+  choice: SectionColumns
   /** The lines are entered: a cell before and a cell after the columns. */
   entry?: boolean
+  /** The numbers of the lines stand with a word of difference. */
+  marked?: boolean
   /** Every column is reached through the controls: the frame is no stop of Tab. */
   controls?: boolean
-  /** The columns a person has to fill, marked before any refusal. */
-  required?: RequiredColumns
   /** What stands in the frame under the lines and does not scroll with them. */
   foot?: readonly ReactNode[]
   /** The id of the words about the whole section, for the frame of the table. */
@@ -186,10 +267,44 @@ export function SectionTable(props: {
   /** The rows of the body. */
   children?: ReactNode
 }): ReactElement {
-  const { object, section, headingId, columns, entry, controls } = props
+  const { object, section, headingId, choice, entry, controls } = props
   const { foot = [] } = props
-  const { required = {} } = props
-  const titles = useColumnTitles(object, section, columns)
+  const { offered, shown, widths, setWidths, editable, required } = choice
+  const { holder } = choice
+  const titles = useColumnTitles(object, section, offered)
+  const table = useRef<HTMLTableElement>(null)
+  const fit = (some: readonly FieldColumn[], when: SaveTime) => {
+    const next: ColumnWidths = Object.assign(
+      {},
+      ...some.map(
+        (column) =>
+          table.current &&
+          fitSectionColumn(
+            table.current,
+            column,
+            shown!.indexOf(column) + (entry === true ? 1 : 0),
+            titles[column.name]!
+          )
+      )
+    )
+    // Затиснутий `Enter` підбирає те саме: писати нема чого.
+    if (Object.entries(next).some(([id, width]) => widths[id] !== width))
+      setWidths(next, when)
+  }
+  useImperativeHandle(choice.fit, () => () => fit(shown ?? [], "after-pause"))
+  // Типові колонки перескочили б, коли вибір прочитано.
+  if (shown === undefined)
+    return createElement(
+      "div",
+      { className: "simetra-card__table-frame" },
+      createElement(
+        "div",
+        { "data-loading": "section", className: "simetra-card__table-loading" },
+        createElement(Skeleton, { lines: PART_ROWS_EMPTY })
+      )
+    )
+  // Перша колонка форми, хоч куди її пересунули: порядок ширини не міняє.
+  const lead = shown.includes(offered[0]!) ? offered[0] : shown[0]
   // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
   // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
   // видимі колонки. Контрол же прокручує рамку до себе сам, і зупинка на ній
@@ -206,6 +321,7 @@ export function SectionTable(props: {
     createElement(
       "table",
       {
+        ref: table,
         // Ролі явні: на вузькому екрані рядок стає блоком, і без них диктор
         // таблиці не почув би.
         role: "table",
@@ -216,6 +332,34 @@ export function SectionTable(props: {
             ? "simetra-card__table simetra-card__table--entry"
             : "simetra-card__table",
       },
+      // Змінні — на `colgroup`, а не на таблиці: рух межі не перераховує
+      // стилів кожної клітинки.
+      createElement(
+        "colgroup",
+        {
+          ref: holder,
+          style: columnVariables(shown, widths, lead, {
+            edited: editable,
+            leadWidth: "var(--spacing-column-lead-section)",
+          }) as CSSProperties,
+        },
+        entry === true
+          ? fixedColumn(
+              props.marked === true
+                ? "--spacing-column-line-marked"
+                : "--spacing-column-line"
+            )
+          : null,
+        shown.map(({ name }) =>
+          createElement("col", {
+            key: `column:${name}`,
+            style: { width: `var(${columnVariable(name)})` },
+          })
+        ),
+        entry === true ? fixedColumn("--spacing-column-actions") : null,
+        // Вільне місце рамки: колонки не розтягуються.
+        createElement("col", { key: "end" })
+      ),
       createElement(
         "thead",
         { role: "rowgroup" },
@@ -223,35 +367,60 @@ export function SectionTable(props: {
           "tr",
           { role: "row" },
           entry === true ? createElement("td", { role: "cell" }) : null,
-          ...columns.map((column) =>
-            createElement(
+          ...shown.map((column) => {
+            const { name, attribute } = column
+            const { id } = attribute
+            const isRequired = required[name] !== undefined
+            return createElement(
               "th",
               {
                 ...cellProps(column),
                 role: "columnheader",
                 scope: "col",
-                // Частка від кількості, а не від вмісту: з першим рядком шапка
-                // не стрибає.
-                style:
-                  entry === true
-                    ? { width: `${100 / columns.length}%` }
-                    : undefined,
+                "data-column": name,
+                // Інакше назва клітинки зібрала б і підпис ручки.
+                "aria-labelledby": isRequired
+                  ? `${columnId(headingId, column)} ${requiredId(headingId, column)}`
+                  : columnId(headingId, column),
               },
-              // Ім'я поля в рядку — назва колонки без позначки.
               createElement(
-                "span",
-                { id: columnId(headingId, column) },
-                titles[column.name]
+                "div",
+                { className: "simetra-card__column" },
+                // Ім'я поля в рядку — назва колонки без позначки.
+                createElement(
+                  "span",
+                  {
+                    id: columnId(headingId, column),
+                    className: "simetra-card__column-title",
+                  },
+                  titles[name]
+                ),
+                isRequired
+                  ? createElement(RequiredMark, {
+                      id: requiredId(headingId, column),
+                      required: required[name]!,
+                    })
+                  : null
               ),
-              required[column.name] === undefined
+              // Ширину тримають за id: без нього її нікуди записати.
+              id === undefined
                 ? null
-                : createElement(RequiredMark, {
-                    id: requiredId(headingId, column),
-                    required: required[column.name]!,
+                : createElement(ColumnHandle, {
+                    title: titles[name]!,
+                    name,
+                    holder,
+                    width: widths[id],
+                    onDrag: () => holdFarLines(table.current!),
+                    onRelease: (width) => setWidths({ [id]: width }, "now"),
+                    onStep: (width) =>
+                      setWidths({ [id]: width }, "after-pause"),
+                    onFit: () => fit([column], "now"),
                   })
             )
-          ),
-          entry === true ? createElement("td", { role: "cell" }) : null
+          }),
+          entry === true
+            ? createElement("td", { role: "cell", colSpan: WITH_END })
+            : END_CELL
         )
       ),
       createElement("tbody", { role: "rowgroup" }, props.children)
@@ -266,6 +435,11 @@ export function SectionTable(props: {
       : createElement("div", { className: "simetra-card__table-foot" }, foot)
   )
 }
+
+/** Клітинка дій тягнеться й на порожній кінець: риска рядка йде до краю. */
+export const WITH_END = 2
+/** Порожній кінець рядка, що дій не має: диктору його не кажемо. */
+const END_CELL = createElement("td", { key: "end", "aria-hidden": true })
 
 /**
  * The totals of the shown lines, for {@link SectionTable} `foot`; empty — no
@@ -391,6 +565,8 @@ export function ReadLine(props: {
         })
       )
     ),
-    place === undefined ? null : createElement("td", { role: "cell" })
+    place === undefined
+      ? END_CELL
+      : createElement("td", { role: "cell", colSpan: WITH_END })
   )
 }

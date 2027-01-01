@@ -50,6 +50,9 @@ jobs:
           - name: ui draft
             file: src/ui/model/__tests__/draft.test.ts
             runs: 20000
+          - name: shown columns
+            file: src/ui/list/__tests__/list-columns.test.ts
+            runs: 20000
           - name: sql units
             file: src/compiler/__tests__/sql-units.test.ts
             runs: 10000

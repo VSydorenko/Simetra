@@ -6,6 +6,7 @@ import {
   type CatalogEntry,
   type CatalogInterfaceObject,
   type OrderBy,
+  type TableChoice,
 } from "simetra/model"
 import { fieldKind } from "simetra/ui/model"
 import { headerColumns, type FieldColumn } from "../fields/columns"
@@ -121,4 +122,51 @@ export function chosenColumns(
     shown: shown.length > 0 ? shown : usual,
     unknown: ids.filter((id) => !known.has(id)),
   }
+}
+
+/**
+ * `order` with the unknown ids of `previous`, each on its place: after the
+ * nearest one before it there that is left, else first. An unknown id of
+ * `order` that `previous` no longer has is dropped.
+ */
+function withUnknown(
+  offered: OfferedColumns,
+  order: readonly string[],
+  previous: readonly string[]
+): string[] {
+  const unknown = new Set(chosenColumns(offered, previous).unknown)
+  const gone = new Set(
+    chosenColumns(offered, order).unknown.filter((id) => !unknown.has(id))
+  )
+  const placed = order.filter((id) => !gone.has(id))
+  let at = 0
+  for (const id of previous) {
+    const stands = placed.indexOf(id)
+    if (stands >= 0) at = stands + 1
+    else if (unknown.has(id)) placed.splice(at++, 0, id)
+  }
+  return placed
+}
+
+/**
+ * The change that shows `next` in a table whose choice is `now`. The columns
+ * this build does not know keep their places.
+ */
+// Повний порядок рахуємо тут, у мить натиску, а не в самій зміні: писар
+// накладає весь ланцюг змін наново, також на тіло, яке їх уже має, і правило
+// всередині зміни зсувало б невідомі за сусідами проміжних кроків.
+export function showing(
+  offered: OfferedColumns,
+  now: TableChoice,
+  next: readonly FieldColumn[]
+): (latest: TableChoice) => TableChoice {
+  const order = withUnknown(
+    offered,
+    next.flatMap(({ attribute }) => attribute.id ?? []),
+    now.columns ?? []
+  )
+  return (latest) => ({
+    ...latest,
+    columns: withUnknown(offered, order, latest.columns ?? []),
+  })
 }

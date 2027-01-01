@@ -28,8 +28,8 @@ export interface FilterBarProps {
   search?: ReactNode
   /** The label of the order. */
   order?: ReactNode
-  /** The choice of columns, beside the filter button. */
-  columnsButton?: ReactNode
+  /** The settings of the table, beside the filter button. */
+  settingsButton?: ReactNode
   /** Names from the address that are not in force. */
   dropped: readonly string[]
   /** Takes them out of the address. */
@@ -101,7 +101,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
             },
           }),
       }),
-      props.columnsButton ?? null,
+      props.settingsButton ?? null,
       [...filter].map(([name, condition]) => {
         const column = byName(name)
         if (column === undefined) return null

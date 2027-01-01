@@ -4,6 +4,8 @@ import {
   keysetFilter,
   nullsFirstOf,
   type KeysetCursor,
+  type KnownMarker,
+  type KnownVersions,
   type ObjectFilter,
   type OrderBy,
   type ReadCells,
@@ -82,7 +84,11 @@ function dealLayer(): Layer {
     }),
     // Гість: чотири цілі з різним читанням.
     ...entry(9740, "Secret", { scope }),
-    ...entry(9750, "Tag", { scope, publicRead: "anon" }),
+    ...entry(9750, "Tag", {
+      scope,
+      publicRead: "anon",
+      attributes: [refAttribute(9751, "secret", "secret_id", target("Secret"))],
+    }),
     ...entry(9760, "News", {
       scope,
       publicRead: { role: "anon", published: true },
@@ -179,7 +185,8 @@ describe("a list by fields through references", () => {
       })
     }
     await add("secret", "secret", { description: "Secret" })
-    await add("tag", "tag", { description: "Tag" })
+    await add("tag", "tag", { description: "Tag", secret_id: ids.secret })
+    await add("bare", "tag", { description: "Tag" })
     await add("news", "news", { description: "News", published: true })
     await add("draft", "news", { description: "Draft", published: false })
     // Основна мова стає опублікованою одразу, решта починає з чернетки.
@@ -188,12 +195,12 @@ describe("a list by fields through references", () => {
       is_primary: true,
     })
     await add("de", LANGUAGES_TABLE, { code: "de", description: "de" })
-    for (const [key, news, language] of [
-      ["full", "news", "uk"],
-      ["drafts", "draft", "de"],
+    for (const [key, tag, news, language] of [
+      ["full", "tag", "news", "uk"],
+      ["drafts", "bare", "draft", "de"],
     ] as const)
       await add(key, "board", {
-        ...{ secret_id: ids.secret, tag_id: ids.tag },
+        ...{ secret_id: ids.secret, tag_id: ids[tag] },
         ...{ news_id: ids[news], language_id: ids[language] },
       })
     await add("empty", "board", {})
@@ -202,11 +209,15 @@ describe("a list by fields through references", () => {
   afterAll(() => tx.close())
 
   /** Читання роллю запиту: як частина пакета, оператор за оператором. */
-  const answer = async (query: object, as: ReadRole = "user") => {
+  const answer = async (
+    query: object,
+    as: ReadRole = "user",
+    known?: KnownVersions
+  ) => {
     const prepared = prepareRead(
       catalog,
       { object: LIST, ...query },
-      undefined,
+      known,
       undefined,
       as
     )
@@ -223,7 +234,8 @@ describe("a list by fields through references", () => {
         if ("code" in result) throw new Error(`refused: ${result.code}`)
         return result.rows
       },
-      null
+      // Епоху бази тут заміняє епоха того, що клієнт тримає: маркери можливі.
+      known?.epoch ?? null
     )
   }
   const page = async (query: object, as?: ReadRole): Promise<Page> => {
@@ -385,6 +397,52 @@ describe("a list by fields through references", () => {
     ).toEqual(["Ann", "Cid", null, "no access"])
   })
 
+  // Маркер несе лише позицію, а клітинки й `include` ідуть поруч: сторінка з
+  // тим, що клієнт уже тримає, мусить дорівнювати звичайній.
+  it.each([0, 7])(
+    "a page with known rows equals the plain read, offset %i",
+    async (offset) => {
+      const query = {
+        orderBy: [by("client.rank", "asc", "last")],
+        include: ["client"],
+        limit: 50,
+        offset,
+      }
+      const plain = await answer(query)
+      if (!("rows" in plain)) throw new Error("not rows")
+      const rows = plain.rows as { ref: string; version: number }[]
+      const held = rows.filter((_, i) => i % 2 === 0)
+      const conditional = await answer(query, "user", {
+        epoch: "a".repeat(64),
+        keys: held.map(({ ref }) => ref),
+        versions: held.map(({ version }) => String(version)),
+      })
+      if (!("rows" in conditional)) throw new Error("not rows")
+      const received = conditional.rows as (
+        (typeof rows)[number] | KnownMarker
+      )[]
+      expect(received.map((row) => "known" in row)).toEqual(
+        rows.map((_, i) => i % 2 === 0)
+      )
+      expect({
+        ...conditional,
+        rows: received.map((row) =>
+          "known" in row ? { ...held[row.known]!, ...row.copies } : row
+        ),
+      }).toEqual(plain)
+      // Серед маркерів є і клітинка без доступу, і звичайна.
+      expect(plain.cells).toHaveLength(DEALS - offset)
+      expect(
+        new Set(
+          plain.cells!.flatMap(({ hidden }, i) =>
+            i % 2 === 0 ? [hidden !== undefined] : []
+          )
+        )
+      ).toEqual(new Set([true, false]))
+      expect(plain.included?.["Catalog.Client"]?.length).toBeGreaterThan(0)
+    }
+  )
+
   // ------------------------------------------------- схованого не видно
 
   const leaves = (
@@ -481,6 +539,8 @@ describe("a list by fields through references", () => {
     "news.description",
     "language.code",
     "language.isPrimary",
+    // Закрита не перша ціль шляху: тег гість читає, секрет за ним — ні.
+    "tag.secret.description",
   ]
   it("a guest gets the list, and no access to what is closed", async () => {
     const rows = async (query: object) => {
@@ -496,10 +556,10 @@ describe("a list by fields through references", () => {
     }
     const NO = "no access"
     const expected = {
-      full: [NO, "Tag", "News", "uk", NO],
+      full: [NO, "Tag", "News", "uk", NO, NO],
       // Чернетку й мову в стані чернетки ховають політики.
-      drafts: [NO, "Tag", NO, NO, NO],
-      empty: [null, null, null, null, null],
+      drafts: [NO, "Tag", NO, NO, NO, null],
+      empty: [null, null, null, null, null, null],
     }
     // Один запит по всіх полях, тоді кожне поле в порядку, відборі й лічильнику.
     const where = {
@@ -536,7 +596,7 @@ describe("a list by fields through references", () => {
       return "code" in result ? result.code : result.rows.map(({ v }) => v)
     }
     expect(await guest("description", "secret")).toBe("42501")
-    expect(await guest("description", "tag")).toEqual(["Tag"])
+    expect(await guest("description", "tag")).toEqual(["Tag", "Tag"])
     expect(await guest("description", "news")).toEqual(["News"])
     expect(await guest("code", LANGUAGES_TABLE)).toEqual(["uk"])
     expect(await guest("is_primary", LANGUAGES_TABLE)).toBe("42501")

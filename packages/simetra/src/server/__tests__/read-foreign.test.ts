@@ -58,9 +58,11 @@ const languages = object(
   [text("description"), text("code"), text("isPrimary")],
   { role: "languages" }
 )
-const open = object("Open", [text("name")], { publicRead: "anon" })
-const news = object("News", [text("name")], { publicReadPublished: "anon" })
 const inner = object("Inner", [text("name")], { publicRead: "authenticated" })
+const open = object("Open", [text("name"), refTo("inner", inner.id)], {
+  publicRead: "anon",
+})
+const news = object("News", [text("name")], { publicReadPublished: "anon" })
 const deal = object("Deal", [
   text("number"),
   refTo("client", client.id),
@@ -257,6 +259,16 @@ describe("what the role of the request does not read", () => {
     expect(sql(by(path), "user").text).toContain(`"public"."${name}"`)
   })
 
+  // Обрив не на першому кроці: відкриту ціль приєднано, а непорожнє посилання
+  // з неї на закриту ховає поле так само.
+  it("a path closed past its first target stays closed to a guest", () => {
+    expect(from(by("open.inner.name"), "guest")).toBe(
+      ` LEFT JOIN "public"."open" r0 ON r0."id" = t."open_id"` +
+        ` CROSS JOIN LATERAL (SELECT NULL::text AS f0, ((t."open_id" IS NOT NULL AND r0."id" IS NULL) OR r0."inner_id" IS NOT NULL) AS f0_hidden) f` +
+        ` ORDER BY f."f0_hidden", f."f0" NULLS LAST, t."id" LIMIT $1`
+    )
+  })
+
   it("a guest reads the columns open by the kind, and no other", () => {
     const code = sql(by("language.code"), "guest").text
     expect(code).toContain(`SELECT r0."code_col" AS f0`)
@@ -306,6 +318,7 @@ describe("refusals before the database", () => {
       "isHidden of an own field",
       { limit: 5, where: { attribute: "client", op: "isHidden" } },
       "where.op",
+      "field-path",
     ],
     [
       "a path in groups",

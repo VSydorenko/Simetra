@@ -1,3 +1,4 @@
+import { reparsedPrint, sha256Hex } from "simetra/compiler"
 import { PROVIDER_SURFACES, type EngineScope } from "../engine"
 import type { ApplyTransaction } from "./port"
 import {
@@ -41,7 +42,7 @@ export interface ObjectRights {
  * Версія формули відбитка. Відбитки різних версій не порівнюються: зміна
  * вмісту секції інакше виглядала б дрейфом (платформна спека §6.2).
  */
-export const FINGERPRINT_VERSION = 3
+export const FINGERPRINT_VERSION = 4
 
 export const FINGERPRINT_SECTIONS = [
   "schemas",
@@ -130,7 +131,7 @@ export async function readFingerprintWithRights(
   scope: EngineScope
 ): Promise<{ fingerprint: CatalogFingerprint; rights: ObjectRights }> {
   const row = await readScope(tx, scope, FINGERPRINT_WITH_RIGHTS_SQL)
-  return { fingerprint: fingerprintOf(row), rights: rightsOf(row) }
+  return { fingerprint: await fingerprintOf(row), rights: rightsOf(row) }
 }
 
 /** Лише дієві права межі — та сама вибірка без хешів секцій. */
@@ -166,15 +167,20 @@ async function readScope(
   return row
 }
 
-function fingerprintOf(
+async function fingerprintOf(
   row: Record<string, unknown> | undefined
-): CatalogFingerprint {
+): Promise<CatalogFingerprint> {
   const sections = {} as Record<FingerprintSection, string>
+  if (typeof row?.prints !== "string")
+    throw new Error("the fingerprint prints are missing")
+  const prints = JSON.parse(row.prints) as Partial<
+    Record<FingerprintSection, string[]>
+  >
   for (const section of FINGERPRINT_SECTIONS) {
-    const hash = row?.[section]
+    const hash = row[section]
     if (typeof hash !== "string")
       throw new Error(`fingerprint section ${section} is missing`)
-    sections[section] = hash
+    sections[section] = await withPrints(hash, prints[section] ?? [])
   }
   return { version: FINGERPRINT_VERSION, sections }
 }
@@ -211,6 +217,37 @@ export async function inCatalogPath(
  */
 const digest = (rows: string): string =>
   `encode(sha256(convert_to(coalesce((select string_agg(r, E'\\n' order by r collate "C") from (${rows}) as section(r)), ''), 'UTF8')), 'hex')`
+
+/**
+ * Рядки секції з виразами: `rows` — стовпці `head text` і `prints text[]`
+ * (друк `pg_get_*`). Вирази йдуть окремо, бо друк приведення над масивом і
+ * вкладених `OR`/`AND` залежить від того, чи базу вже відтворювали з тексту:
+ * рядок з такою формою повертається текстом і хешується після `reparsedPrint`
+ * (`withPrints`), решту хешує база. Ознака (`REPARSED`) є в друку і до, і після
+ * відтворення, інакше той самий вираз ішов би двома шляхами.
+ */
+const REPARSED = "ARRAY\\[| OR | AND "
+
+const printLines = (rows: string, reparsed: boolean): string =>
+  `select l from (
+      select json_build_array(head, prints)::text from (${rows}) as s(head, prints)
+    ) as lines(l) where (l ~ '${REPARSED}') = ${reparsed}`
+
+/** Хеш секції разом з її рядками, які повернула база: вирази — після правила. */
+async function withPrints(
+  hash: string,
+  lines: readonly string[]
+): Promise<string> {
+  if (lines.length === 0) return hash
+  const reduced = lines.map((line) => {
+    const [head, prints] = JSON.parse(line) as [string, (string | null)[]]
+    return JSON.stringify([
+      head,
+      prints.map((p) => (p === null ? p : reparsedPrint(p))),
+    ])
+  })
+  return sha256Hex(JSON.stringify([hash, ...reduced.sort()]))
+}
 
 /** Отримувач привілею: власник об'єкта — токеном, щоб `OWNER TO` не просочувався сюди. */
 const grantee = (owner: string): string =>
@@ -375,6 +412,22 @@ const ACL_RIGHTS = `
     from (${ACL_OBJECTS}
     ) o cross join aclexplode(o.acl) x`
 
+/** Секції, чиї рядки — стовпці `head` і `prints` (`printLines`). */
+const PRINT_SECTIONS: ReadonlySet<FingerprintSection> = new Set([
+  "relations",
+  "columns",
+  "constraints",
+  "indexes",
+  "views",
+  "triggers",
+  "policies",
+  "functions",
+  "types",
+  "publications",
+])
+
+const NO_PRINTS = "array[]::text[]"
+
 /**
  * Рядки секцій. Жодних OID чи `attnum`: відбиток порівнюється між різними
  * базами, де ті самі об'єкти мають інші OID, а колонки — інший порядок.
@@ -384,23 +437,24 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
 
   // Індекси — у своїй секції: інакше одна зміна індексу давала б дві секції
   relations: `
-    select format('%s kind=%s rls=%s force=%s replident=%s options=%L persistence=%s partkey=%L bound=%L parents=%L foreign=%L',
+    select format('%s kind=%s rls=%s force=%s replident=%s options=%L persistence=%s parents=%L foreign=%L',
       c.oid::regclass, c.relkind, c.relrowsecurity, c.relforcerowsecurity,
       c.relreplident, ${sorted("unnest(c.reloptions) v")}, c.relpersistence,
-      pg_get_partkeydef(c.oid), pg_get_expr(c.relpartbound, c.oid),
       ${sorted("pg_inherits h where h.inhrelid = c.oid", "h.inhparent::regclass::text")},
       (select format('%I %L', fs.srvname, ${sorted("unnest(ft.ftoptions) v")})
        from pg_foreign_table ft join pg_foreign_server fs on fs.oid = ft.ftserver
-       where ft.ftrelid = c.oid))
+       where ft.ftrelid = c.oid)),
+      array[pg_get_partkeydef(c.oid), pg_get_expr(c.relpartbound, c.oid)]
     from pg_class c join scope_ns n on n.oid = c.relnamespace
     where c.relkind not in ('i', 'I')`,
 
   // Колонки впорядковує сам хеш (за рядком), тож порядок колонок не входить
   columns: `
-    select format('%s.%I type=%s notnull=%s default=%L identity=%L generated=%L collation=%L',
+    select format('%s.%I type=%s notnull=%s identity=%L generated=%L collation=%L',
       c.oid::regclass, a.attname, format_type(a.atttypid, a.atttypmod),
-      a.attnotnull, pg_get_expr(d.adbin, d.adrelid), a.attidentity,
-      a.attgenerated, ${collation("a.attcollation")})
+      a.attnotnull, a.attidentity, a.attgenerated,
+      ${collation("a.attcollation")}),
+      array[pg_get_expr(d.adbin, d.adrelid)]
     from pg_attribute a
       join pg_class c on c.oid = a.attrelid
       join scope_ns n on n.oid = c.relnamespace
@@ -409,12 +463,14 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
       and c.relkind not in ('i', 'I', 'S')`,
 
   constraints: `
-    select format('%s %I %L', c.oid::regclass, k.conname, pg_get_constraintdef(k.oid))
+    select format('%s %I', c.oid::regclass, k.conname),
+      array[pg_get_constraintdef(k.oid)]
     from pg_constraint k
       join pg_class c on c.oid = k.conrelid
       join scope_ns n on n.oid = c.relnamespace
     union all
-    select format('domain %s %I %L', t.oid::regtype, k.conname, pg_get_constraintdef(k.oid))
+    select format('domain %s %I', t.oid::regtype, k.conname),
+      array[pg_get_constraintdef(k.oid)]
     from pg_constraint k
       join pg_type t on t.oid = k.contypid
       join scope_ns n on n.oid = t.typnamespace`,
@@ -423,10 +479,11 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
   // Недійсний індекс (збій `CREATE INDEX CONCURRENTLY`) має те саме
   // визначення, що й дійсний, тож `indisvalid`/`indisready` — окремо
   indexes: `
-    select format('%L replident=%s valid=%s ready=%s attached=%L',
-      pg_get_indexdef(i.indexrelid), i.indisreplident, i.indisvalid,
+    select format('replident=%s valid=%s ready=%s attached=%L',
+      i.indisreplident, i.indisvalid,
       i.indisready,
-      ${sorted("pg_inherits h where h.inhrelid = i.indexrelid", "h.inhparent::regclass::text")})
+      ${sorted("pg_inherits h where h.inhrelid = i.indexrelid", "h.inhparent::regclass::text")}),
+      array[pg_get_indexdef(i.indexrelid)]
     from pg_index i
       join pg_class c on c.oid = i.indrelid
       join scope_ns n on n.oid = c.relnamespace`,
@@ -434,16 +491,16 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
   // Правила — у цій секції: це та сама система переписування, що й подання;
   // `_RETURN` подання вже описує `pg_get_viewdef`
   views: `
-    select format('%s %L', c.oid::regclass, pg_get_viewdef(c.oid))
+    select c.oid::regclass::text, array[pg_get_viewdef(c.oid)]
     from pg_class c join scope_ns n on n.oid = c.relnamespace
     where c.relkind in ('v', 'm')
     union all
-    select format('rule %L enabled=%s', pg_get_ruledef(r.oid), r.ev_enabled)
+    select format('rule enabled=%s', r.ev_enabled), array[pg_get_ruledef(r.oid)]
     from pg_rewrite r
     where r.rulename <> '_RETURN' and r.ev_class in (select oid from scope_rel)`,
 
   triggers: `
-    select format('%L enabled=%s', pg_get_triggerdef(t.oid), t.tgenabled)
+    select format('enabled=%s', t.tgenabled), array[pg_get_triggerdef(t.oid)]
     from pg_trigger t
     where not t.tgisinternal
       and (t.tgrelid in (select oid from scope_rel)
@@ -451,12 +508,12 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
           and ${ownTriggerFunction("t")}))`,
 
   policies: `
-    select format('%s %I cmd=%s permissive=%s roles=%s using=%L check=%L',
+    select format('%s %I cmd=%s permissive=%s roles=%s',
       p.polrelid::regclass, p.polname, p.polcmd, p.polpermissive,
       (select string_agg(r, ',' order by r collate "C") from (
         select case when g = 0 then 'public' else quote_ident(pg_get_userbyid(g)) end
-        from unnest(p.polroles) g) as roles(r)),
-      pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
+        from unnest(p.polroles) g) as roles(r))),
+      array[pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)]
     from pg_policy p
     where p.polrelid in (select oid from scope_rel)
       or p.polrelid in (select oid from surface_rel where classes ? 'policy')`,
@@ -464,7 +521,7 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
   // `pg_get_functiondef` на агрегаті кидає «is an aggregate function», тож
   // агрегат — з `pg_aggregate`
   functions: `
-    select format('%L', pg_get_functiondef(p.oid))
+    select 'function', array[pg_get_functiondef(p.oid)]
     from pg_proc p join scope_ns n on n.oid = p.pronamespace
     where p.prokind <> 'a'
     union all
@@ -477,7 +534,7 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
       a.aggmtransfn::oid::regprocedure, a.aggminvtransfn::oid::regprocedure,
       a.aggmfinalfn::oid::regprocedure, a.aggmfinalextra, a.aggmfinalmodify,
       format_type(nullif(a.aggmtranstype, 0), null), a.aggmtransspace,
-      a.aggminitval, a.aggsortop::regoperator, p.proparallel)
+      a.aggminitval, a.aggsortop::regoperator, p.proparallel), ${NO_PRINTS}
     from pg_aggregate a
       join pg_proc p on p.oid = a.aggfnoid
       join scope_ns n on n.oid = p.pronamespace`,
@@ -488,19 +545,19 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
   types: `
     select format('enum %s %s', t.oid::regtype,
       (select string_agg(quote_literal(e.enumlabel), ',' order by e.enumsortorder)
-       from pg_enum e where e.enumtypid = t.oid))
+       from pg_enum e where e.enumtypid = t.oid)), ${NO_PRINTS}
     from pg_type t join scope_ns n on n.oid = t.typnamespace
     where t.typtype = 'e'
     union all
-    select format('domain %s base=%s notnull=%s default=%L collation=%L',
+    select format('domain %s base=%s notnull=%s collation=%L',
       t.oid::regtype, format_type(t.typbasetype, t.typtypmod), t.typnotnull,
-      pg_get_expr(t.typdefaultbin, 0), ${collation("t.typcollation")})
+      ${collation("t.typcollation")}), array[pg_get_expr(t.typdefaultbin, 0)]
     from pg_type t join scope_ns n on n.oid = t.typnamespace
     where t.typtype = 'd'
     union all
     select format('collation %I.%I provider=%s deterministic=%s collate=%L ctype=%L locale=%L rules=%L',
       n.nspname, c.collname, c.collprovider, c.collisdeterministic,
-      c.collcollate, c.collctype, c.colllocale, c.collicurules)
+      c.collcollate, c.collctype, c.colllocale, c.collicurules), ${NO_PRINTS}
     from pg_collation c join scope_ns n on n.oid = c.collnamespace`,
 
   // Без `last_value`/`is_called`: лічильник — дані, і вставка в ledger
@@ -549,18 +606,18 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
   // членство схеми без таблиць видно лише в `pg_publication_namespace`.
   // Властивості публікації — лише тієї, що публікує щось із межі
   publications: `
-    select format('%I %I.%I columns=%L where=%L', pt.pubname, pt.schemaname,
-      pt.tablename, ${sorted("unnest(pt.attnames) v", "v::text")}, pt.rowfilter)
+    select format('%I %I.%I columns=%L', pt.pubname, pt.schemaname,
+      pt.tablename, ${sorted("unnest(pt.attnames) v", "v::text")}), array[pt.rowfilter]
     from pg_publication_tables pt where pt.schemaname = any($1::text[])
     union all
-    select format('%I schema %I', p.pubname, n.nspname)
+    select format('%I schema %I', p.pubname, n.nspname), ${NO_PRINTS}
     from pg_publication_namespace pn
       join pg_publication p on p.oid = pn.pnpubid
       join scope_ns n on n.oid = pn.pnnspid
     union all
     select format('%I all=%s insert=%s update=%s delete=%s truncate=%s viaroot=%s',
       p.pubname, p.puballtables, p.pubinsert, p.pubupdate, p.pubdelete,
-      p.pubtruncate, p.pubviaroot)
+      p.pubtruncate, p.pubviaroot), ${NO_PRINTS}
     from pg_publication p
     where p.puballtables
       or exists (select from pg_publication_rel pr
@@ -663,7 +720,13 @@ with${SCOPE_CTES},
         and c.relname like s.value ->> 'table'
   )
 select
-${FINGERPRINT_SECTIONS.map((s) => `  ${digest(SECTION_ROWS[s])} as "${s}"`).join(",\n")}${extra}`
+${FINGERPRINT_SECTIONS.map((s) => `  ${digest(PRINT_SECTIONS.has(s) ? printLines(SECTION_ROWS[s], false) : SECTION_ROWS[s])} as "${s}"`).join(",\n")},
+  json_build_object(${[...PRINT_SECTIONS]
+    .map(
+      (s) =>
+        `'${s}', (select coalesce(json_agg(l), '[]') from (${printLines(SECTION_ROWS[s], true)}) as a(l))`
+    )
+    .join(", ")})::text as prints${extra}`
 
 const FINGERPRINT_SQL = fingerprintSql()
 

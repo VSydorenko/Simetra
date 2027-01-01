@@ -1,5 +1,6 @@
 import {
   FILTER_IN_MAX,
+  LIMIT_REASONS,
   UUID_TEXT,
   encodePair,
   enumPlace,
@@ -178,7 +179,7 @@ function condition(
   // «Немає доступу» буває лише в чужого поля, а власна колонка його не має.
   if (op === "isHidden")
     return column.hidden === undefined
-      ? refuse(`${path}.op`)
+      ? refuse(`${path}.op`, LIMIT_REASONS.fieldPath)
       : [qualified(column, column.hidden)]
   // Реквізит несе й ознаку масиву; платформна колонка — лише тип.
   const refusal = filterOperatorRefusal(column.attribute ?? column, op)

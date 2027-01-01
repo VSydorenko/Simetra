@@ -9,7 +9,7 @@ import {
 import { fieldOrderable, type OrderBy } from "simetra/model"
 import type { FieldColumn } from "../fields"
 import type { RowScope } from "../fields/ref-search"
-import { ColumnsButton } from "./columns-button"
+import { TableSettingsButton } from "../table-settings/settings-button"
 import { FilterBar } from "./filter-bar"
 import {
   writeListAddress,
@@ -100,6 +100,9 @@ export interface ListBarProps {
   /** The object that keeps the choice of columns; `undefined` — nothing does. */
   store: string | undefined
   edit: ListChoice["edit"]
+  problem: ListChoice["problem"]
+  /** What the table is called in its settings. */
+  name: string
   /** The id of the text that tells why the choice cannot be changed. */
   reasonId: string
   /** Fits every shown column to what the loaded rows say. */
@@ -110,7 +113,7 @@ export interface ListBarProps {
   search?: ReactNode
 }
 
-/** The bar over a table: the filter, the choice of columns, the order. */
+/** The bar over a table: the filter, the settings of the table, the order. */
 export function ListBar(props: ListBarProps): ReactElement {
   const { known, available, shown, titleOf, address, order, store } = props
   const { go, onFilter, onSort } = props.change
@@ -123,23 +126,32 @@ export function ListBar(props: ListBarProps): ReactElement {
     rowScope: props.rowScope,
     onFilter,
     search: props.search,
-    columnsButton:
+    settingsButton:
       store === undefined
         ? null
-        : createElement(ColumnsButton, {
+        : createElement(TableSettingsButton, {
+            table: props.grid,
+            name: props.name,
             store,
             available,
-            shown,
+            chosen: shown,
             titleOf,
             edit: props.edit,
+            problem: props.problem,
             reasonId: props.reasonId,
             onFit: props.onFitColumns,
+            area: () =>
+              props.grid.current?.querySelector<HTMLElement>(
+                "[data-scroll], .simetra-list__still"
+              ) ?? null,
             // Вузька таблиця шапки не має: інших ознак ширини тут не треба.
-            isNarrow: () => {
+            narrowHint: () => {
               const head = props.grid.current?.querySelector(
                 ".simetra-list__head"
               )
               return head != null && getComputedStyle(head).display === "none"
+                ? "columns.narrow"
+                : undefined
             },
           }),
     order: createElement(OrderLabel, {

@@ -4,6 +4,7 @@ import {
   READ_FOREIGN_FIELDS_MAX,
   columnsOf,
   foreignFields,
+  isTableOpenToGuest,
   jsonbBuildObject,
   listField,
   type CommandError,
@@ -70,8 +71,7 @@ function freePrefix(object: RuntimeObject): string {
  */
 function canRead(object: RuntimeObject, name: string, role: ReadRole): boolean {
   if (role === "user") return true
-  if (object.publicRead === "anon" || object.publicReadPublished === "anon")
-    return true
+  if (isTableOpenToGuest(object)) return true
   const published = KIND_REGISTRY[object.kind].publishedRead?.(object)
   return published?.guestColumns.includes(name) === true
 }

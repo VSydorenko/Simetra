@@ -1947,7 +1947,7 @@ async function readParts(
   // Невиконаним частинам, починаючи з `from`-ї з плану, — `error`.
   const rest = (from: number, error: CommandError) => {
     for (const entry of planned.slice(from)) {
-      items[entry.index] = { ok: false, error: partFailure(entry, error) }
+      items[entry.index] = { ok: false, error }
     }
   }
   // Значення частини `rights` з уже відомого знімка; `true` — бюджет відповіді
@@ -1994,6 +1994,21 @@ async function readParts(
         (await send(statement, { kind: "read", object: target })).rows
       for (const [n, entry] of planned.entries()) {
         const { index } = entry
+        // Чи пішов власний оператор частини: лише тоді межу часу з'їла вона
+        // сама, а не епоха чи сусід, і порада звузити читання доречна.
+        let sent = false
+        const own: ReadStatementRunner = async (statement, target) => {
+          try {
+            const rows = await run(statement, target)
+            sent = true
+            return rows
+          } catch (error) {
+            sent ||= !(error instanceof BudgetExpired)
+            throw error
+          }
+        }
+        const failed = (error: CommandError) =>
+          sent ? partFailure(entry, error) : error
         try {
           if ("rights" in entry) {
             let snapshot = ANONYMOUS_SNAPSHOT
@@ -2018,7 +2033,7 @@ async function readParts(
           }
           const { object, plan, inPasses } = entry
           // Рядки декодуються до `COMMIT`: з них оператор `include` бере id.
-          const value = await executeRead(object, plan, run, epoch, inPasses)
+          const value = await executeRead(object, plan, own, epoch, inPasses)
           // Відмова частини без бази (`tabular-too-large`) транзакції не рве.
           if ("error" in value) {
             items[index] = { ok: false, error: value.error }
@@ -2033,7 +2048,8 @@ async function readParts(
           // Дедлайн: транзакція ціла, виконані частини лишають результати;
           // значення пропущеного оператора тіло не підставляє.
           if (error instanceof BudgetExpired) {
-            rest(n, TIMEOUT)
+            items[index] = { ok: false, error: failed(TIMEOUT) }
+            rest(n + 1, TIMEOUT)
             break
           }
           // Помилка бази скасовує транзакцію (точок збереження немає): частина —
@@ -2042,7 +2058,7 @@ async function readParts(
           // бази (рядок не тієї форми) оболонка внесе в журнал сама.
           const failure =
             error instanceof CommandFailure ? error.error : INTERNAL
-          items[index] = { ok: false, error: partFailure(entry, failure) }
+          items[index] = { ok: false, error: failed(failure) }
           rest(
             n + 1,
             failure.code === "command.unavailable" ? UNAVAILABLE : ABORTED

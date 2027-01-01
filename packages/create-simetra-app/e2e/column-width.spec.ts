@@ -1,5 +1,5 @@
-// Ширина колонки в справжньому браузері (спека налаштувань інтерфейсу «Колонки
-// списку»): юніт розмітки не міряє. Тягнуть мишею, пальцем і клавішами, а після
+// Ширина колонки списку, регістра й табличної частини в справжньому браузері
+// (спека налаштувань інтерфейсу): юніт розмітки не міряє. Тягнуть мишею, пальцем і клавішами, а після
 // перезавантаження ту саму ширину малює вже сервер.
 import { randomUUID } from "node:crypto"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
@@ -20,14 +20,19 @@ test.beforeAll(({ app }) => change(app, grantRole))
 test.afterAll(({ app }) => change(app, revokeRole))
 test.afterEach(({ app }) =>
   app.query(
-    "DELETE FROM app.personal_variants WHERE document_kind = 'listVariant'"
+    "DELETE FROM app.personal_variants WHERE document_kind IN ('listVariant', 'cardVariant')"
   )
 )
 
-const open = async (page: Page, url: string) => {
+const open = async (page: Page, url: string, tab?: string) => {
   await page.goto(url)
   await page.waitForSelector("html[data-hydrated]")
-  await page.locator("[data-row-key]").first().waitFor()
+  if (tab !== undefined) await page.getByRole("tab", { name: tab }).click()
+  await page
+    .locator("[data-row-key], [data-line-key]")
+    .filter({ visible: true })
+    .first()
+    .waitFor()
 }
 const header = (page: Page, name: string) =>
   page.locator(`[role=columnheader][data-column="${name}"]`)
@@ -46,6 +51,25 @@ const kept = async (app: App) =>
     )
   ).map(({ widths }) => Object.values(widths ?? {}))
 
+/** Збережені ширини табличних частин: по одному запису на картку. */
+const keptSections = async (app: App) =>
+  (
+    await app.query<{ sections: Record<string, { widths?: object }> }>(
+      "SELECT body->'sections' AS sections FROM app.personal_variants WHERE document_kind = 'cardVariant' AND NOT deletion_mark"
+    )
+  ).map(({ sections }) =>
+    Object.values(sections).map(({ widths }) => Object.values(widths ?? {}))
+  )
+
+/** Веде межу на `by` px кількома рухами й не відпускає. */
+const pull = async (page: Page, name: string, by: number) => {
+  const { x, y } = await middle(handle(page, name))
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  for (const part of [0.25, 0.5, 0.75, 1])
+    await page.mouse.move(x + by * part, y)
+}
+
 /** Місце колонок у шапці й у першому рядку та ширина смуги — одним кадром. */
 const boxes = (page: Page) =>
   page.evaluate(
@@ -63,9 +87,11 @@ const boxes = (page: Page) =>
               done({
                 head: of("[role=columnheader][data-column]"),
                 row: of(
-                  "[data-row-key]:first-child .simetra-list__row > .simetra-list__cell"
+                  "[data-row-key]:first-child .simetra-list__row > .simetra-list__cell, [data-section] tbody tr:first-child > td:not(:last-child)"
                 ),
-                scroll: document.querySelector("[data-scroll]")!.scrollWidth,
+                scroll: document.querySelector(
+                  "[data-scroll], .simetra-card__table-box"
+                )!.scrollWidth,
               })
             })
           )
@@ -324,5 +350,174 @@ test("a register keeps the width of its column the same way", async ({
       product,
     ])
     await app.query("DELETE FROM app.product WHERE id = $1", [product])
+  }
+})
+
+test("a section of a document: a dragged border, the lines typed in, a reload", async ({
+  app,
+  browser,
+}) => {
+  const [product, issue] = [randomUUID(), randomUUID()]
+  const { runtime, claims } = app.runtimeAdmin
+  await runtime.run(claims, [
+    {
+      action: "create",
+      object: { kind: "Catalog", name: "Product" },
+      id: product,
+      values: { description: "Width of a line" },
+    },
+    {
+      action: "create",
+      object: { kind: "Document", name: "GoodsIssue" },
+      id: issue,
+      values: { date: "2026-12-20T09:00:00Z" },
+      tabularSections: {
+        // Довше за два екрани: далекі рядки руху не бачать
+        lines: Array.from({ length: 80 }, () => ({
+          ...{ ref: randomUUID(), product, price: "10.00", quantity: "1" },
+        })),
+      },
+    },
+  ])
+  try {
+    await visit(
+      app,
+      contextWithCookie(browser, app, app.users.b.cookie),
+      async (page) => {
+        // Колонки частини вужчі за колонки списку, тож і вікно вужче, але ще з шапкою
+        await page.setViewportSize({ width: 940, height: 800 })
+        const url = `${app.origin}/goods-issues/${issue}`
+        await open(page, url)
+        const save = page.getByRole("button", { name: "Save", exact: true })
+        await expect(save).toBeDisabled()
+        const before = await boxes(page)
+        expect(before.row).toEqual(before.head)
+        const far = () =>
+          page.evaluate(() => {
+            const rows = [
+              ...document.querySelectorAll('[data-section="lines"] tbody > tr'),
+            ]
+            return {
+              hidden: rows.filter(
+                (row) => getComputedStyle(row).display === "none"
+              ).length,
+              foot: document
+                .querySelector('[data-do="addLine"]')!
+                .getBoundingClientRect().top,
+            }
+          })
+        const still = await far()
+        expect(still.hidden).toBe(0)
+        const [lead, ...rest] = before.head
+        await pull(page, "product", 60)
+        const during = await boxes(page)
+        // Далекі рядки не малюються, а низ таблиці стоїть, де стояв
+        const moving = await far()
+        expect(moving.hidden).toBeGreaterThan(0)
+        expect(moving.foot).toBe(still.foot)
+        // Сусіди ширини не міняють, а зсуваються рівно на рух
+        expect(during.head).toEqual([
+          [lead![0], lead![1]! + 60],
+          ...rest.map(([left, width]) => [left! + 60, width]),
+        ])
+        expect(during.row).toEqual(during.head)
+        expect(during.scroll).toBe(before.scroll + 60)
+        await page.mouse.up()
+        expect(await boxes(page)).toEqual(during)
+        expect(await far()).toEqual(still)
+        const width = lead![1]! + 60
+        await expect.poll(() => keptSections(app)).toEqual([[[width]]])
+        expect(await boxes(page)).toEqual(during)
+        // Ширина — вибір людини, а не зміна документа
+        await expect(save).toBeDisabled()
+        expect(await reloaded(page, url, "product")).toEqual([width, width])
+
+        const quantity = page
+          .locator('[data-section="lines"] input[data-field="quantity"]')
+          .first()
+        await quantity.fill("7")
+        await pull(page, "product", -40)
+        await page.mouse.up()
+        await expect.poll(() => keptSections(app)).toEqual([[[width - 40]]])
+        await expect(quantity).toHaveValue(/^7/)
+        await expect(save).toBeEnabled()
+
+        await page.getByRole("button", { name: "Settings…" }).click()
+        const form = page.getByRole("dialog", { name: /^Settings: / })
+        await expect(
+          form.getByRole("checkbox", { name: "Price" })
+        ).toBeDisabled()
+        await expect(
+          form.getByRole("checkbox", { name: "Amount" })
+        ).toBeEnabled()
+      }
+    )
+  } finally {
+    await app.query("DELETE FROM app.goods_issue WHERE id = $1", [issue])
+    await app.query("DELETE FROM app.product WHERE id = $1", [product])
+  }
+})
+
+test("a section of a catalog: a dragged border, a hidden column keeps its data", async ({
+  app,
+  browser,
+}) => {
+  const client = randomUUID()
+  const { runtime, claims } = app.runtimeB
+  await runtime.run(claims, {
+    action: "create",
+    object: { kind: "Catalog", name: "Client" },
+    id: client,
+    values: { description: "Width of contacts", owner: claims.sub },
+    tabularSections: {
+      contacts: [{ ref: randomUUID(), name: "Ann", phone: "101" }],
+    },
+  })
+  try {
+    await visit(
+      app,
+      contextWithCookie(browser, app, app.users.b.cookie),
+      async (page) => {
+        const url = `${app.origin}/clients/${client}`
+        await open(page, url, "Contacts")
+        const names = () =>
+          page
+            .locator('[data-section="contacts"] th[data-column]')
+            .evaluateAll((cells) =>
+              cells.map((cell) => (cell as HTMLElement).dataset.column)
+            )
+        const width = (await boxes(page)).head[0]![1]! + 30
+        await pull(page, "name", 30)
+        expect((await boxes(page)).head[0]![1]).toBe(width)
+        await page.mouse.up()
+        await expect.poll(() => keptSections(app)).toEqual([[[width]]])
+
+        await page.getByRole("button", { name: "Settings…" }).click()
+        const form = page.getByRole("dialog", { name: /^Settings: / })
+        await form.getByRole("button", { name: "Move up: Phone" }).click()
+        await expect.poll(names).toEqual(["phone", "name"])
+        await form.getByRole("checkbox", { name: "Phone" }).click()
+        await expect.poll(names).toEqual(["name"])
+        await page.keyboard.press("Escape")
+        await page
+          .locator('[data-section="contacts"] input[data-field="name"]')
+          .fill("Ann Lee")
+        await page.getByRole("button", { name: "Save", exact: true }).click()
+        await expect
+          .poll(() =>
+            app.query(
+              "SELECT name, phone FROM app.client_contacts WHERE parent_id = $1",
+              [client]
+            )
+          )
+          .toEqual([{ name: "Ann Lee", phone: "101" }])
+
+        await open(page, url, "Contacts")
+        expect(await names()).toEqual(["name"])
+        expect((await boxes(page)).head[0]![1]).toBe(width)
+      }
+    )
+  } finally {
+    await app.query("DELETE FROM app.client WHERE id = $1", [client])
   }
 })

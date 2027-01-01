@@ -1,5 +1,6 @@
 import {
   ROW_VERSION_SEQUENCE,
+  reparsedPrint,
   executeGrants,
   functionKey,
   keyIdentity,
@@ -21,6 +22,7 @@ import {
   STORAGE_TABLES,
   quoteIdent,
   type CatalogModel,
+  type CatalogTable,
   type CatalogUnit,
   PLATFORM_VERSION,
   type RuntimeCatalog,
@@ -438,6 +440,10 @@ export interface AppliedCatalog {
  * шляхом. Збережене поле `identity` не читається: другого авторитетного
  * сховища ідентичності немає. Нечитну одиницю не вгадуємо й не пропускаємо
  * мовчки — її називає `unreadable`, і споживачі діють обережно.
+ *
+ * Друк виразу зводиться до форми витягу
+ * (`reparsedPrint`): marker, записаний до цього правила, тримає першу
+ * форму, а свідок дрейфу для нього — лише модель.
  */
 export function appliedCatalog(
   catalog: CatalogModel,
@@ -457,7 +463,7 @@ export function appliedCatalog(
       identity: unit.identity,
       schema: unit.schema,
       name: unit.name,
-      sql: stored.sql,
+      sql: reparsedPrint(stored.sql),
       ...(stored.volatility === undefined
         ? {}
         : { volatility: stored.volatility }),
@@ -478,8 +484,38 @@ export function appliedCatalog(
   units.sort((a, b) =>
     a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0
   )
-  return { catalog: { ...catalog, units }, unreadable }
+  const tables = catalog.tables.map(reducedTable)
+  return { catalog: { ...catalog, tables, units }, unreadable }
 }
+
+/** Таблиця marker, чиї вирази мають форму витягу. */
+const reducedTable = (table: CatalogTable): CatalogTable => ({
+  ...table,
+  columns: table.columns.map((c) => ({
+    ...c,
+    ...(c.default === undefined ? {} : { default: reparsedPrint(c.default) }),
+    ...(c.generated === undefined
+      ? {}
+      : {
+          generated: {
+            expression: reparsedPrint(c.generated.expression),
+          },
+        }),
+  })),
+  checks: table.checks.map((c) => ({
+    ...c,
+    expression: reparsedPrint(c.expression),
+  })),
+  indexes: table.indexes.map((index) => ({
+    ...index,
+    keys: index.keys.map((key) =>
+      "expression" in key
+        ? { ...key, expression: reparsedPrint(key.expression) }
+        : key
+    ),
+    ...(index.where === undefined ? {} : { where: reparsedPrint(index.where) }),
+  })),
+})
 
 /** Одне застосування: новий marker і рядок ledger. */
 export interface ApplyRecord {

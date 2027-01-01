@@ -11,6 +11,7 @@ import {
   pressEscape,
   settleFocus,
 } from "../../__tests__/dialog.support"
+import { personalDocuments } from "../../card/__tests__/card-choice.support"
 import { RegisterHost, type RegisterHostProps } from "../register-host"
 import {
   PRICES,
@@ -342,4 +343,25 @@ it("відкритий запис маршруту стоїть на екран�
   act(() => o.form()!.focus())
   act(pressEscape)
   expect(place.onClose).toHaveBeenCalledTimes(1)
+})
+
+type Screen = Awaited<ReturnType<typeof opened>>
+
+describe("«Налаштування…» регістра", () => {
+  it.each([
+    ["натиск рядка", (o: Screen) => o.row("41.50")],
+    ["«Додати»", (o: Screen) => o.add()!],
+  ])("%s забирає вікно: під ним зміни форми не видно", async (_, pressed) => {
+    const o = await opened({}, { targets: [await personalDocuments()] })
+    const button = o.container.querySelector<HTMLElement>(
+      '[data-action="table-settings"]'
+    )!
+    await o.tap(button)
+    const settings = () =>
+      document.querySelector('[data-region="table-settings"]')
+    expect(settings()).not.toBeNull()
+    await o.tap(pressed(o))
+    expect(settings()).toBeNull()
+    expect(o.form()).not.toBeNull()
+  })
 })

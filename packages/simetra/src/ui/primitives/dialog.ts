@@ -2,10 +2,13 @@ import { AlertDialog as BaseAlertDialog } from "@base-ui/react/alert-dialog"
 import { Dialog as BaseDialog } from "@base-ui/react/dialog"
 import { X } from "lucide-react"
 import {
+  createContext,
   createElement,
   Fragment,
+  useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -70,19 +73,45 @@ function useOwnedDialog(ask: () => void) {
   }
 }
 
+/** A dialog as what is opened from inside it sees it. */
+export interface DialogPlace {
+  /**
+   * Whether the keyboard is the dialog's with the focus on the element: inside
+   * it or inside what it was opened from. Another dialog over the same window
+   * has a keyboard of its own.
+   */
+  holds(this: void, element: Element | null): boolean
+  /** The portal the dialog stands in. */
+  portal(this: void): Element | null
+}
+
+const DialogPlaceContext = createContext<DialogPlace | undefined>(undefined)
+
+/** The nearest dialog around; `undefined` — the page itself. */
+export const useDialogPlace = (): DialogPlace | undefined =>
+  useContext(DialogPlaceContext)
+
+const PORTAL = "[data-base-ui-portal]"
+
 /**
  * The user is busy beside the panel, as in the search of the list: a panel that
- * closes by itself after a save leaves the focus there.
+ * closes by itself after a save leaves the focus there. `under` — the portal of
+ * the dialog the panel was opened from: for the panel it is the page.
  */
-function isFocusOnPage(): boolean {
+function isFocusOnPage(under: Element | null | undefined): boolean {
   const { activeElement, body } = document
-  return (
-    activeElement !== null &&
-    activeElement !== body &&
-    // Панель і її питання стоять у порталах.
-    activeElement.closest("[data-base-ui-portal]") === null
-  )
+  if (activeElement === null || activeElement === body) return false
+  // Панель і її питання стоять у порталах.
+  const portal = activeElement.closest(PORTAL)
+  return portal === null || portal === under
 }
+
+/** Ширина екрана, з якої широка панель стоїть поруч зі сторінкою, px. */
+const WIDE_BESIDE = 760
+
+const fillsScreen = () =>
+  typeof window.matchMedia === "function" &&
+  window.matchMedia(`(max-width: ${WIDE_BESIDE}px)`).matches
 
 /**
  * - `window` — over the page.
@@ -101,6 +130,12 @@ export interface DialogProps {
   /** `window` by default. */
   view?: DialogView | undefined
   /**
+   * A `panel` wide enough for two columns. On a phone it takes the whole screen:
+   * nothing beside it is seen, so it keeps the focus and every `Esc`. Without
+   * motion: it takes the focus at once.
+   */
+  isWide?: boolean | undefined
+  /**
    * What the content is about: another value replaces the content in the window
    * that stands, and the window takes the focus again.
    */
@@ -112,10 +147,13 @@ export interface DialogProps {
   onClose(this: void): void
   /**
    * What gets the focus after the window is gone; without it or with `null` —
-   * what had it before.
+   * what had it before; `false` — the focus stays where it is.
    */
-  finalFocus?: ((this: void) => HTMLElement | null) | undefined
-  /** The first input takes the focus instead of the window: a search starts it. */
+  finalFocus?: ((this: void) => HTMLElement | null | false) | undefined
+  /**
+   * The first input takes the focus instead of the window: a search starts it.
+   * Not in a wide panel over a whole phone screen: there the window keeps it.
+   */
   startsWithInput?: boolean | undefined
   /** Actions of the header, before «Close»: icon buttons, square as it is. */
   actions?: ReactNode
@@ -147,20 +185,38 @@ export function Dialog(props: DialogProps): ReactElement {
     queueMicrotask(() => popup.current?.focus({ preventScroll: true }))
   }, [subject])
   const isPanel = view === "panel"
+  // Раз, на відкритті: зміна режиму під рукою забрала б фокус.
+  const [fills] = useState(() => props.isWide === true && fillsScreen())
+  const around = useDialogPlace()
+  const place = useMemo<DialogPlace>(
+    () => ({
+      holds(element) {
+        if (popup.current?.contains(element) === true) return true
+        // Фокус, який нічого не тримає, сторінці під вікном не належить.
+        if (!isPanel && (element === null || element === document.body))
+          return true
+        return around?.holds(element) === true
+      },
+      portal: () => popup.current?.closest(PORTAL) ?? null,
+    }),
+    [isPanel, around]
+  )
   const { open, onOpenChange } = useOwnedDialog(onClose)
   return createElement(
     BaseDialog.Root,
     {
       open,
-      modal: !isPanel,
+      modal: fills ? "trap-focus" : !isPanel,
       disablePointerDismissal: isPanel,
       onOpenChange(next, details) {
         // Base UI слухає `Esc` на всьому документі, а поруч із панеллю він
-        // належить сторінці: полю пошуку чи відбору.
+        // належить сторінці: полю пошуку чи відбору. Панель із вікна бере й той,
+        // що натиснуто у вікні: саме воно під нею `Esc` уже не слухає.
         if (
           isPanel &&
+          !fills &&
           details.reason === "escape-key" &&
-          popup.current?.contains(document.activeElement) !== true
+          !place.holds(document.activeElement)
         ) {
           details.cancel()
           details.allowPropagation()
@@ -182,45 +238,54 @@ export function Dialog(props: DialogProps): ReactElement {
       createElement(
         BaseDialog.Popup,
         {
-          ...{ "data-view": view },
+          ...{
+            "data-view": view,
+            "data-wide": props.isWide === true ? "" : undefined,
+          },
           className: `simetra-dialog simetra-dialog--${view}`,
           ref: popup,
           "aria-label": label,
-          // Після дотику Base UI сам фокусував би вікно, а не поле.
+          // Після дотику Base UI сам фокусував би вікно, а не поле. На весь
+          // екран телефона фокус лишається вікну: поле відкрило б клавіатуру, а
+          // та сховала б половину вікна.
           initialFocus:
-            view === "top" || props.startsWithInput === true
+            !fills && (view === "top" || props.startsWithInput === true)
               ? () => popup.current?.querySelector("input") ?? null
               : popup,
           finalFocus:
             isPanel && finalFocus !== undefined
-              ? () => !isFocusOnPage() && finalFocus()
+              ? () => !isFocusOnPage(around?.portal()) && finalFocus()
               : finalFocus,
         },
-        view === "top"
-          ? props.children
-          : createElement(
-              Fragment,
-              null,
-              createElement(
-                "div",
-                { className: "simetra-dialog__header" },
-                props.actions,
+        createElement(
+          DialogPlaceContext.Provider,
+          { value: place },
+          view === "top"
+            ? props.children
+            : createElement(
+                Fragment,
+                null,
                 createElement(
-                  BaseDialog.Close,
-                  {
-                    ...{ "data-variant": "ghost" },
-                    className: "simetra-button",
-                    "aria-label": message("action.close"),
-                  },
-                  createElement(X, { size: "1.25em", "aria-hidden": true })
+                  "div",
+                  { className: "simetra-dialog__header" },
+                  props.actions,
+                  createElement(
+                    BaseDialog.Close,
+                    {
+                      ...{ "data-variant": "ghost" },
+                      className: "simetra-button",
+                      "aria-label": message("action.close"),
+                    },
+                    createElement(X, { size: "1.25em", "aria-hidden": true })
+                  )
+                ),
+                createElement(
+                  "div",
+                  { key: subject, className: "simetra-dialog__body" },
+                  props.children
                 )
-              ),
-              createElement(
-                "div",
-                { key: subject, className: "simetra-dialog__body" },
-                props.children
               )
-            )
+        )
       )
     )
   )

@@ -1,24 +1,6 @@
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { compile, type CompiledModel } from "simetra/compiler"
-import { serializePlan, type PlanArtifact } from "simetra/schema"
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
 import { expect, it, onTestFinished } from "vitest"
-import {
-  acceptDebt,
-  catalog,
-  customTable,
-  metaFiles,
-  project,
-  uuid,
-} from "../../../simetra/test/support"
 import {
   establish,
   inTarget,
@@ -29,7 +11,6 @@ import {
   col,
   ct,
   fromFile,
-  idCol,
   moved,
   planGroup,
 } from "../schema-engine/__tests__/move-group.support"
@@ -39,6 +20,15 @@ import { toolByName } from "../tools/catalog"
 import { invoke } from "../tools/invoke"
 import type { ApplyData } from "../tools/apply-tools"
 import type { InvokeOptions, ToolResult } from "../tools/types"
+import {
+  entries,
+  model,
+  moveTo,
+  old,
+  text,
+  withCopyOf,
+  writeProject,
+} from "./group-tool.support"
 import { connectMcp } from "./helpers/mcp-client"
 import { query } from "./support/db"
 
@@ -48,40 +38,9 @@ import { query } from "./support/db"
  * діагностиках, файлах `plans/` чи виводі застосування.
  */
 const ENV = "SIMETRA_DATABASE_URL"
+/** Група репетирує лише на копії: тут вона власна, бо контейнер — це секунди. */
+const COPY = "TEST_COPY_URL"
 const apply = toolByName("apply")!
-
-const text = { type: "Text" }
-const old = (n: number, name: string, columns: unknown[]) =>
-  customTable(name, {
-    id: uuid(n),
-    physicalName: `${name.toLowerCase()}s`,
-    kindLabel: name.toLowerCase(),
-    scope: "none",
-    columns: [idCol(n * 10), ...columns],
-    primaryKey: { name: `${name.toLowerCase()}s_pkey`, columns: ["id"] },
-  })
-const moveTo = (n: number, name: string, attributes: unknown[]) =>
-  catalog(name, {
-    id: uuid(n),
-    physicalName: name.toLowerCase(),
-    kindLabel: name.toLowerCase(),
-    scope: "none",
-    numbering: false,
-    attributes,
-  })
-
-const entries = (rest: Record<string, unknown>) =>
-  acceptDebt(
-    metaFiles({
-      "project.meta.json": project({ defaultSchema: "app" }),
-      ...rest,
-    })
-  )
-async function model(files: Map<string, string>): Promise<CompiledModel> {
-  const result = await compile(files)
-  expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
-  return result.model!
-}
 
 /** Ключі з власним префіксом: збіг із id метаданих у файлі плану неможливий. */
 const key = (n: number) =>
@@ -91,23 +50,6 @@ const PERSON = "Zed Quillfeather"
 const UNFIT = "BADPRICE-QZ"
 const LOSSY = "771.005"
 const MARKS = ["HEADMARK", PERSON, UNFIT, LOSSY, "deadbeef-"]
-
-async function writeProject(
-  artifact: PlanArtifact,
-  files: Map<string, string>
-): Promise<{ root: string; dir: string; plan: string }> {
-  const root = await mkdtemp(join(tmpdir(), "simetra-group-tool-"))
-  onTestFinished(() => rm(root, { recursive: true }))
-  const dir = join(root, "metadata")
-  for (const [path, content] of files) {
-    await mkdir(dirname(join(dir, path)), { recursive: true })
-    await writeFile(join(dir, path), content)
-  }
-  await mkdir(join(root, "plans"))
-  const plan = "plans/group.plan.json"
-  await writeFile(join(root, plan), serializePlan(artifact))
-  return { root, dir, plan }
-}
 
 const plansText = async (root: string) =>
   (
@@ -191,6 +133,13 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
       channel: "cli",
       database: databaseResource({ [ENV]: url }, { url: ENV }),
     }
+    const env: Record<string, string> = { [ENV]: url }
+    /** Копія з теперішніх рядків цілі. */
+    const onCopy = <T>(fn: () => Promise<T>) =>
+      withCopyOf(url, (copy) => {
+        env[COPY] = copy
+        return fn()
+      })
     const run = (input: Record<string, unknown>) =>
       invoke(
         apply,
@@ -200,7 +149,7 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
           allow: artifact.requiredPermissions,
           ...input,
         },
-        options
+        { ...options, env }
       )
     const diagnostics: unknown[] = []
 
@@ -213,18 +162,39 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
       readOnly: false,
       allowDatabaseWrite: true,
       database: options.database,
+      env,
     })
     onTestFinished(() => client.close())
-    const refused = await client.callTool({
-      name: "apply",
-      arguments: {
-        plan: p.plan,
-        planHash: artifact.planHash,
-        allow: artifact.requiredPermissions,
-        rehearse: true,
-        confirm: true,
-      },
-    })
+    const [refused, cli] = await onCopy(
+      async () =>
+        [
+          await client.callTool({
+            name: "apply",
+            arguments: {
+              plan: p.plan,
+              planHash: artifact.planHash,
+              allow: artifact.requiredPermissions,
+              rehearse: true,
+              copyUrlEnv: COPY,
+              confirm: true,
+            },
+          }),
+          await runTool(
+            apply,
+            {
+              _: [p.plan, p.dir],
+              "plan-hash": artifact.planHash,
+              allow: artifact.requiredPermissions.join(","),
+              rehearse: true,
+              "copy-url-env": COPY,
+              yes: true,
+            },
+            () => Promise.resolve(""),
+            process.cwd(),
+            env
+          ),
+        ] as const
+    )
     expect(refused.isError).toBe(true)
     const structured = refused.structuredContent as unknown as ApplyData & {
       diagnostics: { code: string }[]
@@ -250,19 +220,6 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
     expect(listed).toContain('"loss:app.items.price","loss:app.items.tag"')
 
     // Командний рядок: той самий список і код 1
-    const cli = await runTool(
-      apply,
-      {
-        _: [p.plan, p.dir],
-        "plan-hash": artifact.planHash,
-        allow: artifact.requiredPermissions.join(","),
-        rehearse: true,
-        yes: true,
-      },
-      () => Promise.resolve(""),
-      process.cwd(),
-      { [ENV]: url }
-    )
     expect(cli.exitCode, cli.stderr).toBe(1)
     expect(cli.stdout).toContain("rehearse: refused by the row checks")
     expect(cli.stdout).toContain(UNFIT)
@@ -277,7 +234,9 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
     expect(cli.stdout).toContain(`--allow '${consent.join(",")}'`)
 
     await query(url, `update app.items set price = '1' where id = '${key(91)}'`)
-    const rehearsed = await run({ rehearse: true })
+    const rehearsed = await onCopy(() =>
+      run({ rehearse: true, copyUrlEnv: COPY })
+    )
     expect(rehearsed.diagnostics).toEqual([])
     expect(data(rehearsed).report).not.toBeNull()
     expect(JSON.stringify(data(rehearsed).rows)).toContain(PERSON)

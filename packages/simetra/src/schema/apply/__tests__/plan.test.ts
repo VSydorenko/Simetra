@@ -1183,7 +1183,8 @@ async function fakeTarget(
     if (sql.includes("rolname AS name"))
       return (params[0] as string[]).map((name) => ({ name }))
     if (sql.includes("AS session")) return [{ session: "app" }]
-    if (sql.includes("surface_rel")) return [{ ...fingerprint, ...NO_RIGHTS }]
+    if (sql.includes("surface_rel"))
+      return [{ ...fingerprint, prints: "{}", ...NO_RIGHTS }]
     if (sql.includes("current_setting(s.name)"))
       return (params[0] as string[]).map(() => ({ value: "on" }))
     if (sql.includes("AS source_owned")) {

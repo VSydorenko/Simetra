@@ -35,6 +35,7 @@ import {
 } from "../../../data/store/testing/test-runtime"
 import { CommandFailure } from "../../../model/runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import type { CalendarSource } from "../../calendar-source"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { documentServer } from "../../model/__tests__/document-server"
@@ -97,6 +98,8 @@ export async function opened(
     useExitGuard?: (guard: ExitGuard) => void
     /** Елементи оголошеної форми завдання. */
     form?: CatalogForm["elements"]
+    /** Календар полів дати; без нього їхня кнопка не стоїть. */
+    calendar?: CalendarSource
     /** Код форм об'єктів. */
     forms?: ObjectForms
     /** Відповідь сервера на `fill`, з першого ж запиту форми. */
@@ -166,7 +169,7 @@ export async function opened(
       { locale: "en" },
       createElement(
         CatalogProvider,
-        { catalog: shown, forms: options.forms },
+        { catalog: shown, forms: options.forms, calendar: options.calendar },
         createElement(
           SelectedScopeProvider,
           { value: scope },

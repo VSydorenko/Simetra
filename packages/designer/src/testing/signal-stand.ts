@@ -17,13 +17,13 @@ import {
   createCentrifugoTokens,
   type SigningKey,
 } from "simetra/server/signals"
+import { docker } from "../io/docker"
 import { SIGNAL_CONSUMER_ENV, centrifugoConfig } from "../tools/signals-config"
 import { CENTRIFUGO_IMAGE } from "./centrifugo-image"
 import { assertDevelopmentDatabase, assertLocalHost } from "./development"
 import { compileProject, type RunDatabase } from "./run-database"
 
 const HEALTH_TIMEOUT_MS = 30_000
-const DOCKER_MS = 120_000
 
 /** A running signal stand made by {@link startSignalStand}. */
 export interface SignalStand {
@@ -39,27 +39,6 @@ export interface SignalStand {
   readonly keys: readonly SigningKey[]
   /** Removes the container, its config and the JWKS server; safe to repeat. */
   stop(): Promise<void>
-}
-
-function docker(args: readonly string[], env?: Record<string, string>) {
-  return new Promise<string>((resolve, reject) => {
-    execFile(
-      "docker",
-      [...args],
-      {
-        encoding: "utf8",
-        timeout: DOCKER_MS,
-        killSignal: "SIGKILL",
-        env: { ...process.env, ...env },
-      },
-      (error, stdout, stderr) =>
-        error === null
-          ? resolve(stdout)
-          : reject(
-              new Error(`docker ${args[0]}: ${stderr.trim() || error.message}`)
-            )
-    )
-  })
 }
 
 /** Журнал: Centrifugo пише в stderr, тож лише stdout не годиться. */
@@ -286,7 +265,7 @@ export async function startSignalStand(o: {
         "-c",
         "/stand/config.json",
       ],
-      env
+      { env }
     )
     const unhealthy = async (why: string) =>
       new Error(

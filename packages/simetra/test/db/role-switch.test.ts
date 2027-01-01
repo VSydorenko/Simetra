@@ -125,6 +125,17 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
     reason: "ApplyDatabase.statement runs without a start role (ПГ-2a)",
   },
   {
+    file: "packages/designer/src/copy/snapshot.ts",
+    reason:
+      "the temporary copy only: replays the whitelisted database and role settings of the target with ALTER … SET … FROM CURRENT; the connection is the copy's own superuser",
+    within: ["copySettings"],
+  },
+  ...["snapshot.db.test.ts", "snapshot-cluster.db.test.ts"].map((file) => ({
+    file: `packages/designer/src/copy/__tests__/${file}`,
+    reason:
+      "reads and writes on the temporary copy under each role of the target, and a target whose objects belong to the role of the plan",
+  })),
+  {
     file: "packages/designer/src/io/report.ts",
     reason:
       "text for a person: the settings printed above the queries of the row checks, which the person runs; the tool itself executes none of it",
@@ -198,11 +209,26 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
 
 // Літерал ролі `postgres` у SQL файлів `db`: ім'я — дані T0
 // (`PROVIDER_OWNER_ROLES`). Тимчасові — до задачі-власника
-const POSTGRES_LITERAL_EXCEPTIONS: Exception[] = []
+const POSTGRES_LITERAL_EXCEPTIONS: Exception[] = [
+  {
+    file: "packages/designer/src/copy/__tests__/snapshot-cluster.db.test.ts",
+    reason:
+      "a target in its own container whose role postgres is an ordinary one: the copy must not make it a superuser",
+  },
+]
 
 // `options` адреси тестів дописує лише `withSessionOptions`, DSN ролі входу
 // будує лише `loginUrl`
 const OPTIONS_EXCEPTIONS: Exception[] = [
+  ...[
+    "snapshot.db.test.ts",
+    "snapshot-cluster.db.test.ts",
+    "snapshot.test.ts",
+  ].map((file) => ({
+    file: `packages/designer/src/copy/__tests__/${file}`,
+    reason:
+      "the address of the temporary copy or of a made-up target, not of the stack: the start role is taken off or read there",
+  })),
   {
     file: "packages/simetra/test/db/connection.ts",
     reason: "the two helpers that own the options parameter and the login",

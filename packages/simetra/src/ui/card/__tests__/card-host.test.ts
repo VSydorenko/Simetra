@@ -633,7 +633,10 @@ describe("CardHost — показ", () => {
     const table = c.querySelector('[data-section="lines"]')!
     const texts = (selector: string) =>
       [...table.querySelectorAll(selector)].map((cell) => cell.textContent)
-    expect(texts("thead th > span[id]").slice(0, 2)).toEqual(["qty", "comment"])
+    expect(texts("thead .simetra-card__column-title").slice(0, 2)).toEqual([
+      "qty",
+      "comment",
+    ])
     expect(
       [...table.querySelectorAll<HTMLInputElement>("tbody input")].map(
         (field) => field.value
@@ -2840,9 +2843,11 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     const label = (o: Opened, name: string) =>
       slot(o.c, name).querySelector("label")?.textContent
     const headers = (o: Opened) =>
-      [...o.c.querySelectorAll('[data-section="lines"] th > span[id]')].map(
-        (th) => th.textContent
-      )
+      [
+        ...o.c.querySelectorAll(
+          '[data-section="lines"] .simetra-card__column-title'
+        ),
+      ].map((th) => th.textContent)
     const own = await opened({ objects: titled, messages: { locale: "uk" } })
     expect(label(own, "title")).toBe("Назва")
     expect(label(own, "notes")).toBe("notes")

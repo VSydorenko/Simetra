@@ -235,6 +235,7 @@ describe("renderFilter", () => {
       "isHidden of an own column",
       { not: { attribute: "code", op: "isHidden" } },
       "where.not.op",
+      "field-path",
     ],
     [
       "isNull of a lazy column",

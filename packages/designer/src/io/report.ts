@@ -12,6 +12,7 @@ import {
   type RowCheck,
   type RowCount,
 } from "simetra/schema"
+import type { ApplyCopy } from "../tools/rehearsal-copy"
 import { printableJson } from "./printable-json"
 import type {
   ApplyData,
@@ -443,8 +444,8 @@ export function renderApply(
       : d.status === "committed"
         ? `apply: committed in ${d.attempts} attempt(s)`
         : d.status !== "rolledBack"
-          ? `rehearse: ${d.status} by the row checks; the database was not changed and no rehearsal report was written`
-          : `rehearse: rolled back after ${d.attempts} attempt(s); the database was not changed; ${d.report === null ? "no rehearsal report was written" : `rehearsal report written to ${d.report}`}. The rehearsal took the plan's locks, as apply does.`
+          ? `rehearse: ${d.status}${d.rows === undefined ? "" : " by the row checks"}; the database was not changed and no rehearsal report was written`
+          : `rehearse: rolled back after ${d.attempts} attempt(s); the database was not changed; ${d.report === null ? "no rehearsal report was written" : `rehearsal report written to ${d.report}`}.${d.copy === undefined ? " The rehearsal took the plan's locks, as apply does." : ""}`
   // Заповнення (платформна спека §6.6): фактична кількість поруч із тією,
   // що показав план, — різниця означає рядки, що з'явилися після плану
   const backfills = (d?.backfills ?? []).map(
@@ -457,11 +458,27 @@ export function renderApply(
   )
   return [
     head,
+    ...(d?.copy === undefined ? [] : [copyLine(d.copy)]),
     ...backfills,
     ...lossLines(d?.losses),
     ...(d?.rows === undefined ? [] : foundRowLines(d.rows, channel)),
     ...(d === undefined ? [] : [hostsLine(d.hostCompatibility)]),
     report,
+  ].join("\n")
+}
+
+/** На чому репетирувала група; з налаштувань — лише назви: у значеннях бувають ключі. */
+function copyLine(copy: ApplyCopy): string {
+  if (copy.source === "own")
+    return "copy: your own; the target was only read, and the locks were taken on the copy"
+  const omitted = copy.omittedSettings.map(({ role, name }) =>
+    printableJson(role === null ? name : `${name} of role ${role}`)
+  )
+  return [
+    `copy: temporary, made in ${(copy.ms / 1000).toFixed(1)} s and removed; the target was only read, and the locks of the plan were taken on the copy. While it is being copied, do not change the schema of the target: ALTER TABLE waits for the copy, and queries wait behind it`,
+    ...(omitted.length === 0
+      ? []
+      : [`settings the copy did not have: ${omitted.join(", ")}`]),
   ].join("\n")
 }
 
