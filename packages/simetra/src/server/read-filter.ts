@@ -33,20 +33,24 @@ export interface FilterColumn {
   /** Logical name in the query. */
   name: string
   column: string
+  /** Alias of the relation `column` is taken from; absent — `t`, the read table. */
+  from?: string
   castType: string
   type: FilterFieldType
   /** The catalog attribute; absent for the key, version, parent and line number. */
   attribute?: RuntimeAttribute
   /**
    * The flag that the row the value was joined from is not visible: a
-   * condition by such a column says nothing about that row.
+   * condition by such a column says nothing about that row, except `isHidden`,
+   * which reads the flag itself.
    */
   hidden?: string
 }
 
-// Колонка — з аліасом таблиці читання `t`: умовне читання приєднує
+// Колонка — завжди з аліасом, типово таблиці читання `t`: умовне читання приєднує
 // `simetra_known`, і голе ім'я колонки з тим самим ім'ям стало б неоднозначним.
-const qualified = (column: string) => `t.${ident(column)}`
+const qualified = ({ from = "t" }: FilterColumn, column: string) =>
+  `${from}.${ident(column)}`
 
 // Мітка пари — текст: її тип задає платформа, у каталозі `castType` немає.
 const LABEL_CAST = "text"
@@ -91,7 +95,7 @@ function placeOf(column: string, values: EnumValues): Part[] {
 
 /** What a column sorts by: itself, or the place of an enumeration value. */
 export function orderExpression(column: FilterColumn, bind: Bind): string {
-  const name = qualified(column.column)
+  const name = qualified(column, column.column)
   const values = column.attribute?.enumValues
   return values === undefined ? name : bound(placeOf(name, values), bind)
 }
@@ -145,9 +149,9 @@ function pairEquals(
   const pair = encodePair(attribute, value, path, "structural")
   if ("error" in pair) return refuse(path)
   return [
-    `(${qualified(attribute.pair!.typeColumn)} = `,
+    `(${qualified(column, attribute.pair!.typeColumn)} = `,
     { value: pair.value.label, cast: LABEL_CAST },
-    ` AND ${qualified(column.column)} = `,
+    ` AND ${qualified(column, column.column)} = `,
     { value: pair.value.id, cast: column.castType },
     ")",
   ]
@@ -172,17 +176,22 @@ function condition(
   }
   const { op, value } = node
   // «Немає доступу» буває лише в чужого поля, а власна колонка його не має.
-  if (op === "isHidden") return refuse(`${path}.op`)
+  if (op === "isHidden")
+    return column.hidden === undefined
+      ? refuse(`${path}.op`)
+      : [qualified(column, column.hidden)]
   // Реквізит несе й ознаку масиву; платформна колонка — лише тип.
   const refusal = filterOperatorRefusal(column.attribute ?? column, op)
   if (refusal !== undefined) return refuse(`${path}.op`, refusal)
-  const name = qualified(column.column)
+  const name = qualified(column, column.column)
   const pairColumn = column.attribute?.pair
   const valuePath = `${path}.value`
   if (op === "isNull") {
     return pairColumn === undefined
       ? [`${name} IS NULL`]
-      : [`(${qualified(pairColumn.typeColumn)} IS NULL AND ${name} IS NULL)`]
+      : [
+          `(${qualified(column, pairColumn.typeColumn)} IS NULL AND ${name} IS NULL)`,
+        ]
   }
   // `= NULL` у тризначній логіці SQL мовчки дав би порожню множину (В5).
   const notNull = (item: unknown, at: string, reason?: string) => {
@@ -250,7 +259,10 @@ function condition(
     // збіглися лише в межах префікса (запит довший за межу).
     return [
       "(",
-      ...around(searchPrefixNormalization, qualified(column.attribute.search)),
+      ...around(
+        searchPrefixNormalization,
+        qualified(column, column.attribute.search)
+      ),
       " AND ",
       ...exact,
       ")",
@@ -298,12 +310,19 @@ function node(
     return ["(", ...parts.flatMap((p, i) => (i === 0 ? p : [glue, ...p])), ")"]
   }
   const parts = condition(filter, columns, path)
-  const hidden = columns.get(filter.attribute)?.hidden
+  const column = columns.get(filter.attribute)!
+  const { hidden } = column
   // Невидимий рядок дає `NULL` кожному листу, а не всій умові: ні `isNull`, ні
-  // `not` його не пропустить, а `or` за іншим полем — пропустить.
-  return hidden === undefined
+  // `not` його не пропустить, а `or` за іншим полем — пропустить. Лише `isHidden`
+  // питає саму ознаку: під обгорткою він не прийняв би нікого, і курсор згубив би
+  // сховані рядки.
+  return hidden === undefined || filter.op === "isHidden"
     ? parts
-    : [`(CASE WHEN NOT ${qualified(hidden)} THEN `, ...parts, " ELSE NULL END)"]
+    : [
+        `(CASE WHEN NOT ${qualified(column, hidden)} THEN `,
+        ...parts,
+        " ELSE NULL END)",
+      ]
 }
 
 /**

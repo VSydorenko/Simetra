@@ -156,6 +156,25 @@ export const LIMIT_REASONS = {
    * field of the object itself. The client does not repeat the read by itself.
    */
   narrowFilter: "narrow-filter",
+  /**
+   * The order or the condition of a list or a count names a path through
+   * references that leads to no field: a name the catalog does not know, a step
+   * after an attribute that does not refer to one object, more than
+   * `REPORT_PATH_MAX` names, or an end that cannot be compared for equality or
+   * refers to several kinds. Build the path from the attributes of each object.
+   */
+  fieldPath: "field-path",
+  /**
+   * The order and the condition of one read name more than
+   * `READ_FOREIGN_FIELDS_MAX` different fields through references. Remove the
+   * field at the path, or take one that is named already.
+   */
+  foreignFieldsTooMany: "foreign-fields-too-many",
+  /**
+   * More than `READ_BATCH_FOREIGN_MAX` reads of one request order or filter by a
+   * field through references. Send this read in a request of its own.
+   */
+  foreignReadsTooMany: "foreign-reads-too-many",
   /** The session changed between the client's request and the server. */
   sessionChanged: "session-changed",
   /** A request from an origin the handler does not accept. */

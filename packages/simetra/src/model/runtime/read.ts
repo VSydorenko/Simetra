@@ -798,6 +798,11 @@ export interface ReadCells {
 /** Rows of a read in the logical form: decoded, keyed by logical names. */
 export interface ReadRows {
   rows: Record<string, unknown>[]
+  /**
+   * The fields through references that the order and the condition of a list
+   * name: one entry per row, in the order of `rows`. Absent when they name none.
+   */
+  cells?: ReadCells[]
   /** Rows of included targets keyed `"<kind>.<name>"`. */
   included?: Record<string, Record<string, unknown>[]>
   /** The owner version read by the same statement as the tabular rows. */

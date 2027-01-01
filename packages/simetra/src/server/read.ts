@@ -35,6 +35,7 @@ import {
   type KnownVersions,
   type ObjectFilter,
   type OrderBy,
+  type ReadCells,
   type ReadGroup,
   type ReadGroups,
   type ReadLimits,
@@ -85,6 +86,13 @@ import {
   type FilterColumn,
 } from "./read-filter"
 
+import {
+  foreignColumns,
+  type ForeignColumns,
+  type ForeignPlan,
+  type ReadRole,
+} from "./read-foreign"
+
 const KEY_CAST: BaseCastType = "uuid"
 const VERSION_CAST: BaseCastType = "bigint"
 
@@ -119,7 +127,9 @@ export interface KnownStatement {
   /** Projection of a full row and of a marker of a row the client holds. */
   row: string
   marker: string
-  /** The read table with its alias `t`, and its key and version columns. */
+  /** Cells of a row, beside either projection; only with fields through references. */
+  cells?: string
+  /** The read table with its alias `t` and its joins, its key and version columns. */
   from: string
   key: string
   version: string
@@ -141,7 +151,8 @@ export type ReadPlan = ReadPlanResult &
 
 interface ReadPlanResult {
   /**
-   * `rows` — a `row` text column per row, a card also `tabular`; `lines` — at
+   * `rows` — a `row` text column per row, a card also `tabular`, a list with
+   * fields through references also `cells`; `lines` — at
    * most one row with `tabular` and `owner_version`; `count` — one row with `n`;
    * `groups` — a row per group: `key` and `sum` text columns and `n`.
    */
@@ -159,6 +170,8 @@ interface ReadPlanResult {
    * by the decoder of an object row.
    */
   columns?: readonly RuntimeAttribute[]
+  /** The fields through references that the order or the condition names. */
+  foreign?: ForeignPlan
   /** The same page in passes; only for a caller with one snapshot. */
   passes?: PagePasses
 }
@@ -203,7 +216,7 @@ const textCast = (attribute: RuntimeAttribute) =>
  * Пари колонок реквізитів: пара — дві колонки; ліниві — лише з `withLazy`
  * (картка їх віддає, список — ні).
  */
-function attributePairs(
+export function attributePairs(
   attributes: readonly RuntimeAttribute[],
   alias: string,
   withLazy = false
@@ -466,6 +479,8 @@ function orderClause(
 /**
  * Один член `orderBy`: колонка цілі, що сортується, з напрямом і `NULLS`.
  * Спільний для порядку об'єкта й джерела регістра — правила колонки одні.
+ * «Немає доступу» чужого поля стоїть за порожніми, далі від значень: так само
+ * його ставить курсор (`keysetFilter` T0).
  */
 function orderTerm(
   columns: ReadonlyMap<string, FilterColumn>,
@@ -483,9 +498,18 @@ function orderTerm(
   const refusal = fieldOrderRefusal(column.attribute ?? column)
   if (refusal !== undefined) return invalid(path, "structural", refusal)
   const direction = entry.direction === "desc" ? " DESC" : ""
+  const value = orderExpression(column, bind)
+  if (column.hidden !== undefined) {
+    const isFirst = nullsFirstOf(entry)
+    const flag = `${column.from ?? "t"}.${ident(column.hidden)}${isFirst ? " DESC" : ""}`
+    return {
+      column,
+      sql: `${flag}, ${value}${direction} NULLS ${isFirst ? "FIRST" : "LAST"}`,
+    }
+  }
   const nulls =
     entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
-  return { column, sql: `${orderExpression(column, bind)}${direction}${nulls}` }
+  return { column, sql: `${value}${direction}${nulls}` }
 }
 
 /**
@@ -561,7 +585,8 @@ function buildReadPlan(
   object: RuntimeObject,
   query: ReadQuery,
   known: KnownVersions | undefined,
-  limits: ReadLimits
+  limits: ReadLimits,
+  role: ReadRole
 ): ReadPlan | { error: CommandError } {
   // Форму з `known` уже перевірив `prepareRead`: ТЧ його не мають. Імена
   // `include` для маркера беруться без перевірки: хибне ім'я відхилить
@@ -570,11 +595,13 @@ function buildReadPlan(
     "tabularSection" in query
       ? buildSectionPlan(object, query)
       : buildObjectPlan(
+          catalog,
           object,
           query,
           known,
           "include" in query ? (query.include ?? []) : [],
-          limits
+          limits,
+          role
         )
   if ("error" in plan || !("include" in query) || query.include === undefined) {
     return plan
@@ -1019,8 +1046,13 @@ function cardSections(
 /** Межа рядків однієї ТЧ: зайвий рядок каже, що межу перейдено. */
 const LINES_LIMIT = String(TABULAR_LINES_MAX + 1)
 
-const rowsText = (row: string, from: string, tail: string) =>
-  `SELECT ${row} AS row FROM ${from}${tail}`
+const rowsText = (
+  row: string,
+  from: string,
+  tail: string,
+  cells: string | undefined
+) =>
+  `SELECT ${row} AS row${cells === undefined ? "" : `, ${cells} AS cells`} FROM ${from}${tail}`
 
 /**
  * План рядків списку чи картки без ТЧ: з `known` — частинами для
@@ -1033,21 +1065,27 @@ function rowsPlan(
   params: (string | null)[],
   known: KnownVersions | undefined,
   card: boolean,
-  includes: readonly string[]
+  includes: readonly string[],
+  foreign?: ForeignColumns
 ): ReadPlan {
-  const from = `${tableOf(object)} t`
+  const from = `${tableOf(object)} t${foreign?.from ?? ""}`
+  const result = {
+    result: "rows" as const,
+    ...(foreign === undefined ? {} : { foreign: foreign.plan }),
+  }
   const marker =
     known === undefined ? undefined : markerProjection(object, card, includes)
   if (known === undefined || marker === undefined) {
     return {
-      statement: { text: rowsText(row, from, tail), params },
-      result: "rows",
+      statement: { text: rowsText(row, from, tail, foreign?.cells), params },
+      ...result,
     }
   }
   return {
     statement: {
       row,
       marker,
+      ...(foreign === undefined ? {} : { cells: foreign.cells }),
       from,
       key: object.key,
       version: object.versionColumn,
@@ -1055,7 +1093,7 @@ function rowsPlan(
       params,
     },
     known,
-    result: "rows",
+    ...result,
   }
 }
 
@@ -1124,11 +1162,13 @@ function pagePasses(
 }
 
 function buildObjectPlan(
+  catalog: RuntimeCatalog,
   object: RuntimeObject,
   query: ObjectQuery,
   known: KnownVersions | undefined,
   includes: readonly string[],
-  limits: ReadLimits
+  limits: ReadLimits,
+  role: ReadRole
 ): ReadPlan | { error: CommandError } {
   const binding = binder()
   const { params, bind } = binding
@@ -1155,6 +1195,13 @@ function buildObjectPlan(
     return { statement: { text, params }, result: "rows", sections }
   }
   const columns = objectColumns(object)
+  // Шлях через посилання мають лише список і лічильник: групам він невідомий.
+  const foreign =
+    "groupBy" in query
+      ? undefined
+      : foreignColumns(catalog, object, query, columns, role)
+  if (foreign !== undefined && "error" in foreign) return foreign
+  for (const column of foreign?.columns ?? []) columns.set(column.name, column)
   let where = ""
   if (query.where !== undefined) {
     const rendered = renderFilter(query.where, columns, bind, "where")
@@ -1168,8 +1215,12 @@ function buildObjectPlan(
     // Межа `READ_COUNT_CAP + 1` усередині: лічильник не сканує понад неї, а
     // зайвий рядок каже, що межу перейдено.
     const limit = bind(String(READ_COUNT_CAP + 1))
-    const text = `SELECT count(*) AS n FROM (SELECT 1 FROM ${table} t${where} LIMIT ${limit}) c`
-    return { statement: { text, params }, result: "count" }
+    const text = `SELECT count(*) AS n FROM (SELECT 1 FROM ${table} t${foreign?.from ?? ""}${where} LIMIT ${limit}) c`
+    return {
+      statement: { text, params },
+      result: "count",
+      ...(foreign === undefined ? {} : { foreign: foreign.plan }),
+    }
   }
   const order = orderClause(
     { name: object.keyName, column: object.key },
@@ -1189,8 +1240,11 @@ function buildObjectPlan(
     params,
     known,
     false,
-    includes
+    includes,
+    foreign
   )
+  // Чуже поле індексу списку не має: проходи його сторінки не пришвидшать.
+  if (foreign !== undefined) return plan
   const passes = pagePasses(object, query, columns, known, includes)
   return passes === undefined ? plan : { ...plan, passes }
 }
@@ -1217,9 +1271,11 @@ export function renderKnown(
   dbEpoch: string | null
 ): ReadStatement {
   if (plan.known === undefined) return plan.statement
-  const { row, marker, from, key, version, tail, params } = plan.statement
+  const { row, marker, cells, from, key, version, tail, params } =
+    plan.statement
   const known = knownIn(plan, dbEpoch)
-  if (known === undefined) return { text: rowsText(row, from, tail), params }
+  if (known === undefined)
+    return { text: rowsText(row, from, tail, cells), params }
   // Масиви — текстом масиву Postgres: порт приймає лише `string | null`.
   // Ключі — UUID, версії — цілі (перевірено `knownSchema`), тож лапки не
   // потрібні. Ключі без повторів: рядок має щонайбільше один збіг, і `JOIN`
@@ -1228,7 +1284,9 @@ export function renderKnown(
   const versions = `$${params.length + 2}::${VERSION_CAST}[]`
   const text =
     `SELECT CASE WHEN t.${ident(version)} = simetra_known.simetra_known_version` +
-    ` THEN ${marker} ELSE ${row} END AS row FROM ${from}` +
+    ` THEN ${marker} ELSE ${row} END AS row` +
+    // Чуже значення міняється без версії рядка, тож іде й поруч із маркером.
+    `${cells === undefined ? "" : `, ${cells} AS cells`} FROM ${from}` +
     ` LEFT JOIN unnest(${keys}, ${versions}) WITH ORDINALITY` +
     ` AS simetra_known(simetra_known_key, simetra_known_version, simetra_known_position)` +
     ` ON simetra_known.simetra_known_key = t.${ident(key)}${tail}`
@@ -1716,7 +1774,12 @@ export async function executeRead(
   const object = target
   // Маркер — лише від умовного оператора: інакше позицій нема.
   const known = knownIn(plan, dbEpoch)?.keys.length ?? 0
-  const result = readResult(object, plan, rows, known)
+  const answer = readResult(object, plan, rows, known)
+  const { foreign } = plan
+  const result =
+    foreign === undefined || !("rows" in answer)
+      ? answer
+      : { ...answer, cells: rows.map((row) => decodeCells(foreign, row.cells)) }
   if (plan.include === undefined || !("rows" in result)) return result
   // Маркерний рядок несе колонки посилань у `copies`: id цілей беруться і з
   // повних рядків, і з маркерів.
@@ -1739,12 +1802,26 @@ export async function executeRead(
   return { ...result, included }
 }
 
-/** Ключі рівня, чиїх рядків не видно; у згорнутого ключа ознаки немає. */
+/**
+ * Клітинки рядка з колонки `cells`: значення — тим самим кодеком, що власний
+ * реквізит. Схована клітинка порожня вже з бази.
+ */
+function decodeCells({ attributes }: ForeignPlan, value: unknown): ReadCells {
+  const raw = parse(textOf(value, "cells"))
+  if (!isPlainObject(raw) || !isPlainObject(raw.values))
+    throw new Error("read cells are not an object")
+  const hidden = hiddenKeys(raw.hidden, attributes)
+  return {
+    values: decodeValues(attributes, raw.values, { strict: true }),
+    ...(hidden.length === 0 ? {} : { hidden }),
+  }
+}
+
+/** Ключі, чиїх рядків не видно; у згорнутого ключа рівня ознаки немає. */
 function hiddenKeys(
-  value: unknown,
+  flags: unknown,
   keys: readonly RuntimeAttribute[]
 ): string[] {
-  const flags = parse(textOf(value, "hidden"))
   if (!isPlainObject(flags)) throw new Error("read hidden is not an object")
   return keys.flatMap(({ name }) => {
     if (!Object.hasOwn(flags, name) || flags[name] === false) return []
@@ -1806,7 +1883,9 @@ function decodeGroups(
       ...(row.place === undefined ? {} : { place: textOf(row.place, "place") }),
       ...(row.hidden === undefined
         ? {}
-        : { hidden: hiddenKeys(row.hidden, level.keys) }),
+        : {
+            hidden: hiddenKeys(parse(textOf(row.hidden, "hidden")), level.keys),
+          }),
     }
   })
 }
@@ -2104,13 +2183,16 @@ function schemaOf(limits: ReadLimits): typeof readQuerySchema {
  * `knownFormAllowed` allows it, else `reason: "known-form"`. `object` — the
  * read target: a catalog object or, for a register form, the register.
  * `limits` are the bounds of the entrance: a hook reads longer lists and more
- * groups than a request over the network.
+ * groups than a request over the network. `role` — who reads: a field through
+ * references that the role has no right to read is hidden, and its table stays
+ * out of the statement.
  */
 export function prepareRead(
   catalog: RuntimeCatalog,
   query: unknown,
   known?: unknown,
-  limits: ReadLimits = READ_LIMITS
+  limits: ReadLimits = READ_LIMITS,
+  role: ReadRole = "user"
 ): { object: ReadTarget; plan: ReadPlan } | { error: CommandError } {
   let parsed: ReturnType<typeof readQuerySchema.safeParse>
   try {
@@ -2139,7 +2221,14 @@ export function prepareRead(
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, object) }
   }
-  const plan = buildReadPlan(catalog, object, parsed.data, versions, limits)
+  const plan = buildReadPlan(
+    catalog,
+    object,
+    parsed.data,
+    versions,
+    limits,
+    role
+  )
   // Шляхи будівника й фільтра — відносно об'єкта запиту.
   return "error" in plan
     ? { error: withObject(plan.error, object) }
