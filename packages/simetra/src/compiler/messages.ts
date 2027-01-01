@@ -4070,7 +4070,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "plan.clone-mismatch": {
     message: (p) =>
       `The copy of the database for the proof does not match the database (${p.how}): ${p.detail}`,
-    hint: "No plan was written. The schema engine cannot reproduce part of the current database, so the plan cannot be proved; bring the named objects to a form the engine models, or fix the drift by hand and plan again.",
+    hint: "No plan was written. The schema engine cannot reproduce part of the current database, so the plan cannot be proved; bring the named objects to a form the engine models, or fix the drift by hand and plan again. An expression with a cast over an array of only columns or calls, `(ARRAY[a, f(b)])::text[]`, is such a form: write the cast on each element, `ARRAY[a::text, f(b)::text]`, in the database and in the metadata; for a double cast that only adds a length, `ARRAY['a']::varchar[]::varchar(1)[]`, keep the last cast alone.",
   },
   "plan.proof-not-empty": {
     message: (p) =>
