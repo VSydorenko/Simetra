@@ -21,14 +21,32 @@ const WIDTHS = {
 /** The CSS variable that holds the width of the column of this name. */
 export const columnVariable = (name: string): string => `--column-width-${name}`
 
+const LEAD_WIDTH = "var(--spacing-column-lead)"
+
+/** What a table says of its usual widths. */
+export interface UsualWidths {
+  /** The names of the columns with an editor. */
+  edited?: ReadonlySet<string>
+  /** The usual width of a lead column of text or a reference, a CSS length. */
+  leadWidth?: string
+}
+
 /** Ширина колонки, яку людина не міняла: токен за типом значення. */
-function usualWidth({ attribute }: FieldColumn, isLead: boolean): string {
+function usualWidth(
+  { name, attribute }: FieldColumn,
+  isLead: boolean,
+  { edited, leadWidth = LEAD_WIDTH }: UsualWidths = {}
+): string {
   // Пара «тип і ключ» каже вид запису й номер: вужча обрізала б саме номер.
   if (attribute.pair !== undefined) return "var(--spacing-column-record)"
-  const usual = WIDTHS[fieldKind(attribute)]
+  const kind = fieldKind(attribute)
+  const usual = WIDTHS[kind]
+  // Дату видно цілою й у полі: кнопка календаря стоїть у ньому поруч.
+  if (edited?.has(name) === true && (kind === "date" || kind === "dateTime"))
+    return `calc(${usual} + var(--spacing-column-editor))`
   // Головна колонка називає запис текстом чи посиланням, а сама не тягнеться:
   // 200 px обрізали б назву поруч із порожнім кінцем рядка.
-  return isLead && usual === WIDTHS.text ? "var(--spacing-column-lead)" : usual
+  return isLead && usual === WIDTHS.text ? leadWidth : usual
 }
 
 /**
@@ -39,7 +57,8 @@ function usualWidth({ attribute }: FieldColumn, isLead: boolean): string {
 export function columnVariables(
   columns: readonly FieldColumn[],
   widths: ColumnWidths,
-  lead?: FieldColumn
+  lead?: FieldColumn,
+  usual?: UsualWidths
 ): Record<string, string> {
   return Object.fromEntries(
     columns.map((column) => {
@@ -47,7 +66,9 @@ export function columnVariables(
       const set = id === undefined ? undefined : widths[id]
       return [
         columnVariable(column.name),
-        set === undefined ? usualWidth(column, column === lead) : `${set}px`,
+        set === undefined
+          ? usualWidth(column, column === lead, usual)
+          : `${set}px`,
       ]
     })
   )

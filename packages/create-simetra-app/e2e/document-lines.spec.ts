@@ -125,6 +125,12 @@ test("keyboard only: two lines, moved, a third removed, saved and shown by name"
     await page.keyboard.press("Enter")
     await expectFocus(page, "1.product")
     await pick(page, "Product 2")
+    // Сховане для диктора під датою останнього рядка рамки не розтягує
+    expect(
+      await page
+        .locator(".simetra-card__table-box")
+        .evaluate((box) => box.scrollHeight - box.clientHeight)
+    ).toBe(0)
     await tabTo(page, "1.quantity")
     await page.keyboard.type("2.5")
     await expect(page.locator(":focus")).toHaveValue("2.5")
@@ -261,5 +267,48 @@ test("the first save arrives late and is repeated: one document, every line once
     expect(await linesOf(app, COMMENT)).toEqual(written)
   } finally {
     await context.close()
+  }
+})
+
+test("a hidden column with an unfinished date stays last until the date is done", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await pageOfB(app, browser)
+  try {
+    await page.goto(`${app.origin}/orders/new`)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.locator('[data-do="addLine"]').click()
+    const lines = page.locator('[data-section="lines"]')
+    const columns = () =>
+      lines
+        .locator("th[data-column]")
+        .evaluateAll((cells) =>
+          cells.map((cell) => (cell as HTMLElement).dataset.column)
+        )
+    const usual = await columns()
+    expect(usual.at(-1)).not.toBe("deliverOn")
+    const date = lines.locator('input[data-field="deliverOn"]')
+    await date.fill("2026-12-")
+    await date.press("Tab")
+
+    await page.getByRole("button", { name: "Columns", exact: true }).click()
+    await page
+      .getByRole("dialog", { name: "Columns" })
+      .getByRole("switch", { name: "Deliver on" })
+      .click()
+    await page.keyboard.press("Escape")
+    const rest = usual.filter((name) => name !== "deliverOn")
+    await expect.poll(columns).toEqual([...rest, "deliverOn"])
+    await expect(date).toHaveValue("2026-12-")
+
+    await date.fill("2026-12-25")
+    await lines.locator('input[data-field="quantity"]').focus()
+    await expect.poll(columns).toEqual(rest)
+  } finally {
+    await context.close()
+    await app.query(
+      "DELETE FROM app.personal_variants WHERE document_kind = 'cardVariant'"
+    )
   }
 })
