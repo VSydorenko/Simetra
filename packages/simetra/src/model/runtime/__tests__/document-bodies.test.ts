@@ -15,6 +15,7 @@ describe("judgeDocumentBody", () => {
 
   it("registers the production kinds and the formats each is read in", () => {
     expect(Object.keys(DOCUMENT_BODY_SCHEMAS)).toEqual([
+      "cardVariant",
       "defaultVariant",
       "listVariant",
       "reportVariant",
@@ -93,6 +94,43 @@ describe("judgeDocumentBody", () => {
     ["an unknown field", { columns: ["b"], sort: 1 }, "sort"],
   ])("list variant, format 2: %s", (_name, fields, detail) => {
     expect(judgeDocumentBody({ ...second, ...fields })).toEqual(
+      detail === undefined
+        ? { ok: true }
+        : { ok: false, reason: "body-shape", detail }
+    )
+  })
+
+  const choice = { columns: ["b"], widths: { b: 120 } }
+  it.each<[string, unknown, string | undefined]>([
+    ["of several sections", { "a#lines": choice, c: choice }, undefined],
+    ["a width alone", { a: { widths: { b: 120 } } }, undefined],
+    // Id секції й колонки — непрозорі рядки: шлях «реквізит/реквізит» теж.
+    ["opaque ids", { "x y": { columns: ["a/b"] } }, undefined],
+    ["no section", {}, "sections"],
+    ["a section with nothing chosen", { a: {} }, "sections.a"],
+    ["an empty id", { "": choice }, "sections."],
+    [
+      "an id too long",
+      { ["a".repeat(201)]: choice },
+      `sections.${"a".repeat(201)}`,
+    ],
+    [
+      "a width out of the limits",
+      { a: { widths: { b: 59 } } },
+      "sections.a.widths.b",
+    ],
+    ["an unknown field", { a: { ...choice, sort: 1 } }, "sections.a.sort"],
+    [
+      "too many sections",
+      Object.fromEntries(
+        Array.from({ length: 201 }, (_, i) => [`s${i}`, choice])
+      ),
+      "sections",
+    ],
+  ])("card variant: %s", (_name, sections, detail) => {
+    expect(
+      judgeDocumentBody({ kind: "cardVariant", format: 1, sections })
+    ).toEqual(
       detail === undefined
         ? { ok: true }
         : { ok: false, reason: "body-shape", detail }
