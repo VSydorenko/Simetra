@@ -206,6 +206,14 @@ async function judgeRows(
 
 type CheckRow = { total: string | number } & Partial<RowFinding>
 
+/**
+ * Значення об'єкта — текстом бази: крізь числа JavaScript довге `numeric` і
+ * `bigint` понад 2^53 показали б не те значення й ключ іншого рядка. Порядок
+ * прикладів лишається за `jsonb`, тобто числовий.
+ */
+const asText = (object: string): string =>
+  `(SELECT coalesce(pg_catalog.jsonb_object_agg(e.key, e.value), '{}') FROM pg_catalog.jsonb_each_text(${object}) AS e)`
+
 /** Порівняння може впасти на самих даних; текст бази тоді несе значення. */
 async function checkQuery(
   tx: ApplyTransaction,
@@ -215,7 +223,7 @@ async function checkQuery(
   try {
     return await tx.query<CheckRow>(
       examples
-        ? `SELECT s.key, s.was, pg_catalog.count(*) OVER () AS total FROM (${c.sql}) AS s ORDER BY s.key LIMIT ${ROW_EXAMPLES}`
+        ? `SELECT ${asText("s.key")} AS key, ${asText("s.was")} AS was, pg_catalog.count(*) OVER () AS total FROM (${c.sql}) AS s ORDER BY s.key LIMIT ${ROW_EXAMPLES}`
         : `SELECT pg_catalog.count(*) AS total FROM (${c.sql}) AS s`
     )
   } catch (error) {

@@ -2362,7 +2362,7 @@ describe("executePlan", () => {
               ? (found.empty ?? 0)
               : undefined
           if (total !== undefined)
-            return sql.startsWith("SELECT s.key")
+            return sql.includes(" ORDER BY s.key LIMIT ")
               ? total === 0
                 ? []
                 : [{ key: { id: MARK }, was: { a: MARK }, total }]

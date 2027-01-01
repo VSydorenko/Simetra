@@ -356,7 +356,11 @@ const findingsOf = async (
       query === "rest" || c.data === "compute"
         ? DATA_SETTINGS
         : BACKFILL_SETTINGS,
-      () => tx.query<RowFinding>(sql)
+      // Значення — текстом, як у прикладах репетиції
+      () =>
+        tx.query<RowFinding>(
+          `SELECT q.key, (SELECT pg_catalog.jsonb_object_agg(e.key, e.value) FROM pg_catalog.jsonb_each_text(q.was) AS e) AS was FROM (${sql}) AS q`
+        )
     )
     for (const { key, was } of found)
       out.push([
@@ -448,24 +452,30 @@ it("names every row the desired state would refuse, and the query for a person g
       .map((s) => s.sql)
 
     const rest = [
-      ["loss", "items", "size", 21, { size: 2.5 }],
-      ["loss", "items", "amount", 21, { amount: 7.6 }],
+      ["loss", "items", "size", 21, { size: "2.50" }],
+      ["loss", "items", "amount", 21, { amount: "7.6" }],
       ["loss", "nodes", "day", 85, { day: "2026-01-02" }],
       ["loss", "nodes", "uid", 86, { uid: u(86) }],
-      ["loss", "nodes", "doc", 87, { doc: { a: 1 } }],
+      ["loss", "nodes", "doc", 87, { doc: '{"a": 1}' }],
       ["loss", "nodes", "whole", 88, { whole: "007" }],
       ["loss", "nodes", "price", 88, { price: "007" }],
       ["loss", "nodes", "price", 89, { price: "5.678" }],
-      ["loss", "nodes", "huge", 90, { huge: 1.7976931348623157e308 }],
+      [
+        "loss",
+        "nodes",
+        "huge",
+        90,
+        { huge: `17976931348623157${"0".repeat(292)}` },
+      ],
       [
         "violation",
         "nodes",
         "is_folder,size",
         81,
-        { is_folder: true, size: 1 },
+        { is_folder: "true", size: "1" },
       ],
       ["violation", "nodes", "parent_id", 83, { parent_id: u(82) }],
-      ["empty", "nodes", "must", 84, { is_folder: false, must: null }],
+      ["empty", "nodes", "must", 84, { is_folder: "false", must: null }],
       ["violation", "node_rows", "parent_id", 91, { parent_id: u(80) }],
       // Сусід поза групою дістає спільний нумератор цим самим планом
       ["duplicate", "items", "code", 23, { id: u(23), code: "004" }],
@@ -490,13 +500,13 @@ it("names every row the desired state would refuse, and the query for a person g
         30,
         { brand: u(97), org_id: u(2) },
       ],
-      ["violation", "items", "level", 31, { level: -1 }],
+      ["violation", "items", "level", 31, { level: "-1" }],
       ["violation", "items", "code", 32, { id: u(32), code: "999" }],
       ["loss", "item_rows", "tag", 51, { tag: "abcd" }],
       // Рядок без власника: скоуп йому взяти нізвідки
       ["empty", "item_rows", "org_id", 53, { org_id: null }],
-      ["duplicate", "rates", "zone,period", 61, { zone: 1, period: at(1) }],
-      ["duplicate", "rates", "zone,period", 62, { zone: 1, period: at(1) }],
+      ["duplicate", "rates", "zone,period", 61, { zone: "1", period: at(1) }],
+      ["duplicate", "rates", "zone,period", 62, { zone: "1", period: at(1) }],
       ["violation", "rates", "period", 63, { period: at(15) }],
       // Ключ ззовні, який план ставить на таблицю групи
       ["missingReference", "logs", "item_id", 72, { item_id: u(96) }],
@@ -661,7 +671,7 @@ it("applies what the copy showed: consent, a new defect, a full copy, the same r
     if (rehearsed.status !== "rolledBack") throw new Error(rehearsed.status)
     expect(shownRows(rehearsed.rows!)).toEqual(
       sorted([
-        ["loss", "items", "size", 2, { size: 2.5 }],
+        ["loss", "items", "size", 2, { size: "2.50" }],
         ["missingJoin", "items", "folder", 1, { id: u(99) }],
       ])
     )
@@ -825,8 +835,13 @@ it("moves a composite key of a domain the same plan drops", async () => {
           pgType: "app.zone_key",
           notNull: true,
         }),
-        col(2, "part", "part", { type: "Integer", notNull: true }),
+        col(2, "part", "part", {
+          type: "Raw",
+          pgType: "bigint",
+          notNull: true,
+        }),
         col(3, "mark", "mark", { type: "Raw", pgType: "app.mark" }),
+        col(7, "sum", "sum", { type: "Numeric", precision: 40, scale: 10 }),
       ],
       primaryKey: { name: "rates_pkey", columns: ["area", "part"] },
     }),
@@ -844,18 +859,30 @@ it("moves a composite key of a domain the same plan drops", async () => {
         col(4, "zone", "zone", string(9)),
         col(5, "position", "position", { type: "Integer" }),
       ],
-      resources: [col(6, "mark", "mark", string(3))],
+      resources: [
+        col(6, "mark", "mark", string(3)),
+        col(8, "sum", "sum", { type: "Numeric", precision: 30, scale: 2 }),
+      ],
     },
   })
   await inTarget(EMPTY, async (url) => {
     await establish(url, before)
     await query(
       url,
-      "insert into app.rates values ('a', 1, 'abcd'), ('a', 2, 'ab')"
+      // Ключ понад 2^53 і число понад 17 цифр: крізь число JavaScript
+      // приклад назвав би інший рядок і інше значення
+      `insert into app.rates (area, part, mark, sum) values
+         ('a', 9007199254740993, 'abcd', 12345678901234567.125),
+         ('a', 9007199254740994, 'ab', 1)`
     )
     const artifact = fromFile(
       await planGroup(url, after, [
-        moved("rates", { zone: "area", position: "part + 0", mark: "mark" }),
+        moved("rates", {
+          zone: "area",
+          position: "part % 100",
+          mark: "mark",
+          sum: "sum",
+        }),
       ])
     )
     expect(
@@ -864,13 +891,22 @@ it("moves a composite key of a domain the same plan drops", async () => {
     const rehearsed = await rehearseGroup(url, artifact, after)
     const report = reportOf(artifact, rehearsed)
     if (rehearsed.status !== "rolledBack") throw new Error(rehearsed.status)
+    const wideKey = { area: "a", part: "9007199254740993" }
     // Втрачено лише справді обрізане: базовий тип довжини не має
     expect(rehearsed.rows!.findings).toMatchObject([
       {
         kind: "loss",
         columns: ["mark"],
         rows: 1,
-        examples: [{ key: { area: "a", part: 1 }, was: { mark: "abcd" } }],
+        examples: [{ key: wideKey, was: { mark: "abcd" } }],
+      },
+      {
+        kind: "loss",
+        columns: ["sum"],
+        rows: 1,
+        examples: [
+          { key: wideKey, was: { sum: "12345678901234567.1250000000" } },
+        ],
       },
     ])
     // Одна частина ключа та сама, друга — ні: це вже інший рядок
@@ -881,7 +917,7 @@ it("moves a composite key of a domain the same plan drops", async () => {
           artifact,
           after,
           tampering(
-            "update app.rate set simetra_old_part = 9 where simetra_old_part = 2"
+            "update app.rate set simetra_old_part = 9 where simetra_old_part = 9007199254740994"
           )
         )
       ).diagnostics
@@ -894,7 +930,11 @@ it("moves a composite key of a domain the same plan drops", async () => {
     expect(
       await applyGroup(url, artifact, after, {
         report,
-        allow: [...artifact.requiredPermissions, "loss:app.rates.mark"],
+        allow: [
+          ...artifact.requiredPermissions,
+          "loss:app.rates.mark",
+          "loss:app.rates.sum",
+        ],
       })
     ).toMatchObject({ status: "committed", diagnostics: [] })
     expect(
@@ -903,8 +943,8 @@ it("moves a composite key of a domain the same plan drops", async () => {
         "select zone, position, mark, simetra_old_mark as old from app.rate order by position"
       )
     ).toEqual([
-      { zone: "a", position: 1, mark: "abc", old: "abcd" },
-      { zone: "a", position: 2, mark: "ab", old: "ab  " },
+      { zone: "a", position: 93, mark: "abc", old: "abcd" },
+      { zone: "a", position: 94, mark: "ab", old: "ab  " },
     ])
   })
 }, 300_000)

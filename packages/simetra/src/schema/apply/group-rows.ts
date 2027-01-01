@@ -83,7 +83,10 @@ export interface RowCheck {
   rest: string | null
 }
 
-/** Рядок, який знайшла перевірка: ключ і старі значення за реквізитами. */
+/**
+ * Рядок, який знайшла перевірка: ключ і старі значення за реквізитами. У
+ * прикладах репетиції значення — текст бази чи `null`.
+ */
 export type RowFinding = {
   key: Record<string, unknown>
   was: Record<string, unknown>
