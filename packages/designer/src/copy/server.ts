@@ -64,7 +64,7 @@ cat <&3 >/dev/null &
 wait -n
 `
 
-/** A refusal to make the copy server; nothing was sent to it yet. */
+/** A refusal to make the copy; the target stays as it was. */
 export class CopyServerRefused extends Error {
   override name = "CopyServerRefused"
   readonly diagnostic: Diagnostic
@@ -110,11 +110,13 @@ export interface CopyServer {
   /**
    * Opens a connection from this process to `target` and returns the port on
    * 127.0.0.1 inside the container that leads to it. One passage carries one
-   * connection: each client command opens its own.
+   * connection: each client command opens its own. A connection that carries
+   * nothing for `idleMs` is closed, and `stalled` then answers `true`.
    */
   openPassage(
-    target: NetConnectOpts
-  ): Promise<{ readonly port: number; close(): void }>
+    target: NetConnectOpts,
+    o?: { idleMs?: number }
+  ): Promise<{ readonly port: number; stalled(): boolean; close(): void }>
   /** Removes the container with its data; safe to repeat. */
   close(): Promise<void>
 }
@@ -255,7 +257,7 @@ export async function startCopyServer(o: {
           stderr: Buffer.concat(stderr).toString("utf8"),
         }
       },
-      async openPassage(target) {
+      async openPassage(target, { idleMs = 0 } = {}) {
         // Ціль набирає designer: так діють DNS, VPN і тунелі цієї машини, а
         // недосяжна ціль видна тут, а не збоєм команди в контейнері
         const socket = connect({
@@ -284,7 +286,16 @@ export async function startCopyServer(o: {
           relay.once("close", () => reject(new Error(PASSAGE_FAILED)))
         })
         joinRelay(socket, relay)
-        return { port: await port, close: () => void socket.destroy() }
+        let stalled = false
+        socket.setTimeout(idleMs, () => {
+          stalled = true
+          socket.destroy()
+        })
+        return {
+          port: await port,
+          stalled: () => stalled,
+          close: () => void socket.destroy(),
+        }
       },
       close,
     }

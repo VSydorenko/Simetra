@@ -249,6 +249,30 @@ describe("a running copy server", () => {
     expect(Buffer.concat(answers).toString() === body).toBe(true)
   })
 
+  it("closes a connection on which the target keeps silent", async () => {
+    const silent = createServer(() => undefined).listen(0, "127.0.0.1")
+    await once(silent, "listening")
+    try {
+      const passage = await server.openPassage(
+        {
+          host: "127.0.0.1",
+          port: (silent.address() as AddressInfo).port,
+        },
+        { idleMs: 500 }
+      )
+      expect(passage.stalled()).toBe(false)
+      const { code } = await server.exec([
+        "pg_dump",
+        "-d",
+        `host=127.0.0.1 port=${passage.port} user=postgres sslmode=disable`,
+      ])
+      expect(code).toBe(1)
+      expect(passage.stalled()).toBe(true)
+    } finally {
+      silent.close()
+    }
+  })
+
   it("reports an unreachable target before any command runs", async () => {
     const closed = createServer().listen(0, "127.0.0.1")
     await once(closed, "listening")
