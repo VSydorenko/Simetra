@@ -15,6 +15,8 @@ import {
   type Filter,
   type FilterCollator,
   type FilterOperator,
+  type KeysetCursor,
+  type KnownVersions,
   type OrderBy,
 } from "simetra/model"
 import pg from "pg"
@@ -85,6 +87,33 @@ async function serverRows(
   if (!("rows" in result)) throw new Error("a list read counted")
   // Без `known` маркерів нема.
   return { rows: result.rows as Record<string, unknown>[] }
+}
+
+const EPOCH = "a".repeat(64)
+
+/** Сторінка одним оператором чи проходами: рядки з маркерами й кількість рядків кожного оператора. */
+async function pageRead(
+  client: pg.Client,
+  query: { where?: Filter; orderBy: OrderBy; limit: number },
+  inPasses: boolean,
+  known?: KnownVersions
+) {
+  const prepared = prepareRead(catalog, { object, ...query }, known)
+  if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
+  const statements: number[] = []
+  const result = await executeRead(
+    prepared.object,
+    prepared.plan,
+    async ({ text, params }) => {
+      const { rows } = await client.query<Record<string, unknown>>(text, params)
+      statements.push(rows.length)
+      return rows
+    },
+    known === undefined ? null : EPOCH,
+    inPasses
+  )
+  if (!("rows" in result)) throw new Error("a page read answered no rows")
+  return { rows: result.rows as Record<string, unknown>[], statements }
 }
 
 /** Множина ключів будівника T3. */
@@ -513,6 +542,133 @@ describe("T4 filter evaluator against the T3 read builder", () => {
           JSON.stringify(orderBy)
         ).toEqual(expected)
       }
+    })
+  })
+
+  // Сторінка проходами — та сама, що одним сортуванням: тризначну логіку умови на
+  // порожньому полі судить лише база. У фікстурі `count` має 6 рядків і 10 порожніх.
+  describe("a page in passes equals one sort", () => {
+    const count = (op: FilterOperator, value?: unknown): Filter => ({
+      attribute: "count",
+      op,
+      ...(value === undefined ? {} : { value }),
+    })
+    const name = (op: FilterOperator, value: unknown): Filter => ({
+      attribute: "name",
+      op,
+      value,
+    })
+    const last: OrderBy = [
+      { attribute: "count", direction: "desc", nulls: "last" },
+      { attribute: "ref", direction: "desc" },
+    ]
+    const first: OrderBy = [
+      { attribute: "count", direction: "asc", nulls: "first" },
+      { attribute: "ref", direction: "asc" },
+    ]
+    /** Умова й кількість рядків, що їй відповідають: зі значенням і порожніх. */
+    const CONDITIONS: [Filter | undefined, number, number][] = [
+      [undefined, 6, 10],
+      [count("gt", 1), 2, 0],
+      [{ not: count("gt", 1) }, 4, 0],
+      [{ not: { not: count("gt", 1) } }, 2, 0],
+      [count("ne", 1), 3, 0],
+      [count("in", [1, 9]), 4, 0],
+      [{ not: count("in", [1, 9]) }, 2, 0],
+      [count("isNull"), 0, 10],
+      [{ not: count("isNull") }, 6, 0],
+      [{ or: [count("isNull"), count("lt", 9)] }, 4, 10],
+      [{ and: [count("isNull"), count("eq", 1)] }, 0, 0],
+      [{ or: [count("gt", 1), name("gte", "e")] }, 3, 5],
+      [{ not: { or: [count("gt", 1), name("gte", "e")] } }, 3, 0],
+      [{ not: { and: [count("gt", 1), name("gte", "e")] } }, 6, 4],
+      [{ not: { and: [count("isNull"), name("gte", "e")] } }, 6, 4],
+      [{ and: [{ not: count("eq", 1) }, name("lt", "e")] }, 3, 0],
+    ]
+
+    it.each([
+      ["values first", last],
+      ["empty first", first],
+    ])("under conditions on the order field, %s", async (_, orderBy) => {
+      await withRollback(async (client) => {
+        await seeded(client)
+        for (const [where, values, empty] of CONDITIONS) {
+          for (const limit of [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 200]) {
+            const label = `${JSON.stringify(where)}, limit ${limit}`
+            const query = {
+              orderBy,
+              limit,
+              ...(where === undefined ? {} : { where }),
+            }
+            const one = await pageRead(client, query, false)
+            const two = await pageRead(client, query, true)
+            expect(two.rows, label).toEqual(one.rows)
+            // Фікстура справді має обидві половини умови.
+            if (limit === 200)
+              expect(
+                [
+                  one.rows.filter((r) => r.count !== null).length,
+                  one.rows.filter((r) => r.count === null).length,
+                ],
+                label
+              ).toEqual([values, empty])
+          }
+        }
+      })
+    })
+
+    it("asks the second pass for the rest of the page only", async () => {
+      await withRollback(async (client) => {
+        await seeded(client)
+        const statements = async (orderBy: OrderBy, limit: number) =>
+          (await pageRead(client, { orderBy, limit }, true)).statements
+        expect(await statements(last, 5)).toEqual([5])
+        expect(await statements(last, 6)).toEqual([6])
+        expect(await statements(last, 7)).toEqual([6, 1])
+        expect(await statements(first, 10)).toEqual([10])
+        expect(await statements(first, 11)).toEqual([10, 1])
+      })
+    })
+
+    it("by the keyset pages forward and back, with known rows", async () => {
+      await withRollback(async (client) => {
+        const rows = await seeded(client)
+        // Кожен третій ключ клієнт має застарілим: рядок іде цілим, не маркером.
+        const known: KnownVersions = {
+          epoch: EPOCH,
+          keys: rows.map((r) => r.ref as string),
+          versions: rows.map((r, i) =>
+            String((r.version as number) + (i % 3 === 0 ? 1 : 0))
+          ),
+        }
+        const sorted = (
+          await pageRead(client, { orderBy: last, limit: 200 }, false)
+        ).rows
+        expect(sorted).toHaveLength(16)
+        const crossed = new Set<string>()
+        for (const row of sorted) {
+          for (const direction of ["after", "before"] as const) {
+            const cursor: KeysetCursor = {
+              values: row,
+              key: row.ref as string,
+              direction,
+            }
+            const where = keysetFilter(last, cursor, "ref", nullableOf(info))
+            const query = {
+              where,
+              orderBy: direction === "after" ? last : first,
+              limit: 4,
+            }
+            const label = `${direction} ${String(row.ref)}`
+            const one = await pageRead(client, query, false, known)
+            const two = await pageRead(client, query, true, known)
+            expect(two.rows, label).toEqual(one.rows)
+            if (two.statements.length === 2 && !two.statements.includes(0))
+              crossed.add(direction)
+          }
+        }
+        expect([...crossed]).toEqual(["after", "before"])
+      })
     })
   })
 

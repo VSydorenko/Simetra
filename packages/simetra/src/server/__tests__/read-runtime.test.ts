@@ -768,6 +768,67 @@ describe("CommandRuntime.readParts", () => {
     ])
   })
 
+  // Сторінка з порожніми наприкінці: два оператори, коли є місце в межі пакета.
+  const passed: ReadQueryPart = {
+    type: "query",
+    query: {
+      object: RIGHTS,
+      orderBy: [
+        { attribute: "code", direction: "desc", nulls: "last" },
+        { attribute: "ref", direction: "desc" },
+      ],
+      limit: 5,
+    },
+  }
+
+  it("reads a page with the empty values last in two statements of the transaction", async () => {
+    const { db, runtime } = await setup((text, params) =>
+      text.includes("NOT (")
+        ? { rows: [rowOf(OTHER, 1)] }
+        : isRead(text)
+          ? { rows: [rowOf(params[0] === "4" ? R2 : R3, 1)] }
+          : undefined
+    )
+    expect(await runtime.readParts(session, [passed])).toEqual({
+      epoch: HARNESS_EPOCH,
+      items: [ok({ rows: [OTHER, R2].flatMap((id) => valueOf(id).rows) })],
+    })
+    const order = `ORDER BY t."code" DESC, t."id" DESC LIMIT $1`
+    expect(db.calls).toEqual([
+      ...opened(),
+      { text: `${LIST} WHERE NOT (t."code" IS NULL) ${order}`, params: ["5"] },
+      { text: `${LIST} WHERE t."code" IS NULL ${order}`, params: ["4"] },
+      COMMIT,
+      { release: false },
+    ])
+  })
+
+  it("leaves one statement to a page whose second would pass the bound of the batch", async () => {
+    const { db, runtime } = await setup(undefined, { catalog: wideCatalog })
+    // 9 × 3 + 3 сторінки = 30 з 32: другий оператор дістають лише дві перші.
+    const wide: ReadQueryPart = {
+      type: "query",
+      query: { object: LINK, id: ID, include: ["region", "backup"] },
+    }
+    const { items } = await runtime.readParts(session, [
+      ...Array.from({ length: 9 }, () => wide),
+      passed,
+      passed,
+      passed,
+    ])
+    expect(items.every((item) => item.ok)).toBe(true)
+    const pages = db.calls.flatMap((c) =>
+      "text" in c && isRead(String(c.text)) ? [String(c.text)] : []
+    )
+    expect(pages.map((text) => text.includes("NULLS LAST"))).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+    ])
+  })
+
   it("sets up the transaction in one statement: claims, the pinned settings, limits, the role last", async () => {
     const { db, runtime } = await setup(cards)
     await runtime.readParts(session, [card(OTHER)])

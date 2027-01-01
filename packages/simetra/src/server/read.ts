@@ -17,6 +17,7 @@ import {
   knownFormAllowed,
   knownSchema,
   metadataRefSchema,
+  nullsFirstOf,
   readQuerySchema,
   readQuerySchemaOf,
   registerSource,
@@ -32,6 +33,7 @@ import {
   type FilterCondition,
   type KnownMarker,
   type KnownVersions,
+  type ObjectFilter,
   type OrderBy,
   type ReadGroup,
   type ReadGroups,
@@ -75,6 +77,7 @@ import {
   type LevelsThrough,
 } from "./read-balance"
 import {
+  filterWhereNull,
   renderFilter,
   topLevelParentEq,
   orderExpression,
@@ -156,6 +159,20 @@ interface ReadPlanResult {
    * by the decoder of an object row.
    */
   columns?: readonly RuntimeAttribute[]
+  /** The same page in passes; only for a caller with one snapshot. */
+  passes?: PagePasses
+}
+
+/**
+ * A list page with NULL on the side the index does not give, as passes over the
+ * ordinary index (`docs/architecture/data-read.md` «Запит читання»): the rows
+ * with a value and the rows without one, in the order of the page. A pass that
+ * can hold no row is absent.
+ */
+export interface PagePasses {
+  /** The limit of the page; a later pass reads what the earlier left of it. */
+  limit: number
+  plans: readonly ((limit: number) => ReadPlan)[]
 }
 
 /** One `include` target: the attributes whose ids its statement reads. */
@@ -1042,6 +1059,69 @@ function rowsPlan(
   }
 }
 
+/**
+ * Проходи сторінки за одним власним порожнім полем, чиє місце порожніх не те, що
+ * дає індекс: `ORDER BY … DESC NULLS LAST` сортував би весь скоуп. Ключ запит
+ * називає останнім у напрямку поля: інакше обхід індексу порядку не дає.
+ * Перерахування сортує вираз, індексу він не має. `where` і `orderBy` уже
+ * перевірено цілими.
+ */
+function pagePasses(
+  object: RuntimeObject,
+  query: Extract<ObjectQuery, { limit: number }>,
+  columns: ReadonlyMap<string, FilterColumn>,
+  known: KnownVersions | undefined,
+  includes: readonly string[]
+): PagePasses | undefined {
+  const [field, key, ...others] = query.orderBy ?? []
+  if (field === undefined || key === undefined || others.length > 0) return
+  if (query.offset !== undefined) return
+  if (key.attribute !== object.keyName || key.direction !== field.direction)
+    return
+  const column = columns.get(field.attribute)
+  const attribute = column?.attribute
+  if (column === undefined || attribute === undefined) return
+  if (attribute.notNull === true || attribute.enumValues !== undefined) return
+  const { direction } = field
+  const nullsFirst = nullsFirstOf(field)
+  if (nullsFirst === nullsFirstOf({ attribute: field.attribute, direction }))
+    return
+  // Без `NULLS`, і поле лишається в порядку навіть там, де воно все порожнє:
+  // інакше база не бачить порядку індексу.
+  const down = direction === "desc" ? " DESC" : ""
+  const order = `t.${ident(column.column)}${down}, t.${ident(object.key)}${down}`
+  const plans: PagePasses["plans"][number][] = []
+  for (const isNull of [nullsFirst, !nullsFirst]) {
+    const rest =
+      query.where === undefined ||
+      filterWhereNull(query.where, field.attribute, isNull)
+    if (rest === false) continue
+    const empty: ObjectFilter = { attribute: field.attribute, op: "isNull" }
+    const state = isNull ? empty : { not: empty }
+    const { params, bind } = binder()
+    const where = renderFilter(
+      rest === true ? state : { and: [rest, state] },
+      columns,
+      bind,
+      "where"
+    )
+    if ("error" in where) throw new Error("a checked filter was refused")
+    const tail = ` WHERE ${where.sql} ORDER BY ${order} LIMIT $${params.length + 1}`
+    plans.push((limit) =>
+      rowsPlan(
+        object,
+        listProjection(object),
+        tail,
+        [...params, String(limit)],
+        known,
+        false,
+        includes
+      )
+    )
+  }
+  return { limit: query.limit, plans }
+}
+
 function buildObjectPlan(
   object: RuntimeObject,
   query: ObjectQuery,
@@ -1101,7 +1181,7 @@ function buildObjectPlan(
   if (query.offset !== undefined) {
     tail += ` OFFSET ${bind(String(query.offset))}`
   }
-  return rowsPlan(
+  const plan = rowsPlan(
     object,
     listProjection(object),
     tail,
@@ -1110,6 +1190,8 @@ function buildObjectPlan(
     false,
     includes
   )
+  const passes = pagePasses(object, query, columns, known, includes)
+  return passes === undefined ? plan : { ...plan, passes }
 }
 
 /** `known` плану, коли епоха бази транзакції — його епоха й не `NULL`. */
@@ -1588,6 +1670,22 @@ export type ReadStatementRunner = (
   object: ReadTarget
 ) => Promise<readonly Record<string, unknown>[]>
 
+/** Рядки проходів: наступний іде, лише коли сторінка ще не повна. */
+async function passRows(
+  target: ReadTarget,
+  { limit, plans }: PagePasses,
+  run: ReadStatementRunner,
+  dbEpoch: string | null
+): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = []
+  for (const plan of plans) {
+    if (rows.length >= limit) break
+    const pass = plan(limit - rows.length)
+    rows.push(...(await run(renderKnown(pass, dbEpoch), target)))
+  }
+  return rows
+}
+
 /**
  * Executes a plan through `run` — the first statement, rendered for the
  * transaction's database epoch `dbEpoch` ({@link renderKnown}), then one
@@ -1597,15 +1695,21 @@ export type ReadStatementRunner = (
  * statement, its rows decoded strictly by the source columns. Throws what `run` throws, and on a row of
  * the wrong shape (a marker the statement could not answer among them, a
  * register value outside the catalog); the caller maps the latter to
- * `command.internal`.
+ * `command.internal`. `inPasses` reads a page by `plan.passes` when it has them:
+ * only for a transaction with one snapshot, where a row cannot move between the
+ * statements.
  */
 export async function executeRead(
   target: ReadTarget,
   plan: ReadPlan,
   run: ReadStatementRunner,
-  dbEpoch: string | null
+  dbEpoch: string | null,
+  inPasses = false
 ): Promise<ReadPartValue | { error: CommandError }> {
-  const rows = await run(renderKnown(plan, dbEpoch), target)
+  const rows =
+    inPasses && plan.passes !== undefined
+      ? await passRows(target, plan.passes, run, dbEpoch)
+      : await run(renderKnown(plan, dbEpoch), target)
   if (plan.groups !== undefined) return groupsResult(target, plan.groups, rows)
   if (isRegister(target)) return sourceResult(plan, rows)
   const object = target

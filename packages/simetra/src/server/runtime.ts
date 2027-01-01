@@ -1811,7 +1811,8 @@ function deepFreeze<T>(value: T): T {
 type RightsEntry = { index: number; rights: ReadRightsPart }
 /** Частина пакета після перевірки: запит із планом чи знімок прав. */
 type PlannedPart =
-  RightsEntry | { index: number; object: ReadTarget; plan: ReadPlan }
+  | RightsEntry
+  | { index: number; object: ReadTarget; plan: ReadPlan; inPasses: boolean }
 
 const TIMEOUT: CommandError = { code: "command.timeout" }
 const INTERNAL: CommandError = { code: "command.internal" }
@@ -1889,7 +1890,7 @@ async function readParts(
       items[index] = { ok: false, error: prepared.error }
       return
     }
-    planned.push({ index, ...prepared })
+    planned.push({ index, ...prepared, inPasses: false })
     statements += 1 + (prepared.plan.include?.length ?? 0)
   })
   // Межа — за найбільшим числом операторів: ціль `include` без id оператора
@@ -1901,6 +1902,15 @@ async function readParts(
     })
   }
   if (planned.length === 0) return { epoch: null, items }
+  // Другий прохід сторінки — понад межу не відмова: така частина лишає один
+  // оператор.
+  for (const entry of planned) {
+    if ("rights" in entry || entry.plan.passes === undefined) continue
+    const extra = Math.max(entry.plan.passes.plans.length - 1, 0)
+    if (statements + extra > READ_BATCH_STATEMENTS_MAX) continue
+    statements += extra
+    entry.inPasses = true
+  }
   // Невиконаним частинам, починаючи з `from`-ї з плану, — `error`.
   const rest = (from: number, error: CommandError) => {
     for (const { index } of planned.slice(from)) {
@@ -1973,9 +1983,9 @@ async function readParts(
             }
             continue
           }
-          const { object, plan } = entry
+          const { object, plan, inPasses } = entry
           // Рядки декодуються до `COMMIT`: з них оператор `include` бере id.
-          const value = await executeRead(object, plan, run, epoch)
+          const value = await executeRead(object, plan, run, epoch, inPasses)
           // Відмова частини без бази (`tabular-too-large`) транзакції не рве.
           if ("error" in value) {
             items[index] = { ok: false, error: value.error }

@@ -1,6 +1,7 @@
 import type { Filter, ObjectFilter, RuntimeAttribute } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
+  filterWhereNull,
   renderFilter,
   topLevelParentEq,
   type FilterColumn,
@@ -341,5 +342,56 @@ describe("topLevelParentEq", () => {
     ["no filter", undefined, undefined],
   ])("%s", (_, filter, expected) => {
     expect(topLevelParentEq(filter, "owner")).toBe(expected)
+  })
+})
+
+describe("filterWhereNull", () => {
+  const gt = cond("count", "gt", 5)
+  const empty = cond("count", "isNull")
+  const other = cond("code", "eq", "A")
+  const third = cond("note", "eq", "B")
+
+  // Третя й четверта колонки — що лишається для рядків, де `count` порожній і де ні.
+  it.each<
+    [string, ObjectFilter, ObjectFilter | boolean, ObjectFilter | boolean]
+  >([
+    ["another field stays", other, other, other],
+    ["a comparison", gt, false, gt],
+    // «Невідомо» під `not` лишається «невідомо»: порожній рядок не підходить.
+    ["not over a comparison", { not: gt }, false, { not: gt }],
+    ["a double not", { not: { not: gt } }, false, { not: { not: gt } }],
+    ["isNull", empty, true, false],
+    ["not isNull", { not: empty }, false, true],
+    [
+      "and with another field",
+      { and: [other, gt] },
+      false,
+      { and: [other, gt] },
+    ],
+    [
+      "and with isNull",
+      { and: [other, third, empty] },
+      { and: [other, third] },
+      false,
+    ],
+    ["or with another field", { or: [gt, other] }, other, { or: [gt, other] }],
+    ["or with isNull", { or: [gt, empty] }, true, gt],
+    // `NOT (невідомо AND x)` — «так», коли x — «ні».
+    [
+      "not over and",
+      { not: { and: [gt, other] } },
+      { not: other },
+      { not: { and: [gt, other] } },
+    ],
+    [
+      "not over or",
+      { not: { or: [gt, other] } },
+      false,
+      { not: { or: [gt, other] } },
+    ],
+    ["a contradiction", { and: [empty, gt] }, false, false],
+  ])("%s", (_, filter, whereNull, whereNot) => {
+    expect(filterWhereNull(filter, "count", true)).toEqual(whereNull)
+    expect(filterWhereNull(filter, "count", false)).toEqual(whereNot)
   })
 })

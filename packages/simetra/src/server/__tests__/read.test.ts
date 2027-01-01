@@ -1552,3 +1552,276 @@ describe("groups of an object", () => {
     )
   })
 })
+
+describe("a page in passes", () => {
+  const PAGED = { kind: "Catalog" as const, name: "Paged" }
+  const paged = runtimeObjectSchema.parse({
+    ...sample,
+    id: "00000000-0000-4000-8000-000000000019",
+    name: "Paged",
+    table: { schema: "public", name: "paged" },
+    attributes: [
+      attributeOf("code"),
+      { ...attributeOf("count"), castType: "integer" },
+      { ...attributeOf("small"), notNull: true },
+      attributeOf("status"),
+    ],
+  })
+  const pagedCatalog = runtimeCatalogSchema.parse({
+    ...catalog,
+    objects: [paged],
+  })
+  const EPOCH = "a".repeat(64)
+  const known = { epoch: EPOCH, keys: [OTHER], versions: ["3"] }
+  const last = [
+    { attribute: "count", direction: "desc", nulls: "last" },
+    { attribute: "ref", direction: "desc" },
+  ]
+  const first = [
+    { attribute: "count", direction: "asc", nulls: "first" },
+    { attribute: "ref", direction: "asc" },
+  ]
+  const prepare = (query: object, withKnown?: unknown) =>
+    prepareRead(pagedCatalog, { object: PAGED, limit: 3, ...query }, withKnown)
+  const planOf = (query: object, withKnown?: unknown) => {
+    const prepared = prepare(query, withKnown)
+    if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
+    return prepared
+  }
+  const rowOf = (n: number) => ({
+    row: JSON.stringify({
+      id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      version: n,
+    }),
+  })
+  /** Виконує сторінку проходами: відповіді по черзі, оператори — без проєкції. */
+  async function run(query: object, answers: number[][], inPasses = true) {
+    const { object: target, plan } = planOf(query)
+    const calls: { tail: string; params: unknown[] }[] = []
+    const result = await executeRead(
+      target,
+      plan,
+      ({ text, params }) => {
+        calls.push({ tail: text.split('"public"."paged" t')[1]!, params })
+        return Promise.resolve((answers.shift() ?? []).map(rowOf))
+      },
+      null,
+      inPasses
+    )
+    if (!("rows" in result)) throw new Error("not rows")
+    return {
+      calls,
+      versions: result.rows.map((r) => (r as { version: number }).version),
+    }
+  }
+  const VALUES = ` WHERE NOT (t."count_col" IS NULL)`
+  const NULLS = ` WHERE t."count_col" IS NULL`
+  const DOWN = ` ORDER BY t."count_col" DESC, t."id" DESC LIMIT $1`
+  const UP = ` ORDER BY t."count_col", t."id" LIMIT $1`
+
+  it("reads the values, then the empty ones for the rest of the page", async () => {
+    expect(await run({ orderBy: last }, [[7, 5], [9]])).toEqual({
+      calls: [
+        { tail: VALUES + DOWN, params: ["3"] },
+        { tail: NULLS + DOWN, params: ["1"] },
+      ],
+      versions: [7, 5, 9],
+    })
+  })
+
+  it("reads the empty ones first in the mirrored order", async () => {
+    expect(await run({ orderBy: first }, [[9], [5, 7]])).toEqual({
+      calls: [
+        { tail: NULLS + UP, params: ["3"] },
+        { tail: VALUES + UP, params: ["2"] },
+      ],
+      versions: [9, 5, 7],
+    })
+  })
+
+  it("sends no second statement when the first fills the page", async () => {
+    const { calls, versions } = await run({ orderBy: last }, [[7, 5, 3], [9]])
+    expect(calls).toHaveLength(1)
+    expect(versions).toEqual([7, 5, 3])
+  })
+
+  it("narrows the condition of each pass and keeps its parameters apart", async () => {
+    const where = {
+      and: [
+        { attribute: "code", op: "eq", value: "A" },
+        {
+          or: [
+            { attribute: "count", op: "lt", value: 5 },
+            { attribute: "count", op: "isNull" },
+          ],
+        },
+      ],
+    }
+    const order = ` ORDER BY t."count_col" DESC, t."id" DESC LIMIT`
+    expect((await run({ orderBy: last, where }, [[4], []])).calls).toEqual([
+      {
+        tail: ` WHERE ((t."code_col" = $1::text AND t."count_col" < $2::integer) AND NOT (t."count_col" IS NULL))${order} $3`,
+        params: ["A", "5", "3"],
+      },
+      {
+        tail: ` WHERE (t."code_col" = $1::text AND t."count_col" IS NULL)${order} $2`,
+        params: ["A", "2"],
+      },
+    ])
+  })
+
+  it.each<[string, object, string[]]>([
+    [
+      "only values can match",
+      { not: { attribute: "count", op: "gt", value: 5 } },
+      [
+        ` WHERE (NOT (t."count_col" > $1::integer) AND NOT (t."count_col" IS NULL)) ORDER BY t."count_col" DESC, t."id" DESC LIMIT $2`,
+      ],
+    ],
+    [
+      "only empty ones can match",
+      { attribute: "count", op: "isNull" },
+      [NULLS + DOWN],
+    ],
+    [
+      "nothing can match",
+      {
+        and: [
+          { attribute: "count", op: "isNull" },
+          { attribute: "count", op: "eq", value: 1 },
+        ],
+      },
+      [],
+    ],
+  ])(
+    "a pass that can hold no row sends nothing: %s",
+    async (_, where, tails) => {
+      const { calls } = await run({ orderBy: last, where }, [])
+      expect(calls.map((c) => c.tail)).toEqual(tails)
+    }
+  )
+
+  it("stays one statement unless the caller asks for passes", async () => {
+    expect(await run({ orderBy: last }, [[7, 5], [9]], false)).toEqual({
+      calls: [
+        {
+          tail: ` ORDER BY t."count_col" DESC NULLS LAST, t."id" DESC LIMIT $1`,
+          params: ["3"],
+        },
+      ],
+      versions: [7, 5],
+    })
+  })
+
+  const key = (direction: string) => ({ attribute: "ref", direction })
+  it.each<[string, object]>([
+    ["the default order", {}],
+    [
+      "a field that is never empty",
+      { orderBy: [{ ...last[0], attribute: "small" }, key("desc")] },
+    ],
+    [
+      "an enumeration",
+      { orderBy: [{ ...last[0], attribute: "status" }, key("desc")] },
+    ],
+    [
+      "the place the index gives, desc",
+      { orderBy: [{ ...last[0], nulls: "first" }, key("desc")] },
+    ],
+    [
+      "the place the index gives, asc",
+      { orderBy: [{ ...first[0], nulls: "last" }, key("asc")] },
+    ],
+    [
+      "no named place",
+      { orderBy: [{ attribute: "count", direction: "desc" }, key("desc")] },
+    ],
+    ["the key not named", { orderBy: [last[0]] }],
+    ["the key in the other direction", { orderBy: [last[0], key("asc")] }],
+    [
+      "two fields",
+      {
+        orderBy: [
+          last[0],
+          { attribute: "code", direction: "desc" },
+          key("desc"),
+        ],
+      },
+    ],
+    ["an offset", { orderBy: last, offset: 0 }],
+  ])("has no passes: %s", (_, query) => {
+    expect(planOf(query).plan.passes).toBeUndefined()
+  })
+
+  it("refuses by the whole condition, also in a part a pass drops", () => {
+    expect(
+      prepare({
+        orderBy: last,
+        where: {
+          and: [
+            { attribute: "count", op: "isNull" },
+            {
+              or: [
+                { attribute: "count", op: "isNull" },
+                { attribute: "code", op: "eq", value: null },
+              ],
+            },
+          ],
+        },
+      })
+    ).toMatchObject({
+      error: {
+        code: "command.invalid",
+        path: "where.and.1.or.1.value",
+        reason: "use-isNull",
+      },
+    })
+  })
+
+  it("renders known in every pass, its arrays after the limit", () => {
+    const { passes } = planOf({ orderBy: last }, known).plan
+    const statements = passes!.plans.map((pass) => renderKnown(pass(2), EPOCH))
+    expect(statements.map((s) => s.params)).toEqual([
+      ["2", `{${OTHER}}`, "{3}"],
+      ["2", `{${OTHER}}`, "{3}"],
+    ])
+    for (const { text } of statements) {
+      expect(text).toContain("unnest($2::uuid[], $3::bigint[])")
+      expect(text).toMatch(/ LIMIT \$1$/)
+    }
+  })
+
+  it("reads an include target once, over the rows of both passes", async () => {
+    const R1 = "77777777-7777-4777-8777-777777777777"
+    const R2 = "88888888-8888-4888-8888-888888888888"
+    const prepared = prepareRead(catalog, {
+      object: LINK,
+      include: ["region"],
+      orderBy: [
+        { attribute: "code", direction: "desc", nulls: "last" },
+        key("desc"),
+      ],
+      limit: 5,
+    })
+    if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
+    const answers = [R1, R2].map((region_id) => [
+      { row: JSON.stringify({ id: ID, version: 1, region_id }) },
+    ])
+    const calls: [string, unknown[]][] = []
+    await executeRead(
+      prepared.object,
+      prepared.plan,
+      ({ params }, target) => {
+        calls.push([target.name, params])
+        return Promise.resolve(answers.shift() ?? [])
+      },
+      null,
+      true
+    )
+    expect(calls).toEqual([
+      ["Link", ["5"]],
+      ["Link", ["4"]],
+      ["Region", [R1, R2]],
+    ])
+  })
+})

@@ -329,6 +329,43 @@ export function renderFilter(
 }
 
 /**
+ * What a filter says of the rows where `attribute` is NULL (`isNull`) or is not:
+ * a filter that accepts the same of those rows, `true` — all of them, `false` —
+ * none. The filter is already checked: {@link renderFilter} refuses by the
+ * whole tree, this drops a part of it.
+ */
+// Порівняння з порожнім полем — «невідомо», а не «ні»: `NOT` над ним рядка теж
+// не приймає. Окремого вузла для «невідомо» немає: лист стає тією сталою, за
+// якої корінь рядка не прийме, — `false` під парним числом `not`, `true` під
+// непарним. `positive` — ця парність.
+export function filterWhereNull(
+  filter: ObjectFilter,
+  attribute: string,
+  isNull: boolean,
+  positive = true
+): ObjectFilter | boolean {
+  if ("not" in filter) {
+    const inner = filterWhereNull(filter.not, attribute, isNull, !positive)
+    return typeof inner === "boolean" ? !inner : { not: inner }
+  }
+  if ("and" in filter || "or" in filter) {
+    const conjunction = "and" in filter
+    const nodes = (conjunction ? filter.and : filter.or).map((child) =>
+      filterWhereNull(child, attribute, isNull, positive)
+    )
+    // Стала, що вирішує вузол сама: `false` в `and`, `true` в `or`.
+    if (nodes.includes(!conjunction)) return !conjunction
+    const rest = nodes.filter((n) => typeof n !== "boolean")
+    if (rest.length === 0) return conjunction
+    if (rest.length === 1) return rest[0]!
+    return conjunction ? { and: rest } : { or: rest }
+  }
+  if (filter.attribute !== attribute) return filter
+  if (filter.op === "isNull") return isNull
+  return isNull ? !positive : filter
+}
+
+/**
  * The owner id of a top-level `<parent> eq <id>` conjunct: the filter itself
  * or a direct operand of the root `and`. Під `or`, `not` чи `in` власник не
  * один, тож `undefined`.
