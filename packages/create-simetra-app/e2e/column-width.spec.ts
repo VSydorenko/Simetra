@@ -207,7 +207,9 @@ test("Escape undoes a drag, an arrow moves the border, a double click fits it", 
         const area = page.locator("[data-scroll]").first()
         await expect
           .poll(async () => {
-            await area.evaluate((node) => node.scrollBy({ top: 200 }))
+            await area.evaluate((node) =>
+              node.scrollBy({ top: node.clientHeight })
+            )
             return last.count()
           })
           .toBe(1)
@@ -269,7 +271,7 @@ test("a register keeps the width of its column the same way", async ({
     values: { description: "Width of a price" },
   })
   await app.query(
-    "INSERT INTO app.product_prices (product_id, period, price) VALUES ($1, '2026-01-10', 10)",
+    "INSERT INTO app.product_prices (product_id, period, price) VALUES ($1, '2026-01-10', 10), ($1, '2026-02-10', 7171171171711.17)",
     [product]
   )
   try {
@@ -297,6 +299,24 @@ test("a register keeps the width of its column the same way", async ({
         await expect.poll(() => kept(app)).toEqual([[width]])
         expect(await boxes(page)).toEqual(during)
         expect(await reloaded(page, url, "product")).toEqual([width, width])
+
+        // Полотно не знає цифр однакової ширини, якими таблиця показує числа.
+        // Самої клітинки шапки не питаємо: ручка за її краєм навмисне
+        const cut = () =>
+          page
+            .locator(
+              ".simetra-list__row > [data-numeric], [data-column] .simetra-sort__title, [data-column] .simetra-list__column-title"
+            )
+            .evaluateAll(
+              (cells) =>
+                cells.filter((cell) => cell.scrollWidth > cell.clientWidth)
+                  .length
+            )
+        const grip = handle(page, "price")
+        for (let step = 0; step < 2; step++) await grip.press("Shift+ArrowLeft")
+        expect(await cut()).toBeGreaterThan(0)
+        await grip.dblclick()
+        await expect.poll(cut).toBe(0)
       }
     )
   } finally {
