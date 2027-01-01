@@ -750,7 +750,6 @@ it("judges old rules of every kind against the desired state", async () => {
             { id: "id", note: "id::text" },
             { order: [{ column: "line_no", direction: "asc" }] }
           ),
-          // `NOT NULL` коду тримав би й опис, якби читав його
           ...["rates", "tariffs"].map((name) =>
             moved(name, { id: "id", code: "code", description: "id::text" })
           ),
