@@ -329,7 +329,7 @@ const planDeferred = (
     type: column.type,
   }))
 
-function planData(
+export function planData(
   file: string,
   artifact: PlanArtifact,
   model: CompiledModel,

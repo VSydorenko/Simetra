@@ -5,10 +5,11 @@ import {
   type GroupRules,
   type LostRule,
   type PermissionItem,
+  type PlanArtifact,
 } from "simetra/schema"
 import { describe, expect, it } from "vitest"
 import { formatDiagnostics, informationLines, renderPlan } from "../io/report"
-import type { PlanData } from "../tools/apply-tools"
+import { planData, type PlanData } from "../tools/apply-tools"
 
 const call = (name: string, unit: string) =>
   diagnostic("sql.closed-function-call", "sql/app/calls.sql", "", {
@@ -132,6 +133,31 @@ describe("old rules of a moved group in the plan", () => {
     expect(text).not.toContain("for information")
   })
 
+  it("prints one trigger of two tables once, with a line under each item", () => {
+    const trigger = (table: string): LostRule => ({
+      schema: "app",
+      table,
+      kind: "trigger",
+      name: `${table}_touch`,
+      consequence: "reactionLost",
+      reaction: "app.touch",
+      definition: `CREATE TRIGGER ${table}_touch BEFORE UPDATE ON app.${table} FOR EACH ROW EXECUTE FUNCTION app.touch()`,
+    })
+    const rules = [trigger("goods"), trigger("rates")]
+    const lines = plan(removalItems(rules), groupRules(rules))
+    const header = lines.indexOf(`  ${LOST_RULES_HEADER}`)
+    expect(lines[header + 1]).toMatch(/^ {2}The same trigger on 2 tables /)
+    const pointer = (table: string) =>
+      `    app.touch is no longer called: trigger ${table}_touch goes (the same trigger as above).`
+    expect(lines.slice(header + 2, header + 6)).toEqual([
+      "  remove:app.goods (needs allow: remove:app.goods)",
+      pointer("goods"),
+      "  remove:app.rates (needs allow: remove:app.rates)",
+      pointer("rates"),
+    ])
+    expect(lines.join("\n").match(/CREATE TRIGGER/g)).toHaveLength(1)
+  })
+
   it("has no heading of information without rows", () => {
     expect(informationLines([])).toEqual([])
     expect(informationLines(["x: 1"])).toEqual([
@@ -139,4 +165,23 @@ describe("old rules of a moved group in the plan", () => {
       "  x: 1",
     ])
   })
+})
+
+it("carries the old rules of a group in the plan data, and no key without a group", () => {
+  const data = (rules: GroupRules | null) =>
+    planData(
+      "plans/a.plan.json",
+      {
+        promotion: null,
+        steps: [],
+        groupRows: null,
+        groupRules: rules,
+      } as unknown as PlanArtifact,
+      {} as Parameters<typeof planData>[2],
+      {} as PlanData["rightsOrphans"],
+      []
+    )
+  const rules = groupRules([lost("goods")])
+  expect(data(rules).groupRules).toEqual(rules)
+  expect(data(null)).not.toHaveProperty("groupRules")
 })
