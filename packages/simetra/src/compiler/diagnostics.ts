@@ -465,6 +465,7 @@ export const COMPILER_RULES = [
   "apply.copy-server-differs",
   "apply.copy-database-differs",
   "apply.copy-extension-missing",
+  "apply.copy-extension-differs",
   "apply.copy-schema-usage",
   "apply.copy-role",
   "apply.copy-role-attributes",

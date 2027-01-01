@@ -260,6 +260,44 @@ it("names a missing extension, another collation and a missing right in one answ
   expect(maker.calls).toBe(0)
 }, 60_000)
 
+it.each([
+  ["an older version in another schema", "schema elsewhere version '1.6'"],
+  ["a newer version with no way back", "schema extensions version '1.8'"],
+])(
+  "names an extension of %s, and its commands make it the one of the target",
+  async (_, made) => {
+    // Версія не типова: до неї є шлях від старішої й немає від новішої
+    await query(
+      asSuperuser(target),
+      "create extension hstore schema extensions version '1.7'"
+    )
+    try {
+      await copyOf(async (copy, su) => {
+        await query(
+          su,
+          `create schema elsewhere; drop extension hstore; create extension hstore ${made}`
+        )
+        const r = await rehearse(copy)
+        expect(found(r)).toEqual([["apply.copy-extension-differs", "hstore"]])
+        const [, schema, version] = /^schema (\w+) version '(.+)'$/.exec(made)!
+        const { message, hint } = r.diagnostics[0]!
+        expect(message).toContain(
+          `${version} in the schema ${schema} on the copy`
+        )
+        expect(message).toContain("1.7 in the schema extensions on the target")
+        await query(su, /`([^`]+;)`/.exec(hint!)![1]!)
+        // Далі переліку спиняє вже доказ двигуна: план цього розширення не знає
+        expect(found(await rehearse(copy)).map(([code]) => code)).toEqual([
+          "apply.rehearsal-proof-failed",
+        ])
+      })
+    } finally {
+      await query(asSuperuser(target), "drop extension hstore")
+    }
+  },
+  60_000
+)
+
 it("gives a command that makes the database of the target when only the locale differs", async () => {
   const { encoding, collate, ctype, localeProvider, locale } = artifact.server
   expect(localeProvider).toBe("i")

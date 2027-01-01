@@ -3914,6 +3914,15 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       return `Run on the copy as a superuser: \`${create}CREATE EXTENSION ${quoteIdent(String(p.extension))} SCHEMA ${schema} VERSION '${p.version}';\`. If the server does not offer the extension (pg_available_extensions), install its package first.`
     }),
   },
+  "apply.copy-extension-differs": {
+    message: (p) =>
+      `The extension ${p.extension} is ${p.copyVersion} in the schema ${p.copySchema} on the copy, and ${p.version} in the schema ${p.schema} on the target. Its functions must be the same ones under the same names, or the rehearsal runs other code than the apply`,
+    hint: copyFix((p) =>
+      p.commands === undefined
+        ? `pg_dump does not write the version of an extension, so the copy got the default one of its server, and that server does not offer ${p.version}. Make the copy on a server with the same set of extensions as the target.`
+        : `pg_dump does not write the version of an extension, so the copy got the default one of its server. Run on the copy as a superuser: \`${p.commands}\`. If DROP EXTENSION refuses because of objects that use the extension, make the copy again and create the extension at this version and in this schema before the restore.`
+    ),
+  },
   "apply.copy-schema-usage": {
     message: (p) =>
       `The role of the plan, ${p.role}, may not use the schema ${p.schema} on the copy, and on the target it may. The plan calls functions of the extensions in that schema, so the copy must give the same right`,

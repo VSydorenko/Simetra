@@ -1,4 +1,5 @@
 import type { DiagnosticParams, RuleCode } from "simetra/compiler"
+import { quoteIdent } from "simetra/model"
 import type { EngineDiagnostic } from "../engine"
 import type { PlanArtifact } from "./artifact"
 import { applyDiagnostic } from "./diagnostic"
@@ -59,7 +60,16 @@ export interface CopyFacts {
   /** `undefined` — the role of the session may not read the ledger. */
   ledgerHead: string | null | undefined
   fingerprint: CatalogFingerprint
-  extensions: { name: string; version: string; schema: string }[]
+  extensions: {
+    name: string
+    version: string
+    schema: string
+    relocatable: boolean
+    /** Versions the server can install. */
+    offered: string[]
+    /** Versions `ALTER EXTENSION … UPDATE` reaches from the installed one. */
+    updates: string[]
+  }[]
   /** Whether the server offers `plpgsql_check`. */
   checkOffered: boolean
   /** Schemas the role of the plan may use. */
@@ -94,7 +104,15 @@ async function readCopyFacts(
     ledgerHead: await readableLedgerHead(tx),
     fingerprint: await readFingerprint(tx, plan.scope),
     extensions: await tx.query(
-      `SELECT e.extname::text AS name, e.extversion AS version, n.nspname::text AS schema
+      // Без файлів розширення на сервері перелік його шляхів — помилка
+      `SELECT e.extname::text AS name, e.extversion AS version, n.nspname::text AS schema,
+              e.extrelocatable AS relocatable,
+              ARRAY(SELECT v.version FROM pg_catalog.pg_available_extension_versions v
+                     WHERE v.name = e.extname) AS offered,
+              CASE WHEN EXISTS (SELECT FROM pg_catalog.pg_available_extensions a WHERE a.name = e.extname)
+                   THEN ARRAY(SELECT p.target FROM pg_catalog.pg_extension_update_paths(e.extname) p
+                               WHERE p.source = e.extversion AND p.path IS NOT NULL)
+                   ELSE '{}' END AS updates
          FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
         ORDER BY e.extname`
     ),
@@ -264,6 +282,45 @@ const databaseOptions = (s: ServerFacts): string =>
 const roleAttributes = (r: NonNullable<CopyFacts["planRole"]>): string =>
   `${r.superuser ? "" : "NO"}SUPERUSER ${r.bypassrls ? "" : "NO"}BYPASSRLS`
 
+type CopyExtension = CopyFacts["extensions"][number]
+
+/**
+ * Команди, що роблять розширення копії таким, як на цілі; `null` — сервер копії
+ * такої версії не має.
+ */
+function extensionFix(
+  target: CopyExtension,
+  copy: CopyExtension
+): string | null {
+  const name = quoteIdent(target.name)
+  const schema = quoteIdent(target.schema)
+  const moves = target.schema !== copy.schema
+  const create =
+    // Схему `pg_catalog` Postgres не створює навіть з IF NOT EXISTS
+    moves && target.schema !== "pg_catalog"
+      ? [`CREATE SCHEMA IF NOT EXISTS ${schema};`]
+      : []
+  const current = target.version === copy.version
+  if (
+    (current || copy.updates.includes(target.version)) &&
+    (!moves || copy.relocatable)
+  )
+    return [
+      ...create,
+      ...(current
+        ? []
+        : [`ALTER EXTENSION ${name} UPDATE TO ${literal(target.version)};`]),
+      ...(moves ? [`ALTER EXTENSION ${name} SET SCHEMA ${schema};`] : []),
+    ].join(" ")
+  return copy.offered.includes(target.version)
+    ? [
+        ...create,
+        `DROP EXTENSION ${name};`,
+        `CREATE EXTENSION ${name} SCHEMA ${schema} VERSION ${literal(target.version)};`,
+      ].join(" ")
+    : null
+}
+
 /** Скільки замків уміщає таблиця замків сервера. */
 const slots = (l: LockLimits): number =>
   l.max_connections + l.max_prepared_transactions
@@ -307,14 +364,22 @@ export function copyDifferences(
         : {}),
     })
 
-  const installed = new Set(copy.extensions.map((e) => e.name))
-  for (const { name, version, schema } of target.extensions)
-    if (!installed.has(name))
-      differs("apply.copy-extension-missing", {
-        extension: name,
-        version,
-        schema,
+  const installed = new Map(copy.extensions.map((e) => [e.name, e]))
+  for (const extension of target.extensions) {
+    const { name, version, schema } = extension
+    const own = installed.get(name)
+    const params = { extension: name, version, schema }
+    if (own === undefined) differs("apply.copy-extension-missing", params)
+    else if (own.version !== version || own.schema !== schema) {
+      const commands = extensionFix(extension, own)
+      differs("apply.copy-extension-differs", {
+        ...params,
+        copyVersion: own.version,
+        copySchema: own.schema,
+        ...(commands === null ? {} : { commands }),
       })
+    }
+  }
   // Ціль бере його тимчасово, тож серед її розширень його немає
   if (
     plan.plpgsqlCheck === "transient" &&

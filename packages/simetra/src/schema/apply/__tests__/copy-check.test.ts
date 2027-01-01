@@ -20,6 +20,17 @@ const catalog = (...changed: FingerprintSection[]): CatalogFingerprint => ({
     FINGERPRINT_SECTIONS.map((s) => [s, changed.includes(s) ? "other" : "same"])
   ) as Record<FingerprintSection, string>,
 })
+const extension = (
+  over: Partial<CopyFacts["extensions"][number]> = {}
+): CopyFacts["extensions"][number] => ({
+  name: "pg_trgm",
+  version: "1.6",
+  schema: "extensions",
+  relocatable: true,
+  offered: ["1.5", "1.6"],
+  updates: [],
+  ...over,
+})
 const facts = (over: Partial<CopyFacts> = {}): CopyFacts => ({
   server: {
     major: 17,
@@ -34,7 +45,7 @@ const facts = (over: Partial<CopyFacts> = {}): CopyFacts => ({
   planRole: { superuser: false, bypassrls: true },
   ledgerHead: "a",
   fingerprint: catalog(),
-  extensions: [{ name: "pg_trgm", version: "1.6", schema: "extensions" }],
+  extensions: [extension()],
   checkOffered: true,
   usableSchemas: ["extensions"],
   lockLimits: {
@@ -131,14 +142,43 @@ describe("the differences of a copy", () => {
     expect(differences({ planRole: null })).toEqual([])
   })
 
+  it.each([
+    [
+      { version: "1.5", updates: ["1.6"] },
+      "ALTER EXTENSION pg_trgm UPDATE TO '1.6';",
+    ],
+    [
+      { schema: "public" },
+      "CREATE SCHEMA IF NOT EXISTS extensions; ALTER EXTENSION pg_trgm SET SCHEMA extensions;",
+    ],
+    [
+      { schema: "public", relocatable: false },
+      "CREATE SCHEMA IF NOT EXISTS extensions; DROP EXTENSION pg_trgm; CREATE EXTENSION pg_trgm SCHEMA extensions VERSION '1.6';",
+    ],
+    [
+      { version: "1.7" },
+      "DROP EXTENSION pg_trgm; CREATE EXTENSION pg_trgm SCHEMA extensions VERSION '1.6';",
+    ],
+    [{ version: "1.7", offered: ["1.7"] }, undefined],
+  ])(
+    "compares the version and the schema of an extension: %j",
+    (own, commands) => {
+      const found = differences({ extensions: [extension(own)] })
+      expect(found.map((d) => [d.code, d.params!.commands])).toEqual([
+        ["apply.copy-extension-differs", commands],
+      ])
+      expect(hint(found[0]!)).toContain(
+        commands ?? "on a server with the same set of extensions"
+      )
+    }
+  )
+
   it("creates no schema for an extension in pg_catalog", () => {
     const [found] = differences(
       { extensions: [] },
       {
         target: facts({
-          extensions: [
-            { name: "pg_cron", version: "1.6", schema: "pg_catalog" },
-          ],
+          extensions: [extension({ name: "pg_cron", schema: "pg_catalog" })],
         }),
       }
     )
