@@ -47,8 +47,13 @@ export const heldStandConsumer = (url: () => string, label: string) =>
       await use(loginUrl(url(), name, password))
     } finally {
       try {
+        // Споживач тримає замки таблиць outbox і після обриву підключається знову:
+        // `DROP OWNED` дістав би взаємне блокування. Тож спершу закрити вхід і
+        // дочекатися кінця кожного з'єднання
+        if (created >= 2)
+          await su.query(`ALTER ROLE ${quoteIdent(name)} NOLOGIN`)
         await su.query(
-          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1",
+          "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = $1",
           [name]
         )
         // Гранти й політики групи — у базі цілі: без них роль видаляється

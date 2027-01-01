@@ -207,6 +207,7 @@ export async function invoke<D>(
             ? { allowRightsWrite: o.allowRightsWrite === true }
             : {}),
           ...(o.baseline === undefined ? {} : { baseline: o.baseline }),
+          ...(o.signal === undefined ? {} : { signal: o.signal }),
         },
         parsed.data
       )
