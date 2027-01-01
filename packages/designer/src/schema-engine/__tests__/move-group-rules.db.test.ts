@@ -61,7 +61,7 @@ const types = {
     physicalName: "stage",
     values: ["a", "b"],
   },
-  "sql/app/types.sql": `CREATE DOMAIN app.word AS text COLLATE "C" CONSTRAINT word_check CHECK (VALUE <> 'є VALUE'::text);
+  "sql/app/types.sql": `CREATE DOMAIN app.word AS text COLLATE "C" CONSTRAINT word_check CHECK ('є VALUE'::text <> VALUE);
 CREATE DOMAIN app.label AS app.word NOT NULL CONSTRAINT label_check CHECK (pg_catalog.length(VALUE) > 2 AND VALUE <> 'VALUE'::text);`,
 }
 const models = async () => ({
@@ -292,9 +292,9 @@ it("replays every old rule on the new types and leaves the copy as it was", asyn
       "label: label.label_check": same(
         check("((length(status) > 2) AND (status <> 'VALUE'::text))")
       ),
-      "label: word.word_check": same(check("(status <> 'є VALUE'::text)")),
+      "label: word.word_check": same(check("('є VALUE'::text <> status)")),
       "legacy: word.word_check": same(
-        check("(simetra_old_legacy <> 'є VALUE'::text)")
+        check("('є VALUE'::text <> simetra_old_legacy)")
       ),
     })
 
@@ -394,7 +394,7 @@ it("replays every old rule on the new types and leaves the copy as it was", asyn
           checks: [
             {
               name: "word_check",
-              definition: "CHECK ((VALUE <> 'є VALUE'::text))",
+              definition: "CHECK (('є VALUE'::text <> VALUE))",
             },
           ],
         },
