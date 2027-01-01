@@ -3649,7 +3649,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "apply.promotion-check-failed": {
     message: (p) =>
       `The row check ${p.kind}${p.rule === undefined ? "" : ` ${p.rule}`} of ${p.table} (${p.columns}) failed with SQLSTATE ${p.sqlstate}, so the rows are not checked. Rule: the group moves only when every check ran; the text of the database is not shown because it may hold row values. The transaction was rolled back`,
-    hint: "Nothing was written. Run the query that plan shows for this check to see the failing value, then correct the row or the expression of the description (an explicit cast to the type of the attribute avoids a comparison the type cannot do), plan and rehearse again.",
+    hint: (p) =>
+      `Nothing was written. ${
+        p.sqlstate === "57014"
+          ? "The check ran out of time: set a longer statementTimeoutMs, then run the same command again."
+          : p.sqlstate === "42501"
+            ? "The applying role lacks a privilege the check needs: give it the right to read the tables of the group and of its joins and to call the functions of its rules, then run the same command again."
+            : /^(40|53|55|57|58|XX)/.test(String(p.sqlstate))
+              ? "The database failed, not a row: look up the code in the PostgreSQL documentation, fix the cause on the server, then run the same command again."
+              : "Run the query that plan shows for this check to see the failing value, then correct the row or the expression of the description (an explicit cast to the type of the attribute avoids a comparison the type cannot do), plan and rehearse again."
+      }`,
   },
   "apply.preservation-failed": {
     message: (p) =>

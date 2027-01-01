@@ -59,7 +59,7 @@ const evidence: RehearsalEvidence = {
       { phase: "lock", extractMs: 0 },
       { phase: "group", extractMs: 0 },
       { phase: "targetChecks", extractMs: 0 },
-      { phase: "proof", extractMs: 12.2 },
+      { phase: "proof", extractMs: 30.2 },
       { phase: "state", extractMs: 0 },
     ],
     steps: [
@@ -145,7 +145,7 @@ describe("rehearsalReport", () => {
       { phase: "lock", ms: 7 },
       { phase: "group", ms: 20 },
       { phase: "targetChecks", ms: 1 },
-      { phase: "proof", ms: 1 + 13 },
+      { phase: "proof", ms: 1 + 31 },
       { phase: "state", ms: 0 },
     ])
     // Найдовший — максимум округлених операторів, не витяг
