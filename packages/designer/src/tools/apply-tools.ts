@@ -208,7 +208,7 @@ export interface ApplyRows {
 }
 
 export interface ApplyData {
-  /** `refused` і `failed` — лише репетиція, яку спинила звірка рядків. */
+  /** `refused` і `failed` — лише репетиція групи: чому, кажуть діагностики. */
   status: "committed" | "rolledBack" | "refused" | "failed"
   attempts: number
   /**
@@ -864,18 +864,27 @@ export const applyTool = defineTool({
         }
       }
     ).finally(() => copy?.close())
-    if (!executed.ok)
-      return refusedWith([...warnings, ...failureDiagnostics(executed)])
+    /** Відмова на копії несе й те, чого копія не мала: причина буває саме там. */
+    const refusedOnCopy = (found: Diagnostic[]) => ({
+      ...refusedWith<ApplyData>([...warnings, ...found]),
+      ...(copy === undefined
+        ? {}
+        : {
+            data: {
+              status: "refused" as const,
+              attempts: 0,
+              report: null,
+              backfills: [],
+              hostCompatibility: artifact.hostCompatibility,
+              copy: copy.about,
+            },
+          }),
+    })
+    if (!executed.ok) return refusedOnCopy(failureDiagnostics(executed))
     if ("shadowFailed" in executed.value)
-      return refusedWith([
-        ...warnings,
-        ...executed.value.shadowFailed.map(fromEngine),
-      ])
+      return refusedOnCopy(executed.value.shadowFailed.map(fromEngine))
     if ("rolesRefused" in executed.value)
-      return refusedWith([
-        ...warnings,
-        ...executed.value.rolesRefused.map(fromEngine),
-      ])
+      return refusedOnCopy(executed.value.rolesRefused.map(fromEngine))
     const outcome = executed.value.outcome
     // Діагностики тіні — у результаті, як у плані: невидалена тінь
     // (`engine.shadow-drop-failed`) не губиться між тінню й виконанням
@@ -959,7 +968,7 @@ export const applyTool = defineTool({
       case "failed":
         return {
           ...refusedWith<ApplyData>(diagnostics),
-          ...(judged.rows === undefined
+          ...(judged.rows === undefined && copy === undefined
             ? {}
             : {
                 data: {

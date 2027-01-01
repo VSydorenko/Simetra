@@ -444,7 +444,7 @@ export function renderApply(
       : d.status === "committed"
         ? `apply: committed in ${d.attempts} attempt(s)`
         : d.status !== "rolledBack"
-          ? `rehearse: ${d.status} by the row checks; the database was not changed and no rehearsal report was written`
+          ? `rehearse: ${d.status}${d.rows === undefined ? "" : " by the row checks"}; the database was not changed and no rehearsal report was written`
           : `rehearse: rolled back after ${d.attempts} attempt(s); the database was not changed; ${d.report === null ? "no rehearsal report was written" : `rehearsal report written to ${d.report}`}.${d.copy === undefined ? " The rehearsal took the plan's locks, as apply does." : ""}`
   // Заповнення (платформна спека §6.6): фактична кількість поруч із тією,
   // що показав план, — різниця означає рядки, що з'явилися після плану

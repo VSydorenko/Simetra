@@ -134,5 +134,11 @@ describe("the differences of a copy", () => {
     const [found] = differences({ extensions: [] }, { temporary: true })
     expect(hint(found!)).toContain("--copy-url-env <VAR>")
     expect(hint(found!)).not.toContain("CREATE EXTENSION")
+    // Позначка «тимчасова» не стає на місце значення самої копії
+    const [version] = differences(
+      { server: { ...facts().server, collationVersion: "150.0" } },
+      { temporary: true }
+    )
+    expect(version!.message).toContain("collationVersion is 150.0")
   })
 })

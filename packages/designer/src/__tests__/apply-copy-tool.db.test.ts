@@ -1,9 +1,11 @@
+import pg from "pg"
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
-import type { PlanArtifact } from "simetra/schema"
+import { APPLY_ADVISORY_LOCK, type PlanArtifact } from "simetra/schema"
 import { diagnostic } from "simetra/compiler"
 import { PROVIDER_API_ROLES, PROVIDER_OWNER_ROLES } from "simetra/model"
 import { withSessionOptions } from "../../../simetra/test/support"
 import { runTool } from "../cli/command"
+import { CopyServerRefused } from "../copy/server"
 import type { TargetCopy, copyTarget } from "../copy/snapshot"
 import {
   expectGone,
@@ -165,6 +167,14 @@ const found = (r: ToolResult) =>
       d.params?.part ??
       d.params?.current,
   ])
+const shownOf = (r: ToolResult) =>
+  apply.present!.text!(r.data as never, {
+    channel: "cli",
+    ok: r.ok,
+    written: r.written,
+    diagnostics: r.diagnostics,
+    report: "",
+  })!
 const copyOf = <T>(fn: (copy: string, su: string) => Promise<T>) =>
   withCopyOf(target, (url) => fn(ownerLoginOf(url), asSuperuser(url)))
 
@@ -282,16 +292,45 @@ it("rehearses on the copy, not on the target, and closes it after a refusal", as
       "apply.promotion-rows",
     ])
     expect(JSON.stringify(r.data!.rows)).toContain(UNFIT)
-    const shown = apply.present!.text!(r.data as never, {
-      channel: "cli",
-      ok: r.ok,
-      written: r.written,
-      diagnostics: r.diagnostics,
-      report: "",
-    })!
+    const shown = shownOf(r)
     expect(shown).toMatch(/^copy: temporary, made in \d+\.\d s and removed/m)
     expect(shown).toContain('"app.key", "app.token of role someone"')
   })
+}, 60_000)
+
+it("tells about the copy also when the rehearsal stops before the row checks", async () => {
+  await copyOf(async (copy, su) => {
+    // Чужий замок: до звірки рядків раннер не дійде
+    const close = temporary(copy, {
+      omittedSettings: [{ role: null, name: "app.key" }],
+    })
+    const held = new pg.Client({ connectionString: su })
+    await held.connect()
+    try {
+      await held.query(
+        `begin; select pg_advisory_xact_lock(${APPLY_ADVISORY_LOCK})`
+      )
+      const r = await rehearse()
+      expect(r.diagnostics.map((d) => d.code)).toEqual(["apply.busy"])
+      expect(r.data).toMatchObject({
+        status: "refused",
+        copy: { omittedSettings: [{ role: null, name: "app.key" }] },
+      })
+      expect(shownOf(r)).toMatch(/^rehearse: refused; /)
+    } finally {
+      await held.end()
+    }
+    expect(close).toHaveBeenCalledOnce()
+  })
+}, 60_000)
+
+it("passes on the refusal of a copy that could not be made", async () => {
+  maker.make = () =>
+    Promise.reject(new CopyServerRefused("apply.copy-docker-unavailable"))
+  const r = await rehearse()
+  expect(r.diagnostics.map((d) => d.code)).toEqual([
+    "apply.copy-docker-unavailable",
+  ])
 }, 60_000)
 
 it("closes the temporary copy when its check finds a difference or fails", async () => {

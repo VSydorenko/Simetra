@@ -364,7 +364,7 @@ const OWN_COPY_HINT =
 const copyFix =
   (fix: (p: DiagnosticParams) => string) =>
   (p: DiagnosticParams): string =>
-    p.copy === "temporary"
+    p.made === "temporary"
       ? `Nothing was written, and the temporary copy is removed. Rehearse again, because the target can change while its copy is made; if the difference stays, make a copy yourself and give its address with \`--copy-url-env <VAR>\` (\`copyUrlEnv\` in MCP).`
       : `Nothing was written. ${fix(p)} Then rehearse again.`
 

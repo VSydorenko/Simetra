@@ -222,7 +222,7 @@ export async function checkCopy(
 
 /** Поради про команди на копії не мають сенсу, коли її робила платформа. */
 const madeBy = (temporary: boolean): DiagnosticParams =>
-  temporary ? { copy: "temporary" } : {}
+  temporary ? { made: "temporary" } : {}
 
 const literal = (text: string): string => `'${text.replaceAll("'", "''")}'`
 
