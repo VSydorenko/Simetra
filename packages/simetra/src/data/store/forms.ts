@@ -2,16 +2,21 @@ import {
   CommandFailure,
   compareRows,
   compileFilter,
+  fieldInfoOfColumns,
   filterFields,
   filterFitsPages,
   filterWithinLimits,
+  listField,
   READ_LIMIT_MAX,
   type CatalogEntry,
+  type CatalogEntryAttribute,
   type CatalogIndex,
   type Filter,
   type FilterCollator,
   type FieldInfo,
+  type ForeignField,
   type MetadataRef,
+  type OrderBy,
 } from "simetra/model"
 import { count, DataError, ident, namesOf, what } from "../errors"
 import { includeSteps, type IncludeStep } from "./include"
@@ -42,6 +47,12 @@ export interface ObjectState {
   keyQueue: KeyQueue | undefined
 }
 
+/** The order fields of a list that stand beside its rows, by name. */
+export type ForeignFields = ReadonlyMap<
+  string,
+  ForeignField<CatalogEntryAttribute>
+>
+
 /** A validated view form: what every subset and handle of it shares. */
 export interface Form {
   readonly spec: ViewSpec
@@ -55,6 +66,14 @@ export interface Form {
    * the key, the order and the filter. Empty for the other forms.
    */
   readonly placeFields: readonly string[]
+  /**
+   * The fields through references the order names; each knows its `targets`, the
+   * objects whose rows the person must see. Their values are not in the rows:
+   * see `cells.ts`. Only a `window` has them.
+   */
+  readonly foreign: ForeignFields
+  /** The fields the order may name: those of the object and {@link Form.foreign}. */
+  readonly orderInfo: FieldInfo
   readonly include: readonly IncludeStep[]
   /**
    * The rows of one page of the list: of a `window`, and of a `full` over its
@@ -146,6 +165,42 @@ function pageSizeOf(ctx: FormContext, spec: ViewSpec): number {
   return pageSize as number
 }
 
+const NO_FOREIGN: ForeignFields = new Map()
+
+/**
+ * Поля порядку через посилання. Назва, яка нікуди не веде, сюди не входить: її
+ * відхиляє компаратор, як кожне невідоме поле.
+ */
+function foreignOrder(
+  index: CatalogIndex,
+  entry: CatalogEntry,
+  orderBy: OrderBy
+): ForeignFields {
+  // Без крапки шляху не буває: каталог на кожну форму списку не обходимо.
+  const paths = orderBy.filter(({ attribute }) => attribute.includes("."))
+  if (paths.length === 0) return NO_FOREIGN
+  const objects = [...index.byId.values()]
+  const fields = new Map<string, ForeignField<CatalogEntryAttribute>>()
+  for (const { attribute } of paths) {
+    const field = listField(entry, attribute, "logical", objects)
+    if ("steps" in field) fields.set(attribute, field)
+  }
+  return fields
+}
+
+/**
+ * The kind of view a list of `entry` in this order opens as, `residency` being
+ * the strategy of the object: an order through references has only the `window`.
+ * The one place that decides it, for the hooks and for a loader.
+ */
+export const listKind = (
+  index: CatalogIndex,
+  entry: CatalogEntry,
+  residency: "full" | "window",
+  orderBy: OrderBy = []
+): "full" | "window" =>
+  foreignOrder(index, entry, orderBy).size > 0 ? "window" : residency
+
 /**
  * Validates a view spec and gives its form. Every refusal comes here, before
  * any request: an unknown object or section, a bad `include` and a `kind`
@@ -158,6 +213,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
   const { entry } = object
   const all = () => true
   const pageSize = pageSizeOf(ctx, spec)
+  const ownOrder = { foreign: NO_FOREIGN, orderInfo: object.info }
   switch (spec.kind) {
     case "keys": {
       const keys = [...new Set(spec.keys)]
@@ -169,6 +225,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         test: all,
         compare: undefined,
         placeFields: [],
+        ...ownOrder,
         include: [],
         pageSize,
       }
@@ -188,6 +245,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         test: all,
         compare: undefined,
         placeFields: [],
+        ...ownOrder,
         include,
         pageSize,
       }
@@ -207,6 +265,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         test: all,
         compare: undefined,
         placeFields: [],
+        ...ownOrder,
         include: [],
         pageSize,
       }
@@ -224,16 +283,33 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         plain.where === undefined
           ? all
           : compileFilter(plain.where, object.info, ctx.filterCollator)
+      const foreign = foreignOrder(ctx.index, entry, orderBy)
+      if (foreign.size > 0 && plain.kind === "full")
+        throw new DataError(
+          "data.full-foreign-order",
+          what`view of ${ident(`${entry.kind}.${entry.name}`)}: a full view cannot have an order by a field through references`
+        )
+      const orderInfo: FieldInfo =
+        foreign.size === 0
+          ? object.info
+          : new Map([
+              ...object.info,
+              ...fieldInfoOfColumns(
+                [...foreign.values()].map(({ attribute }) => attribute)
+              ),
+            ])
       const compare = compareRows(
         orderBy,
-        object.info,
+        orderInfo,
         entry.keyName,
         ctx.filterCollator
       )
       // Бюджет — разом із найгіршою keyset-умовою порядку (`client-data.md` «Публічний API читання», «Вікно `useRows`»).
       if (
         plain.where !== undefined &&
-        !filterFitsPages(plain.where, orderBy, entry.keyName)
+        !filterFitsPages(plain.where, orderBy, entry.keyName, (name) =>
+          foreign.has(name)
+        )
       ) {
         throw new CommandFailure({
           code: "command.invalid",
@@ -265,6 +341,8 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
             ...(plain.where === undefined ? [] : filterFields(plain.where)),
           ]),
         ],
+        foreign,
+        orderInfo,
         include,
         pageSize,
       }

@@ -1,8 +1,12 @@
-import { rightsValueSchema, type RightsSnapshot } from "simetra/model"
+import {
+  rightsValueSchema,
+  type ReadCells,
+  type RightsSnapshot,
+} from "simetra/model"
 import { what, type What } from "../errors"
 import type { Defects } from "./defects"
 import { heldEpoch } from "./epoch"
-import type { Form, ObjectState } from "./forms"
+import type { ForeignFields, Form, ObjectState } from "./forms"
 import { includeKeys } from "./include"
 import {
   rowOutdated,
@@ -35,6 +39,7 @@ import {
   type WindowState,
 } from "./window"
 import {
+  type CellsSnapshot,
   type CoreLimits,
   type CoreSnapshot,
   type CursorSnapshot,
@@ -90,7 +95,25 @@ function leaksCursor(o: ObjectState, cursor: WindowCursor): boolean {
   return e === undefined || hidesValues(e)
 }
 
-function windowLeaks(s: Subset): boolean {
+/**
+ * Те саме для поля через посилання: рядок показано, а його клітинка вже «немає
+ * доступу» чи не прочитана, тож значення з курсора людина не бачить.
+ */
+function leaksCells(
+  registry: SubsetRegistry,
+  s: Subset,
+  { key, values, hidden }: WindowCursor
+): boolean {
+  const shown = registry.cellsOf(s, key)
+  return [...s.form.foreign.keys()].some(
+    (name) =>
+      values[name] !== null &&
+      hidden?.includes(name) !== true &&
+      (shown === undefined || shown.hidden?.includes(name) === true)
+  )
+}
+
+function windowLeaks(registry: SubsetRegistry, s: Subset): boolean {
   const w = s.window
   if (w === undefined) return false
   const o = s.form.object
@@ -100,7 +123,9 @@ function windowLeaks(s: Subset): boolean {
   const frontier = [w.frontier.after, w.frontier.before].filter(
     (c): c is WindowCursor => c !== undefined
   )
-  return [...lowers, ...frontier].some((cursor) => leaksCursor(o, cursor))
+  return [...lowers, ...frontier].some(
+    (cursor) => leaksCursor(o, cursor) || leaksCells(registry, s, cursor)
+  )
 }
 
 // Ряд індексів у пари `[початок, довжина, …]`: склад вікна — переважно
@@ -118,7 +143,15 @@ function runsOf(indices: readonly number[]): number[] {
 const cursorSnapshot = (cursor: WindowCursor): CursorSnapshot => ({
   values: cursor.values,
   key: cursor.key,
+  ...(cursor.hidden === undefined ? {} : { hidden: cursor.hidden }),
 })
+
+/** Клітинки рядка, якого вигляд показує; решта йде без значень. */
+function cellsSnapshot(cells: ReadCells | undefined): CellsSnapshot | null {
+  if (cells === undefined) return null
+  const unknown = unknownFields(cells.values)
+  return { ...cells, ...(unknown.length === 0 ? {} : { unknown }) }
+}
 
 function lowerSnapshot(lower: WindowLower): LowerSnapshot {
   return lower.kind === "start"
@@ -203,7 +236,7 @@ function slotOf(
  */
 export function dehydrate(ctx: SsrContext): CoreSnapshot {
   const ready = [...ctx.registry.subsets()].filter(
-    (s) => isReady(s) && !windowLeaks(s)
+    (s) => isReady(s) && !windowLeaks(ctx.registry, s)
   )
   // Рядки по об'єктах у порядку першої появи: індекс слота — місце в масиві.
   const placed = new Map<ObjectName, Map<Key, number>>()
@@ -292,6 +325,13 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
       ...(layout.length === 0 ? {} : { layout: runsOf(layout) }),
       ...(unshown.length === 0 ? {} : { unshown: runsOf(unshown) }),
       ...(misplaced.length === 0 ? {} : { misplaced: runsOf(misplaced) }),
+      ...(s.form.foreign.size === 0
+        ? {}
+        : {
+            cells: layoutKeys
+              .filter((key) => o.rows.get(key) !== undefined)
+              .map((key) => cellsSnapshot(ctx.registry.cellsOf(s, key))),
+          }),
       ...(s.window === undefined ? {} : { window: windowSnapshot(s.window) }),
       ...(spec.kind === "full" || spec.kind === "window"
         ? { atEnd: s.atEnd }
@@ -355,17 +395,69 @@ const isEpoch = (x: unknown): x is string | null =>
 const isInt = (x: unknown): x is number =>
   typeof x === "number" && Number.isSafeInteger(x) && x >= 0
 
-function parseCursor(raw: unknown): WindowCursor {
-  if (!isRecord(raw) || !isRecord(raw.values) || typeof raw.key !== "string")
-    return bad(what`a window cursor`)
-  return { values: raw.values, key: raw.key }
+/** «Немає доступу» буває лише в полів через посилання й значення не несе. */
+function parseHidden(
+  foreign: ForeignFields,
+  values: Record<string, unknown>,
+  hidden: unknown,
+  part: What
+): Pick<ReadCells, "hidden"> {
+  if (hidden === undefined) return {}
+  const names: unknown[] = Array.isArray(hidden) ? hidden : bad(part)
+  if (!names.every((n) => typeof n === "string" && foreign.has(n)))
+    return bad(part)
+  if (names.some((n) => values[n as string] !== null)) return bad(part)
+  return { hidden: names as string[] }
 }
 
-function parseLower(raw: unknown): WindowLower {
+function parseCursor(raw: unknown, { foreign }: Form): WindowCursor {
+  const part = what`a window cursor`
+  if (!isRecord(raw) || !isRecord(raw.values) || typeof raw.key !== "string")
+    return bad(part)
+  return {
+    values: raw.values,
+    key: raw.key,
+    ...parseHidden(foreign, raw.values, raw.hidden, part),
+  }
+}
+
+function parseCells(
+  raw: unknown,
+  { foreign }: Form,
+  layout: readonly Key[]
+): ReadonlyMap<Key, ReadCells> {
+  const part = what`the cells of a view`
+  if (raw === undefined && foreign.size === 0) return new Map()
+  if (foreign.size === 0 || !Array.isArray(raw) || raw.length !== layout.length)
+    return bad(part)
+  const fields = [...foreign.values()].map(({ attribute }) => attribute)
+  const out = new Map<Key, ReadCells>()
+  for (const [i, one] of (raw as unknown[]).entries()) {
+    if (one === null) continue
+    if (!isRecord(one) || !isRecord(one.values)) return bad(part)
+    const values = ownValues(fields, one.values, one.unknown)
+    // Відсутнє значення стало б «невідомим цій збірці» і спинило б список.
+    if (
+      values === undefined ||
+      !fields.every(({ name }) => Object.hasOwn(values, name))
+    )
+      return bad(part)
+    out.set(
+      layout[i]!,
+      Object.freeze({
+        values,
+        ...parseHidden(foreign, values, one.hidden, part),
+      })
+    )
+  }
+  return out
+}
+
+function parseLower(raw: unknown, form: Form): WindowLower {
   if (!isRecord(raw)) return bad(what`a page lower bound`)
   if (raw.kind === "start") return { kind: "start" }
   if (raw.kind === "after" || raw.kind === "from")
-    return { kind: raw.kind, cursor: parseCursor(raw.cursor) }
+    return { kind: raw.kind, cursor: parseCursor(raw.cursor, form) }
   return bad(what`a page lower bound`)
 }
 
@@ -498,7 +590,11 @@ function parseRuns(raw: unknown, keys: readonly Key[], part: What): Key[] {
   return out
 }
 
-function parseWindow(raw: unknown, layout: readonly Key[]): WindowState {
+function parseWindow(
+  raw: unknown,
+  layout: readonly Key[],
+  form: Form
+): WindowState {
   if (!isRecord(raw) || !Array.isArray(raw.pages)) return bad(what`a window`)
   let from = 0
   const pages = (raw.pages as unknown[]).map((page) => {
@@ -507,7 +603,11 @@ function parseWindow(raw: unknown, layout: readonly Key[]): WindowState {
     const keys = layout.slice(from, from + page.size)
     from += page.size
     if (keys.length !== page.size) return bad(what`a window page size`)
-    return { keys, lower: parseLower(page.lower), generation: page.generation }
+    return {
+      keys,
+      lower: parseLower(page.lower, form),
+      generation: page.generation,
+    }
   })
   if (from !== layout.length) return bad(what`window pages and layout differ`)
   if (
@@ -526,8 +626,8 @@ function parseWindow(raw: unknown, layout: readonly Key[]): WindowState {
     atStart: raw.atStart,
     generation: raw.generation,
     frontier: {
-      ...(after === undefined ? {} : { after: parseCursor(after) }),
-      ...(before === undefined ? {} : { before: parseCursor(before) }),
+      ...(after === undefined ? {} : { after: parseCursor(after, form) }),
+      ...(before === undefined ? {} : { before: parseCursor(before, form) }),
     },
   }
 }
@@ -646,10 +746,11 @@ export function parseSnapshot(
         layout,
         unshown,
         misplaced,
+        cells: parseCells(sub.cells, form, layout),
         window:
           sub.window === undefined
             ? undefined
-            : parseWindow(sub.window, layout),
+            : parseWindow(sub.window, layout, form),
         atEnd: sub.atEnd === true,
         truncated: sub.truncated === true,
       },

@@ -23,6 +23,8 @@ import {
   type KnownVersions,
   type MetadataRef,
   type ReadQuery,
+  type OrderBy,
+  type ReadCells,
   type ReadRows,
   type RegisterReadQuery,
   type RequestOptions,
@@ -1086,6 +1088,14 @@ export type ReadKeysOptions = (
    * carries `known`.
    */
   readonly known?: (keys: readonly Key[]) => KnownSnapshot | undefined
+  /**
+   * List form only: the order whose fields through references the server gives
+   * as cells, and who takes them, a row after a row. The result keeps no order.
+   */
+  readonly order?: {
+    readonly by: OrderBy
+    readonly take: (row: ServerRow, cells: ReadCells) => void
+  }
 }
 
 const isTooLarge = (error: CommandError): boolean =>
@@ -1266,7 +1276,12 @@ export async function readKeys(
     result: ReadRows,
     epoch: string | null,
     snapshot: KnownSnapshot | undefined
-  ) => rowsOf(entry, result.rows, epoch, snapshot)
+  ) => {
+    const rows = rowsOf(entry, result.rows, epoch, snapshot)
+    for (const [i, cells] of (result.cells ?? []).entries())
+      options.order?.take(rows[i]!, cells)
+    return rows
+  }
   // Усі частини — одним викликом: запити по `READ_BATCH_MAX` і слот на запит
   // вирішує джерело. Перша відмова за порядком частин — відмова читання.
   const readParts = async (
@@ -1326,6 +1341,7 @@ export async function readKeys(
   const queryOf = (chunk: readonly Key[]): RowsQuery => ({
     object,
     where: { attribute: entry.keyName, op: "in", value: [...chunk] },
+    ...(options.order === undefined ? {} : { orderBy: options.order.by }),
     limit: chunk.length,
   })
   // Частини, що не вмістились у бюджет відповіді, діляться навпіл і йдуть

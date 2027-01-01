@@ -1,6 +1,13 @@
 import { failureOf, type Attempts, type SettleDetail } from "./attempts"
 import type { Defects } from "./defects"
 import { effectiveEpoch, heldEpoch } from "./epoch"
+import {
+  forgetRow,
+  placeOf,
+  startRead,
+  takeCells,
+  type RowCells,
+} from "./cells"
 import type { ObjectState } from "./forms"
 import {
   completeIncluded,
@@ -236,7 +243,7 @@ function forget(
       ) {
         s.layout = s.layout.filter((key) => !dropped.has(key))
         s.layoutSet = new Set(s.layout)
-        for (const key of dropped) s.placement.delete(key)
+        for (const key of dropped) forgetRow(s, key)
         if (s.window !== undefined) s.window = dropKeys(s.window, dropped)
       }
     }
@@ -510,7 +517,7 @@ function judgeOwnRow(
     s.layout = s.layout.filter((key) => key !== rowKey)
     s.layoutSet = new Set(s.layout)
     if (s.window !== undefined) s.window = dropKeys(s.window, gone)
-    s.placement.delete(rowKey)
+    forgetRow(s, rowKey)
     if (s.owned.has(rowKey)) {
       s.owned = without(s.owned, gone)
       ctx.ops.disown(scope, o, rowKey)
@@ -530,14 +537,17 @@ function placeFirst(
   ctx: WriterContext,
   scope: Scope,
   s: Subset,
-  { key, values }: ServerRow
+  row: ServerRow
 ) {
+  const { key } = row
   if (!s.owned.has(key)) {
     ctx.ops.own(scope, s.form.object, key)
     s.owned = new Set([...s.owned, key])
   }
   if (s.layoutSet.has(key)) return
-  recordPlacement(s, key, values)
+  // Відповідь запису клітинок не несе: за порядком через посилання місце
+  // невідоме, і прочитана клітинка попросить «оновити».
+  recordPlacement(s, key, row)
   const window = s.window
   if (window === undefined) {
     s.layout = [key, ...s.layout]
@@ -600,10 +610,14 @@ function rebuildLayout(ctx: WriterContext, s: Subset) {
   const live = s.layout.flatMap((key) => {
     const e = form.object.rows.get(key)
     const values = e === undefined ? undefined : visibleRow(e)
-    return values !== undefined && form.test(values) ? [{ key, values }] : []
+    const place =
+      values === undefined
+        ? undefined
+        : placeOf(form, values, ctx.registry.cellsOf(s, key))
+    return place !== undefined && form.test(place) ? [{ key, place }] : []
   })
   const compare = form.compare
-  if (compare !== undefined) live.sort((a, b) => compare(a.values, b.values))
+  if (compare !== undefined) live.sort((a, b) => compare(a.place, b.place))
   s.layout = live.map((r) => r.key)
   s.layoutSet = new Set(s.layout)
 }
@@ -731,18 +745,23 @@ function readHeldTargets(
 function loadedEdge(
   s: Subset,
   keys: readonly Key[],
-  rowOf: (key: Key) => ServerRow | undefined
+  rowOf: (key: Key) => ServerRow | undefined,
+  cells?: RowCells
 ): Key | undefined {
   // З кінця: власне створення й перший ключ сторінки `from` стоять на початку,
   // тож краєм стають, лише коли інших ключів немає.
   for (const key of [...keys].reverse()) {
     const by = s.placement.get(key)
     const row = rowOf(key)
+    const place =
+      row === undefined
+        ? undefined
+        : placeOf(s.form, row.values, cells?.get(row))
     // Рядок сервера, не видимі значення: зміну могло вже принести інше читання.
     if (
       by !== undefined &&
-      row !== undefined &&
-      placeLeft(s.form, by, row.values) === undefined
+      place !== undefined &&
+      placeLeft(s.form, by, place) === undefined
     )
       return key
   }
@@ -858,6 +877,7 @@ async function readWindowAgain(
   const { form } = s
   const o = form.object
   const start = s.window!
+  const read = startRead(s)
   const chain = start.chain
   // Вікно без сторінок (фільтр нічого не знайшов) теж читає початок порядку:
   // перший рядок там — новий.
@@ -865,11 +885,13 @@ async function readWindowAgain(
     start.pages.length > 0
       ? start.pages
       : [{ keys: [], lower: { kind: "start" }, generation: 0 }]
-  const [answers, held] = await Promise.all([
+  const [answered, held] = await Promise.all([
     rereadPages(ctx.source, form, pages, listKnown(s), token, form.pageSize),
     readHeldTargets(ctx, s, keysOfPages(start.pages)),
   ])
-  if (answers === undefined) return () => {}
+  if (answered === undefined) return () => {}
+  const answers = answered.rows
+  const cells = new Map(answered.cells)
   const got = new Map(answers.flat().map((row) => [row.key, row] as const))
   const composition = keysOfPages(start.pages)
   const missing = composition.filter((key) => !got.has(key))
@@ -879,6 +901,17 @@ async function readWindowAgain(
       : await readKeys(ctx.source, o.entry, missing, {
           keysPerRequest: ctx.limits.keysPerRequest,
           known: listKnown(s),
+          // Рядок, що вийшов зі своєї сторінки, найімовірніше й змінив чуже
+          // поле: без клітинок він лишився б «на місці» за старим значенням.
+          ...(form.foreign.size === 0
+            ? {}
+            : {
+                order: {
+                  by: (form.spec as Extract<ViewSpec, { kind: "window" }>)
+                    .orderBy!,
+                  take: (row, one) => void cells.set(row, one),
+                },
+              }),
         })
   const found = new Map(reread.map((row) => [row.key, row] as const))
   // Останню сторінку, коли край порядку ще не прочитано, читають із запасом
@@ -892,7 +925,8 @@ async function readWindowAgain(
     const edge = loadedEdge(
       s,
       lastPage.keys,
-      (key) => got.get(key) ?? found.get(key)
+      (key) => got.get(key) ?? found.get(key),
+      cells
     )
     const at = answer.findIndex((row) => row.key === edge)
     for (const row of at < 0 ? [] : answer.slice(at + 1)) beyond.add(row.key)
@@ -934,8 +968,12 @@ async function readWindowAgain(
       }
     }
     let fresh = false
+    const putShown = (row: ServerRow) => {
+      const put = ctx.ops.put(scope, o, row, startEpoch, false)
+      if (s.layoutSet.has(row.key)) takeCells(s, row, put, cells.get(row), read)
+    }
     for (const row of got.values()) {
-      if (s.owned.has(row.key)) ctx.ops.put(scope, o, row, startEpoch, false)
+      if (s.owned.has(row.key)) putShown(row)
       else if (!beyond.has(row.key) && isNew(ctx, o, row, startEpoch))
         fresh = true
     }
@@ -946,7 +984,7 @@ async function readWindowAgain(
         ctx.ops.remove(scope, o, key, startEpoch)
         continue
       }
-      ctx.ops.put(scope, o, row, startEpoch, false)
+      putShown(row)
     }
     if (included !== undefined)
       applyIncluded(ctx, scope, s, included, startEpoch, true)

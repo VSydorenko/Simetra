@@ -4,6 +4,7 @@ import {
   type CatalogIndex,
   type CommandError,
   type FilterCollator,
+  type ReadCells,
 } from "simetra/model"
 import {
   DataError,
@@ -14,6 +15,7 @@ import {
   type DataStateCode,
 } from "../errors"
 import type { Defects } from "./defects"
+import { forgetRow, forgetRows, heldCells, holdCells, placeOf } from "./cells"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
 import { lazyFieldStale, visibleRow } from "./object-store"
@@ -298,6 +300,8 @@ export interface AdoptedView {
   readonly unshown: readonly Key[]
   /** The keys of `layout` that were not in their place in the donor core. */
   readonly misplaced: ReadonlySet<Key>
+  /** The cells of the order fields through references the donor showed. */
+  readonly cells: ReadonlyMap<Key, ReadCells>
   readonly window: WindowState | undefined
   readonly atEnd: boolean
   readonly truncated: boolean
@@ -349,6 +353,16 @@ export interface SubsetRegistry {
   snapshotOf(s: Subset): ViewSnapshot
   /** The key of the composition is not in its place: the judge of `needsRefresh`. */
   misplaced(s: Subset, key: Key): boolean
+  /**
+   * The cells of the order fields through references of a shown row; `undefined`
+   * — not read: the row or its version moved on, or an own mutation of it waits.
+   */
+  cellsOf(s: Subset, key: Key): ReadCells | undefined
+  /**
+   * The list cannot be read on now: rows are shown, but none of them has its
+   * cells, so there is no cursor to read from until the cells are read again.
+   */
+  waitsForCells(s: Subset): boolean
   /**
    * The stored row of the key took another pair: every view that holds the key
    * forgets what it kept of the old pair, inside the same `commit`.
@@ -1174,7 +1188,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   /**
    * The cursor of a window edge: the visible value of the edge row, or of
    * the nearest row inward when the edge row shows no value (removed,
-   * hidden). `undefined` — no row shows a value, so there is nothing to
+   * hidden) or its order cells are not read: taken for NULL or for «no access»,
+   * they would end the list there. `undefined` — no row shows a value, so there is nothing to
    * continue from.
    */
   function edgeCursor(
@@ -1182,22 +1197,15 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     direction: "after" | "before"
   ): { cursor: WindowCursor | undefined } | undefined {
     if (s.window === undefined) return undefined
-    const o = s.form.object
     const spec = s.form.spec
     if (spec.kind !== "full" && spec.kind !== "window") return undefined
     const orderBy = spec.orderBy ?? []
-    const { keyName } = o.entry
-    const valuesOf = (key: Key) => {
-      const e = o.rows.get(key)
-      return e === undefined || e.removed !== undefined
-        ? undefined
-        : visibleRow(e)
-    }
+    const { keyName } = s.form.object.entry
     const frontier = s.window.frontier[direction]
     if (frontier !== undefined) {
       // Значення, невідоме в мить читання, рядок міг відтоді змінити на відоме.
       const values = unknownCursor(orderBy, keyName, frontier)
-        ? valuesOf(frontier.key)
+        ? placeIn(s, frontier.key)
         : undefined
       return {
         cursor:
@@ -1215,9 +1223,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         : undefined
     if (direction === "after") keys.reverse()
     for (const key of keys) {
-      const values = valuesOf(key)
-      if (values !== undefined)
-        return { cursor: cursorOf(orderBy, keyName, values) }
+      const place = placeIn(s, key)
+      if (place !== undefined)
+        return { cursor: cursorOf(orderBy, keyName, place) }
     }
     return undefined
   }
@@ -1710,7 +1718,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.owned = new Set()
         s.included = new Map()
         // Функція відписки ще тримає вигляд, а пізніший `purge` його вже не бачить.
-        s.placement.clear()
+        forgetRows(s)
         const spec = s.form.spec
         // Останній вигляд ТЧ власника забирає його рядки ТЧ (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»).
         if (spec.kind === "section" && !otherSection(s, spec.owner))
@@ -1849,6 +1857,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
         paging: new Map(),
         placement: new Map(),
+        cells: new Map(),
+        cellReads: 0,
         // Знімок без утримання — той самий LOADING: перша підписка не дає
         // зайвого кадру з рівним знімком.
         snapshot: form.spec.kind === "card" ? undefined : LOADING,
@@ -1869,18 +1879,56 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   const viewOf = (o: ObjectState, key: Key) =>
     rowViews.get(o.name, key, o.rows.get(key), o.lazyFields)
 
+  const cellsOf = (s: Subset, key: Key): ReadCells | undefined =>
+    s.cells.size === 0 || ctx.ownPending(s.form.object.name, key)
+      ? undefined
+      : heldCells(s, key)
+
+  /** The place of a shown row now (`placeOf`); `undefined` — no values, or not read. */
+  function placeIn(s: Subset, key: Key): Values | undefined {
+    const e = s.form.object.rows.get(key)
+    const shown = e === undefined ? undefined : visibleRow(e)
+    return shown === undefined
+      ? undefined
+      : placeOf(s.form, shown, cellsOf(s, key))
+  }
+
+  function waitsForCells(s: Subset): boolean {
+    if (s.form.foreign.size === 0 || s.window === undefined) return false
+    const directions = [
+      ...(s.atEnd ? [] : (["after"] as const)),
+      ...(s.window.atStart ? [] : (["before"] as const)),
+    ]
+    return (
+      s.layout.some((key) => {
+        const e = s.form.object.rows.get(key)
+        return e !== undefined && visibleRow(e) !== undefined
+      }) && directions.some((way) => edgeCursor(s, way) === undefined)
+    )
+  }
+
+  /** The cells of the shown rows, for the snapshot; a row without them is absent. */
+  function shownCells(s: Subset): ReadonlyMap<Key, ReadCells> {
+    const out = new Map<Key, ReadCells>()
+    for (const key of s.layout) {
+      const cells = cellsOf(s, key)
+      if (cells !== undefined) out.set(key, cells)
+    }
+    return out
+  }
+
   /**
    * The key of a `full` or `window` composition is not in its place
    * (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»):
    * the values it was placed by are unknown, the order tells them from the
    * visible ones, or the filter took them and refuses the visible ones while
-   * no own mutation decides that exit ({@link placeLeft}).
+   * no own mutation decides that exit ({@link placeLeft}). A row whose cells are
+   * not read stays in place until they are.
    */
   function misplaced(s: Subset, key: Key): boolean {
     const { compare, object } = s.form
     if (compare === undefined) return false
-    const e = object.rows.get(key)
-    const shown = e === undefined ? undefined : visibleRow(e)
+    const shown = placeIn(s, key)
     if (shown === undefined) return false
     const by = s.placement.get(key)
     if (by === undefined) return !ctx.defects.has("unknown-place-in-place")
@@ -1894,7 +1942,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   /** The row of a key `s` holds changed its pair: the values of the old one go. */
   function rowChangedPair(s: Subset, key: Key) {
     if (ctx.defects.has("pair-change-keeps-place")) return
-    s.placement.delete(key)
+    forgetRow(s, key)
   }
 
   function computeSnapshot(s: Subset): ViewSnapshot {
@@ -1989,6 +2037,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       ...(spec.kind === "full" || spec.kind === "window"
         ? { strategy: s.strategy, truncated: s.truncated, atEnd: s.atEnd }
         : {}),
+      ...(form.foreign.size === 0 ? {} : { cells: shownCells(s) }),
       ...(s.window === undefined
         ? {}
         : {
@@ -2431,6 +2480,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     held: () => subsets.values(),
     snapshotOf,
     misplaced,
+    cellsOf,
+    waitsForCells,
     find: (spec) => heldOf(formOf(ctx, spec)),
     formOf: (spec) => formOf(ctx, spec),
     resultFormOf: (spec) => resultFormOf(ctx, spec),
@@ -2451,6 +2502,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.layout = state.layout.filter((key) => s.owned.has(key))
         s.layoutSet = new Set(s.layout)
       }
+      // До місць: місце рядка береться і з його клітинок.
+      for (const [key, cells] of state.cells) holdCells(s, key, cells)
       if (spec.kind === "full" || spec.kind === "window")
         // Ключ, що вже в донора був не на місці, стає без значень: рядок
         // знімка несе видимі значення, а не ті, за якими ключ поставлено.
@@ -2584,7 +2637,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.included = new Map()
         s.layout = []
         s.layoutSet = new Set()
-        s.placement.clear()
+        forgetRows(s)
         s.window = undefined
         cancelPages(s)
       }

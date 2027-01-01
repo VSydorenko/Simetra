@@ -1,12 +1,15 @@
 import {
   CommandFailure,
+  HIDDEN_VALUE,
   READ_LIMIT_MAX,
   keysetFilter,
   nullableOf,
   nullsFirstOf,
-  type Filter,
+  type ObjectFilter,
   type OrderBy,
+  type ReadCells,
 } from "simetra/model"
+import { answeredPlace, pairCells, type RowCells } from "./cells"
 import type { Form } from "./forms"
 import {
   includedFrom,
@@ -32,9 +35,12 @@ import type {
  * показує рядок `ObjectStore`.
  */
 
-/** The sort columns of a row and its key: the keyset boundary of a page. */
-export interface WindowCursor {
-  readonly values: Values
+/**
+ * The sort columns of a row and its key: the keyset boundary of a page. `hidden`
+ * names the fields through references without access; their values are `null`.
+ * A row whose order cells are not read never becomes a cursor.
+ */
+export interface WindowCursor extends ReadCells {
   readonly key: Key
 }
 
@@ -106,18 +112,25 @@ export function dropKeys(
 export const keysOfPages = (pages: readonly WindowPage[]): Key[] =>
   pages.flatMap((page) => page.keys)
 
-/** The sort columns and the key of `values` as a keyset cursor. */
+/** The sort columns and the key of a place (`placeOf`) as a keyset cursor. */
 export function cursorOf(
   orderBy: OrderBy,
   keyName: string,
-  values: Values
+  place: Values
 ): WindowCursor {
   const picked: Record<string, unknown> = {}
-  for (const entry of orderBy) {
-    if (entry.attribute !== keyName)
-      picked[entry.attribute] = values[entry.attribute]
+  const hidden: string[] = []
+  for (const { attribute } of orderBy) {
+    if (attribute === keyName) continue
+    const value = place[attribute]
+    if (value === HIDDEN_VALUE) hidden.push(attribute)
+    picked[attribute] = value === HIDDEN_VALUE ? null : value
   }
-  return { values: picked, key: values[keyName] as Key }
+  return {
+    values: picked,
+    key: place[keyName] as Key,
+    ...(hidden.length === 0 ? {} : { hidden }),
+  }
 }
 
 /**
@@ -143,10 +156,10 @@ export const unknownCursor = (
  * the object is still written.
  */
 export function pageCondition(
-  { object, spec }: Form,
+  { object, spec, foreign, orderInfo }: Form,
   cursor: WindowCursor,
   direction: "after" | "before"
-): Filter {
+): ObjectFilter {
   const orderBy =
     (spec as Extract<ViewSpec, { kind: "full" | "window" }>).orderBy ?? []
   if (unknownCursor(orderBy, object.entry.keyName, cursor))
@@ -158,7 +171,8 @@ export function pageCondition(
     orderBy,
     { ...cursor, direction },
     object.entry.keyName,
-    nullableOf(object.info)
+    nullableOf(orderInfo),
+    (name) => foreign.has(name)
   )
 }
 
@@ -192,6 +206,8 @@ export function reversedOrder(orderBy: OrderBy, keyName: string): OrderBy {
 /** What `fetchPage` returns: the rows in list order and whether the order ended. */
 export interface FetchedPage {
   readonly rows: ServerRow[]
+  /** The cells of the rows, when the order has fields through references. */
+  readonly cells: RowCells
   /** The targets the read answered for, when it asked for `include`. */
   readonly included: Included
   /** The read went past the last row of its direction: no further page. */
@@ -217,7 +233,7 @@ function pageQuery(
     direction === "after" ? orderBy : reversedOrder(orderBy, keyName)
   const keyset =
     cursor === undefined ? undefined : pageCondition(form, cursor, direction)
-  const where: Filter | undefined =
+  const where: ObjectFilter | undefined =
     spec.where === undefined
       ? keyset
       : keyset === undefined
@@ -252,6 +268,7 @@ export async function fetchPage(
   const keyName = o.entry.keyName
   const { direction } = request
   const rows: ServerRow[] = []
+  const cells = new Map<ServerRow, ReadCells>()
   let cursor = request.cursor
   let end = false
   let included: Included = includedFrom(include, [], undefined, null)
@@ -274,6 +291,7 @@ export async function fetchPage(
       )
     )
     rows.push(...page.rows)
+    pairCells(cells, page.rows, page.cells)
     const tail = page.rows.at(-1)
     // Порожня відповідь не просуває курсора: повторювати нічого. Без `more`
     // вона означає кінець порядку.
@@ -286,10 +304,11 @@ export async function fetchPage(
       end = true
       break
     }
-    cursor = cursorOf(orderBy, keyName, tail.values)
+    cursor = cursorOf(orderBy, keyName, answeredPlace(form, tail, cells))
   }
   return {
     rows: direction === "after" ? rows : rows.reverse(),
+    cells,
     included,
     end,
   }
@@ -306,7 +325,7 @@ export async function fetchPage(
  * `READ_LIMIT_MAX` rows: a page cut by that limit or by the response budget
  * (`more`) goes on from its last row in the next round, with the `known` of
  * its keys not yet read. The rows come per page, in the order
- * of `pages`; a `from` page starts strictly after its cursor, the cursor row
+ * of `pages`, with their cells; a `from` page starts strictly after its cursor, the cursor row
  * is the caller's to confirm. `undefined` once `token` is invalid.
  */
 export async function rereadPages(
@@ -319,12 +338,13 @@ export async function rereadPages(
   known: (keys: readonly Key[]) => KnownSnapshot | undefined,
   token: GenerationToken,
   pageSize: number
-): Promise<ServerRow[][] | undefined> {
+): Promise<{ rows: ServerRow[][]; cells: RowCells } | undefined> {
   const o = form.object
   const spec = form.spec as Extract<ViewSpec, { kind: "full" | "window" }>
   const orderBy = spec.orderBy ?? []
   const keyName = o.entry.keyName
   const rows: ServerRow[][] = pages.map(() => [])
+  const cells = new Map<ServerRow, ReadCells>()
   const sizes = pages.map(({ keys }) => Math.max(pageSize, keys.length))
   const cursors: (WindowCursor | undefined)[] = pages.map(({ lower }) =>
     lower.kind === "start" ? undefined : lower.cursor
@@ -360,6 +380,7 @@ export async function rereadPages(
         throw new CommandFailure({ code: "command.internal" })
       const got = rowsOf(o.entry, item.rows.rows, item.epoch, snapshots[at])
       rows[i]!.push(...got)
+      pairCells(cells, got, item.rows.cells)
       const tail = got.at(-1)
       // Порожня відповідь чи неповна без `more` — сторінка прочитана;
       // обрізану бюджетом чи межею запиту продовжує keyset від її
@@ -369,11 +390,15 @@ export async function rereadPages(
         (item.rows.more === true || got.length >= limits[at]!) &&
         rows[i]!.length < sizes[i]!
       ) {
-        cursors[i] = cursorOf(orderBy, keyName, tail.values)
+        cursors[i] = cursorOf(
+          orderBy,
+          keyName,
+          answeredPlace(form, tail, cells)
+        )
         next.push(i)
       }
     }
     open = next
   }
-  return rows
+  return { rows, cells }
 }

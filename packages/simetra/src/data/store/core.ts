@@ -5,6 +5,7 @@ import {
   READ_LIMIT_MAX,
   type CatalogEntry,
   type CatalogIndex,
+  type OrderBy,
   fieldInfoOf,
   filterCollator,
   type SignalTransport,
@@ -98,7 +99,7 @@ import type {
   SettleOutcome,
   SiteCode,
 } from "./sync/vocabulary"
-import type { ObjectState } from "./forms"
+import { listKind, type ObjectState } from "./forms"
 import type { PreloadedResult, ResultSpec } from "./result-view"
 import {
   createRightsLosses,
@@ -247,9 +248,11 @@ export interface CoreSession {
   /**
    * The list strategy of an object (`docs/architecture/data-read.md`
    * «Адаптер джерела»): what the runtime settings say, `window` by
-   * default. A host picks `full` or `window` forms by it.
+   * default. A host picks `full` or `window` forms by it. With `orderBy` — the
+   * strategy of a list in that order: `window` when it names a field through
+   * references, whatever the settings say.
    */
-  residencyOf(object: ObjectName): "full" | "window"
+  residencyOf(object: ObjectName, orderBy?: OrderBy): "full" | "window"
   /**
    * Whether the store learned after `start` that the row of `key` — or, without
    * a key, the scope — may not be shown any more: it was removed, hidden or
@@ -3207,8 +3210,11 @@ export function createCore(options: {
     },
     reread,
     preload: registry.preload,
-    residencyOf: (object) =>
-      options.residency?.get(objectOf(object).entry.id) ?? "window",
+    residencyOf(object, orderBy) {
+      const { entry } = objectOf(object)
+      const residency = options.residency?.get(entry.id) ?? "window"
+      return listKind(index, entry, residency, orderBy)
+    },
     token: () => session.token(),
     movedSince(object, at, start) {
       const { verdict } = session
@@ -4156,6 +4162,10 @@ export function createCore(options: {
             out.push(`${by}: an empty page`)
           for (const key of keys) {
             if (!s.owned.has(key)) out.push(`${by}: page key ${key} not owned`)
+          }
+          for (const key of s.cells.keys()) {
+            if (!s.layoutSet.has(key))
+              out.push(`${by}: cells of ${key}, which the view does not show`)
           }
         }
         for (const [name, keys] of s.included) {

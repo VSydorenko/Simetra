@@ -413,9 +413,19 @@ export type SnapshotParts = Omit<ViewSnapshot, "rows"> & {
   readonly rows: readonly RowView[]
 }
 
+const sameEntries = <K, V>(
+  a: ReadonlyMap<K, V> | undefined,
+  b: ReadonlyMap<K, V> | undefined
+): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.size === b.size &&
+    [...b].every(([key, value]) => a.get(key) === value))
+
 /**
  * Builds the next snapshot of a view: `prev` itself when nothing changed, and
- * `prev.rows` / `prev.section` when those did not change.
+ * `prev.rows`, `prev.section`, `prev.cells` when those did not change.
  */
 export function shareSnapshot(
   prev: ViewSnapshot | undefined,
@@ -436,6 +446,7 @@ export function shareSnapshot(
     prev.section.lines === next.section.lines
       ? prev.section
       : next.section && Object.freeze(next.section)
+  const cells = sameEntries(prev?.cells, next.cells) ? prev?.cells : next.cells
   if (
     prev !== undefined &&
     prev.status === next.status &&
@@ -446,6 +457,7 @@ export function shareSnapshot(
     prev.needsRefresh === next.needsRefresh &&
     prev.isStale === next.isStale &&
     prev.section === section &&
+    prev.cells === cells &&
     prev.strategy === next.strategy &&
     prev.truncated === next.truncated &&
     prev.atEnd === next.atEnd &&
@@ -454,7 +466,7 @@ export function shareSnapshot(
     prev.target === next.target
   )
     return prev
-  const out: Record<string, unknown> = { ...next, rows, section }
+  const out: Record<string, unknown> = { ...next, rows, section, cells }
   for (const name of Object.keys(out)) {
     if (out[name] === undefined) delete out[name]
   }
