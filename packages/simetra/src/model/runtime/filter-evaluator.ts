@@ -7,7 +7,7 @@ import {
   filterOperatorRefusal,
   type FilterFieldType,
 } from "./filter-operators"
-import { nullsFirstOf } from "./keyset"
+import { HIDDEN_VALUE, nullsFirstOf } from "./keyset"
 import {
   ORDER_BY_MAX,
   filterSchema,
@@ -342,13 +342,22 @@ export function compileFilter(
 
 // ---------------------------------------------------------------- порядок
 
+type Place = null | typeof HIDDEN_VALUE
+
+const isPlaced = (x: unknown): x is Place => x === null || x === HIDDEN_VALUE
+
+/** Як далеко стан від значень: порожнє, за ним «немає доступу». */
+const farther = (x: unknown): number =>
+  x === HIDDEN_VALUE ? 2 : x === null ? 1 : 0
+
 /**
  * The row comparator of an `orderBy` (`docs/architecture/client-data.md` «Сесія
  * й рантайм», «Предикати»): the database order — strings by the collator with
  * UTF-8 bytes on a tie, `Numeric` by value, moments lexically; `nulls` as
  * `nullsFirstOf`; an enumeration by {@link enumPlace}, a value the catalog does
  * not know (an own key with `undefined`) after the known ones and never as
- * NULL; the key last. Refuses what the builder refuses to sort with
+ * NULL; {@link HIDDEN_VALUE} past NULL, farther from the values; the key last.
+ * Refuses what the builder refuses to sort with
  * `command.invalid`.
  */
 export function compareRows(
@@ -378,6 +387,7 @@ export function compareRows(
     const kind = kindOf(field)
     const value = (row: Row) => {
       const raw = row[entry.attribute]
+      if (raw === HIDDEN_VALUE) return HIDDEN_VALUE
       // Невідоме каталогу значення є, лише назвати його нічим: серед порожніх
       // воно стояло б не там, де його тримає сервер.
       if (
@@ -400,10 +410,10 @@ export function compareRows(
     for (const part of parts) {
       const x = part.value(a)
       const y = part.value(b)
-      if (x === null || y === null) {
-        if (x === null && y === null) continue
-        // Місце NULL абсолютне: напрям його не перевертає.
-        return (x === null) === part.nullsFirst ? -1 : 1
+      if (isPlaced(x) || isPlaced(y)) {
+        if (x === y) continue
+        // Місце NULL абсолютне: напрям його не перевертає; «немає доступу» — далі.
+        return farther(x) > farther(y) === part.nullsFirst ? -1 : 1
       }
       const c = compareValues(part.field, part.kind, x, y, collator)
       if (c !== 0) return c * part.direction

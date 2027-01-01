@@ -43,8 +43,12 @@ interface Term {
   readonly foreign: boolean
 }
 
-/** Стан «немає доступу» серед значень курсора. */
-const HIDDEN = Symbol("no access")
+/**
+ * The state «no access» in place of the value of a field through references,
+ * for {@link compareRows}: it stands past NULL, farther from the values. Only in
+ * memory; a cursor and a cell name such a field in `hidden`.
+ */
+export const HIDDEN_VALUE = Symbol("no access")
 
 const isNullish = (value: unknown) => value === null || value === undefined
 
@@ -125,7 +129,8 @@ const emptyAfter = ({
 function strict(term: Term, v: unknown): ObjectFilter | undefined {
   const { attribute, nullsFirst, foreign } = term
   // Сховані на початку — після них решта; у кінці — нічого.
-  if (v === HIDDEN) return nullsFirst ? { not: isHidden(attribute) } : undefined
+  if (v === HIDDEN_VALUE)
+    return nullsFirst ? { not: isHidden(attribute) } : undefined
   if (isNullish(v)) {
     // NULL на початку — після нього всі непорожні: схованого рядка
     // `not isNull` на сервері не приймає. NULL у кінці — лише сховані.
@@ -142,7 +147,7 @@ function strict(term: Term, v: unknown): ObjectFilter | undefined {
  */
 function atOrAfter(term: Term, v: unknown): ObjectFilter | undefined {
   const { attribute, nullsFirst, foreign } = term
-  if (v === HIDDEN) return nullsFirst ? undefined : isHidden(attribute)
+  if (v === HIDDEN_VALUE) return nullsFirst ? undefined : isHidden(attribute)
   if (isNullish(v)) {
     if (nullsFirst) return foreign ? { not: isHidden(attribute) } : undefined
     return anyOf(isNull(attribute), ...(foreign ? [isHidden(attribute)] : []))
@@ -152,7 +157,7 @@ function atOrAfter(term: Term, v: unknown): ObjectFilter | undefined {
 }
 
 const equalTo = (attribute: string, v: unknown): ObjectFilter =>
-  v === HIDDEN
+  v === HIDDEN_VALUE
     ? isHidden(attribute)
     : isNullish(v)
       ? isNull(attribute)
@@ -228,7 +233,7 @@ export function keysetFilter(
       throw new TypeError(
         `keyset cursor hides ${attribute}, which is not a field through references`
       )
-    return HIDDEN
+    return HIDDEN_VALUE
   })
   return build(terms, values)
 }
@@ -263,7 +268,7 @@ export function keysetNodesMax(
         [
           0,
           ...(term.nullable ? [null] : []),
-          ...(term.foreign ? [HIDDEN] : []),
+          ...(term.foreign ? [HIDDEN_VALUE] : []),
         ].map((state) => [...head, state])
       ),
     [[]]
