@@ -1176,12 +1176,13 @@
   }
 
   /*
-   * Ручка ширини колонки в кінці клітинки шапки. Зона натиску ширша за риску й
-   * заходить за край клітинки, тож клітинка шапки з ручкою не сміє обрізати.
+   * Ручка ширини колонки за клітинкою шапки. Риска — посеред проміжку між
+   * колонками: на краю клітинки вона торкалась би цифр і «…». Тож клітинка
+   * шапки з ручкою не сміє обрізати.
    */
   .simetra-column-handle {
     position: absolute;
-    inset: 0 -6px 0 auto;
+    inset: 0 calc(var(--spacing-column-gap) / -2 - 6px) 0 auto;
     z-index: 5;
     display: grid;
     place-items: center;
@@ -1328,6 +1329,16 @@
     justify-items: start;
     padding-top: calc(var(--spacing) * 2);
     border-top: 1px solid var(--color-line);
+  }
+
+  /* Напис кнопки стоїть на лінії перемикачів: її тло виходить у поле вікна */
+  .simetra-columns__foot > .simetra-button {
+    margin-inline-start: calc(var(--spacing) * -2.75 - 1px);
+  }
+
+  /* Контур назовні обрізав би край вікна */
+  .simetra-columns__foot > .simetra-button:focus-visible {
+    outline-offset: -2px;
   }
 
   .simetra-columns__row {
