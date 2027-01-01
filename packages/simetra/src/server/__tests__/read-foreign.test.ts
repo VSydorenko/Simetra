@@ -84,8 +84,9 @@ const planOf = (...args: Parameters<typeof prepare>) => {
 }
 const sql = (...args: Parameters<typeof prepare>) =>
   renderKnown(planOf(...args), null)
+/** Вибір сторінки: усе після таблиці списку, до проєкції над ним. */
 const from = (...args: Parameters<typeof prepare>) =>
-  sql(...args).text.split(' FROM "public"."deal" t')[1]!
+  /FROM "public"."deal" t(.*)\) t ORDER BY /.exec(sql(...args).text)![1]!
 const by = (attribute: string, rest: object = {}) => ({
   orderBy: [{ attribute, direction: "asc", ...rest }],
   limit: 5,
@@ -103,7 +104,7 @@ describe("the statement of a list with fields through references", () => {
         ` ORDER BY f."f0_hidden", f."f0" DESC NULLS LAST, t."id" LIMIT $1`
     )
     expect(text).toContain(
-      `::text AS row, jsonb_build_object('values', jsonb_build_object('f0', f."f0"), 'hidden', jsonb_build_object('client.title', f.f0_hidden))::text AS cells FROM`
+      `::text AS row, jsonb_build_object('values', jsonb_build_object('f0', t."f0"), 'hidden', jsonb_build_object('client.title', t."f0_hidden"))::text AS cells FROM (SELECT t."id", t."version", t."number_col", t."client_id", t."language_id", t."open_id", t."news_id", t."inner_id", f."f0", f."f0_hidden" FROM `
     )
     expect(params).toEqual(["5"])
   })
@@ -130,6 +131,47 @@ describe("the statement of a list with fields through references", () => {
   it("sorts an enumeration by the place of its value", () => {
     expect(from(by("client.grade"))).toContain(
       ` ORDER BY f."f0_hidden", CASE WHEN f."f0" IS NOT NULL THEN coalesce(array_position(ARRAY[$1::text, $2::text]::text[], f."f0"), 3) END NULLS LAST,`
+    )
+  })
+
+  it("builds no JSON until the page is selected", () => {
+    const { text } = sql({
+      limit: 5,
+      offset: 10,
+      orderBy: [
+        { attribute: "client.grade", direction: "desc", nulls: "last" },
+        { attribute: "number", direction: "asc" },
+        { attribute: "ref", direction: "desc" },
+      ],
+    })
+    const [projection, page, order] = text.split(
+      / FROM \((?=SELECT)|(?<=\$4)\) t/
+    )
+    expect(projection).toContain("jsonb_build_object")
+    expect(page).not.toContain("json")
+    expect(page).toMatch(/ LIMIT \$3 OFFSET \$4$/)
+    // Віконна функція сортувала б увесь відбір.
+    expect(text).not.toContain("OVER")
+    // Місце значення пораховано зі сторінкою, а над нею той самий порядок.
+    expect(page).toContain(`, 3) END AS "f_order1" FROM `)
+    expect(order).toBe(
+      ` ORDER BY t."f0_hidden", t."f_order1" DESC NULLS LAST, t."number_col", t."id" DESC`
+    )
+  })
+
+  it("names its columns apart from those of the object", () => {
+    const odd = object("Odd", [
+      refTo("client", client.id),
+      { ...text("first"), column: "f0" },
+      { ...text("second"), column: "_f0_hidden" },
+    ])
+    const prepared = prepareRead(
+      { ...catalog, objects: [client, country, odd] },
+      { object: { kind: "Catalog", name: "Odd" }, ...by("client.title") }
+    )
+    if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
+    expect(renderKnown(prepared.plan, null).text).toContain(
+      `SELECT t."id", t."version", t."client_id", t."f0", t."_f0_hidden", f."__f0", f."__f0_hidden" FROM`
     )
   })
 
@@ -184,7 +226,10 @@ describe("the statement of a list with fields through references", () => {
     expect(text).toMatch(
       / END AS row, jsonb_build_object\('values', .* AS cells FROM /
     )
-    expect(text).toMatch(/\) f LEFT JOIN unnest\(.* ORDER BY /)
+    // Відоме рядка — над вибраною сторінкою, не над усім відбором.
+    expect(text).toMatch(
+      / LIMIT \$1\) t LEFT JOIN unnest\(.* ORDER BY t."f0_hidden", t."f0" NULLS LAST, t."id"$/
+    )
   })
 
   it("reads no page in passes", () => {

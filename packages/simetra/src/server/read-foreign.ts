@@ -2,6 +2,7 @@ import {
   KIND_REGISTRY,
   LIMIT_REASONS,
   READ_FOREIGN_FIELDS_MAX,
+  columnsOf,
   foreignFields,
   jsonbBuildObject,
   listField,
@@ -32,7 +33,9 @@ export interface ForeignColumns {
   /** The joins after `<table> t`, and the relation `f` with the values. */
   from: string
   columns: readonly FilterColumn[]
-  /** The cells of a row as text. */
+  /** What their names start with, and no column of the object does. */
+  prefix: string
+  /** The cells of a row as text, over the selected page `t`. */
   cells: string
   plan: ForeignPlan
 }
@@ -46,6 +49,18 @@ export interface ForeignPlan {
 }
 
 const FIELDS = "f"
+
+/** Сторінка несе чужі поля поруч із власними колонками, а їхні імена дає застосунок. */
+function freePrefix(object: RuntimeObject): string {
+  const own = [
+    object.key,
+    object.versionColumn,
+    ...object.attributes.flatMap(columnsOf),
+  ]
+  let prefix = FIELDS
+  while (own.some((name) => name.startsWith(prefix))) prefix = `_${prefix}`
+  return prefix
+}
 
 /**
  * Чи має роль `SELECT` на реквізит чи ключ об'єкта — те саме, що дають гранти
@@ -113,6 +128,7 @@ export function foreignColumns(
     (name) => !own.has(name) && name.includes(".")
   )
   const joins = referenceJoins()
+  const prefix = freePrefix(object)
   const columns: FilterColumn[] = []
   const attributes: RuntimeAttribute[] = []
   const values: string[] = []
@@ -122,7 +138,10 @@ export function foreignColumns(
     if (columns.length === READ_FOREIGN_FIELDS_MAX)
       return refuse(at, LIMIT_REASONS.foreignFieldsTooMany)
     // Коротке ім'я: шлях перевищив би 63 байти, і база зрізала б два поля в одне.
-    const attribute = { ...field.attribute, column: `f${columns.length}` }
+    const attribute = {
+      ...field.attribute,
+      column: `${prefix}${columns.length}`,
+    }
     const hidden = hiddenColumn(attribute)
     const root = field.root.column
     const { steps, isCut } = readableSteps(catalog, field, role)
@@ -147,13 +166,14 @@ export function foreignColumns(
   const [at] = named.values()
   if (at === undefined) return undefined
   const flags = attributes.map(
-    (one) => `${literal(one.name)}, ${FIELDS}.${hiddenColumn(one)}`
+    (one) => `${literal(one.name)}, t.${ident(hiddenColumn(one))}`
   )
   return {
     from: `${joins.sql()} CROSS JOIN LATERAL (SELECT ${values.join(", ")}) ${FIELDS}`,
     columns,
+    prefix,
     cells: `${jsonbBuildObject([
-      `'values', ${jsonbBuildObject(attributePairs(attributes, FIELDS))}`,
+      `'values', ${jsonbBuildObject(attributePairs(attributes, "t"))}`,
       `'hidden', ${jsonbBuildObject(flags)}`,
     ])}::text`,
     plan: { at, attributes },

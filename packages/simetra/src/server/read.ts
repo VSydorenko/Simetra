@@ -435,6 +435,18 @@ const invalid = (
   },
 })
 
+/** Один вираз `ORDER BY`. */
+interface OrderTerm {
+  sql: string
+  /** Напрям і місце порожніх. */
+  suffix: string
+  /** Колонка, яку вираз бере як є; немає — вираз рахують (місце перерахування). */
+  column?: string
+}
+
+const orderText = (terms: readonly OrderTerm[]) =>
+  terms.map(({ sql, suffix }) => sql + suffix).join(", ")
+
 /** Ключ цілі сортування: останній і обов'язковий терм (В4). */
 interface OrderKey {
   name: string
@@ -456,7 +468,7 @@ function orderClause(
   orderBy: OrderBy | undefined,
   bind: Bind,
   defaults: readonly string[] = []
-): { sql: string } | { error: CommandError } {
+): { terms: OrderTerm[] } | { error: CommandError } {
   const entries = orderBy ?? []
   const keyAt = entries.findIndex((e) => e.attribute === key.name)
   if (keyAt !== -1 && keyAt !== entries.length - 1) {
@@ -465,15 +477,17 @@ function orderClause(
   if (entries.length - (keyAt === -1 ? 0 : 1) > ORDER_BY_MAX) {
     return invalid("orderBy", "structural")
   }
-  const terms: string[] =
-    orderBy === undefined ? defaults.map((column) => `t.${ident(column)}`) : []
+  const own = (column: string): OrderTerm => ({
+    ...{ sql: `t.${ident(column)}`, suffix: "", column },
+  })
+  const terms = orderBy === undefined ? defaults.map(own) : []
   for (const [i, entry] of entries.entries()) {
     const term = orderTerm(columns, entry, i, bind)
     if ("error" in term) return term
-    terms.push(term.sql)
+    terms.push(...term.terms)
   }
-  if (keyAt === -1) terms.push(`t.${ident(key.column)}`)
-  return { sql: terms.join(", ") }
+  if (keyAt === -1) terms.push(own(key.column))
+  return { terms }
 }
 
 /**
@@ -487,7 +501,7 @@ function orderTerm(
   entry: OrderBy[number],
   i: number,
   bind: Bind
-): { column: FilterColumn; sql: string } | { error: CommandError } {
+): { column: FilterColumn; terms: OrderTerm[] } | { error: CommandError } {
   const column = columns.get(entry.attribute)
   const path = `orderBy.${i}.attribute`
   if (column === undefined) return invalid(path, "structural")
@@ -498,18 +512,29 @@ function orderTerm(
   const refusal = fieldOrderRefusal(column.attribute ?? column)
   if (refusal !== undefined) return invalid(path, "structural", refusal)
   const direction = entry.direction === "desc" ? " DESC" : ""
-  const value = orderExpression(column, bind)
+  const sql = orderExpression(column, bind)
+  const taken =
+    column.attribute?.enumValues === undefined ? { column: column.column } : {}
   if (column.hidden !== undefined) {
     const isFirst = nullsFirstOf(entry)
-    const flag = `${column.from ?? "t"}.${ident(column.hidden)}${isFirst ? " DESC" : ""}`
+    const flag = `${column.from ?? "t"}.${ident(column.hidden)}`
     return {
       column,
-      sql: `${flag}, ${value}${direction} NULLS ${isFirst ? "FIRST" : "LAST"}`,
+      terms: [
+        { sql: flag, suffix: isFirst ? " DESC" : "", column: column.hidden },
+        {
+          ...{ sql, ...taken },
+          suffix: `${direction} NULLS ${isFirst ? "FIRST" : "LAST"}`,
+        },
+      ],
     }
   }
   const nulls =
     entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
-  return { column, sql: `${value}${direction}${nulls}` }
+  return {
+    column,
+    terms: [{ ...{ sql, ...taken }, suffix: `${direction}${nulls}` }],
+  }
 }
 
 /**
@@ -532,7 +557,7 @@ function sourceOrder(
   for (const [i, entry] of (orderBy ?? []).entries()) {
     const term = orderTerm(columns, entry, i, bind)
     if ("error" in term) return term
-    terms.push(term.sql)
+    terms.push(orderText(term.terms))
     // Невідомі каталогу мітки стоять на одному місці: порядок між ними дає лише
     // сама колонка ключа.
     if (term.column.attribute?.enumValues === undefined)
@@ -1054,6 +1079,54 @@ const rowsText = (
 ) =>
   `SELECT ${row} AS row${cells === undefined ? "" : `, ${cells} AS cells`} FROM ${from}${tail}`
 
+/** Сторінка списку з чужими полями, вже вибрана: проєкція стоїть над нею. */
+interface ForeignPage extends Pick<ForeignColumns, "cells" | "plan"> {
+  /** Сторінка як `t`: колонки рядка, чужі поля й обчислені члени порядку. */
+  from: string
+  /** Той самий порядок над сторінкою. */
+  tail: string
+}
+
+/**
+ * Спершу сторінка, тоді JSON: в одному операторі база будувала б `row` і
+ * `cells` кожному рядку відбору ще до сортування й `LIMIT`. Зовнішній порядок —
+ * над щонайбільше сторінкою; віконна функція замість нього сортувала б увесь
+ * відбір. Колонки названо: гість має право не на кожну.
+ */
+function foreignPage(
+  object: RuntimeObject,
+  { from, columns, prefix, cells, plan }: ForeignColumns,
+  terms: readonly OrderTerm[],
+  tail: string
+): ForeignPage {
+  const own = [
+    object.key,
+    object.versionColumn,
+    ...object.attributes
+      .filter(({ load }) => load !== "lazy")
+      .flatMap(columnsOf),
+  ]
+  const computed: string[] = []
+  const outer = terms.map(({ sql, suffix, column }, i): OrderTerm => {
+    const name = column ?? `${prefix}_order${i}`
+    if (column === undefined) computed.push(`${sql} AS ${ident(name)}`)
+    return { sql: `t.${ident(name)}`, suffix }
+  })
+  const list = [
+    ...new Set(own.map((column) => `t.${ident(column)}`)),
+    ...columns.flatMap((one) =>
+      [one.column, one.hidden!].map((name) => `${one.from!}.${ident(name)}`)
+    ),
+    ...computed,
+  ]
+  return {
+    from: `(SELECT ${list.join(", ")} FROM ${tableOf(object)} t${from}${tail}) t`,
+    tail: ` ORDER BY ${orderText(outer)}`,
+    cells,
+    plan,
+  }
+}
+
 /**
  * План рядків списку чи картки без ТЧ: з `known` — частинами для
  * `renderKnown`, інакше готовим оператором.
@@ -1066,18 +1139,18 @@ function rowsPlan(
   known: KnownVersions | undefined,
   card: boolean,
   includes: readonly string[],
-  foreign?: ForeignColumns
+  page?: ForeignPage
 ): ReadPlan {
-  const from = `${tableOf(object)} t${foreign?.from ?? ""}`
+  const from = page?.from ?? `${tableOf(object)} t`
   const result = {
     result: "rows" as const,
-    ...(foreign === undefined ? {} : { foreign: foreign.plan }),
+    ...(page === undefined ? {} : { foreign: page.plan }),
   }
   const marker =
     known === undefined ? undefined : markerProjection(object, card, includes)
   if (known === undefined || marker === undefined) {
     return {
-      statement: { text: rowsText(row, from, tail, foreign?.cells), params },
+      statement: { text: rowsText(row, from, tail, page?.cells), params },
       ...result,
     }
   }
@@ -1085,7 +1158,7 @@ function rowsPlan(
     statement: {
       row,
       marker,
-      ...(foreign === undefined ? {} : { cells: foreign.cells }),
+      ...(page === undefined ? {} : { cells: page.cells }),
       from,
       key: object.key,
       version: object.versionColumn,
@@ -1229,19 +1302,23 @@ function buildObjectPlan(
     bind
   )
   if ("error" in order) return order
-  let tail = `${where} ORDER BY ${order.sql} LIMIT ${bind(String(query.limit))}`
+  let tail = `${where} ORDER BY ${orderText(order.terms)} LIMIT ${bind(String(query.limit))}`
   if (query.offset !== undefined) {
     tail += ` OFFSET ${bind(String(query.offset))}`
   }
+  const page =
+    foreign === undefined
+      ? undefined
+      : foreignPage(object, foreign, order.terms, tail)
   const plan = rowsPlan(
     object,
     listProjection(object),
-    tail,
+    page?.tail ?? tail,
     params,
     known,
     false,
     includes,
-    foreign
+    page
   )
   // Чуже поле індексу списку не має: проходи його сторінки не пришвидшать.
   if (foreign !== undefined) return plan
@@ -1366,6 +1443,7 @@ function buildSectionPlan(
     [section.lineNumber]
   )
   if ("error" in order) return order
+  const orderSql = orderText(order.terms)
   // Версія власника — тим самим оператором, тобто з того самого знімка.
   const ownerVersion =
     typeof parent !== "string"
@@ -1373,8 +1451,8 @@ function buildSectionPlan(
       : `(SELECT o.${ident(object.versionColumn)}::text FROM ${owner} o` +
         ` WHERE o.${ident(object.key)} = ${ownerId()}) AS owner_version, `
   let inner =
-    `SELECT ${lineProjection(section, "t")} AS r, row_number() OVER (ORDER BY ${order.sql}) AS n` +
-    ` FROM ${table} t${where} ORDER BY ${order.sql} LIMIT ${bind(String(query.limit))}`
+    `SELECT ${lineProjection(section, "t")} AS r, row_number() OVER (ORDER BY ${orderSql}) AS n` +
+    ` FROM ${table} t${where} ORDER BY ${orderSql} LIMIT ${bind(String(query.limit))}`
   if (query.offset !== undefined) {
     inner += ` OFFSET ${bind(String(query.offset))}`
   }
