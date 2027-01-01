@@ -6,8 +6,12 @@ interface Token {
   end: number
 }
 
-/** Лексеми, у яких дужки нічого не означають (`LEXEME`), і решта — по знаку. */
-const TOKEN = new RegExp(`${LEXEME.source}|::|\\S`, "gu")
+/** Лексеми, у яких дужки нічого не означають (`LEXEME`), числа й решта знаків. */
+const TOKEN = new RegExp(`${LEXEME.source}|::|\\d[\\w.]*|\\S`, "gu")
+
+/** Слова, якими назва типу триває після першого (`format_type`). */
+const TYPE_WORDS =
+  /^(?:varying|precision|with|without|time|zone|year|month|day|hour|minute|second|to)$/
 
 const PAIRS: Readonly<Record<string, string>> = { "(": ")", "[": "]" }
 
@@ -97,8 +101,9 @@ function flattened(text: string): string {
  *
  * У переліку можуть стояти самі колонки чи виклики: елемент-масив парсер
  * приводить до `T[]`, а значення — до `T`, і з `ARRAY[a, b]` не видно, що це.
- * Такий друк лишається дослівним. Досить одного елемента, чию форму видно: у
- * масиві вони одного типу.
+ * Такий друк лишається дослівним. Досить одного елемента, чию форму видно, але
+ * в кожному вкладеному масиві — свого: `ARRAY['a'::varchar]` і `ARRAY[va]` з
+ * колонкою-масивом мають той самий тип.
  */
 function distributed(text: string): string {
   if (!text.includes("ARRAY[")) return text
@@ -130,72 +135,72 @@ function distributed(text: string): string {
   }
 
   /**
-   * Тип приведення від лексеми `from`: кінець назви (слова, крапки, модифікатор
-   * у дужках — `character varying(10)`) і чи це масив.
+   * Тип приведення від лексеми `from`: де кінчається його назва — зі схемою,
+   * модифікатором у дужках і словами на зразок `with time zone` — і чи це масив.
    */
   const typeAt = (
     from: number
   ): { end: number; array: boolean } | undefined => {
-    let end = from
-    while (end < tokens.length && /^[\p{L}_"(.]/u.test(tokens[end]!.text))
-      end = (is(end, "(") ? closing.get(end)! : end) + 1
-    return end === from
-      ? undefined
-      : { end, array: is(end, "[") && is(end + 1, "]") }
+    if (!/^[\p{L}_"]/u.test(tokens[from]?.text ?? "")) return undefined
+    let end = from + 1
+    while (is(end, ".")) end += 2
+    while (is(end, "(") || TYPE_WORDS.test(tokens[end]?.text ?? ""))
+      end = (closing.get(end) ?? end) + 1
+    return { end, array: is(end, "[") && is(end + 1, "]") }
   }
 
-  /** Скільки вимірів має елемент `[from, to)`; з тексту не видно — `undefined`. */
-  const dimensions = (from: number, to: number): number | undefined => {
-    if (isArray(from, to)) return arrayDimensions(from)
+  /** Чи елемент `[from, to)` — масив чи значення; не видно — `undefined`. */
+  const shapeOf = (from: number, to: number): "array" | "value" | undefined => {
+    if (isArray(from, to)) return "array"
     if (to - from === 1)
-      return /^(?:\d|true$|false$)/.test(tokens[from]!.text) ? 0 : undefined
-    // `<значення>::<тип>` до кінця елемента; значення — лексема чи дужки
-    const value = (closing.get(from) ?? from) + 1
-    const type = is(value, "::") ? typeAt(value + 1) : undefined
+      return /^(?:\d|true$|false$)/.test(tokens[from]!.text)
+        ? "value"
+        : undefined
+    // `<вираз>::<тип>` до кінця елемента; вираз — лексема чи дужки
+    const after = (closing.get(from) ?? from) + 1
+    const type = is(after, "::") ? typeAt(after + 1) : undefined
     if (type === undefined) return undefined
-    if (!type.array) return type.end === to ? 0 : undefined
-    // Тип масиву вимірів не каже: їх видно лише з масиву під приведенням
-    return type.end + 2 === to && is(from, "(")
-      ? arrayOnly(dimensions(from + 1, value - 1))
-      : undefined
-  }
-  const arrayOnly = (n: number | undefined) => (n === 0 ? undefined : n)
-
-  /** Виміри `ARRAY[…]` за першим елементом, чию форму видно. */
-  const arrayDimensions = (array: number): number | undefined => {
-    for (const [from, to] of elementsOf(array)) {
-      const inner = dimensions(from, to)
-      if (inner !== undefined) return inner + 1
-    }
-    return undefined
+    if (type.array) return type.end + 2 === to ? "array" : undefined
+    return type.end === to ? "value" : undefined
   }
 
-  /** `(ARRAY[…])::T[]` з лексеми `i`. */
-  const castAt = (
-    i: number
-  ): { type: string; depth: number; last: number } | undefined => {
+  /** `(ARRAY[…])::T[]` з лексеми `i`: новий текст і остання лексема. */
+  const castAt = (i: number): { out: string; last: number } | undefined => {
     const close = is(i, "(") ? closing.get(i)! : undefined
     if (close === undefined || !isArray(i + 1, close)) return undefined
-    if (!is(close + 1, "::")) return undefined
-    const type = typeAt(close + 2)
-    const depth = arrayDimensions(i + 1)
-    return type?.array === true && depth !== undefined
-      ? { type: slice(close + 2, type.end), depth, last: type.end + 1 }
-      : undefined
+    const type = is(close + 1, "::") ? typeAt(close + 2) : undefined
+    if (type?.array !== true) return undefined
+    const out = spread(i + 1, slice(close + 2, type.end))
+    return out === undefined ? undefined : { out, last: type.end + 1 }
   }
 
   /** `ARRAY[…]` з лексеми `array`, де приведено кожен елемент. */
-  const spread = (array: number, type: string, depth: number): string =>
-    `ARRAY[${elementsOf(array)
-      .map(([from, to]) => {
-        if (depth === 1) return `(${rewrite(from, to)})::${type}`
-        // Вкладений `ARRAY[…]` парсер приводить поелементно, а інший
-        // елемент-масив — цілим
-        return isArray(from, to)
-          ? spread(from, type, depth - 1)
-          : `(${rewrite(from, to)})::${type}[]`
-      })
-      .join(", ")}]`
+  const spread = (array: number, type: string): string | undefined => {
+    const elements = elementsOf(array)
+    const shape = elements
+      .map(([from, to]) => shapeOf(from, to))
+      .find((s) => s !== undefined)
+    if (shape === undefined) return undefined
+    const out: string[] = []
+    for (const [from, to] of elements) {
+      // Вкладений `ARRAY[…]` парсер приводить поелементно, а інший
+      // елемент-масив — цілим
+      if (isArray(from, to)) {
+        const nested = spread(from, type)
+        if (nested === undefined) return undefined
+        out.push(nested)
+        continue
+      }
+      // `CASE` друкується з нового рядка, і цей пропуск лишається в дужках
+      const gap = text
+        .slice(tokens[from - 1]!.end, tokens[from]!.start)
+        .replace(is(from - 1, ",") ? /^ / : "", "")
+      out.push(
+        `(${gap}${rewrite(from, to)})::${type}${shape === "array" ? "[]" : ""}`
+      )
+    }
+    return `ARRAY[${out.join(", ")}]`
+  }
 
   /** Текст лексем `[from, to)` з перенесеними приведеннями. */
   const rewrite = (from: number, to: number): string => {
@@ -205,7 +210,7 @@ function distributed(text: string): string {
       const cast = castAt(i)
       if (cast === undefined) continue
       out += text.slice(copied, tokens[i]!.start)
-      out += spread(i + 1, cast.type, cast.depth)
+      out += cast.out
       copied = tokens[cast.last]!.end
       i = cast.last
     }

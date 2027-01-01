@@ -31,8 +31,8 @@ const PRINTS: [string, string, string][] = [
   ],
   [
     "a nested array: the cast lands on the innermost elements",
-    `(ARRAY[ARRAY['a'::${V}, v], ARRAY[v, v]])::text[]`,
-    `ARRAY[ARRAY[('a'::${V})::text, (v)::text], ARRAY[(v)::text, (v)::text]]`,
+    `(ARRAY[ARRAY['a'::${V}, v], ARRAY[v, 'b'::${V}]])::text[]`,
+    `ARRAY[ARRAY[('a'::${V})::text, (v)::text], ARRAY[(v)::text, ('b'::${V})::text]]`,
   ],
   [
     "an array column beside a nested array: the cast keeps its brackets",
@@ -41,8 +41,8 @@ const PRINTS: [string, string, string][] = [
   ],
   [
     "a nested array under its own cast",
-    `(ARRAY[ARRAY[v, w], (ARRAY['a'::text, 'b'::text])::${V}[]])::text[]`,
-    `ARRAY[ARRAY[(v)::text, (w)::text], ARRAY[(('a'::text)::${V})::text, (('b'::text)::${V})::text]]`,
+    `(ARRAY[ARRAY[v, 'c'::${V}], (ARRAY['a'::text, 'b'::text])::${V}[]])::text[]`,
+    `ARRAY[ARRAY[(v)::text, ('c'::${V})::text], ARRAY[(('a'::text)::${V})::text, (('b'::text)::${V})::text]]`,
   ],
   [
     "a cast inside an element",
@@ -55,9 +55,19 @@ const PRINTS: [string, string, string][] = [
     "ARRAY[(now())::timestamp(0) with time zone, ('2020-01-01'::date)::timestamp(0) with time zone]",
   ],
   [
-    "a type with two modifiers",
-    "(ARRAY[1, 2])::numeric(7,2)[]",
-    "ARRAY[(1)::numeric(7,2), (2)::numeric(7,2)]",
+    "a type with two modifiers over numbers of several digits",
+    "(ARRAY[n, 10, 1.5])::numeric(7,2)[]",
+    "ARRAY[(n)::numeric(7,2), (10)::numeric(7,2), (1.5)::numeric(7,2)]",
+  ],
+  [
+    "an array cast that proves the elements are arrays",
+    `(ARRAY[('{x}'::text)::${V}[], va])::text[]`,
+    `ARRAY[(('{x}'::text)::${V}[])::text[], (va)::text[]]`,
+  ],
+  [
+    "a CASE, which starts on its own line",
+    `(ARRAY['a'::${V}, \nCASE\n    WHEN b THEN v\n    ELSE w\nEND])::text[]`,
+    `ARRAY[('a'::${V})::text, (\nCASE\n    WHEN b THEN v\n    ELSE w\nEND)::text]`,
   ],
   [
     "a quoted type with a schema",
@@ -115,8 +125,12 @@ describe("reparsedPrint", () => {
       "(ARRAY[va, f(v)])::text[]",
     ],
     [
-      "an array cast that hides the dimensions",
-      "(ARRAY[(va)::text[], vb])::text[]",
+      "a nested array whose elements could be arrays themselves",
+      `(ARRAY[ARRAY['a'::${V}], ARRAY[va, va]])::text[]`,
+    ],
+    [
+      "a type without brackets before a clause that has them",
+      "JSON_QUERY(j, '$' PASSING (ARRAY['a'::text])::app.tags AS x RETURNING text[])",
     ],
     ["an empty array", "(ARRAY[])::text[]"],
     ["a name in quotes", `"(ARRAY[1])::text[]"`],

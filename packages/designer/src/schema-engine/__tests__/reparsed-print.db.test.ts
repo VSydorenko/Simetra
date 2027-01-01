@@ -96,6 +96,24 @@ const KINDS: Kind[] = [
     print:
       "select pg_get_expr(polqual, polrelid) as p from pg_policy where polname = 'k_policy'",
   },
+  {
+    name: "policy with check",
+    author:
+      "create policy k_written on app.t for insert with check (v in ('b', 'a'));",
+    again: (p) =>
+      `create policy k_written on app.t for insert with check (${p});`,
+    print:
+      "select pg_get_expr(polwithcheck, polrelid) as p from pg_policy where polname = 'k_written'",
+  },
+  {
+    name: "publication filter",
+    // Приведення масиву Postgres у фільтрі не приймає, а вкладений OR — так
+    author:
+      "create publication k_publication for table app.t where (k in (id, 3, k));",
+    again: (p) =>
+      `create publication k_publication for table app.t where (${p});`,
+    print: "select pg_get_expr(prqual, prrelid) as p from pg_publication_rel",
+  },
   whole(
     "trigger",
     `create trigger k_trigger before update on app.t for each row
@@ -150,12 +168,18 @@ const SHAPES = [
   // Кілька колонок у переліку — вкладений OR чи AND
   "v in (w, 'a', d)",
   "v not in (w, t, d, 'a', 'b')",
+  // Друк лише з AND: ознака рядка у відбитку мусить бачити й його
+  "k not in (id, k, id)",
   "k not in (id, 1, 2) and (k in (id, 3, id) or (v = 'a' or (w = 'b' or t = 'c')))",
   "(v, k) not in (('a', 1), ('b', 2), ('c', 3))",
   // Вихід із межі правила, який радить `plan.clone-mismatch`
   "app.takes(array[v::text, lower(w)::text])",
   "app.takes(array[array[v, 'a'], va])",
-  "app.takes(array[array[v, w], array['a', 'b']])",
+  "app.takes(array[array[v, 'c'], array['a', 'b']])",
+  "app.takes(array[va, '{x}'::varchar[]])",
+  "v = any (array['a', case when k > 0 then 'a'::varchar else w end])",
+  "n = any (array[10, 20])",
+  "n = any (array[k, 10])",
   // Кожен розбір знімає одне приведення
   "w = any (array['a', 'b']::varchar[]::text[]::varchar[])",
   "array[array[v, w], array['a', 'b']]::text[] @> ta",
@@ -269,6 +293,10 @@ describe("an expression that Postgres prints differently after a reload", () => 
     const rules = [
       onTable("values", "check (app.takes(array[v, w]))"),
       onTable("arrays", "check (app.takes(array[va, va]))"),
+      onTable(
+        "nested",
+        "check (app.takes(array[array['{a}'::varchar], array[v, w]]))"
+      ),
     ]
     await inTarget(
       `${TABLE} ${rules.map((k) => k.author).join("\n")}`,

@@ -2,7 +2,7 @@ import { FactBase, type Fact } from "@supabase/pg-delta"
 import { reparsedPrint } from "simetra/compiler"
 
 /**
- * Поля фактів із друком `pg_get_*`. Решта — імена, мітки енаму, коментарі:
+ * Поля фактів із друком виразів; межа партиції — лише константи. Решта — імена, мітки енаму, коментарі:
  * там текст, схожий на вираз, — дані, а не SQL.
  */
 const PRINTED = [
@@ -10,7 +10,6 @@ const PRINTED = [
   "expr",
   "generatedExpr",
   "partitionKey",
-  "partitionBound",
   "usingExpr",
   "checkExpr",
   "where",
