@@ -180,6 +180,7 @@ const found = (r: ToolResult) =>
   r.diagnostics.map((d) => [
     d.code,
     d.params?.facts ??
+      d.params?.fact ??
       d.params?.extension ??
       d.params?.schema ??
       d.params?.sections ??
@@ -256,8 +257,8 @@ it("gives a command that makes the database of the target when only the locale d
     `template template0 encoding '${encoding}' lc_collate '${collate}' lc_ctype '${ctype}' locale_provider icu icu_locale '${other}'`,
     async (url) => {
       const [found] = (await rehearse(ownerLoginOf(url))).diagnostics
-      expect(found!.message).toContain(`locale is ${other}`)
       await expectCreatesTarget(found!)
+      expect(found!.message).toContain(`locale is ${other}`)
     }
   )
 }, 60_000)
