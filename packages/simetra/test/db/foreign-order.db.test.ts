@@ -84,7 +84,11 @@ function dealLayer(): Layer {
     }),
     // Гість: чотири цілі з різним читанням.
     ...entry(9740, "Secret", { scope }),
-    ...entry(9750, "Tag", { scope, publicRead: "anon" }),
+    ...entry(9750, "Tag", {
+      scope,
+      publicRead: "anon",
+      attributes: [refAttribute(9751, "secret", "secret_id", target("Secret"))],
+    }),
     ...entry(9760, "News", {
       scope,
       publicRead: { role: "anon", published: true },
@@ -181,7 +185,8 @@ describe("a list by fields through references", () => {
       })
     }
     await add("secret", "secret", { description: "Secret" })
-    await add("tag", "tag", { description: "Tag" })
+    await add("tag", "tag", { description: "Tag", secret_id: ids.secret })
+    await add("bare", "tag", { description: "Tag" })
     await add("news", "news", { description: "News", published: true })
     await add("draft", "news", { description: "Draft", published: false })
     // Основна мова стає опублікованою одразу, решта починає з чернетки.
@@ -190,12 +195,12 @@ describe("a list by fields through references", () => {
       is_primary: true,
     })
     await add("de", LANGUAGES_TABLE, { code: "de", description: "de" })
-    for (const [key, news, language] of [
-      ["full", "news", "uk"],
-      ["drafts", "draft", "de"],
+    for (const [key, tag, news, language] of [
+      ["full", "tag", "news", "uk"],
+      ["drafts", "bare", "draft", "de"],
     ] as const)
       await add(key, "board", {
-        ...{ secret_id: ids.secret, tag_id: ids.tag },
+        ...{ secret_id: ids.secret, tag_id: ids[tag] },
         ...{ news_id: ids[news], language_id: ids[language] },
       })
     await add("empty", "board", {})
@@ -534,6 +539,8 @@ describe("a list by fields through references", () => {
     "news.description",
     "language.code",
     "language.isPrimary",
+    // Закрита не перша ціль шляху: тег гість читає, секрет за ним — ні.
+    "tag.secret.description",
   ]
   it("a guest gets the list, and no access to what is closed", async () => {
     const rows = async (query: object) => {
@@ -549,10 +556,10 @@ describe("a list by fields through references", () => {
     }
     const NO = "no access"
     const expected = {
-      full: [NO, "Tag", "News", "uk", NO],
+      full: [NO, "Tag", "News", "uk", NO, NO],
       // Чернетку й мову в стані чернетки ховають політики.
-      drafts: [NO, "Tag", NO, NO, NO],
-      empty: [null, null, null, null, null],
+      drafts: [NO, "Tag", NO, NO, NO, null],
+      empty: [null, null, null, null, null, null],
     }
     // Один запит по всіх полях, тоді кожне поле в порядку, відборі й лічильнику.
     const where = {
@@ -589,7 +596,7 @@ describe("a list by fields through references", () => {
       return "code" in result ? result.code : result.rows.map(({ v }) => v)
     }
     expect(await guest("description", "secret")).toBe("42501")
-    expect(await guest("description", "tag")).toEqual(["Tag"])
+    expect(await guest("description", "tag")).toEqual(["Tag", "Tag"])
     expect(await guest("description", "news")).toEqual(["News"])
     expect(await guest("code", LANGUAGES_TABLE)).toEqual(["uk"])
     expect(await guest("is_primary", LANGUAGES_TABLE)).toBe("42501")
