@@ -2128,10 +2128,12 @@ async function computeGroup(
   const written = writtenTables(group.move)
   for (const [n] of written.entries())
     await freeTempName(tx, `pg_temp.${fillTable(n)}`)
-  const compute = (sql: string) =>
-    withLocalSettings(tx, groupStepSettings({ data: "compute" }), () =>
-      tx.query(sql)
-    )
+  const fellOn = (step: PlanStep, error: ApplyDbError): AttemptStop =>
+    stop("failed", "apply.step-failed", {
+      step: step.id,
+      sqlstate: error.sqlstate ?? "unknown",
+      error: error.message,
+    })
   if (rehearse) await tx.query("SAVEPOINT simetra_group_values")
   for (const [n, step] of group.steps.entries())
     try {
@@ -2141,12 +2143,7 @@ async function computeGroup(
       })
     } catch (error) {
       if (!(error instanceof ApplyDbError) || retryable(error)) throw error
-      const failed = stop("failed", "apply.step-failed", {
-        step: step.id,
-        sqlstate: error.sqlstate ?? "unknown",
-        error: error.message,
-      })
-      if (!isRowFailure(error)) throw failed
+      if (!isRowFailure(error)) throw fellOn(step, error)
       const t = written[n]!
       if (!rehearse)
         throw stop("refused", "apply.promotion-rows", {
@@ -2155,8 +2152,17 @@ async function computeGroup(
       // Відкат повертає й налаштування, які зняв би `withLocalSettings`
       await tx.query("ROLLBACK TO SAVEPOINT simetra_group_values")
       phase("rows")
-      for (const sql of group.rows.byRow) await compute(sql)
-      return failed
+      await withLocalSettings(tx, groupStepSettings(step), async () => {
+        for (const sql of group.rows.byRow)
+          try {
+            await tx.query(sql)
+          } catch (again) {
+            if (!(again instanceof ApplyDbError) || retryable(again))
+              throw again
+            throw fellOn(step, again)
+          }
+      })
+      return fellOn(step, error)
     }
   return undefined
 }

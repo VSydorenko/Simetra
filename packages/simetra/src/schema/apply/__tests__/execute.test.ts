@@ -2544,6 +2544,31 @@ describe("executePlan", () => {
         expect(log).not.toContain("BY ROW")
       })
 
+      it("names the step when the row-by-row values fail too", async () => {
+        const { db } = fakeDb({
+          answer: answers(),
+          fail: (label) =>
+            label === labels[0]
+              ? unfit
+              : label === "BY ROW"
+                ? new ApplyDbError(MARK, "XX000")
+                : undefined,
+        })
+        const outcome = await executePlan(
+          db,
+          target,
+          judged,
+          withMode("rehearse")
+        )
+        expect(outcome.diagnostics).toMatchObject([
+          {
+            code: "apply.step-failed",
+            params: { step: "s1", sqlstate: "XX000" },
+          },
+        ])
+        expect(JSON.stringify(outcome)).not.toContain(MARK)
+      })
+
       it("keeps the rows of a rehearsal out of its evidence", async () => {
         const { db } = fakeDb({ answer: answers({ loss: 1 }) })
         const outcome = await executePlan(
