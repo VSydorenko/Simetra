@@ -67,7 +67,8 @@ export function ColumnsButton(props: ColumnsButtonProps): ReactElement | null {
         trigger: face,
         "data-action": "columns",
         label: message("action.columns"),
-        children: () => createElement(ColumnsForm, { ...props, edit }),
+        children: (close) =>
+          createElement(ColumnsForm, { ...props, edit, close }),
       })
 }
 
@@ -79,8 +80,10 @@ function ColumnsForm({
   lockOf,
   narrowHint,
   onFit,
+  close,
 }: ColumnsButtonProps & {
   edit: NonNullable<ListChoice["edit"]>
+  close(): void
 }): ReactElement {
   const { message } = useTexts()
   const titleId = useId()
@@ -95,6 +98,11 @@ function ColumnsForm({
   // Форма стоїть у порталі, і запит контейнера списку її не бачить: ширину
   // питаємо в самого списку, коли форму відкрито.
   const [narrow] = useState(narrowHint)
+  // Дія на всю таблицю — остання: далі дивляться на таблицю. Пише зникнення форми.
+  const last = (action: () => void) => () => {
+    action()
+    close()
+  }
   const move = (at: number, by: number) => {
     keepFocus(shown[at]!.name, `[data-move="${by < 0 ? "up" : "down"}"]`)
     edit.show(moved(shown, at, by))
@@ -180,13 +188,13 @@ function ColumnsForm({
       narrow === undefined
         ? createElement(
             Button,
-            { variant: "ghost", onClick: onFit },
+            { variant: "ghost", onClick: last(onFit) },
             message("columns.fit")
           )
         : null,
       createElement(
         Button,
-        { variant: "ghost", onClick: edit.reset },
+        { variant: "ghost", onClick: last(edit.reset) },
         message("columns.usual")
       )
     )

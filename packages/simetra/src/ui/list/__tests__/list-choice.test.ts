@@ -439,7 +439,6 @@ describe("the widths in the list", () => {
     expect(variable(o.container, "title")).toBe("300px")
     await o.open()
     await act(async () => o.button(en["columns.fit"]).click())
-    await o.close()
     await flush()
     const [body] = o.stored() as { columns?: unknown; widths: object }[]
     expect(Object.keys(body!.widths).sort()).toEqual(
@@ -456,6 +455,29 @@ describe("the widths in the list", () => {
     expect(o.stored()).toEqual([])
     expect(variable(o.container, "title")).toBe("var(--spacing-column-lead)")
   })
+
+  it.each([
+    ["columns.fit", (stored: readonly unknown[]) => stored.length === 1],
+    ["columns.usual", (stored: readonly unknown[]) => stored.length === 0],
+  ] as const)(
+    "%s closes the form: the focus is on its button, the change is written",
+    async (key, isWritten) => {
+      stubCanvas()
+      const o = await mount(
+        key === "columns.fit"
+          ? undefined
+          : kept({ widths: { [id("title")]: 300 } })
+      )
+      await o.open()
+      await act(async () => o.button(en[key]).click())
+      await flush()
+      expect(document.querySelector(".simetra-columns")).toBeNull()
+      expect(document.activeElement).toBe(
+        o.container.querySelector('[data-action="columns"]')
+      )
+      expect(isWritten(o.stored())).toBe(true)
+    }
+  )
 
   it("a narrow list has no widths to fit", async () => {
     const sheet = document.createElement("style")
