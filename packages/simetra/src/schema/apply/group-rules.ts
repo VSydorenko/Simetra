@@ -175,6 +175,9 @@ export interface WidenedColumn {
   now: string
 }
 
+export type SilentReason =
+  "listedPrimaryKey" | "outsideKeyStays" | "tableDropped"
+
 /**
  * Присуд про кожне старе правило: рівно один запис в одному з переліків `lost`,
  * `replaced`, `unclaimed`, `inactive`, `outsideKeys`, `silent`. Згоди просить
@@ -189,10 +192,11 @@ export interface RuleFindings {
   inactive: RuleRef[]
   outsideKeys: OutsideKey[]
   /**
-   * Рядка не дають: `NOT NULL` колонки первинного ключа, що вже в `lost`, і ключ
-   * з-поза межі без дії, якого перехід не торкається.
+   * Рядка не дають: `NOT NULL` колонки первинного ключа, що вже в `lost`; ключ
+   * з-поза межі без дії, якого перехід не торкається; ключ таблиці, яку видаляє
+   * той самий план.
    */
-  silent: (RuleRef & { why: "listedPrimaryKey" | "outsideKeyStays" })[]
+  silent: (RuleRef & { why: SilentReason })[]
   widened: WidenedColumn[]
   /** Про що суд уже сказав: за цим упізнають крок двигуна (Р-1763-11). */
   judged: {
@@ -351,7 +355,7 @@ function findingsOf(c: Court, judged: readonly Judged[]): RuleFindings {
       key !== undefined &&
       !c.sides.has(tableKey(rule.schema, rule.table)) &&
       verdict.in !== "outsideKeys" &&
-      verdict.in !== "silent"
+      !(verdict.in === "silent" && verdict.why === "outsideKeyStays")
     )
       out.judged.foreignKeys.push({
         schema: rule.schema,

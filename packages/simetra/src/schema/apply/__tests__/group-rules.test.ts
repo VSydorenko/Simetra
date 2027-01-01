@@ -62,6 +62,8 @@ interface World {
   keyStays?: false
   /** `good` — таблиця рядків ТЧ. */
   section?: true
+  /** Таблиці поза групою: що бачить модель цілі й що лишає бажаний стан. */
+  others?: { source: string[]; desired: string[] }
 }
 
 const columns = (of: Record<string, Partial<CatalogColumn>>): CatalogColumn[] =>
@@ -156,8 +158,8 @@ function judge(w: World): RuleFindings {
       },
     ],
   }
-  const model = (t: CatalogTable): CatalogModel => ({
-    tables: [t],
+  const model = (t: CatalogTable, others: string[] = []): CatalogModel => ({
+    tables: [t, ...others.map((name) => table(name, {}))],
     enumTypes: [{ schema: "app", name: "stage", values: ["a", "b"] }],
     units: [],
   })
@@ -181,10 +183,10 @@ function judge(w: World): RuleFindings {
       ])
     ),
     replay: w.replay ?? [],
-    source: model(table("goods", w.old)),
+    source: model(table("goods", w.old), w.others?.source),
     scope: { schemas: ["app"] },
     desired: {
-      ...model(table("good", w.now ?? {})),
+      ...model(table("good", w.now ?? {}), w.others?.desired),
       units: (w.triggers ?? []).map((sql, i) => ({
         class: "trigger",
         identity: `trigger:app.good.t${i}`,
@@ -1553,6 +1555,32 @@ describe("a foreign key", () => {
       const f = judge(world)
       expect(verdict(f, "foreignKey")).toBe(expected)
       expect(f.judged.foreignKeys.length > 0).toBe(judged)
+    })
+
+    // Один факт — одна згода: видалення таблиці просить свій крок
+    it.each<[string, string[], string[], FkCase, string]>([
+      ["that the plan drops", ["orders"], [], {}, "tableDropped"],
+      [
+        "that the plan drops, on a unique rule that goes",
+        ["orders"],
+        [],
+        { onPrimaryKey: false, onDelete: "c" },
+        "tableDropped",
+      ],
+      ["that stays", ["orders"], ["orders"], {}, "lost"],
+      ["that the model does not see", [], [], {}, "lost"],
+      ["next to one that goes", ["orders", "logs"], ["orders"], {}, "lost"],
+    ])("the key of a table %s", (_, source, desired, key, expected) => {
+      const f = judge(incoming(key, undefined, { others: { source, desired } }))
+      const silent = f.silent.filter((r) => r.kind === "foreignKey")
+      expect([
+        ...f.lost.map(() => "lost"),
+        ...silent.map((r) => r.why),
+      ]).toEqual([expected])
+      // Окремий крок, що знімає ключ перед таблицею, другої згоди не просить
+      expect(f.judged.foreignKeys).toEqual([
+        { schema: "app", table: "orders", name: "k" },
+      ])
     })
 
     it("carries the action of a key that stays", () => {

@@ -36,6 +36,15 @@ export function judgeForeignKey(
     return sameAction(was.onDelete, "a") && sameAction(was.onUpdate, "a")
       ? { in: "silent", why: "outsideKeyStays" }
       : { in: "outsideKeys" }
+  // Таблицю ключа видаляє той самий план: згоди на це просить крок `DROP TABLE`.
+  // Модель цілі бачить лише таблиці межі плану: поза нею таблиця лишається
+  const own = { schema: r.schema, table: r.table }
+  if (
+    from === undefined &&
+    tableAt(c.source.tables, own) !== undefined &&
+    tableAt(c.desired.tables, own) === undefined
+  )
+    return { in: "silent", why: "tableDropped" }
   // Каскад над нічиєю колонкою видаляє рядок, який лишається
   if (
     from !== undefined &&

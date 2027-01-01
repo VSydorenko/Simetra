@@ -561,7 +561,6 @@ it("changes the key of a published register; a deferred column holds nothing", a
       [moved("rates", { zone: "zone", value: "value", currency: "currency" })],
       {
         allow: [
-          "remove:app.hits",
           "remove:app.rates",
           'DROP TABLE "app"."hits_1"',
           'DROP TABLE "app"."hits"',
