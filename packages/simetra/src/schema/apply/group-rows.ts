@@ -183,13 +183,31 @@ function readsOf(
 }
 
 /**
+ * Чи таблицю веде модель. Таблиць провайдера каталог не несе ні на цілі, ні в
+ * бажаному стані: відсутність на цілі ще не робить таблицю новою.
+ */
+const isModelled = (
+  at: TableAt,
+  p: { desired: Pick<CatalogModel, "tables"> }
+): boolean => p.desired.tables.some(isAt(at))
+
+/**
  * Таблиця бажаного стану, як вона є на цілі. `undefined` — її створює цей самий
- * план, хоч би вона й узяла назву, яку звільняє група.
+ * план, хоч би вона й узяла назву, яку звільняє група. Про таблицю поза моделлю
+ * (`isModelled`) питати не можна: порожньою її назвати нічим.
  */
 function onTarget(
   at: TableAt,
-  p: { move: GroupMove; live: Pick<CatalogModel, "tables"> }
+  p: {
+    move: GroupMove
+    live: Pick<CatalogModel, "tables">
+    desired: Pick<CatalogModel, "tables">
+  }
 ): { live: CatalogTable; moved?: GroupTable } | undefined {
+  if (!isModelled(at, p))
+    throw new Error(
+      `group rows: ${at.schema}.${at.name} is outside the desired state`
+    )
   const moved = p.move.tables.find((t) =>
     isAt(at)({ schema: t.schema, name: t.to })
   )
@@ -412,7 +430,15 @@ export function groupRows(p: GroupRowsInput): GroupRows {
           ...numberChecks(t, p),
           ...structureChecks(t, desired, p),
           ...desired.foreignKeys
-            .filter((k) => !k.columns.some((c) => isVacant(t, desired, c)))
+            .filter(
+              (k) =>
+                // Рядок без цілі в таблиці провайдера зупинить сама база, коли
+                // двигун поставить ключ
+                isModelled(
+                  { schema: k.references.schema, name: k.references.table },
+                  p
+                ) && !k.columns.some((c) => isVacant(t, desired, c))
+            )
             .map((k) => referenceCheck(desired, k)),
           ...desired.checks.map((c): Check => {
             const period = periods.get(

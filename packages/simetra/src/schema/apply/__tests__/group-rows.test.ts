@@ -580,6 +580,19 @@ describe("references", () => {
     expect(created).not.toContain("other")
   })
 
+  it("a table outside the model is not judged: the engine key meets its rows", () => {
+    const provider = {
+      ...foreignKey("user_fk", ["org"], "user", ["id"]),
+      references: { schema: "better_auth", table: "user", columns: ["id"] },
+    }
+    const { checks } = rowsOf(
+      [items, lines],
+      [ITEM, line([provider, foreignKey("fk", ["parent"], "item", ["id"])])],
+      [ITEMS, LINES]
+    )
+    expect(only(checks, "missingReference").rule).toBe("fk")
+  })
+
   it("a new table under a name the group frees is empty", () => {
     const { checks } = rowsOf(
       [lines],

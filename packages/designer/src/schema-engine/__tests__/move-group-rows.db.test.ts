@@ -40,6 +40,7 @@ import {
   fromFile,
   idCol,
   moved,
+  pass,
   planGroup,
   rehearseGroup,
   reportOf,
@@ -816,6 +817,79 @@ it("checks a table that keeps its name and every column", async () => {
           },
         ],
       })
+  })
+}, 300_000)
+
+// Таблиці провайдера каталог не несе: за нею рядок без цілі бачить лише база.
+it("leaves a scope rooted in a provider table to the key the engine places", async () => {
+  const project = {
+    "project.meta.json": {
+      ...scopedProject(),
+      defaultSchema: "app",
+      scopeKinds: scopedProject().scopeKinds.slice(1, 2),
+    },
+    // Доступ до схеми ролям відкрито ще до переходу
+    [cat("Anchor")]: catalog("Anchor", { id: uuid(7630), scope: "none" }),
+  }
+  const before = await compiled({
+    ...project,
+    [ct("Note")]: old(7631, "Note", "notes", [
+      col(1, "title", "title", { ...text, notNull: true }),
+      col(2, "ownerId", "owner_id", { type: "UUID", notNull: true }),
+    ]),
+  })
+  const after = await compiled({
+    ...project,
+    [cat("Note")]: catalog("Note", {
+      id: uuid(7631),
+      physicalName: "note",
+      kindLabel: "note",
+      scope: "user",
+      numbering: false,
+      descriptionLength: 50,
+    }),
+  })
+  const notes = [
+    moved("notes", { id: "id", description: "title", user_id: "owner_id" }),
+  ]
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    await query(
+      url,
+      `insert into better_auth."user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         values ('${u(1)}', 'n', 'n@example.com', true, now(), now());
+       insert into app.notes (id, title, owner_id) values ('${u(11)}', 'mine', '${u(1)}')`
+    )
+    const artifact = fromFile(await planGroup(url, after, notes))
+    expect(
+      artifact.groupRows!.checks.filter((c) => c.kind === "missingReference")
+    ).toEqual([])
+    const report = reportOf(artifact, await rehearseGroup(url, artifact, after))
+
+    const orphan = `insert into app.notes (id, title, owner_id) values ('${u(12)}', 'orphan', '${u(99)}')`
+    await query(url, orphan)
+    for (const outcome of [
+      await rehearseGroup(url, artifact, after),
+      await applyGroup(url, artifact, after, { report }),
+    ])
+      expect(outcome).toMatchObject({
+        status: "failed",
+        diagnostics: [
+          { code: "apply.step-failed", params: { sqlstate: "23503" } },
+        ],
+      })
+    expect(
+      await query(url, "select title, owner_id from app.notes order by id")
+    ).toEqual([
+      { title: "mine", owner_id: u(1) },
+      { title: "orphan", owner_id: u(99) },
+    ])
+
+    await query(url, `delete from app.notes where id = '${u(12)}'`)
+    await pass(url, after, notes)
+    expect(
+      await query(url, "select description, user_id from app.note")
+    ).toEqual([{ description: "mine", user_id: u(1) }])
   })
 }, 300_000)
 
