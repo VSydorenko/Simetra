@@ -1342,12 +1342,12 @@
   }
 
   /*
-   * Лінія — на місці риски ручки, посеред проміжку. Малює її рамка-картинка:
+   * Лінія — на місці риски ручки, посеред проміжку, і за останньою колонкою теж:
+   * вона відділяє порожній кінець. Малює її рамка-картинка:
    * вона не займає місця в клітинці, за шириною якої міряють і тягнуть колонку,
    * і не обрізається її краєм. Зайве вгорі й унизу обрізає слот.
    */
-  .simetra-list__grid[data-lines]
-    .simetra-list__cell:has(+ .simetra-list__cell) {
+  .simetra-list__grid[data-lines] .simetra-list__cell {
     border-image: linear-gradient(
         to left,
         var(--color-row-line) 1px,
@@ -1356,9 +1356,7 @@
       fill 0 / 0 / 0 calc(var(--spacing-column-gap) / 2 + 1px) 0 0;
   }
 
-  .simetra-list__grid[data-lines]
-    .simetra-list__row
-    > .simetra-list__cell:has(+ .simetra-list__cell) {
+  .simetra-list__grid[data-lines] .simetra-list__row > .simetra-list__cell {
     border-image-outset: var(--spacing-row)
       calc(var(--spacing-column-gap) / 2 + 1px) var(--spacing-row) 0;
   }
@@ -1386,6 +1384,14 @@
         var(--spacing-page-x) + var(--spacing-table-pinned) +
           var(--spacing-column-gap) / 2
       );
+    }
+
+    /* Закріплену видно всю, а відступ накриває і її: з ним фокус чи набір у ній
+       гортав би таблицю на початок. Не `scroll-margin` сусідів: на набір він не
+       діє, і курсор лишався б під закріпленою */
+    .simetra-list__grid[data-pinned]
+      > :has(.simetra-list__cell:first-child :focus) {
+      scroll-padding-inline: 0;
     }
 
     .simetra-list__grid[data-pinned]
@@ -3225,9 +3231,9 @@
     --color-row: var(--color-row-hover);
   }
 
-  /* Лінія — на місці риски ручки, за межею колонки. Дві останні клітинки — це
-     остання колонка й кінець рядка, перша у введенні — номер: межі там немає */
-  .simetra-card__table[data-lines] tr > :not(:nth-last-child(-n + 2)) {
+  /* Лінія — на місці риски ручки, за межею колонки, також останньої: остання
+     клітинка — порожній кінець рядка. Перша у введенні — номер: межі там немає */
+  .simetra-card__table[data-lines] tr > :not(:last-child) {
     box-shadow: 1px 0 0 var(--color-row-line);
   }
 
@@ -3697,6 +3703,15 @@
       scroll-padding-inline-end: var(--spacing-column-actions);
     }
 
+    /* Закріплене видно всюди: фокус і набір у ньому таблиці не гортають */
+    .simetra-card__table-box:has(
+      > .simetra-card__table[data-pinned] tr > :first-child :focus,
+      > .simetra-card__table--entry[data-pinned] tr > :nth-child(2) :focus,
+      > .simetra-card__table--entry tr > :last-child :focus
+    ) {
+      scroll-padding-inline: 0;
+    }
+
     .simetra-card__table[data-pinned] tr > :first-child,
     .simetra-card__table--entry[data-pinned] tr > :nth-child(2),
     .simetra-card__table--entry tr > :last-child {
@@ -3724,9 +3739,22 @@
       z-index: 6;
     }
 
-    /* Ручка останньої колонки виходить за межу на стільки ж */
+    /* Ручка останньої колонки виходить за межу на стільки ж; лінія під шапкою
+       лишається цілою */
     .simetra-card__table--entry > thead > tr > :last-child {
-      clip-path: inset(0 0 0 6px);
+      clip-path: polygon(
+        6px 0,
+        100% 0,
+        100% 100%,
+        0 100%,
+        0 calc(100% - 1px),
+        6px calc(100% - 1px)
+      );
+    }
+
+    /* «…» непрозора й накрила б лінію останньої колонки: малює її сама */
+    .simetra-card__table--entry[data-lines] > tbody > tr > :last-child {
+      box-shadow: inset 1px 0 0 var(--color-row-line);
     }
 
     .simetra-card__table-box[data-moved]

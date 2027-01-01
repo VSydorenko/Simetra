@@ -116,6 +116,18 @@ const colors = async (page: Page, points: readonly (readonly number[])[]) => {
   )
 }
 
+/** Лінія за межею колонки `name` на висоті `y`: піксель риски проти сусідніх. */
+const hasLine = async (page: Page, name: string, y: number) => {
+  const { x } = await middle(handle(page, name))
+  const [left, line, right] = await colors(
+    page,
+    [-1, 0, 1].map((by) => [x + by, y])
+  )
+  return left === right && line !== left
+}
+
+const scrolled = (area: Locator) => area.evaluate((node) => node.scrollLeft)
+
 /** Знімок закріпленого в рядку: однаковий до й після зсуву — нічого не просвітило. */
 const pinnedPart = async (page: Page, row: Locator, cell: Locator) => {
   const [line, first] = [
@@ -253,6 +265,10 @@ test("a dragged border moves the column with its rows and stays after a reload",
         [mark.x + 2, mark.y]
       )
       expect(hit).toBe("description")
+      // Закріплену видно всю: фокус у ній таблиці не зсуває
+      await header(page, "description").locator("button").focus()
+      expect.soft(await scrolled(area)).toBe(shift)
+      expect.soft(await hasLine(page, "country", y)).toBe(true)
       const next = header(page, "status").locator("button")
       await next.focus()
       expect((await next.boundingBox())!.x).toBeGreaterThan(mark.x)
@@ -555,6 +571,8 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         const more = row.locator('[data-action="more"]')
         const first = row.locator("td").first()
         const moreAt = (await more.boundingBox())!
+        await more.focus()
+        expect.soft(await scrolled(box)).toBe(0)
         await box.evaluate((node) =>
           node.querySelector("table")!.setAttribute("data-pinned", "")
         )
@@ -573,6 +591,26 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         await expect(box).toHaveAttribute("data-moved", "")
         expect((await pinnedPart(page, row, first)).equals(rested)).toBe(true)
         expect(await more.boundingBox()).toEqual(moreAt)
+        // Лінія — і за останньою колонкою, а під шапкою вона без розриву
+        const end = (await more.locator("xpath=ancestor::td").boundingBox())!
+        // В іншому рядку: тут «…» має контур фокуса поруч із лінією
+        const other = (await middle(page.locator("[data-line-key]").nth(3))).y
+        expect.soft(await hasLine(page, "amount", other)).toBe(true)
+        const under = (await header(page, "amount").boundingBox())!
+        const border = await colors(
+          page,
+          [0, 1, 3, 5, 7, 20].map((by) => [
+            end.x + by,
+            under.y + under.height - 0.5,
+          ])
+        )
+        expect.soft(new Set(border).size).toBe(1)
+        // У закріпленому полі пишуть, дивлячись на дальні колонки
+        const pinnedField = row.locator('input[data-field="product"]')
+        await pinnedField.click()
+        await page.keyboard.type("W")
+        expect.soft(await scrolled(box)).toBe(shift)
+        await page.keyboard.press("Escape")
         const second = row.locator('input[data-field="quantity"]')
         await second.focus()
         // Межа колонки — лівий край пікселя, посеред якого стоїть риска
