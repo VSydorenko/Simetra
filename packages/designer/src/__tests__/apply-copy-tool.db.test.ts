@@ -1,3 +1,5 @@
+import { readdir } from "node:fs/promises"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import pg from "pg"
 import {
@@ -483,7 +485,7 @@ it("closes the temporary copy when its check finds a difference or fails", async
 }, 60_000)
 
 it.each(["is being made", "is ready"])(
-  "a cancelled MCP call leaves no container when the copy %s",
+  "a cancelled MCP call ends at once and leaves no container when the copy %s",
   async (when) => {
     const { copyTarget: real } =
       await vi.importActual<typeof import("../copy/snapshot")>(
@@ -533,6 +535,10 @@ it.each(["is being made", "is ready"])(
         { signal: cancel.signal }
       )
     ).rejects.toThrow()
+    // Виклики теки йдуть чергою: ця відповідь — уже після скасованого. Звіт
+    // мав би лише виклик, що дійшов до кінця попри скасування
+    await client.callTool({ name: "compile", arguments: {} })
+    expect(await readdir(join(p.root, "plans"))).toEqual(["group.plan.json"])
     await expectGone(attempt, volume)
   },
   60_000
