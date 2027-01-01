@@ -1937,8 +1937,18 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const shown = e === undefined ? undefined : visibleRow(e)
     return shown === undefined
       ? undefined
-      : placeOf(s.form, shown, cellsOf(s, key))
+      : placeOf(s.form, shown, cellsOf(s, key) ?? emptyForDefect(s))
   }
+
+  // Дефект самотесту: «не прочитано» взято за «порожньо».
+  const emptyForDefect = (s: Subset): ReadCells | undefined =>
+    ctx.defects.has("unread-cell-as-empty")
+      ? {
+          values: Object.fromEntries(
+            [...s.form.foreign.keys()].map((name) => [name, null])
+          ),
+        }
+      : undefined
 
   function waitsForCells(s: Subset): boolean {
     if (s.form.foreign.size === 0 || s.window === undefined) return false

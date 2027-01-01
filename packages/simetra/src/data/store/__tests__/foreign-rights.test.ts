@@ -4,21 +4,20 @@ import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import { orderPathObjects } from "../forms"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import type { FakeSource } from "../testing/fake-source"
 import type { CoreSnapshot, ViewHandle, ViewSpec } from "../types"
-import { S, isPage, key, keysIn, settle, setup, watch } from "./core-support"
+import { S, isPage, key, keysIn, settle, watch } from "./core-support"
 import {
   CLIENT,
   COUNTRY,
   DEAL,
   DEAL_OBJECTS_R,
-  EPOCH,
   addClient,
   addDeal,
   byClient,
   clientKey,
   deal,
   isCellsRead,
+  roadSetup,
 } from "./foreign-support"
 import { T, grant, readRow, snapshotOf } from "./rights-support"
 
@@ -56,45 +55,12 @@ const NO_CLIENT = snapshotOf([deals, countries])
 const isCellsPart = (query: unknown) =>
   "orderBy" in (query as object) && JSON.stringify(query).includes('"op":"in"')
 
-/**
- * `road` stops answers on their way back: read already, with the rights of that
- * moment. `isApart` — the rows come from a source of their own, so the rights
- * never share a request with them.
- */
-function stand({
-  isApart = false,
-  ...options
-}: Parameters<typeof setup>[0] & { isApart?: boolean } = {}) {
-  const road: { stops?: (query: unknown) => boolean; waiting: (() => void)[] } =
-    { waiting: [] }
-  const reads = new WeakMap<FakeSource, FakeSource["adapter"]["read"]>()
-  const readOf = (fake: FakeSource) => {
-    const read: FakeSource["adapter"]["read"] = async (items, readOptions) => {
-      const answer = await fake.adapter.read(items, readOptions)
-      if (
-        items.some(
-          (item) => "query" in item && road.stops?.(item.query) === true
-        )
-      )
-        await new Promise<void>((go) => road.waiting.push(go))
-      return answer
-    }
-    if (!reads.has(fake)) reads.set(fake, read)
-    return reads.get(fake)!
-  }
-  const h = setup({
-    objects: DEAL_OBJECTS_R,
-    epoch: EPOCH,
-    rightsSnapshot: true,
-    adapter: (fake) => ({ ...fake.adapter, read: readOf(fake) }),
-    ...(isApart
-      ? {}
-      : { server: (fake) => ({ ...fake.server, read: readOf(fake) }) }),
-    ...options,
-  })
+/** The stand of {@link roadSetup} with every right of the path. */
+function stand(options?: Parameters<typeof roadSetup>[0]) {
+  const h = roadSetup(options)
   grant(h.fake, ALL)
   h.fake.setVisibleScopes([S, T, null])
-  return { ...h, road }
+  return h
 }
 
 /** Deals 1…n, each with a client and a country of its own, in the order of the names. */

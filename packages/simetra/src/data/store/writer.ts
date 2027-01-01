@@ -214,11 +214,14 @@ const mayBringRows = (ctx: WriterContext, { targetState: state }: HeldTarget) =>
  * a load is the caller's to restart. A page the person asked for is asked for
  * again once the cells are read.
  */
-export function loseCells(s: Subset) {
-  s.cellsFlight = undefined
+export function loseCells(s: Subset, defects: Defects) {
+  if (!defects.has("path-loss-keeps-reads")) {
+    s.cellsFlight = undefined
+    for (const direction of s.paging.keys()) s.pagesWaiting.add(direction)
+    cancelPages(s)
+  }
+  if (defects.has("path-loss-keeps-values")) return
   dropForeignValues(s)
-  for (const direction of s.paging.keys()) s.pagesWaiting.add(direction)
-  cancelPages(s)
   // Невидимому вигляду знімка ніхто не перебудує, а старий тримав би назви.
   s.snapshot = undefined
   s.targetState = derivedInputChanged(s.targetState, "affected")
@@ -268,7 +271,7 @@ function forget(
     const path = s.form.pathObjects.has(o.name)
     if (!own && !target && !path && !s.included.has(o.name)) continue
     // `purge` забирає право на пару, а не рядки: сховище може їх і не мати.
-    if (path) loseCells(s)
+    if (path) loseCells(s, ctx.defects)
     if (own) {
       if (!ctx.defects.has("purge-keeps-views")) {
         const any = ctx.defects.has("purge-marks-unrelated-views")
@@ -1061,6 +1064,7 @@ function putWithCells(
  * confirmed» come first: the whole read brings the cells too.
  */
 const catchesUp = (ctx: WriterContext, s: Subset): boolean =>
+  !ctx.defects.has("missing-cells-unread") &&
   s.form.foreign.size > 0 &&
   !inFlight(s) &&
   !inPause(s.targetState) &&

@@ -1849,7 +1849,7 @@ export function createCore(options: {
       [...names].flatMap((name) => pathViewsOf(registry, name))
     )
     // До першої відповіді втрачати нічого.
-    for (const s of views) if (s.loaded) loseCells(s)
+    for (const s of views) if (s.loaded) loseCells(s, defects)
     return [...views]
   }
 

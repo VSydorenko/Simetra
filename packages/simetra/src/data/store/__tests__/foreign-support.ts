@@ -130,3 +130,42 @@ export const addDeal = (
     client: of === null ? null : clientKey(of),
     ...values,
   })
+
+/**
+ * `road` stops answers on their way back: read already, with the rights of that
+ * moment. `isApart` — the rows come from a source of their own, so the rights
+ * never share a request with them.
+ */
+export function roadSetup({
+  isApart = false,
+  ...options
+}: Parameters<typeof setup>[0] & { isApart?: boolean } = {}) {
+  const road: { stops?: (query: unknown) => boolean; waiting: (() => void)[] } =
+    { waiting: [] }
+  const reads = new WeakMap<FakeSource, FakeSource["adapter"]["read"]>()
+  const readOf = (fake: FakeSource) => {
+    const read: FakeSource["adapter"]["read"] = async (items, readOptions) => {
+      const answer = await fake.adapter.read(items, readOptions)
+      if (
+        items.some(
+          (item) => "query" in item && road.stops?.(item.query) === true
+        )
+      )
+        await new Promise<void>((go) => road.waiting.push(go))
+      return answer
+    }
+    if (!reads.has(fake)) reads.set(fake, read)
+    return reads.get(fake)!
+  }
+  const h = setup({
+    objects: DEAL_OBJECTS_R,
+    epoch: EPOCH,
+    rightsSnapshot: true,
+    adapter: (fake) => ({ ...fake.adapter, read: readOf(fake) }),
+    ...(isApart
+      ? {}
+      : { server: (fake) => ({ ...fake.server, read: readOf(fake) }) }),
+    ...options,
+  })
+  return { ...h, road }
+}
