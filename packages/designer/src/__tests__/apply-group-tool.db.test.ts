@@ -202,6 +202,9 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
       )
     const diagnostics: unknown[] = []
 
+    // Без звіту репетиції пунктів `loss:` судити нічим
+    expect(codes(await run({}))).toEqual(["apply.rehearsal-required"])
+
     // Вада, яку треба виправити: відмова, і саме вона несе список
     const client = await connectMcp({
       dir: p.dir,

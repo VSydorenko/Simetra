@@ -685,11 +685,30 @@ export const applyTool = defineTool({
         }),
       ])
 
-    // 6. Звіт репетиції — лише застосування промоції чи групи (спека промоції
-    // §8), до підключення і до дозволів: пункти `loss:` групи дає він. Звіт
-    // іншого формату — «застарів, повтори репетицію»: строгий тип його не
-    // пропустить. Чинність щодо плану, сервера, ledger і таблиць звіряє раннер:
-    // він не довіряє інструменту
+    // 6. Дозволи — до підключення: відмова не відкриває пулу запису
+    const allow = input.allow ?? []
+    // Пункти дозволу — з поля артефакту під хешем (платформна спека §6.6);
+    // раннер перевіряє їх знову
+    const refusedPermissions = (loss: readonly PermissionItem[]) =>
+      checkPermissions(
+        {
+          steps: artifact.steps,
+          drift: artifact.drift,
+          permissionItems: [...artifact.permissionItems, ...loss],
+        },
+        allow
+      ).map(fromEngine)
+    // Застосування групи судиться пізніше: пункти `loss:` дає звіт
+    const groupApply = input.rehearse !== true && artifact.group !== null
+    if (!groupApply) {
+      const refusals = refusedPermissions([])
+      if (refusals.length > 0) return refusedWith(refusals)
+    }
+
+    // 6a. Звіт репетиції — лише застосування промоції чи групи (спека промоції
+    // §8), до підключення. Звіт іншого формату — «застарів, повтори
+    // репетицію»: строгий тип його не пропустить. Чинність щодо плану,
+    // сервера, ledger і таблиць звіряє раннер: він не довіряє інструменту
     let report: RehearsalReport | undefined
     if (
       input.rehearse !== true &&
@@ -711,28 +730,14 @@ export const applyTool = defineTool({
       }
     }
 
-    // 6a. Дозволи — до підключення: відмова не відкриває пулу запису
-    const allow = input.allow ?? []
-    // Пункти дозволу — з поля артефакту під хешем (платформна спека §6.6);
-    // раннер перевіряє їх знову. Пункти `loss:` групи — з кількостей звіту,
-    // тож без чинного звіту судити нічого, як і в раннері
-    const groupApply = input.rehearse !== true && artifact.group !== null
+    // 6b. Дозволи застосування групи — з кількостями звіту; без чинного звіту
+    // судити нічого, як і в раннері
     if (groupApply) {
       const stale = rehearsalRefusals(artifact, input.planHash, report)
       if (stale.length > 0) return refusedWith(stale.map(fromEngine))
+      const refusals = refusedPermissions(lossItems(report!.losses))
+      if (refusals.length > 0) return refusedWith(refusals)
     }
-    const permissions = checkPermissions(
-      {
-        steps: artifact.steps,
-        drift: artifact.drift,
-        permissionItems: [
-          ...artifact.permissionItems,
-          ...(groupApply ? lossItems(report!.losses) : []),
-        ],
-      },
-      allow
-    )
-    if (permissions.length > 0) return refusedWith(permissions.map(fromEngine))
 
     // 7. Лише тут відкривається пул, що може писати в ціль. Тайм-аути — лише
     // задані: явний `undefined` не має перекривати типове значення раннера
