@@ -367,7 +367,7 @@ function argsFor(tool: Tool): ArgsDef {
       type: "boolean",
       default: false,
       description:
-        "Run the plan and roll back; still takes the plan's locks. A plan that moves a table group runs on a temporary copy of the database, made in Docker on this machine; the database itself is only read",
+        "Run the plan and roll back; still takes the plan's locks. A plan that moves a table group runs on a temporary copy of the database, made in Docker on this machine; the database itself is only read. Do not change its schema while it is copied: ALTER TABLE waits for the copy, and queries wait behind it",
     }
     args["copy-url-env"] = {
       type: "string",

@@ -475,7 +475,7 @@ function copyLine(copy: ApplyCopy): string {
     printableJson(role === null ? name : `${name} of role ${role}`)
   )
   return [
-    `copy: temporary, made in ${(copy.ms / 1000).toFixed(1)} s and removed; the target was only read, and the locks were taken on the copy`,
+    `copy: temporary, made in ${(copy.ms / 1000).toFixed(1)} s and removed; the target was only read, and the locks of the plan were taken on the copy. While it is being copied, do not change the schema of the target: ALTER TABLE waits for the copy, and queries wait behind it`,
     ...(omitted.length === 0
       ? []
       : [`settings the copy did not have: ${omitted.join(", ")}`]),

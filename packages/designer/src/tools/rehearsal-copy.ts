@@ -73,15 +73,17 @@ export const checkCopyEnv = (name: string): void =>
  * Opens the copy for the rehearsal of a group plan: reads the target, makes a
  * temporary copy or takes the one in `copyUrlEnv`, and judges either by the
  * same list of differences. Writes nothing to the target. On a refusal no copy
- * is left.
+ * is left. `signal` removes the temporary copy at any moment, the rehearsal
+ * included.
  */
 export async function openRehearsalCopy(o: {
   database: DatabaseResource
   env: ToolContext["env"]
   artifact: PlanArtifact
   copyUrlEnv: string | undefined
+  signal: AbortSignal | undefined
 }): Promise<Opened> {
-  const { database, artifact, copyUrlEnv } = o
+  const { database, artifact, copyUrlEnv, signal } = o
   const own = copyUrlEnv === undefined ? undefined : ownCopy(o.env, copyUrlEnv)
   const { createApplyDatabase } = await import("../schema-engine")
   const reader = createApplyDatabase({ readOnly: true })
@@ -97,7 +99,7 @@ export async function openRehearsalCopy(o: {
 
   const made =
     own === undefined
-      ? await temporaryCopy(database, artifact)
+      ? await temporaryCopy(database, artifact, signal)
       : { ok: true as const, copy: own }
   if (!made.ok) return made
   const { copy } = made
@@ -133,7 +135,8 @@ export async function openRehearsalCopy(o: {
 
 async function temporaryCopy(
   database: DatabaseResource,
-  artifact: PlanArtifact
+  artifact: PlanArtifact,
+  signal: AbortSignal | undefined
 ): Promise<Opened> {
   // Модуль тягне `pg`: його вантажить лише виклик, що робить копію
   const [{ copyTarget }, { CopyServerRefused }, { createApplyDatabase }] =
@@ -149,7 +152,10 @@ async function temporaryCopy(
       target: target.url,
       scope: artifact.scope,
       writer: createApplyDatabase({ readOnly: false }),
+      signal,
     })
+    // Готову копію скасований виклик теж не тримає: репетиція на ній обірветься
+    signal?.addEventListener("abort", () => void close(), { once: true })
     const describe = "the temporary copy"
     return {
       ok: true,

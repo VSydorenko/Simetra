@@ -1,5 +1,14 @@
+import { setTimeout as delay } from "node:timers/promises"
 import pg from "pg"
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 import {
   APPLY_ADVISORY_LOCK,
   checkCopy,
@@ -20,6 +29,7 @@ import { runTool } from "../cli/command"
 import { CopyServerRefused } from "../copy/server"
 import type { TargetCopy, copyTarget } from "../copy/snapshot"
 import {
+  containersOf,
   expectGone,
   labelled,
   removeCopies,
@@ -53,6 +63,7 @@ import {
   withCopyOf,
   writeProject,
 } from "./group-tool.support"
+import { connectMcp } from "./helpers/mcp-client"
 import {
   asSuperuser,
   dropRoles,
@@ -432,6 +443,62 @@ it("closes the temporary copy when its check finds a difference or fails", async
   )
   expect(failed).toHaveBeenCalledOnce()
 }, 60_000)
+
+it.each(["is being made", "is ready"])(
+  "a cancelled MCP call leaves no container when the copy %s",
+  async (when) => {
+    const { copyTarget: real } =
+      await vi.importActual<typeof import("../copy/snapshot")>(
+        "../copy/snapshot"
+      )
+    const { attempt, labels } = labelled()
+    const cancel = new AbortController()
+    let volume = ""
+    maker.make = async (o) => {
+      const making = real({ ...o, labels })
+      if (when === "is being made") {
+        // Відхилення ловить інструмент; тут — лише мить, коли контейнер уже є
+        making.catch(() => undefined)
+        while ((await containersOf(attempt)).length === 0) await delay(50)
+        volume = (await runningCopy(attempt)).volume
+        cancel.abort()
+        return making
+      }
+      const copy = await making
+      volume = (await runningCopy(attempt)).volume
+      // Після повернення копії: скасування застає вже перевірку чи репетицію
+      setImmediate(() => cancel.abort())
+      return copy
+    }
+    const p = await writeProject(artifact, files)
+    const env = { [ENV]: target }
+    const client = await connectMcp({
+      dir: p.dir,
+      readOnly: false,
+      allowDatabaseWrite: true,
+      database: databaseResource(env, { url: ENV }),
+      env,
+    })
+    onTestFinished(() => client.close())
+    await expect(
+      client.callTool(
+        {
+          name: "apply",
+          arguments: {
+            plan: p.plan,
+            planHash: artifact.planHash,
+            allow: artifact.requiredPermissions,
+            rehearse: true,
+            confirm: true,
+          },
+        },
+        { signal: cancel.signal }
+      )
+    ).rejects.toThrow()
+    await expectGone(attempt, volume)
+  },
+  60_000
+)
 
 it("makes the copy itself, removes it, and the target accepts its report", async () => {
   const { copyTarget: real } =

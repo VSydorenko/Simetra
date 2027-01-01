@@ -631,7 +631,7 @@ const ALLOW_ITEM = new RegExp(
 export const applyTool = defineTool({
   name: "apply",
   description:
-    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A table group is rehearsed on a copy, and the target is only read: the copy is a temporary one, made in Docker on this machine and removed, or yours (`copyUrlEnv`). A rehearsal also proves the resulting state; a successful one writes its report to plans/<from>-<to>.rehearsal.json. Needs the plan's hash and, in `allow`, every item the plan lists. A promotion and a table group also need a valid report of a rehearsal on a copy with data, and a group its `loss:` items.",
+    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A table group is rehearsed on a copy, and the target is only read: a temporary one, made in Docker here and removed, or yours (`copyUrlEnv`). Do not change the target's schema while copying. A rehearsal also proves the resulting state and writes a report to plans/<from>-<to>.rehearsal.json. Needs the plan's hash and, in `allow`, every item the plan lists. A promotion and a table group also need a valid report of a rehearsal on a copy with data, and a group its `loss:` items.",
   input: z.strictObject({
     plan: z.string().min(1).meta({
       description:
@@ -660,7 +660,7 @@ export const applyTool = defineTool({
   data: "none",
   destructive: true,
   async run(
-    { dir, root, database, env },
+    { dir, root, database, env, signal },
     input
   ): Promise<RunOutcome<ApplyData, "artifact">> {
     // 1–2. Артефакт лише з `plans/` і лише строгий
@@ -795,6 +795,7 @@ export const applyTool = defineTool({
         env,
         artifact,
         copyUrlEnv: input.copyUrlEnv,
+        signal,
       })
       if (!opened.ok) return refusedWith(opened.diagnostics)
       copy = opened.copy
