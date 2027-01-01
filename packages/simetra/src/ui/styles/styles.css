@@ -2991,6 +2991,12 @@
     border-radius: inherit;
   }
 
+  /* На своєму місці, під полем, воно вийшло б за останній рядок: рамка дістала б
+     зайву смугу прокрутки вниз */
+  .simetra-card__table-box .simetra-hidden-text {
+    inset-block-start: 0;
+  }
+
   .simetra-card__table-loading {
     padding: calc(var(--spacing) * 4) calc(var(--spacing) * 2.5);
   }

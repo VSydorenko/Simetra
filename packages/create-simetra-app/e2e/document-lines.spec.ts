@@ -125,6 +125,12 @@ test("keyboard only: two lines, moved, a third removed, saved and shown by name"
     await page.keyboard.press("Enter")
     await expectFocus(page, "1.product")
     await pick(page, "Product 2")
+    // Сховане для диктора під датою останнього рядка рамки не розтягує
+    expect(
+      await page
+        .locator(".simetra-card__table-box")
+        .evaluate((box) => box.scrollHeight - box.clientHeight)
+    ).toBe(0)
     await tabTo(page, "1.quantity")
     await page.keyboard.type("2.5")
     await expect(page.locator(":focus")).toHaveValue("2.5")
