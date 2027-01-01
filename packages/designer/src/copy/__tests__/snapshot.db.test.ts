@@ -149,12 +149,12 @@ const setup = (database: string) => `
   revoke execute on function hooks.person_added() from public;
   create trigger external_person_added after insert on better_auth."user"
     for each row execute function hooks.person_added();
-  alter table better_auth."user" disable trigger external_person_added;
 
   create function better_auth.noted() returns trigger language plpgsql as $$ begin return new; end $$;
   revoke execute on function better_auth.noted() from public;
   create trigger provider_noted after delete on better_auth."user"
     for each row execute function better_auth.noted();
+  alter table better_auth."user" disable trigger provider_noted;
 
   create schema legacy authorization simetra_owner;
   create table legacy.countries (id int primary key, name text);
@@ -212,19 +212,28 @@ let target: Promise<void>
 
 /**
  * Ціль поза цією машиною: порт, що приймає лише TLS зі своїм сертифікатом.
- * `hold` — текст, на якому відповіді цілі завмирають, як при обриві зв'язку.
+ * `hold` — текст, на якому відповіді цілі завмирають, як при обриві зв'язку;
+ * `onConnection` іде перед кожним з'єднанням і дістає його номер.
  */
-async function remoteTarget(hold?: string) {
+async function remoteTarget({
+  hold,
+  onConnection = () => Promise.resolve(),
+}: {
+  hold?: string
+  onConnection?: (n: number) => Promise<unknown>
+}) {
   const stack = new URL(testOwnerLoginUrl())
   const sockets = new Set<Socket>()
+  let connections = 0
   let reached: () => void
   const held = new Promise<void>((resolve) => (reached = resolve))
   const server = createServer((raw) => {
     sockets.add(raw)
     raw.on("error", () => undefined)
-    raw.once("data", (request: Buffer) => {
+    raw.once("data", async (request: Buffer) => {
       // Лише `SSLRequest`: відкритий текст ціль не приймає
       if (request.length !== 8) return raw.destroy()
+      await onConnection(++connections)
       raw.write("S")
       const secure = new TLSSocket(raw, {
         isServer: true,
@@ -332,12 +341,25 @@ const refusalOf = (copy: Promise<TargetCopy>) =>
   )
 
 it("copies the form, the rows of the boundary and keys of people, and the plan on the copy is the same", async () => {
-  const remote = await remoteTarget()
+  // Питання про пулер, межі замків і сам знімок уже позаду: рядок, доданий
+  // перед `pg_dump`, належить пізнішому стану цілі
+  const remote = await remoteTarget({
+    onConnection: async (n) => {
+      if (n === 4)
+        await query(
+          su,
+          "insert into public.extra (id, note) values (7, 'late')"
+        )
+    },
+  })
   const was = await state(su)
   const { attempt, labels } = labelled()
   const copy = await copyOf(remote.url, labels)
   try {
     expect(await state(su)).toEqual(was)
+    expect(
+      await query(su, "delete from public.extra where id = 7 returning id")
+    ).toEqual([{ id: 7 }])
     // Суперкористувач копії: та сама адреса без ролі плану
     const admin = new URL(copy.url)
     admin.searchParams.set("options", " ")
@@ -413,8 +435,8 @@ it("copies the form, the rows of the boundary and keys of people, and the plan o
       )
     const onCopy = await form(admin.toString())
     expect(onCopy).toEqual(await form(su))
-    // Вимкнений, як на цілі, і той, чия функція лежить у схемі провайдера
-    for (const trigger of [/external_person_added .*D$/, /provider_noted .*O$/])
+    // Зокрема той, чия функція лежить у схемі провайдера, і вимкнений, як на цілі
+    for (const trigger of [/external_person_added .*O$/, /provider_noted .*D$/])
       expect(onCopy[0]!.triggers).toContainEqual(expect.stringMatching(trigger))
 
     // Налаштування: дозволені — зі значенням, решта — лише назвою
@@ -448,7 +470,7 @@ it("copies the form, the rows of the boundary and keys of people, and the plan o
 }, 120_000)
 
 it("leaves no server when the tool is killed in the middle of the rows", async () => {
-  const remote = await remoteTarget(ROW)
+  const remote = await remoteTarget({ hold: ROW })
   const { attempt, labels } = labelled()
   const require = createRequire(import.meta.url)
   const holder = spawn(
@@ -508,27 +530,37 @@ it("names the step, the SQLSTATE and the object of a failed restore, never the r
   expect(await containersOf(attempt)).toEqual([])
 }, 60_000)
 
-it("names an extension that the image does not have", async () => {
-  const version = (from: string, to: string) =>
-    query(
-      su,
-      `begin; set local allow_system_table_mods = on;
-       update pg_extension set extversion = '${to}' where extname = 'postgres_fdw' and extversion = '${from}'; commit`
-    )
-  await version("1.1", "0.0")
-  const { attempt, labels } = labelled()
-  try {
-    expect(
-      await refusalOf(copyOf(withDatabase(testOwnerLoginUrl(), su), labels))
-    ).toMatchObject({
-      code: "apply.copy-target-unsupported",
-      params: { extension: "postgres_fdw", version: "0.0" },
-    })
-  } finally {
-    await version("0.0", "1.1")
-  }
-  expect(await containersOf(attempt)).toEqual([])
-}, 60_000)
+it.each([
+  [
+    "an extension that the image does not have",
+    "update pg_extension set extversion = '0.0' where extname = 'postgres_fdw'",
+    "update pg_extension set extversion = '1.1' where extname = 'postgres_fdw'",
+    { extension: "postgres_fdw", version: "0.0" },
+  ],
+  [
+    "a fact of the server that the image does not share",
+    "update pg_database set datcollversion = '0' where datname = current_database()",
+    "update pg_database set datcollversion = pg_database_collation_actual_version(oid) where datname = current_database()",
+    { facts: "collationVersion" },
+  ],
+])(
+  "names %s",
+  async (_, change, back, params) => {
+    const inCatalog = (sql: string) =>
+      query(su, `begin; set local allow_system_table_mods = on; ${sql}; commit`)
+    await inCatalog(change)
+    const { attempt, labels } = labelled()
+    try {
+      expect(
+        await refusalOf(copyOf(withDatabase(testOwnerLoginUrl(), su), labels))
+      ).toMatchObject({ code: "apply.copy-target-unsupported", params })
+    } finally {
+      await inCatalog(back)
+    }
+    expect(await containersOf(attempt)).toEqual([])
+  },
+  60_000
+)
 
 it("copies no rows when the boundary has no tables", async () => {
   await inTarget(EMPTY, async (url) => {
