@@ -400,7 +400,7 @@ describe("a list by fields through references", () => {
       const query = {
         orderBy: [by("client.rank", "asc", "last")],
         include: ["client"],
-        limit: 20,
+        limit: 50,
         offset,
       }
       const plain = await answer(query)
@@ -425,7 +425,15 @@ describe("a list by fields through references", () => {
           "known" in row ? { ...held[row.known]!, ...row.copies } : row
         ),
       }).toEqual(plain)
-      expect(plain.cells).toHaveLength(20)
+      // Серед маркерів є і клітинка без доступу, і звичайна.
+      expect(plain.cells).toHaveLength(DEALS - offset)
+      expect(
+        new Set(
+          plain.cells!.flatMap(({ hidden }, i) =>
+            i % 2 === 0 ? [hidden !== undefined] : []
+          )
+        )
+      ).toEqual(new Set([true, false]))
       expect(plain.included?.["Catalog.Client"]?.length).toBeGreaterThan(0)
     }
   )
