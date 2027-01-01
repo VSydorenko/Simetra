@@ -62,11 +62,7 @@ import {
   type ChoiceProblemPlace,
   type ColumnTitles,
 } from "./section-frame"
-import {
-  useSectionColumns,
-  type EnteredColumns,
-  type RequiredColumns,
-} from "./section-columns"
+import { useSectionColumns, type RequiredColumns } from "./section-columns"
 import type { CardReason } from "./refusal-reasons"
 import { ValueBox } from "./value-box"
 
@@ -399,8 +395,6 @@ export function LinesTable(props: {
   alone?: boolean
   /** Where the card tells that the choice of columns does not act. */
   problemAt: ChoiceProblemPlace
-  /** As {@link EnteredColumns}. */
-  onOrder: EnteredColumns["onOrder"]
   /** What the user has to decide about the section, under its heading. */
   decision?: ReactNode
   /** What the refusal in `shown` left undone, said before it. */
@@ -445,7 +439,6 @@ export function LinesTable(props: {
   const [at, setAt] = useState<string>()
   const choice = useSectionColumns(object, section, props.columns, {
     ...{ shown, reasons, readOnly: props.readOnly, at },
-    onOrder: props.onOrder,
   })
   const { editable, required } = choice
   const isReading = choice.shown === undefined

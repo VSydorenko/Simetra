@@ -332,15 +332,6 @@ describe("колонки табличної частини", () => {
     expect(o.columns()).toEqual(["good", "qty", "due", "price"])
   })
 
-  it("до першої причини веде порядок, у якому людина бачить колонки", async () => {
-    const o = await open(chosen(["price", "good", "qty"]))
-    await fill([{ good: "a", price: 1, qty: 1 }])
-    type(o, "title", "t")
-    o.server.refuse(refusal("lines.0.qty", "lines.0.price"))
-    await save(o)
-    expect(focused()).toBe(o.at(0, "price"))
-  })
-
   it("доки вибір читається — скелетон; введене ціле, а фокус дочекається таблиці", async () => {
     const o = await open(chosen(["price", "good"]), {
       prepare: (fake) =>

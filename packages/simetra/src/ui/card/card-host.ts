@@ -1,7 +1,6 @@
 import {
   createElement,
   Fragment,
-  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -1515,17 +1514,6 @@ export function CardScreen(props: {
           ({ section }) => entryLines(section, waiting)?.error === error
         )
 
-  // Порядок колонок, який бачить людина: вибір знає сама таблиця.
-  const [orders, setOrders] = useState<
-    Readonly<Record<string, readonly string[] | undefined>>
-  >({})
-  const onOrder = useCallback(
-    (section: string, names: readonly string[] | undefined) =>
-      setOrders((before) =>
-        before[section] === names ? before : { ...before, [section]: names }
-      ),
-    []
-  )
   const problemAt = {
     id: useId(),
     section: shownSections.find(({ place }) => place.tab === open)?.section
@@ -1547,8 +1535,7 @@ export function CardScreen(props: {
         [
           section.name,
           {
-            columns:
-              orders[section.name] ?? columns.map((column) => column.name),
+            columns: columns.map((column) => column.name),
             edits: (rowId, column) => {
               const line = lines.lines.find(({ key }) => key === rowId)
               return (
@@ -1843,7 +1830,7 @@ export function CardScreen(props: {
                     lines.error,
                     failedAttempt(draft, row)
                   ),
-                  ...{ problemAt, onOrder, reasons: placed },
+                  ...{ problemAt, reasons: placed },
                   refusal: reasons.length === 0 ? undefined : error,
                   goal,
                   rowScope,

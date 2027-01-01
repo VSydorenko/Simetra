@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, type RefObject } from "react"
+import { useMemo, useRef, type RefObject } from "react"
 import {
   sectionLineFields,
   type CatalogEntry,
@@ -49,15 +49,6 @@ export interface EnteredColumns {
   readonly readOnly: readonly string[] | undefined
   /** The column the person is in: it does not vanish under the hand. */
   readonly at?: string | undefined
-  /**
-   * Hears the order of every column, the hidden ones last; `undefined` — the
-   * order of the form.
-   */
-  onOrder?(
-    this: void,
-    section: string,
-    names: readonly string[] | undefined
-  ): void
 }
 
 /** The columns of one table of a section and their widths. */
@@ -172,16 +163,6 @@ export function useSectionColumns(
     const must = held.split("\n")
     return chosen && withMissing(chosen, offered, (name) => must.includes(name))
   }, [chosen, offered, held])
-
-  const onOrder = entered?.onOrder
-  // Порядок причин на картці — той, у якому людина бачить колонки.
-  useLayoutEffect(() => {
-    const all = withMissing(chosen ?? offered, offered, () => true)
-    onOrder?.(
-      section.name,
-      all === offered ? undefined : all.map(({ name }) => name)
-    )
-  }, [onOrder, section.name, chosen, offered])
 
   return {
     widths: choice.widths,
