@@ -296,6 +296,9 @@ describe("колонки табличної частини", () => {
       () => pointer("pointercancel", 140),
     ]) {
       pointer("pointerdown", 100)
+      // Натиск ще не рух
+      expect(hidden()).toBe(0)
+      pointer("pointermove", 120)
       // Два екрани — 1000 px: рядки 0–25 лишаються
       expect(hidden()).toBe(24)
       expect(o.rows()[25]!.style.display).toBe("")

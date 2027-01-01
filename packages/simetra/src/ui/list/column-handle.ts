@@ -26,7 +26,7 @@ export interface ColumnHandleProps {
   holder: RefObject<HTMLElement | null>
   /** The width in px the person set; `undefined` — the usual one. */
   width: number | undefined
-  /** A drag starts; what it gives is called when the drag ends, however it does. */
+  /** The first move of a drag; what it gives is called when the drag ends, however it does. */
   onDrag?(): () => void
   /** A drag ended with another width: to be saved at once. */
   onRelease(width: number): void
@@ -46,6 +46,8 @@ interface Drag {
   readonly holder: HTMLElement
   x: number
   frame: number | undefined
+  /** Перший рух: простий і подвійний натиск за `onDrag` не платять. */
+  readonly start: () => void
   /** Знімає все, що рух поставив поза ручкою. */
   readonly end: () => void
 }
@@ -131,7 +133,7 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
     window.addEventListener("keydown", onEscape, true)
     document.body.classList.add(DRAGGING_CLASS)
     handle.setAttribute("data-dragging", "")
-    const after = props.onDrag?.()
+    let after: (() => void) | undefined
     drag.current = {
       pointer: event.pointerId,
       startX: event.clientX,
@@ -141,6 +143,9 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
       holder: target,
       x: event.clientX,
       frame: undefined,
+      start() {
+        after ??= props.onDrag?.()
+      },
       end() {
         window.removeEventListener("keydown", onEscape, true)
         document.body.classList.remove(DRAGGING_CLASS)
@@ -154,6 +159,7 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
     const current = drag.current
     if (current?.pointer !== event.pointerId) return
     current.x = event.clientX
+    current.start()
     current.frame ??= requestAnimationFrame(() => {
       current.frame = undefined
       write(current.holder, widthAt(current, current.x))
