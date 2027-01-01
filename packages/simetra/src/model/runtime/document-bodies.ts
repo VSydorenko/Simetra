@@ -18,27 +18,79 @@ const defaultVariantBodySchema = z.strictObject({
 export type DefaultVariantBody = z.infer<typeof defaultVariantBodySchema>
 
 /** Скільки колонок тримає один вибір: межа від хибного запису, а не від людини. */
-const LIST_COLUMNS_MAX = 200
+const COLUMNS_MAX = 200
 
-const listVariantBodySchema = z.strictObject({
-  kind: z.literal("listVariant"),
-  format: z.literal(1),
-  /**
-   * Id реквізитів у порядку показу. Рядок, а не UUID: стандартний реквізит має
-   * складений id. Чи є такий у каталозі, судить читач: його може знати новіша
-   * збірка.
-   */
-  columns: z
-    .array(z.string().min(1).max(200))
-    .min(1)
-    .max(LIST_COLUMNS_MAX)
-    .refine((ids) => new Set(ids).size === ids.length, {
-      message: "A column is named once.",
-    }),
+/** The narrowest column a person may set, px. */
+export const COLUMN_WIDTH_MIN = 60
+
+/** The widest column a person may set, px. */
+export const COLUMN_WIDTH_MAX = 2000
+
+/**
+ * Id реквізиту. Рядок, а не UUID: стандартний реквізит має складений id. Чи є
+ * такий у каталозі, судить читач: його може знати новіша збірка.
+ */
+const columnIdSchema = z.string().min(1).max(200)
+
+/** Id реквізитів у порядку показу. */
+const columnsSchema = z
+  .array(columnIdSchema)
+  .min(1)
+  .max(COLUMNS_MAX)
+  .refine((ids) => new Set(ids).size === ids.length, {
+    message: "A column is named once.",
+  })
+
+const widthsSchema = z
+  .record(
+    columnIdSchema,
+    z.number().int().min(COLUMN_WIDTH_MIN).max(COLUMN_WIDTH_MAX)
+  )
+  .refine(
+    (widths) => {
+      const count = Object.keys(widths).length
+      return count > 0 && count <= COLUMNS_MAX
+    },
+    { message: `Widths name from 1 to ${COLUMNS_MAX} columns.` }
+  )
+
+/** Вибір людини для однієї таблиці; поля незалежні, кожне може бути саме. */
+const tableChoiceSchema = z.strictObject({
+  columns: columnsSchema.optional(),
+  widths: widthsSchema.optional(),
 })
 
-/** Body of a list variant document: the columns a person chose for a list. */
-export type ListVariantBody = z.infer<typeof listVariantBodySchema>
+/**
+ * What a person chose for one table: the ids of the shown attributes in their
+ * order, and the width in px by the id of an attribute. A missing field — the
+ * person has not changed it.
+ */
+export type TableChoice = z.infer<typeof tableChoiceSchema>
+
+// Порожній вибір — це його відсутність: документ знімають, а не пишуть порожнім.
+const choosesSomething = [
+  ({ columns, widths }: TableChoice) =>
+    columns !== undefined || widths !== undefined,
+  { message: "A choice names columns, widths or both." },
+] as const
+
+/** Лише читається: пишемо формат 2. */
+const listVariantBodySchema1 = z.strictObject({
+  kind: z.literal("listVariant"),
+  format: z.literal(1),
+  columns: columnsSchema,
+})
+
+const listVariantBodySchema2 = z
+  .strictObject({
+    kind: z.literal("listVariant"),
+    format: z.literal(2),
+    ...tableChoiceSchema.shape,
+  })
+  .refine(...choosesSomething)
+
+/** Body of a list variant document: what a person chose for a list. */
+export type ListVariantBody = DocumentBody<"listVariant">
 
 /** Strict body schemas by document kind, then by format version. */
 export type DocumentBodySchemas = Readonly<
@@ -48,7 +100,7 @@ export type DocumentBodySchemas = Readonly<
 /** The body schemas of the platform. */
 export const DOCUMENT_BODY_SCHEMAS = {
   defaultVariant: { 1: defaultVariantBodySchema },
-  listVariant: { 1: listVariantBodySchema },
+  listVariant: { 1: listVariantBodySchema1, 2: listVariantBodySchema2 },
   reportVariant: { 1: reportVariantBodySchema },
 } satisfies DocumentBodySchemas
 
@@ -74,7 +126,7 @@ export type DocumentBodyRefusal = "body-shape" | "format-unknown"
 
 /**
  * The verdict on a document body. `detail` is the dot path inside the body,
- * empty when the body itself is not an object.
+ * empty when the body itself is not an object or names nothing it is for.
  */
 export type DocumentBodyVerdict =
   { ok: true } | { ok: false; reason: DocumentBodyRefusal; detail: string }

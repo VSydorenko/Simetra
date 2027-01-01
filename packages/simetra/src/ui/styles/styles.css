@@ -1158,7 +1158,8 @@
     max-width: 100%;
   }
 
-  .simetra-sort__title {
+  .simetra-sort__title,
+  .simetra-list__column-title {
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -1172,6 +1173,46 @@
   /* Число стоїть праворуч, тож місце стрілки — ліворуч від назви */
   .simetra-list__cell[data-numeric] > .simetra-sort {
     flex-direction: row-reverse;
+  }
+
+  /*
+   * Ручка ширини колонки за клітинкою шапки. Риска — посеред проміжку між
+   * колонками: на краю клітинки вона торкалась би цифр і «…». Тож клітинка
+   * шапки з ручкою не сміє обрізати.
+   */
+  .simetra-column-handle {
+    position: absolute;
+    inset: 0 calc(var(--spacing-column-gap) / -2 - 6px) 0 auto;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    width: 11px;
+    /* Прозорий контур видно в примусових кольорах, де тло риски зникає */
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .simetra-column-handle::before {
+    content: "";
+    width: 1px;
+    height: var(--spacing-column-mark);
+    background: var(--color-line-strong);
+  }
+
+  .simetra-column-handle:hover::before,
+  .simetra-column-handle:focus-visible::before,
+  .simetra-column-handle[data-dragging]::before {
+    width: 2px;
+    height: 100%;
+    background: var(--color-accent);
+  }
+
+  /* Клас на `body` на час руху: курсор і без виділення тексту поза ручкою */
+  .simetra-resizing {
+    cursor: col-resize;
+    user-select: none;
   }
 
   .simetra-list__grid {
@@ -1283,8 +1324,21 @@
     list-style: none;
   }
 
-  .simetra-columns > .simetra-button {
-    justify-self: start;
+  .simetra-columns__foot {
+    display: grid;
+    justify-items: start;
+    padding-top: calc(var(--spacing) * 2);
+    border-top: 1px solid var(--color-line);
+  }
+
+  /* Напис кнопки стоїть на лінії перемикачів: її тло виходить у поле вікна */
+  .simetra-columns__foot > .simetra-button {
+    margin-inline-start: calc(var(--spacing) * -2.75 - 1px);
+  }
+
+  /* Контур назовні обрізав би край вікна */
+  .simetra-columns__foot > .simetra-button:focus-visible {
+    outline-offset: -2px;
   }
 
   .simetra-columns__row {
@@ -1312,7 +1366,7 @@
     scrollbar-gutter: stable;
   }
 
-  /* Ширину дає тип значення; вільне місце бере лише колонка, що називає рядок */
+  /* Ширину дає людина чи тип значення; вільне місце лишається в кінці рядка */
   .simetra-list__cell {
     flex: 0 0 auto;
     min-width: 0;
@@ -1326,8 +1380,17 @@
     text-align: end;
   }
 
-  .simetra-list__cell[data-lead] {
-    flex-grow: 1;
+  /* Ручка на всю висоту шапки й за краєм клітинки: обрізає себе сама назва */
+  .simetra-list__head > .simetra-list__cell {
+    position: relative;
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    overflow: visible;
+  }
+
+  .simetra-list__head > .simetra-list__cell[data-numeric] {
+    justify-content: flex-end;
   }
 
   .simetra-list__row > .simetra-list__cell[data-lead] {
@@ -1431,6 +1494,7 @@
     display: grid;
     flex: none;
     width: var(--spacing-state);
+    margin-inline-start: auto;
     overflow: hidden;
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
@@ -1687,6 +1751,11 @@
       align-self: center;
       justify-items: end;
       text-align: end;
+    }
+
+    .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *)
+      > .simetra-list__state {
+      margin-inline-start: 0;
     }
 
     .simetra-list__row > .simetra-list__state:has(> .simetra-list__marks) {

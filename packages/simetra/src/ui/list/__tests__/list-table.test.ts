@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react"
-import { createElement, createRef } from "react"
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { createElement, createRef, Profiler, useRef, useState } from "react"
+import { renderToString } from "react-dom/server"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 import { catalogIndex } from "simetra/model"
 import {
   OBJECTS,
@@ -12,7 +21,9 @@ import {
 } from "../../../data/store/__tests__/core-support"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { installStyles } from "../../__tests__/stylesheet"
+import type { FieldColumn } from "../../fields"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
+import type { ColumnWidths, SaveTime } from "../list-choice"
 import { ListTable } from "../list-table"
 import { narrowLines, tableRow, type TableRowData } from "../table-row"
 
@@ -64,6 +75,9 @@ describe("таблиця над рядками без стану", () => {
         lead: columns[0],
         hasEnd: false,
         titleOf: ({ name }) => name,
+        widths: {},
+        setWidths: () => {},
+        textOf: () => "",
         order: [],
         onSort: () => {},
         status: "ready",
@@ -109,5 +123,171 @@ describe("таблиця над рядками без стану", () => {
     expect(cells[2]!.textContent).toBe("Won")
     container.querySelector<HTMLElement>('[data-row-key] [role="row"]')!.click()
     expect(onOpen).toHaveBeenCalledWith(key(1), false)
+  })
+})
+
+describe("ширина колонок", () => {
+  const column = (name: string, id: string | undefined, over: object = {}) => ({
+    name,
+    attribute: catalogEntryAttribute({
+      ...{ id, name, column: name, type: "String", ...over },
+    }),
+  })
+  const title = column("title", "a1")
+  const sum = column("sum", "a2", { type: "Integer" })
+  const plain = column("plain", undefined)
+  const columns: readonly FieldColumn[] = [title, sum, plain]
+  // Найдовше — в останньому рядку, поза вікном віртуалізатора.
+  const rows = Array.from({ length: 300 }, (_, n) => ({
+    key: key(n + 1),
+    values: { title: n === 299 ? "x".repeat(20) : "x", sum: n, plain: "p" },
+  }))
+  const onSort = vi.fn()
+  const saved = vi.fn<(widths: ColumnWidths, when: SaveTime) => void>()
+  const commits = vi.fn()
+
+  function Table({ stored = {} }: { stored?: ColumnWidths }) {
+    const grid = useRef<HTMLDivElement>(null)
+    const fit = useRef<(() => void) | null>(null)
+    const [widths, setWidths] = useState(stored)
+    return createElement(
+      "div",
+      null,
+      createElement("button", { onClick: () => fit.current?.() }, "fit all"),
+      createElement(
+        Profiler,
+        { id: "table", onRender: commits },
+        createElement(ListTable<TableRowData>, {
+          ...{ grid, fit, labelledBy: "title", columns, lead: title },
+          ...{ hasEnd: true, order: [], onSort, status: "ready" },
+          ...{ contentKey: "one", empty: null, size: "fixed", rows },
+          titleOf: ({ name }) => name,
+          widths,
+          setWidths: (next, when) => {
+            saved(next, when)
+            setWidths((latest) => ({ ...latest, ...next }))
+          },
+          textOf: ({ values }, { name }) => String(values[name]),
+          signsOf: ({ name }) => (name === "title" ? 24 : 0),
+          setVisibleRange: () => {},
+          renderRow: (row, index) =>
+            tableRow({
+              ...{ row, index, columns, lead: title },
+              lines: narrowLines(row.values, columns, {
+                ...{ lead: title, hasEnd: true },
+              }),
+              catalog: catalogIndex([task, org, ...OBJECTS.slice(2)]),
+            }),
+        })
+      )
+    )
+  }
+
+  const frames: FrameRequestCallback[] = []
+  beforeEach(() => {
+    frames.length = 0
+    for (const spy of [onSort, saved, commits]) spy.mockClear()
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) =>
+      frames.push(run)
+    )
+    vi.stubGlobal("cancelAnimationFrame", () => {})
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200)
+    // Знак тексту — 10 px.
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      measureText: (text: string) => ({ width: text.length * 10 }),
+    } as unknown as RenderingContext)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const variable = (name: string) =>
+    screen
+      .getByRole("grid")
+      .style.getPropertyValue(`--column-width-${name}`)
+      .trim()
+  const handle = (name: string) =>
+    document.querySelector<HTMLElement>(
+      `[data-column="${name}"] > [role="separator"]`
+    )
+  const pointer = (type: string, target: Element, clientX: number) =>
+    act(() => {
+      const event = new MouseEvent(type, {
+        ...{ bubbles: true, cancelable: true, clientX },
+      })
+      Object.defineProperties(event, {
+        pointerId: { value: 1 },
+        isPrimary: { value: true },
+      })
+      target.dispatchEvent(event)
+    })
+
+  it("рух не малює React, відпускання — один раз; сусід і порядок не змінились", () => {
+    render(createElement(Table))
+    const sumBefore = variable("sum")
+    commits.mockClear()
+    pointer("pointerdown", handle("title")!, 100)
+    for (const x of [110, 130, 150]) {
+      pointer("pointermove", handle("title")!, x)
+      act(() => frames.splice(0).forEach((run) => run(0)))
+    }
+    expect(variable("title")).toBe("250px")
+    expect(commits).not.toHaveBeenCalled()
+    pointer("pointerup", handle("title")!, 150)
+    fireEvent.click(handle("title")!)
+    expect(commits).toHaveBeenCalledTimes(1)
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ a1: 250 }, "now")
+    expect(variable("title")).toBe("250px")
+    expect(variable("sum")).toBe(sumBefore)
+    expect(onSort).not.toHaveBeenCalled()
+  })
+
+  it("клавіша чекає паузи", () => {
+    render(createElement(Table, { stored: { a1: 300 } }))
+    fireEvent.keyDown(handle("title")!, { key: "ArrowRight" })
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ a1: 310 }, "after-pause")
+  })
+
+  it("сервер віддає збережену ширину, а шапка, рядок і смуга читають ту саму змінну", () => {
+    const page = document.createElement("div")
+    page.innerHTML = renderToString(
+      createElement(Table, { stored: { a1: 250 } })
+    )
+    const styleOf = (selector: string) =>
+      page.querySelector(selector)!.getAttribute("style")!
+    expect(styleOf('[role="grid"]')).toContain("--column-width-title:250px")
+    cleanup()
+
+    render(createElement(Table, { stored: { a1: 250 } }))
+    const reads = "var(--column-width-title, var(--spacing-column-lead))"
+    const basisOf = (selector: string) =>
+      document.querySelector<HTMLElement>(selector)!.style.flexBasis
+    expect(basisOf('[data-column="title"]')).toBe(reads)
+    expect(basisOf('[data-row-key] [role="gridcell"]')).toBe(reads)
+    for (const one of document.querySelectorAll<HTMLElement>(
+      ".simetra-virtual__header, .simetra-virtual__rows"
+    ))
+      expect(one.style.minWidth).toContain(reads)
+  })
+
+  it("після назви стоїть її ручка; назва шапки її підпису не бере", () => {
+    render(createElement(Table))
+    const head = screen.getByRole("columnheader", { name: "title" })
+    expect(
+      [...head.querySelectorAll("button, [tabindex]")].map((one) =>
+        one.getAttribute("role")
+      )
+    ).toEqual([null, "separator"])
+    // Без id ширину ніде тримати.
+    expect(handle("plain")).toBeNull()
+  })
+
+  it("підбір міряє й рядки поза вікном, знаки перед назвою і вдруге не пише", () => {
+    render(createElement(Table))
+    expect(document.body.textContent).not.toContain("x".repeat(20))
+    fireEvent.doubleClick(handle("title")!)
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ a1: 224 }, "now")
+    fireEvent.keyDown(handle("title")!, { key: "Enter" })
+    expect(saved).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText("fit all"))
+    expect(saved).toHaveBeenLastCalledWith({ a1: 224, a2: 60 }, "after-pause")
   })
 })

@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render } from "@testing-library/react"
-import { createElement } from "react"
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
-import { DataRuntimeProvider } from "simetra/data/react"
+import { createElement, type ReactElement } from "react"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+import { DataRuntimeProvider, useCanEach } from "simetra/data/react"
 import {
   CommandFailure,
   catalogIndex,
@@ -35,6 +43,11 @@ import { CatalogProvider } from "../../catalog"
 import { en } from "../../model/messages"
 import { NavigationProvider } from "../../navigation"
 import {
+  ChosenDocument,
+  type ChosenDocumentChoice,
+} from "../../settings/chosen-document"
+import { preloadChoice } from "../../settings/preload-choice"
+import {
   OBJECT,
   documentsCatalog,
   documentsEntry,
@@ -46,6 +59,8 @@ import {
   flush,
 } from "../../settings/__tests__/port.support"
 import { LIST_HEIGHT } from "../geometry"
+import { useListChoice, type ListChoice } from "../list-choice"
+import { availableColumns, usualColumns } from "../list-columns"
 import { ListHost, listQuery, type ListHostProps } from "../list-host"
 
 /** Вибір колонок людиною: від документа в базі до екрана й назад. */
@@ -70,7 +85,15 @@ afterEach(() => {
   for (const one of undo.splice(0)) one()
 })
 
-const chosen = (...columns: string[]) => ({
+/** Тіло, яке пишемо. */
+const kept = (choice: object) => ({
+  kind: "listVariant",
+  format: 2,
+  ...choice,
+})
+const chosen = (...columns: string[]) => kept({ columns })
+/** Тіло, яке записала старіша збірка. */
+const chosenBefore = (...columns: string[]) => ({
   kind: "listVariant",
   format: 1,
   columns,
@@ -80,6 +103,14 @@ async function mount(
   body?: unknown,
   options: {
     denied?: true
+    /** Застосунок особистих документів не тримає. */
+    nowhere?: true
+    /** Вибір прочитав завантажувач маршруту. */
+    preloaded?: true
+    /** Екран замість списку. */
+    screen?: ReactElement
+    /** Остання дія перед показом. */
+    prepare?(fake: ReturnType<typeof createFakeSource>): void
     /** Об'єкт списку і його цілі замість типових. */
     entry?: CatalogEntry
     targets?: readonly CatalogEntry[]
@@ -94,7 +125,7 @@ async function mount(
   const objects = [
     options.entry ?? listed,
     org,
-    store,
+    ...(options.nowhere ? [] : [store]),
     ...(options.targets ?? []),
   ]
   const fake = createFakeSource({ objects, epoch: EPOCH })
@@ -116,8 +147,17 @@ async function mount(
   const catalog = testCatalog(objects)
   const { runtime } = createTestRuntime({ fake, catalog })
   undo.push(() => runtime.dispose())
+  const serve = fake.server.run
   const run = vi.spyOn(fake.server, "run")
   const read = vi.spyOn(fake.server, "read")
+  if (options.preloaded)
+    await preloadChoice(
+      runtime,
+      catalogIndex(catalog.objects),
+      "listVariant",
+      task.id
+    )
+  options.prepare?.(fake)
   const view = render(
     createElement(
       CatalogProvider,
@@ -138,7 +178,8 @@ async function mount(
         createElement(
           DataRuntimeProvider,
           { holder: createRuntimeHolder(runtime) },
-          createElement(ListHost, { object: TASK, ...options.list })
+          options.screen ??
+            createElement(ListHost, { object: TASK, ...options.list })
         )
       )
     )
@@ -153,6 +194,8 @@ async function mount(
     ...view,
     fake,
     catalog,
+    /** Сервер без підміни. */
+    serve,
     run,
     read,
     button,
@@ -196,7 +239,9 @@ async function mount(
 
 describe("the columns a person chose", () => {
   it("are shown in their order; a change is shown at once, written once and reads no rows", async () => {
-    const o = await mount(chosen(id("status"), "gone#column", id("title")))
+    const o = await mount(
+      chosenBefore(id("status"), "gone#column", id("title"))
+    )
     expect(o.headers()).toEqual(["status", "title"])
     await o.open()
     const reads = o.read.mock.calls.length
@@ -311,6 +356,363 @@ describe("the columns a person chose", () => {
     await flush()
     expect(o.stored()).toEqual([chosen(id("title"), id("status"))])
     expect(o.problem()).toBeUndefined()
+  })
+})
+
+const offered = {
+  available: availableColumns(listed, undefined),
+  usual: usualColumns(listed, undefined),
+}
+
+/** Хук над справжнім документом: ручки, що міняє ширину, хук не знає. */
+async function mountHook(
+  body?: unknown,
+  options: Parameters<typeof mount>[1] = {}
+) {
+  const frames: ListChoice[] = []
+  const rights: unknown[] = []
+  const Probe = ({
+    choice,
+  }: {
+    choice: ChosenDocumentChoice<"listVariant">
+  }) => {
+    frames.push(useListChoice(offered, choice))
+    rights.push(
+      ...useCanEach("create", choice.available ? [{ object: OBJECT }] : [])
+    )
+    return null
+  }
+  const o = await mount(body, {
+    ...options,
+    screen: createElement(ChosenDocument<"listVariant">, {
+      kind: "listVariant",
+      target: task.id,
+      anew: false,
+      children: (choice) => createElement(Probe, { choice }),
+    }),
+  })
+  const now = () => frames.at(-1)!
+  return {
+    ...o,
+    frames,
+    now,
+    right: () => rights.at(-1),
+    /** Дії одного такту, без кадру між ними. */
+    doing: (action: (choice: ListChoice) => void) =>
+      act(async () => action(now())),
+    names: () => now().columns?.map(({ name }) => name),
+    columnsOf: (...names: string[]) =>
+      names.map((name) => offered.available.find((c) => c.name === name)!),
+  }
+}
+
+/** Полотна в jsdom немає: знак тексту — 10 px. Повертає все виміряне. */
+function stubCanvas(): string[] {
+  const measured: string[] = []
+  const spy = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue({
+      measureText(text: string) {
+        measured.push(text)
+        return { width: text.length * 10 }
+      },
+    } as unknown as RenderingContext)
+  undo.push(() => spy.mockRestore())
+  return measured
+}
+
+describe("the widths in the list", () => {
+  beforeAll(() => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(LIST_HEIGHT)
+    return () => height.mockRestore()
+  })
+  const variable = (c: Element, name: string) =>
+    c
+      .querySelector<HTMLElement>('[role="grid"]')!
+      .style.getPropertyValue(`--column-width-${name}`)
+
+  it("are drawn from the choice; all are fitted in the form and go with the defaults", async () => {
+    const measured = stubCanvas()
+    const o = await mount(kept({ widths: { [id("title")]: 300 } }))
+    expect(variable(o.container, "title")).toBe("300px")
+    await o.open()
+    await act(async () => o.button(en["columns.fit"]).click())
+    await o.close()
+    await flush()
+    const [body] = o.stored() as { columns?: unknown; widths: object }[]
+    expect(Object.keys(body!.widths).sort()).toEqual(
+      ["title", "status", "subject"].map(id).sort()
+    )
+    expect(body!.columns).toBeUndefined()
+    // Клітинка каже слово переліку, а не його мітку в базі.
+    const row = o.container.querySelector('[data-row-key] [role="row"]')!
+    for (const cell of row.querySelectorAll(".simetra-list__cell"))
+      if (cell.textContent !== "") expect(measured).toContain(cell.textContent)
+    await o.open()
+    await act(async () => o.button(en["columns.usual"]).click())
+    await flush()
+    expect(o.stored()).toEqual([])
+    expect(variable(o.container, "title")).toBe("var(--spacing-column-lead)")
+  })
+
+  it("a narrow list has no widths to fit", async () => {
+    const sheet = document.createElement("style")
+    sheet.textContent = ".simetra-list__head { display: none }"
+    document.head.append(sheet)
+    undo.push(() => sheet.remove())
+    const o = await mount()
+    await o.open()
+    expect(o.button(en["columns.fit"])).toBeUndefined()
+    expect(o.button(en["columns.usual"])).toBeDefined()
+  })
+})
+
+describe("the widths a person set", () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const pass = async (ms: number) => {
+    act(() => vi.advanceTimersByTime(ms))
+    await flush()
+  }
+
+  it("are kept without the columns, so a new declaration still acts", async () => {
+    const o = await mountHook()
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await flush()
+    expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 300 } })])
+    expect(o.names()).toEqual(["title", "status", "subject"])
+  })
+
+  it("are written while the right to keep them is still being read", async () => {
+    const o = await mountHook(undefined, {
+      // Право є лише в знімку, а знімка ще немає.
+      denied: true,
+      prepare: (fake) => {
+        fake.rightsError = { code: "command.unavailable" }
+      },
+    })
+    expect(o.right()).toBe("awaiting-snapshot")
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await flush()
+    expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 300 } })])
+  })
+
+  it("a choice of format 1 is read, and the first save writes format 2", async () => {
+    const o = await mountHook(chosenBefore(id("status"), id("title")))
+    expect(o.names()).toEqual(["status", "title"])
+    expect(o.now().widths).toEqual({})
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({
+        columns: [id("status"), id("title")],
+        widths: { [id("title")]: 300 },
+      }),
+    ])
+  })
+
+  it("what this build does not know and a hidden column stay in the body", async () => {
+    const widths = { "gone#column": 150, [id("status")]: 200 }
+    const o = await mountHook(
+      kept({ columns: [id("title"), "gone#column", id("status")], widths })
+    )
+    await o.doing((c) => c.edit!.show(o.columnsOf("title")))
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await flush()
+    // Сховане з вибору зникло, невідоме лишилось.
+    expect(o.stored()).toStrictEqual([
+      kept({
+        columns: [id("title"), "gone#column"],
+        widths: { ...widths, [id("title")]: 300 },
+      }),
+    ])
+  })
+
+  it("changes of one tick, and one made while a write is not answered, all get into the body", async () => {
+    const o = await mountHook(kept({ widths: { [id("subject")]: 100 } }))
+    let answer = () => {}
+    o.run.mockImplementationOnce(
+      (...request) =>
+        new Promise((resolve) => {
+          answer = () => resolve(o.serve(...request))
+        })
+    )
+    await o.doing((c) => {
+      c.edit!.show(o.columnsOf("title", "status"))
+      c.setWidths({ [id("title")]: 300 }, "now")
+    })
+    expect(o.run).toHaveBeenCalledTimes(1)
+    await o.doing((c) => c.setWidths({ [id("status")]: 200 }, "now"))
+    // Перший запис ще без відповіді: другий чекає на нього.
+    expect(o.run).toHaveBeenCalledTimes(1)
+    answer()
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({
+        columns: [id("title"), id("status")],
+        widths: {
+          [id("subject")]: 100,
+          [id("title")]: 300,
+          [id("status")]: 200,
+        },
+      }),
+    ])
+    expect(o.now().problem).toBeUndefined()
+  })
+
+  it("a series is written once, a second after its last step", async () => {
+    const o = await mountHook()
+    const step = (width: number) =>
+      o.doing((c) => c.setWidths({ [id("title")]: width }, "after-pause"))
+    await step(210)
+    await pass(900)
+    await step(220)
+    expect(o.now().widths).toEqual({ [id("title")]: 220 })
+    await pass(900)
+    expect(o.run).not.toHaveBeenCalled()
+    await pass(100)
+    expect(o.run).toHaveBeenCalledTimes(1)
+    await o.doing((c) => c.edit!.save())
+    await pass(5_000)
+    expect(o.run).toHaveBeenCalledTimes(1)
+    expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 220 } })])
+  })
+
+  it("the page is left before the pause has passed — written at once", async () => {
+    const o = await mountHook()
+    await o.doing((c) => c.setWidths({ [id("title")]: 210 }, "after-pause"))
+    expect(o.run).not.toHaveBeenCalled()
+    o.unmount()
+    await flush()
+    expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 210 } })])
+  })
+
+  it("are whole px within the limits whatever the caller gives", async () => {
+    const o = await mountHook()
+    await o.doing((c) =>
+      c.setWidths(
+        { [id("title")]: 120.6, [id("status")]: 3, [id("subject")]: 9_000 },
+        "now"
+      )
+    )
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({
+        widths: {
+          [id("title")]: 121,
+          [id("status")]: 60,
+          [id("subject")]: 2000,
+        },
+      }),
+    ])
+  })
+
+  it("the usual columns take the widths out too", async () => {
+    const o = await mountHook(
+      kept({ columns: [id("status")], widths: { [id("status")]: 200 } })
+    )
+    await o.doing((c) => c.edit!.reset())
+    expect(o.now().widths).toEqual({})
+    await flush()
+    expect(o.stored()).toEqual([])
+    expect(o.now().widths).toEqual({})
+    expect(o.names()).toEqual(["title", "status", "subject"])
+  })
+
+  it("are there in the first frame when the route has read the choice", async () => {
+    const o = await mountHook(kept({ widths: { [id("title")]: 300 } }), {
+      preloaded: true,
+    })
+    expect(o.frames[0]!.widths).toEqual({ [id("title")]: 300 })
+    expect(o.frames[0]!.columns).toBeDefined()
+  })
+
+  const unreadable = { ...chosen(), extra: 1 }
+  it.each<[string, unknown, Parameters<typeof mount>[1], string | undefined]>([
+    ["a damaged choice", unreadable, {}, "damaged"],
+    ["a newer format", { ...chosen(), format: 3 }, {}, "format-unknown"],
+    ["no right to keep it", undefined, { denied: true }, undefined],
+    ["no place to keep it", undefined, { nowhere: true }, undefined],
+  ])(
+    "%s: they act until the screen is closed and are not written",
+    async (_name, body, options, problem) => {
+      const o = await mountHook(body, options)
+      expect(o.now().problem?.kind).toBe(problem)
+      expect(o.now().edit).toBeUndefined()
+      await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+      await o.doing((c) => c.setWidths({ [id("status")]: 200 }, "after-pause"))
+      await pass(2_000)
+      expect(o.now().widths).toEqual({
+        [id("title")]: 300,
+        [id("status")]: 200,
+      })
+      expect(o.now().problem?.kind).toBe(problem)
+      expect(o.names()).toEqual(["title", "status", "subject"])
+      o.unmount()
+      await flush()
+      expect(o.run).not.toHaveBeenCalled()
+    }
+  )
+
+  it("a damaged choice taken out by the person: the widths go, the next one is kept", async () => {
+    const o = await mountHook(unreadable)
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await o.doing((c) => {
+      if (c.problem?.kind === "damaged") c.problem.reset()
+    })
+    await flush()
+    expect(o.now().widths).toEqual({})
+    expect(o.stored()).toEqual([])
+    await o.doing((c) => c.setWidths({ [id("status")]: 200 }, "now"))
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({ widths: { [id("status")]: 200 } }),
+    ])
+  })
+
+  /** Ширину поставлено, доки вибір читався; далі його прочитано. */
+  async function setBeforeRead() {
+    const o = await mountHook(chosen(id("status")), {
+      prepare: (fake) => {
+        fake.hold = (read) => read.query?.object.name === documents.name
+      },
+    })
+    expect(o.fake.pending.length).toBeGreaterThan(0)
+    expect(o.names()).toBeUndefined()
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    expect(o.run).not.toHaveBeenCalled()
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    return o
+  }
+
+  it("set while the choice was not read do not hide the columns read later", async () => {
+    const o = await setBeforeRead()
+    expect(o.names()).toEqual(["status"])
+    expect(o.now().widths).toEqual({ [id("title")]: 300 })
+    await o.doing((c) => c.setWidths({ [id("title")]: 310 }, "now"))
+    await flush()
+    expect(o.now().widths).toEqual({ [id("title")]: 310 })
+    expect(o.stored()).toStrictEqual([
+      kept({ columns: [id("status")], widths: { [id("title")]: 310 } }),
+    ])
+  })
+
+  it("set before the choice was read go with the usual columns and do not come back", async () => {
+    const o = await setBeforeRead()
+    expect(o.now().widths).toEqual({ [id("title")]: 300 })
+    await o.doing((c) => c.edit!.reset())
+    expect(o.now().widths).toEqual({})
+    await flush()
+    expect(o.stored()).toEqual([])
+    await o.doing((c) => c.setWidths({ [id("status")]: 200 }, "now"))
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({ widths: { [id("status")]: 200 } }),
+    ])
   })
 })
 

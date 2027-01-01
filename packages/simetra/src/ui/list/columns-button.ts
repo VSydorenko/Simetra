@@ -32,10 +32,9 @@ export interface ColumnsButtonProps {
   reasonId: string
   /** Whether the list shows two lines of text, with the state on the right. */
   isNarrow(): boolean
+  /** Fits every shown column to what the loaded rows say. */
+  onFit(): void
 }
-
-/** Скільки чекати після останньої зміни: перестановка — це кілька натисків. */
-const SAVE_PAUSE_MS = 1_000
 
 /** «Columns» of a list; absent when the person may not keep a choice. */
 export function ColumnsButton(props: ColumnsButtonProps): ReactElement | null {
@@ -72,23 +71,14 @@ function ColumnsForm({
   titleOf,
   edit,
   isNarrow,
+  onFit,
 }: ColumnsButtonProps & {
   edit: NonNullable<ListChoice["edit"]>
 }): ReactElement {
   const { message } = useTexts()
   const titleId = useId()
-  // Запис — один на серію натисків: після паузи, а коли форма зникла (її закрили
-  // чи пішли зі сторінки) — одразу. Лише закриття не досить: перезавантаження
-  // сторінки з відкритою формою його не дає.
-  const save = useRef(edit.save)
-  useEffect(() => {
-    save.current = edit.save
-  }, [edit.save])
-  useEffect(() => {
-    const timer = setTimeout(() => save.current(), SAVE_PAUSE_MS)
-    return () => clearTimeout(timer)
-  }, [shown])
-  useEffect(() => () => save.current(), [])
+  // Форма зникла (її закрили чи пішли зі сторінки) — чекати паузи нічого.
+  useEffect(() => edit.save, [edit.save])
 
   const isShown = (column: FieldColumn) =>
     shown.some(({ name }) => name === column.name)
@@ -167,7 +157,23 @@ function ColumnsForm({
           message("columns.narrow")
         )
       : null,
-    createElement(Button, { onClick: edit.reset }, message("columns.usual"))
+    createElement(
+      "div",
+      { className: "simetra-columns__foot" },
+      // Вузький рядок ширин колонок не має: підбирати нічого.
+      narrow
+        ? null
+        : createElement(
+            Button,
+            { variant: "ghost", onClick: onFit },
+            message("columns.fit")
+          ),
+      createElement(
+        Button,
+        { variant: "ghost", onClick: edit.reset },
+        message("columns.usual")
+      )
+    )
   )
 }
 

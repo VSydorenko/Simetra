@@ -66,6 +66,7 @@ import {
   type ListAddress,
   type ListSearch,
 } from "./list-address"
+import { TONE_DOT } from "./column-fit"
 import { ChoiceNotice } from "./columns-button"
 import { ListBar, ListBars, useListAddress } from "./list-bar"
 import { useListChoice } from "./list-choice"
@@ -74,7 +75,14 @@ import { ListTable, NothingFound, useTableFocus } from "./list-table"
 import { SearchField } from "./search-field"
 import { SelectionPanel } from "./selection-panel"
 import { StateCell } from "./state-cell"
-import { narrowLines, rowIndexOf, tableRow, type OwnCell } from "./table-row"
+import {
+  narrowLines,
+  rowIndexOf,
+  tableRow,
+  useCellText,
+  type OwnCell,
+  type TableRowData,
+} from "./table-row"
 
 export interface ListHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -329,6 +337,55 @@ export interface ListRowProps {
   outdated?: boolean
 }
 
+/** Ознаки стану об'єкта: колонки, які кажуть слово, а не «Так» чи «Ні». */
+type StateFlags = Pick<ListRowProps, "mark" | "flags">
+
+const isFlag = ({ mark, flags }: StateFlags, name: string): boolean =>
+  name === mark || flags?.some((one) => one.name === name) === true
+
+/** Слово ознаки в записі; `undefined` — її звичайний стан. */
+function lookOf(
+  { mark, flags }: StateFlags,
+  values: TableRowData["values"],
+  name: string
+): RecordMark | undefined {
+  const is = values[name] === true
+  if (name === mark) return is ? DELETION_MARK : undefined
+  const flag = flags?.find((one) => one.name === name)
+  return is ? flag : flag?.without
+}
+
+/** Клітинка ознаки; `undefined` — колонка каже своє значення. */
+function flagCell(
+  flags: StateFlags,
+  values: TableRowData["values"],
+  name: string,
+  message: (key: MessageKey) => string
+): OwnCell | undefined {
+  if (!isFlag(flags, name) || typeof values[name] !== "boolean")
+    return undefined
+  const look = lookOf(flags, values, name)
+  // Звичайний стан місця для ока не займає: «Ні» чує лише диктор.
+  return look === undefined
+    ? {
+        text: "",
+        isBlank: true,
+        content: createElement(
+          "span",
+          { className: "simetra-hidden-text" },
+          message("value.no")
+        ),
+      }
+    : {
+        text: message(look.word),
+        isBlank: false,
+        content: createElement(MarkText, look),
+      }
+}
+
+/** Знак групи з відступом (`.simetra-list__folder`). */
+const FOLDER_SIGN = 24
+
 /** One row of {@link ListHost}; not part of the public API. */
 export function ListRow(props: ListRowProps): ReactElement {
   const { row } = props
@@ -392,33 +449,13 @@ export function ListRow(props: ListRowProps): ReactElement {
   const is = (flag: string | undefined) =>
     flag !== undefined && row.values[flag] === true
   const marked = is(props.mark)
-  const isFlag = (name: string) =>
-    name === props.mark || flags.some((one) => one.name === name)
-  const lookOf = (name: string): RecordMark | undefined => {
-    if (name === props.mark) return is(name) ? DELETION_MARK : undefined
-    const flag = flags.find((one) => one.name === name)
-    return is(name) ? flag : flag?.without
-  }
-  // Звичайний стан місця для ока не займає: «Ні» чує лише диктор.
-  const cell = ({ name }: FieldColumn): OwnCell | undefined => {
-    if (!isFlag(name) || typeof row.values[name] !== "boolean") return undefined
-    const look = lookOf(name)
-    return look === undefined
-      ? {
-          isBlank: true,
-          content: createElement(
-            "span",
-            { className: "simetra-hidden-text" },
-            message("value.no")
-          ),
-        }
-      : { isBlank: false, content: createElement(MarkText, look) }
-  }
+  const cell = ({ name }: FieldColumn) =>
+    flagCell(props, row.values, name, message)
   const lines = narrowLines(row.values, props.columns, {
     lead: props.lead,
     hasEnd: true,
     // Слово ознаки праворуч видно краще, ніж у кінці лінії.
-    isAside: ({ name }) => isFlag(name),
+    isAside: ({ name }) => isFlag(props, name),
     cell,
   })
   const { visible, toned } = lines
@@ -430,7 +467,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       .filter(({ name }) => is(name) || (row.values[name] === false && !marked))
       .map(({ name }) => name),
   ].flatMap((name) => {
-    const look = lookOf(name)
+    const look = lookOf(props, row.values, name)
     return look === undefined || visible.some((one) => one.name === name)
       ? []
       : [{ name, look }]
@@ -739,6 +776,7 @@ function ListScreen(
         )
 
   const grid = useRef<HTMLDivElement | null>(null)
+  const fit = useRef<(() => void) | null>(null)
   const onFocus = useTableFocus(grid)
   const lead = leadColumn(entry, columns)
 
@@ -746,6 +784,30 @@ function ListScreen(
   const fillsHeight = props.page === true || pick !== undefined
   const mark = standardAttribute(entry, "deletionMark")?.name
   const flags = flagsOf(entry)
+  const folder = folderFlag(entry)?.name
+  const stateFlags = { mark, flags }
+  const cellText = useCellText({ catalog, refsRead, targetOf })
+  const textOf = (row: RowView, column: FieldColumn) =>
+    "values" in row
+      ? cellText(
+          row,
+          column,
+          flagCell(stateFlags, row.values, column.name, message)
+        )
+      : ""
+  /** Крапка ознаки або знак групи перед назвою рядка. */
+  const signsOf = (column: FieldColumn) => {
+    if (isFlag(stateFlags, column.name)) return TONE_DOT
+    const { bearer } = narrowLines({}, columns, {
+      ...{ lead, hasEnd: true },
+      isAside: ({ name }) => isFlag(stateFlags, name),
+    })
+    return column === bearer &&
+      folder !== undefined &&
+      rows.some((row) => "values" in row && row.values[folder] === true)
+      ? FOLDER_SIGN
+      : 0
+  }
 
   return createElement(
     "div",
@@ -818,6 +880,7 @@ function ListScreen(
         store: choice.available ? choice.object : undefined,
         edit: chosen.edit,
         reasonId,
+        onFitColumns: () => fit.current?.(),
         grid,
         search:
           entry.search === undefined
@@ -849,6 +912,11 @@ function ListScreen(
       lead,
       hasEnd: true,
       titleOf,
+      widths: chosen.widths,
+      setWidths: chosen.setWidths,
+      textOf,
+      signsOf,
+      fit,
       order,
       onSort: change.onSort,
       status: view.status,
@@ -875,7 +943,7 @@ function ListScreen(
           columns,
           lead,
           mark,
-          folder: folderFlag(entry)?.name,
+          folder,
           flags,
           catalog,
           refsRead,

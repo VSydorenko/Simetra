@@ -13,13 +13,15 @@ describe("judgeDocumentBody", () => {
     expect(judgeDocumentBody(good)).toEqual({ ok: true })
   })
 
-  it("registers the production kinds, each in one format", () => {
+  it("registers the production kinds and the formats each is read in", () => {
     expect(Object.keys(DOCUMENT_BODY_SCHEMAS)).toEqual([
       "defaultVariant",
       "listVariant",
       "reportVariant",
     ])
-    expect(Object.keys(DOCUMENT_BODY_SCHEMAS.defaultVariant!)).toEqual(["1"])
+    expect(Object.keys(DOCUMENT_BODY_SCHEMAS.defaultVariant)).toEqual(["1"])
+    // Збережене людиною у старому форматі читається й далі.
+    expect(Object.keys(DOCUMENT_BODY_SCHEMAS.listVariant)).toEqual(["1", "2"])
   })
 
   it.each<[string, unknown, string]>([
@@ -59,6 +61,38 @@ describe("judgeDocumentBody", () => {
     ["a width", { ...columns, widths: {} }, "widths"],
   ])("list variant: %s", (_name, body, detail) => {
     expect(judgeDocumentBody(body)).toEqual(
+      detail === undefined
+        ? { ok: true }
+        : { ok: false, reason: "body-shape", detail }
+    )
+  })
+
+  const second = { kind: "listVariant", format: 2 }
+  it.each<[string, Record<string, unknown>, string | undefined]>([
+    ["columns alone", { columns: ["a#code", "b"] }, undefined],
+    ["widths alone", { widths: { "a#code": 60, b: 2000 } }, undefined],
+    ["both", { columns: ["b"], widths: { gone: 120 } }, undefined],
+    ["neither", {}, ""],
+    ["a column twice", { columns: ["b", "b"] }, "columns"],
+    ["no column", { columns: [], widths: { b: 120 } }, "columns"],
+    ["no width", { columns: ["b"], widths: {} }, "widths"],
+    ["too narrow", { widths: { b: 59 } }, "widths.b"],
+    ["too wide", { widths: { b: 2001 } }, "widths.b"],
+    ["a part of a pixel", { widths: { b: 60.5 } }, "widths.b"],
+    ["a width as text", { widths: { b: "120" } }, "widths.b"],
+    ["an empty id", { widths: { "": 120 } }, "widths."],
+    [
+      "too many widths",
+      {
+        widths: Object.fromEntries(
+          Array.from({ length: 201 }, (_, i) => [`c${i}`, 120])
+        ),
+      },
+      "widths",
+    ],
+    ["an unknown field", { columns: ["b"], sort: 1 }, "sort"],
+  ])("list variant, format 2: %s", (_name, fields, detail) => {
+    expect(judgeDocumentBody({ ...second, ...fields })).toEqual(
       detail === undefined
         ? { ok: true }
         : { ok: false, reason: "body-shape", detail }

@@ -371,3 +371,40 @@ it("вузька таблиця лишає шапку, коли двох лін�
   expect(await wide(STOCK_NAME)).toBe(true)
   expect(await wide(PRICES_NAME)).toBe(false)
 })
+
+it("ширину регістра тягнуть за ручку, а підбір міряє й назву документа", async () => {
+  const measured: string[] = []
+  const canvas = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue({
+      measureText(text: string) {
+        measured.push(text)
+        return { width: text.length * 10 }
+      },
+    } as unknown as RenderingContext)
+  const { container, rows } = await opened(STOCK_NAME, (fake) =>
+    fake.setRegisterRows(STOCK_NAME, "movements", [movement(1, key(1))])
+  )
+  const grid = container.querySelector<HTMLElement>('[role="grid"]')!
+  const shown = [
+    ...rows()[0]!.querySelectorAll<HTMLElement>(".simetra-list__cell"),
+  ]
+  const heads = [
+    ...container.querySelectorAll<HTMLElement>("[data-column]"),
+  ].filter((head) => head.getAttribute("role") === "columnheader")
+  heads.forEach((head, at) => {
+    const variable = `--column-width-${head.dataset.column}`
+    const text = shown[at]!.textContent!
+    fireEvent.doubleClick(head.querySelector('[role="separator"]')!)
+    expect(grid.style.getPropertyValue(variable)).toMatch(/^\d+px$/)
+    // Цифри чисел полотно міряє однакової ширини.
+    if (text !== "")
+      expect(measured).toContain(
+        shown[at]!.hasAttribute("data-numeric")
+          ? text.replace(/\d/g, "0")
+          : text
+      )
+  })
+  expect(heads.length).toBeGreaterThan(3)
+  canvas.mockRestore()
+})

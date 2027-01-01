@@ -134,11 +134,12 @@ function untold(
 }
 
 /** Порожнє в списку й картці — порожнє місце, решта — слова платформи. */
-function ValueText(props: ValueProps & { timezone?: string }): string {
-  const { attribute, value, unknown, timezone = "UTC" } = props
-  const options = useTextOptions()
-  const catalog = useKnownCatalog()
-  const shown = valueText(attribute, value, { ...options, timezone, unknown })
+function wordsOf(
+  { attribute, value, unknown }: ValueProps,
+  options: TextOptions & { timezone: string },
+  catalog: CatalogIndex | null
+): string {
+  const shown = valueText(attribute, value, { ...options, unknown })
   switch (shown.type) {
     case "text":
       // Носій скоупу, чий корінь — чужа таблиця: це теж ключ поза каталогом.
@@ -157,6 +158,12 @@ function ValueText(props: ValueProps & { timezone?: string }): string {
   }
 }
 
+function ValueText(props: ValueProps & { timezone?: string }): string {
+  const { timezone = "UTC" } = props
+  const options = useTextOptions()
+  return wordsOf(props, { ...options, timezone }, useKnownCatalog())
+}
+
 // Окремо: пояс потребує `CatalogProvider`, і без нього падає й поле, у якому
 // значення ще немає, а решта типів провайдера не потребує.
 const ZonedValueText = (props: ValueProps) =>
@@ -173,31 +180,48 @@ export function EnumText(props: ValueProps): ReactElement {
   return tone === undefined ? text : createElement(Mark, { tone }, text)
 }
 
-/** {@link FieldView} for a host that reads the targets with its rows. */
-export function HostFieldView({
-  attribute,
-  value,
-  unknown,
-  target,
-}: HostViewProps): ReactElement {
-  const kind = fieldKind(attribute)
+/** Назва цілі, яку прочитав хост; `undefined` — показ від цілі не залежить. */
+function useTargetText(): (props: HostViewProps) => string | undefined {
   const titleOf = useTargetTitle()
   const words = useTitleWords()
-  const text: ReactNode =
-    kind === "object" && target !== undefined && isFilled(value) && !unknown
+  return ({ attribute, value, unknown, target }) =>
+    fieldKind(attribute) === "object" &&
+    target !== undefined &&
+    isFilled(value) &&
+    !unknown
       ? words(titleOf(target.row, target.entry))
-      : createElement(
-          kind === "enum"
-            ? EnumText
-            : kind === "dateTime" && unknown !== true
-              ? ZonedValueText
-              : ValueText,
-          {
-            attribute,
-            value,
-            unknown,
-          }
-        )
+      : undefined
+}
+
+/**
+ * The text {@link HostFieldView} shows, for a host that measures its cells.
+ * Needs `CatalogProvider`.
+ */
+export function useFieldText(): (props: HostViewProps) => string {
+  const targetText = useTargetText()
+  const options = { ...useTextOptions(), timezone: useTimeZone() }
+  const catalog = useKnownCatalog()
+  return (props) => targetText(props) ?? wordsOf(props, options, catalog)
+}
+
+/** {@link FieldView} for a host that reads the targets with its rows. */
+export function HostFieldView(props: HostViewProps): ReactElement {
+  const { attribute, value, unknown } = props
+  const kind = fieldKind(attribute)
+  const text: ReactNode =
+    useTargetText()(props) ??
+    createElement(
+      kind === "enum"
+        ? EnumText
+        : kind === "dateTime" && unknown !== true
+          ? ZonedValueText
+          : ValueText,
+      {
+        attribute,
+        value,
+        unknown,
+      }
+    )
   return createElement(
     "span",
     { "data-field": attribute.name, "data-type": attribute.type },

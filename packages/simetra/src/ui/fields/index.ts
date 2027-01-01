@@ -18,6 +18,7 @@ export {
   isNumeric,
   labelBy,
   requiredFor,
+  useFieldText,
   type FieldEditorProps,
   type FieldViewProps,
 } from "./field"
