@@ -257,6 +257,7 @@ export type RefusalReason =
   | "rights-write-disabled"
   | "no-data"
   | "data-guard"
+  | "cancelled"
   | "refused"
 
 export interface ToolResult<D = unknown> {

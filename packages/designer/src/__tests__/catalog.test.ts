@@ -568,6 +568,30 @@ describe("queueFor", () => {
     await Promise.all([a, b])
     expect(order).toEqual(["a", "b"])
   })
+
+  it("never runs a call that was cancelled while it waited", async () => {
+    const dir = await project()
+    const run = vi.fn(async (): Promise<RunOutcome<unknown, "read">> => ({
+      ok: true,
+      changes: [],
+      diagnostics: [],
+    }))
+    const tool = defineTool({
+      ...toolByName("compile")!,
+      input: z.strictObject({}),
+      run,
+    } as Parameters<typeof defineTool>[0])
+    let release = () => {}
+    const earlier = new Promise<void>((resolve) => (release = resolve))
+    const running = queueFor(dir)(() => earlier)
+    const cancel = new AbortController()
+    const waiting = invoke(tool, {}, { ...opts(dir), signal: cancel.signal })
+    cancel.abort()
+    release()
+    await running
+    expect((await waiting).refusal?.reason).toBe("cancelled")
+    expect(run).not.toHaveBeenCalled()
+  })
 })
 
 describe("readOnlyHint", () => {
