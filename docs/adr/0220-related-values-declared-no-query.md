@@ -1,7 +1,7 @@
 # ADR-0220: Список доповнюють поля за посиланнями й оголошені супутні значення, а не запит
 
 Status: accepted 2027-01-01
-Decided by: owner
+Decided by: owner (форма, сортування й відбір), architect (без копій та індексів)
 Spec: [динамічні списки](../superpowers/specs/2027-01-01-dynamic-lists-design.md) §5.2, §5.4
 
 ## Context
