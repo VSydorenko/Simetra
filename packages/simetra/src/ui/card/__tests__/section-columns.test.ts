@@ -1,0 +1,411 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen } from "@testing-library/react"
+import { createElement, Profiler, type ComponentProps } from "react"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
+import { en, type FormController } from "simetra/ui/model"
+import { key, TASK } from "../../../data/store/__tests__/core-support"
+import type { FakeSource } from "../../../data/store/testing/fake-source"
+import {
+  SECTION_ID,
+  catalogEntryAttribute,
+  catalogEntrySection,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
+import { fillColumns } from "../../settings/__tests__/port.support"
+import { CardHost } from "../card-host"
+import { NewCardHost } from "../new-card-host"
+import {
+  cardBody,
+  personalDocuments,
+  seedChoice,
+  storedChoices,
+  withIds,
+} from "./card-choice.support"
+import { flush, opened, save, type } from "./new-card.support"
+
+/*
+ * Колонки й ширини табличної частини в справжній картці: вибір людини приходить
+ * із її документа, міняється через екран і пишеться в той самий документ.
+ */
+
+let form: FormController | undefined
+vi.mock("../use-new-card-form", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../use-new-card-form")>()
+  return {
+    useNewCardForm: (input: Parameters<typeof real.useNewCardForm>[0]) => {
+      const made = real.useNewCardForm(input)
+      form = made.form
+      return made
+    },
+  }
+})
+/** Намальовані редактори, за іменем контрола. */
+const drawn: string[] = []
+vi.mock("../../fields", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../fields")>()
+  return {
+    ...real,
+    HostFieldEditor: (props: ComponentProps<typeof real.HostFieldEditor>) => {
+      if (props.name !== undefined) drawn.push(props.name)
+      return createElement(real.HostFieldEditor, props)
+    },
+  }
+})
+
+const attribute = (
+  name: string,
+  over: Partial<CatalogEntryAttribute>
+): CatalogEntryAttribute =>
+  catalogEntryAttribute({
+    ...{ name, column: name, required: false, maxLength: undefined },
+    ...over,
+  })
+const LINES = withIds(
+  catalogEntrySection({
+    attributes: [
+      attribute("good", { type: "String", required: true }),
+      attribute("qty", { type: "Integer" }),
+      attribute("price", { type: "Integer" }),
+      attribute("due", { type: "Date" }),
+    ],
+  })
+)
+const PARTS = withIds(
+  catalogEntrySection({
+    id: "00000000-0000-4000-8000-0000000000a7",
+    name: "parts",
+    table: { schema: "public", name: "task_parts" },
+  })
+)
+const idOf = (name: string) => `${SECTION_ID}#${name}`
+const chosen = (columns: readonly string[], widths?: object) =>
+  cardBody({
+    [SECTION_ID]: { columns: columns.map(idOf), ...(widths && { widths }) },
+  })
+
+let documents: CatalogEntry
+beforeAll(async () => void (documents = await personalDocuments()))
+const commits = vi.fn()
+beforeEach(() => {
+  drawn.length = 0
+  commits.mockClear()
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+async function open(
+  body?: unknown,
+  options: {
+    sections?: readonly (typeof LINES)[]
+    targets?: readonly CatalogEntry[]
+    /** Картка наявного запису з цими рядками. */
+    stored?: readonly Record<string, unknown>[]
+    prepare?(fake: FakeSource): void
+  } = {}
+) {
+  const { stored } = options
+  const o = await opened({
+    entry: { tabularSections: [...(options.sections ?? [LINES])] },
+    targets: options.targets ?? [documents],
+    host: ({ object }) =>
+      createElement(
+        Profiler,
+        { id: "card", onRender: commits },
+        stored
+          ? createElement(CardHost, { object, id: key(1) })
+          : createElement(NewCardHost, { object })
+      ),
+    seed(fake) {
+      fillColumns(fake)
+      if (body !== undefined) seedChoice(fake, body)
+      if (stored) fake.setLines(TASK, key(1), "lines", stored)
+      options.prepare?.(fake)
+    },
+  })
+  const run = vi.spyOn(o.fake.server, "run")
+  const table = (section = "lines") =>
+    o.c.querySelector<HTMLElement>(`table[data-section="${section}"]`)
+  const rows = () => [
+    ...table()!.querySelectorAll<HTMLElement>("tr[data-line-key]"),
+  ]
+  const head = (name: string) =>
+    table()!.querySelector<HTMLElement>(`[data-column="${name}"]`)!
+  return {
+    ...o,
+    table,
+    rows,
+    at: (row: number, name: string) =>
+      rows()[row]!.querySelector<HTMLInputElement>(`[data-field="${name}"]`)!,
+    columns: () =>
+      [...table()!.querySelectorAll<HTMLElement>("th[data-column]")].map(
+        (one) => one.dataset.column
+      ),
+    variable: (name: string) =>
+      table()!
+        .querySelector("colgroup")!
+        .style.getPropertyValue(`--column-width-${name}`),
+    handle: (name: string) =>
+      head(name).querySelector<HTMLElement>('[role="separator"]')!,
+    stored: () => storedChoices(o.fake, run),
+    buttons: () => [
+      ...o.c.querySelectorAll<HTMLElement>('[data-action="columns"]'),
+    ],
+    async form() {
+      await act(
+        async () =>
+          void fireEvent.click(o.c.querySelector('[data-action="columns"]')!, {
+            detail: 0,
+          })
+      )
+      await flush()
+      const list = document.querySelector(".simetra-columns")!
+      return {
+        list,
+        switchOf: (name: string) =>
+          list.querySelector<HTMLInputElement>(
+            `[data-column="${name}"] input`
+          )!,
+      }
+    },
+  }
+}
+const fill = async (values: readonly Record<string, unknown>[]) => {
+  act(
+    () =>
+      void form!
+        .getState()
+        .change(
+          values.map((one) => ({ section: "lines", type: "add", values: one }))
+        )
+  )
+  await flush()
+}
+const refusal = (...paths: readonly string[]) => ({
+  code: "command.rejected" as const,
+  reason: "r0",
+  fate: "not_applied" as const,
+  problems: paths.map((path, i) => ({
+    ...{ code: `r${i}`, path, message: { en: `R${i}` } },
+  })),
+})
+const focused = () => document.activeElement as HTMLElement
+
+describe("колонки табличної частини", () => {
+  it("склад, порядок і ширину дає вибір; схована колонка тримає своє й пишеться", async () => {
+    const o = await open(chosen(["due", "good"], { [idOf("good")]: 90 }))
+    await fill([{ good: "a", qty: 7 }])
+    expect(o.columns()).toEqual(["due", "good"])
+    expect(o.variable("good")).toBe("90px")
+    expect(
+      [...o.table()!.querySelectorAll("col")].map((one) => one.style.width)
+    ).toEqual([
+      "var(--spacing-column-line)",
+      "var(--column-width-due)",
+      "var(--column-width-good)",
+      "var(--spacing-column-actions)",
+      // Вільне місце бере порожній кінець.
+      "",
+    ])
+    type(o, "title", "t")
+    await save(o)
+    expect(o.server.sent()).toMatchObject([[{ good: "a", qty: 7 }]])
+  })
+
+  it("картка без введення показує ті самі колонки", async () => {
+    const o = await open(chosen(["price", "good"]), {
+      stored: [{ ref: key(11), lineNumber: 1, good: "a", qty: 1, price: 2 }],
+    })
+    expect(o.columns()).toEqual(["price", "good"])
+  })
+
+  it("рух межі не малює React, відпускання пише документ; набір і далі малює один рядок", async () => {
+    const o = await open()
+    await fill(Array.from({ length: 50 }, (_, n) => ({ good: "g", qty: n })))
+    const due = o.variable("due")
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) =>
+      frames.push(run)
+    )
+    vi.stubGlobal("cancelAnimationFrame", () => {})
+    const pointer = (kind: string, clientX: number) => {
+      const event = new MouseEvent(kind, {
+        ...{ bubbles: true, cancelable: true, clientX },
+      })
+      Object.defineProperties(event, {
+        pointerId: { value: 1 },
+        isPrimary: { value: true },
+      })
+      act(() => void o.handle("qty").dispatchEvent(event))
+    }
+    drawn.length = 0
+    commits.mockClear()
+    pointer("pointerdown", 100)
+    for (const x of [110, 130, 150]) {
+      pointer("pointermove", x)
+      act(() => frames.splice(0).forEach((run) => run(0)))
+    }
+    expect(o.variable("qty")).toBe("250px")
+    expect(commits).not.toHaveBeenCalled()
+    pointer("pointerup", 150)
+    vi.unstubAllGlobals()
+    await flush()
+    expect(o.variable("qty")).toBe("250px")
+    expect(o.variable("due")).toBe(due)
+    expect(drawn).toEqual([])
+    expect(o.stored()).toEqual([
+      cardBody({ [SECTION_ID]: { widths: { [idOf("qty")]: 250 } } }),
+    ])
+    act(
+      () => void fireEvent.change(o.at(7, "qty"), { target: { value: "70" } })
+    )
+    expect(new Set(drawn.map((name) => name.split(".")[1]))).toEqual(
+      new Set([o.rows()[7]!.dataset.lineKey])
+    )
+  })
+
+  it("обов'язкову колонку не сховати: перемикач каже чому, а старий вибір її не ховає", async () => {
+    const o = await open(chosen(["qty", "due"]))
+    expect(o.columns()).toEqual(["qty", "due", "good"])
+    const { switchOf } = await o.form()
+    expect(switchOf("good").disabled).toBe(true)
+    expect(
+      document.getElementById(
+        switchOf("good").getAttribute("aria-describedby")!
+      )?.textContent
+    ).toBe(en["columns.required"])
+    expect(switchOf("qty").disabled).toBe(false)
+    act(() => void fireEvent.click(switchOf("qty")))
+    expect(o.columns()).toEqual(["due", "good"])
+  })
+
+  it("схована колонка з причиною стоїть у кінці й бере фокус, доки її правлять; у вибір не йде", async () => {
+    const o = await open(chosen(["due", "good"]))
+    await fill([{ good: "a", price: 1 }])
+    type(o, "title", "t")
+    o.server.refuse(refusal("lines.0.price"))
+    await save(o)
+    expect(o.columns()).toEqual(["due", "good", "price"])
+    expect(focused()).toBe(o.at(0, "price"))
+    // Причина зникає з першою цифрою, а поле під рукою — ні.
+    act(
+      () => void fireEvent.change(o.at(0, "price"), { target: { value: "5" } })
+    )
+    expect(o.c.querySelector("[data-field-error]")).toBeNull()
+    expect(focused()).toBe(o.at(0, "price"))
+    const { switchOf } = await o.form()
+    expect(switchOf("price").checked).toBe(false)
+    act(() => o.at(0, "good").focus())
+    expect(o.columns()).toEqual(["due", "good"])
+  })
+
+  it("помилка клітинки теж лишає колонку, яку ховають", async () => {
+    const o = await open()
+    await fill([{ good: "a" }])
+    act(
+      () => void fireEvent.change(o.at(0, "price"), { target: { value: "1x" } })
+    )
+    expect(o.c.querySelector("[data-field-error]")).not.toBeNull()
+    const { switchOf } = await o.form()
+    act(() => void fireEvent.click(switchOf("price")))
+    expect(o.columns()).toEqual(["good", "qty", "due", "price"])
+  })
+
+  it("до першої причини веде порядок, у якому людина бачить колонки", async () => {
+    const o = await open(chosen(["price", "good", "qty"]))
+    await fill([{ good: "a", price: 1, qty: 1 }])
+    type(o, "title", "t")
+    o.server.refuse(refusal("lines.0.qty", "lines.0.price"))
+    await save(o)
+    expect(focused()).toBe(o.at(0, "price"))
+  })
+
+  it("доки вибір читається — скелетон; введене ціле, а фокус дочекається таблиці", async () => {
+    const o = await open(chosen(["price", "good"]), {
+      prepare: (fake) =>
+        void (fake.hold = (read) => read.query?.object.name === documents.name),
+    })
+    await fill([{ good: "a", price: 1 }])
+    expect(o.table()).toBeNull()
+    expect(o.c.querySelector('[data-loading="section"]')).not.toBeNull()
+    expect(o.c.querySelector('[data-do="addLine"]')).toBeNull()
+    type(o, "title", "t")
+    o.server.refuse(refusal("lines.0.price"))
+    await save(o)
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(o.columns()).toEqual(["price", "good"])
+    expect(o.at(0, "good").value).toBe("a")
+    expect(focused()).toBe(o.at(0, "price"))
+  })
+
+  it("підбір міряє й недописане в полі", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      measureText: (text: string) => ({ width: text.length * 10 }),
+    } as unknown as RenderingContext)
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(0)
+    const o = await open()
+    await fill([{ good: "a" }, { good: "a" }])
+    act(
+      () =>
+        void fireEvent.change(o.at(1, "due"), {
+          target: { value: "1234567890123" },
+        })
+    )
+    act(() => void fireEvent.doubleClick(o.handle("due")))
+    await flush()
+    // 13 знаків і піксель на заокруглення.
+    expect(Number.parseInt(o.variable("due"))).toBeGreaterThanOrEqual(131)
+  })
+})
+
+describe("«Колонки» в картці", () => {
+  it("кнопка своя в кожної частини, а причину сказано раз — над першою", async () => {
+    const o = await open("damaged", { sections: [LINES, PARTS] })
+    const told = o.c.querySelectorAll('[data-region="columns-problem"]')
+    expect(told).toHaveLength(1)
+    expect(told[0]!.closest(".simetra-card__section")).toBe(
+      o.table()!.closest(".simetra-card__section")
+    )
+    const words = told[0]!.querySelector("[role=status]")!.id
+    expect(
+      o
+        .buttons()
+        .map((one) => [
+          one.getAttribute("aria-disabled") ??
+            String(one.hasAttribute("disabled")),
+          one.getAttribute("aria-describedby"),
+        ])
+    ).toEqual([
+      ["true", words],
+      ["true", words],
+    ])
+  })
+
+  it.each<[string, () => readonly CatalogEntry[]]>([
+    ["нема де тримати", () => []],
+    ["немає права", () => [{ ...documents, rights: catalogRights() }]],
+  ])("%s: кнопки немає, а ручки є", async (_, targets) => {
+    const o = await open(undefined, { targets: targets() })
+    expect(o.buttons()).toEqual([])
+    act(() => void fireEvent.keyDown(o.handle("qty"), { key: "ArrowRight" }))
+    expect(o.variable("qty")).toBe("210px")
+  })
+
+  it("складений рядок ширин не має: форма каже, що видно, і підбору не дає", async () => {
+    const o = await open()
+    o.table()!.querySelector("colgroup")!.style.display = "none"
+    const { list } = await o.form()
+    expect(list.textContent).toContain(en["columns.narrowLines"])
+    expect(screen.queryByText(en["columns.fit"])).toBeNull()
+  })
+})

@@ -2959,6 +2959,25 @@
     font-weight: var(--font-weight-semibold);
   }
 
+  /* Назва й «Колонки» праворуч; схована назва місця кнопки не забирає */
+  .simetra-card__section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--spacing) * 2);
+
+    > .simetra-button {
+      margin-block-end: calc(var(--spacing) * 2.5);
+      margin-inline-start: auto;
+    }
+  }
+
+  /* Відступ уже дала секція картки */
+  .simetra-card__section > .simetra-list__problem {
+    padding-inline: 0;
+  }
+
   /* Рамка стоїть на місці, прокручуються лише рядки: низ із широкою таблицею не їде */
   .simetra-card__table-frame {
     border: 1px solid var(--color-line);
@@ -2966,8 +2985,14 @@
   }
 
   .simetra-card__table-box {
+    /* Сховане для диктора за краєм таблиці лишається в рамці, а не ширить сторінку */
+    position: relative;
     overflow-x: auto;
     border-radius: inherit;
+  }
+
+  .simetra-card__table-loading {
+    padding: calc(var(--spacing) * 4) calc(var(--spacing) * 2.5);
   }
 
   .simetra-card__table-box:not(:last-child) {
@@ -3051,8 +3076,14 @@
     outline-offset: var(--outline-focus-offset);
   }
 
+  /*
+   * Ширину колонок каже `colgroup`, а не вміст: таблиця росте за ними й
+   * гортається у своїй рамці, а сусіди не стискаються.
+   */
   .simetra-card__table {
-    width: 100%;
+    table-layout: fixed;
+    width: 0;
+    min-width: 100%;
     border-collapse: separate;
     border-spacing: 0;
     font-size: var(--text-sm);
@@ -3065,7 +3096,34 @@
     white-space: nowrap;
   }
 
+  .simetra-card__table:not(.simetra-card__table--entry) td {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Обрізає назва, а не клітинка: ручка ширини виходить за її край */
+  .simetra-card__column {
+    display: flex;
+    align-items: center;
+  }
+
+  .simetra-card__table [data-numeric] > .simetra-card__column {
+    justify-content: flex-end;
+  }
+
+  .simetra-card__column-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Проміжку між колонками тут немає: риска стоїть на самій межі */
+  .simetra-card__table .simetra-column-handle {
+    inset: 0 -6px 0 auto;
+  }
+
   .simetra-card__table th {
+    position: relative;
     height: var(--spacing-table-head);
     border-bottom: 1px solid var(--color-line);
     color: var(--color-text-secondary);
@@ -3097,12 +3155,9 @@
   }
 
   /* Рядки, які вводять; вигляд за шириною картки — нижче, у її контейнері */
-  .simetra-card__table--entry .simetra-card__value {
-    min-width: calc(var(--spacing) * 32);
-  }
-
   .simetra-card__table--entry .simetra-field__error {
     white-space: normal;
+    overflow-wrap: anywhere;
     /* Рамка фокусу клітинки не лягає на слова */
     padding-block-start: var(--spacing);
   }
@@ -3265,8 +3320,16 @@
 
     .simetra-card__table--entry > thead {
       position: absolute;
+      inset: 0 auto auto 0;
+      width: 1px;
       overflow: hidden;
       clip-path: inset(50%);
+    }
+
+    /* Складений рядок колонок не має: ні ширини, ні зупинок Tab на ручках */
+    .simetra-card__table--entry > colgroup,
+    .simetra-card__table--entry .simetra-column-handle {
+      display: none;
     }
 
     .simetra-card__table--entry > tbody > tr {
@@ -3485,19 +3548,10 @@
     }
 
     .simetra-card__table--entry > thead > tr > th {
-      /* Стільки ж тримає клітинка рядка */
-      min-width: calc(var(--spacing) * 32);
       padding-inline: calc(var(--spacing) * 2.5 + 1px);
     }
 
-    /* Номер і дії займають стільки ж, доки рядків немає */
-    .simetra-card__table--entry > thead > tr > td:first-child {
-      min-width: calc(var(--spacing) * 8);
-      padding: 0;
-    }
-
-    .simetra-card__table--entry > thead > tr > td:last-child {
-      min-width: calc(var(--spacing-control-md) + var(--spacing) * 2);
+    .simetra-card__table--entry > thead > tr > td {
       padding: 0;
     }
 
@@ -3512,9 +3566,7 @@
       vertical-align: top;
     }
 
-    /* Номер і дії займають лише своє місце: решту ширини ділять поля. */
     .simetra-card__table--entry > tbody > tr > th[scope="row"] {
-      min-width: calc(var(--spacing) * 8);
       padding-inline: calc(var(--spacing) * 2.5 + 1px) var(--spacing);
       line-height: var(--spacing-cell);
       text-align: end;
@@ -3526,8 +3578,6 @@
     }
 
     .simetra-card__table--entry > tbody > tr > td:last-child {
-      width: calc(var(--spacing-control-md) + var(--spacing) * 2);
-      min-width: calc(var(--spacing-control-md) + var(--spacing) * 2);
       padding-inline: var(--spacing);
     }
 
@@ -3536,15 +3586,26 @@
       > tbody
       > tr[data-server-line]
       > td:not(:last-child) {
+      overflow: hidden;
       padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5 + 1px);
+      text-overflow: ellipsis;
     }
 
     .simetra-card__table--entry .simetra-card__line-actions {
       min-height: var(--spacing-cell);
     }
 
+    /* Вужчий за вміст слот: сусідньої клітинки поле не накриває */
     .simetra-card__table--entry .simetra-card__value {
+      grid-template-columns: minmax(0, 1fr);
       min-height: var(--spacing-cell);
+    }
+
+    .simetra-card__table--entry
+      .simetra-card__value--view:not(.simetra-card__value--long)
+      > * {
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .simetra-card__table--entry .simetra-card__value--view {

@@ -7,18 +7,11 @@ import {
   type ReactNode,
 } from "react"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  operationFromWire,
-  type CatalogEntry,
-  type CatalogEntrySection,
-  type DocumentBody,
-  type WireOperation,
-} from "simetra/model"
+import type { CatalogEntry, CatalogEntrySection } from "simetra/model"
 import {
   key,
   readsOf,
   settle,
-  task,
 } from "../../../data/store/__tests__/core-support"
 import type { FakeSource } from "../../../data/store/testing/fake-source"
 import {
@@ -28,19 +21,22 @@ import {
 import { namedColumns } from "../../fields"
 import type { ListChoice } from "../../list/list-choice"
 import type { OfferedColumns } from "../../list/list-columns"
-import {
-  OBJECT,
-  documentsCatalog,
-  documentsEntry,
-} from "../../settings/__tests__/documents.support"
-import { at, fillColumns } from "../../settings/__tests__/port.support"
+import { OBJECT } from "../../settings/__tests__/documents.support"
+import { fillColumns } from "../../settings/__tests__/port.support"
 import { useSectionChoice } from "../card-choice"
 import { CardHost } from "../card-host"
+import {
+  cardBody as kept,
+  personalDocuments,
+  seedChoice,
+  storedChoices,
+  withIds,
+} from "./card-choice.support"
 import { flush, opened } from "./new-card.support"
 
 /**
  * Вибір людини для табличних частин картки: один документ, один писар, зріз на
- * кожну секцію. Таблиці вибору ще не показують, тож зріз читає проба всередині
+ * кожну секцію. Сам зріз, без таблиці, читає проба всередині
  * справжньої картки — на місці таблиці секції.
  */
 
@@ -63,13 +59,6 @@ vi.mock("../section-frame", async (importOriginal) => {
 })
 
 const PARTS_ID = "00000000-0000-4000-8000-0000000000a7"
-const withIds = (section: CatalogEntrySection): CatalogEntrySection => ({
-  ...section,
-  attributes: section.attributes.map((a) => ({
-    ...a,
-    id: `${section.id}#${a.name}`,
-  })),
-})
 const LINES = withIds(catalogEntrySection())
 const PARTS = withIds(
   catalogEntrySection({
@@ -113,19 +102,11 @@ const holdDocuments = (fake: FakeSource) => {
 
 let documents: CatalogEntry
 beforeAll(async () => {
-  const { rights, ...rest } = documentsEntry(await documentsCatalog())
-  expect(rights).toBeDefined()
-  documents = rest
+  documents = await personalDocuments()
 })
 beforeEach(() => {
   tables = { shown: true, listeners: new Set() }
   for (const id of Object.keys(frames)) delete frames[id]
-})
-
-const kept = (sections: object) => ({
-  kind: "cardVariant",
-  format: 1,
-  sections,
 })
 
 async function mount(
@@ -156,18 +137,7 @@ async function mount(
     }),
     seed(fake) {
       fillColumns(fake)
-      if (body !== undefined)
-        fake.insert(OBJECT, {
-          ref: key(500),
-          description: "cardVariant",
-          documentKind: "cardVariant",
-          target: task.id,
-          sharing: "personal",
-          deletionMark: false,
-          createdAt: at(1),
-          updatedAt: at(1),
-          body: body as DocumentBody,
-        })
+      if (body !== undefined) seedChoice(fake, body)
       options.prepare?.(fake)
     },
   })
@@ -192,19 +162,7 @@ async function mount(
       }),
     reads: () => readsOf(o.fake, OBJECT).length,
     /** Тіла документів, які не позначено. */
-    stored: () => {
-      const keys = run.mock.calls.flatMap(([request]) => {
-        const wire = (request as { operation?: WireOperation }).operation
-        const op = wire && operationFromWire(o.fake.index, wire)
-        return op?.ok === true && "id" in op.value
-          ? [op.value.id as string]
-          : []
-      })
-      return [...new Set([key(500), ...keys])]
-        .flatMap((k) => o.fake.row(OBJECT, k)?.values ?? [])
-        .filter((values) => values.deletionMark !== true)
-        .map((values) => values.body)
-    },
+    stored: () => storedChoices(o.fake, run),
   }
 }
 

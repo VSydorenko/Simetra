@@ -33,6 +33,12 @@ import {
 } from "../../__tests__/ref-targets"
 import { takeFocus } from "../focus-handover"
 import {
+  cardBody,
+  personalDocuments,
+  seedChoice,
+  withIds,
+} from "./card-choice.support"
+import {
   CREATE_RIGHTS,
   click,
   flush,
@@ -709,6 +715,42 @@ describe("таблиця рядків — документ на сервері �
     expect(o.c.querySelector("tr[data-server-line]")).toBeNull()
   })
 
+  it("обидві таблиці мають ті самі колонки за вибором людини; різницю в схованій названо", async () => {
+    const section = withIds(catalogEntrySection({ attributes: ATTRIBUTES }))
+    const columns = ["comment", "qty"].map((name) => `${section.id}#${name}`)
+    const o = await conflicted(
+      {
+        entry: { tabularSections: [section] },
+        targets: [CLIENTS, await personalDocuments()],
+        seed: (fake) => {
+          clients(fake)
+          seedChoice(
+            fake,
+            cardBody({
+              [section.id]: { columns, widths: { [columns[1]!]: 90 } },
+            })
+          )
+        },
+      },
+      ([first]) => [{ ...first, due: "2026-12-25" }]
+    )
+    const tables = [
+      ...o.c.querySelectorAll<HTMLElement>('table[data-section="lines"]'),
+    ].map((table) => ({
+      columns: [...table.querySelectorAll<HTMLElement>("th[data-column]")].map(
+        (head) => head.dataset.column
+      ),
+      width: table
+        .querySelector("colgroup")!
+        .style.getPropertyValue("--column-width-qty"),
+    }))
+    expect(tables).toEqual([
+      { columns: ["comment", "qty"], width: "90px" },
+      { columns: ["comment", "qty"], width: "90px" },
+    ])
+    expect(o.c.querySelector('[data-hidden-difference="due"]')).not.toBeNull()
+  })
+
   it("підсумок має лише таблиця введених рядків", async () => {
     const o = await conflicted({ entry: withTotals("qty") })
     expect(o.c.querySelectorAll("tr[data-server-line]")).toHaveLength(2)
@@ -1069,6 +1111,8 @@ const focused = () => {
   if (at === document.body) return "body"
   if (at.getAttribute("role") === "region") return "table"
   if (at.dataset.region === "card") return "card"
+  if (at.getAttribute("role") === "separator")
+    return `width.${at.closest<HTMLElement>("[data-column]")!.dataset.column}`
   const row = at.closest("tr")
   if (at.dataset.lineToggle !== undefined)
     return `${[...row!.parentElement!.children].indexOf(row!)}.summary`
@@ -1177,7 +1221,7 @@ describe("таблиця рядків — клавіатура", () => {
         act(() => one.focus())
         return focused()
       })
-    expect(order()).toEqual(["table", "addLine"])
+    expect(order()).toEqual(["table", "width.client", "addLine"])
     o.add("1")
     o.add("2")
     const parts = [
@@ -1187,13 +1231,15 @@ describe("таблиця рядків — клавіатура", () => {
       "more",
     ]
     expect(order()).toEqual([
+      // Ручка ширини: id серед колонок фікстури має лише посилання.
+      "width.client",
       ...parts.map((part) => `0.${part}`),
       ...parts.map((part) => `1.${part}`),
       "addLine",
     ])
     o.wire.hold = true
     click(o, "action.save")
-    expect(order()).toEqual(["table", "0.summary", "1.summary"])
+    expect(order()).toEqual(["table", "width.client", "0.summary", "1.summary"])
   })
 
   const EXTRA = [

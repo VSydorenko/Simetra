@@ -1,6 +1,7 @@
 import {
   createElement,
   Fragment,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -99,7 +100,8 @@ import {
   type FormPlace,
 } from "./form-body"
 import { LinesChoiceBar, ServerLinesTable } from "./lines-conflict"
-import { LinesTable, editableColumns, type LinesGoal } from "./lines-table"
+import { LinesTable, type LinesGoal } from "./lines-table"
+import { editableColumns, useSectionColumns } from "./section-columns"
 import { useRelatedElements, useRelatedTabs } from "./related-list"
 import { Movements, useMovementRegisters } from "./movements"
 import { RecordHeading, RecordMarks, useObjectTitles } from "./record-heading"
@@ -110,6 +112,7 @@ import {
   ReadLine,
   useColumnTitles,
   useTotalsFoot,
+  type ChoiceProblemPlace,
 } from "./section-frame"
 import {
   PostingNote,
@@ -537,6 +540,8 @@ function isTooLarge(
 
 /** Прочитані рядки ніхто не вводив, тож відмов клітинок у них немає. */
 const NO_LINE_ERRORS: FormSection["lineErrors"] = {}
+/** Доки вибір колонок читається. */
+const NO_COLUMNS: readonly FieldColumn[] = []
 
 function Section(props: {
   object: string
@@ -548,18 +553,18 @@ function Section(props: {
   columns: readonly string[] | undefined
   /** The tab says the title of the section. */
   alone: boolean
+  /** Where the card tells that the choice of columns does not act. */
+  problemAt: ChoiceProblemPlace
   rowScope: RowScope | null | undefined
 }): ReactElement {
   const { object, section, data, unread, rowScope, alone } = props
   const headingId = useId()
-  const columns = useMemo(
-    () => namedColumns(section, props.columns),
-    [section, props.columns]
-  )
+  const choice = useSectionColumns(object, section, props.columns)
+  const columns = choice.shown ?? NO_COLUMNS
   // Сталий перелік: суми під рядками рахує лише нове читання.
   const read = data?.lines
   const lines = useMemo(() => linesInOrder(section, read), [section, read])
-  const titles = useColumnTitles(object, section, columns)
+  const titles = useColumnTitles(object, section, choice.offered)
   const foot = useTotalsFoot(lines, NO_LINE_ERRORS, columns, titles)
   const targetOf = useLineTargets(columns, lines)
   // Таблиця показує причину, а не неповні рядки.
@@ -580,11 +585,14 @@ function Section(props: {
   }
   return createElement(
     SectionBox,
-    { object, section, headingId, alone },
+    {
+      ...{ object, section, headingId, alone, choice },
+      problemAt: props.problemAt,
+    },
     createElement(
       SectionTable,
       {
-        ...{ object, section, headingId, columns },
+        ...{ object, section, headingId, choice },
         // Доки рядки читаються, «немає» було б неправдою.
         foot:
           data?.complete === true && lines.length === 0
@@ -1507,6 +1515,23 @@ export function CardScreen(props: {
           ({ section }) => entryLines(section, waiting)?.error === error
         )
 
+  // Порядок колонок, який бачить людина: вибір знає сама таблиця.
+  const [orders, setOrders] = useState<
+    Readonly<Record<string, readonly string[] | undefined>>
+  >({})
+  const onOrder = useCallback(
+    (section: string, names: readonly string[] | undefined) =>
+      setOrders((before) =>
+        before[section] === names ? before : { ...before, [section]: names }
+      ),
+    []
+  )
+  const problemAt = {
+    id: useId(),
+    section: shownSections.find(({ place }) => place.tab === open)?.section
+      .name,
+  }
+
   const tables = new Map<string, SectionPlaces>(
     shownSections.flatMap(({ place: { table }, section }) => {
       const lines = entryLines(section, waiting)
@@ -1522,7 +1547,8 @@ export function CardScreen(props: {
         [
           section.name,
           {
-            columns: columns.map((column) => column.name),
+            columns:
+              orders[section.name] ?? columns.map((column) => column.name),
             edits: (rowId, column) => {
               const line = lines.lines.find(({ key }) => key === rowId)
               return (
@@ -1789,6 +1815,7 @@ export function CardScreen(props: {
           table: ({ section: name, columns, readOnly }, alone) => {
             const section = sectionNamed(name)
             const lines = entryLines(section, waiting)
+            const placed = reasonsAt("section", name)
             if (lines !== undefined)
               // Місця сталі: таблиця введених рядків конфлікту не помічає й
               // фокуса не губить.
@@ -1816,7 +1843,7 @@ export function CardScreen(props: {
                     lines.error,
                     failedAttempt(draft, row)
                   ),
-                  reasons: reasonsAt("section", name),
+                  ...{ problemAt, onOrder, reasons: placed },
                   refusal: reasons.length === 0 ? undefined : error,
                   goal,
                   rowScope,
@@ -1829,6 +1856,7 @@ export function CardScreen(props: {
                   : createElement(ServerLinesTable, {
                       ...{ object, section, columns, rowScope },
                       server: lines.server,
+                      entered: { shown: lines, reasons: placed, readOnly },
                     })
               )
             // Кінцева форма рядків не показує: читати їх не можна.
@@ -1841,6 +1869,7 @@ export function CardScreen(props: {
               alone,
               data: card.tabularSections[name],
               unread: sectionNeeds(section, waiting).unread,
+              problemAt,
               rowScope,
             })
           },
