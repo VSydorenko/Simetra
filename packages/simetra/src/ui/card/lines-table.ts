@@ -3,6 +3,7 @@ import {
   createElement,
   memo,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -135,6 +136,8 @@ interface LineActs {
   ): void
   /** The person completed what they typed in a cell. */
   commit(this: void): void
+  /** The focus came into the cell of the column, or into a popup of its field. */
+  stand(this: void, column: string): void
 }
 
 interface LineProps {
@@ -271,6 +274,8 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         "td",
         {
           ...lineCellProps(columns, column),
+          // Подія React іде й зі спливного вікна поля: воно — теж ця клітинка.
+          onFocus: () => acts.stand(name),
           id: column === lead ? `${id}-lead` : undefined,
           "data-label": titles[name],
           "data-required": required[name] === undefined ? undefined : "",
@@ -435,8 +440,19 @@ export function LinesTable(props: {
   const inside = refusalPlaces(error, entry).some(
     (at) => at.section !== undefined && (at.line ?? at.field) !== undefined
   )
-  /** Колонка, у полі якої людина стоїть. */
+  /** Колонка, у полі якої чи в його спливному вікні людина стоїть. */
   const [at, setAt] = useState<string>()
+  /** Подія фокуса, яка пройшла крізь таблицю, і клітинка на її шляху. */
+  const passing = useRef<{ column?: string; event?: Event }>({})
+  // Чи лишила людина таблицю, `blur` не каже: спливне вікно стоїть у порталі.
+  // `window` чує подію після React, тож своя вже позначена.
+  useEffect(() => {
+    const onFocusIn = (event: Event) => {
+      if (passing.current.event !== event) setAt(undefined)
+    }
+    window.addEventListener("focusin", onFocusIn)
+    return () => window.removeEventListener("focusin", onFocusIn)
+  }, [])
   const choice = useSectionColumns(object, section, props.columns, {
     ...{ shown, reasons, readOnly: props.readOnly, at },
   })
@@ -590,7 +606,8 @@ export function LinesTable(props: {
     // повернуть, поле не сховається під рукою.
     const { field } = (event.target as HTMLElement).dataset
     const rowId = rowKeyOf(event.target)
-    setAt(rowId === undefined ? undefined : field)
+    setAt(passing.current.column)
+    passing.current = { event: event.nativeEvent }
     if (field !== undefined && rowId !== undefined)
       setOpened((before) => (before.has(rowId) ? before : new Set([rowId])))
   }
@@ -635,6 +652,7 @@ export function LinesTable(props: {
         )
       },
       commit: () => now.current.commit(),
+      stand: (column) => void (passing.current = { column }),
       move(rowId, by) {
         const rowIds = now.current.lines.map(({ key }) => key)
         const from = rowIds.indexOf(rowId)
@@ -659,9 +677,7 @@ export function LinesTable(props: {
 
   // Людина перейшла в інший контрол: повернення на рамку — вже її вибір.
   const onBlur = ({ relatedTarget }: FocusEvent) => {
-    if (relatedTarget === null) return
-    left.current = undefined
-    if (box.current?.contains(relatedTarget) !== true) setAt(undefined)
+    if (relatedTarget !== null) left.current = undefined
   }
 
   const onKeyDown = (event: KeyboardEvent) => {

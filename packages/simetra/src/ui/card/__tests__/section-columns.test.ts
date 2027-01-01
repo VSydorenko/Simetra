@@ -20,6 +20,7 @@ import {
   catalogEntrySection,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
+import type { CalendarProps } from "../../calendar-source"
 import { fillColumns } from "../../settings/__tests__/port.support"
 import { CardHost } from "../card-host"
 import { NewCardHost } from "../new-card-host"
@@ -79,6 +80,10 @@ const LINES = withIds(
     ],
   })
 )
+const WITH_MOMENT = withIds({
+  ...LINES,
+  attributes: [...LINES.attributes, attribute("moment", { type: "DateTime" })],
+})
 const PARTS = withIds(
   catalogEntrySection({
     id: "00000000-0000-4000-8000-0000000000a7",
@@ -91,6 +96,20 @@ const chosen = (columns: readonly string[], widths?: object) =>
   cardBody({
     [SECTION_ID]: { columns: columns.map(idOf), ...(widths && { widths }) },
   })
+
+/** Календар застосунку: бере фокус, щойно став. */
+const Calendar = ({ onPick }: CalendarProps) =>
+  createElement(
+    "button",
+    {
+      ref: (day: HTMLElement | null) => day?.focus(),
+      "data-day": "",
+      onClick: () => onPick("2027-01-05"),
+    },
+    "day"
+  )
+const day = () => document.querySelector<HTMLElement>("[data-day]")
+const popup = () => document.querySelector(".simetra-popover")
 
 let documents: CatalogEntry
 beforeAll(async () => void (documents = await personalDocuments()))
@@ -124,6 +143,7 @@ async function open(
           ? createElement(CardHost, { object, id: key(1) })
           : createElement(NewCardHost, { object })
       ),
+    calendar: () => Promise.resolve({ Calendar }),
     seed(fake) {
       fillColumns(fake)
       if (body !== undefined) seedChoice(fake, body)
@@ -349,6 +369,70 @@ describe("колонки табличної частини", () => {
     expect(o.columns()).toEqual(["due", "good"])
   })
 
+  /** Схована колонка з відмовою, фокус у її полі. */
+  const refused = async (name: string, options = {}, line = {}) => {
+    const o = await open(chosen(["good"]), options)
+    await fill([{ good: "a", ...line }])
+    type(o, "title", "t")
+    o.server.refuse(refusal(`lines.0.${name}`))
+    await save(o)
+    expect(o.columns()).toEqual(["good", name])
+    expect(focused()).toBe(o.at(0, name))
+    return o
+  }
+  const change = (input: HTMLElement, value: string) =>
+    act(() => void fireEvent.change(input, { target: { value } }))
+
+  it("день із календаря схованої колонки: поле й календар чекають на час", async () => {
+    const o = await refused(
+      "moment",
+      { sections: [WITH_MOMENT] },
+      { moment: "2026-12-25T14:30:00Z" }
+    )
+    await act(
+      async () =>
+        void fireEvent.click(
+          o.rows()[0]!.querySelector('[data-action="calendar"]')!
+        )
+    )
+    await flush()
+    expect(focused()).toBe(day())
+    act(() => void fireEvent.click(day()!))
+    await flush()
+    // Відмови вже немає: колонку тримає лише фокус у спливному вікні.
+    expect(o.c.querySelector("[data-field-error]")).toBeNull()
+    expect(o.columns()).toEqual(["good", "moment"])
+    expect(popup()).not.toBeNull()
+    act(() => o.at(0, "good").focus())
+    expect(o.columns()).toEqual(["good"])
+  })
+
+  it("набрана дата схованої колонки: Alt+Down відкриває календар, і він стоїть", async () => {
+    const o = await refused("due")
+    change(o.at(0, "due"), "2026-12-25")
+    await act(
+      async () =>
+        void fireEvent.keyDown(o.at(0, "due"), {
+          key: "ArrowDown",
+          altKey: true,
+        })
+    )
+    await flush()
+    expect(focused()).toBe(day())
+    expect(o.columns()).toEqual(["good", "due"])
+  })
+
+  it.each<[string, (o: Awaited<ReturnType<typeof open>>) => HTMLElement]>([
+    ["шапку картки", (o) => o.input("title")!],
+    ["кнопку під рядками", (o) => o.c.querySelector('[data-do="addLine"]')!],
+  ])("фокус пішов зі схованої колонки в %s: колонка зникає", async (_, to) => {
+    const o = await refused("price")
+    change(o.at(0, "price"), "5")
+    expect(o.columns()).toEqual(["good", "price"])
+    act(() => to(o).focus())
+    expect(o.columns()).toEqual(["good"])
+  })
+
   it("зміна складу, доки відмова відкрита, схованої колонки не вмикає", async () => {
     const o = await open(chosen(["due", "good"]))
     await fill([{ good: "a", price: 1 }])
@@ -437,6 +521,49 @@ describe("«Колонки» в картці", () => {
       ["true", words],
       ["true", words],
     ])
+  })
+
+  it("перша частина без таблиці: причину сказано над наступною, і вибір там скидають", async () => {
+    const o = await open("damaged", {
+      sections: [LINES, PARTS],
+      stored: [{ ref: key(11), lineNumber: 1, good: "a" }],
+      prepare(fake) {
+        const { read } = fake.adapter
+        fake.adapter.read = async (items) => {
+          const answer = await read(items)
+          return {
+            ...answer,
+            items: answer.items.map((item, i) =>
+              JSON.stringify(items[i]).includes(
+                `"tabularSection":"${SECTION_ID}"`
+              )
+                ? {
+                    ok: false as const,
+                    error: {
+                      ...{ code: "command.invalid" as const, path: "lines" },
+                      reason: "tabular-too-large",
+                      pathKind: "attribute" as const,
+                    },
+                  }
+                : item
+            ),
+          }
+        }
+      },
+    })
+    expect(
+      o.c
+        .querySelector('[data-section="lines"]')!
+        .getAttribute("data-section-state")
+    ).toBe("tabular-too-large")
+    const [columns, ...more] = o.buttons()
+    expect(more).toEqual([])
+    const words = document.getElementById(
+      columns!.getAttribute("aria-describedby")!
+    )
+    expect(words?.closest(".simetra-card__section")).toBe(
+      columns!.closest(".simetra-card__section")
+    )
   })
 
   it.each<[string, () => readonly CatalogEntry[]]>([
