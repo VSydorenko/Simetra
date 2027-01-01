@@ -228,7 +228,7 @@ export interface ReaderTarget extends IncludeOwner {
   /** The reads that may bring {@link cells}, counted at their start. */
   cellReads: number
   /**
-   * The row each key was last asked for its cells by, as `cellsAskedOf` names
+   * The row each key was last asked for its cells by, as `askedRow` names
    * it: an answer that brought none is not asked for again until the row
    * changes.
    */
