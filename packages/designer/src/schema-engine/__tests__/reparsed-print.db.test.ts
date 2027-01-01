@@ -147,6 +147,13 @@ const SHAPES = [
   `"стан😀" in ('b', 'a') and w in ('ґ', 'є')`,
   "case v when 'a' then w else v end in ('a', 'b')",
   "v in (w, 'a', 'b')",
+  // Кілька колонок у переліку — вкладений OR чи AND
+  "v in (w, 'a', d)",
+  "v not in (w, t, d, 'a', 'b')",
+  "k not in (id, 1, 2) and (k in (id, 3, id) or (v = 'a' or (w = 'b' or t = 'c')))",
+  "(v, k) not in (('a', 1), ('b', 2), ('c', 3))",
+  // Вихід із межі правила, який радить `plan.clone-mismatch`
+  "app.takes(array[v::text, lower(w)::text])",
   "app.takes(array[array[v, 'a'], va])",
   "app.takes(array[array[v, w], array['a', 'b']])",
   // Кожен розбір знімає одне приведення
@@ -215,7 +222,7 @@ const differences = (a: Witnessed, b: Witnessed) => {
   }
 }
 
-describe("a cast over an array", () => {
+describe("an expression that Postgres prints differently after a reload", () => {
   it("is reduced to the print that no reload changes, for every kind and shape", async () => {
     const seen = await rounds()
     const stable = seen.at(-1)!
@@ -228,11 +235,10 @@ describe("a cast over an array", () => {
       expect(tree(kind.again(reparsedPrint(seen[0]![i]!))), kind.name).toBe(
         tree(kind.again(stable[i]!))
       )
-    // Кожен вид справді несталий: інакше рядок нічого не доводить. Функцію з
-    // SQL-тілом завантажувач тіні створює вдруге з її ж друку, тож тут вона вже
-    // стала
+    // Кожен вид справді несталий: інакше рядок нічого не доводить. Функцію
+    // завантажувач тіні створює вдруге з її ж друку, тож тут вона вже стала
     for (const [i, kind] of KINDS.entries())
-      if (kind.name !== "function with an SQL body")
+      if (!kind.print.includes("pg_get_functiondef"))
         expect(seen[0]![i], kind.name).not.toBe(stable[i])
   })
 

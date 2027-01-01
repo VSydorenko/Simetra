@@ -69,6 +69,11 @@ const PRINTS: [string, string, string][] = [
     `(("стан😀")::text = ANY ((ARRAY['it''s, ]::text[]'::${V}, '(ARRAY[''a''])::text[]'::${V}, E'a\\\\b'::${V}])::text[]))`,
     `(("стан😀")::text = ANY (ARRAY[('it''s, ]::text[]'::${V})::text, ('(ARRAY[''a''])::text[]'::${V})::text, (E'a\\\\b'::${V})::text]))`,
   ],
+  [
+    "beside an OR over several columns",
+    `((((v)::text = ANY ((ARRAY['a'::${V}])::text[])) OR (v = w)) OR (v = d))`,
+    `(((v)::text = ANY (ARRAY[('a'::${V})::text])) OR (v = w) OR (v = d))`,
+  ],
 ]
 
 const LONG_BODY = `CREATE FUNCTION app.f(z boolean DEFAULT (('a'::${V})::text = ANY ((ARRAY['b'::${V}, 'a'::${V}])::text[])))
@@ -120,6 +125,35 @@ describe("reparsedPrint", () => {
     ["crossed brackets", "(ARRAY['a'::text, (b])::text[])"],
     ["a nested comment", "/* /* ' */ */ (ARRAY['a'::text])::text[]"],
   ])("leaves the text as it is: %s", (_, text) => {
+    expect(reparsedPrint(text)).toBe(text)
+  })
+
+  it.each([
+    [
+      "OR",
+      "(((a = b) OR (a = c)) OR (a = d))",
+      "((a = b) OR (a = c) OR (a = d))",
+    ],
+    [
+      "AND, several levels",
+      "((((a <> b) AND (a <> c)) AND (a <> d)) AND (a <> e))",
+      "((a <> b) AND (a <> c) AND (a <> d) AND (a <> e))",
+    ],
+  ])(
+    "merges the leftmost operand of the same operator: %s",
+    (_, first, stable) => {
+      expect(reparsedPrint(first)).toBe(stable)
+      expect(tree(first)).toBe(tree(stable))
+    }
+  )
+
+  it.each([
+    ["the second operand", "((a = b) OR ((a = c) OR (a = d)))"],
+    ["another operator", "(((a = b) OR (a = c)) AND (a = d))"],
+    ["an operator deeper in the operand", "((NOT ((a) OR (b))) OR (c))"],
+    ["a label", "((a = ') OR (') OR (b))"],
+    ["a subquery", "((SELECT x OR y) OR (b))"],
+  ])("keeps the brackets of: %s", (_, text) => {
     expect(reparsedPrint(text)).toBe(text)
   })
 

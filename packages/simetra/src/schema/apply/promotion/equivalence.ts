@@ -145,8 +145,8 @@ export async function readEquivalenceObjects(
       schema,
       table,
       name,
-      // Копія й тінь — різні бази: друк приведення над масивом зводиться
-      // до однієї форми в обох (`reparsedPrint`)
+      // Копія й тінь — різні бази: друк виразу зводиться до однієї
+      // форми в обох (`reparsedPrint`)
       key: JSON.stringify(parts, (_, part: unknown) =>
         typeof part === "string" ? reparsedPrint(part) : part
       ),

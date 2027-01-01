@@ -220,16 +220,18 @@ const digest = (rows: string): string =>
 
 /**
  * Рядки секції з виразами: `rows` — стовпці `head text` і `prints text[]`
- * (друк `pg_get_*`). Вирази йдуть окремо, бо друк приведення над масивом
- * залежить від того, чи базу вже відтворювали з тексту
- * (`reparsedPrint`): рядок з `ARRAY[` повертається текстом і хешується
- * після правила (`withPrints`), решту хешує база. Ознака — `ARRAY[`, бо вона є
- * в обох формах друку.
+ * (друк `pg_get_*`). Вирази йдуть окремо, бо друк приведення над масивом і
+ * вкладених `OR`/`AND` залежить від того, чи базу вже відтворювали з тексту:
+ * рядок з такою формою повертається текстом і хешується після `reparsedPrint`
+ * (`withPrints`), решту хешує база. Ознака (`REPARSED`) є в друку і до, і після
+ * відтворення, інакше той самий вираз ішов би двома шляхами.
  */
-const printLines = (rows: string, withArray: boolean): string =>
+const REPARSED = "ARRAY\\[| OR | AND "
+
+const printLines = (rows: string, reparsed: boolean): string =>
   `select l from (
       select json_build_array(head, prints)::text from (${rows}) as s(head, prints)
-    ) as lines(l) where (position('ARRAY[' in l) > 0) = ${withArray}`
+    ) as lines(l) where (l ~ '${REPARSED}') = ${reparsed}`
 
 /** Хеш секції разом з її рядками, які повернула база: вирази — після правила. */
 async function withPrints(

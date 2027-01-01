@@ -12,47 +12,99 @@ const TOKEN = new RegExp(`${LEXEME.source}|::|\\S`, "gu")
 const PAIRS: Readonly<Record<string, string>> = { "(": ")", "[": "]" }
 
 /**
- * Друк Postgres, де приведення над масивом `(ARRAY[a, b])::T[]` перенесено на
- * елементи: `ARRAY[(a)::T, (b)::T]`. Решта тексту — дослівно.
+ * Друк Postgres у формі, якої він набуде, коли базу відтворять з цього ж
+ * тексту; далі друк сталий. Без цього та сама умова на цілі й на копії має два
+ * тексти, і доказ копії відмовляє. Тут — два правила парсера, решта тексту
+ * дослівна, тож рівний результат означає рівний вираз після відтворення:
+ * - приведення над масивом переходить на елементи (`distributed`);
+ * - `OR` чи `AND`, що стоїть першим операндом того самого оператора,
+ *   зливається з ним (`flattened`).
  *
- * Навіщо. Вираз `varchar IN (…)` Postgres зберігає з приведенням над масивом і
- * так його друкує, а парсер, читаючи цей друк, переносить приведення на
- * елементи (`transformArrayExpr`), тож база, відтворена з тексту, друкує другу
- * форму; далі друк сталий. Та сама умова на цілі й на копії мала б два тексти.
- * Тут — те саме правило парсера, зокрема вкладені масиви й довжина типу, тому
- * рівний результат означає рівний вираз після відтворення, а інша мітка,
- * порядок, оператор чи довжина лишаються різницею.
- *
- * Кожен розбір знімає одне приведення, тож подвійне `((ARRAY[…])::T[])::U[]`
- * міняє друк ще й на наступному колі: правило повторюється, доки є що міняти.
+ * Обидві форми дає `IN`: перелік `varchar` — першу, кілька колонок у переліку —
+ * другу. Кожен розбір знімає один шар, тож правила повторюються, доки є що
+ * міняти.
  *
  * Текст ведуть лексеми, а не дерево: двигун порівнює й виконує саме текст, а
  * зворотного друку з дерева немає. Що не доведено з тексту, лишається
- * дослівним, бо хибна відмова краща за зіпсований SQL:
- * - дужки не сходяться чи є коментар (у друку каталогу його немає, а кінця
- *   вкладеного коментаря `LEXEME` не знає);
- * - у переліку самі колонки чи виклики: елемент-масив парсер приводить до
- *   `T[]`, а значення — до `T`, і з `ARRAY[a, b]` не видно, що це. Досить
- *   одного елемента, чию форму видно: у масиві вони одного типу.
+ * дослівним, бо хибна відмова краща за зіпсований SQL: дужки не сходяться чи є
+ * коментар (у друку каталогу його немає, а кінця вкладеного коментаря `LEXEME`
+ * не знає).
  */
 export function reparsedPrint(text: string): string {
-  if (!text.includes("ARRAY[")) return text
+  if (!text.includes("ARRAY[") && !text.includes("((")) return text
   for (let before = text; ;) {
-    const after = distributeOnce(before)
+    const after = flattened(distributed(before))
     if (after === before) return after
     before = after
   }
 }
 
-function distributeOnce(text: string): string {
+interface Scan {
+  tokens: readonly Token[]
+  /** Позиція закритої дужки для кожної відкритої. */
+  closing: ReadonlyMap<number, number>
+}
+
+function scan(text: string): Scan | undefined {
   const tokens: Token[] = [...text.matchAll(TOKEN)].map((m) => ({
     text: m[0],
     start: m.index,
     end: m.index + m[0].length,
   }))
-  if (tokens.some((t) => /^(?:--|\/\*)/.test(t.text))) return text
+  if (tokens.some((t) => /^(?:--|\/\*)/.test(t.text))) return undefined
   const closing = pairs(tokens)
-  if (closing === undefined) return text
+  return closing === undefined ? undefined : { tokens, closing }
+}
+
+/**
+ * `((a OR b) OR c)` → `(a OR b OR c)`, так само `AND`: парсер зливає лише
+ * перший операнд (`makeOrExpr`, `makeAndExpr`), тож `(a OR (b OR c))` лишається
+ * іншим виразом.
+ */
+function flattened(text: string): string {
+  const read = scan(text)
+  if (read === undefined) return text
+  const { tokens, closing } = read
+  const dropped = new Set<number>()
+  for (const [outer] of closing) {
+    const open = outer + 1
+    const close = tokens[open]?.text === "(" ? closing.get(open)! : undefined
+    const operator = close === undefined ? undefined : tokens[close + 1]?.text
+    if (close === undefined || (operator !== "OR" && operator !== "AND"))
+      continue
+    // Підзапит у дужках — не операнд-перелік
+    if (/^(?:SELECT|WITH|VALUES)$/.test(tokens[open + 1]!.text)) continue
+    for (let i = open + 1; i < close; i++) {
+      if (closing.has(i)) i = closing.get(i)!
+      else if (tokens[i]!.text === operator) {
+        dropped.add(open).add(close)
+        break
+      }
+    }
+  }
+  let out = ""
+  let from = 0
+  for (const i of [...dropped].sort((a, b) => a - b)) {
+    out += text.slice(from, tokens[i]!.start)
+    from = tokens[i]!.end
+  }
+  return out + text.slice(from)
+}
+
+/**
+ * `(ARRAY[a, b])::T[]` → `ARRAY[(a)::T, (b)::T]`, як `transformArrayExpr`,
+ * зокрема вкладені масиви й довжина типу.
+ *
+ * У переліку можуть стояти самі колонки чи виклики: елемент-масив парсер
+ * приводить до `T[]`, а значення — до `T`, і з `ARRAY[a, b]` не видно, що це.
+ * Такий друк лишається дослівним. Досить одного елемента, чию форму видно: у
+ * масиві вони одного типу.
+ */
+function distributed(text: string): string {
+  if (!text.includes("ARRAY[")) return text
+  const read = scan(text)
+  if (read === undefined) return text
+  const { tokens, closing } = read
 
   const is = (i: number, value: string) => tokens[i]?.text === value
   const slice = (from: number, to: number) =>
@@ -133,14 +185,14 @@ function distributeOnce(text: string): string {
   }
 
   /** `ARRAY[…]` з лексеми `array`, де приведено кожен елемент. */
-  const distributed = (array: number, type: string, depth: number): string =>
+  const spread = (array: number, type: string, depth: number): string =>
     `ARRAY[${elementsOf(array)
       .map(([from, to]) => {
         if (depth === 1) return `(${rewrite(from, to)})::${type}`
         // Вкладений `ARRAY[…]` парсер приводить поелементно, а інший
         // елемент-масив — цілим
         return isArray(from, to)
-          ? distributed(from, type, depth - 1)
+          ? spread(from, type, depth - 1)
           : `(${rewrite(from, to)})::${type}[]`
       })
       .join(", ")}]`
@@ -153,7 +205,7 @@ function distributeOnce(text: string): string {
       const cast = castAt(i)
       if (cast === undefined) continue
       out += text.slice(copied, tokens[i]!.start)
-      out += distributed(i + 1, cast.type, cast.depth)
+      out += spread(i + 1, cast.type, cast.depth)
       copied = tokens[cast.last]!.end
       i = cast.last
     }
