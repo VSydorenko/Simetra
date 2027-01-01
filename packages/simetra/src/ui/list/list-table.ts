@@ -27,7 +27,12 @@ import {
   PART_ROWS_EMPTY,
   PART_ROWS_MAX,
 } from "./geometry"
-import type { ColumnWidths, ListChoice, SaveTime } from "./list-choice"
+import {
+  useScreenWidths,
+  type ColumnWidths,
+  type ListChoice,
+  type SaveTime,
+} from "./list-choice"
 import { SortButton, ariaSort, directionOf } from "./sort-button"
 import { cellProps } from "./table-row"
 import {
@@ -139,9 +144,12 @@ export interface ListTableProps<Row extends VirtualListRow> extends Pick<
   /** The rows end with a cell of the host after the columns. */
   hasEnd: boolean
   titleOf(this: void, column: FieldColumn): string
-  /** The widths a person set, and what changes them. */
-  widths: ColumnWidths
-  setWidths: ListChoice["setWidths"]
+  /**
+   * The widths a person set, and what changes them; without both the table keeps
+   * them itself as long as it is shown.
+   */
+  widths?: ColumnWidths | undefined
+  setWidths?: ListChoice["setWidths"] | undefined
   /** What a cell shows, as text; `""` — nothing, or the row shows no values. */
   textOf(this: void, row: Row, column: FieldColumn): string
   /** What stands before the text in the cells of a column, px. */
@@ -181,7 +189,9 @@ export function ListTable<Row extends VirtualListRow>(
   props: ListTableProps<Row>
 ): ReactElement {
   const { grid, columns, lead, titleOf, order, rows, status, size } = props
-  const { onSort, widths, setWidths } = props
+  const { onSort } = props
+  const own = useScreenWidths()
+  const { widths = own.widths, setWidths = own.setWidths } = props
 
   // Місце вбік: колонка, за якою впорядкували, лишається на екрані.
   const left = useRef(0)

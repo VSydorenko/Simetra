@@ -289,7 +289,7 @@ export function useTableChoice(
   }
 }
 
-/** The widths of a table nothing keeps: they act until its screen is closed. */
+/** The widths of a table nothing keeps: they act while it is shown. */
 export function useScreenWidths(): Pick<ListChoice, "widths" | "setWidths"> {
   const [widths, setOwn] = useState(NO_WIDTHS)
   const setWidths = useCallback(

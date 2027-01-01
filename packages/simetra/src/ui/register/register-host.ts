@@ -20,11 +20,7 @@ import type { FieldColumn } from "../fields"
 import { ListBar, ListBars, useListAddress } from "../list/list-bar"
 import type { ListSearch } from "../list/list-address"
 import { ChoiceNotice } from "../list/columns-button"
-import {
-  useListChoice,
-  useScreenWidths,
-  type ListChoice,
-} from "../list/list-choice"
+import { useListChoice, type ListChoice } from "../list/list-choice"
 import { NothingFound, useTableFocus } from "../list/list-table"
 import { useTexts } from "../messages"
 import {
@@ -202,8 +198,6 @@ export function PartRegister(
   return createElement(RegisterScreen, {
     ...props,
     ...{ entry, known, today, columns: known },
-    // Тут, а не в таблиці: вибір дати монтує її наново.
-    ...useScreenWidths(),
     choice: undefined,
   })
 }
@@ -223,8 +217,9 @@ function RegisterScreen(
     known: readonly FieldColumn[]
     /** The shown ones; `undefined` — the choice is still being read. */
     columns: readonly FieldColumn[] | undefined
-    widths: ListChoice["widths"]
-    setWidths: ListChoice["setWidths"]
+    /** The widths by the choice; without them the table keeps its own. */
+    widths?: ListChoice["widths"]
+    setWidths?: ListChoice["setWidths"]
     /** What keeps the choice of columns; without it there is nothing to choose. */
     choice:
       (Pick<ListChoice, "edit" | "problem"> & { store: string }) | undefined
