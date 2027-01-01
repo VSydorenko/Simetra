@@ -334,12 +334,6 @@ export interface Overlay {
    * touches the row views of the key.
    */
   ownPending(object: ObjectName, key: Key): boolean
-  /**
-   * Whether the key queue holds a mutation without its outcome: it waits its
-   * turn, its attempt is under way, or its confirmation re-read is. A refused
-   * mutation that waits for the user is not one.
-   */
-  ownAwaited(object: ObjectName, key: Key): boolean
 }
 
 /** The state of a mutation in the journal: `queued` waits for the key queue. */
@@ -3156,17 +3150,6 @@ export function createOverlay(deps: {
     keyBusy: (object, key) => queueOf(object, key)?.busy !== undefined,
 
     ownPending: (object, key) => pending(queueOf(object, key)),
-
-    ownAwaited: (object, key) => {
-      const queue = queueOf(object, key)
-      return (
-        queue !== undefined &&
-        (queue.busy !== undefined ||
-          queue.entries.some(
-            ({ state }) => state === "queued" || state === "pending"
-          ))
-      )
-    },
 
     contents: () => [...entriesOf()].map((entry) => () => entry.content),
 

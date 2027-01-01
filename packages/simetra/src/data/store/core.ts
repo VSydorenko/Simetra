@@ -2057,7 +2057,7 @@ export function createCore(options: {
   const collator = filterCollator(options.sortLanguage)
   const registry = createRegistry({
     ownPending: (object, key) => overlay.ownPending(object, key),
-    ownAwaited: (object, key) => overlay.ownAwaited(object, key),
+    keyBusy: (object, key) => overlay.keyBusy(object, key),
     session,
     tabHidden: () => gate.tabHidden(),
     closed: () => gate.closed(),

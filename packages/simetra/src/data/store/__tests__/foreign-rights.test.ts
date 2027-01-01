@@ -410,6 +410,34 @@ describe("the first snapshot of the rights", () => {
   })
 })
 
+describe("an answer older than the first snapshot", () => {
+  it("does not show names the first snapshot no longer allows", async () => {
+    // Право забрали між сторінкою й знімком: назви вона прочитала ще з ним.
+    const objects = [deal, ...DEAL_OBJECTS_R.slice(1)]
+    const h = stand({ isApart: true, objects })
+    grant(h.fake, NO_COUNTRY)
+    seed(h, 2)
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    h.road.stops = () => true
+    const handle = h.core.view(spec)
+    watch(handle)
+    await settle()
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()!.snapshot.rights).toEqual(NO_COUNTRY.rights)
+    h.fake.setVisibleScopes([S, null])
+    h.road.waiting[0]!()
+    await settle()
+    expect(held(h)).toEqual(NOTHING)
+    h.road.stops = undefined
+    for (const go of h.road.waiting) go()
+    await settle()
+    expect(cellsOf(handle)).toEqual(["no access", "no access"])
+  })
+})
+
 /** A foreign change of deals reaches the store past the list. */
 const touch = async (
   { core, fake }: Pick<Stand, "core" | "fake">,
@@ -505,6 +533,32 @@ describe("the cells of a changed row are read again", () => {
     expect(cellsOf(handle)[0]).toBe("land2")
   })
 
+  it("a tick that starts a whole re-read asks for no cells beside it", async () => {
+    const h = stand({ limits: { revalidateIntervalMs: 100_000 } })
+    seed(h, 2)
+    const { handle } = await open(h)
+    await vi.advanceTimersByTimeAsync(95_000)
+    moveDeal(h, 1, 2)
+    await touch(h, 1)
+    expect(cellReads(h)).toBe(0)
+    expect(cellsOf(handle)).toEqual(["land2", "land2"])
+  })
+
+  it("rows that change while the cells are on their way wait for them: one read at a time", async () => {
+    const { h, handle } = await ready()
+    h.road.stops = isCellsPart
+    moveDeal(h, 1, 4)
+    await touch(h, 1)
+    moveDeal(h, 2, 4)
+    await touch(h, 2)
+    expect(cellReads(h)).toBe(1)
+    h.road.stops = undefined
+    for (const go of h.road.waiting) go()
+    await settle()
+    expect(cellReads(h)).toBe(2)
+    expect(cellsOf(handle)).toEqual(["land4", "land4", "land3", "land4"])
+  })
+
   it("a failed read repeats by the pause of the view, not in a loop", async () => {
     const { h, handle } = await ready({
       limits: { revalidateIntervalMs: 100_000 },
@@ -526,6 +580,9 @@ describe("the cells of a changed row are read again", () => {
     const whole = reads()
     expect(whole).toBeGreaterThan(1)
     await fail()
+    // І новий рядок паузи не обходить: його клітинку принесе те саме повне читання.
+    moveDeal(h, 2, 4)
+    await touch(h, 2)
     await vi.advanceTimersByTimeAsync(9_000)
     expect(reads()).toBe(whole)
     h.fake.hold = undefined

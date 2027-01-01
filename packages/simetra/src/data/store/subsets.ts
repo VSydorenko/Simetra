@@ -160,10 +160,10 @@ export interface RegistryContext {
   ownPending(object: ObjectName, key: Key): boolean
   /**
    * Whether an own mutation of the key still waits for its outcome
-   * (`Overlay.ownAwaited`). A refused one does not: the row shows what the
+   * (`Overlay.keyBusy`). A refused one does not: the row shows what the
    * server has, until the person decides.
    */
-  ownAwaited(object: ObjectName, key: Key): boolean
+  keyBusy(object: ObjectName, key: Key): boolean
   objectOf(name: ObjectName): ObjectState
   dirtySections(): ReadonlyMap<ObjectName, ReadonlySet<Key>>
   /** Objects whose stale-client mark changed in the current `commit`. */
@@ -1912,7 +1912,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     rowViews.get(o.name, key, o.rows.get(key), o.lazyFields)
 
   const cellsOf = (s: Subset, key: Key): ReadCells | undefined =>
-    s.cells.size === 0 || ctx.ownAwaited(s.form.object.name, key)
+    s.cells.size === 0 || ctx.keyBusy(s.form.object.name, key)
       ? undefined
       : heldCells(s, key)
 
@@ -1926,7 +1926,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         visibleRow(e) !== undefined &&
         s.cellsAsked.get(key) !== askedRow(e) &&
         heldCells(s, key) === undefined &&
-        !ctx.ownAwaited(object.name, key)
+        !ctx.keyBusy(object.name, key)
       )
     })
   }
