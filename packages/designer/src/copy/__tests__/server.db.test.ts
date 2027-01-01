@@ -157,8 +157,10 @@ describe("a running copy server", () => {
     )
     expect(ps).toContain(attempt)
     expect(ps).not.toContain(password)
-    const logs = await docker("logs", id).catch((error: unknown) =>
-      String((error as { stderr: string }).stderr)
+    // Postgres пише журнал у stderr, тож тут потрібні обидва виходи
+    const logs = await promisify(execFile)("docker", ["logs", id]).then(
+      ({ stdout, stderr }) => stdout + stderr,
+      (error: unknown) => String((error as { stderr: string }).stderr)
     )
     expect(logs).not.toContain(marker)
   })

@@ -9,10 +9,9 @@ import { runTag } from "../../../../simetra/test/support"
 /** Сервер зникає за частки секунди; межа — запас на завантажену машину. */
 const GONE_MS = 10_000
 
-export const docker = async (...args: string[]) => {
-  const { stdout, stderr } = await promisify(execFile)("docker", args)
-  return stdout + stderr
-}
+/** Лише stdout: у stderr docker пише й поступ завантаження образу. */
+export const docker = async (...args: string[]) =>
+  (await promisify(execFile)("docker", args)).stdout
 
 // Кожен старт має власну мітку: оракул і прибирання бачать лише свій
 // контейнер, а мітки прогону показують його сторожеві стека
