@@ -176,6 +176,18 @@ export {
   type RuleReplay,
 } from "./group-rules-replay"
 export {
+  judgeGroupRules,
+  RULE_KINDS,
+  type ActionChange,
+  type LostRule,
+  type OutsideKey,
+  type RuleFindings,
+  type RuleJudgeInput,
+  type RuleLoss,
+  type RuleRef,
+  type WidenedColumn,
+} from "./group-rules"
+export {
   futureRows,
   groupRows,
   LOSS_KINDS,

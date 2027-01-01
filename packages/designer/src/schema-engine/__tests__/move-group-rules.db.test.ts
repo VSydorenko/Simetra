@@ -1,8 +1,11 @@
 import { loadSqlParser } from "simetra/compiler"
 import { catalogFromSnapshot } from "simetra/model"
 import {
+  buildGroupMove,
   columnTakers,
   DATA_SETTINGS,
+  judgeGroupRules,
+  readDesiredRules,
   readGroupRules,
   readLiveColumns,
   replayGroupRules,
@@ -12,6 +15,7 @@ import {
   type GroupMove,
   type GroupRule,
   type ReplayOutcome,
+  type RuleFindings,
   type RuleReplay,
 } from "simetra/schema"
 import { expect, it } from "vitest"
@@ -42,7 +46,8 @@ import {
 /**
  * Старі правила групи: факти з цілі й повтор визначень на порожній таблиці з
  * новими типами (спека промоції §8.1). Рівень DB: визначення й канонічну форму
- * друкує лише Postgres, і лише він каже, чи стане правило на новий тип.
+ * друкує лише Postgres, і лише він каже, чи стане правило на новий тип. Суд
+ * правил на цих фактах — останній випадок; його правила доводить unit-тест.
  */
 useBuildPlanRoles()
 
@@ -499,6 +504,322 @@ it("replays every old rule on the new types and leaves the copy as it was", asyn
     })
     expect(factsOf(whole.rules, "index", "k_row_idx")).toMatchObject({
       columns: all,
+    })
+  })
+}, 300_000)
+
+/** Решту колонок і правил дає SQL: модель прийнятої таблиці їх не описує. */
+const JUDGED_OLD = `
+create type app.stage as enum ('a', 'b');
+create domain app.word as text constraint word_check check (value <> ''::text);
+create domain app.label as text not null constraint label_check check (length(value) > 2);
+create schema crm;
+alter table app.goods
+  add code varchar(20) not null unique,
+  add lot uuid unique,
+  add sum integer,
+  add stage app.stage,
+  add state text,
+  add mood app.stage,
+  add label app.label,
+  add word app.word,
+  add words app.word[],
+  add plain app.word[],
+  add moods app.stage[],
+  add note text not null,
+  add qty integer,
+  add twice integer generated always as (qty * 2) stored,
+  add thrice integer generated always as (qty * 3) stored,
+  add no integer generated always as identity,
+  add seq integer generated always as identity,
+  add parent uuid,
+  add twin uuid,
+  add gone uuid,
+  add unused text not null default '' unique;
+alter table app.goods
+  add constraint k_sum check (sum > 0),
+  add constraint k_half check (sum / 2 > 0),
+  add constraint k_state check (state in ('b', 'a', 'c')),
+  add constraint k_stage check (stage in ('b', 'a')),
+  add constraint k_excl exclude using btree (note with =),
+  add constraint k_excl_gone exclude using btree (code with =),
+  add constraint k_stage_key unique (stage),
+  add constraint k_parent foreign key (parent) references app.goods (id) on update cascade on delete restrict,
+  add constraint k_twin foreign key (twin) references app.goods (id) on delete cascade,
+  add constraint k_gone foreign key (gone) references app.goods (id);
+create unique index k_lower on app.goods (lower(code)) where sum > 0;
+create unique index k_upper on app.goods (upper(code));
+create unique index k_sum_key on app.goods (sum);
+create function app.touch() returns trigger language plpgsql as $$begin return new; end$$;
+create function app.audit() returns trigger language plpgsql as $$begin return new; end$$;
+create trigger k_touch before update of state on app.goods for each row execute function app.touch();
+create trigger k_audit after insert on app.goods for each row execute function app.audit();
+create trigger k_off after insert on app.goods for each row execute function app.audit();
+alter table app.goods disable trigger k_off;
+create rule k_rule as on delete to app.goods do also notify goods;
+create table crm.orders (good uuid constraint k_order references app.goods (id) on delete cascade);
+alter table app.rates drop constraint rates_pkey, add code text, add constraint rates_pkey primary key (code);
+alter table app.tariffs drop constraint tariffs_pkey, add code text, add constraint tariffs_pkey primary key (code);`
+/** Що додав би модуль виду, борг чи реквізит з іншим описом. */
+const JUDGED_NEW = `
+alter table app.good
+  add constraint n_sum check (amount > 0),
+  add constraint n_half check (amount / 2 > 0),
+  add constraint n_title check (length(title) > 2),
+  add constraint n_title_filled check (title is not null),
+  add constraint n_excl exclude using btree (remark with =),
+  drop column doubled,
+  add doubled integer generated always as (qty * 2) stored,
+  alter number set not null,
+  alter number add generated always as identity;
+create unique index n_lower on app.good (lower(sku)) where amount > 0;
+create unique index n_phase on app.good (phase);
+create unique index n_sum_key on app.good (amount);
+create function app.touch() returns trigger language plpgsql as $$begin return new; end$$;
+create trigger n_touch before update on app.good for each row
+  when (old.mode is distinct from new.mode) execute function app.touch();`
+
+const labels = (n: number, name: string, physicalName: string) =>
+  col(n, name, physicalName, {
+    type: "Ref",
+    ref: { kind: "Enumeration", name: "Mode" },
+  })
+const good = (n: number, name: string) =>
+  col(n, name, name, { type: "Ref", ref: { kind: "Catalog", name: "Good" } })
+
+const judgedModels = async () => {
+  const old = (n: number, name: string, physicalName: string) => ({
+    [ct(name)]: customTable(name, {
+      id: uuid(n),
+      physicalName,
+      kindLabel: name.toLowerCase(),
+      columns: [idCol(n + 1)],
+      primaryKey: { name: `${physicalName}_pkey`, columns: ["id"] },
+    }),
+  })
+  const now = (n: number, name: string, attributes: Json[]) => ({
+    [cat(name)]: catalog(name, {
+      id: uuid(n),
+      physicalName: name.toLowerCase(),
+      kindLabel: name.toLowerCase(),
+      numbering: false,
+      attributes,
+    }),
+  })
+  const integer = (n: number, name: string) =>
+    col(n, name, name, { type: "Integer" })
+  return {
+    before: await compiled({
+      ...old(7800, "Good", "goods"),
+      ...old(7850, "Rate", "rates"),
+      ...old(7860, "Tariff", "tariffs"),
+    }),
+    after: await compiled({
+      "enumerations/Mode/Mode.meta.json": {
+        id: uuid(7890),
+        kind: "Enumeration",
+        name: "Mode",
+        physicalName: "mode",
+        values: [
+          { id: uuid(7891), name: "A", physicalName: "a" },
+          { id: uuid(7892), name: "B", physicalName: "b" },
+        ],
+      },
+      ...now(7800, "Good", [
+        col(7802, "sku", "sku", { type: "Text", unique: true, required: true }),
+        col(7803, "lot", "lot", { type: "Text", unique: true }),
+        number(7804, "amount", {}),
+        labels(7805, "phase", "phase"),
+        labels(7806, "mode", "mode"),
+        text(7807, "mood", "mood"),
+        text(7808, "title", "title"),
+        text(7809, "word", "word"),
+        col(7810, "words", "words", { type: "Text", array: true }),
+        col(7811, "moods", "moods", { type: "Text", array: true }),
+        text(7812, "remark", "remark"),
+        integer(7813, "qty"),
+        integer(7814, "doubled"),
+        integer(7815, "thrice"),
+        integer(7816, "number"),
+        integer(7817, "seq"),
+        good(7818, "parent"),
+        good(7819, "twin"),
+        text(7820, "gone", "gone"),
+      ]),
+      ...now(7850, "Rate", [
+        col(7852, "code", "code", { type: "Text", unique: true }),
+      ]),
+      ...now(7860, "Tariff", [text(7862, "code", "code")]),
+    }),
+  }
+}
+
+/** Присуд про кожне правило одним рядком: «вид таблиця.назва» → перелік. */
+const verdicts = (f: RuleFindings) => {
+  const { lost, replaced, unclaimed, inactive, outsideKeys, silent } = f
+  const lists = { lost, replaced, unclaimed, inactive, outsideKeys, silent }
+  return Object.fromEntries(
+    Object.entries(lists).flatMap(([list, rules]) =>
+      rules.map((r) => [
+        `${r.kind} ${r.table}.${r.column === undefined || r.column === r.name ? "" : `${r.column}: `}${r.name}`,
+        "consequence" in r ? r.consequence : list,
+      ])
+    )
+  )
+}
+
+it("judges old rules of every kind against the desired state", async () => {
+  const { before, after } = await judgedModels()
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    await query(url, JUDGED_OLD)
+    const parse = await loadSqlParser()
+    const { model: source } = await engine.extract({ url }, targetScope)
+    const tables = ["goods", "rates", "tariffs"].map((name) => ({
+      schema: "app",
+      name,
+    }))
+    const { columns, rules } = await dbs.reader.transaction(
+      { url },
+      "rollback",
+      (tx) =>
+        withLocalSettings(tx, DATA_SETTINGS, async () => ({
+          rules: await readGroupRules(tx, tables),
+          columns: await readLiveColumns(tx, tables),
+        }))
+    )
+    const built = buildGroupMove({
+      group: {
+        tables: [
+          moved("goods", {
+            id: "id",
+            sku: "code",
+            lot: "lot",
+            amount: "sum",
+            phase: "stage",
+            mode: "state",
+            mood: "mood",
+            title: "label",
+            word: "word",
+            words: "words",
+            moods: "moods",
+            remark: "note",
+            qty: "qty",
+            doubled: "twice",
+            thrice: "thrice",
+            number: "no",
+            seq: "seq",
+            parent: "parent",
+            twin: "twin",
+            gone: "gone",
+            description: "goods.code || goods.note",
+          }),
+          // `NOT NULL` коду тримав би й опис, якби читав його
+          ...["rates", "tariffs"].map((name) =>
+            moved(name, { id: "id", code: "code", description: "id::text" })
+          ),
+        ],
+      },
+      before: before.physical,
+      after: after.physical,
+      catalog: source,
+      columns,
+      parse,
+    })
+    if (!built.ok)
+      throw new Error(built.diagnostics.map((d) => d.message).join())
+    const { move } = built
+
+    await inTarget(EMPTY, async (shadow) => {
+      await establish(shadow, after)
+      await query(shadow, JUDGED_NEW)
+      const { model: desired } = await engine.extract(
+        { url: shadow },
+        targetScope
+      )
+      const takers = columnTakers(move, source.tables, parse)
+      const f = judgeGroupRules({
+        move,
+        rules,
+        columns,
+        takers,
+        replay: await replayGroupRules(
+          dbs.scratch,
+          { url },
+          { move, rules, columns, takers, desired, parse }
+        ),
+        source,
+        scope: targetScope,
+        desired,
+        desiredRules: await dbs.reader.transaction(
+          { url: shadow },
+          "rollback",
+          (tx) => readDesiredRules(tx, move)
+        ),
+        physical: after.physical,
+        attributeCase: after.project.naming.attributeCase,
+        parse,
+      })
+      expect(verdicts(f)).toEqual({
+        "primaryKey goods.goods_pkey": "replaced",
+        "primaryKey rates.rates_pkey": "replaced",
+        "primaryKey tariffs.tariffs_pkey": "rowsMayRepeat",
+        "unique goods.goods_code_key": "replaced",
+        "unique goods.k_lower": "replaced",
+        "unique goods.k_stage_key": "replaced",
+        "unique goods.k_sum_key": "replaced",
+        "unique goods.goods_lot_key": "valuesMayRepeat",
+        "unique goods.k_upper": "valuesMayRepeat",
+        "unique goods.goods_unused_key": "unclaimed",
+        "check goods.k_sum": "replaced",
+        "check goods.k_state": "replaced",
+        "check goods.k_stage": "replaced",
+        "check goods.k_half": "ruleGone",
+        "exclusion goods.k_excl": "replaced",
+        "exclusion goods.k_excl_gone": "ruleGone",
+        "notNull goods.id": "replaced",
+        "notNull goods.code": "replaced",
+        "notNull goods.no": "replaced",
+        "notNull goods.note": "mayBeEmpty",
+        "notNull goods.seq": "mayBeEmpty",
+        "notNull goods.unused": "unclaimed",
+        "notNull rates.code": "mayBeEmpty",
+        "notNull rates.id": "replaced",
+        "notNull tariffs.code": "silent",
+        "notNull tariffs.id": "replaced",
+        "foreignKey goods.k_parent": "replaced",
+        "foreignKey goods.k_twin": "actionChanged",
+        "foreignKey goods.k_gone": "linkLost",
+        "foreignKey orders.k_order": "outsideKeys",
+        "expression goods.twice": "replaced",
+        "expression goods.thrice": "notComputed",
+        "identity goods.no": "replaced",
+        "identity goods.seq": "notComputed",
+        "domain goods.label: app.label": "replaced",
+        "domain goods.label: label_check": "replaced",
+        "domain goods.word: word_check": "ruleGone",
+        "domain goods.words: app.word[]": "elementsNotProven",
+        "domain goods.plain: app.word[]": "unclaimed",
+        "enum goods.moods: app.stage[]": "elementsNotProven",
+        "enum goods.stage: app.stage": "replaced",
+        "enum goods.mood: app.stage": "anyValue",
+        "trigger goods.k_touch": "replaced",
+        "trigger goods.k_audit": "reactionLost",
+        "trigger goods.k_off": "inactive",
+        "rule goods.k_rule": "reactionLost",
+      })
+      expect(
+        f.lost.flatMap((l) => ("reaction" in l ? [l.reaction] : []))
+      ).toEqual(["DELETE", "app.audit"])
+      expect(f.widened).toEqual([
+        {
+          schema: "app",
+          table: "goods",
+          column: "code",
+          was: "character varying(20)",
+          now: "text",
+        },
+      ])
     })
   })
 }, 300_000)

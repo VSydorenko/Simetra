@@ -211,6 +211,8 @@ export interface LiveColumn {
   domains?: DomainLink[]
   /** Мітки енаму, коли базовий тип — енам. */
   enumLabels?: string[]
+  /** Вид типу елемента, коли базовий тип — масив домену чи енаму. */
+  arrayOf?: "domain" | "enum"
   /**
    * Порядок сортування колонки, коли він не типовий для базового типу. Модель
    * каталогу порівнює його з типом домену, тож власного порядку домену не несе.
@@ -504,6 +506,9 @@ SELECT a.schema, a."table", a."column",
   CASE WHEN t.typtype = 'e' THEN (
     SELECT coalesce(pg_catalog.json_agg(e.enumlabel ORDER BY e.enumsortorder), '[]'::pg_catalog.json)
     FROM pg_catalog.pg_enum e WHERE e.enumtypid = t.oid) END AS "enumLabels",
+  (SELECT CASE e.typtype WHEN 'd' THEN 'domain' ELSE 'enum' END
+    FROM pg_catalog.pg_type e
+    WHERE t.typcategory = 'A' AND e.oid = t.typelem AND e.typtype IN ('d', 'e')) AS "arrayOf",
   CASE WHEN a.attcollation <> t.typcollation THEN (
     SELECT pg_catalog.json_build_object('schema', cn.nspname, 'name', co.collname)
     FROM pg_catalog.pg_collation co JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
@@ -541,6 +546,7 @@ export async function readLiveColumns(
       domainBase: string | null
       domains: DomainLink[] | null
       enumLabels: string[] | null
+      arrayOf: "domain" | "enum" | null
       collation: { schema: string; name: string } | null
       start: string | null
     } & Omit<IdentityOptions, "start">
@@ -556,6 +562,7 @@ export async function readLiveColumns(
         ...(r.domainBase === null ? {} : { domainBase: r.domainBase }),
         ...(r.domains === null ? {} : { domains: r.domains }),
         ...(r.enumLabels === null ? {} : { enumLabels: r.enumLabels }),
+        ...(r.arrayOf === null ? {} : { arrayOf: r.arrayOf }),
         ...(r.collation === null ? {} : { collation: r.collation }),
         ...(r.start === null
           ? {}
