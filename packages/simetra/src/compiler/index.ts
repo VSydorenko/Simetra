@@ -59,7 +59,12 @@ export {
   unitIdentity,
   unquoteIdent,
 } from "./sql/identity"
-export { loadSqlParser, relationNameText, type SqlParser } from "./sql/parse"
+export {
+  byteOffsets,
+  loadSqlParser,
+  relationNameText,
+  type SqlParser,
+} from "./sql/parse"
 export {
   IDENTITY_TRIGGERS,
   INVALIDATE_TRIGGER,

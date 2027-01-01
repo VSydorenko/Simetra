@@ -206,14 +206,34 @@ function releaseSql(
 export interface LiveColumn {
   /** Справжній базовий тип доменної колонки, з модифікатором. */
   domainBase?: string
+  /** Ланки ланцюжка доменів: від домену колонки до найглибшого. */
+  domains?: DomainLink[]
+  /** Мітки енаму, коли базовий тип — енам. */
+  enumLabels?: string[]
+  /**
+   * Порядок сортування колонки, коли він не типовий для базового типу. Модель
+   * каталогу порівнює його з типом домену, тож власного порядку домену не несе.
+   */
+  collation?: { schema: string; name: string }
   identity?: IdentityOptions
+}
+
+export interface DomainLink {
+  schema: string
+  name: string
+  notNull: boolean
+  /** `CHECK` самої ланки; колонку в них називає `VALUE`. */
+  checks: { name: string; definition: string }[]
 }
 
 /** Ключ — `columnFactKey`; рядок є для кожної колонки таблиць. */
 export type LiveColumns = ReadonlyMap<string, LiveColumn>
 
-const columnFactKey = (schema: string, table: string, column: string): string =>
-  JSON.stringify([schema, table, column])
+export const columnFactKey = (
+  schema: string,
+  table: string,
+  column: string
+): string => JSON.stringify([schema, table, column])
 
 export type GroupMoveResult =
   { ok: true; move: GroupMove } | { ok: false; diagnostics: EngineDiagnostic[] }
@@ -253,6 +273,22 @@ function deferredName(column: string, taken: Set<string>): string {
   taken.add(name)
   return name
 }
+
+/** Псевдонім з'єднання → колонки його таблиці у вихідному стані. */
+const joinedColumns = (
+  joins: readonly GroupJoin[],
+  sources: readonly CatalogTable[]
+): Map<string, ReadonlySet<string>> =>
+  new Map(
+    joins.map((j) => [
+      j.alias,
+      new Set(
+        tableNamed(sources, { schema: j.schema, name: j.table })?.columns.map(
+          (c) => c.name
+        )
+      ),
+    ])
+  )
 
 interface ExpressionReads {
   /** Вираз — рівно ця колонка своєї таблиці. */
@@ -439,19 +475,38 @@ export interface GroupMoveInput {
 const LIVE_COLUMNS_SQL = `
 WITH RECURSIVE a AS (
   SELECT n.nspname::text AS schema, c.relname::text AS "table",
-    a.attname::text AS "column", a.attrelid, a.attnum, a.attidentity,
-    a.atttypid AS root, a.atttypid AS type, a.atttypmod AS typmod
+    a.attname::text AS "column", a.attrelid, a.attnum, a.attidentity, a.attcollation,
+    a.atttypid AS root, a.atttypid AS type, a.atttypmod AS typmod, 0 AS depth
   FROM pg_catalog.json_to_recordset($1::pg_catalog.json) AS x(schema text, name text)
   JOIN pg_catalog.pg_namespace n ON n.nspname = x.schema
   JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = x.name
   JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
   UNION ALL
-  SELECT a.schema, a."table", a."column", a.attrelid, a.attnum, a.attidentity,
-    a.root, t.typbasetype, t.typtypmod
+  SELECT a.schema, a."table", a."column", a.attrelid, a.attnum, a.attidentity, a.attcollation,
+    a.root, t.typbasetype, t.typtypmod, a.depth + 1
   FROM a JOIN pg_catalog.pg_type t ON t.oid = a.type AND t.typtype = 'd'
 )
 SELECT a.schema, a."table", a."column",
   CASE WHEN a.type <> a.root THEN pg_catalog.format_type(a.type, a.typmod) END AS "domainBase",
+  CASE WHEN a.type <> a.root THEN (
+    SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+      'schema', dn.nspname, 'name', dt.typname, 'notNull', dt.typnotnull,
+      'checks', (
+        SELECT coalesce(pg_catalog.json_agg(pg_catalog.json_build_object(
+          'name', k.conname, 'definition', pg_catalog.pg_get_constraintdef(k.oid)
+        ) ORDER BY k.conname), '[]'::pg_catalog.json)
+        FROM pg_catalog.pg_constraint k WHERE k.contypid = dt.oid AND k.contype = 'c')
+    ) ORDER BY l.depth)
+    FROM a l JOIN pg_catalog.pg_type dt ON dt.oid = l.type AND dt.typtype = 'd'
+    JOIN pg_catalog.pg_namespace dn ON dn.oid = dt.typnamespace
+    WHERE l.attrelid = a.attrelid AND l.attnum = a.attnum) END AS domains,
+  CASE WHEN t.typtype = 'e' THEN (
+    SELECT coalesce(pg_catalog.json_agg(e.enumlabel ORDER BY e.enumsortorder), '[]'::pg_catalog.json)
+    FROM pg_catalog.pg_enum e WHERE e.enumtypid = t.oid) END AS "enumLabels",
+  CASE WHEN a.attcollation <> t.typcollation THEN (
+    SELECT pg_catalog.json_build_object('schema', cn.nspname, 'name', co.collname)
+    FROM pg_catalog.pg_collation co JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
+    WHERE co.oid = a.attcollation) END AS collation,
   s.seqstart::text AS start, s.seqincrement::text AS increment,
   s.seqmin::text AS min, s.seqmax::text AS max, s.seqcache::text AS cache,
   s.seqcycle AS cycle
@@ -483,6 +538,9 @@ export async function readLiveColumns(
       table: string
       column: string
       domainBase: string | null
+      domains: DomainLink[] | null
+      enumLabels: string[] | null
+      collation: { schema: string; name: string } | null
       start: string | null
     } & Omit<IdentityOptions, "start">
   >(LIVE_COLUMNS_SQL, [
@@ -495,6 +553,9 @@ export async function readLiveColumns(
       columnFactKey(r.schema, r.table, r.column),
       {
         ...(r.domainBase === null ? {} : { domainBase: r.domainBase }),
+        ...(r.domains === null ? {} : { domains: r.domains }),
+        ...(r.enumLabels === null ? {} : { enumLabels: r.enumLabels }),
+        ...(r.collation === null ? {} : { collation: r.collation }),
         ...(r.start === null
           ? {}
           : {
@@ -630,16 +691,7 @@ function groupTable(p: {
     name: live.name,
     columns: new Set(live.columns.map((c) => c.name)),
   }
-  const joined = new Map(
-    joins.map((j) => [
-      j.alias,
-      new Set(
-        tableNamed(p.sources, { schema: j.schema, name: j.table })?.columns.map(
-          (c) => c.name
-        )
-      ),
-    ])
-  )
+  const joined = joinedColumns(joins, p.sources)
   const reads = (expression: string) =>
     expressionReads(expression, own, joined, p.parse)
   const ownColumn = (column: string) =>
@@ -817,6 +869,52 @@ function groupTable(p: {
   }
 }
 
+/** Нові колонки, що тримають правило старої (спека промоції §8.1). */
+export interface ColumnTakers {
+  /** Беруть стару голою; першою — та, що лишається на місці. */
+  bare: string[]
+  /** Їхній вираз читає тільки цю колонку й нічого більше. */
+  only: string[]
+}
+
+/** Відповідність кожної старої колонки групи; ключ — `columnFactKey`. */
+export function columnTakers(
+  move: GroupMove,
+  sources: readonly CatalogTable[],
+  parse: SqlParser
+): Map<string, ColumnTakers> {
+  const takers = new Map<string, ColumnTakers>()
+  for (const t of move.tables) {
+    const own = [...t.kept, ...t.deferred].map((c) => c.from)
+    const of = new Map(
+      own.map((c): [string, ColumnTakers] => [c, { bare: [], only: [] }])
+    )
+    for (const c of t.kept) of.get(c.from)!.bare.push(c.to)
+    const joined = joinedColumns(t.joins, sources)
+    for (const c of t.computed) {
+      // Номер рядка залежить від інших рядків, а не від значення колонки
+      if (c.overRows === true) continue
+      const reads = expressionReads(
+        c.expression,
+        { name: t.from, columns: new Set(own) },
+        joined,
+        parse
+      )
+      const [single, ...rest] = reads.columns
+      if (reads.bare !== undefined) of.get(reads.bare)!.bare.push(c.column)
+      else if (
+        single !== undefined &&
+        rest.length === 0 &&
+        reads.aliases.size === 0
+      )
+        of.get(single)!.only.push(c.column)
+    }
+    for (const [column, found] of of)
+      takers.set(columnFactKey(t.schema, t.from, column), found)
+  }
+  return takers
+}
+
 /** Номер рахує платформа: порядок опису, `NULL` останній, далі ключ. */
 const lineNumberSql = (parent: string, order: readonly string[]): string =>
   `pg_catalog.row_number() OVER (PARTITION BY ${wrapped(parent)} ORDER BY ${order.join(", ")})`
@@ -946,17 +1044,9 @@ function writeSql(t: GroupTable, n: number): string {
   return `UPDATE ${qualified(t.schema, t.to)} AS t SET ${sets.join(", ")} FROM pg_temp.${fillTable(n)} AS d WHERE ${key.join(" AND ")}`
 }
 
-type RuleKind =
-  | "policy"
-  | "trigger"
-  | "rule"
-  | "foreignKey"
-  | "constraint"
-  | "index"
-  | "replicaIdentity"
-
-interface Rule extends Record<string, unknown> {
-  kind: RuleKind
+/** Частини правила, однакові для кожного виду; рядок `RULES_SQL`. */
+type RuleRow<K extends string, F> = {
+  kind: K
   schema: string
   table: string
   name: string
@@ -965,12 +1055,77 @@ interface Rule extends Record<string, unknown> {
   toTable: string | null
   /** Чи стоїть зовнішній ключ або `USING INDEX` на первинному ключі. */
   onPrimaryKey: boolean | null
+  facts: F
 }
+
+/** Чинне правило таблиці групи з фактами, за якими його судить §8.1. */
+export type GroupRule =
+  | RuleRow<"policy" | "replicaIdentity", null>
+  | RuleRow<"trigger" | "rule", ReactionFacts>
+  | RuleRow<"constraint", CheckFacts | KeyFacts>
+  | RuleRow<"primaryKey" | "index", KeyFacts>
+  | RuleRow<"foreignKey", ForeignKeyFacts>
+
+/** Тригер чи правило перезапису. */
+export interface ReactionFacts {
+  definition: string
+  /** `tgenabled` / `ev_enabled`: `D` — вимкнене. */
+  enabled: "O" | "D" | "R" | "A"
+}
+
+export interface CheckFacts {
+  type: "c"
+  definition: string
+  /** Кожна колонка, яку читає вираз; рядок цілим — усі колонки таблиці. */
+  columns: string[]
+  validated: boolean
+}
+
+/** Первинний ключ, унікальність, `EXCLUDE` чи окремий індекс (`i`). */
+export interface KeyFacts {
+  type: "p" | "u" | "x" | "i"
+  definition: string
+  /**
+   * Кожна колонка, від якої індекс залежить: ключ, вираз, предикат, `INCLUDE`;
+   * рядок цілим — усі колонки таблиці.
+   */
+  columns: string[]
+  /** Ключові елементи за порядком; `column: null` — вираз. */
+  keys: { column: string | null; opclass: string; collation: string | null }[]
+  unique: boolean
+  nullsNotDistinct: boolean
+  predicate: string | null
+  deferrable: boolean
+  deferred: boolean
+  valid: boolean
+  ready: boolean
+}
+
+export interface ForeignKeyFacts {
+  definition: string
+  /** `from` — колонка таблиці ключа, `to` — таблиці, на яку він веде. */
+  pairs: { from: string; to: string }[]
+  /** `confmatchtype`: `s` — `SIMPLE`, `f` — `FULL`. */
+  match: "s" | "f" | "p"
+  /** `confupdtype` / `confdeltype`: `a`, `r`, `c`, `n`, `d`. */
+  onUpdate: ForeignKeyAction
+  onDelete: ForeignKeyAction
+  deferrable: boolean
+  deferred: boolean
+  validated: boolean
+}
+
+/** `NO ACTION`, `RESTRICT`, `CASCADE`, `SET NULL`, `SET DEFAULT`. */
+export type ForeignKeyAction = "a" | "r" | "c" | "n" | "d"
 
 /**
  * Правила таблиць групи й ключі, що ведуть у неї. Індекс обмеження йде разом із
- * ним; первинний ключ і `NOT NULL` — не звідси: перший знає `GroupMove`, другий
- * лишається колонці.
+ * ним; `NOT NULL` — не звідси: його несе колонка. Один запит і для зняття, і для
+ * суду: знятого правила, якого суд не бачив би, бути не може.
+ *
+ * Колонки, які читає вираз чи предикат індексу, — із залежностей: `indkey` їх не
+ * називає. Рядок цілим (`f(t.*)`) залежності не лишає, тож його видно лише в
+ * дереві виразу; `CHECK` несе його нулем у `conkey`.
  */
 const RULES_SQL = `
 WITH g AS (
@@ -978,33 +1133,94 @@ WITH g AS (
   FROM pg_catalog.json_to_recordset($1::pg_catalog.json) AS x(schema text, name text)
   JOIN pg_catalog.pg_namespace n ON n.nspname = x.schema
   JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = x.name
+), keys AS (
+  SELECT g.schema, g."table", coalesce(k.conname, c.relname)::text AS name,
+    coalesce(k.contype::text, 'i') AS type,
+    pg_catalog.json_build_object(
+      'type', coalesce(k.contype::text, 'i'),
+      'definition', CASE WHEN k.oid IS NULL THEN pg_catalog.pg_get_indexdef(i.indexrelid)
+        ELSE pg_catalog.pg_get_constraintdef(k.oid) END,
+      'columns', (
+        SELECT coalesce(pg_catalog.json_agg(a.attname ORDER BY a.attnum), '[]'::pg_catalog.json)
+        FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid = g.oid AND a.attnum > 0 AND NOT a.attisdropped
+          AND (a.attnum = ANY (i.indkey::pg_catalog.int2[]) OR a.attnum = ANY (d.columns)
+            OR pg_catalog.concat(i.indexprs, i.indpred) LIKE '%:varattno 0 %')),
+      'keys', (
+        SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+          'column', a.attname,
+          'opclass', pg_catalog.quote_ident(opn.nspname) || '.' || pg_catalog.quote_ident(op.opcname),
+          'collation', pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname)
+        ) ORDER BY p.at)
+        FROM pg_catalog.generate_series(0, i.indnkeyatts - 1) AS p(at)
+        JOIN pg_catalog.pg_opclass op ON op.oid = i.indclass[p.at]
+        JOIN pg_catalog.pg_namespace opn ON opn.oid = op.opcnamespace
+        LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = g.oid AND a.attnum = i.indkey[p.at] AND a.attnum <> 0
+        LEFT JOIN pg_catalog.pg_collation co ON co.oid = i.indcollation[p.at]
+        LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace),
+      'unique', i.indisunique,
+      'nullsNotDistinct', i.indnullsnotdistinct,
+      'predicate', pg_catalog.pg_get_expr(i.indpred, i.indrelid),
+      'deferrable', coalesce(k.condeferrable, false),
+      'deferred', coalesce(k.condeferred, false),
+      'valid', i.indisvalid,
+      'ready', i.indisready) AS facts
+  FROM g JOIN pg_catalog.pg_index i ON i.indrelid = g.oid
+  JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+  LEFT JOIN pg_catalog.pg_constraint k ON k.conindid = i.indexrelid AND k.contype IN ('p', 'u', 'x')
+  CROSS JOIN LATERAL (
+    SELECT pg_catalog.array_agg(d.refobjsubid) AS columns
+    FROM pg_catalog.pg_depend d
+    WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = i.indexrelid
+      AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid = g.oid) d
 )
 SELECT 'policy' AS kind, g.schema, g."table", p.polname::text AS name,
-  NULL::text AS "toSchema", NULL::text AS "toTable", NULL::boolean AS "onPrimaryKey"
+  NULL::text AS "toSchema", NULL::text AS "toTable", NULL::boolean AS "onPrimaryKey",
+  NULL::pg_catalog.json AS facts
 FROM g JOIN pg_catalog.pg_policy p ON p.polrelid = g.oid
 UNION ALL
-SELECT 'trigger', g.schema, g."table", t.tgname::text, NULL, NULL, NULL
+SELECT 'trigger', g.schema, g."table", t.tgname::text, NULL, NULL, NULL,
+  pg_catalog.json_build_object(
+    'definition', pg_catalog.pg_get_triggerdef(t.oid), 'enabled', t.tgenabled)
 FROM g JOIN pg_catalog.pg_trigger t ON t.tgrelid = g.oid AND NOT t.tgisinternal
 UNION ALL
-SELECT 'rule', g.schema, g."table", r.rulename::text, NULL, NULL, NULL
+SELECT 'rule', g.schema, g."table", r.rulename::text, NULL, NULL, NULL,
+  pg_catalog.json_build_object(
+    'definition', pg_catalog.pg_get_ruledef(r.oid), 'enabled', r.ev_enabled)
 FROM g JOIN pg_catalog.pg_rewrite r ON r.ev_class = g.oid
 UNION ALL
-SELECT 'constraint', g.schema, g."table", k.conname::text, NULL, NULL, NULL
-FROM g JOIN pg_catalog.pg_constraint k ON k.conrelid = g.oid AND k.contype IN ('u', 'c', 'x')
+SELECT 'constraint', g.schema, g."table", k.conname::text, NULL, NULL, NULL,
+  pg_catalog.json_build_object(
+    'type', k.contype,
+    'definition', pg_catalog.pg_get_constraintdef(k.oid),
+    'columns', (
+      SELECT coalesce(pg_catalog.json_agg(a.attname ORDER BY a.attnum), '[]'::pg_catalog.json)
+      FROM pg_catalog.pg_attribute a
+      WHERE a.attrelid = g.oid AND a.attnum > 0 AND NOT a.attisdropped
+        AND (a.attnum = ANY (k.conkey) OR 0 = ANY (k.conkey))),
+    'validated', k.convalidated)
+FROM g JOIN pg_catalog.pg_constraint k ON k.conrelid = g.oid AND k.contype = 'c'
 UNION ALL
-SELECT 'index', g.schema, g."table", c.relname::text, NULL, NULL, NULL
-FROM g JOIN pg_catalog.pg_index i ON i.indrelid = g.oid
-JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
-WHERE NOT EXISTS (
-  SELECT 1 FROM pg_catalog.pg_constraint k
-  WHERE k.conindid = i.indexrelid AND k.contype IN ('p', 'u', 'x'))
+SELECT CASE keys.type WHEN 'p' THEN 'primaryKey' WHEN 'i' THEN 'index' ELSE 'constraint' END,
+  keys.schema, keys."table", keys.name, NULL, NULL, NULL, keys.facts
+FROM keys
 UNION ALL
-SELECT 'replicaIdentity', g.schema, g."table", c.relreplident::text, NULL, NULL, i.indisprimary
+SELECT 'replicaIdentity', g.schema, g."table", c.relreplident::text, NULL, NULL, i.indisprimary, NULL
 FROM g JOIN pg_catalog.pg_class c ON c.oid = g.oid AND c.relreplident <> 'd'
 LEFT JOIN pg_catalog.pg_index i ON i.indrelid = g.oid AND i.indisreplident
 UNION ALL
 SELECT 'foreignKey', n.nspname::text, c.relname::text, k.conname::text,
-  rn.nspname::text, r.relname::text, i.indisprimary
+  rn.nspname::text, r.relname::text, i.indisprimary,
+  pg_catalog.json_build_object(
+    'definition', pg_catalog.pg_get_constraintdef(k.oid),
+    'pairs', (
+      SELECT pg_catalog.json_agg(
+        pg_catalog.json_build_object('from', f.attname, 'to', t.attname) ORDER BY p.at)
+      FROM pg_catalog.generate_subscripts(k.conkey, 1) AS p(at)
+      JOIN pg_catalog.pg_attribute f ON f.attrelid = k.conrelid AND f.attnum = k.conkey[p.at]
+      JOIN pg_catalog.pg_attribute t ON t.attrelid = k.confrelid AND t.attnum = k.confkey[p.at]),
+    'match', k.confmatchtype, 'onUpdate', k.confupdtype, 'onDelete', k.confdeltype,
+    'deferrable', k.condeferrable, 'deferred', k.condeferred, 'validated', k.convalidated)
 FROM pg_catalog.pg_constraint k
 JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -1018,10 +1234,26 @@ WHERE k.contype = 'f'
 `
 
 /**
+ * Правила таблиць за їхніми назвами — на цілі, копії й бажаній тіні. Викликач
+ * ставить `DATA_SETTINGS`: під ними визначення називає кожен об'єкт зі схемою, а
+ * дати й проміжки в літералах друкує однаково в кожній базі.
+ */
+export const readGroupRules = (
+  tx: ApplyTransaction,
+  tables: readonly { schema: string; name: string }[]
+): Promise<GroupRule[]> =>
+  tx.query<GroupRule>(RULES_SQL, [
+    JSON.stringify(tables.map((t) => ({ schema: t.schema, name: t.name }))),
+  ])
+
+/**
  * Зовнішні ключі всієї групи йдуть раніше за унікальності, на яких вони
  * стоять: тому цикл посилань порядку таблиць не вимагає.
  */
-const DROP_ORDER: Record<Exclude<RuleKind, "replicaIdentity">, number> = {
+const DROP_ORDER: Record<
+  Exclude<GroupRule["kind"], "replicaIdentity" | "primaryKey">,
+  number
+> = {
   policy: 0,
   trigger: 0,
   rule: 0,
@@ -1033,7 +1265,7 @@ const PRIMARY_KEY_ORDER = 3
 
 /** Крок 2 (спека промоції §5): старі правила — з каталогу живої цілі. */
 function dropSteps(
-  rules: readonly Rule[],
+  rules: readonly GroupRule[],
   tables: readonly GroupTable[]
 ): GroupStep[] {
   const inGroup = new Map(tables.map((t) => [tableKey(t.schema, t.from), t]))
@@ -1045,7 +1277,8 @@ function dropSteps(
   }[] = []
   for (const r of rules) {
     const { kind } = r
-    if (kind === "replicaIdentity") continue
+    // Долю первинного ключа знає `GroupMove`
+    if (kind === "replicaIdentity" || kind === "primaryKey") continue
     const table = { schema: r.schema, name: r.table }
     const at = qualified(r.schema, r.table)
     const name = quoteIdent(r.name)
@@ -1203,18 +1436,15 @@ const addedColumns = (t: GroupTable): { column: string; type: string }[] => [
 
 /**
  * Кроки групи (спека промоції §5, кроки 1–5) у порядку виконання. Усі таблиці —
- * у старих назвах замків. `tx` — жива ціль: правила читаються з її каталогу.
+ * у старих назвах замків. `rules` — `readGroupRules` живої цілі.
  */
-export async function groupMoveSteps(
-  tx: ApplyTransaction,
+export function groupMoveSteps(
+  rules: readonly GroupRule[],
   move: GroupMove
-): Promise<Omit<PlanStep, "id">[]> {
+): Omit<PlanStep, "id">[] {
   const { tables } = move
   const inGroup = new Set(tables.map((t) => tableKey(t.schema, t.from)))
   const written = writtenTables(move)
-  const rules = await tx.query<Rule>(RULES_SQL, [
-    JSON.stringify(tables.map(lockOf)),
-  ])
   // `d` — типова форма: у переліку правил її немає
   const identity = new Map(
     rules

@@ -96,8 +96,18 @@ import {
   rightsOutside,
   type GroupStart,
 } from "./group-plan"
-import { groupStepSettings, type GroupDescription } from "./group-move"
+import {
+  columnTakers,
+  groupStepSettings,
+  type GroupDescription,
+} from "./group-move"
 import { groupRows, type GroupRows } from "./group-rows"
+import {
+  readDesiredRules,
+  replayGroupRules,
+  type ReplayInput,
+  type RuleReplay,
+} from "./group-rules-replay"
 import { withLocalSettings } from "./settings"
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
@@ -1344,6 +1354,10 @@ export async function buildPlan(
       ...(await dbs.reader.transaction(db, "rollback", async (tx) => ({
         owners: await readOwners(tx, scope),
         desiredInvalid: await readInvalidObjects(tx, scope),
+        // Бік бажаного стану для суду старих правил групи
+        ...(move === undefined
+          ? {}
+          : { desiredRules: await readDesiredRules(tx, move) }),
       }))),
       ...(await witness(db, scope)),
     })
@@ -1390,7 +1404,7 @@ export async function buildPlan(
   // сама ціль (спека промоції §7.2)
   const groupSteps = started?.steps ?? []
   const source =
-    move === undefined
+    started === undefined
       ? {
           ok: true as const,
           model: live.extracted.model,
@@ -1405,6 +1419,18 @@ export async function buildPlan(
           live: live.extracted,
           steps: groupSteps,
           desired: target.extracted.catalog,
+          replay: {
+            move: started.move,
+            rules: started.rules,
+            columns: started.columns,
+            takers: columnTakers(
+              started.move,
+              live.extracted.model.tables,
+              parse
+            ),
+            desired: target.extracted.model,
+            parse,
+          },
         })
   diagnostics = dedupe([...diagnostics, ...source.diagnostics])
   if (!source.ok) return refused(diagnostics)
@@ -1769,9 +1795,12 @@ async function afterGroup(p: {
   live: Extracted
   steps: readonly PlanStep[]
   desired: Extracted["catalog"]
+  replay: ReplayInput
 }): Promise<
   | {
       ok: true
+      /** Форма старих правил групи на нових типах. */
+      rules: RuleReplay[]
       model: CatalogModel
       enginePlan: EnginePlan
       diagnostics: EngineDiagnostic[]
@@ -1785,9 +1814,11 @@ async function afterGroup(p: {
       live,
       scope,
       async (clone) => {
+        const rules = await rulesOnClone(scratch, clone, p.replay)
         await runOnClone(scratch, clone, p.steps)
         const moved = await engine.extract(clone, scope)
         return {
+          rules,
           moved,
           enginePlan: engine.plan(moved.catalog, p.desired, scope, {
             optionsFrom: live.catalog,
@@ -1797,7 +1828,7 @@ async function afterGroup(p: {
     )
     if (cloned.status === "shadow-failed")
       return { ok: false, diagnostics: cloned.diagnostics }
-    const { moved, enginePlan } = cloned.value
+    const { rules, moved, enginePlan } = cloned.value
     const diagnostics = [
       ...cloned.diagnostics,
       ...moved.diagnostics.map(forPlan),
@@ -1805,7 +1836,7 @@ async function afterGroup(p: {
     ]
     return hasError(diagnostics)
       ? { ok: false, diagnostics }
-      : { ok: true, model: moved.model, enginePlan, diagnostics }
+      : { ok: true, rules, model: moved.model, enginePlan, diagnostics }
   } catch (error) {
     if (error instanceof IntentStepFailed)
       return { ok: false, diagnostics: [error.diagnostic] }
@@ -2515,6 +2546,29 @@ const cloneLost = (): EngineDiagnostic =>
     detail:
       "the connection to the copy was lost while planning the promotion, so the plan could not be built; nothing was written to the database",
   })
+
+/**
+ * Повтор старих правил групи. Визначення, яке не стало, — його відповідь; збій
+ * самого повтору лишив би правила без доказу, тож план відмовляє.
+ */
+async function rulesOnClone(
+  scratch: ApplyDatabase,
+  clone: DbConnection,
+  replay: ReplayInput
+): Promise<RuleReplay[]> {
+  try {
+    return await replayGroupRules(scratch, clone, replay)
+  } catch (error) {
+    if (!(error instanceof ApplyDbError)) throw error
+    throw new IntentStepFailed(
+      applyDiagnostic("apply.step-failed", "error", {
+        step: "old rules of the group",
+        sqlstate: error.sqlstate ?? "unknown",
+        error: error.message,
+      })
+    )
+  }
+}
 
 /** Кроки наміру чи групи на копії однією транзакцією з `COMMIT`. */
 async function runOnClone(

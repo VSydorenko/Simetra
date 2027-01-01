@@ -11,14 +11,18 @@ import type { ObjectRights } from "./fingerprint"
 import {
   buildGroupMove,
   groupMoveSteps,
+  readGroupRules,
   readLiveColumns,
   type GroupDescription,
   type GroupMove,
+  type GroupRule,
+  type LiveColumns,
 } from "./group-move"
 import { withOwnTypes } from "./group-rows"
 import { ApplyDbError, type ApplyDatabase } from "./port"
 import { groupDriftRefusal } from "./promotion"
 import { readDescendants, readWriteSession } from "./promotion/data"
+import { DATA_SETTINGS, withLocalSettings } from "./settings"
 import { stepId, type PlanStep } from "./steps"
 import { tableKey } from "./table-key"
 
@@ -127,7 +131,14 @@ export function rightsOutside(
 }
 
 export type GroupStart =
-  | { ok: true; move: GroupMove; steps: PlanStep[] }
+  | {
+      ok: true
+      move: GroupMove
+      steps: PlanStep[]
+      /** Правила й колонки таблиць групи на цілі — факти для суду правил. */
+      rules: GroupRule[]
+      columns: LiveColumns
+    }
   | { ok: false; diagnostics: EngineDiagnostic[] }
 
 /**
@@ -184,12 +195,20 @@ export async function readGroup(p: {
         : []
     })
     if (unsupported.length > 0) return { ok: false, diagnostics: unsupported }
+    const { columns, rules } = await withLocalSettings(
+      tx,
+      DATA_SETTINGS,
+      async () => ({
+        columns: await readLiveColumns(tx, tables),
+        rules: await readGroupRules(tx, tables),
+      })
+    )
     const built = buildGroupMove({
       group,
       before: p.before,
       after: p.after,
       catalog: live,
-      columns: await readLiveColumns(tx, tables),
+      columns,
       parse,
     })
     if (!built.ok) return built
@@ -209,7 +228,7 @@ export async function readGroup(p: {
         ],
       }
     }
-    const steps = await groupMoveSteps(tx, move)
+    const steps = groupMoveSteps(rules, move)
     // Значення групи йдуть через тимчасові таблиці, а їхній запис спирається на
     // внутрішні тригери ключів — ті самі умови, що й у кроків даних
     if (steps.some((s) => s.data !== undefined)) {
@@ -235,6 +254,8 @@ export async function readGroup(p: {
     return {
       ok: true,
       move,
+      rules,
+      columns,
       steps: steps.map((s, i) => ({ ...s, id: stepId(i) })),
     }
   })
