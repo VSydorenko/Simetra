@@ -306,7 +306,7 @@ function RegisterScreen(
     place: {
       ...props.record,
       onOpen(record) {
-        // Форма, яка вже стоїть, змінилась би під налаштуваннями невидимо.
+        // «Додати» — не рядок: натиск рядка закриває налаштування сама таблиця.
         closeTableSettings(grid)
         props.record.onOpen(record)
       },

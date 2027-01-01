@@ -345,8 +345,13 @@ it("відкритий запис маршруту стоїть на екран�
   expect(place.onClose).toHaveBeenCalledTimes(1)
 })
 
+type Screen = Awaited<ReturnType<typeof opened>>
+
 describe("«Налаштування…» регістра", () => {
-  it("відкритий запис забирає вікно: під ним зміни форми не видно", async () => {
+  it.each([
+    ["натиск рядка", (o: Screen) => o.row("41.50")],
+    ["«Додати»", (o: Screen) => o.add()!],
+  ])("%s забирає вікно: під ним зміни форми не видно", async (_, pressed) => {
     const o = await opened({}, { targets: [await personalDocuments()] })
     const button = o.container.querySelector<HTMLElement>(
       '[data-action="table-settings"]'
@@ -355,7 +360,7 @@ describe("«Налаштування…» регістра", () => {
     const settings = () =>
       document.querySelector('[data-region="table-settings"]')
     expect(settings()).not.toBeNull()
-    await o.tap(o.row("41.50"))
+    await o.tap(pressed(o))
     expect(settings()).toBeNull()
     expect(o.form()).not.toBeNull()
   })
