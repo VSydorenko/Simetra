@@ -3824,8 +3824,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.copy-address-invalid": {
     message: (p) =>
-      `The address of the target cannot be read${p.reason === undefined ? "" : ` (${p.reason})`}. It must be a connection URL that the other commands accept; its text is withheld, because it can hold the password`,
-    hint: `Nothing was written and no connection was opened. Percent-encode special characters of the user and the password (\`/\` is \`%2F\`, \`@\` is \`%40\`), check that the certificate files it names exist, then rehearse again${OWN_COPY_HINT}`,
+      `The address of the target cannot be read${p.reason === undefined ? "" : ` (${p.reason})`}. It must be a connection URL that the other commands accept, without line breaks in any part; its text is withheld, because it can hold the password`,
+    hint: `Nothing was written. Percent-encode special characters of the user and the password (\`/\` is \`%2F\`, \`@\` is \`%40\`), check that the certificate files it names exist, then rehearse again${OWN_COPY_HINT}`,
   },
   "apply.copy-target-unreachable": {
     message: (p) =>
@@ -3834,9 +3834,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.copy-address-parameter": {
     message: (p) =>
-      `The address of the target has the parameter ${p.parameter}, which the snapshot for the copy cannot pass on: it takes only parameters whose effect on pg_dump is known`,
+      `The address of the target has ${p.parameter === undefined ? "an unknown parameter" : `the parameter ${p.parameter}`}, which the snapshot for the copy cannot pass on: it takes only parameters whose effect on pg_dump is known`,
     hint: (p) =>
-      `Nothing was written and no connection was opened. Remove ${p.parameter} from the address for the rehearsal${OWN_COPY_HINT}`,
+      `Nothing was written and no connection was opened. ${p.parameter === undefined ? "Percent-encode special characters of the password (`?` is `%3F`, `&` is `%26`), or remove the parameter for the rehearsal" : `Remove ${p.parameter} from the address for the rehearsal`}${OWN_COPY_HINT}`,
   },
   "apply.copy-pooler": {
     message: () =>

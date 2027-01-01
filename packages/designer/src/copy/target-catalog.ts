@@ -131,8 +131,12 @@ export async function readTarget(tx: ApplyTransaction, scope: EngineScope) {
     ),
     // Права на схеми провайдера й на саму базу: їх `pg_dump` сюди не несе
     rights: await statements(
-      `SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', datname) AS sql
+      `SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC, %I', datname, pg_get_userbyid(datdba)) AS sql
          FROM pg_database WHERE datname = current_database() AND datacl IS NOT NULL
+       UNION ALL
+       SELECT format('REVOKE ALL ON SCHEMA %I FROM PUBLIC, %I', nspname, pg_get_userbyid(nspowner))
+         FROM pg_namespace
+        WHERE nspname <> 'information_schema' AND nspname = ANY($1::text[]) AND nspacl IS NOT NULL
        UNION ALL
        SELECT format('GRANT %s ON DATABASE %I TO ', a.privilege_type, datname) || ${GRANTEE}
          FROM pg_database, aclexplode(datacl) a WHERE datname = current_database()
@@ -166,6 +170,8 @@ export async function readTarget(tx: ApplyTransaction, scope: EngineScope) {
          JOIN pg_attribute k ON k.attrelid = c.oid AND k.attname = $1,
               aclexplode(coalesce(c.relacl, acldefault('r', c.relowner)) || coalesce(k.attacl, '{}')) a
         WHERE c.oid = ${identity} AND a.privilege_type = 'SELECT'
+          -- Правил RLS копія не має, тож читач побачив би більше, ніж на цілі
+          AND (NOT c.relrowsecurity OR a.grantee = c.relowner)
        UNION ALL
        -- Перевірка зовнішнього ключа йде від власника й бере FOR KEY SHARE,
        -- а він вимагає UPDATE хоч на одну колонку

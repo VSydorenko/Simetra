@@ -106,10 +106,13 @@ export async function copyTarget(o: {
       await tx.query("SET LOCAL search_path = pg_catalog, pg_temp")
       const catalog = await readTarget(tx, o.scope)
       step = "restore"
-      return await restore(
+      const copy = await restore(
         { server, session, writer: o.writer, idleMs, signal },
         catalog
       )
+      // Перерваний виклик копії не чекає: її ніхто не закрив би
+      signal?.throwIfAborted()
+      return copy
     } catch (error) {
       // До з'єднання з ціллю: копія з даними людей не чекає на мережу
       await server.close()
@@ -284,7 +287,6 @@ async function restore(
     `${from} --schema-only -Fc -Z0 --no-tablespaces --no-subscriptions --no-large-objects \\
        ${PROVIDER_SCHEMAS.map((s) => `-N ${s}`).join(" ")} >${FILES}/form`
   )
-  const contents = await run("form", `pg_restore -l ${FILES}/form`)
   const skipped = new Set([
     ...target.unverified.map((f) => `2606 ${f.oid}`),
     // Крім `public`: її копія не створювала, тож власника дає лише форма
@@ -292,32 +294,48 @@ async function restore(
       .filter((e) => e.schema !== "public")
       .map((e) => `2615 ${e.schemaOid}`),
   ])
-  const entryOf = (line: string) =>
-    /^\d+; (\d+ \d+) (.*)$/.exec(line)?.slice(1) ?? []
-  const kept = contents.split("\n").filter((line) => {
-    const [object = "", type = ""] = entryOf(line)
-    // `USER MAPPING` несе пароль чужого сервера, а свого ключа `pg_dump` для
-    // нього не має
-    return !skipped.has(object) && !type.startsWith("USER MAPPING ")
-  })
-  const read = `pg_restore -f - --no-tablespaces -L ${FILES}/contents ${FILES}/form`
-  const form = async (section: string, lines = kept) => {
-    await put("contents", lines.join("\n"))
-    await run(
-      `restore the form, ${section}`,
-      `${read} --section=${section} | ${PSQL}`
+  /**
+   * Записи частини форми. Поділ — лише тут: права й коментарі свого розділу не
+   * мають, `pg_restore` бере його від попереднього запису, а в шматку переліку
+   * попереднього може не бути.
+   */
+  const entries = async (section: string) => {
+    const contents = await run(
+      "form",
+      `pg_restore -l --section=${section} ${FILES}/form`
     )
+    return contents.split("\n").flatMap((line) => {
+      if (line === "" || line.startsWith(";")) return []
+      // `s`: назва може мати й такий кінець рядка, як U+2028
+      const [, object, type] = /^\d+; (\d+ \d+) (.*)$/s.exec(line) ?? []
+      // Нерозпізнаний запис міг би пронести те, що нижче відсіяно
+      if (object === undefined || type === undefined)
+        throw refused("read the contents of the form", "", names)
+      // `USER MAPPING` несе пароль чужого сервера, а свого ключа `pg_dump` для
+      // нього не має
+      return skipped.has(object) || type.startsWith("USER MAPPING ")
+        ? []
+        : [{ line, object }]
+    })
+  }
+  const read = `pg_restore -f - --no-tablespaces -L ${FILES}/contents ${FILES}/form`
+  const list = (part: readonly { line: string }[]) =>
+    put("contents", part.map((e) => e.line).join("\n"))
+  const form = async (step: string, part: readonly { line: string }[]) => {
+    await list(part)
+    await run(step, `${read} | ${PSQL}`)
   }
 
   // Чужі сервери й таблиці — по одному, на своєму місці в порядку залежностей:
   // їхній текст іде через designer, який прибирає з нього значення `OPTIONS`
+  const before = await entries("pre-data")
   let start = 0
-  for (const [i, line] of kept.entries()) {
-    const found = target.foreign.find((f) => f.entry === entryOf(line)[0])
+  for (const [i, entry] of before.entries()) {
+    const found = target.foreign.find((f) => f.entry === entry.object)
     if (found === undefined) continue
-    await form("pre-data", kept.slice(start, i))
+    await form("restore the form before the rows", before.slice(start, i))
     start = i + 1
-    await put("contents", line)
+    await list([entry])
     const sql = withoutOptions(await run("foreign objects", read))
     await run("foreign objects", PSQL, { input: sql }).catch(
       (error: unknown) => {
@@ -330,7 +348,7 @@ async function restore(
       }
     )
   }
-  await form("pre-data", kept.slice(start))
+  await form("restore the form before the rows", before.slice(start))
   // Порожній перелік означав би для `pg_dump` усю базу
   if (target.data.length > 0) {
     await put(
@@ -353,7 +371,7 @@ async function restore(
   // Люди — до ключів, що на них посилаються, і до тригерів, що діяли б на них
   await all("keys of people", target.people)
   await all("triggers of the table of people", target.triggers)
-  await form("post-data")
+  await form("restore the form after the rows", await entries("post-data"))
   const warnings: Diagnostic[] = []
   const warn = (code: RuleCode, params: DiagnosticParams) =>
     warnings.push(diagnostic(code, "", "", params))
@@ -434,19 +452,15 @@ async function cluster(
  */
 function withoutOptions(sql: string): string {
   const quoted = `'(?:[^']|'')*'|"(?:[^"]|"")*"`
+  const name = `(?:"(?:[^"]|"")*"|[^\\s"'])+`
   const options = `OPTIONS \\((?:${quoted}|[^'")])*\\)`
   return sql.replace(
     new RegExp(
-      `--[^\\n]*|(ALTER COLUMN (?:"(?:[^"]|"")*"|[^\\s"']+) )${options}|${quoted}|\\b${options}`,
+      // Оператор, що дає колонці лише `OPTIONS`, зникає цілим
+      `(ALTER FOREIGN TABLE ONLY ${name} ALTER COLUMN ${name} ${options};|\\b${options})|--[^\\n]*|${quoted}`,
       "g"
     ),
-    (text, column: string | undefined) =>
-      // Оператор без `OPTIONS` не мав би що робити
-      column !== undefined
-        ? `${column}SET STATISTICS -1`
-        : /^OPTIONS /.test(text)
-          ? ""
-          : text
+    (text, removed: string | undefined) => (removed === undefined ? text : "")
   )
 }
 
@@ -471,15 +485,20 @@ async function copySettings(
   }
 }
 
-const service = (
+/** One entry of a `libpq` service file. */
+export function service(
   name: string,
   settings: Readonly<Record<string, string>>
-): string =>
-  [
+): string {
+  // Новий рядок у паролі чи назві бази став би окремим параметром
+  if (Object.values(settings).some((value) => /[\r\n\0]/.test(value)))
+    throw new CopyServerRefused("apply.copy-address-invalid")
+  return [
     `[${name}]`,
     ...Object.entries(settings).map(([k, v]) => `${k}=${v}`),
     "",
   ].join("\n")
+}
 
 /** Збій кроку самого designer: текст помилки далі не йде. */
 function ownFailure(

@@ -521,7 +521,7 @@ it("names the step, the SQLSTATE and the object of a failed restore, never the r
     expect(refusal).toMatchObject({
       code: "apply.copy-snapshot-failed",
       params: {
-        step: "restore the form, post-data",
+        step: "restore the form after the rows",
         sqlstate: "23503",
         object: "extra",
       },

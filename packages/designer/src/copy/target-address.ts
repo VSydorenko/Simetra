@@ -63,7 +63,11 @@ export function addressParameters(
   const parameters = readable(() => parse(url))
   for (const [parameter, value] of Object.entries(parameters))
     if (!PARAMETERS.has(parameter) && value !== undefined && value !== null)
-      throw new CopyServerRefused("apply.copy-address-parameter", { parameter })
+      throw new CopyServerRefused(
+        "apply.copy-address-parameter",
+        // Після хибного екранування назвою стає шматок пароля
+        /^[a-z_]+$/.test(parameter) ? { parameter } : {}
+      )
   return parameters
 }
 

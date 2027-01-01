@@ -59,8 +59,19 @@ const SHOP = `
   create server remote foreign data wrapper postgres_fdw options (host 'KEY-SERVER');
   create foreign table shop.remote_orders (id int options (column_name 'KEY-COLUMN'), note text default 'OPTIONS (1)')
     server remote options (table_name 'KEY-TABLE');
+  alter foreign table shop.remote_orders alter column id set statistics 77;
   create view shop.remote_ids as select id from shop.remote_orders;
-  reset role;`
+  create server second foreign data wrapper postgres_fdw;
+  create foreign table shop.remote_zones (id int) server second;
+  reset role;
+  create foreign data wrapper plain;
+  create server "line\u2028break" foreign data wrapper plain options (api_key 'KEY-LINE');
+  grant usage on foreign data wrapper plain to team;
+  grant usage on foreign server remote, second, "line\u2028break" to team;
+  grant select on shop.remote_orders, shop.remote_zones to team;
+  comment on foreign data wrapper plain is 'plain wrapper';
+  comment on server remote is 'first server';
+  comment on foreign table shop.remote_orders is 'first table';`
 
 /** Справна ціль, якої наївний перелік ключів чи назв не відновив би. */
 const KEYS = `
@@ -83,7 +94,14 @@ const KEYS = `
   insert into shop.shops values (1, null), (null, 1);
   create table shop."back\\slash" (note text);
   insert into shop."back\\slash" values ('${ROW}');
-  reset role;`
+  create table shop.owners (person uuid references better_auth."user");
+  insert into shop.owners values ('${PERSON}');
+  reset role;
+  alter table better_auth."user" enable row level security;
+  grant usage on schema better_auth to worker;
+  grant select on better_auth."user" to worker;
+  revoke create on schema better_auth from ${PLAN_ROLE};
+  revoke temporary on database postgres from ${PLAN_ROLE}, public;`
 
 const { labels: ownLabels } = labelled()
 let container: string
@@ -97,7 +115,7 @@ const ports = {
 }
 const copyOf = (
   target: string,
-  o: { labels?: Record<string, string>; idleMs?: number } = {}
+  o: Partial<Parameters<typeof copyTarget>[0]> = {}
 ) =>
   copyTarget({
     target,
@@ -243,21 +261,41 @@ describe("a copy of a cluster that is not like the temporary server", () => {
   it("keeps foreign servers and tables without the values of their options", async () => {
     expect(
       await on(
-        `select (select jsonb_agg(srvname::text || coalesce(srvoptions::text, '')) from pg_foreign_server) servers,
-                (select jsonb_agg(ftrelid::regclass::text || coalesce(ftoptions::text, '')) from pg_foreign_table) tables,
+        `select (select jsonb_agg(srvname::text || coalesce(srvoptions::text, '') order by srvname) from pg_foreign_server) servers,
+                (select jsonb_agg(ftrelid::regclass::text || coalesce(ftoptions::text, '') order by ftrelid::regclass::text) from pg_foreign_table) tables,
                 (select jsonb_agg(attfdwoptions) from pg_attribute where attfdwoptions is not null) columns,
                 (select pg_get_expr(adbin, adrelid) from pg_attrdef where adrelid = 'shop.remote_orders'::regclass) value,
                 to_regclass('shop.remote_ids') is not null as view`
       )
     ).toEqual([
       {
-        servers: ["remote"],
-        tables: ["shop.remote_orders"],
+        servers: ["line\u2028break", "remote", "second"],
+        tables: ["shop.remote_orders", "shop.remote_zones"],
         columns: null,
         value: "'OPTIONS (1)'::text",
         view: true,
       },
     ])
+  })
+
+  it("keeps the grants, the comments and the statistics of foreign objects", async () => {
+    const [rows] = await same(
+      `select (select fdwacl::text from pg_foreign_data_wrapper where fdwname = 'plain') wrapper,
+              has_foreign_data_wrapper_privilege('${PLAN_ROLE}', 'postgres_fdw', 'usage') of_extension,
+              (select jsonb_agg(srvname::text || srvacl::text order by srvname) from pg_foreign_server where srvacl is not null) servers,
+              (select jsonb_agg(relname::text || relacl::text order by relname) from pg_class where relkind = 'f' and relacl is not null) tables,
+              (select attstattarget from pg_attribute where attrelid = 'shop.remote_orders'::regclass and attname = 'id') statistics,
+              (select jsonb_agg(description order by description) from pg_description
+                where description in ('plain wrapper', 'first server', 'first table')) comments`
+    )
+    expect(rows).toMatchObject({
+      wrapper: expect.stringContaining("team=U") as unknown,
+      of_extension: true,
+      statistics: 77,
+    })
+    expect(rows!.servers).toHaveLength(3)
+    expect(rows!.tables).toHaveLength(2)
+    expect(rows!.comments).toHaveLength(3)
   })
 })
 
@@ -279,9 +317,33 @@ it("copies a database named postgres with keys on partitioned tables and a backs
     ).toEqual([
       { from: "legacy.cities", to: "legacy.countries", convalidated: false },
       { from: "legacy.zones", to: "legacy.cities", convalidated: true },
+      { from: "shop.owners", to: 'better_auth."user"', convalidated: true },
       { from: "shop.shops", to: "legacy.cities", convalidated: true },
       { from: "shop.shops", to: "legacy.zones", convalidated: true },
     ])
+    // Під RLS цілі видно не всіх людей, а правил копія не має: ключа не читає
+    // ніхто, крім власника, від якого йде перевірка зовнішнього ключа
+    const as = (role: string, statement: string) =>
+      on(`begin; set local role ${role}; ${statement}; commit`).then(
+        () => "done",
+        (error: unknown) => (error as { code: string }).code
+      )
+    expect(await as("worker", 'select id from better_auth."user"')).toBe(
+      "42501"
+    )
+    expect(
+      await as(PLAN_ROLE, `insert into shop.owners values ('${PERSON}')`)
+    ).toBe("done")
+    // Права, яких на цілі не має й власник
+    const rights = `select has_schema_privilege('${PLAN_ROLE}', 'better_auth', 'usage') usage,
+      has_schema_privilege('${PLAN_ROLE}', 'better_auth', 'create') may_create,
+      has_database_privilege('${PLAN_ROLE}', 'postgres', 'create') database,
+      has_database_privilege('${PLAN_ROLE}', 'postgres', 'temporary') temporary`
+    const wanted = [
+      { usage: true, may_create: false, database: true, temporary: false },
+    ]
+    expect(await query(root("postgres"), rights)).toEqual(wanted)
+    expect(await on(rights)).toEqual(wanted)
     // Postgres не вміє `NOT VALID` для партиціонованої таблиці
     expect(copy.warnings).toMatchObject([
       {
@@ -349,6 +411,43 @@ it.each([
   },
   120_000
 )
+
+it("gives no copy to a call that was aborted during the last step", async () => {
+  const { attempt, labels } = labelled()
+  const abort = new AbortController()
+  const reason = new Error("the call was cancelled")
+  let analyzed = false
+  const { writer } = ports
+  const ended = copyOf(address(PLAN_ROLE, "shop"), {
+    labels,
+    signal: abort.signal,
+    writer: {
+      ...writer,
+      async transaction(db, end, fn) {
+        const last = analyzed
+        const value = await writer.transaction(db, end, (tx) =>
+          fn({
+            ...tx,
+            query: (sql, params) => {
+              analyzed ||= sql === "ANALYZE"
+              return tx.query(sql, params)
+            },
+          })
+        )
+        if (last) abort.abort(reason)
+        return value
+      },
+    },
+  }).then(
+    async (copy) => {
+      await copy.close()
+      return "the copy was given"
+    },
+    (error: unknown) => error
+  )
+  expect(await ended).toBe(reason)
+  expect(await containersOf(attempt)).toEqual([])
+}, 60_000)
 
 it("names a foreign table whose wrapper does not do without its options", async () => {
   await query(

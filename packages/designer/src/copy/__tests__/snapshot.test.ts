@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { afterEach, expect, it } from "vitest"
 import { createApplyDatabase } from "../../schema-engine"
-import { copyTarget, failure } from "../snapshot"
+import { copyTarget, failure, service } from "../snapshot"
 import { tlsService } from "../target-address"
 import { openTarget } from "../target-session"
 
@@ -278,3 +278,29 @@ it("accepts an address of a socket", async () => {
   direct.server.close()
   await rm(directory, { recursive: true })
 })
+
+it("withholds the name of a parameter that does not look like one", async () => {
+  expect(
+    await refusalOf(
+      openTarget("postgresql://app:pw@127.0.0.1:1/shop?SECRET%20PW=x", OPEN)
+    )
+  ).toSatisfy(
+    (refusal: object) =>
+      "code" in refusal &&
+      refusal.code === "apply.copy-address-parameter" &&
+      !JSON.stringify(refusal).includes("SECRET")
+  )
+})
+
+it.each(["a\nhost=other", "a\rb", "a\0b"])(
+  "writes no service file with the value %j",
+  (dbname) => {
+    expect(() => service("copy", { dbname })).toThrow(
+      expect.objectContaining({
+        diagnostic: expect.objectContaining({
+          code: "apply.copy-address-invalid",
+        }) as unknown,
+      })
+    )
+  }
+)
