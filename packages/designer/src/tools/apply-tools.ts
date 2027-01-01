@@ -56,6 +56,7 @@ import {
   type RightsOrphans,
   type RowCheck,
   type RowCount,
+  type RowAccess,
   type RowFindings,
   type TableLock,
   readApplyState,
@@ -228,6 +229,11 @@ export interface ApplyData {
   copy?: ApplyCopy
   /** Лише репетиція групи. */
   rows?: ApplyRows
+  /**
+   * Лише репетиція групи: хто побачить більше чи менше рядків (спека промоції
+   * §8.4). Людей більше ніде немає: ні у звіті, ні в діагностиках.
+   */
+  access?: RowAccess
   /** Лише застосування групи: погоджені втрати, без значень і ключів. */
   losses?: RowCount[]
 }
@@ -951,6 +957,7 @@ export const applyTool = defineTool({
             hostCompatibility: artifact.hostCompatibility,
             ...onCopy,
             ...judged,
+            ...(outcome.access === undefined ? {} : { access: outcome.access }),
           },
           artifacts: ok
             ? [

@@ -25,36 +25,30 @@ export async function withLocalSettings<T>(
   )
   if (saved.length !== names.length)
     throw new Error("current_setting returned a row count other than asked")
-  await setLocal(
-    tx,
-    names,
-    settings.map((s) => s.value)
-  )
+  await setLocal(tx, settings)
   const result = await run()
   await setLocal(
     tx,
-    names,
-    saved.map((r) => r.value)
+    saved.map((r, i) => ({ name: names[i]!, value: r.value }))
   )
   return result
 }
 
 /**
- * Пари одним оператором. `ROWS FROM` з кваліфікованими `unnest` — та сама
+ * Пари одним оператором, у порядку переліку: роль у ньому остання. `ROWS FROM` з кваліфікованими `unnest` — та сама
  * форма, що `unnest(a, b)`: багатоаргументний `unnest` у `FROM` існує лише
  * некваліфікованим, а ім'я без схеми залежало б від `search_path`, який цей
  * оператор саме й ставить.
  */
-async function setLocal(
+export async function setLocal(
   tx: ApplyTransaction,
-  names: readonly string[],
-  values: readonly string[]
+  settings: readonly EngineSetting[]
 ): Promise<void> {
   await tx.query(
     `SELECT pg_catalog.set_config(s.name, s.value, true)
      FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[]))
        AS s(name, value)`,
-    [names, values]
+    [settings.map((s) => s.name), settings.map((s) => s.value)]
   )
 }
 
