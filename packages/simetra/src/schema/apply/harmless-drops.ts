@@ -143,12 +143,16 @@ const notWider = (now: PolicyShape, was: PolicyShape): boolean =>
  * Чи зняття політики чи тригера нічого не послаблює (платформна спека §6.6).
  *
  * Дозвільна політика лише відкриває рядки, тож її зняття доступ звужує — доки
- * план не відкриває на тій самій таблиці ширшої для спільної команди й ролі:
+ * план не чіпає на тій самій таблиці іншої для спільної команди й ролі. Ширша
+ * дозвільна:
  * пункт `access:` політик не судить, і вузьку мовчки замінила б ширша під
  * іншим іменем. Не ширша — та, чий вираз і ролі вже мала якась дозвільна
- * політика цілі на цій таблиці: після плану доступ — підмножина колишнього.
+ * політика цілі на цій таблиці: дозвільні політики після плану відкривають
+ * лише те, що вже відкривали.
  * Порівняння саме з усіма політиками цілі, а не лише зі знятою: з двох носіїв
- * `own_a` і `own_b` лишається `own` з виразом одного з них.
+ * `own_a` і `own_b` лишається `own` з виразом одного з них. Обмежувальна,
+ * створена чи змінена, заважає завжди, хоч би з тим самим виразом: слабша
+ * відкрила б рядки, а сама зміна дозволу не просить.
  *
  * Тригер — лише з реєстру `platformTriggers` з позначкою `dropIsHarmless`,
  * застосований платформою й відсутній у бажаній моделі, де таблиця лишається
@@ -173,12 +177,19 @@ export function harmlessDrops(p: {
     policy.table === at.table &&
     (policy.schema === undefined || policy.schema === at.schema)
 
-  /** Дозвільні політики таблиці, які план створює чи змінює; `undefined` — стан зміненої невідомий. */
-  const opened = (at: TableObject): (PolicyShape | undefined)[] =>
+  /**
+   * Політики таблиці, які план створює чи змінює; `undefined` — стан зміненої
+   * невідомий. Поруч з новим станом — старий стан обмежувальної: та, що
+   * звузила ролі чи команду, більше не стримує саме тих, кого стримувала.
+   */
+  const touched = (at: TableObject): (PolicyShape | undefined)[] =>
     p.stmts.flatMap((stmt) => {
       const created = policyShape(stmt)
-      if (created !== undefined)
-        return created.permissive && onTable(created, at) ? [created] : []
+      if (created !== undefined) {
+        if (!onTable(created, at)) return []
+        const was = inTarget({ ...at, name: created.name })
+        return was?.permissive === false ? [created, was] : [created]
+      }
       if (!("AlterPolicyStmt" in stmt)) return []
       const { table, policy_name, roles, qual, with_check } =
         stmt.AlterPolicyStmt
@@ -189,7 +200,6 @@ export function harmlessDrops(p: {
       if (!onTable(relation, at)) return []
       const was = inTarget({ ...at, name: policy_name ?? "" })
       if (was === undefined) return [undefined]
-      if (!was.permissive) return []
       const to = rolesOf(roles)
       return [
         {
@@ -200,6 +210,7 @@ export function harmlessDrops(p: {
             ? {}
             : { check: expression(with_check) }),
         },
+        ...(was.permissive ? [] : [was]),
       ]
     })
 
@@ -215,12 +226,12 @@ export function harmlessDrops(p: {
         ? [shape]
         : []
     })
-    return opened(at).every(
+    return touched(at).every(
       (now) =>
         now !== undefined &&
         (!sharedCommand(now, dropped) ||
           !sharedRole(now, dropped) ||
-          before.some((was) => notWider(now, was)))
+          (now.permissive && before.some((was) => notWider(now, was))))
     )
   }
 

@@ -654,6 +654,48 @@ describe("classifySteps of own policies and triggers", () => {
       "a new restrictive policy",
       [OWN],
       [policy("lim", "true", { mode: "RESTRICTIVE" })],
+      "relaxation",
+    ],
+    [
+      "a new restrictive policy with the same expression",
+      [OWN],
+      [policy("lim", "a = 1", { mode: "RESTRICTIVE" })],
+      "relaxation",
+    ],
+    [
+      "a new restrictive policy of another command",
+      [OWN],
+      [policy("lim", "true", { mode: "RESTRICTIVE", command: "UPDATE" })],
+      "catalogOnly",
+    ],
+    [
+      "a restrictive policy recreated under the same name",
+      [OWN, policy("lim", "b = 1", { mode: "RESTRICTIVE" })],
+      [policy("lim", "true", { mode: "RESTRICTIVE" })],
+      "relaxation",
+    ],
+    [
+      "a restrictive policy recreated for another command",
+      [OWN, policy("lim", "b = 1", { mode: "RESTRICTIVE" })],
+      [policy("lim", "b = 1", { mode: "RESTRICTIVE", command: "UPDATE" })],
+      "relaxation",
+    ],
+    [
+      "a restrictive policy altered away from the shared role",
+      [
+        OWN,
+        policy("lim", "b = 1", {
+          mode: "RESTRICTIVE",
+          to: "simetra_user, simetra_anon",
+        }),
+      ],
+      ["ALTER POLICY lim ON app.t TO simetra_anon"],
+      "relaxation",
+    ],
+    [
+      "an altered restrictive policy of another command",
+      [OWN, policy("lim", "b = 1", { mode: "RESTRICTIVE", command: "UPDATE" })],
+      ["ALTER POLICY lim ON app.t USING (true)"],
       "catalogOnly",
     ],
     [
