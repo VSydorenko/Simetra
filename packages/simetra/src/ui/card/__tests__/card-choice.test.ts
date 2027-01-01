@@ -29,6 +29,7 @@ import { CardTablesProvider, useSectionChoice } from "../card-choice"
 import { CardHost } from "../card-host"
 import {
   cardBody as kept,
+  cardBodyBefore as keptBefore,
   personalDocuments,
   seedChoice,
   storedChoices,
@@ -234,6 +235,55 @@ describe("the choice of a card", () => {
         [LINES.id]: { columns: [A, "x/y"], widths: { [A]: 300 } },
       }),
     ])
+  })
+
+  it("a choice of format 1 is read whole, and the first save writes format 2", async () => {
+    const gone = { columns: ["x/y"], widths: { "x/y": 90 } }
+    const lines = { columns: [A, "x/y"], widths: { [A]: 300 } }
+    const o = await mount(
+      keptBefore({ "gone#section": gone, [LINES.id]: lines })
+    )
+    expect(o.lines().columns?.map(({ attribute }) => attribute.id)).toEqual([A])
+    expect(o.lines().widths).toEqual({ [A]: 300 })
+    await o.doing(() => o.parts().setWidths({ [B]: 200 }, "now"))
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({
+        "gone#section": gone,
+        [LINES.id]: lines,
+        [PARTS.id]: { widths: { [B]: 200 } },
+      }),
+    ])
+  })
+
+  it("the usual columns of a section leave its look and the other sections", async () => {
+    const look = { stripes: false }
+    const parts = { widths: { [B]: 200 }, look: { lines: true } }
+    const o = await mount(
+      kept({
+        [LINES.id]: { columns: [A], widths: { [A]: 300 }, look },
+        [PARTS.id]: parts,
+      })
+    )
+    await o.doing(() => o.lines().edit!.reset())
+    await flush()
+    expect(o.lines().columns?.map(({ name }) => name)).toEqual(names)
+    expect(o.lines().widths).toEqual({})
+    expect(o.stored()).toStrictEqual([
+      kept({ [LINES.id]: { look }, [PARTS.id]: parts }),
+    ])
+  })
+
+  it("the columns are the same object after a width is written and read again", async () => {
+    const o = await mount(kept({ [LINES.id]: { columns: [A, "x/y"] } }))
+    const before = o.lines().columns
+    expect(before).toHaveLength(1)
+    const reads = o.reads()
+    await o.doing(() => o.lines().setWidths({ [A]: 300 }, "now"))
+    await flush()
+    expect(o.reads()).toBeGreaterThan(reads)
+    expect(o.lines().widths).toEqual({ [A]: 300 })
+    expect(o.lines().columns).toBe(before)
   })
 
   it("the usual columns of a section leave the others; of the last one — take the document out", async () => {

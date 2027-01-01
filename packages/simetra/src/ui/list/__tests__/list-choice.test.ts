@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render } from "@testing-library/react"
-import { createElement, Fragment, type ReactElement } from "react"
+import {
+  createElement,
+  Fragment,
+  useMemo,
+  useState,
+  type ReactElement,
+} from "react"
 import {
   afterEach,
   beforeAll,
@@ -88,11 +94,13 @@ afterEach(() => {
 /** Тіло, яке пишемо. */
 const kept = (choice: object) => ({
   kind: "listVariant",
-  format: 2,
+  format: 3,
   ...choice,
 })
 const chosen = (...columns: string[]) => kept({ columns })
-/** Тіло, яке записала старіша збірка. */
+/** Тіло формату 2: без вигляду. */
+const keptBefore = (choice: object) => ({ ...kept(choice), format: 2 })
+/** Тіло формату 1: самі колонки. */
 const chosenBefore = (...columns: string[]) => ({
   kind: "listVariant",
   format: 1,
@@ -254,9 +262,9 @@ describe("the columns a person chose", () => {
     await o.close()
     await flush()
     expect(o.run).toHaveBeenCalledTimes(1)
-    // Колонка, якої ця збірка не знає, лишилась у документі.
+    // Колонка, якої ця збірка не знає, лишилась на місці: перед нею нічого немає.
     expect(o.stored()).toEqual([
-      chosen(id("title"), id("subject"), "gone#column"),
+      chosen("gone#column", id("title"), id("subject")),
     ])
     expect(o.headers()).toEqual(["title", "subject"])
   })
@@ -521,19 +529,61 @@ describe("the widths a person set", () => {
     expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 300 } })])
   })
 
-  it("a choice of format 1 is read, and the first save writes format 2", async () => {
-    const o = await mountHook(chosenBefore(id("status"), id("title")))
-    expect(o.names()).toEqual(["status", "title"])
-    expect(o.now().widths).toEqual({})
-    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
-    await flush()
-    expect(o.stored()).toStrictEqual([
-      kept({
-        columns: [id("status"), id("title")],
-        widths: { [id("title")]: 300 },
+  it.each<[string, object, Record<string, number>]>([
+    ["1", chosenBefore(id("status"), "gone#column", id("title")), {}],
+    [
+      "2",
+      keptBefore({
+        columns: [id("status"), "gone#column", id("title")],
+        widths: { [id("status")]: 90, "gone#column": 150 },
       }),
-    ])
-  })
+      { [id("status")]: 90, "gone#column": 150 },
+    ],
+  ])(
+    "a choice of format %s is read whole, and the first save writes format 3",
+    async (_, body, widths) => {
+      const o = await mountHook(body)
+      expect(o.names()).toEqual(["status", "title"])
+      expect(o.now().widths).toEqual(widths)
+      await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+      await flush()
+      expect(o.stored()).toStrictEqual([
+        kept({
+          columns: [id("status"), "gone#column", id("title")],
+          widths: { ...widths, [id("title")]: 300 },
+        }),
+      ])
+    }
+  )
+
+  it.each([
+    ["turned on", { stripes: true }],
+    // Вимкнене — теж вибір: без нього діяло б типове.
+    ["turned off", { pinned: false }],
+  ])(
+    "a look alone, %s, is a choice: it is read and stays under every change",
+    async (_, look) => {
+      const o = await mountHook(kept({ look }))
+      expect(o.now().problem).toBeUndefined()
+      expect(o.names()).toEqual(["title", "status", "subject"])
+      await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+      await flush()
+      const widths = { [id("title")]: 300 }
+      expect(o.stored()).toStrictEqual([kept({ widths, look })])
+      await o.doing((c) => {
+        c.edit!.show(o.columnsOf("title"))
+        c.edit!.save()
+      })
+      await flush()
+      const columns = [id("title")]
+      expect(o.stored()).toStrictEqual([kept({ columns, widths, look })])
+      await o.doing((c) => c.edit!.reset())
+      await flush()
+      expect(o.now().widths).toEqual({})
+      expect(o.names()).toEqual(["title", "status", "subject"])
+      expect(o.stored()).toStrictEqual([kept({ look })])
+    }
+  )
 
   it("what this build does not know and a hidden column stay in the body", async () => {
     const widths = { "gone#column": 150, [id("status")]: 200 }
@@ -654,7 +704,7 @@ describe("the widths a person set", () => {
   const unreadable = { ...chosen(), extra: 1 }
   it.each<[string, unknown, Parameters<typeof mount>[1], string | undefined]>([
     ["a damaged choice", unreadable, {}, "damaged"],
-    ["a newer format", { ...chosen(), format: 3 }, {}, "format-unknown"],
+    ["a newer format", { ...chosen(), format: 4 }, {}, "format-unknown"],
     ["no right to keep it", undefined, { denied: true }, undefined],
     ["no place to keep it", undefined, { nowhere: true }, undefined],
   ])(
@@ -946,6 +996,119 @@ describe("what the screen has changed gives way to what is read", () => {
     act(() => o.fake.deliverAll())
     await flush()
     expect(o.headers()).toEqual(["status"])
+  })
+})
+
+/** Писар над документом, який веде тест: прочитане й відповідь запису — його. */
+async function mountDriven(...columns: string[]) {
+  type Choice = Extract<
+    ChosenDocumentChoice<"listVariant">,
+    { available: true }
+  >
+  type Body = DocumentBody<"listVariant">
+  const frames: ListChoice[] = []
+  const written: Body[] = []
+  let read: (body: Body) => void
+  const Probe = () => {
+    const [{ body, version }, setRead] = useState({
+      body: chosen(...columns) as Body,
+      version: 1,
+    })
+    read = (next) => setRead({ body: next, version: version + 1 })
+    const current = useMemo<Choice["current"]>(
+      () => ({
+        state: "ready",
+        id: key(500),
+        base: { version, versionEpoch: EPOCH, bodySeen: true },
+        body,
+      }),
+      [body, version]
+    )
+    const [actions] = useState<Pick<Choice, "set" | "clear">>(() => ({
+      // Відповіді ще немає: зміни вважають себе незаписаними.
+      set: (next) => {
+        written.push(next)
+        return new Promise(() => {})
+      },
+      clear: () => new Promise(() => {}),
+    }))
+    frames.push(
+      useListChoice(offered, {
+        available: true,
+        object: OBJECT,
+        current,
+        ...actions,
+      })
+    )
+    return null
+  }
+  await mount(undefined, { screen: createElement(Probe) })
+  const now = () => frames.at(-1)!
+  return {
+    now,
+    written,
+    read: (body: object) => act(async () => read(body as Body)),
+    show: (...names: string[]) =>
+      act(async () =>
+        now().edit!.show(
+          names.map((name) => offered.available.find((c) => c.name === name)!)
+        )
+      ),
+    save: () => act(async () => now().edit!.save()),
+  }
+}
+
+describe("the order of the columns under repeated changes", () => {
+  it("a column this build does not know stays where it was when its own written body is read before the answer", async () => {
+    const [a, c, b] = [id("title"), id("subject"), id("status")]
+    const gone = "gone/path"
+    const o = await mountDriven(a, gone, c)
+    await o.show("title")
+    await o.show("title", "status")
+    await o.show("status", "title")
+    await o.show("status")
+    await o.save()
+    expect(o.written.at(-1)).toStrictEqual(chosen(b, gone))
+    // Той самий ланцюг змін лягає на тіло, яке його вже має.
+    await o.read(o.written.at(-1)!)
+    expect(o.now().columns?.map(({ name }) => name)).toEqual(["status"])
+    await act(async () => o.now().setWidths({ [b]: 200 }, "now"))
+    expect(o.written).toHaveLength(2)
+    expect(o.written.at(-1)).toStrictEqual(
+      kept({ columns: [b, gone], widths: { [b]: 200 } })
+    )
+  })
+
+  it("several changes of one tick: each counts from the one before it", async () => {
+    const o = await mountDriven(id("title"), "gone/path", id("subject"))
+    const of = (...names: string[]) =>
+      names.map((name) => offered.available.find((c) => c.name === name)!)
+    await act(async () => {
+      const { edit } = o.now()
+      edit!.show(of("title", "status"))
+      edit!.show(of("status", "title"))
+      edit!.show(of("status"))
+      edit!.save()
+    })
+    expect(o.written.at(-1)).toStrictEqual(chosen(id("status"), "gone/path"))
+  })
+
+  it("the columns are the same object when the body read anew has changed the look or the widths", async () => {
+    const columns = [id("title"), "gone/path", id("status")]
+    const o = await mountDriven(...columns)
+    const before = o.now().columns
+    expect(before).toHaveLength(2)
+    await o.read(kept({ columns: [...columns], look: { stripes: true } }))
+    expect(o.now().columns).toBe(before)
+    const widths = { [id("title")]: 300 }
+    await o.read(kept({ columns: [...columns], widths }))
+    expect(o.now().widths).toEqual(widths)
+    expect(o.now().columns).toBe(before)
+    await o.read(chosen(id("status"), id("title")))
+    expect(o.now().columns?.map(({ name }) => name)).toEqual([
+      "status",
+      "title",
+    ])
   })
 })
 

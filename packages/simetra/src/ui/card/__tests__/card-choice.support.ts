@@ -38,8 +38,14 @@ export async function personalDocuments(): Promise<CatalogEntry> {
 
 export const cardBody = (sections: object) => ({
   kind: "cardVariant",
-  format: 1,
+  format: 2,
   sections,
+})
+
+/** Тіло, яке записала старіша збірка: без вигляду. */
+export const cardBodyBefore = (sections: object) => ({
+  ...cardBody(sections),
+  format: 1,
 })
 
 /** Збережений вибір для картки завдання. */
