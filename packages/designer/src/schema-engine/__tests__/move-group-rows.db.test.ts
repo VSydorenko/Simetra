@@ -1,11 +1,16 @@
 import {
   BACKFILL_SETTINGS,
   DATA_SETTINGS,
+  lossItems,
+  serializePlan,
+  serializeRehearsal,
   withLocalSettings,
+  type ApplyDatabase,
   type ApplyTransaction,
   type GroupRows,
   type PlanArtifact,
   type RowFinding,
+  type RowFindings,
 } from "simetra/schema"
 import { expect, it } from "vitest"
 import {
@@ -16,7 +21,7 @@ import {
   scopedProject,
   uuid,
 } from "../../../../simetra/test/support"
-import { query } from "../../__tests__/support/db"
+import { query, withCopy } from "../../__tests__/support/db"
 import {
   codes,
   compiled,
@@ -28,6 +33,7 @@ import {
   writer,
 } from "./build-plan.support"
 import {
+  applyGroup,
   cat,
   col,
   ct,
@@ -35,6 +41,8 @@ import {
   idCol,
   moved,
   planGroup,
+  rehearseGroup,
+  reportOf,
   u,
 } from "./move-group.support"
 
@@ -57,6 +65,8 @@ const numbered = (n: number, name: string) =>
   })
 const codesOf = { numerator: { kind: "Numerator", name: "Codes" } }
 const common = {
+  "sql/app/short.sql":
+    "CREATE DOMAIN app.short AS text CHECK (VALUE <> 'y'::text);",
   "project.meta.json": {
     ...scopedProject(),
     defaultSchema: "app",
@@ -144,6 +154,7 @@ const models = async () => ({
     [ct("ItemRow")]: old(7605, "ItemRow", "item_rows", [
       col(11, "itemId", "item_id", { type: "UUID", notNull: true }),
       col(12, "note", "note", text),
+      col(16, "tag", "tag", { type: "Raw", pgType: "character(4)" }),
     ]),
     [ct("Rate")]: old(7606, "Rate", "rates", [
       col(13, "zone", "zone", { type: "Integer", notNull: true }),
@@ -216,7 +227,12 @@ const models = async () => ({
           id: uuid(7605),
           name: "lines",
           physicalName: "item_lines",
-          attributes: [col(12, "note", "note", text)],
+          attributes: [
+            col(12, "note", "note", text),
+            col(16, "tag", "tag", string(3)),
+            col(17, "qty", "qty", { type: "Integer" }),
+            col(18, "short", "short", string(9)),
+          ],
         },
       ],
     }),
@@ -277,7 +293,14 @@ const group = [
       ],
     }
   ),
-  moved("item_rows", { id: "id", parent_id: "item_id", note: "note" }),
+  moved("item_rows", {
+    id: "id",
+    parent_id: "item_id",
+    note: "note",
+    tag: "tag",
+    qty: "CASE note WHEN 'x' THEN note ELSE '1' END",
+    short: "note::app.short",
+  }),
   moved("rates", { zone: "zone", period: '"at"' }),
 ]
 /** Ваду рядка `items` називає його `title`. */
@@ -299,7 +322,7 @@ insert into app.items (id, title, folder_id, price, size, code, tag, level, peer
   ('${u(30)}', 'brand', '${u(12)}', null, null, '002', 'ok', null, null, '${u(97)}', null),
   ('${u(31)}', 'rule', '${u(12)}', null, null, '003', 'ok', -1, null, null, null),
   ('${u(32)}', 'last', '${u(12)}', null, null, '999', 'ok', null, null, null, null);
-insert into app.item_rows (id, item_id, note) values ('${u(51)}', '${u(20)}', 'x'), ('${u(52)}', '${u(20)}', 'y'), ('${u(53)}', '${u(98)}', 'orphan');
+insert into app.item_rows (id, item_id, note, tag) values ('${u(51)}', '${u(20)}', 'x', 'abcd'), ('${u(52)}', '${u(20)}', 'y', 'ab'), ('${u(53)}', '${u(98)}', 'orphan', null);
 insert into app.late (id, org_id, description, code) values ('${u(42)}', '${u(1)}', 'late', '004');
 insert into app.nodes (id, grp, up, size, must, day, uid, doc, digits) values
   ('${u(80)}', true, null, null, null, null, null, null, null),
@@ -357,6 +380,21 @@ const sorted = (rows: unknown[]) =>
       )
     )
     .sort()
+
+/** Список репетиції у тій самій формі, що й `findingsOf`. */
+const shownRows = (rows: RowFindings): string[] =>
+  sorted(
+    rows.findings.flatMap((f) => {
+      expect(f.rows).toBe(f.examples.length)
+      return f.examples.map(({ key, was }) => [
+        f.kind,
+        f.table,
+        f.columns.join(),
+        Number(String(key.id).slice(-2)),
+        was,
+      ])
+    })
+  )
 
 /** Звірка на базі, яку вона не міняє. */
 const judge = (
@@ -454,6 +492,7 @@ it("names every row the desired state would refuse, and the query for a person g
       ],
       ["violation", "items", "level", 31, { level: -1 }],
       ["violation", "items", "code", 32, { id: u(32), code: "999" }],
+      ["loss", "item_rows", "tag", 51, { tag: "abcd" }],
       // Рядок без власника: скоуп йому взяти нізвідки
       ["empty", "item_rows", "org_id", 53, { org_id: null }],
       ["duplicate", "rates", "zone,period", 61, { zone: 1, period: at(1) }],
@@ -469,14 +508,247 @@ it("names every row the desired state would refuse, and the query for a person g
     await expect(judge(url, artifact, steps)).rejects.toMatchObject({
       sqlstate: "22P02",
     })
-    expect(await judge(url, artifact, rows.byRow)).toEqual(
-      sorted([...rest, ["unfit", "items", "price", 22, { price: "abc" }]])
+    // Збій одного рядка ТЧ номерів решти не збиває: хибного збігу немає
+    const all = sorted([
+      ...rest,
+      ["unfit", "items", "price", 22, { price: "abc" }],
+      ["unfit", "item_rows", "qty", 51, { qty: "x" }],
+      // Домен відхиляє й сам вираз, тож показати нічого
+      ["unfit", "item_rows", "short", 52, { short: null }],
+    ])
+    expect(await judge(url, artifact, rows.byRow)).toEqual(all)
+    // Репетиція дає той самий список одним прогоном і спиняється до змін
+    const stopped = await rehearseGroup(url, artifact, after)
+    expect(stopped.diagnostics.map((d) => d.code)).toEqual([
+      "apply.promotion-rows",
+    ])
+    if (stopped.status !== "refused") throw new Error(stopped.status)
+    expect(shownRows(stopped.rows!)).toEqual(all)
+    expect(stopped.rows!.notChecked).toEqual([])
+    await query(
+      url,
+      `update app.items set price = null where id = '${u(22)}';
+       update app.item_rows set note = 'z' where id in ('${u(51)}', '${u(52)}')`
     )
-    await query(url, `update app.items set price = null where id = '${u(22)}'`)
     const judged = await judge(url, artifact, steps)
     expect(judged).toEqual(sorted(rest))
     expect(await judge(url, artifact, rows.byRow)).toEqual(judged)
     expect(await judge(url, artifact, [], "rest")).toEqual(judged)
+  })
+}, 300_000)
+
+const MARK = "secret-of-a-row"
+
+/** Пише в транзакцію застосування перед її першим `SET CONSTRAINTS`. */
+const tampering = (sql: string): ApplyDatabase => ({
+  statement: (t, text) => writer.statement(t, text),
+  transaction: (t, end, fn) =>
+    writer.transaction(t, end, (tx) => {
+      let done = false
+      return fn({
+        extract: (scope) => tx.extract(scope),
+        query: async (text, params) => {
+          if (!done && text === "SET CONSTRAINTS ALL IMMEDIATE") {
+            done = true
+            await tx.query(sql)
+          }
+          return tx.query(text, params)
+        },
+      })
+    }),
+})
+
+/**
+ * Згода й збереження рядків на одній цілі та її копіях: чи ціль лишилась цілою
+ * й чи кількість рядка бачать під замками, знає лише Postgres.
+ */
+it("applies what the copy showed: consent, a new defect, a full copy, the same rows", async () => {
+  const before = await compiled({
+    ...common,
+    [ct("Item")]: old(7604, "Item", "items", [
+      col(1, "title", "title", { ...text, notNull: true }),
+      col(2, "folderId", "folder_id", { type: "UUID" }),
+      col(4, "size", "size", { type: "Numeric", precision: 9, scale: 2 }),
+    ]),
+    // Без обчислених значень: ключів групи ніхто, крім раннера, не тримає
+    [ct("Rate")]: old(7606, "Rate", "rates", [
+      col(13, "zone", "zone", { type: "Integer", notNull: true }),
+      col(14, "value", "value", { type: "Integer" }),
+    ]),
+  })
+  const after = await compiled({
+    ...common,
+    [cat("Item")]: catalog("Item", {
+      id: uuid(7604),
+      physicalName: "item",
+      kindLabel: "item",
+      scope: "none",
+      numbering: false,
+      descriptionLength: 30,
+      attributes: [
+        col(4, "size", "size", { type: "Integer" }),
+        col(5, "folder", "folder", { type: "UUID" }),
+      ],
+    }),
+    "information-registers/Rate/Rate.meta.json": {
+      id: uuid(7606),
+      kind: "InformationRegister",
+      name: "Rate",
+      physicalName: "rate",
+      kindLabel: "rate",
+      scope: "none",
+      dimensions: [col(13, "zone", "zone", { type: "Integer" })],
+      resources: [col(14, "value", "value", { type: "Integer" })],
+    },
+  })
+  const tables = [
+    moved(
+      "items",
+      { id: "id", description: "title", size: "size", folder: "f.org_id" },
+      {
+        joins: [
+          {
+            alias: "f",
+            schema: "app",
+            table: "folders",
+            on: [{ column: "id", expression: "items.folder_id" }],
+          },
+        ],
+      }
+    ),
+    moved("rates", { zone: "zone", value: "value" }),
+  ]
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    await query(
+      url,
+      `insert into app.items (id, title, folder_id, size) values
+         ('${u(1)}', '${MARK}', '${u(99)}', 1), ('${u(2)}', 'b', null, 2.5);
+       insert into app.rates (id, zone, value) values ('${u(3)}', 1, 10), ('${u(4)}', 2, 20)`
+    )
+    const artifact = fromFile(await planGroup(url, after, tables))
+    const name = new URL(url).pathname.slice(1)
+    const onCopy = (sql: string) =>
+      withCopy(`template "${name}"`, async (copy) => {
+        await query(copy, sql)
+        return rehearseGroup(copy, artifact, after)
+      })
+
+    // Копія без рядків регістра нічого про них не довела
+    const partial = await onCopy("delete from app.rates")
+    if (partial.status !== "rolledBack")
+      throw new Error(JSON.stringify(partial))
+    expect(partial.rows!.notChecked).toEqual([
+      { schema: "app", table: "rates" },
+    ])
+    const loss = ["loss:app.items.size", "loss:app.items.folder"]
+    const allow = [...artifact.requiredPermissions, ...loss]
+    expect(
+      await applyGroup(url, artifact, after, {
+        report: reportOf(artifact, partial),
+        allow,
+      })
+    ).toMatchObject({
+      status: "refused",
+      diagnostics: [
+        { code: "apply.rehearsal-copy-empty", params: { table: "app.rates" } },
+      ],
+    })
+
+    // Самі втрати репетицію не спиняють: рядки — у результаті, не у файлах
+    const rehearsed = await onCopy("select 1")
+    const report = reportOf(artifact, rehearsed)
+    if (rehearsed.status !== "rolledBack") throw new Error(rehearsed.status)
+    expect(shownRows(rehearsed.rows!)).toEqual(
+      sorted([
+        ["loss", "items", "size", 2, { size: 2.5 }],
+        ["missingJoin", "items", "folder", 1, { id: u(99) }],
+      ])
+    )
+    expect(
+      lossItems(report.losses)
+        .map((i) => i.token)
+        .sort()
+    ).toEqual([...loss].sort())
+    for (const file of [serializeRehearsal(report), serializePlan(artifact)])
+      for (const value of [MARK, u(99), u(2)]) expect(file).not.toContain(value)
+    const apply = (over: Parameters<typeof applyGroup>[3] = {}) =>
+      applyGroup(url, artifact, after, { report, allow, ...over })
+    expect(await apply({ allow: artifact.requiredPermissions })).toMatchObject({
+      status: "refused",
+      attempts: 0,
+      diagnostics: [{ code: "apply.permission-required" }],
+    })
+
+    // Нова вада після репетиції: відмова без значень, база ціла
+    await query(
+      url,
+      `insert into app.items (id, title) values ('${u(5)}', '${MARK.repeat(3)}');
+       insert into app.rates (id, zone) values ('${u(6)}', 2)`
+    )
+    const defect = await apply()
+    expect(defect.diagnostics.map((d) => [d.code, d.params])).toEqual([
+      [
+        "apply.promotion-rows",
+        {
+          items:
+            "loss app.items (description): 1; duplicate app.rates (zone) rate_zone_key: 2",
+        },
+      ],
+    ])
+    expect(JSON.stringify(defect)).not.toContain(MARK)
+    expect(
+      await query(
+        url,
+        "select (select count(*)::int from app.items) as items, to_regclass('app.item') as moved"
+      )
+    ).toEqual([{ items: 3, moved: null }])
+
+    // Ще одна втрата в погодженому реквізиті не спиняє
+    await query(
+      url,
+      `update app.items set title = 'c', size = 3.5 where id = '${u(5)}';
+       delete from app.rates where id = '${u(6)}'`
+    )
+
+    // Рядок, підмінений іншим, коли кількість та сама, і підмінене значення
+    for (const [sql, params] of [
+      [
+        `with gone as (delete from app.rate where simetra_old_id = '${u(3)}') insert into app.rate (simetra_old_id, zone) values ('${u(7)}', 1)`,
+        { table: "app.rate", rows: "2 → 2", lost: 1, added: 1 },
+      ],
+      [
+        "update app.rate set value = 11 where zone = 1",
+        { table: "app.rate", column: "value" },
+      ],
+      [
+        "update app.item set simetra_old_size = 9 where simetra_old_size = 2.5",
+        { table: "app.item", column: "simetra_old_size" },
+      ],
+    ] as const)
+      expect(
+        (await rehearseGroup(url, artifact, after, tampering(sql))).diagnostics
+      ).toMatchObject([{ code: "apply.preservation-failed", params }])
+
+    const done = await apply()
+    expect(done).toMatchObject({
+      status: "committed",
+      losses: [
+        { kind: "loss", columns: ["size"], rows: 2 },
+        { kind: "missingJoin", columns: ["folder"], rows: 1 },
+      ],
+    })
+    expect(JSON.stringify(done)).not.toContain(MARK)
+    expect(
+      await query(
+        url,
+        "select size, simetra_old_size::float as old from app.item order by id"
+      )
+    ).toEqual([
+      { size: 1, old: 1 },
+      { size: 3, old: 2.5 },
+      { size: 4, old: 3.5 },
+    ])
   })
 }, 300_000)
 
