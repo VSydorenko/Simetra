@@ -107,6 +107,9 @@ let artifact: PlanArtifact
 let release: () => void
 let done: Promise<void>
 
+/** Колонка, чий `CHECK` Postgres після `pg_dump` друкує іншою формою (#1795). */
+const state = col(8213, "state", "state", { type: "String", length: 10 })
+
 beforeAll(async () => {
   files = await entries({
     [cat("Item")]: moveTo(8201, "Item", [
@@ -115,14 +118,19 @@ beforeAll(async () => {
         precision: 9,
         scale: 2,
       }),
+      state,
     ]),
   })
   const before = await model(
     await entries({
-      [ct("Item")]: old(8201, "Item", [
-        col(8211, "title", "title", { ...text, notNull: true }),
-        col(8212, "price", "price", text),
-      ]),
+      [ct("Item")]: {
+        ...old(8201, "Item", [
+          col(8211, "title", "title", { ...text, notNull: true }),
+          col(8212, "price", "price", text),
+          state,
+        ]),
+        checks: [{ name: "items_state", expression: "state in ('b', 'a')" }],
+      },
     })
   )
   const after = await model(files)
@@ -130,9 +138,16 @@ beforeAll(async () => {
     done = inTarget(EMPTY, async (url) => {
       target = ownerLoginOf(url)
       await establish(target, before)
+      // Правило наявної бази: текст автора, а не крок плану, — друк ще не
+      // той, якого він набуде на копії
       await query(
         target,
-        "insert into app.items (id, title, price) values (gen_random_uuid(), 't', '1')"
+        `alter table app.items drop constraint items_state,
+           add constraint items_state check (state in ('b', 'a'))`
+      )
+      await query(
+        target,
+        "insert into app.items (id, title, price, state) values (gen_random_uuid(), 't', '1', 'a')"
       )
       await new Promise<void>((resolve) => {
         release = resolve
@@ -143,7 +158,12 @@ beforeAll(async () => {
   })
   artifact = fromFile(
     await planGroup(target, after, [
-      moved("items", { id: "id", description: "title", price: "price" }),
+      moved("items", {
+        id: "id",
+        description: "title",
+        price: "price",
+        state: "items.state",
+      }),
     ])
   )
 }, 90_000)
@@ -549,9 +569,17 @@ it("makes the copy itself, removes it, and the target accepts its report", async
     await vi.importActual<typeof import("../copy/snapshot")>("../copy/snapshot")
   const { attempt, labels } = labelled()
   let volume = ""
+  const rule = (url: string) =>
+    query<{ print: string }>(
+      url,
+      "select pg_get_constraintdef(oid) as print from pg_constraint where conname = 'items_state'"
+    )
+  const prints: string[] = []
   maker.make = async (o) => {
     const copy = await real({ ...o, labels })
     volume = (await runningCopy(attempt)).volume
+    for (const url of [target, copy.url])
+      prints.push((await rule(url))[0]!.print)
     return copy
   }
   const p = await writeProject(artifact, files)
@@ -574,6 +602,9 @@ it("makes the copy itself, removes it, and the target accepts its report", async
   const rehearsed = await cli({ rehearse: true })
   expect(rehearsed.exitCode, rehearsed.stdout + rehearsed.stderr).toBe(0)
   expect(rehearsed.stdout).toContain("copy: temporary, made in ")
+  // Копія друкує те саме правило інакше, і це не розбіжність з ціллю
+  expect(prints).toHaveLength(2)
+  expect(prints[1]).not.toBe(prints[0])
   await expectGone(attempt, volume)
   expect(
     await query(target, "select to_regclass('app.items') is null as moved")

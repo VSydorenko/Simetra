@@ -150,6 +150,17 @@ describe("a cast over an array, which Postgres prints differently after a reload
     })
     await inTarget(EMPTY, async (url) => {
       await establish(url, before)
+      // Крок плану створює правило вже у сталій формі, а наявна база — ні
+      await query(
+        url,
+        `alter table app.goods drop constraint goods_status,
+           add constraint goods_status check (status in ('b', 'a'))`
+      )
+      const [rule] = await query<{ print: string }>(
+        url,
+        "select pg_get_constraintdef(oid) as print from pg_constraint where conname = 'goods_status'"
+      )
+      expect(rule!.print).toContain("])::text[]")
       await query(url, `insert into app.goods values ('${u(1)}', 'G', 'a')`)
       await pass(
         url,
