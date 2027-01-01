@@ -58,6 +58,9 @@ import {
   useSelectedScope,
   type SelectedScope,
 } from "../selected-scope"
+import { ChoiceNotice } from "../table-settings/choice-notice"
+import { closeTableSettings } from "../table-settings/open-settings"
+import { SettingsPlace } from "../table-settings/settings-place"
 import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
 import {
@@ -67,7 +70,6 @@ import {
   type ListSearch,
 } from "./list-address"
 import { TONE_DOT } from "./column-fit"
-import { ChoiceNotice } from "./columns-button"
 import { ListBar, ListBars, useListAddress } from "./list-bar"
 import { useListChoice } from "./list-choice"
 import { availableColumns, declaredOrder, usualColumns } from "./list-columns"
@@ -606,12 +608,16 @@ type ListScreenProps = Omit<ListHostProps, "where"> & {
 function HostList(props: ListScreenProps): ReactElement {
   const { id } = useCatalogEntry(props.object)
   // Рядки читаються вже зараз, поруч із вибором: запит від нього не залежить.
-  return createElement(ChosenDocument<"listVariant">, {
-    kind: "listVariant",
-    target: id,
-    anew: false,
-    children: (choice) => createElement(ListScreen, { ...props, choice }),
-  }) as ReactElement
+  return createElement(
+    SettingsPlace,
+    null,
+    createElement(ChosenDocument<"listVariant">, {
+      kind: "listVariant",
+      target: id,
+      anew: false,
+      children: (choice) => createElement(ListScreen, { ...props, choice }),
+    })
+  )
 }
 
 function ListScreen(
@@ -723,11 +729,14 @@ function ListScreen(
     [scopeKind, scopeValue]
   )
 
+  const grid = useRef<HTMLDivElement | null>(null)
   const openCard = useCallback(
-    (key: string, page: boolean) =>
-      page
-        ? navigation.openCard(object, key, { page })
-        : navigation.openCard(object, key),
+    (key: string, page: boolean) => {
+      // Вікно запису, яке вже стоїть, змінилось би під налаштуваннями невидимо.
+      closeTableSettings(grid)
+      if (page) navigation.openCard(object, key, { page })
+      else navigation.openCard(object, key)
+    },
     [navigation, object]
   )
   // Вибране тепер зникло б разом із документом і без питання.
@@ -775,7 +784,6 @@ function ListScreen(
           )
         )
 
-  const grid = useRef<HTMLDivElement | null>(null)
   const fit = useRef<(() => void) | null>(null)
   const onFocus = useTableFocus(grid)
   const lead = leadColumn(entry, columns)
@@ -879,6 +887,8 @@ function ListScreen(
         rowScope,
         store: choice.available ? choice.object : undefined,
         edit: chosen.edit,
+        problem: chosen.problem,
+        name: objectTitle,
         reasonId,
         onFitColumns: () => fit.current?.(),
         grid,

@@ -2,7 +2,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { fitColumnWidths, textMeasure } from "../column-fit"
-import { columnVariables, columnWidth, rowWidth } from "../column-width"
+import {
+  columnVariable,
+  columnVariables,
+  columnWidth,
+  rowWidth,
+} from "../column-width"
 
 const column = (name: string, id: string | undefined, over: object = {}) => ({
   name,
@@ -85,6 +90,33 @@ describe("ширина колонки", () => {
     expect(columnWidth(title, true)).toBe(
       "var(--column-width-title, var(--spacing-column-lead))"
     )
+  })
+
+  it.each([
+    ["dueDate-2", "--column-width-dueDate-2"],
+    ["due_date", "--column-width-due_5f_date"],
+    ["client/name", "--column-width-client_2f_name"],
+    ["line#sum", "--column-width-line_23_sum"],
+    ["client.name", "--column-width-client_2e_name"],
+    ["Сума", "--column-width-_421__443__43c__430_"],
+  ])("ім'я змінної для «%s»: знак поза латиницею стоїть кодом", (name, css) => {
+    expect(columnVariable(name)).toBe(css)
+  })
+
+  // Без коду для «_» чи без межі після нього дві колонки мали б одну ширину.
+  it("різні імена не дають однієї змінної", () => {
+    const names = [
+      "a/b",
+      "a#b",
+      "a.b",
+      "a_b",
+      "ab",
+      "a_2f_b",
+      "a_2fb",
+      "a\u02fab",
+    ]
+    expect(new Set([...names, "a/"].map(columnVariable)).size).toBe(9)
+    expect(columnVariable("/a")).not.toBe(columnVariable("\u02fa"))
   })
 
   it("рядок — сума тих самих змінних", () => {

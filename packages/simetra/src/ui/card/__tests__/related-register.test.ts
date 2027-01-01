@@ -6,6 +6,7 @@ import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import {
   standardElementId,
+  type CatalogEntry,
   type CatalogEntryRegister,
   type ClientCatalog,
 } from "simetra/model"
@@ -51,6 +52,7 @@ import { RegisterHost } from "../../register/register-host"
 import { SelectedScopeProvider } from "../../selected-scope"
 import { DeviceSettingsProvider } from "../../settings/device-settings"
 import { CardHost } from "../card-host"
+import { personalDocuments } from "./card-choice.support"
 
 /*
  * Картка завдання 1. Вимір `goods` регістрів посилається на завдання; в
@@ -142,12 +144,14 @@ async function opened(
   readable: readonly string[] = ["prices", "rates", "stock"],
   ui: (
     card: ReturnType<typeof createElement>
-  ) => ReturnType<typeof createElement> = (card) => card
+  ) => ReturnType<typeof createElement> = (card) => card,
+  /** Ще об'єкти каталогу: документи, у яких живе вибір людини. */
+  targets: readonly CatalogEntry[] = []
 ) {
-  const objects = POSTING_OBJECTS.map((o) => ({
-    ...o,
-    rights: catalogRights(),
-  }))
+  const objects = [
+    ...POSTING_OBJECTS.map((o) => ({ ...o, rights: catalogRights() })),
+    ...targets,
+  ]
   const registers = [STOCK, SALES, PRICES, RATES, DOC_PRICES]
   const fake = createFakeSource({ objects, registers, epoch: "e".repeat(64) })
   for (const n of [1, 2])
@@ -436,24 +440,30 @@ it("без права read на регістр немає ні вкладки, �
 
 // Вибір колонок спільний для регістра: вкладка без виміру прибрала б його там.
 it("вкладка колонок не вибирає, і сторінка регістра лишається з усіма", async () => {
-  const o = await opened(pricesOf, undefined, (card) =>
-    createElement(
-      "div",
-      null,
-      card,
+  const o = await opened(
+    pricesOf,
+    undefined,
+    (card) =>
       createElement(
-        "section",
+        "div",
         null,
-        createElement(RegisterHost, {
-          ...{ register: PRICES_NAME, today: "2026-12-28" },
-        })
-      )
-    )
+        card,
+        createElement(
+          "section",
+          null,
+          createElement(RegisterHost, {
+            ...{ register: PRICES_NAME, today: "2026-12-28" },
+          })
+        )
+      ),
+    [await personalDocuments()]
   )
   await o.go("Prices")
   const page = document.querySelector("section")!
   const button = (root: Element) =>
-    root.querySelector('[data-region="columns"]')
+    root.querySelector('[data-action="table-settings"]')
+  // Без кнопки на сторінці її відсутність у картці нічого не доводить.
+  expect(button(page)).not.toBeNull()
   expect(button(o.panel())).toBeNull()
   expect(
     [...page.querySelectorAll<HTMLElement>("[data-column]")].map(
@@ -471,7 +481,7 @@ it("відбір і дата переживають перехід на іншу
   expect(o.rows()).toHaveLength(1)
 })
 
-it("ширина колонки діє без кнопки «Колонки»", async () => {
+it("ширина колонки діє без кнопки «Налаштування…»", async () => {
   const o = await opened(pricesOf)
   await o.go("Prices")
   const head = o.panel().querySelector<HTMLElement>('[role="columnheader"]')!

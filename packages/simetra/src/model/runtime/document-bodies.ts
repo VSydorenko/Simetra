@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { REPORT_FIELD_CHARS } from "./report"
 import { reportVariantBodySchema } from "./report-variant"
 
 /**
@@ -36,79 +37,120 @@ export const COLUMN_WIDTH_MAX = 2000
  */
 const elementKeySchema = z.string().min(1).max(200)
 
-/** Id реквізитів у порядку показу. */
-const columnsSchema = z
-  .array(elementKeySchema)
-  .min(1)
-  .max(COLUMNS_MAX)
-  .refine((ids) => new Set(ids).size === ids.length, {
-    message: "A column is named once.",
-  })
+/** Колонка — ще й шлях за посиланнями: id його кроків через `/`. */
+const columnKeySchema = z.string().min(1).max(REPORT_FIELD_CHARS)
 
-const widthsSchema = z
-  .record(
-    elementKeySchema,
-    z.number().int().min(COLUMN_WIDTH_MIN).max(COLUMN_WIDTH_MAX)
-  )
-  .refine(
-    (widths) => {
-      const count = Object.keys(widths).length
-      return count > 0 && count <= COLUMNS_MAX
-    },
-    { message: `Widths name from 1 to ${COLUMNS_MAX} columns.` }
-  )
+/** Id колонок у порядку показу. */
+const columnsOf = (key: z.ZodString) =>
+  z
+    .array(key)
+    .min(1)
+    .max(COLUMNS_MAX)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "A column is named once.",
+    })
+
+const widthsOf = (key: z.ZodString) =>
+  z
+    .record(key, z.number().int().min(COLUMN_WIDTH_MIN).max(COLUMN_WIDTH_MAX))
+    .refine(
+      (widths) => {
+        const count = Object.keys(widths).length
+        return count > 0 && count <= COLUMNS_MAX
+      },
+      { message: `Widths name from 1 to ${COLUMNS_MAX} columns.` }
+    )
+
+/** Вигляд таблиці. `false` — людина вимкнула, немає поля — не чіпала. */
+const lookSchema = z
+  .strictObject({
+    stripes: z.boolean().optional(),
+    lines: z.boolean().optional(),
+    pinned: z.boolean().optional(),
+    dense: z.boolean().optional(),
+  })
+  .refine((look) => Object.keys(look).length > 0, {
+    message: "A look names what is turned on or off.",
+  })
 
 /** Вибір людини для однієї таблиці; поля незалежні, кожне може бути саме. */
 const tableChoiceSchema = z.strictObject({
-  columns: columnsSchema.optional(),
-  widths: widthsSchema.optional(),
+  columns: columnsOf(columnKeySchema).optional(),
+  widths: widthsOf(columnKeySchema).optional(),
+  look: lookSchema.optional(),
 })
 
 /**
- * What a person chose for one table: the ids of the shown attributes in their
- * order, and the width in px by the id of an attribute. A missing field — the
- * person has not changed it.
+ * What a person chose for one table: the ids of the shown columns in their
+ * order, the width in px by the id of a column, and the look. A missing field —
+ * the person has not changed it.
  */
 export type TableChoice = z.infer<typeof tableChoiceSchema>
 
+/**
+ * Той самий вибір до появи вигляду й шляхів. Незмінний і лише читається: такі
+ * тіла вже лежать у базі.
+ */
+const tableChoiceSchemaBefore = z.strictObject({
+  columns: columnsOf(elementKeySchema).optional(),
+  widths: widthsOf(elementKeySchema).optional(),
+})
+
 // Порожній вибір — це його відсутність: документ знімають, а не пишуть порожнім.
 const choosesSomething = [
-  ({ columns, widths }: TableChoice) =>
-    columns !== undefined || widths !== undefined,
-  { message: "A choice names columns, widths or both." },
+  ({ columns, widths, look }: TableChoice) =>
+    columns !== undefined || widths !== undefined || look !== undefined,
+  { message: "A choice names columns, widths or a look." },
 ] as const
 
-/** Лише читається: пишемо формат 2. */
+/** Лише читається: пишемо формат 3. */
 const listVariantBodySchema1 = z.strictObject({
   kind: z.literal("listVariant"),
   format: z.literal(1),
-  columns: columnsSchema,
+  columns: columnsOf(elementKeySchema),
 })
 
+/** Лише читається: пишемо формат 3. */
 const listVariantBodySchema2 = z
   .strictObject({
     kind: z.literal("listVariant"),
     format: z.literal(2),
+    ...tableChoiceSchemaBefore.shape,
+  })
+  .refine(...choosesSomething)
+
+const listVariantBodySchema3 = z
+  .strictObject({
+    kind: z.literal("listVariant"),
+    format: z.literal(3),
     ...tableChoiceSchema.shape,
   })
   .refine(...choosesSomething)
+
+const sectionsOf = <T extends z.ZodType>(choice: T) =>
+  z.record(elementKeySchema, choice).refine(
+    (sections) => {
+      const count = Object.keys(sections).length
+      return count > 0 && count <= SECTIONS_MAX
+    },
+    { message: `A choice names from 1 to ${SECTIONS_MAX} tabular sections.` }
+  )
+
+/** Лише читається: пишемо формат 2. */
+const cardVariantBodySchema1 = z.strictObject({
+  kind: z.literal("cardVariant"),
+  format: z.literal(1),
+  sections: sectionsOf(tableChoiceSchemaBefore.refine(...choosesSomething)),
+})
 
 /**
  * Вибір для таблиць картки за id табличної частини. Один документ на картку:
  * відкрита картка читає його раз, скільки б таблиць не мала.
  */
-const cardVariantBodySchema = z.strictObject({
+const cardVariantBodySchema2 = z.strictObject({
   kind: z.literal("cardVariant"),
-  format: z.literal(1),
-  sections: z
-    .record(elementKeySchema, tableChoiceSchema.refine(...choosesSomething))
-    .refine(
-      (sections) => {
-        const count = Object.keys(sections).length
-        return count > 0 && count <= SECTIONS_MAX
-      },
-      { message: `A choice names from 1 to ${SECTIONS_MAX} tabular sections.` }
-    ),
+  format: z.literal(2),
+  sections: sectionsOf(tableChoiceSchema.refine(...choosesSomething)),
 })
 
 /** Body of a list variant document: what a person chose for a list. */
@@ -121,9 +163,13 @@ export type DocumentBodySchemas = Readonly<
 
 /** The body schemas of the platform. */
 export const DOCUMENT_BODY_SCHEMAS = {
-  cardVariant: { 1: cardVariantBodySchema },
+  cardVariant: { 1: cardVariantBodySchema1, 2: cardVariantBodySchema2 },
   defaultVariant: { 1: defaultVariantBodySchema },
-  listVariant: { 1: listVariantBodySchema1, 2: listVariantBodySchema2 },
+  listVariant: {
+    1: listVariantBodySchema1,
+    2: listVariantBodySchema2,
+    3: listVariantBodySchema3,
+  },
   reportVariant: { 1: reportVariantBodySchema },
 } satisfies DocumentBodySchemas
 

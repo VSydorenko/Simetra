@@ -2,8 +2,11 @@ import {
   standardElementId,
   type CatalogEntryAttribute,
   type CatalogInterfaceObject,
+  type TableChoice,
 } from "simetra/model"
+import fc from "fast-check"
 import { describe, expect, it } from "vitest"
+import { budgetFor, propertyRun } from "../../../../test/property-run"
 import {
   catalogEntry,
   catalogEntryAttribute,
@@ -13,6 +16,7 @@ import {
   availableColumns,
   chosenColumns,
   declaredOrder,
+  showing,
   usualColumns,
 } from "../list-columns"
 
@@ -202,4 +206,133 @@ describe("columns of a list", () => {
       "body",
     ])
   })
+})
+
+describe("the place of a column this build does not know", () => {
+  // Відомі — великі літери, невідомі — малі.
+  const KNOWN = ["A", "B", "C", "D"]
+  const columns = KNOWN.map((id) => ({
+    name: id,
+    attribute: attribute(id, id),
+  }))
+  const offered = { available: columns, usual: columns.slice(0, 2) }
+  const isUnknown = (id: string) => !KNOWN.includes(id)
+  const of = (ids: readonly string[]) =>
+    ids.map((id) => columns.find(({ name }) => name === id)!)
+  const show = (before: string, next: string) =>
+    showing(offered, { columns: [...before] }, of([...next]))
+
+  it.each([
+    ["after the one it stood after", "AxB", "BA", "BAx"],
+    ["after the nearest one that is left", "ABxC", "AC", "AxC"],
+    ["first when none before it is left", "AxB", "B", "xB"],
+    ["several in a row keep their order", "AxyB", "BA", "BAxy"],
+    ["several apart meet in their order", "AxByC", "AC", "AxyC"],
+    ["a new column goes last", "AxB", "ABC", "AxBC"],
+    ["none of them known", "xy", "AB", "xyAB"],
+  ])("%s", (_, before, next, expected) => {
+    const latest = { columns: [...before] }
+    expect(show(before, next)(latest).columns?.join("")).toBe(expected)
+  })
+
+  it("a body changed since the press: a new unknown one is placed, a gone one does not come back", () => {
+    const change = show("AxB", "BA")
+    const once = change({ columns: ["A", "y", "B"] })
+    expect(once.columns).toEqual(["B", "A", "y"])
+    expect(change(once)).toEqual(once)
+    expect(change({})).toEqual({ columns: ["B", "A"] })
+  })
+
+  type Change = (latest: TableChoice) => TableChoice
+  type Step =
+    | { readonly kind: "show"; readonly next: readonly string[] }
+    | { readonly kind: "width"; readonly id: string; readonly px: number }
+    | { readonly kind: "look"; readonly stripes: boolean }
+  const BODY = fc.shuffledSubarray([...KNOWN, "x", "y/y", "z#z"], {
+    minLength: 1,
+  })
+  const STEP = fc.oneof(
+    {
+      weight: 4,
+      arbitrary: fc.record({
+        kind: fc.constant("show" as const),
+        next: fc.shuffledSubarray(KNOWN, { minLength: 1 }),
+      }),
+    },
+    {
+      weight: 1,
+      arbitrary: fc.record({
+        kind: fc.constant("width" as const),
+        id: fc.constantFrom(...KNOWN),
+        px: fc.integer({ min: 60, max: 2000 }),
+      }),
+    },
+    {
+      weight: 1,
+      arbitrary: fc.record({
+        kind: fc.constant("look" as const),
+        stripes: fc.boolean(),
+      }),
+    }
+  )
+  const changeOf = (now: TableChoice, step: Step): Change => {
+    switch (step.kind) {
+      case "show":
+        return showing(offered, now, of(step.next))
+      case "width":
+        return (latest) => ({
+          ...latest,
+          widths: { ...latest.widths, [step.id]: step.px },
+        })
+      case "look":
+        return (latest) => ({ ...latest, look: { stripes: step.stripes } })
+    }
+  }
+
+  it(
+    "holds through any chain of changes, and the chain laid again changes nothing",
+    () => {
+      fc.assert(
+        fc.property(
+          BODY,
+          fc.array(STEP, { minLength: 1, maxLength: 8 }),
+          (body, steps) => {
+            const start: TableChoice = { columns: body }
+            const chain: Change[] = []
+            const all = (from: TableChoice) =>
+              chain.reduce((latest, change) => change(latest), from)
+            const states = [start]
+            for (const step of steps) {
+              const before = states.at(-1)!
+              chain.push(changeOf(before, step))
+              const after = all(start)
+              states.push(after)
+              if (step.kind !== "show") {
+                expect(after.columns).toEqual(before.columns)
+                continue
+              }
+              const ids = after.columns!
+              expect(ids.filter((id) => !isUnknown(id))).toEqual(step.next)
+              // Перед невідомою — найближча з тих, що стояли перед нею й лишились.
+              const old = before.columns!
+              const unknown = old.filter(isUnknown)
+              expect(ids.filter(isUnknown).sort()).toEqual([...unknown].sort())
+              for (const id of unknown)
+                expect(ids[ids.indexOf(id) - 1]).toBe(
+                  old
+                    .slice(0, old.indexOf(id))
+                    .filter((one) => ids.includes(one))
+                    .at(-1)
+                )
+            }
+            // Запис міг статись після будь-якої зі змін.
+            for (const written of states)
+              expect(all(written)).toEqual(states.at(-1))
+          }
+        ),
+        propertyRun("shown-columns", { seed: 1642, runs: 1000 })
+      )
+    },
+    budgetFor(10_000, 1000)
+  )
 })

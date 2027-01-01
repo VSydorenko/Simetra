@@ -183,7 +183,14 @@ export const en = {
   "action.openList": "To list",
   "action.openPage": "Open on page",
   "action.filter": "Filter",
-  "action.columns": "Columns",
+  "action.tableSettings": "Settings…",
+  "action.done": "Done",
+  "tableSettings.title": "Settings: {name}",
+  "tableSettings.columns": "Columns",
+  "columns.all": "All fields",
+  "columns.shown": "In the table: {count}",
+  "columns.usualNote":
+    "“Restore defaults” removes your set, order and widths of the columns.",
   "columns.usual": "Restore defaults",
   "columns.fit": "Fit all widths",
   "columns.narrow":
@@ -191,6 +198,7 @@ export const en = {
   "columns.narrowLines":
     "On a narrow screen the first column names the line, the last number stands beside it, and the rest stand under them.",
   "columns.required": "needed for entry",
+  "columns.last": "the only one shown",
   "columns.up": "Move up",
   "columns.down": "Move down",
   "columns.width": "Width of column “{name}”",
@@ -907,7 +915,14 @@ export const uk: Record<MessageKey, string> = {
   "action.openList": "До списку",
   "action.openPage": "Відкрити на сторінці",
   "action.filter": "Відбір",
-  "action.columns": "Колонки",
+  "action.tableSettings": "Налаштування…",
+  "action.done": "Готово",
+  "tableSettings.title": "Налаштування: {name}",
+  "tableSettings.columns": "Колонки",
+  "columns.all": "Усі поля",
+  "columns.shown": "У таблиці: {count}",
+  "columns.usualNote":
+    "«Повернути стандартні» зніме ваші склад, порядок і ширину колонок.",
   "columns.usual": "Повернути стандартні",
   "columns.fit": "Підібрати всі ширини",
   "columns.narrow":
@@ -915,6 +930,7 @@ export const uk: Record<MessageKey, string> = {
   "columns.narrowLines":
     "На вузькому екрані перша колонка називає рядок, останнє число стоїть поруч, решта — під ними.",
   "columns.required": "потрібна для введення",
+  "columns.last": "єдина в таблиці",
   "columns.up": "Вище",
   "columns.down": "Нижче",
   "columns.width": "Ширина колонки «{name}»",

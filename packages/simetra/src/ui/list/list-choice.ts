@@ -18,7 +18,7 @@ import type { FieldColumn } from "../fields"
 import type { ChosenDocumentChoice } from "../settings/chosen-document"
 import type { ChosenState } from "../settings/chosen-document-rules"
 import type { SettingsError } from "../settings/documents"
-import { chosenColumns, type OfferedColumns } from "./list-columns"
+import { chosenColumns, showing, type OfferedColumns } from "./list-columns"
 
 /** Why the choice cannot be changed now, and what a person can do about it. */
 export type ChoiceProblem =
@@ -60,6 +60,8 @@ export interface ChoiceWriter<S> {
    * have no right to keep a choice does not wait: nothing is chosen until then.
    */
   readonly state: S | undefined
+  /** The choice with every change made so far, also before the next frame. */
+  now(): S
   readonly problem: ChoiceProblem | undefined
   /**
    * Changes the latest choice, shown at once; `undefined` — nothing keeps it
@@ -90,7 +92,7 @@ export interface ListChoice {
         show(columns: readonly FieldColumn[]): void
         /** Writes at once what waits for the pause; nothing — does nothing. */
         save(): void
-        /** Returns the usual columns and widths at once. */
+        /** Returns the usual columns and widths at once; the look stays. */
         reset(): void
       }
     | undefined
@@ -160,6 +162,15 @@ export function useChoiceWriter<K extends DocumentKind, S>(
     () => pending(changes, moment).reduce((all, { apply }) => apply(all), base),
     [changes, moment, base]
   )
+  const readNow = useRef({ moment, base })
+  const now = useCallback(
+    () =>
+      pending(changesNow.current, readNow.current.moment).reduce(
+        (all, { apply }) => apply(all),
+        readNow.current.base
+      ),
+    []
+  )
 
   const [failed, setFailed] = useState<{
     error: SettingsError
@@ -184,13 +195,12 @@ export function useChoiceWriter<K extends DocumentKind, S>(
     [current]
   )
 
-  const momentNow = useRef(moment)
   // До малювання: відкинуте не має повернутись, коли прочитане стане колишнім.
   useLayoutEffect(() => {
-    momentNow.current = moment
+    readNow.current = { moment, base }
     const left = pending(changesNow.current, moment)
     if (left.length < changesNow.current.length) keepChanges(left)
-  }, [moment, keepChanges])
+  }, [moment, base, keepChanges])
 
   const unsaved = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -212,7 +222,7 @@ export function useChoiceWriter<K extends DocumentKind, S>(
         keepChanges(
           changesNow.current.map((one) =>
             written.includes(one)
-              ? { ...one, writtenAt: momentNow.current }
+              ? { ...one, writtenAt: readNow.current.moment }
               : one
           )
         )
@@ -261,6 +271,7 @@ export function useChoiceWriter<K extends DocumentKind, S>(
     (problem !== undefined && problem.kind !== "not-saved")
   return {
     state,
+    now,
     problem,
     change: keeps && !closed ? change : undefined,
     save: flush,
@@ -303,10 +314,12 @@ export function useSession<T>(initial: T): Session<T> {
  */
 export function useTableChoice(
   offered: OfferedColumns,
-  { state, problem, change, save }: ChoiceWriter<TableChoice>,
+  { state, now, problem, change, save }: ChoiceWriter<TableChoice>,
   { shown: session, now: sessionNow, set: keepInSession }: Session<ColumnWidths>
 ): ListChoice {
-  const ids = state?.columns
+  // За змістом, а не за посиланням: зміна вигляду чи ширини й прочитане тіло
+  // дають новий масив, а ті самі колонки не мають малювати рядків наново.
+  const ids = state?.columns && JSON.stringify(state.columns)
   const reading = state === undefined
   const columns = useMemo(
     () =>
@@ -314,7 +327,7 @@ export function useTableChoice(
         ? undefined
         : ids === undefined
           ? offered.usual
-          : chosenColumns(offered, ids).shown,
+          : chosenColumns(offered, JSON.parse(ids) as string[]).shown,
     [offered, reading, ids]
   )
 
@@ -343,20 +356,15 @@ export function useTableChoice(
     () =>
       change && {
         show(next: readonly FieldColumn[]) {
-          const shown = next.flatMap(({ attribute }) => attribute.id ?? [])
-          change((latest) => {
-            // Колонку, якої ця збірка не знає, зберігаємо: її може знати новіша.
-            const { unknown } = chosenColumns(offered, latest.columns ?? [])
-            return { ...latest, columns: [...shown, ...unknown] }
-          }, "after-pause")
+          change(showing(offered, now(), next), "after-pause")
         },
         save,
         reset() {
           keepInSession(NO_WIDTHS)
-          change(() => ({}), "now")
+          change(({ look }) => (look ? { look } : {}), "now")
         },
       },
-    [change, offered, save, keepInSession]
+    [change, offered, now, save, keepInSession]
   )
 
   return {
@@ -400,20 +408,26 @@ const wholeWidths = (widths: ColumnWidths): ColumnWidths =>
 export const tableBody = ({
   columns,
   widths,
+  look,
 }: TableChoice): TableChoice | undefined =>
-  columns === undefined && widths === undefined
+  columns === undefined && widths === undefined && look === undefined
     ? undefined
-    : { ...(columns && { columns }), ...(widths && { widths }) }
+    : {
+        ...(columns && { columns }),
+        ...(widths && { widths }),
+        ...(look && { look }),
+      }
 
 const LIST_FORM: ChoiceForm<"listVariant", TableChoice> = {
   empty: {},
-  read: (body) =>
-    body.format === 1
-      ? { columns: body.columns }
-      : { columns: body.columns, widths: body.widths },
+  read: (body) => ({
+    columns: body.columns,
+    widths: body.format === 1 ? undefined : body.widths,
+    look: body.format === 3 ? body.look : undefined,
+  }),
   write: (choice) => {
     const body = tableBody(choice)
-    return body && { kind: "listVariant", format: 2, ...body }
+    return body && { kind: "listVariant", format: 3, ...body }
   },
 }
 

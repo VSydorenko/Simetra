@@ -51,7 +51,7 @@ const CARD_FORM: ChoiceForm<"cardVariant", CardChoice> = {
       ? undefined
       : {
           kind: "cardVariant",
-          format: 1,
+          format: 2,
           sections: Object.fromEntries(sections),
         }
   },
@@ -142,7 +142,7 @@ export function useSectionChoice(
 ): ListChoice {
   // Таблиця секції стоїть лише в картці об'єкта, який секції має.
   const { writer, session } = useContext(CardTablesContext)!
-  const { change: changeCard, save } = writer
+  const { change: changeCard, now: cardNow, save } = writer
 
   const change = useMemo(
     (): ChoiceWriter<TableChoice>["change"] =>
@@ -156,6 +156,10 @@ export function useSectionChoice(
           when
         )),
     [changeCard, section]
+  )
+  const chosenNow = useCallback(
+    () => cardNow()[section] ?? NOTHING_CHOSEN,
+    [cardNow, section]
   )
   const { now: allNow, set: setAll } = session
   const now = useCallback(
@@ -173,6 +177,7 @@ export function useSectionChoice(
     offered,
     {
       state: writer.state && (writer.state[section] ?? NOTHING_CHOSEN),
+      now: chosenNow,
       problem: writer.problem,
       change,
       save,
