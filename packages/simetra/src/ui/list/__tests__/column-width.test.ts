@@ -18,6 +18,12 @@ const stage = column("stage", "a3", {
   enumValues: [{ name: "Won", label: "won", tone: "success" }],
 })
 const note = column("note", undefined)
+const good = column("good", "a4", { type: "Ref" })
+const day = column("day", "a5", { type: "Date" })
+const record = column("record", "a6", {
+  type: "Ref",
+  pair: { typeColumn: "t", targets: [] },
+})
 
 describe("ширина колонки", () => {
   it("носій змінних несе ширину людини, інакше токен типу", () => {
@@ -28,10 +34,21 @@ describe("ширина колонки", () => {
     })
   })
 
-  it("головна колонка не тексту бере токен свого типу", () => {
-    expect(columnVariables([sum], {}, sum)).toEqual({
-      "--column-width-sum": "var(--spacing-column-number)",
-    })
+  it.each([
+    ["посилання", good, "lead"],
+    ["число", sum, "number"],
+    ["дата", day, "date"],
+    ["пара «тип і ключ»", record, "record"],
+  ])("головна колонка: %s", (_, lead, token) => {
+    expect(Object.values(columnVariables([lead], {}, lead))).toEqual([
+      `var(--spacing-column-${token})`,
+    ])
+  })
+
+  it("посилання не в головній колонці лишається звичайним", () => {
+    expect(columnWidth(good)).toBe(
+      "var(--column-width-good, var(--spacing-column-text))"
+    )
   })
 
   it("клітинка читає змінну, а без носія — токен", () => {

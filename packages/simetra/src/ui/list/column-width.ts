@@ -25,11 +25,10 @@ export const columnVariable = (name: string): string => `--column-width-${name}`
 function usualWidth({ attribute }: FieldColumn, isLead: boolean): string {
   // Пара «тип і ключ» каже вид запису й номер: вужча обрізала б саме номер.
   if (attribute.pair !== undefined) return "var(--spacing-column-record)"
-  const kind = fieldKind(attribute)
-  // Головна текстова колонка ширша: вона називає запис, а сама не тягнеться.
-  return isLead && (kind === "text" || kind === "longText")
-    ? "var(--spacing-column-lead)"
-    : WIDTHS[kind]
+  const usual = WIDTHS[fieldKind(attribute)]
+  // Головна колонка називає запис текстом чи посиланням, а сама не тягнеться:
+  // 200 px обрізали б назву поруч із порожнім кінцем рядка.
+  return isLead && usual === WIDTHS.text ? "var(--spacing-column-lead)" : usual
 }
 
 /**
