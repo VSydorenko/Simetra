@@ -194,6 +194,7 @@ export {
   sqlLiteral,
   type KindKey,
 } from "./stages/model"
+export { SECRET_HASH_TABLES } from "./rights/admin-tables"
 export { roleTableJoin, sourceConditions } from "./rights/functions"
 export { rightsDomainRows } from "./rights/functions"
 export { rightsGuardNames } from "./rights/guard-names"
