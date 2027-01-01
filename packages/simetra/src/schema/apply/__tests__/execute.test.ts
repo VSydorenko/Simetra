@@ -2469,6 +2469,67 @@ describe("executePlan", () => {
         expect(log.at(-1)).toBe("ROLLBACK")
       })
 
+      // Таблиця лишила назву, а реквізити голі: кроків групи план не має
+      describe("without a single step of the group", () => {
+        const still: ExecutablePlan = {
+          ...judged,
+          steps: plan.steps,
+          group: {
+            tables: [{ ...move.tables[0]!, to: "old", computed: [] }],
+          },
+        }
+
+        it.each([
+          ["rehearse", withMode("rehearse")],
+          ["apply", applying(counted(3))],
+        ] as const)("refuses a defect on %s", async (_, o) => {
+          const { db, log } = fakeDb({ answer: answers({ empty: 1 }) })
+          const outcome = await executePlan(db, target, still, o)
+          expect(outcome).toMatchObject({
+            status: "refused",
+            diagnostics: [
+              {
+                code: "apply.promotion-rows",
+                params: { items: "empty app.old (a): 1" },
+              },
+            ],
+          })
+          expect(log).not.toContain(plan.steps[0]!.sql)
+        })
+
+        it("names an empty table as not checked and returns the losses of an apply", async () => {
+          const empty = fakeDb({
+            answer: (sql) =>
+              sql.startsWith("SELECT pg_catalog.count(*) AS rows FROM")
+                ? [{ rows: "0" }]
+                : answers()(sql),
+          })
+          expect(
+            await executePlan(empty.db, target, still, withMode("rehearse"))
+          ).toMatchObject({
+            status: "rolledBack",
+            rows: {
+              notChecked: [{ schema: "app", table: "old" }],
+              findings: [],
+            },
+            evidence: {
+              rows: [{ schema: "app", table: "old", rows: 0 }],
+              preservation: [{ schema: "app", table: "old" }],
+            },
+          })
+          const { db } = fakeDb({ answer: answers() })
+          expect(
+            await executePlan(db, target, still, applying(counted(3)))
+          ).toMatchObject({ status: "committed", losses: [] })
+          expect(
+            await executePlan(db, target, still, applying(undefined))
+          ).toMatchObject({
+            attempts: 0,
+            diagnostics: [{ code: "apply.rehearsal-required" }],
+          })
+        })
+      })
+
       it("names the table and the code when the values fail on apply, never the value", async () => {
         const { db, log } = fakeDb({
           answer: answers(),

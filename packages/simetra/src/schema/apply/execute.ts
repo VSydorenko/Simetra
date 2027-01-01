@@ -1115,30 +1115,25 @@ async function runAttempt(
     kept = keptRows(plan.group, o.mode === "rehearse")
     await keepGroupRows(tx, kept)
   }
-  if (group.length > 0) {
-    const values = group.filter((s) => s.data === "compute")
-    phase("group")
-    if (o.mode === "proof" || plan.group === null)
-      await runGroupBlock(tx, values, parse, (id) => phase("group", id))
-    else
-      judged = await judgeGroup(
-        tx,
-        {
-          move: plan.group,
-          rows: plan.groupRows!,
-          steps: values,
-          counts: unitRows,
-        },
-        o,
-        phase
-      )
-    phase("group")
-    await runGroupBlock(
+  // Група без жодного кроку (назви ті самі, реквізити голі) звіряється так
+  // само: нові правила її рядкам ставить двигун
+  const isJudged = plan.group !== null && o.mode !== "proof"
+  if (isJudged)
+    judged = await judgeGroup(
       tx,
-      group.filter((s) => s.data !== "compute"),
-      parse,
-      (id) => phase("group", id)
+      {
+        move: plan.group!,
+        rows: plan.groupRows!,
+        steps: group.filter((s) => s.data === "compute"),
+        counts: unitRows,
+      },
+      o,
+      phase
     )
+  const moving = isJudged ? group.filter((s) => s.data !== "compute") : group
+  if (moving.length > 0) {
+    phase("group")
+    await runGroupBlock(tx, moving, parse, (id) => phase("group", id))
   }
 
   // 10. Запис кроків даних — після наміру (колонка-ціль уже є) і до кроків
