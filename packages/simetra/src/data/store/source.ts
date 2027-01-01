@@ -9,6 +9,7 @@ import {
   changesFromWire,
   decodeRow,
   errorFromWire,
+  foreignFields,
   operationToWire,
   readPartToWire,
   readResultFromWire,
@@ -170,6 +171,31 @@ export const partTarget = (part: CorePart): MetadataRef | undefined => {
     default:
       return undefined
   }
+}
+
+/**
+ * Whether the order or the condition of a part names a field through references:
+ * the database joins and sorts every row under the condition for it, and the
+ * server takes at most `READ_BATCH_FOREIGN_MAX` of them in one request. Judged by
+ * the query itself, whoever asks.
+ */
+export const isForeignRead = (part: CorePart): boolean => {
+  if (part.type !== "query") return false
+  const { query } = part
+  return (
+    foreignFields(
+      {
+        ...("orderBy" in query && query.orderBy !== undefined
+          ? { orderBy: query.orderBy }
+          : {}),
+        ...("where" in query && query.where !== undefined
+          ? { where: query.where }
+          : {}),
+      },
+      // Ім'я реквізиту крапки не має: крапка — завжди шлях.
+      (name) => name.includes(".")
+    ).size > 0
+  )
 }
 
 /** The outcome of one read part, in the order of the parts asked for. */

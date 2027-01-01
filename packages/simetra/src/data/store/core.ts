@@ -48,6 +48,7 @@ import {
 } from "./rights"
 import {
   ReadLimiterClosed,
+  isForeignRead,
   partTarget,
   readKeys,
   requestOf,
@@ -1075,6 +1076,12 @@ export function createCore(options: {
     parts: readonly CorePart[],
     flight: Flight
   ): Promise<CoreReadResult> {
+    // Читання через посилання йде окремо від частини прав, а рядки з чужого
+    // запиту, старші за перший знімок, той знімок ховає: список прочитали б
+    // двічі, повним сортуванням бази щоразу. Тож воно йде слідом за знімком;
+    // збій знімка списку не тримає.
+    if (services.rights.targetState.failures === 0 && parts.some(isForeignRead))
+      await firstSnapshot()
     // Старт читання частин виклику: правило першого знімка («Втрата доступу» в
     // `docs/architecture/client-data.md`) порівнює
     // його з епохою застосування знімка.
@@ -3156,6 +3163,18 @@ export function createCore(options: {
     return true
   }
 
+  /** Кінець читання першого знімка; знімок є чи читати нікому — одразу. */
+  function firstSnapshot(): Promise<void> {
+    if (!rightsEnabled || rights !== undefined) return Promise.resolve()
+    // Політ, що стоїть, уже дасть знімок (його міг додати й перший пакет
+    // сторінки, S3): другий виклик поставив би за ним зайвий хвіст.
+    if (!inFlight(services.rights.targetState))
+      requestRightsFor(RIGHTS_UNCONFIRMED)
+    // Шлюз відмовив (закрита сесія): читання немає, чекати нічого.
+    if (!inFlight(services.rights.targetState)) return Promise.resolve()
+    return new Promise((resolve) => rightsWaiters.push(resolve))
+  }
+
   // `cause` — чому знімок потрібен: вимога чи строк такту (рядок S2).
   function requestRightsFor(cause: ReadCause) {
     if (!rightsEnabled) return
@@ -3319,16 +3338,7 @@ export function createCore(options: {
         )
     },
     requestRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
-    preloadRights() {
-      if (!rightsEnabled || rights !== undefined) return Promise.resolve()
-      // Політ, що стоїть, уже дасть знімок (його міг додати й перший пакет
-      // сторінки, S3): другий виклик поставив би за ним зайвий хвіст.
-      if (!inFlight(services.rights.targetState))
-        requestRightsFor(RIGHTS_UNCONFIRMED)
-      // Шлюз відмовив (закрита сесія): читання немає, чекати нічого.
-      if (!inFlight(services.rights.targetState)) return Promise.resolve()
-      return new Promise((resolve) => rightsWaiters.push(resolve))
-    },
+    preloadRights: firstSnapshot,
     rights: () => rights,
     serverHash(hash, parts) {
       const changed = lastHash !== undefined && hash !== lastHash

@@ -14,6 +14,8 @@ import {
   type ReadOptions,
 } from "../source"
 import type { ReadEvent } from "../source"
+import { issueTestFlight } from "../sync/flight"
+import { TEST_SITE } from "../sync/vocabulary"
 import type { ViewSpec } from "../types"
 import {
   ORG,
@@ -175,6 +177,105 @@ describe("createBatcher: the window", () => {
     expect(batcher.hasQueuedVersion()).toBe(true)
     await read
     expect(batcher.hasQueuedVersion()).toBe(false)
+  })
+})
+
+describe("createBatcher: reads through references", () => {
+  const foreign = (n: number): CorePart => ({
+    type: "query",
+    query: {
+      object: TASK_REF,
+      orderBy: [{ attribute: "client.name", direction: "asc" }],
+      limit: n,
+    },
+  })
+  const byCondition: CorePart = {
+    type: "query",
+    query: {
+      object: TASK_REF,
+      where: { attribute: "client.name", op: "eq", value: "a" },
+      limit: 9,
+    },
+  }
+
+  it("never share a request with other parts, and the others do not wait for them", async () => {
+    let free = () => {}
+    const r = recording(async (parts) => {
+      if (parts.includes(byCondition))
+        await new Promise<void>((go) => (free = go))
+      return { items: parts.map((_, i) => rowsItem(i)) }
+    })
+    const batcher = createBatcher(r.source, { sleep: SLEEP })
+    const mixed = batcher.read([query(TASK_REF, 1), byCondition])
+    await batcher.read([query(ORG_REF, 2)])
+    expect(r.calls).toEqual([
+      [query(TASK_REF, 1), query(ORG_REF, 2)],
+      [byCondition],
+    ])
+    free()
+    expect((await mixed).items).toEqual([rowsItem(0), rowsItem(0)])
+  })
+
+  it("of one call go two at a time, one request after another", async () => {
+    const waiting: (() => void)[] = []
+    const r = recording(async (parts) => {
+      await new Promise<void>((go) => waiting.push(go))
+      return { items: parts.map((_, i) => rowsItem(i)) }
+    })
+    const batcher = createBatcher(r.source, { sleep: SLEEP })
+    const read = batcher.read([1, 2, 3, 4, 5].map(foreign))
+    await settle()
+    expect(r.calls).toEqual([[foreign(1), foreign(2)]])
+    waiting[0]!()
+    await settle()
+    expect(r.calls).toHaveLength(2)
+    // Дія людини за чужою чергою не стоїть.
+    const page = batcher.read([foreign(7)])
+    await settle()
+    expect(r.calls[2]).toEqual([foreign(7)])
+    waiting[2]!()
+    await page
+    waiting[1]!()
+    await settle()
+    expect(r.calls[3]).toEqual([foreign(5)])
+    waiting[3]!()
+    expect((await read).items).toHaveLength(5)
+  })
+
+  it("the rest is not sent once its flight has nobody to write for", async () => {
+    let isValid = true
+    const r = recording((parts) => {
+      isValid = false
+      return Promise.resolve({ items: parts.map((_, i) => rowsItem(i)) })
+    })
+    const batcher = createBatcher(r.source, { sleep: SLEEP })
+    const flight = issueTestFlight(
+      { reason: "interval" },
+      { kind: "view", object: TASK, id: 1 },
+      TEST_SITE,
+      {
+        token: {
+          get valid() {
+            return isValid
+          },
+        },
+      }
+    )
+    const read = batcher.read([1, 2, 3].map(foreign), [flight, flight, flight])
+    await expect(read).rejects.toBeInstanceOf(CommandFailure)
+    expect(r.calls).toEqual([[foreign(1), foreign(2)]])
+  })
+
+  it("a refused call sends no more of its parts", async () => {
+    const r = recording(() =>
+      Promise.reject(new CommandFailure({ code: "command.invalid" }))
+    )
+    const batcher = createBatcher(r.source, { sleep: SLEEP })
+    await expect(batcher.read([1, 2, 3].map(foreign))).rejects.toBeInstanceOf(
+      CommandFailure
+    )
+    await settle()
+    expect(r.calls).toHaveLength(1)
   })
 })
 

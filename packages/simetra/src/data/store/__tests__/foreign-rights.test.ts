@@ -389,11 +389,22 @@ describe("the first snapshot of the rights", () => {
     expect(keysIn(h.core.view(spec).getSnapshot())).toEqual(range(2))
   })
 
-  it("comes with the first page: one request, nothing is read twice", async () => {
+  it("comes before the first page, in a request of its own: nothing is read twice", async () => {
     const h = stand()
     seed(h, 2)
     await open(h)
-    expect(h.fake.requests).toEqual([2])
+    expect(
+      h.fake.requestParts.map((parts) => parts.map((p) => p.type))
+    ).toEqual([["rights"], ["query"]])
+  })
+
+  it("its failure holds no page", async () => {
+    const h = stand()
+    seed(h, 2)
+    h.fake.rightsError = { code: "command.unavailable" }
+    await open(h)
+    expect(h.fake.log.filter(isPage)).toHaveLength(1)
+    expect(h.fake.rightsReads).toHaveLength(1)
   })
 
   it("narrows the page another request read before it, though only the path has a right", async () => {
@@ -401,12 +412,15 @@ describe("the first snapshot of the rights", () => {
     const objects = [deal, ...DEAL_OBJECTS_R.slice(1)]
     const h = stand({ isApart: true, objects })
     seed(h, 2)
+    // Сторінка йде до знімка, лише коли перше читання прав збійнуло.
+    h.fake.rightsError = { code: "command.unavailable" }
     h.road.stops = () => true
     const handle = h.core.view(spec)
     watch(handle)
     await settle()
     expect(h.road.waiting).toHaveLength(1)
     expect(h.fake.rightsReads).toHaveLength(1)
+    h.fake.rightsError = undefined
     await lose(h)
     h.road.waiting[0]!()
     await settle()
@@ -425,14 +439,15 @@ describe("an answer older than the first snapshot", () => {
     const h = stand({ isApart: true, objects })
     grant(h.fake, NO_COUNTRY)
     seed(h, 2)
-    h.fake.holdRights = true
-    h.core.requestRights()
-    await settle()
+    // Сторінка йде до знімка, лише коли перше читання прав збійнуло.
+    h.fake.rightsError = { code: "command.unavailable" }
     h.road.stops = () => true
     const handle = h.core.view(spec)
     watch(handle)
     await settle()
-    h.fake.releaseRights()
+    expect(h.road.waiting).toHaveLength(1)
+    h.fake.rightsError = undefined
+    h.core.requestRights()
     await settle()
     expect(h.core.rights()!.snapshot.rights).toEqual(NO_COUNTRY.rights)
     h.fake.setVisibleScopes([S, null])

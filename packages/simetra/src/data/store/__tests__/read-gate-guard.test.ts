@@ -944,6 +944,8 @@ const PLACES: readonly Group[] = [
       "readers.ts::readWindowIncluded token",
       "window.ts::fetchPage token",
       "window.ts::rereadPages token",
+      // Черга читань через посилання: решту покинутого польоту не шле.
+      "batcher.ts::createBatcher.sendInTurn token",
     ],
   },
   {

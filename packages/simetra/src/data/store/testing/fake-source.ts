@@ -53,6 +53,7 @@ import {
   HIDDEN_VALUE,
   keyColumnAttribute,
   listField,
+  READ_BATCH_FOREIGN_MAX,
   registerSource,
   type RegisterTableSource,
   sameFieldValue,
@@ -1715,6 +1716,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           for (const r of reads) r.error = options.signal!.reason
           fail(options.signal!.reason)
         })
+        // Правило сервера: понад межу відмовляє лише зайве читання.
+        let foreignReads = 0
         items.forEach((item, slot) => {
           const served = (() => {
             if (item.type !== "query") return undefined
@@ -1781,6 +1784,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
             return
           }
           const decoded = readPartFromWire<ServerReadQuery>(index, item)
+          const isSpare =
+            decoded.ok &&
+            // Назва з крапкою — шлях; суду ядра фейк не питає.
+            /"attribute":"[^"]*\./.test(JSON.stringify(decoded.value.query)) &&
+            ++foreignReads > READ_BATCH_FOREIGN_MAX
           const known = decoded.ok ? decoded.value.known : undefined
           const wire: Record<string, unknown> = { ...item.query }
           delete wire.known
@@ -1832,6 +1840,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
                       : { code: "command.stale-client" }
                   )
                 }
+                if (isSpare)
+                  throw new CommandFailure({
+                    code: "command.invalid",
+                    reason: LIMIT_REASONS.foreignReadsTooMany,
+                  })
                 const rows = execute(decoded.value.query, at)
                 return readResultToWire(
                   index,
