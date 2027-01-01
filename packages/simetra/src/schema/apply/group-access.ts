@@ -103,6 +103,8 @@ async function attempt<T>(
   } finally {
     // Відкат знімає роль, claims, межу часу й усе, що лишила функція політики
     await tx.query("ROLLBACK TO SAVEPOINT simetra_access_read")
+    // Без цього вкладеність росла б із кожним читанням і сповільнювала наступні
+    await tx.query("RELEASE SAVEPOINT simetra_access_read")
   }
 }
 
@@ -141,8 +143,10 @@ const readAs = (
     // Без права на ключ це нуль рядків, а не збій: `42501` самого читання
     // означає відмову всередині політики
     const [right] = await tx.query<{ may: boolean }>(
-      `SELECT pg_catalog.has_schema_privilege($1, 'USAGE') AND pg_catalog.bool_and(pg_catalog.has_column_privilege($2, k.name, 'SELECT')) AS may
-         FROM pg_catalog.unnest($3::pg_catalog.text[]) AS k(name)`,
+      // `CASE`: без `USAGE` на схему друга перевірка сама падає `42501`
+      `SELECT CASE WHEN pg_catalog.has_schema_privilege($1, 'USAGE') THEN
+         (SELECT pg_catalog.bool_and(pg_catalog.has_column_privilege($2, k.name, 'SELECT'))
+            FROM pg_catalog.unnest($3::pg_catalog.text[]) AS k(name)) END AS may`,
       [t.schema, t.table, t.key]
     )
     if (right?.may !== true) return { seen: new Map() }
@@ -165,7 +169,8 @@ const readAs = (
 async function readPeople(
   tx: ApplyTransaction
 ): Promise<{ id: string }[] | { failed: string }> {
-  const { table, keyColumn, providerKey } = PROVIDER_IDENTITY_SOURCES
+  const { table, keyColumn, anonymousColumn, providerKey } =
+    PROVIDER_IDENTITY_SOURCES
   const known = await attempt(tx, () =>
     tx.query<{ id: string }>(
       `SELECT subject AS id FROM ${qualified(PLATFORM_SCHEMA, IDENTITIES_TABLE)} WHERE provider = $1 ORDER BY 1`,
@@ -176,7 +181,7 @@ async function readPeople(
   return attempt(tx, async () => {
     await setLocal(tx, [{ name: "role", value: "none" }])
     return tx.query<{ id: string }>(
-      `SELECT ${quoteIdent(keyColumn)}::pg_catalog.text AS id FROM ${qualified(table.schema, table.name)} ORDER BY 1`
+      `SELECT ${quoteIdent(keyColumn)}::pg_catalog.text AS id FROM ${qualified(table.schema, table.name)}${anonymousColumn === undefined ? "" : ` WHERE ${quoteIdent(anonymousColumn)} IS NOT TRUE`} ORDER BY 1`
     )
   })
 }
@@ -240,7 +245,7 @@ export async function readRowAccess(
         )
         // Людина зазвичай бачить малу частину: без індексу кожне читання
         // перебирало б номери всієї таблиці
-        await tx.query(`CREATE INDEX ON ${numbered(i)} (key)`)
+        await tx.query(`CREATE INDEX ON ${numbered(i)} USING hash (key)`)
         await tx.query(`ANALYZE ${numbered(i)}`)
       })
       await tx.query(`GRANT SELECT ON ${numbered(i)} TO PUBLIC`)
@@ -260,6 +265,7 @@ export async function readRowAccess(
       out.set(who, readings)
     }
     await tx.query("ROLLBACK TO SAVEPOINT simetra_access")
+    await tx.query("RELEASE SAVEPOINT simetra_access")
     return out
   }
 

@@ -68,7 +68,10 @@ const value = col(8133, "value", "value", { type: "Integer" })
 
 const OLD = {
   [ct("Notice")]: adopted(8101, "Notice", [org(8111), text(8112, "title")]),
-  [ct("Paper")]: adopted(8102, "Paper", []),
+  [ct("Paper")]: {
+    ...adopted(8102, "Paper", []),
+    schema: "app",
+  },
   [ct("Rate")]: adopted(8103, "Rate", [org(8131), zone, value]),
   [ct("Broken")]: adopted(8105, "Broken", [text(8151, "note")]),
   [ct("Escape")]: adopted(8106, "Escape", []),
@@ -78,7 +81,10 @@ const NEW = {
     scope: "org",
     attributes: [text(8112, "title")],
   }),
-  [cat("Paper")]: kind(8102, "Paper", { publicRead: "anon" }),
+  [cat("Paper")]: kind(8102, "Paper", {
+    schema: "app",
+    publicRead: "anon",
+  }),
   "information-registers/Rate/Rate.meta.json": {
     id: uuid(8103),
     kind: "InformationRegister",
@@ -92,9 +98,14 @@ const NEW = {
   [cat("Broken")]: kind(8105, "Broken"),
   [cat("Escape")]: kind(8106, "Escape"),
 }
-const policy = (table: string, role: string, using: string) =>
-  `GRANT SELECT ON public.${table} TO ${role};
-CREATE POLICY ${table}_read ON public.${table} FOR SELECT TO ${role} USING (${using});`
+const policy = (
+  table: string,
+  role: string,
+  using: string,
+  schema = "public"
+) =>
+  `GRANT SELECT ON ${schema}.${table} TO ${role};
+CREATE POLICY ${table}_read ON ${schema}.${table} FOR SELECT TO ${role} USING (${using});`
 const leaveRole = (body: string) =>
   `CREATE OR REPLACE FUNCTION public.leave_role() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN ${body}; RETURN true; END $$`
 /**
@@ -127,7 +138,8 @@ const OLD_SQL: Record<string, string> = {
   "custom-tables/Paper/Paper.sql": policy(
     "old_paper",
     ANON,
-    `${claims} ->> 'sub' <> '' AND (${claims} ->> 'is_anonymous')::boolean`
+    `${claims} ->> 'sub' <> '' AND (${claims} ->> 'is_anonymous')::boolean`,
+    "app"
   ),
   "custom-tables/Rate/Rate.sql": policy("old_rate", USER, "true"),
   "custom-tables/Broken/Broken.sql": policy(
@@ -179,7 +191,7 @@ it("counts by key who gains and who loses rows, and never takes an unread table 
       url,
       `insert into old_notice select gen_random_uuid(), '${two.org}', 'old ' || n from generate_series(1, 10) n;
        insert into old_notice select gen_random_uuid(), '${one.org}', 'new ' || n from generate_series(1, 10) n;
-       insert into old_paper values ('${u(1)}'), ('${u(2)}');
+       insert into app.old_paper values ('${u(1)}'), ('${u(2)}');
        insert into old_rate values ('${u(3)}', '${one.org}', null, 1), ('${u(4)}', '${one.org}', 1, 2);
        insert into old_broken values ('${u(8)}', 'x'); insert into old_escape values ('${u(9)}')`
     )
@@ -191,7 +203,7 @@ it("counts by key who gains and who loses rows, and never takes an unread table 
           {},
           "public"
         ),
-        moved("old_paper", { id: "id" }, {}, "public"),
+        moved("old_paper", { id: "id" }, {}, "app"),
         moved(
           "old_rate",
           { org_id: "org_id", zone: "zone", value: "value" },
@@ -238,7 +250,7 @@ it("counts by key who gains and who loses rows, and never takes an unread table 
     ).toEqual([
       // Десять інших рядків замість десяти: кількість та сама
       [{ kind: "user", id: one.user }, "old_notice", 10, 10],
-      // Гранту не було: це нуль рядків, а не «не перевірено»
+      // Ні гранту, ні `USAGE` на схему не було: це нуль рядків, а не «не перевірено»
       ...[one.user, two.user]
         .sort()
         .map((id) => [{ kind: "user", id }, "old_paper", 2, 0]),

@@ -115,9 +115,10 @@ output, then apply.
 6. **Apply** with the printed `--allow` list. Each accepted loss needs its item
    `loss:<schema>.<table>.<column>`; the rehearsal itself does not ask for it.
 
-Passwords, sessions and tokens of the sign-in provider are not copied. Your own
-tables with passwords or sessions are, when the plan's boundary covers them. The
-copy never leaves this machine, and its server has no network.
+The temporary copy does not hold the passwords, sessions and tokens of the
+sign-in provider. It does hold your own tables with passwords or sessions when
+the plan's boundary covers them. It never leaves this machine, and its server has
+no network.
 
 If docker or the machine stops in the middle, the data of the copy can stay in an
 unnamed volume. Find it by its time of creation and remove it:
@@ -136,7 +137,10 @@ version and system image:
 ```bash
 pg_dumpall --roles-only --no-role-passwords -d "$TARGET" | psql -d "$COPY_SERVER"
 psql -d "$COPY_SERVER" -c 'CREATE DATABASE <copy> TEMPLATE template0 OWNER <role of the plan>'
-pg_dump -Fc -d "$TARGET" | pg_restore --exit-on-error -d "$COPY_ADMIN"
+pg_dump -Fc -d "$TARGET" \
+  --exclude-table-data='better_auth.(account|session|verification)' \
+  --exclude-table-data='agent_oauth.*' \
+  --exclude-table-data='simetra.(invitations|principal_keys)' | pg_restore --exit-on-error -d "$COPY_ADMIN"
 simetra roles --yes --database-url-env COPY_ADMIN
 simetra apply <plan> --plan-hash <hash> --rehearse --yes --copy-url-env COPY
 ```
@@ -144,11 +148,17 @@ simetra apply <plan> --plan-hash <hash> --rehearse --yes --copy-url-env COPY
 `COPY_ADMIN` is the address of the copy for a superuser of its server; run the
 first four commands as superusers. `simetra roles` adds the template the rehearsal
 builds its shadow database from; without it the rehearsal refuses. "role already
-exists" in the first command is expected. In `CREATE DATABASE`, repeat the encoding, the locale and its provider
-of the target. `COPY` in the last command is the name of a variable with an
-address that acts as the role of the plan. One answer names every mismatch of
-the copy, each with the command that fixes it; repeat the last command after the
-fixes. Dump the whole database in one `pg_dump`: a copy with fewer rows proves less.
+exists" in the first command is expected. In `CREATE DATABASE`, repeat the
+encoding, the locale and its provider of the target. `COPY` in the last command is
+the name of a variable with an address that acts as the role of the plan. One
+answer names every mismatch of the copy, each with the command that fixes it;
+repeat the last command after the fixes. Dump the whole database in one
+`pg_dump`: a copy with fewer rows proves less.
+
+The excluded rows are passwords, sessions, tokens and hashes of login keys: they
+must not leave the target, and the rehearsal does not need them. The copy still
+holds names and emails, so protect its server as the target and drop the copy
+after the rehearsal.
 
 ## Which connection to use
 
