@@ -29,7 +29,7 @@ import { constraintNames, stepId, type PlanStep } from "../steps"
 import { tableKey } from "../table-key"
 import type { EquivalenceObject } from "./equivalence"
 import { addedColumns, type RenameIntent } from "./intent"
-import { sameCheck } from "./replacements"
+import { sameLabelList } from "./replacements"
 
 /**
  * Чим покрите видалення (спека промоції §8): клас конверсії з запису,
@@ -311,7 +311,7 @@ const ADOPTED_KINDS: ReadonlySet<string> = new Set([
  * таблиці) інакше не прив'язати до таблиці одиниці. Інша модель тут зламала
  * б висновок: новий об'єкт втратив би виняток, а прийнятий — проскочив.
  * `shadow` — об'єкти еквівалентності бажаної тіні: заміна `CHECK` переліку на
- * ту саму множину міток (`sameCheck`) дозволу не просить (#1568).
+ * ту саму множину міток (`sameLabelList`) дозволу не просить (#1568).
  */
 export function adoptedReplacements(
   actions: readonly EngineAction[],
@@ -339,8 +339,9 @@ export function adoptedReplacements(
     if (ref.kind !== "constraint") return true
     return constraintNames(table).includes(ref.name)
   }
-  // `CHECK`, який бажаний стан відтворює під тим самим ім'ям тією самою
-  // гарантією, для заміни — не прийнятий: міняється лише порядок міток
+  // `CHECK` переліку, який бажаний стан відтворює під тим самим ім'ям з тією
+  // самою множиною міток, для заміни — не прийнятий. Інша форма, зокрема з
+  // дослівно тим самим текстом, лишається прийнятою
   const kept = (ref: EngineObjectRef): boolean => {
     if (ref.kind !== "constraint") return false
     const was = tables
@@ -360,7 +361,7 @@ export function adoptedReplacements(
         // Модель каталогу тримає вираз без обгортки `CHECK (…)`
         return (
           contype === "c" &&
-          sameCheck(`CHECK (${was.expression})`, def, shadow.parse)
+          sameLabelList(`CHECK (${was.expression})`, def, shadow.parse)
         )
       })
     )

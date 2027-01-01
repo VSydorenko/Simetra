@@ -1,8 +1,5 @@
 import type { SqlParser } from "simetra/compiler"
-import {
-  labelCheck,
-  sameCheck,
-} from "../../src/schema/apply/promotion/replacements"
+import { sameLabelList } from "../../src/schema/apply/promotion/replacements"
 import type {
   CatalogColumn,
   CatalogConstraint,
@@ -290,7 +287,7 @@ const sameColumns = (
 /**
  * `CHECK` переліку, у якому переставлено ті самі мітки (#1023): платформа ставить
  * їх за абеткою, а прийнята форма — у своєму порядку. Суд — той самий, що й у
- * промоції (`sameCheck`).
+ * промоції (`sameLabelList`).
  */
 function relabelled(
   accepted: CatalogShape,
@@ -308,8 +305,7 @@ function relabelled(
   return (
     before !== undefined &&
     after !== undefined &&
-    labelCheck(before, parse) !== undefined &&
-    sameCheck(before, after, parse)
+    sameLabelList(before, after, parse)
   )
 }
 

@@ -1173,7 +1173,7 @@ describe("classifyRemovals", () => {
     `CHECK ((${column} = ANY (ARRAY[${labels}])))`
   const WAS = kindCheck("'b'::text, 'a'::text")
 
-  it.each<[string, string | undefined, string]>([
+  it.each<[string, string | undefined, string, string?]>([
     [
       "the same labels in another order",
       kindCheck("'a'::text, 'b'::text"),
@@ -1186,9 +1186,16 @@ describe("classifyRemovals", () => {
       "relaxation",
     ],
     ["no such constraint", undefined, "relaxation"],
+    // Не перелік міток: і дослівно той самий текст лишається прийнятим
+    [
+      "the identical text of another form",
+      "CHECK ((qty > 0))",
+      "relaxation",
+      "CHECK ((qty > 0))",
+    ],
   ])(
     "judges an adopted value-list CHECK re-created with %s (#1568)",
-    (_, definition, cls) => {
+    (_, definition, cls, before = WAS) => {
       const actions = [
         action("ALTER TABLE app.items DROP CONSTRAINT items_k", {
           verb: "drop",
@@ -1203,14 +1210,14 @@ describe("classifyRemovals", () => {
           ],
         }),
         action(
-          `ALTER TABLE app.items ADD CONSTRAINT items_k ${definition ?? WAS}`,
+          `ALTER TABLE app.items ADD CONSTRAINT items_k ${definition ?? before}`,
           { verb: "create", produces: ["constraint:app.items.items_k"] }
         ),
       ]
       const clone = model([
         table("items", {
           // Модель каталогу тримає вираз без обгортки `CHECK (…)`
-          checks: [{ name: "items_k", expression: WAS.slice(7, -1) }],
+          checks: [{ name: "items_k", expression: before.slice(7, -1) }],
         }),
       ])
       const noReplacement = adoptedReplacements(

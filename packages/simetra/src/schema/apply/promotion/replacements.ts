@@ -845,6 +845,13 @@ export function sameCheck(a: string, b: string, parse: SqlParser): boolean {
 }
 
 /**
+ * `sameCheck` лише для переліку міток: інша форма з тим самим текстом — не
+ * «ті самі мітки», і суд про неї лишається тому, хто питає.
+ */
+export const sameLabelList = (a: string, b: string, parse: SqlParser) =>
+  labelCheck(a, parse) !== undefined && sameCheck(a, b, parse)
+
+/**
  * Еквівалентність двох об'єктів того самого виду на тій самій таблиці: рівний
  * ключ, а в `CHECK` — ще й `sameCheck`.
  */
