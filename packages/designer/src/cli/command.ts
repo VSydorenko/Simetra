@@ -366,7 +366,13 @@ function argsFor(tool: Tool): ArgsDef {
     args.rehearse = {
       type: "boolean",
       default: false,
-      description: "Run the plan and roll back; still takes the plan's locks",
+      description:
+        "Run the plan and roll back; still takes the plan's locks. A plan that moves a table group runs on a temporary copy of the database, made in Docker on this machine; the database itself is only read",
+    }
+    args["copy-url-env"] = {
+      type: "string",
+      description:
+        "With --rehearse of a table group: environment variable with the address of your own copy. Without it simetra makes the copy, and the snapshot needs a direct or session-mode connection, not a transaction-mode pooler",
     }
     args["lock-timeout-ms"] = {
       type: "string",
@@ -471,6 +477,7 @@ export function toCliArgs(
     "plan-hash": str(args["plan-hash"]),
     allow: str(args.allow),
     rehearse: args.rehearse === true,
+    "copy-url-env": str(args["copy-url-env"]),
     "dev-passwords": args["dev-passwords"] === true,
     "lock-timeout-ms": str(args["lock-timeout-ms"]),
     "statement-timeout-ms": str(args["statement-timeout-ms"]),

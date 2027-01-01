@@ -67,6 +67,12 @@ import { readMetadataDir } from "../io/metadata-dir"
 import { renderApply, renderPlan } from "../io/report"
 import { UsageError } from "../io/usage-error"
 import { fromEngine, hasErrors, loadEngine, required } from "./database-tools"
+import {
+  checkCopyEnv,
+  openRehearsalCopy,
+  type ApplyCopy,
+  type RehearsalCopy,
+} from "./rehearsal-copy"
 import { defineTool, PLANS_DIR, type RunOutcome } from "./types"
 
 /**
@@ -218,6 +224,8 @@ export interface ApplyData {
   backfills: BackfillResult[]
   /** Звіт сумісності хостів застосованого плану — той, що показав `plan`. */
   hostCompatibility: PlanArtifact["hostCompatibility"]
+  /** Лише репетиція групи: на якій копії вона йшла. */
+  copy?: ApplyCopy
   /** Лише репетиція групи. */
   rows?: ApplyRows
   /** Лише застосування групи: погоджені втрати, без значень і ключів. */
@@ -623,7 +631,7 @@ const ALLOW_ITEM = new RegExp(
 export const applyTool = defineTool({
   name: "apply",
   description:
-    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A rehearsal also builds the desired shadow and proves the resulting state with the engine on the same connection, holding the plan's locks a little longer; a successful rehearsal writes its report to plans/<from>-<to>.rehearsal.json next to the plan. Needs the plan's hash; destructive and relaxing steps need `allow` by id, drift needs `drift`, a right wider than the target gives now and scopes left without a fullAccess holder need their access: item, and a promotion needs every item the plan lists and a valid report from a rehearsal on a copy of the target with data. A table group needs it too, plus its `loss:` items.",
+    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A table group is rehearsed on a copy, and the target is only read: the copy is a temporary one, made in Docker on this machine and removed, or yours (`copyUrlEnv`). A rehearsal also proves the resulting state; a successful one writes its report to plans/<from>-<to>.rehearsal.json. Needs the plan's hash and, in `allow`, every item the plan lists. A promotion and a table group also need a valid report of a rehearsal on a copy with data, and a group its `loss:` items.",
   input: z.strictObject({
     plan: z.string().min(1).meta({
       description:
@@ -640,6 +648,10 @@ export const applyTool = defineTool({
         description: `Plan items to permit: step ids (s1, s2, …), ${DRIFT_PERMISSION}, ${PERMISSION_KINDS.flatMap((kind) => ALLOW_FORMS[kind]).join(", ")}.`,
       }),
     rehearse: z.boolean().optional(),
+    copyUrlEnv: z.string().optional().meta({
+      description:
+        "Group rehearsal only: name of the environment variable with the address of your own copy of the target.",
+    }),
     lockTimeoutMs: timeoutMs.optional(),
     statementTimeoutMs: timeoutMs.optional(),
   }),
@@ -648,7 +660,7 @@ export const applyTool = defineTool({
   data: "none",
   destructive: true,
   async run(
-    { dir, root, database },
+    { dir, root, database, env },
     input
   ): Promise<RunOutcome<ApplyData, "artifact">> {
     // 1–2. Артефакт лише з `plans/` і лише строгий
@@ -691,6 +703,17 @@ export const applyTool = defineTool({
           current: short(model.hash),
         }),
       ])
+
+    // 5a. Копія — лише для репетиції групи. Мовчки проігнорована адреса
+    // пустила б репетицію іншого плану на саму ціль
+    const groupRehearsal = input.rehearse === true && artifact.group !== null
+    if (input.copyUrlEnv !== undefined) {
+      checkCopyEnv(input.copyUrlEnv)
+      if (!groupRehearsal)
+        throw new UsageError(
+          "--copy-url-env (copyUrlEnv in MCP) does not apply here. Rule: it names your copy of the target only for the rehearsal of a plan that moves a table group. Fix: leave it out; to rehearse another plan on a copy, put the address of the copy in the variable of the database itself (--database-url-env). Nothing changed."
+        )
+    }
 
     // 6. Дозволи — до підключення: відмова не відкриває пулу запису
     const allow = input.allow ?? []
@@ -764,8 +787,21 @@ export const applyTool = defineTool({
       runtimeCatalog: buildRuntimeCatalog(model),
       timeouts,
     }
+    // 7a. Група на самій цілі не репетирує: далі «база» — це копія
+    let copy: RehearsalCopy | undefined
+    if (groupRehearsal) {
+      const opened = await openRehearsalCopy({
+        database: required(database),
+        env,
+        artifact,
+        copyUrlEnv: input.copyUrlEnv,
+      })
+      if (!opened.ok) return refusedWith(opened.diagnostics)
+      copy = opened.copy
+    }
+    const warnings = copy?.warnings ?? []
     const executed = await withDatabase(
-      required(database),
+      copy?.resource ?? required(database),
       "apply",
       async (db): Promise<ApplyRun> => {
         if (input.rehearse !== true)
@@ -827,24 +863,34 @@ export const applyTool = defineTool({
           shadow: shadow.diagnostics,
         }
       }
-    )
-    if (!executed.ok) return refusedWith(failureDiagnostics(executed))
+    ).finally(() => copy?.close())
+    if (!executed.ok)
+      return refusedWith([...warnings, ...failureDiagnostics(executed)])
     if ("shadowFailed" in executed.value)
-      return refusedWith(executed.value.shadowFailed.map(fromEngine))
+      return refusedWith([
+        ...warnings,
+        ...executed.value.shadowFailed.map(fromEngine),
+      ])
     if ("rolesRefused" in executed.value)
-      return refusedWith(executed.value.rolesRefused.map(fromEngine))
+      return refusedWith([
+        ...warnings,
+        ...executed.value.rolesRefused.map(fromEngine),
+      ])
     const outcome = executed.value.outcome
     // Діагностики тіні — у результаті, як у плані: невидалена тінь
     // (`engine.shadow-drop-failed`) не губиться між тінню й виконанням
     const diagnostics = [
-      ...(executed.value.shadow ?? []),
-      ...outcome.diagnostics,
-    ].map(fromEngine)
+      ...warnings,
+      ...[...(executed.value.shadow ?? []), ...outcome.diagnostics].map(
+        fromEngine
+      ),
+    ]
     const ok = !hasErrors(diagnostics)
     const judged =
       outcome.status !== "committed" && outcome.rows !== undefined
         ? { rows: applyRows(artifact, outcome.rows) }
         : {}
+    const onCopy = copy === undefined ? {} : { copy: copy.about }
     switch (outcome.status) {
       case "committed":
         return {
@@ -893,6 +939,7 @@ export const applyTool = defineTool({
               }
             }),
             hostCompatibility: artifact.hostCompatibility,
+            ...onCopy,
             ...judged,
           },
           artifacts: ok
@@ -921,6 +968,7 @@ export const applyTool = defineTool({
                   report: null,
                   backfills: [],
                   hostCompatibility: artifact.hostCompatibility,
+                  ...onCopy,
                   ...judged,
                 },
               }),
