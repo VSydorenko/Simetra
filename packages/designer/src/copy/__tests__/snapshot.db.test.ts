@@ -26,7 +26,6 @@ import {
 } from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
 import { asSuperuser, dropRoles, query } from "../../__tests__/support/db"
 import {
-  dbs,
   EMPTY,
   establish,
   inTarget,
@@ -141,6 +140,11 @@ const setup = (database: string) => `
   insert into better_auth."user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
     values ('${UNUSED_PERSON}', 'Hidden Unused', 'unused@example.test', true, now(), now());
   alter table better_auth."user" enable trigger user;
+
+  insert into better_auth.account (id, "accountId", "providerId", "userId", password, "updatedAt")
+    values (gen_random_uuid(), 'x', 'credential', '${PERSON}', 'hidden password', now());
+  insert into better_auth.session (id, token, "userId", "expiresAt", "updatedAt")
+    values (gen_random_uuid(), 'hidden token', '${PERSON}', now(), now());
 
   create schema hooks authorization simetra_owner;
   create table hooks.calls (at timestamptz);
@@ -324,7 +328,6 @@ const copyOf = (url: string, labels: Record<string, string>) =>
   copyTarget({
     target: url,
     scope: artifact.scope,
-    reader: dbs.reader,
     writer,
     labels,
   })
@@ -341,11 +344,11 @@ const refusalOf = (copy: Promise<TargetCopy>) =>
   )
 
 it("copies the form, the rows of the boundary and keys of people, and the plan on the copy is the same", async () => {
-  // Питання про пулер, межі замків і сам знімок уже позаду: рядок, доданий
-  // перед `pg_dump`, належить пізнішому стану цілі
+  // Друге з'єднання — перший `pg_dump`: знімок уже взято, тож рядок, доданий
+  // зараз, належить пізнішому стану цілі
   const remote = await remoteTarget({
     onConnection: async (n) => {
-      if (n === 4)
+      if (n === 2)
         await query(
           su,
           "insert into public.extra (id, note) values (7, 'late')"
@@ -572,7 +575,6 @@ it("copies no rows when the boundary has no tables", async () => {
     const copy = await copyTarget({
       target: withDatabase(testOwnerLoginUrl(), url),
       scope: { schemas: ["shop"] },
-      reader: dbs.reader,
       writer,
       labels: labelled().labels,
     })

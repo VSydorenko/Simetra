@@ -7,9 +7,8 @@ import { copyTarget } from "../snapshot"
 await copyTarget({
   ...(JSON.parse(process.argv[2]!) as Omit<
     Parameters<typeof copyTarget>[0],
-    "reader" | "writer"
+    "writer"
   >),
-  reader: createApplyDatabase({ readOnly: true }),
   writer: createApplyDatabase({ readOnly: false }),
 })
 process.stdout.write("copied\n")

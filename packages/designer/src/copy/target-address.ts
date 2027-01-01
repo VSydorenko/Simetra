@@ -2,7 +2,8 @@
 // designer ходить до цілі: другий розбір дав би інший хост, роль чи TLS.
 import type { NetConnectOpts } from "node:net"
 import { getCACertificates } from "node:tls"
-import pg from "pg"
+import type pg from "pg"
+import { parse } from "pg-connection-string"
 import { CopyServerRefused } from "./server"
 
 /** Параметри, дію яких несуть поля клієнта `pg` або рядки нижче. */
@@ -20,15 +21,14 @@ const PARAMETERS: ReadonlySet<string> = new Set([
   "sslnegotiation",
   "uselibpqcompat",
   "channel_binding",
-  // На знімок не діють
+  // Дає сам розбирач або на знімок не діють
+  "database",
+  "client_encoding",
   "application_name",
   "connect_timeout",
 ])
 /** Параметри, які `libpq` читає під тією самою назвою. */
 const PASSED = ["sslnegotiation", "channel_binding"]
-
-/** Один збіг нічого не доводить, а різний процес видно вже за кілька питань. */
-const POOLER_QUESTIONS = 5
 
 export type Tls =
   | boolean
@@ -54,36 +54,25 @@ export interface TargetAddress {
 }
 
 /**
- * Reads the address of the target and connects to it once: refuses a parameter
- * it cannot pass on and a transaction-mode pooler. Nothing else may run on the
- * target before it.
+ * Reads the parameters of an address as `pg` does and refuses one that the
+ * snapshot cannot pass on.
  */
-export async function targetAddress(
-  url: string,
-  directory: string
-): Promise<TargetAddress> {
-  const query = new URL(url, "postgres://base").searchParams
-  for (const parameter of query.keys())
-    if (!PARAMETERS.has(parameter))
+export function addressParameters(
+  url: string
+): Readonly<Record<string, unknown>> {
+  const parameters = readable(() => parse(url))
+  for (const [parameter, value] of Object.entries(parameters))
+    if (!PARAMETERS.has(parameter) && value !== undefined && value !== null)
       throw new CopyServerRefused("apply.copy-address-parameter", { parameter })
-  const client = new pg.Client({ connectionString: url })
-  // Обрив дійде до виклику через запит, а необроблена подія зняла б процес
-  client.on("error", () => undefined)
-  try {
-    await client.connect()
-    const processes = new Set<unknown>()
-    // Поза транзакцією: у ній пулер тримав би одне з'єднання
-    for (let i = 0; i < POOLER_QUESTIONS; i++) {
-      const { rows } = await client.query<{ pid: number }>(
-        "SELECT pg_catalog.pg_backend_pid() AS pid"
-      )
-      processes.add(rows[0]?.pid)
-    }
-    if (processes.size > 1) throw new CopyServerRefused("apply.copy-pooler")
-  } finally {
-    await client.end().catch(() => undefined)
-  }
+  return parameters
+}
 
+/** The target that `client` is connected to, for a tool in the container. */
+export function targetAddress(
+  client: pg.Client,
+  parameters: Readonly<Record<string, unknown>>,
+  directory: string
+): TargetAddress {
   const { host, port } = client
   const socket = host.startsWith("/")
   const tls = tlsService(client.ssl as Tls, directory)
@@ -105,8 +94,8 @@ export async function targetAddress(
       gssencmode: "disable",
       ...Object.fromEntries(
         PASSED.flatMap((name) => {
-          const value = query.get(name)
-          return value === null ? [] : [[name, value]]
+          const value = parameters[name]
+          return typeof value === "string" ? [[name, value]] : []
         })
       ),
       ...tls.service,
@@ -146,5 +135,26 @@ export function tlsService(
       ),
     },
     files,
+  }
+}
+
+/** Код Node, TLS чи SQLSTATE: стала, у якій немає нічого з адреси. */
+export function codeOf(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === "string" && /^[A-Z0-9_]+$/.test(code)
+    ? code
+    : undefined
+}
+
+/** Розбір адреси: помилка розбирача несе саму адресу чи шлях файла з неї. */
+export function readable<T>(read: () => T): T {
+  try {
+    return read()
+  } catch (error) {
+    const reason = codeOf(error)
+    throw new CopyServerRefused(
+      "apply.copy-address-invalid",
+      reason === undefined ? {} : { reason }
+    )
   }
 }

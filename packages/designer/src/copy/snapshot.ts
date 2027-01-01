@@ -7,7 +7,6 @@ import pg from "pg"
 import type { DiagnosticParams } from "simetra/compiler"
 import { PROVIDER_SCHEMAS, quoteIdent } from "simetra/model"
 import {
-  ApplyConnectionLost,
   ApplyDbError,
   differingServerFacts,
   ENGINE_SESSION_TIMEOUTS,
@@ -19,19 +18,15 @@ import {
   type EngineScope,
   type ServerFacts,
 } from "simetra/schema"
-import {
-  CopyServerRefused,
-  startCopyServer,
-  type CopyServer,
-  type LockLimits,
-} from "./server"
-import { targetAddress, type TargetAddress } from "./target-address"
-import { readTarget, type TargetCatalog } from "./target-catalog"
+import { CopyServerRefused, startCopyServer, type CopyServer } from "./server"
+import { codeOf } from "./target-address"
+import { readLimits, readTarget, type TargetCatalog } from "./target-catalog"
+import { openTarget, type TargetSession } from "./target-session"
 
 /** Довше ціль мовчить, лише коли з'єднання мертве чи замок не віддають. */
-const STALL_MS = 60_000
-/** Частіше за межу простою звичайного балансувальника. */
-const KEEPALIVE_MS = 30_000
+const IDLE_MS = 60_000
+
+const SQLSTATE = /^(?!E[A-Z]+$)[0-9A-Z]{5}$/
 
 /** Пам'ять контейнера: на диск ні пароль, ні текст застосунку не йде. */
 const FILES = "/dev/shm/snapshot"
@@ -66,74 +61,77 @@ export interface TargetCopy {
  * Copies the target into a temporary server on this machine: the form of the
  * whole database, rows of the plan boundary, of the platform schema and of the
  * tables they reference, and keys instead of people. Only reads the target.
- * Throws {@link CopyServerRefused}; nothing of the copy is left then. `signal`
- * stops the work until the copy is ready.
+ * Throws only {@link CopyServerRefused}, which holds nothing of the address;
+ * nothing of the copy is left then. A target silent for `idleMs` ends the work.
+ * `signal` stops it until the copy is ready and throws the abort reason.
  */
 export async function copyTarget(o: {
   target: string
   scope: EngineScope
-  reader: ApplyDatabase
   writer: ApplyDatabase
   labels?: Readonly<Record<string, string>>
+  idleMs?: number
   signal?: AbortSignal
 }): Promise<TargetCopy> {
-  const { reader, signal } = o
-  const target = { url: o.target }
-  const address = await targetAddress(o.target, FILES)
-  const lockLimits = await reader.transaction(target, "rollback", readLimits)
-  const server = await startCopyServer({
-    lockLimits,
-    labels: o.labels,
+  const { signal, idleMs = IDLE_MS } = o
+  const session = await openTarget(o.target, {
+    idleMs,
+    directory: FILES,
     signal,
   })
+  const { tx } = session
+  let step = "read the catalog"
   try {
-    return await reader.transaction(target, "rollback", async (tx) => {
-      // Порт відкриває `READ COMMITTED`, а до першого запиту це ще змінне
-      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    await tx.query("BEGIN READ ONLY")
+    const lockLimits = await readLimits(tx)
+    // Образ може тягтися довго, а відкрита транзакція заважала б цілі
+    await tx.query("ROLLBACK")
+    const server = await startCopyServer({
+      lockLimits,
+      labels: o.labels,
+      signal,
+    })
+    try {
+      await tx.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
       for (const timeout of ENGINE_SESSION_TIMEOUTS)
         await tx.query(`SET LOCAL ${timeout} = 0`)
       // Каталог пише повні назви лише для схем поза шляхом пошуку
       await tx.query("SET LOCAL search_path = pg_catalog, pg_temp")
-      const facts = await readTarget(tx, o.scope)
-      // Доки йдуть рядки, ця транзакція мовчить, а її знімок ще потрібен
-      const beat = setInterval(
-        () => void tx.query("SELECT 1").catch(() => undefined),
-        KEEPALIVE_MS
+      const catalog = await readTarget(tx, o.scope)
+      step = "restore"
+      return await restore(
+        { server, session, writer: o.writer, idleMs, signal },
+        catalog
       )
-      try {
-        return await restore(
-          { server, address, writer: o.writer, signal },
-          facts
-        )
-      } finally {
-        clearInterval(beat)
-      }
-    })
+    } catch (error) {
+      // До з'єднання з ціллю: копія з даними людей не чекає на мережу
+      await server.close()
+      throw error
+    }
   } catch (error) {
-    await server.close()
-    throw error
+    signal?.throwIfAborted()
+    if (error instanceof CopyServerRefused) throw error
+    const code = codeOf(error)
+    throw refused(step, "", new Set(), {
+      sqlstate: code !== undefined && SQLSTATE.test(code) ? code : undefined,
+      seconds: session.stalled() ? idleMs / 1000 : undefined,
+    })
+  } finally {
+    session.destroy()
   }
-}
-
-async function readLimits(tx: ApplyTransaction): Promise<LockLimits> {
-  const [limits] = await tx.query<LockLimits>(
-    `SELECT pg_catalog.current_setting('max_locks_per_transaction')::int AS max_locks_per_transaction,
-            pg_catalog.current_setting('max_connections')::int AS max_connections,
-            pg_catalog.current_setting('max_prepared_transactions')::int AS max_prepared_transactions`
-  )
-  return limits!
 }
 
 async function restore(
   o: {
     server: CopyServer
-    address: TargetAddress
+    session: TargetSession
     writer: ApplyDatabase
+    idleMs: number
     signal?: AbortSignal
   },
   target: TargetCatalog
 ): Promise<TargetCopy> {
-  const { server, writer, signal } = o
+  const { server, session, writer, idleMs, signal } = o
   const { database, names } = target
   const on = (name: string) => {
     const url = new URL(server.adminUrl)
@@ -171,22 +169,27 @@ async function restore(
       { input, signal }
     )
     if (result.code !== 0)
-      throw failure(step, result.stderr, names, stalled?.() === true)
+      throw failure(
+        step,
+        result.stderr,
+        names,
+        stalled?.() === true ? idleMs / 1000 : undefined
+      )
     return result.stdout
   }
   const put = (name: string, content: string) =>
     run("files", `mkdir -p ${FILES}; cat >${FILES}/${name}`, { input: content })
   /** Крок, що читає ціль: власний прохід і межа мовчання. */
   const dump = async (step: string, script: string) => {
-    const passage = await server.openPassage(o.address.net, {
-      idleMs: STALL_MS,
-    })
+    const passage = await server
+      .openPassage(session.address.net, { idleMs })
+      .catch((error: unknown) => Promise.reject(ownFailure(step, error, names)))
     try {
       const { password } = new URL(server.adminUrl)
       await put(
         "service",
         service("target", {
-          ...o.address.service,
+          ...session.address.service,
           port: String(passage.port),
         }) +
           service("copy", {
@@ -261,7 +264,7 @@ async function restore(
     ...target.identityRights,
   ])
 
-  for (const [name, content] of Object.entries(o.address.files))
+  for (const [name, content] of Object.entries(session.address.files))
     await put(name, content)
   const from = `${SERVICE} pg_dump -d service=target --snapshot=${pg.escapeLiteral(target.snapshot)}`
   // Форма — файлом: її зміст треба відсіяти, а відновити двома частинами, між
@@ -310,6 +313,8 @@ async function restore(
       `${from} --data-only --strict-names --filter=${FILES}/tables | ${PSQL}`
     )
   }
+  // Далі ціль не потрібна, а відкрита транзакція тримала б її прибирання
+  await session.end()
   // Люди — до ключів, що на них посилаються, і до тригерів, що діяли б на них
   await all("keys of people", target.people)
   await all("triggers of the table of people", target.triggers)
@@ -401,15 +406,16 @@ const service = (
     "",
   ].join("\n")
 
-/** Збій запиту самого designer; помилка програми летить як є. */
+/** Збій кроку самого designer: текст помилки далі не йде. */
 function ownFailure(
   step: string,
   error: unknown,
   names: ReadonlySet<string>
-): unknown {
-  if (error instanceof ApplyDbError)
-    return refused(step, error.message, names, { sqlstate: error.sqlstate })
-  return error instanceof ApplyConnectionLost ? refused(step, "", names) : error
+): CopyServerRefused {
+  if (error instanceof CopyServerRefused) return error
+  return error instanceof ApplyDbError
+    ? refused(step, error.message, names, { sqlstate: error.sqlstate })
+    : refused(step, "", names)
 }
 
 /**
@@ -421,11 +427,11 @@ export function failure(
   step: string,
   stderr: string,
   names: ReadonlySet<string>,
-  stalled = false
+  seconds?: number
 ): CopyServerRefused {
   return refused(step, stderr, names, {
     sqlstate: /^(?:psql:\S+ )?ERROR: {2}([0-9A-Z]{5}): /m.exec(stderr)?.[1],
-    ...(stalled ? { seconds: STALL_MS / 1000 } : {}),
+    seconds,
   })
 }
 

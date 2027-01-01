@@ -3822,6 +3822,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `The temporary Postgres server for the copy of the target did not start: ${p.exitCode === undefined ? `it accepted no connection in ${p.seconds} s` : `its container ended with exit code ${p.exitCode}`}`,
     hint: `Nothing was written, and the container is removed. The usual cause is a lack of disk space or memory for Docker: check them with \`docker system df\` and \`docker info\`, free some, then rehearse again${OWN_COPY_HINT}`,
   },
+  "apply.copy-address-invalid": {
+    message: (p) =>
+      `The address of the target cannot be read${p.reason === undefined ? "" : ` (${p.reason})`}. It must be a connection URL that the other commands accept; its text is withheld, because it can hold the password`,
+    hint: `Nothing was written and no connection was opened. Percent-encode special characters of the user and the password (\`/\` is \`%2F\`, \`@\` is \`%40\`), check that the certificate files it names exist, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-target-unreachable": {
+    message: (p) =>
+      `The snapshot for the copy could not connect to the target${p.seconds === undefined ? "" : `: it was silent for ${p.seconds} s`}${p.reason === undefined ? "" : ` (${p.reason})`}. A copy starts only after one plain connection works`,
+    hint: `Nothing was written, and no copy was started. Check that the host, the port, the user, the password and the TLS settings of the address let in an ordinary client from this machine, then rehearse again${OWN_COPY_HINT}`,
+  },
   "apply.copy-address-parameter": {
     message: (p) =>
       `The address of the target has the parameter ${p.parameter}, which the snapshot for the copy cannot pass on: it takes only parameters whose effect on pg_dump is known`,

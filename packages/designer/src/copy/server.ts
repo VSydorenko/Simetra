@@ -266,6 +266,12 @@ export async function startCopyServer(o: {
           noDelay: true,
         })
         track(socket)
+        // До з'єднання: мовчати може й воно
+        let stalled = false
+        socket.setTimeout(idleMs, () => {
+          stalled = true
+          socket.destroy()
+        })
         await new Promise<void>((resolve, reject) => {
           socket.once("connect", resolve)
           socket.once("error", reject)
@@ -286,11 +292,6 @@ export async function startCopyServer(o: {
           relay.once("close", () => reject(new Error(PASSAGE_FAILED)))
         })
         joinRelay(socket, relay)
-        let stalled = false
-        socket.setTimeout(idleMs, () => {
-          stalled = true
-          socket.destroy()
-        })
         return {
           port: await port,
           stalled: () => stalled,
