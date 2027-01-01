@@ -581,7 +581,7 @@ describe("classifySteps of rules the group already lists", () => {
       "relaxation",
     ],
     ["lost data", one(NOT_NULL, { dataLoss: true }), "destructive"],
-  ])("%s → %s", (_name, actions, cls) => {
+  ])("%s", (_name, actions, cls) => {
     expect(
       classifySteps(actions, UNIQUE, parse, 0, { judged }).map((s) => s.class)
     ).toEqual([cls])
