@@ -11,7 +11,7 @@ import {
   readResultFromWire,
   readResultToWire,
 } from "../mapping"
-import type { Filter, ReadQuery, ReadQueryValue } from "../read"
+import type { ObjectFilter, ReadQuery, ReadQueryValue } from "../read"
 import { WireDecodeError, WireEncodeError } from "../wire"
 import { catalogEntry, catalogEntryAttribute } from "./entries"
 
@@ -77,15 +77,17 @@ const toWire = (query: ReadQuery) => {
 }
 
 describe("a path through references in the query of a list and a count", () => {
-  const conditions = (big: unknown, grade: string, name: string) =>
-    ({
-      and: [
-        { attribute: name, op: "isHidden" },
-        { attribute: "client.big", op: "in", value: [big, null] },
-        { not: { attribute: "client.grade", op: "eq", value: grade } },
-      ],
-      // `isHidden` є лише в умові списку (`ObjectFilter`), не в типі запиту.
-    }) as unknown as Filter
+  const conditions = (
+    big: unknown,
+    grade: string,
+    name: string
+  ): ObjectFilter => ({
+    and: [
+      { attribute: name, op: "isHidden" },
+      { attribute: "client.big", op: "in", value: [big, null] },
+      { not: { attribute: "client.grade", op: "eq", value: grade } },
+    ],
+  })
 
   it.each<[string, ReadQuery, object]>([
     [
@@ -192,7 +194,7 @@ describe("a path through references in the query of a list and a count", () => {
   })
 
   it.each<[string, object]>([
-    ["groups", { groupBy: [{ attribute: TITLE.replace("/", "/x") }] }],
+    ["groups", { groupBy: [{ attribute: BIG }] }],
     [
       "the condition of groups",
       { groupBy: [], where: { attribute: BIG, op: "isNull" } },
