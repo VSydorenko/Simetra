@@ -123,6 +123,7 @@ describe("reparsedPrint", () => {
     ["a dollar-quoted text", "$a$ (ARRAY[1])::text[] $b$ ' $a$"],
     ["open brackets", "((ARRAY['a'::text])::text[]"],
     ["crossed brackets", "(ARRAY['a'::text, (b])::text[])"],
+    ["a bracket closed by another one", "((ARRAY['a'::text])::text[] || f(x])"],
     ["a nested comment", "/* /* ' */ */ (ARRAY['a'::text])::text[]"],
   ])("leaves the text as it is: %s", (_, text) => {
     expect(reparsedPrint(text)).toBe(text)
