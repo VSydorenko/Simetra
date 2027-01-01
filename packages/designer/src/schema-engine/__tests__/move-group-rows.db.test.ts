@@ -21,6 +21,7 @@ import { query } from "../../__tests__/support/db"
 import {
   codes,
   compiled,
+  dbs,
   EMPTY,
   establish,
   inTarget,
@@ -278,12 +279,33 @@ it("names every row the desired state would refuse, and the query for a person g
     const empty = fromFile(await planGroup(url, after, group))
     await query(url, ITEMS)
     // Планових відмов за рядками немає: усі вади називає один список
-    const outcome = await planGroup(url, after, group)
+    const onCopy = new Set<string>()
+    const outcome = await planGroup(url, after, group, dbs.reader, {
+      statement: (t, sql) => dbs.scratch.statement(t, sql),
+      transaction: (t, end, fn) =>
+        dbs.scratch.transaction(t, end, (tx) =>
+          fn({
+            query: (sql, values) => {
+              onCopy.add(sql)
+              return tx.query(sql, values)
+            },
+            extract: (...args) => tx.extract(...args),
+          })
+        ),
+    })
     expect(codes(outcome)).toEqual(["plan.schema-only-proof"])
     const artifact = fromFile(outcome)
     const rows = artifact.groupRows!
     expect(artifact.contentHash).toBe(empty.contentHash)
     expect(rows).toEqual(empty.groupRows)
+    // Негодящий запит мусить упасти на плані: копія доказу виконала кожен
+    const queries = [
+      ...rows.byRow,
+      ...rows.checks.flatMap((c) =>
+        c.rest === null ? [c.sql] : [c.sql, c.rest]
+      ),
+    ]
+    expect(queries.filter((sql) => !onCopy.has(sql))).toEqual([])
     const steps = artifact.steps
       .filter((s) => s.data === "compute")
       .map((s) => s.sql)

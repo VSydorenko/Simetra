@@ -67,11 +67,19 @@ export const planGroup = (
   url: string,
   after: CompiledModel,
   tables: GroupTableDescription[],
-  reader: ApplyDatabase = dbs.reader
+  reader: ApplyDatabase = dbs.reader,
+  scratch: ApplyDatabase = dbs.scratch
 ): Promise<PlanOutcome> =>
-  buildPlan(engine, { ...dbs, reader }, after, { target: { url } }, [], {
-    tables,
-  } satisfies GroupDescription)
+  buildPlan(
+    engine,
+    { ...dbs, reader, scratch },
+    after,
+    { target: { url } },
+    [],
+    {
+      tables,
+    } satisfies GroupDescription
+  )
 
 const base = (artifact: PlanArtifact, model: CompiledModel) => ({
   planHash: artifact.planHash,
