@@ -163,9 +163,12 @@ const REPLACEMENT_SHAPES = {
    * регістрів вид такого ключа не дає — відома відмова. Те саме порівняння
    * тримає й гейт плану класу `property` (`propertyReproductions`).
    */
-  equivalent: (adopted: EquivalenceObject, c: Pick<Context, "shadow">) =>
+  equivalent: (
+    adopted: EquivalenceObject,
+    c: Pick<Context, "shadow" | "parse">
+  ) =>
     sameTable(c.shadow, adopted).some(
-      (s) => s.kind === adopted.kind && s.key === adopted.key
+      (s) => s.kind === adopted.kind && sameEquivalence(adopted, s, c.parse)
     ),
   /**
    * «Індекс на FK» та інші індекси, яких вид не відтворює еквівалентно
@@ -370,9 +373,11 @@ export function platformReplacements(p: {
     if (s.of === "other") return REPLACEMENT_SHAPES.none()
     const { adopted } = s
     if (isForeignKey(adopted)) return REPLACEMENT_SHAPES.foreignKey(adopted, c)
-    const column = isCheck(adopted)
-      ? valueListColumn(definition(adopted), parse)
+    const list = isCheck(adopted)
+      ? labelCheck(definition(adopted), parse)
       : undefined
+    // Масив `<@` рядком §9.2 не є: його судить ключ еквівалентності
+    const column = list?.form === "scalar" ? list.column : undefined
     return column !== undefined
       ? REPLACEMENT_SHAPES.valueList(adopted, column, c)
       : REPLACEMENT_SHAPES.equivalent(adopted, c) ||
@@ -517,7 +522,7 @@ export function propertyReproductions(p: {
   shadowEquivalence: readonly EquivalenceObject[]
   parse: SqlParser
 }): EngineDiagnostic[] {
-  const c = { shadow: p.shadowEquivalence }
+  const c = { shadow: p.shadowEquivalence, parse: p.parse }
   const refusals: EngineDiagnostic[] = []
   for (const conversion of p.record.conversions) {
     if (conversion.class !== "property") continue
@@ -760,32 +765,96 @@ function sameForeignKey(was: ConstraintNode, now: ConstraintNode): boolean {
 }
 
 /**
- * Колонка переліку значень `CHECK` — лише вузькі форми (спека промоції §9.2): `col IN (…)` і
- * `col = ANY (ARRAY[…])` з літералами, зокрема з приведенням типу. Приведення
- * колонки (`(col)::text`) Postgres сам дописує для `varchar`, тож воно теж
- * допускається. Інша форма — `undefined`: діє ключ еквівалентності.
+ * `CHECK` переліку міток: колонка й множина міток. Порядок міток у тексті
+ * обмеження значення не має (платформа ставить їх за абеткою, прийнята
+ * таблиця — як записав автор), тож зміна лише порядку гарантії не послаблює.
  */
-function valueListColumn(def: string, parse: SqlParser): string | undefined {
-  const node = constraintNode(def, parse)
-  const expr = node?.contype === "CONSTR_CHECK" ? node.raw_expr : undefined
-  if (expr === undefined || !("A_Expr" in expr)) return undefined
-  const { kind, name, lexpr, rexpr } = expr.A_Expr
-  if (strings(name).join(".") !== "=") return undefined
-  const column = lexpr === undefined ? undefined : columnOf(lexpr)
-  if (column === undefined || rexpr === undefined) return undefined
-  if (kind === "AEXPR_IN")
-    return "List" in rexpr && literals(rexpr.List.items) ? column : undefined
-  if (kind !== "AEXPR_OP_ANY") return undefined
-  const array = uncast(rexpr)
-  return "A_ArrayExpr" in array && literals(array.A_ArrayExpr.elements)
-    ? column
-    : undefined
+export interface LabelCheck {
+  /** `IN` чи `= ANY` — скаляр; `<@` — масив. */
+  form: "scalar" | "array"
+  /** Колонка; у пари — колонка типу, мітки якої й перелічено. */
+  column: string
+  /** Константи дерева без місць у тексті: рівні — та сама константа. */
+  labels: ReadonlySet<string>
+  /** Решта обмеження, крім виразу (`NOT VALID`, `NO INHERIT`). */
+  rest: string
 }
 
-const uncast = (node: Node): Node =>
-  "TypeCast" in node && node.TypeCast.arg !== undefined
-    ? node.TypeCast.arg
-    : node
+/**
+ * Перелік міток із `pg_get_constraintdef` — лише вузькі форми (спека промоції
+ * §9.2): `col IN (…)`, `col = ANY (ARRAY[…])` і `col <@ ARRAY[…]` з
+ * літералами. Знімаються тільки приведення, що значення мітки не міняють (до
+ * `text` і `varchar` без довжини, а з масиву — до `text[]` і `varchar[]`):
+ * `'abc'::varchar(2)` допускає `ab`, а не `abc`. Приведення колонки
+ * `(col)::text` Postgres сам дописує для `varchar`. Інша форма — `undefined`.
+ */
+export function labelCheck(
+  def: string,
+  parse: SqlParser
+): LabelCheck | undefined {
+  const node = constraintNode(def, parse)
+  if (node?.contype !== "CONSTR_CHECK") return undefined
+  const { raw_expr: expr, ...rest } = node
+  if (expr === undefined || !("A_Expr" in expr)) return undefined
+  const { kind, name, lexpr, rexpr } = expr.A_Expr
+  if (lexpr === undefined || rexpr === undefined) return undefined
+  const column = columnOf(lexpr)
+  if (column === undefined) return undefined
+  const operator = strings(name).join(".")
+  let form: LabelCheck["form"]
+  let items: readonly Node[] | undefined
+  if (operator === "=" && kind === "AEXPR_IN") {
+    form = "scalar"
+    items = "List" in rexpr ? rexpr.List.items : undefined
+  } else if (
+    (operator === "=" && kind === "AEXPR_OP_ANY") ||
+    (operator === "<@" && kind === "AEXPR_OP")
+  ) {
+    form = operator === "=" ? "scalar" : "array"
+    const array = unlabelled(rexpr, 1)
+    items = "A_ArrayExpr" in array ? array.A_ArrayExpr.elements : undefined
+  } else return undefined
+  const labels = constants(items)
+  return labels === undefined
+    ? undefined
+    : {
+        form,
+        column,
+        labels,
+        rest: JSON.stringify(withoutLocations(rest)),
+      }
+}
+
+/**
+ * Чи два визначення `CHECK` — та сама гарантія: той самий текст або перелік
+ * тієї самої множини міток тієї самої колонки в тій самій формі.
+ */
+export function sameCheck(a: string, b: string, parse: SqlParser): boolean {
+  if (a === b) return true
+  const x = labelCheck(a, parse)
+  const y = labelCheck(b, parse)
+  return (
+    x !== undefined &&
+    y !== undefined &&
+    x.form === y.form &&
+    x.column === y.column &&
+    x.rest === y.rest &&
+    x.labels.size === y.labels.size &&
+    [...x.labels].every((label) => y.labels.has(label))
+  )
+}
+
+/**
+ * Еквівалентність двох об'єктів того самого виду на тій самій таблиці: рівний
+ * ключ, а в `CHECK` — ще й `sameCheck`.
+ */
+export const sameEquivalence = (
+  a: EquivalenceObject,
+  b: EquivalenceObject,
+  parse: SqlParser
+): boolean =>
+  a.key === b.key ||
+  (isCheck(a) && isCheck(b) && sameCheck(definition(a), definition(b), parse))
 
 /**
  * Колонка лівої частини. Знімається лише приведення до `text` — те, що
@@ -807,24 +876,47 @@ function columnOf(node: Node): string | undefined {
 type TypeCastNode = Extract<Node, { TypeCast: unknown }>["TypeCast"]
 
 /** `(…)::text` чи `(…)::pg_catalog.text` без модифікаторів і масиву. */
-function textCast(cast: TypeCastNode): boolean {
+const textCast = (cast: TypeCastNode): boolean => plainCast(cast, ["text"], 0)
+
+/** Приведення до одного з типів `types` без модифікаторів, `bounds`-вимірне. */
+function plainCast(
+  cast: TypeCastNode,
+  types: readonly string[],
+  bounds: number
+): boolean {
   const type = cast.typeName
-  const names = strings(type?.names)
+  const name = strings(type?.names)
+    .join(".")
+    .replace(/^pg_catalog\./, "")
   return (
     cast.arg !== undefined &&
     (type?.typmods ?? []).length === 0 &&
-    (type?.arrayBounds ?? []).length === 0 &&
-    (names.join(".") === "text" || names.join(".") === "pg_catalog.text")
+    (type?.arrayBounds ?? []).length === bounds &&
+    types.includes(name)
   )
 }
 
-const literals = (nodes: readonly Node[] | undefined): boolean =>
-  nodes !== undefined &&
-  nodes.length > 0 &&
-  nodes.every((n) => {
-    const bare = uncast(n)
-    return "A_Const" in bare && bare.A_Const.isnull !== true
-  })
+/** Вузол без усіх приведень, що не міняють міток (`bounds` 1 — масив). */
+function unlabelled(node: Node, bounds: number): Node {
+  return "TypeCast" in node &&
+    plainCast(node.TypeCast, ["text", "varchar"], bounds)
+    ? unlabelled(node.TypeCast.arg!, bounds)
+    : node
+}
+
+/** Непорожній перелік не-`NULL` констант; інше — `undefined`. */
+function constants(
+  nodes: readonly Node[] | undefined
+): ReadonlySet<string> | undefined {
+  if (nodes === undefined || nodes.length === 0) return undefined
+  const out = new Set<string>()
+  for (const n of nodes) {
+    const bare = unlabelled(n, 0)
+    if (!("A_Const" in bare) || bare.A_Const.isnull === true) return undefined
+    out.add(JSON.stringify(withoutLocations(bare.A_Const)))
+  }
+  return out
+}
 
 /** Ключ, що покриває прийнятий індекс: ключові колонки в порядку ключа. */
 interface CoveringKey {

@@ -1,3 +1,8 @@
+import type { SqlParser } from "simetra/compiler"
+import {
+  labelCheck,
+  sameCheck,
+} from "../../src/schema/apply/promotion/replacements"
 import type {
   CatalogColumn,
   CatalogConstraint,
@@ -282,34 +287,30 @@ const sameColumns = (
   a.length === b.length &&
   a.every((column, i) => column !== null && column === b[i])
 
-const LABEL = /'(?:[^']|'')*'::text/g
-const LABEL_CHECK =
-  /^(CHECK \([^[]*ARRAY\[)('(?:[^']|'')*'::text(?:, '(?:[^']|'')*'::text)*)(\]\)*)$/
-
 /**
  * `CHECK` переліку, у якому переставлено ті самі мітки (#1023): платформа ставить
- * їх за абеткою, а прийнята форма — у своєму порядку. Решта тексту мусить бути
- * тією самою, тож інша мітка, колонка чи форма виразу лишається зміною. Виняток —
- * лише цього правила: промоція прийнятої таблиці на такому кроці просить дозвіл
- * (#1568).
+ * їх за абеткою, а прийнята форма — у своєму порядку. Суд — той самий, що й у
+ * промоції (`sameCheck`).
  */
-function sameLabels(
+function relabelled(
   accepted: CatalogShape,
   compiled: CatalogShape,
-  entry: CatalogDiffEntry
+  entry: CatalogDiffEntry,
+  parse: SqlParser
 ): boolean {
   if (entry.class !== "constraint") return false
-  const formOf = (catalog: CatalogShape) => {
-    const text = catalog.tables
+  const definitionIn = (catalog: CatalogShape) =>
+    catalog.tables
       .find((t) => t.name === entry.table)
       ?.constraints.find((c) => c.name === entry.name)?.definition
-    const [, head, list, tail] = LABEL_CHECK.exec(text ?? "") ?? []
-    return list === undefined
-      ? undefined
-      : [head, ...list.match(LABEL)!.sort(), tail].join("\n")
-  }
-  const before = formOf(accepted)
-  return before !== undefined && before === formOf(compiled)
+  const before = definitionIn(accepted)
+  const after = definitionIn(compiled)
+  return (
+    before !== undefined &&
+    after !== undefined &&
+    labelCheck(before, parse) !== undefined &&
+    sameCheck(before, after, parse)
+  )
 }
 
 /**
@@ -328,12 +329,13 @@ export function scopeReplacementViolations(
   diff: CatalogDiff,
   accepted: CatalogShape,
   compiled: CatalogShape,
-  carriers: ReadonlyMap<string, string>
+  carriers: ReadonlyMap<string, string>,
+  parse: SqlParser
 ): string[] {
   const violations: string[] = []
   const used = new Set<CatalogDiffEntry>()
   for (const entry of diff) {
-    if (entry.op === "alter" && !sameLabels(accepted, compiled, entry)) {
+    if (entry.op === "alter" && !relabelled(accepted, compiled, entry, parse)) {
       violations.push(`alter ${entry.class} ${entry.table}.${entry.name}`)
     }
     if (entry.op !== "drop") continue

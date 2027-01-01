@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
+import { loadSqlParser, type SqlParser } from "simetra/compiler"
 import type {
   CatalogConstraint,
   CatalogIndex,
@@ -98,6 +99,11 @@ const CARRIERS = new Map([
   ["target", "org_id"],
 ])
 
+let parse: SqlParser
+beforeAll(async () => {
+  parse = await loadSqlParser()
+})
+
 function violations(
   accepted: CatalogShape,
   compiled: CatalogShape,
@@ -106,7 +112,13 @@ function violations(
   const diff = diffCatalogs(accepted, compiled, ["doc"])
   return {
     diff,
-    violations: scopeReplacementViolations(diff, accepted, compiled, carriers),
+    violations: scopeReplacementViolations(
+      diff,
+      accepted,
+      compiled,
+      carriers,
+      parse
+    ),
   }
 }
 

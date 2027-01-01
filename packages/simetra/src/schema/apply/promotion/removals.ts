@@ -27,7 +27,9 @@ import type {
 import { applyDiagnostic } from "../diagnostic"
 import { constraintNames, stepId, type PlanStep } from "../steps"
 import { tableKey } from "../table-key"
+import type { EquivalenceObject } from "./equivalence"
 import { addedColumns, type RenameIntent } from "./intent"
+import { sameCheck } from "./replacements"
 
 /**
  * Чим покрите видалення (спека промоції §8): клас конверсії з запису,
@@ -308,12 +310,15 @@ const ADOPTED_KINDS: ReadonlySet<string> = new Set([
  * обмеження й індекс додатково шукаються в копії, бо їх адресу (індекс — без
  * таблиці) інакше не прив'язати до таблиці одиниці. Інша модель тут зламала
  * б висновок: новий об'єкт втратив би виняток, а прийнятий — проскочив.
+ * `shadow` — об'єкти еквівалентності бажаної тіні: заміна `CHECK` переліку на
+ * ту саму множину міток (`sameCheck`) дозволу не просить (#1568).
  */
 export function adoptedReplacements(
   actions: readonly EngineAction[],
   clone: CatalogModel,
   unitTables: ReadonlySet<string>,
-  offset: number
+  offset: number,
+  shadow: { equivalence: readonly EquivalenceObject[]; parse: SqlParser }
 ): Set<string> {
   const tables = clone.tables.filter((t) =>
     unitTables.has(tableKey(t.schema, t.name))
@@ -334,9 +339,36 @@ export function adoptedReplacements(
     if (ref.kind !== "constraint") return true
     return constraintNames(table).includes(ref.name)
   }
+  // `CHECK`, який бажаний стан відтворює під тим самим ім'ям тією самою
+  // гарантією, для заміни — не прийнятий: міняється лише порядок міток
+  const kept = (ref: EngineObjectRef): boolean => {
+    if (ref.kind !== "constraint") return false
+    const was = tables
+      .find((t) => t.schema === ref.schema && t.name === ref.table)
+      ?.checks.find((c) => c.name === ref.name)
+    return (
+      was !== undefined &&
+      shadow.equivalence.some((s) => {
+        if (
+          s.kind !== "constraint" ||
+          s.schema !== ref.schema ||
+          s.table !== ref.table ||
+          s.name !== ref.name
+        )
+          return false
+        const [contype, def] = JSON.parse(s.key) as [string, string]
+        // Модель каталогу тримає вираз без обгортки `CHECK (…)`
+        return (
+          contype === "c" &&
+          sameCheck(`CHECK (${was.expression})`, def, shadow.parse)
+        )
+      })
+    )
+  }
   const out = new Set<string>()
   actions.forEach((action, i) => {
-    if (action.destroyed.some(adopted)) out.add(stepId(offset + i))
+    if (action.destroyed.some((ref) => adopted(ref) && !kept(ref)))
+      out.add(stepId(offset + i))
   })
   return out
 }
