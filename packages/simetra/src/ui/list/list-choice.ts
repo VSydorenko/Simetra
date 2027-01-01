@@ -223,7 +223,7 @@ export function useChoiceWriter<K extends DocumentKind, S>(
   }, [set, clear, seen, form, base, moment, keepChanges])
   // Пауза, повтор і зникнення екрана пишуть тим, що діє в ту мить.
   const latest = useRef(save)
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = save
   }, [save])
   // Зі сторінки пішли раніше, ніж минула пауза.
