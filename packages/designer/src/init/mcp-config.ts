@@ -5,6 +5,7 @@ import { parse } from "smol-toml"
 import { mcpArgs } from "../commands/mcp-args"
 import { DEFAULT_DIR } from "../io/default-dir"
 import { posixRelative } from "../io/package-path"
+import { printableJson } from "../io/printable-json"
 import { UsageError } from "../io/usage-error"
 import { errorCode, probe } from "./fs-probe"
 import { DESIGNER_PACKAGE, packageSubpath } from "./own-path"
@@ -350,9 +351,7 @@ function lineEnding(text: string): "\r\n" | "\n" {
 
 // Рядок JSON — коректний базовий рядок TOML, крім сирого DEL, який TOML
 // вимагає екранувати
-function tomlString(s: string): string {
-  return JSON.stringify(s).replaceAll("\x7f", "\\u007f")
-}
+const tomlString = (s: string): string => printableJson(s)
 
 function tomlArray(items: unknown[]): string | undefined {
   if (!items.every((i) => typeof i === "string")) return undefined

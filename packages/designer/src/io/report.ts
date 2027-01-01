@@ -12,6 +12,7 @@ import {
   type RowCheck,
   type RowCount,
 } from "simetra/schema"
+import { printableJson } from "./printable-json"
 import type {
   ApplyData,
   ApplyRows,
@@ -348,46 +349,69 @@ function foundRowLines(
   rows: ApplyRows,
   channel: PresentationView["channel"]
 ): string[] {
-  const cut = rows.findings.some((f) => f.examples.length < f.rows)
+  const rest = rows.findings.some(
+    (f) => f.examples.length < f.rows && f.query !== null
+  )
   return [
-    rows.findings.length === 0
-      ? "row findings: none"
-      : `row findings (${rows.findings.length}): the values are the ones the rows have now`,
-    ...(cut ? settingsLines(rows.settings) : []),
+    ...foundHeading(rows),
+    ...(rest ? settingsLines(rows.settings) : []),
     ...rows.findings.flatMap((f) => [
       `  ${checkTitle(f.kind, { schema: f.schema, name: f.table }, f.columns, f.rule)}: ${f.rows} row(s), ${checkReason(f)}`,
       ...periodLines(f.period),
       ...f.examples.map(
-        (e) => `    key ${JSON.stringify(e.key)} was ${JSON.stringify(e.was)}`
+        (e) => `    key ${printableJson(e.key)} was ${printableJson(e.was)}`
       ),
-      ...(f.examples.length < f.rows
-        ? [
-            `    ${f.examples.length} of ${f.rows} rows shown; the query for all of them:`,
-            ...queryLines(f.query),
-          ]
-        : []),
+      ...restLines(f),
     ]),
     ...rows.notChecked.map(
       (t) =>
         `not checked: ${qualified(t.schema, t.table)} has no rows in this database`
     ),
-    ...(rows.allow.length === 0
-      ? []
-      : [
-          `apply needs your consent to these losses: ${allowArgument(rows.allow, channel)}`,
-        ]),
+    ...consentLines(rows.allow, channel),
   ]
 }
 
-/** Готовий аргумент `apply` у формі каналу; репетиція таких пунктів не бере. */
-function allowArgument(
+/** Порожня таблиця — не «вад немає»: без перевірених рядків рядка немає. */
+function foundHeading({ findings, notChecked, checked }: ApplyRows): string[] {
+  if (findings.length > 0)
+    return [
+      `row findings (${findings.length}): the values are the ones the rows have now`,
+    ]
+  if (notChecked.length === 0) return ["row findings: none"]
+  return checked === 0 ? [] : ["row findings: none in the checked tables"]
+}
+
+function restLines(f: ApplyRows["findings"][number]): string[] {
+  if (f.examples.length >= f.rows) return []
+  const shown = `    ${f.examples.length} of ${f.rows} rows shown;`
+  return f.query === null
+    ? [
+        `${shown} there is no query for the rest: it would fail on the first such row`,
+      ]
+    : [`${shown} the query for all of them:`, ...queryLines(f.query)]
+}
+
+/**
+ * Дозволи застосування одним аргументом: повторити прапорець не можна, тож тут
+ * і пункти самого плану. Репетиція пунктів `loss:` не бере.
+ */
+function consentLines(
   tokens: readonly string[],
   channel: PresentationView["channel"]
-): string {
-  if (channel === "mcp") return `allow: ${JSON.stringify(tokens)}`
-  const list = tokens.join(",")
+): string[] {
+  if (tokens.length === 0) return []
+  const head = "apply needs these permissions:"
+  const list = `allow: ${JSON.stringify(tokens)}`
+  if (channel === "mcp") return [`${head} ${list}`]
+  if (tokens.some((t) => t.includes(",")))
+    return [
+      `${head} a name holds a comma and --allow splits on commas, so apply through MCP with ${list}`,
+    ]
+  const joined = tokens.join(",")
   // Ім'я в лапках чи з пробілом оболонка інакше розірвала б
-  return `--allow ${/^[\w.:,-]+$/.test(list) ? list : `'${list.replaceAll("'", `'\\''`)}'`}`
+  return [
+    `${head} --allow ${/^[\w.:,-]+$/.test(joined) ? joined : `'${joined.replaceAll("'", `'\\''`)}'`}`,
+  ]
 }
 
 const lossLines = (losses: readonly RowCount[] = []): string[] =>

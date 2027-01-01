@@ -33,6 +33,7 @@ import {
   moved,
   planGroup,
 } from "../schema-engine/__tests__/move-group.support"
+import { runTool } from "../cli/command"
 import { databaseResource } from "../io/database"
 import { toolByName } from "../tools/catalog"
 import { invoke } from "../tools/invoke"
@@ -149,7 +150,8 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
         scale: 2,
       }),
       col(8113, "tag", "tag", { type: "String", length: 9 }),
-      col(8114, "keeper", "keeper", { type: "String", length: 3 }),
+      // Назва з пробілом: пункт `loss:` мусить пережити оболонку
+      col(8114, "keeper", "keeper name", { type: "String", length: 3 }),
     ]),
     [cat("Note")]: moveTo(8102, "Note", []),
   })
@@ -174,7 +176,7 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
           description: "title",
           price: "price",
           tag: "tag",
-          keeper: "keeper",
+          "keeper name": "keeper",
         }),
         moved("notes", { id: "id", description: "body" }),
       ])
@@ -245,24 +247,49 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
     // Перелік обмежений, кількість повна, решта — запитом із налаштуваннями
     expect(listed).toContain("20 of 25 rows shown")
     expect(listed).toContain("set_config('search_path'")
-    expect(listed).toContain(
-      'allow: ["loss:app.items.price","loss:app.items.tag","loss:app.items.keeper"]'
+    expect(listed).toContain('"loss:app.items.price","loss:app.items.tag"')
+
+    // Командний рядок: той самий список і код 1
+    const cli = await runTool(
+      apply,
+      {
+        _: [p.plan, p.dir],
+        "plan-hash": artifact.planHash,
+        allow: artifact.requiredPermissions.join(","),
+        rehearse: true,
+        yes: true,
+      },
+      () => Promise.resolve(""),
+      process.cwd(),
+      { [ENV]: url }
     )
+    expect(cli.exitCode, cli.stderr).toBe(1)
+    expect(cli.stdout).toContain("rehearse: refused by the row checks")
+    expect(cli.stdout).toContain(UNFIT)
+    // Рядок згоди годиться дослівно: пункти самого плану разом із `loss:`
+    expect(artifact.requiredPermissions).not.toEqual([])
+    const consent = [
+      ...artifact.requiredPermissions,
+      "loss:app.items.price",
+      "loss:app.items.tag",
+      'loss:app.items."keeper name"',
+    ]
+    expect(cli.stdout).toContain(`--allow '${consent.join(",")}'`)
 
     await query(url, `update app.items set price = '1' where id = '${key(91)}'`)
     const rehearsed = await run({ rehearse: true })
     expect(rehearsed.diagnostics).toEqual([])
     expect(data(rehearsed).report).not.toBeNull()
     expect(JSON.stringify(data(rehearsed).rows)).toContain(PERSON)
-    expect(shown(rehearsed)).toContain(
-      "--allow loss:app.items.price,loss:app.items.tag,loss:app.items.keeper"
-    )
+    expect(shown(rehearsed)).toContain(`--allow '${consent.join(",")}'`)
     expect(shown(rehearsed)).toContain(
       "not checked: app.notes has no rows in this database"
     )
 
     // Без згоди на втрати — відмова ще до бази, за пунктами звіту
-    const loss = data(rehearsed).rows!.allow
+    const allow = data(rehearsed).rows!.allow
+    expect(allow).toEqual(consent)
+    const loss = consent.filter((item) => item.startsWith("loss:"))
     const denied = await run({})
     expect(codes(denied)).toEqual(["apply.permission-required"])
     for (const item of loss)
@@ -274,14 +301,12 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
       `insert into app.items (id, title, price) values ('${key(92)}', 't', '${UNFIT}')`
     )
     const blocked = await run({
-      allow: [...artifact.requiredPermissions, ...loss],
+      allow,
     })
     expect(codes(blocked)).toEqual(["apply.promotion-rows"])
     await query(url, `delete from app.items where id = '${key(92)}'`)
 
-    const applied = await run({
-      allow: [...artifact.requiredPermissions, ...loss],
-    })
+    const applied = await run({ allow })
     expect(applied.diagnostics).toEqual([])
     expect(data(applied).status).toBe("committed")
     expect(
@@ -289,7 +314,7 @@ it("shows the row findings of a group rehearsal, asks for loss: at apply and kee
     ).toEqual([
       ["price", 25],
       ["tag", 1],
-      ["keeper", 1],
+      ["keeper name", 1],
     ])
     expect(shown(applied)).toContain("loss app.items (price): 25 row(s)")
 

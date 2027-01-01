@@ -193,9 +193,11 @@ export type ApplyRowFinding = RowFindings["findings"][number] & {
 export interface ApplyRows {
   notChecked: RowFindings["notChecked"]
   findings: ApplyRowFinding[]
+  /** Скільки таблиць групи мали рядки, тобто були перевірені. */
+  checked: number
   /** Налаштування, під якими запити дають той самий список, що й звірка. */
   settings: readonly EngineSetting[]
-  /** Пункти `loss:`, яких попросить застосування. */
+  /** Пункти, яких попросить застосування: самого плану й `loss:`. */
   allow: string[]
 }
 
@@ -246,6 +248,8 @@ function applyRows(artifact: PlanArtifact, rows: RowFindings): ApplyRows {
   )
   return {
     notChecked: rows.notChecked,
+    // Звірка рядків буває лише в плану з групою
+    checked: artifact.group!.tables.length - rows.notChecked.length,
     findings: rows.findings.map((f) => ({
       ...f,
       examples: f.examples.map(({ key, was }) => ({
@@ -257,7 +261,10 @@ function applyRows(artifact: PlanArtifact, rows: RowFindings): ApplyRows {
       query: queries.get(identity(f)) ?? null,
     })),
     settings: DATA_SETTINGS,
-    allow: lossItems(losses).map((i) => i.token),
+    allow: [
+      ...artifact.requiredPermissions,
+      ...lossItems(losses).map((i) => i.token),
+    ],
   }
 }
 
