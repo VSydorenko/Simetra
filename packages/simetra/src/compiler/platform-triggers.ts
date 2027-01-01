@@ -44,7 +44,7 @@ import {
   effectsFunctionName,
   effectsTriggerNames,
 } from "./rights/effects-names"
-import { rightsGuardNames } from "./rights/guard-names"
+import { RIGHTS_SNAPSHOT_LABEL, rightsGuardNames } from "./rights/guard-names"
 import {
   invitationFunctionName,
   invitationTriggerNames,
@@ -101,6 +101,13 @@ export interface PlatformTrigger {
     | "platformLayer"
   /** Тригер оновлення, платформний лише з умовою змісту таблиці. */
   contentUpdate: boolean
+  /**
+   * Зняття тригера, якого бажана модель не має, нічого не послаблює
+   * (платформна спека §6.6): разом з ним зникло те, що він стеріг, або те
+   * саме стереже інший тригер таблиці. Типово — ні: так зняття просить дозвіл,
+   * доки за генератором не доведено протилежного.
+   */
+  dropIsHarmless: boolean
 }
 
 /** Функції тригерів, спільні для всіх таблиць проєкту. */
@@ -149,22 +156,30 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     function: fn,
     generator,
     contentUpdate,
+    dropIsHarmless: false,
+  })
+  const harmless = (trigger: PlatformTrigger): PlatformTrigger => ({
+    ...trigger,
+    dropIsHarmless: true,
   })
   return [
     // Механіка рядка; на таблиці з копіями носіїв оновлення — окремий тригер
-    // з умовою змісту (спека промоції §9.3)
+    // з умовою змісту (спека промоції §9.3). Без копій окремий тригер
+    // оновлення зникає, а його подію бере основний — той самий у трьох родин
     entry(
       "mechanics",
       "mechanics",
       MECHANICS_FUNCTION,
       mechanicsTriggerName(table.name)
     ),
-    entry(
-      "mechanics",
-      "mechanics",
-      MECHANICS_FUNCTION,
-      mechanicsUpdateTriggerName(table.name),
-      true
+    harmless(
+      entry(
+        "mechanics",
+        "mechanics",
+        MECHANICS_FUNCTION,
+        mechanicsUpdateTriggerName(table.name),
+        true
+      )
     ),
     // Авторство (`docs/architecture/write-core.md` «Авторство й порядок
     // `BEFORE`-тригерів») — з тією самою умовою оновлення, що в механіки
@@ -174,29 +189,37 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
       AUTHOR_FUNCTION,
       authorTriggerName(table.name)
     ),
-    entry(
-      "author",
-      "mechanics",
-      AUTHOR_FUNCTION,
-      authorUpdateTriggerName(table.name),
-      true
+    harmless(
+      entry(
+        "author",
+        "mechanics",
+        AUTHOR_FUNCTION,
+        authorUpdateTriggerName(table.name),
+        true
+      )
     ),
     // Незмінність ключа (`docs/architecture/rights-administration.md` «Ролі,
     // дельти й рядки членства»)
     entry("key", "key", KEY_FUNCTION, key.before),
     entry("key", "key", KEY_FUNCTION, key.after),
     // Копії носіїв (спека промоції §9.3): прийнятого тригера вони не
-    // замінюють, навіть коли той кличе функцію з тим самим іменем
-    entry("carriers", "carriers", carrierFns.derive, carriers.derive),
-    entry("carriers", "carriers", carrierFns.propagate, carriers.propagate),
-    entry(
-      "carriers",
-      "carriers",
-      carrierFns.propagate,
-      carriers.propagateInsert
+    // замінюють, навіть коли той кличе функцію з тим самим іменем. Тригери
+    // зникають лише з копіями, які ведуть
+    harmless(entry("carriers", "carriers", carrierFns.derive, carriers.derive)),
+    harmless(
+      entry("carriers", "carriers", carrierFns.propagate, carriers.propagate)
     ),
-    // Переприв'язування (спека прав контейнера §2): своя функція таблиці-джерела ланцюжка
-    entry("carriers", "carriers", carrierFns.rebind, carriers.rebind),
+    harmless(
+      entry(
+        "carriers",
+        "carriers",
+        carrierFns.propagate,
+        carriers.propagateInsert
+      )
+    ),
+    // Переприв'язування (спека прав контейнера §2): своя функція таблиці-джерела ланцюжка;
+    // без нащадків переносити нікого
+    harmless(entry("carriers", "carriers", carrierFns.rebind, carriers.rebind)),
     // Ієрархія (`docs/architecture/write-core.md` «Ієрархія»): обидва тригери
     // кличуть одну функцію таблиці
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.insert),
@@ -236,10 +259,18 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // Ефекти дії (`docs/architecture/rights.md` «Політики запису й ядро
     // команди»): одна функція таблиці на обидва тригери
     entry("effects", "effects", effectsFn, effects.all),
-    entry("effects", "effects", effectsFn, effects.update),
-    ...rightsGuardNames(table).map((guard) =>
-      entry("rightsGuards", "rightsGuards", guard.function, guard.trigger)
-    ),
+    harmless(entry("effects", "effects", effectsFn, effects.update)),
+    // Знімок прав стереже лише таблицю, яку читають факти прав; решта
+    // запобіжників зникає й тоді, коли їхня таблиця права ще дає
+    ...rightsGuardNames(table).map((guard) => {
+      const trigger = entry(
+        "rightsGuards",
+        "rightsGuards",
+        guard.function,
+        guard.trigger
+      )
+      return guard.label === RIGHTS_SNAPSHOT_LABEL ? harmless(trigger) : trigger
+    }),
     // Сигнали прав таблиці фактів (`docs/architecture/realtime.md`
     // «Сигнали прав»): одна функція таблиці
     ...rightsSignalTriggerNames(table).map(({ trigger }) =>
@@ -259,9 +290,10 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     entry("invitations", "invitations", invitationFn, invitation.delete),
     entry("invitations", "invitations", invitationFn, invitation.fill),
     // Підсумки регістра накопичення (`docs/architecture/registers.md` «Тригер
-    // підсумків»): одна функція таблиці рухів на три операторні тригери
+    // підсумків»): одна функція таблиці рухів на три операторні тригери.
+    // Зникають лише разом із таблицями підсумків
     ...totalsTriggerNames(table).map(({ trigger }) =>
-      entry("totals", "totals", totalsFunctionName(table), trigger)
+      harmless(entry("totals", "totals", totalsFunctionName(table), trigger))
     ),
     // Незмінність проведеного (`docs/architecture/posting.md` «Незмінність
     // проведеного»): правило стану шапки й ТЧ і запобіжник `TRUNCATE` (ще й

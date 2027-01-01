@@ -1,4 +1,4 @@
-import type { GrantStmt, Node, RoleSpec } from "libpg-query"
+import type { GrantStmt, Node } from "libpg-query"
 import {
   authorTableColumns,
   contentChangeCondition,
@@ -30,6 +30,7 @@ import {
 } from "simetra/model"
 import type { EngineDiagnostic } from "../../engine"
 import { applyDiagnostic } from "../diagnostic"
+import { policyShape, roleName, type PolicyShape } from "../harmless-drops"
 import type { EquivalenceObject } from "./equivalence"
 
 /** Колонка бажаної моделі: схема, таблиця й колонка в нових іменах. */
@@ -980,9 +981,6 @@ function subjectGrant(name: string): {
   }
 }
 
-const roleName = (spec: RoleSpec): string =>
-  spec.rolename ?? (spec.roletype ?? "").replace(/^ROLESPEC_/, "").toLowerCase()
-
 function grantPairs(node: GrantStmt): GrantPair[] {
   const privileges: Privilege[] =
     (node.privileges ?? []).length === 0
@@ -1040,13 +1038,6 @@ function grantPairsOn(
   )
 }
 
-export interface PolicyShape {
-  name: string
-  permissive: boolean
-  command: string
-  roles: string[]
-}
-
 /** Політики моделі на таблиці; без `TO` політика діє для `public`. */
 export function policiesOn(
   model: CatalogModel,
@@ -1055,24 +1046,12 @@ export function policiesOn(
   parse: SqlParser
 ): PolicyShape[] {
   return statementsOf(model, "policy", parse).flatMap(({ unit, stmt }) => {
-    if (!("CreatePolicyStmt" in stmt)) return []
-    const node = stmt.CreatePolicyStmt
-    if (
-      (node.table?.schemaname ?? unit.schema) !== schema ||
-      node.table?.relname !== table
-    )
-      return []
-    const roles = (node.roles ?? []).flatMap((r) =>
-      "RoleSpec" in r ? [roleName(r.RoleSpec)] : []
-    )
-    return [
-      {
-        name: node.policy_name ?? "",
-        permissive: node.permissive === true,
-        command: node.cmd_name ?? "all",
-        roles: roles.length === 0 ? ["public"] : roles,
-      },
-    ]
+    const policy = policyShape(stmt)
+    return policy !== undefined &&
+      (policy.schema ?? unit.schema) === schema &&
+      policy.table === table
+      ? [policy]
+      : []
   })
 }
 

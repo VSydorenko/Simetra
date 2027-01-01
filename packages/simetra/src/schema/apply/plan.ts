@@ -19,6 +19,8 @@ import {
   type RegisterKeyContract,
 } from "simetra/compiler"
 import {
+  isObjectTable,
+  KIND_REGISTRY,
   diffCatalogModels,
   judgeCatalogCompatibility,
   PROVIDER_IDENTITY_SOURCES,
@@ -763,6 +765,20 @@ export function hasIdentityTriggers(
   })
 }
 
+/** Таблиці прийнятих об'єктів моделі: їхню форму описує файл, а не вид. */
+function adoptedTables(
+  model: Pick<CompiledModel, "objects" | "physical">
+): Set<string> {
+  const declared = new Set(
+    model.objects.filter((o) => KIND_REGISTRY[o.kind].declared).map((o) => o.id)
+  )
+  return new Set(
+    model.physical.tables
+      .filter((t) => isObjectTable(t) && declared.has(t.origin.objectId))
+      .map((t) => tableKey(t.schema, t.name))
+  )
+}
+
 /**
  * Неоголошений тригер на таблиці провайдера, який план знімає як чужий
  * об'єкт (платформна спека §6.6, §6.9): дозвіл на послаблення його знищить,
@@ -1478,6 +1494,16 @@ export async function buildPlan(
       offset,
       names.original
     ),
+    ...(applied === undefined
+      ? {}
+      : {
+          own: {
+            applied,
+            desired: target.extracted.model,
+            original: names.original,
+            adopted: adoptedTables(model),
+          },
+        }),
   })
   const undeclared = undeclaredProviderTriggers(engineActions, foreign)
   // Зняти тригер провізії з чужої таблиці може лише її власник: відмова з
