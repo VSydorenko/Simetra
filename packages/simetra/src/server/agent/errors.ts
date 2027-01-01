@@ -191,7 +191,7 @@ const EXACT_HINTS: readonly {
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.fieldPath },
-    hint: "The path at the place named in `path` leads to no field (field-path). It is names joined by `.`, like `client.country`: each attribute belongs to the object the name before it refers to, every name but the last refers to one object, and the last is not lazy, can be compared for equality and does not refer to several kinds. Build it again with describe of each object on the way, or use an attribute of the read object itself.",
+    hint: "The path at the place named in `path` leads to no field (field-path). It is names joined by `.`, like `client.country`: each attribute belongs to the object the name before it refers to, every name but the last refers to one object, and the last is not lazy, can be compared for equality and does not refer to several kinds. Build it again with describe of each object on the way, or use an attribute of the read object itself. `isHidden` applies only to a field through references: remove it from a condition on an attribute of the object itself.",
   },
   {
     where: {

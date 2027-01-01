@@ -162,6 +162,8 @@ export const LIMIT_REASONS = {
    * after an attribute that does not refer to one object, more than
    * `REPORT_PATH_MAX` names, or an end that cannot be compared for equality or
    * refers to several kinds. Build the path from the attributes of each object.
+   * Also `isHidden` on a field of the read object itself: only a field through
+   * references can be without access.
    */
   fieldPath: "field-path",
   /**
