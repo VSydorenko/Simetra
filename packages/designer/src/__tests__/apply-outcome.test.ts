@@ -223,6 +223,7 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
     const apply = async (
       o: {
         allow?: string[]
+        copyUrlEnv?: string
         report?: ((artifact: PlanArtifact) => string) | "directory"
       } = {}
     ) => {
@@ -243,6 +244,9 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
           plan: file,
           planHash: artifact.planHash,
           ...(o.allow === undefined ? {} : { allow: o.allow }),
+          ...(o.copyUrlEnv === undefined
+            ? {}
+            : { copyUrlEnv: o.copyUrlEnv, rehearse: true }),
         },
         {
           dir,
@@ -317,6 +321,11 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
             format: REHEARSAL_FORMAT + 1,
           }),
       ],
+      [
+        "server",
+        (a: PlanArtifact) =>
+          reportOf(a, { server: { ...SERVER, collate: "uk-UA" } }),
+      ],
       // Файл переписано, `planHash` той самий: без
       // рядків звіт оминув би гейт порожньої копії
       ["tables", (a: PlanArtifact) => reportOf(a, { rows: [] })],
@@ -336,6 +345,23 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
       const r = await apply({ allow, report: () => "{" })
       expect(r.refusal?.reason).toBe("refused")
       expect(r.refusal?.message).toContain("is not a rehearsal report")
+      expect(lost.transactions).toBe(0)
+    })
+
+    // Мовчки проігнорована адреса пустила б репетицію на саму ціль
+    it("refuses the address of a copy for a plan without a table group", async () => {
+      const r = await apply({ allow, copyUrlEnv: "MY_COPY" })
+      expect(r.refusal?.message).toContain("moves a table group")
+      expect(lost.transactions).toBe(0)
+    })
+
+    it("does not repeat an address given instead of the name of its variable", async () => {
+      const r = await apply({
+        allow,
+        copyUrlEnv: "postgres://u:hidden@host/db",
+      })
+      expect(r.refusal?.message).toContain("takes the name of an environment")
+      expect(r.refusal?.message).not.toContain("hidden")
       expect(lost.transactions).toBe(0)
     })
 

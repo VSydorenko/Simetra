@@ -38,6 +38,7 @@ import {
   uuid,
   type Layer,
 } from "../../../../simetra/test/support"
+import { withCopyOf } from "../../__tests__/group-tool.support"
 import {
   dropRoles,
   query,
@@ -358,13 +359,23 @@ it("old values stay closed after a real move, a second group and an ordinary cha
       const applied = async (
         plan: string,
         planHash: string,
-        allow: string[]
+        allow: string[],
+        group: boolean
       ) => {
         const input = { plan, planHash, allow }
-        const rehearsed = await call("apply", dir, url, {
-          ...input,
-          rehearse: true,
-        })
+        const rehearse = { ...input, rehearse: true }
+        // Група репетирує лише на копії: власна дешевша за контейнер
+        const rehearsed = group
+          ? await withCopyOf(url, (copy) =>
+              call(
+                "apply",
+                dir,
+                url,
+                { ...rehearse, copyUrlEnv: "COPY" },
+                { COPY: copy }
+              )
+            )
+          : await call("apply", dir, url, rehearse)
         expect(rehearsed.diagnostics).toEqual([])
         expect(rehearsed.data).toMatchObject({ status: "rolledBack" })
         const done = await call("apply", dir, url, input)
@@ -393,7 +404,7 @@ it("old values stay closed after a real move, a second group and an ordinary cha
         const path = join(dirname(dir), file)
         await mkdir(dirname(path), { recursive: true })
         await writeFile(path, serializePlan(artifact))
-        await applied(file, artifact.planHash, [])
+        await applied(file, artifact.planHash, [], true)
         await settled()
         return artifact
       }
@@ -480,7 +491,7 @@ it("old values stay closed after a real move, a second group and an ordinary cha
         third.data as PlanData
       expect(requiredPermissions).toEqual([])
       expect(steps.filter((s) => s.sql.includes("simetra_old"))).toEqual([])
-      await applied(file, planHash, [])
+      await applied(file, planHash, [], false)
       await settled()
       expect(
         await query(

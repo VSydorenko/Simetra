@@ -99,6 +99,76 @@ const brief = (diagnostics: EngineDiagnostic[]) =>
   }))
 
 describe("driftGate", () => {
+  it("reads a marker that holds the first print of a cast over an array, and still sees a change", () => {
+    const list = (b: string, a: string) =>
+      `((v)::text = ANY (ARRAY[(${b}::character varying)::text, (${a}::character varying)::text]))`
+    const first = `((v)::text = ANY ((ARRAY['b'::character varying, 'a'::character varying])::text[]))`
+    const withPrint = (print: string): CatalogModel => {
+      const base = model(["id"])
+      return {
+        ...base,
+        tables: base.tables.map((t) => ({
+          ...t,
+          columns: [
+            ...t.columns,
+            { name: "d", type: "boolean", notNull: false, default: print },
+            {
+              name: "g",
+              type: "boolean",
+              notNull: false,
+              generated: { expression: print },
+            },
+          ],
+          checks: [{ name: "c", expression: print }],
+          indexes: [
+            {
+              name: "i",
+              unique: false,
+              method: "btree",
+              keys: [{ expression: print }, { column: "id" }],
+              include: [],
+              where: print,
+              nullsNotDistinct: false,
+            },
+          ],
+        })),
+        units: [
+          {
+            class: "policy",
+            identity: "policy:app.t:p",
+            schema: "app",
+            name: "p",
+            sql: `CREATE POLICY p ON app.t USING ${print}`,
+          },
+        ],
+      }
+    }
+    const state = applied({
+      catalog: withPrint(first),
+      fingerprint: fingerprint({}, FINGERPRINT_VERSION - 1),
+    })
+    const paths = (live: CatalogModel) => {
+      const verdict = gate(state, {
+        model: live,
+        fingerprint: fingerprint(),
+        engine: ENGINE,
+      })
+      return verdict.ok ? verdict.drift?.paths : undefined
+    }
+    // Ідентичність одиниці виводить класифікатор, тож жива модель бере її з нього
+    const live = (print: string) =>
+      appliedCatalog(withPrint(print), parse).catalog
+    expect(live(first)).toEqual(live(list("'b'", "'a'")))
+    expect(paths(live(list("'b'", "'a'")))).toBeUndefined()
+    expect(paths(live(list("'b'", "'c'")))).toEqual([
+      "tables.app.t.checks.c",
+      "tables.app.t.columns.d",
+      "tables.app.t.columns.g",
+      "tables.app.t.indexes.i",
+      expect.stringMatching(/^units\.policy/),
+    ])
+  })
+
   it("passes a first apply with a warning", () => {
     const verdict = gate(
       { status: "fresh" },
