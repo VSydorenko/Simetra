@@ -511,6 +511,93 @@ describe("classifySteps", () => {
   })
 })
 
+// Перелік правил групи вже просить згоди (спека промоції §8.1): крок просить
+// свій дозвіл, щойно робить щось понад назване там
+describe("classifySteps of rules the group already lists", () => {
+  const judged = {
+    notNull: [{ schema: "app", to: { table: "t", column: "c" } }],
+    foreignKeys: [{ schema: "app", table: "t", name: "k" }],
+  }
+  const one = (sql: string, over: Partial<EngineAction> = {}) =>
+    [action(sql, over)] as EngineAction[]
+  const NOT_NULL = "ALTER TABLE app.t ALTER COLUMN c DROP NOT NULL"
+  const KEY = "ALTER TABLE app.t DROP CONSTRAINT k"
+  it.each<[string, EngineAction[], StepClass]>([
+    ["NOT NULL of a listed column", one(NOT_NULL), "catalogOnly"],
+    [
+      "a listed key",
+      one(KEY, { destroys: ["constraint:app.t.k"] }),
+      "catalogOnly",
+    ],
+    [
+      "a listed key and another constraint",
+      one(`${KEY}, DROP CONSTRAINT k2`),
+      "relaxation",
+    ],
+    [
+      "a listed column and another one",
+      one(`${NOT_NULL}, ALTER COLUMN x DROP NOT NULL`),
+      "relaxation",
+    ],
+    [
+      "a listed column and row level security",
+      one(`${NOT_NULL}, DISABLE ROW LEVEL SECURITY`),
+      "relaxation",
+    ],
+    [
+      "two statements",
+      one(`${NOT_NULL}; DROP POLICY p ON app.t`),
+      "relaxation",
+    ],
+    [
+      "another column",
+      one("ALTER TABLE app.t ALTER COLUMN cc DROP NOT NULL"),
+      "relaxation",
+    ],
+    [
+      "the column of another table",
+      one("ALTER TABLE app.tt ALTER COLUMN c DROP NOT NULL"),
+      "relaxation",
+    ],
+    [
+      "the table of another schema",
+      one("ALTER TABLE crm.t ALTER COLUMN c DROP NOT NULL"),
+      "relaxation",
+    ],
+    [
+      "a name without a schema",
+      one("ALTER TABLE t ALTER COLUMN c DROP NOT NULL"),
+      "relaxation",
+    ],
+    ["another key", one("ALTER TABLE app.t DROP CONSTRAINT kk"), "relaxation"],
+    [
+      "the key of another table",
+      one("ALTER TABLE app.tt DROP CONSTRAINT k"),
+      "relaxation",
+    ],
+    [
+      "the key of another schema",
+      one("ALTER TABLE crm.t DROP CONSTRAINT k"),
+      "relaxation",
+    ],
+    ["lost data", one(NOT_NULL, { dataLoss: true }), "destructive"],
+  ])("%s → %s", (_name, actions, cls) => {
+    expect(
+      classifySteps(actions, UNIQUE, parse, 0, { judged }).map((s) => s.class)
+    ).toEqual([cls])
+  })
+
+  it("asks for a listed key that the platform did not create", () => {
+    const classes = (foreign: string[]) =>
+      classifySteps(one(KEY), UNIQUE, parse, 0, {
+        judged,
+        foreign: new Set(foreign),
+      }).map((s) => s.class)
+    expect(classes(["s1"])).toEqual(["relaxation"])
+    expect(classes([])).toEqual(["catalogOnly"])
+  })
+})
+
 // #1776: зняття, що доступу не відкриває, дозволу не просить
 describe("classifySteps of own policies and triggers", () => {
   const policy = (

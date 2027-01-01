@@ -17,30 +17,45 @@ import {
   type ReplayOutcome,
   type RuleFindings,
   type RuleReplay,
+  type SchemaEngine,
 } from "simetra/schema"
-import { expect, it } from "vitest"
-import { catalog, customTable, uuid } from "../../../../simetra/test/support"
-import { query } from "../../__tests__/support/db"
+import { afterAll, beforeAll, expect, it } from "vitest"
+import {
+  catalog,
+  customTable,
+  testRoleName,
+  testSuperuserUrl,
+  uuid,
+} from "../../../../simetra/test/support"
+import { dropRoles, query } from "../../__tests__/support/db"
 import {
   compiled,
   dbs,
   EMPTY,
   engine,
+  errors,
   establish,
   inTarget,
+  params,
   settle,
   targetScope,
+  USER,
   useBuildPlanRoles,
   type Json,
 } from "./build-plan.support"
 import {
+  applyGroup,
   cat,
   col,
   ct,
   fromFile,
   idCol,
   moved,
+  pass,
+  permissionsOf,
   planGroup,
+  rehearseGroup,
+  reportOf,
 } from "./move-group.support"
 
 /**
@@ -50,6 +65,17 @@ import {
  * правил на цих фактах — останній випадок; його правила доводить unit-тест.
  */
 useBuildPlanRoles()
+
+/** Ролі застосунку: один читав і писав, другий лише правив колонку. */
+const READER = testRoleName("rules_reader")
+const WRITER = testRoleName("rules_writer")
+beforeAll(() =>
+  query(
+    testSuperuserUrl(),
+    `create role ${READER} nologin; create role ${WRITER} nologin`
+  )
+)
+afterAll(() => dropRoles(READER, WRITER))
 
 const raw = (n: number, name: string, pgType: string) =>
   col(n, name, name, { type: "Raw", pgType })
@@ -872,5 +898,263 @@ it("judges old rules of every kind against the desired state", async () => {
         },
       ])
     })
+  })
+}, 300_000)
+
+/** Таблиця `logs` поза групою, але в межі плану: її ключ міняє двигун. */
+const consentModels = async () => {
+  const logs = (kind: "CustomTable" | "Catalog") => ({
+    [ct("Log")]: customTable("Log", {
+      id: uuid(7930),
+      physicalName: "logs",
+      kindLabel: "log",
+      columns: [idCol(7931), col(7932, "good", "good_id", { type: "UUID" })],
+      primaryKey: { name: "logs_pkey", columns: ["id"] },
+      foreignKeys: [
+        {
+          name: "logs_good_fk",
+          columns: ["good"],
+          references: {
+            object: { kind, name: "Good" },
+            ...(kind === "Catalog" ? { key: "ref" } : { columns: ["id"] }),
+          },
+          ...(kind === "Catalog" ? {} : { onDelete: "cascade" }),
+        },
+      ],
+    }),
+  })
+  const kind = (code: Json) =>
+    compiled({
+      ...anchor,
+      ...logs("Catalog"),
+      [cat("Good")]: catalog("Good", {
+        id: uuid(7910),
+        physicalName: "good",
+        kindLabel: "good",
+        numbering: false,
+        descriptionLength: 100,
+        attributes: [
+          col(7912, "code", "code", { type: "Text", ...code }),
+          col(7913, "size", "size", { type: "Integer" }),
+        ],
+      }),
+    })
+  return {
+    before: await compiled({
+      ...anchor,
+      ...logs("CustomTable"),
+      [ct("Good")]: customTable("Good", {
+        id: uuid(7910),
+        physicalName: "goods",
+        kindLabel: "good",
+        rowLevelSecurity: "forced",
+        columns: [
+          idCol(7911),
+          col(7912, "code", "code", { type: "Text", notNull: true }),
+          col(7913, "size", "size", { type: "Integer", default: "1" }),
+          col(7914, "title", "title", { type: "Text", notNull: true }),
+          col(7915, "legacy", "legacy", { type: "Integer", notNull: true }),
+        ],
+        primaryKey: { name: "goods_pkey", columns: ["id"] },
+        uniques: [{ name: "goods_code_key", columns: ["code"] }],
+        checks: [{ name: "goods_size_check", expression: "size > 0" }],
+      }),
+    }),
+    after: await kind({}),
+    declared: await kind({ required: true, unique: true }),
+  }
+}
+const anchor = { [cat("Anchor")]: catalog("Anchor", { id: uuid(7900) }) }
+const consentGroup = [
+  moved("goods", {
+    id: "id",
+    code: "code",
+    size: "size",
+    description: "goods.title",
+  }),
+]
+/** Поза моделлю: чужа схема, тригер і те, що підсумок лише рахує. */
+const CONSENT_RAW = `
+insert into app.goods (id, code, size, title, legacy) values (gen_random_uuid(), 'c', 1, 'T', 7);
+create schema crm;
+create table crm.orders (good uuid constraint k_order references app.goods (id) on delete cascade);
+create function app.audit() returns trigger language plpgsql as $$begin return new; end$$;
+create trigger goods_audit after insert on app.goods for each row execute function app.audit();
+create index goods_size_idx on app.goods (size);
+comment on table app.goods is 'the table';
+comment on column app.goods.legacy is 'stays with its column';
+comment on constraint goods_code_key on app.goods is 'the key';
+create publication goods_pub for table app.goods;
+alter table app.goods replica identity full;
+create sequence app.goods_legacy_seq owned by app.goods.legacy;
+alter table app.goods alter legacy set default nextval('app.goods_legacy_seq');
+create policy goods_policy on app.goods using (legacy > 0);
+grant select, insert on app.goods to ${READER}, ${USER};
+grant update (title) on app.goods to ${WRITER};`
+
+const names = (
+  rules: readonly { kind: string; table: string; name: string }[]
+) => rules.map((r) => `${r.kind} ${r.table}.${r.name}`)
+
+it("asks for every old rule that goes, once, and applies only with that consent", async () => {
+  const { before, after, declared } = await consentModels()
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    await query(url, CONSENT_RAW)
+    await settle(url)
+    const outcome = await planGroup(url, after, consentGroup)
+    const artifact = fromFile(outcome)
+
+    // Кожне правило — один пункт: `DROP NOT NULL` і новий ключ `logs` за id уже
+    // не питають, а `NO FORCE`, якого перелік не називає, питає
+    const allow = [
+      "remove:app.goods",
+      "remove:app.logs",
+      'DROP SEQUENCE "app"."goods_legacy_seq"',
+      'ALTER TABLE "app"."good" NO FORCE ROW LEVEL SECURITY',
+    ]
+    expect(permissionsOf(artifact)).toEqual(allow)
+    const judged = artifact.steps.filter((s) =>
+      /"code" DROP NOT NULL|DROP CONSTRAINT "logs_good_fk"/.test(s.sql)
+    )
+    expect(judged.map((s) => s.class)).toEqual(["catalogOnly", "catalogOnly"])
+    const { lost, summary } = artifact.groupRules!
+    expect(names(lost)).toEqual([
+      "check goods.goods_size_check",
+      "foreignKey logs.logs_good_fk",
+      "notNull goods.code",
+      "trigger goods.goods_audit",
+      "unique goods.goods_code_key",
+    ])
+    expect(
+      artifact.permissionItems.map((i) => [i.token, i.summary.length])
+    ).toEqual([
+      ["remove:app.goods", 4],
+      ["remove:app.logs", 1],
+    ])
+
+    expect(names(summary.outsideKeys)).toEqual(["foreignKey orders.k_order"])
+    expect(names(summary.unclaimed)).toEqual(["notNull goods.legacy"])
+    expect(summary.removed).toEqual({
+      indexes: 1,
+      defaults: 2,
+      comments: 2,
+      publications: 1,
+      replicaIdentities: 1,
+      sequences: 1,
+    })
+    expect(summary.deferred.map((d) => [d.column, d.use])).toEqual([
+      ["title", "taken"],
+      ["legacy", "unused"],
+    ])
+    expect(summary.filled.map((c) => c.column)).toEqual([
+      "created_at",
+      "updated_at",
+    ])
+    expect(summary.rights).toEqual([
+      expect.objectContaining({
+        table: "goods",
+        access: [
+          { role: READER, read: true, write: ["INSERT"] },
+          { role: WRITER, read: false, write: ["UPDATE"] },
+        ],
+      }),
+    ])
+
+    // Правило оголошено у виді: рядок зник, а зі змістом змінився й хеш
+    const kept = fromFile(await planGroup(url, declared, consentGroup))
+    expect(names(kept.groupRules!.lost)).toEqual(
+      names(lost).filter((n) => !/code/.test(n))
+    )
+    expect(kept.contentHash).not.toBe(artifact.contentHash)
+
+    const report = reportOf(artifact, await rehearseGroup(url, artifact, after))
+    const given = artifact.requiredPermissions
+    const refusal = async (permissions: string[]) => {
+      const refused = await applyGroup(url, artifact, after, {
+        report,
+        allow: permissions,
+      })
+      return [
+        refused.status,
+        ...refused.diagnostics.map((d) => [d.code, d.params?.items]),
+      ]
+    }
+    expect(
+      await refusal(given.filter((x) => x !== "remove:app.goods"))
+    ).toEqual(["refused", ["apply.permission-required", "remove:app.goods"]])
+    expect(await refusal([...given, "remove:app.anchor"])).toEqual([
+      "refused",
+      ["apply.permission-unknown", "remove:app.anchor"],
+    ])
+    expect(await query(url, "select code from app.goods")).toEqual([
+      { code: "c" },
+    ])
+
+    const key = () =>
+      query(
+        url,
+        "select oid, pg_get_constraintdef(oid) as def from pg_constraint where conname = 'k_order'"
+      )
+    const [was] = await key()
+    await pass(url, after, consentGroup, { allow })
+    // Ключ з-поза межі — той самий об'єкт, зі своєю дією
+    expect(await key()).toEqual([
+      {
+        oid: was!.oid,
+        def: "FOREIGN KEY (good) REFERENCES app.good(id) ON DELETE CASCADE",
+      },
+    ])
+    expect(
+      await query(
+        url,
+        "select code, simetra_old_legacy as legacy from app.good"
+      )
+    ).toEqual([{ code: "c", legacy: 7 }])
+  })
+}, 300_000)
+
+it("refuses an engine step that drops what the move kept", async () => {
+  const { before, after } = await consentModels()
+  const dropping = (name: string): SchemaEngine => ({
+    ...engine,
+    plan: (from, to, scope, o) => {
+      const real = engine.plan(from, to, scope, o)
+      // Лише план «копія після кроків групи → бажана тінь»
+      const step = real.actions.find((a) => /"code" DROP NOT NULL/.test(a.sql))
+      return step === undefined
+        ? real
+        : {
+            ...real,
+            actions: [
+              ...real.actions,
+              {
+                ...step,
+                sql: `ALTER TABLE "app"."good" DROP COLUMN "${name}"`,
+                destroys: [`column:app.good.${name}`],
+                destroyed: [
+                  { kind: "column", schema: "app", table: "good", name },
+                ],
+              },
+            ],
+          }
+    },
+  })
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    for (const name of ["size", "simetra_old_title"]) {
+      const outcome = await planGroup(
+        url,
+        after,
+        consentGroup,
+        undefined,
+        undefined,
+        dropping(name)
+      )
+      expect(errors(outcome)).toEqual(["plan.rename-not-realized"])
+      expect(params(outcome, "plan.rename-not-realized")).toEqual([
+        { objects: `app.good.${name}`, group: "yes" },
+      ])
+    }
   })
 }, 300_000)

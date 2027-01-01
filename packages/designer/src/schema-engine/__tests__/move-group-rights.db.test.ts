@@ -383,17 +383,18 @@ it("old values stay closed after a real move, a second group and an ordinary cha
       const move = async (
         files: Map<string, string>,
         model: CompiledModel,
-        tables: GroupTableDescription[]
+        tables: GroupTableDescription[],
+        allow: string[]
       ) => {
         const artifact = planned(await planGroup(url, model, tables))
         // Старі гранти таблиць групи пункту доступу не дають
-        expect(artifact.requiredPermissions).toEqual([])
+        expect(artifact.requiredPermissions).toEqual(allow)
         const file = `plans/${planFileName(artifact.fromHash, artifact.toHash)}`
         await write(dir, files)
         const path = join(dirname(dir), file)
         await mkdir(dirname(path), { recursive: true })
         await writeFile(path, serializePlan(artifact))
-        await applied(file, artifact.planHash, [])
+        await applied(file, artifact.planHash, allow)
         await settled()
         return artifact
       }
@@ -403,7 +404,8 @@ it("old values stay closed after a real move, a second group and an ordinary cha
         "plan.promotion-drift",
       ])
       await query(url, `revoke select (secret) on notice_rows from ${EXTERNAL}`)
-      await move(first, m1!, FIRST)
+      // Рядок ТЧ тепер іде разом із власником: каскаду стара таблиця не мала
+      await move(first, m1!, FIRST, ["remove:public.notice_rows"])
 
       for (const role of [USER, ANON, EXTERNAL])
         for (const table of ["notice", "notice_lines"])
@@ -436,7 +438,7 @@ it("old values stay closed after a real move, a second group and an ordinary cha
          insert into task (id, org_id, date, assignee_id, project_id) values ('${task}', '${actor.org}', now(), '${actor.member}', '${project}');
          insert into comments (id, org_id, task_id, no) values ('${u(6)}', '${actor.org}', '${task}', null), ('${u(7)}', '${actor.org}', '${task}', '000000007'), ('${u(8)}', '${actor.org}', null, null)`
       )
-      const next = await move(second, m2!, SECOND)
+      const next = await move(second, m2!, SECOND, [])
       // Відкладене першою групою друга не чіпає
       expect(
         next.steps

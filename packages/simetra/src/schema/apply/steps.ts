@@ -619,6 +619,56 @@ function isReplacement(
   )
 }
 
+/**
+ * Послаблення, які перелік правил групи вже назвав (`RuleFindings.judged`, спека
+ * промоції §8.1), у назвах двигуна.
+ */
+export interface JudgedRules {
+  /** `NOT NULL` колонки, що лишається на місці. */
+  notNull: readonly {
+    schema: string
+    to: { table: string; column: string }
+  }[]
+  /** Ключі таблиць поза групою. */
+  foreignKeys: readonly { schema: string; table: string; name: string }[]
+}
+
+/**
+ * Крок робить лише те, про що суд уже сказав: другий дозвіл на той самий факт не
+ * потрібен. Будь-яка інша підкоманда поруч лишає крок послабленням.
+ */
+function isJudged(stmts: readonly Node[], judged: JudgedRules): boolean {
+  return (
+    stmts.length > 0 &&
+    stmts.every((stmt) => {
+      if (!("AlterTableStmt" in stmt)) return false
+      const { relation, cmds = [], objtype } = stmt.AlterTableStmt
+      const { schemaname: schema, relname: table } = relation ?? {}
+      return (
+        objtype === "OBJECT_TABLE" &&
+        cmds.length > 0 &&
+        cmds.every((node) => {
+          const cmd = "AlterTableCmd" in node ? node.AlterTableCmd : undefined
+          if (cmd?.subtype === "AT_DropNotNull")
+            return judged.notNull.some(
+              (c) =>
+                c.schema === schema &&
+                c.to.table === table &&
+                c.to.column === cmd.name
+            )
+          return (
+            cmd?.subtype === "AT_DropConstraint" &&
+            judged.foreignKeys.some(
+              (k) =>
+                k.schema === schema && k.table === table && k.name === cmd.name
+            )
+          )
+        })
+      )
+    })
+  )
+}
+
 /** Імена обмежень таблиці моделі каталогу: ключ, унікальні, `CHECK`, FK. */
 export const constraintNames = (t: CatalogTable): string[] => [
   ...(t.primaryKey === undefined ? [] : [t.primaryKey.name]),
@@ -1074,6 +1124,8 @@ export function backfillAction(facts: BackfillFacts): BackfillAction {
  * лише похідні колонки, не `destructive`.
  * `own` вмикає суд зняття власних політик і тригерів (`harmlessDrops`); без
  * нього кожне таке зняття — послаблення, як під промоцією, де об'єкти прийняті.
+ * `judged` — послаблення, які назвав перелік правил групи: вони, як і заміна,
+ * дозволу за id кроку не просять.
  */
 export function classifySteps(
   actions: readonly PlanAction[],
@@ -1085,6 +1137,7 @@ export function classifySteps(
     foreign?: ReadonlySet<string>
     conditionalToPlain?: ReadonlySet<string>
     own?: OwnState
+    judged?: JudgedRules
   } = {}
 ): PlanStep[] {
   const trees = actions.map((action, index) =>
@@ -1132,8 +1185,9 @@ export function classifySteps(
         ? base
         : "relaxation"
       : base === "relaxation" &&
-          o.noReplacement?.has(id) !== true &&
-          isReplacement(action, actions.slice(index + 1))
+          ((o.noReplacement?.has(id) !== true &&
+            isReplacement(action, actions.slice(index + 1))) ||
+            (o.judged !== undefined && isJudged(trees[index]!, o.judged)))
         ? "catalogOnly"
         : base
     return {

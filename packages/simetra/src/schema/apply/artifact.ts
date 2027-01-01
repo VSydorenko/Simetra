@@ -29,6 +29,8 @@ import { FINGERPRINT_SECTIONS, type CatalogFingerprint } from "./fingerprint"
 import { PLPGSQL_CHECK_MODES, type PlpgsqlCheckMode } from "./function-checks"
 import { OWN_COMPARES, type GroupMove } from "./group-move"
 import { ROW_CHECK_KINDS, type GroupRows } from "./group-rows"
+import { RULE_KINDS, type LostRule } from "./group-rules"
+import { WRITE_ACTIONS, type GroupRules } from "./group-summary"
 import {
   TABLE_LOCK_MODES,
   type ImplicitLock,
@@ -58,12 +60,12 @@ import {
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
  * з тим, що рахує сторож (`count`), кроки переходу групи (`origin: "group"`,
- * ознака `data`) і секцію `group` зі звіркою її рядків `groupRows`, хеш змісту `contentHash`, перевірки правила групи `folders` і ключа запису регістра `registers`:
+ * ознака `data`) і секцію `group` зі звіркою її рядків `groupRows` та переліком її старих правил `groupRules`, хеш змісту `contentHash`, перевірки правила групи `folders` і ключа запису регістра `registers`:
  * раннер старішого формату не знав би
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 17
+export const PLAN_FORMAT = 18
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -271,6 +273,12 @@ export interface PlanArtifact {
    */
   groupRows: GroupRows | null
   /**
+   * Старі правила групи (спека промоції §8.1): перелік, що просить
+   * `remove:<таблиця>`, і підсумок; `null` — групи немає. Перелік входить до
+   * `contentHash`, підсумок — ні: його кількості — факти середовища.
+   */
+  groupRules: GroupRules | null
+  /**
    * Сумісність хостів попереднього застосування з цим планом. Під хешем:
    * оператор погоджує план, бачачи саме цей звіт. Лише показ — план за ним
    * нічого не відмовляє.
@@ -477,6 +485,129 @@ const groupRowsSchema: z.ZodType<GroupRows> = z.strictObject({
     })
   ),
   byRow: z.array(z.string()),
+})
+
+const ruleRefShape = {
+  kind: z.enum(RULE_KINDS),
+  schema: z.string(),
+  table: z.string(),
+  name: z.string(),
+  column: z.string().optional(),
+  domain: z.string().optional(),
+}
+const ruleRefSchema = z.strictObject(ruleRefShape)
+const keyAction = z.enum(["a", "r", "c", "n", "d"])
+const count = z.number().int().nonnegative()
+
+const lostRuleSchema: z.ZodType<LostRule> = z.discriminatedUnion(
+  "consequence",
+  [
+    z.strictObject({
+      ...ruleRefShape,
+      definition: z.string(),
+      consequence: z.enum([
+        "rowsMayRepeat",
+        "valuesMayRepeat",
+        "ruleGone",
+        "mayBeEmpty",
+        "linkLost",
+        "notComputed",
+        "anyValue",
+        "elementsNotProven",
+      ]),
+    }),
+    z.strictObject({
+      ...ruleRefShape,
+      definition: z.string(),
+      consequence: z.literal("actionChanged"),
+      changes: z.array(
+        z.strictObject({
+          on: z.enum(["delete", "update"]),
+          was: keyAction,
+          now: keyAction,
+        })
+      ),
+    }),
+    z.strictObject({
+      ...ruleRefShape,
+      definition: z.string(),
+      consequence: z.literal("reactionLost"),
+      reaction: z.string(),
+    }),
+  ]
+)
+
+const groupRulesSchema: z.ZodType<GroupRules> = z.strictObject({
+  lost: z.array(lostRuleSchema),
+  summary: z.strictObject({
+    replaced: z.array(
+      z.strictObject({
+        ...ruleRefShape,
+        narrowed: z.array(z.string()).optional(),
+        by: z.literal("lineNumber").optional(),
+      })
+    ),
+    unclaimed: z.array(ruleRefSchema),
+    inactive: z.array(ruleRefSchema),
+    outsideKeys: z.array(
+      z.strictObject({
+        ...ruleRefShape,
+        toSchema: z.string(),
+        toTable: z.string(),
+        onDelete: keyAction,
+        onUpdate: keyAction,
+      })
+    ),
+    widened: z.array(
+      z.strictObject({
+        schema: z.string(),
+        table: z.string(),
+        column: z.string(),
+        was: z.string(),
+        now: z.string(),
+      })
+    ),
+    removed: z.strictObject({
+      indexes: count,
+      defaults: count,
+      comments: count,
+      publications: count,
+      replicaIdentities: count,
+      sequences: count,
+    }),
+    deferred: z.array(
+      z.strictObject({
+        schema: z.string(),
+        table: z.string(),
+        column: z.string(),
+        to: z.string(),
+        use: z.enum(["taken", "read", "unused"]),
+      })
+    ),
+    filled: z.array(
+      z.strictObject({
+        schema: z.string(),
+        table: z.string(),
+        column: z.string(),
+        default: z.string(),
+      })
+    ),
+    rights: z.array(
+      z.strictObject({
+        schema: z.string(),
+        table: z.string(),
+        policies: count,
+        grants: count,
+        access: z.array(
+          z.strictObject({
+            role: z.string(),
+            read: z.boolean(),
+            write: z.array(z.enum(WRITE_ACTIONS)),
+          })
+        ),
+      })
+    ),
+  }),
 })
 
 const fingerprintSchema = z.strictObject({
@@ -708,6 +839,7 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   promotion: promotionSectionSchema.nullable(),
   group: groupMoveSchema.nullable(),
   groupRows: groupRowsSchema.nullable(),
+  groupRules: groupRulesSchema.nullable(),
   hostCompatibility: z.discriminatedUnion("status", [
     z.strictObject({ status: z.literal("compatible") }),
     z.strictObject({
@@ -740,20 +872,23 @@ export type PlanDraft = Omit<PlanArtifact, "contentHash" | "planHash">
 
 /**
  * Хеш змісту (спека промоції §8.3) — hex SHA-256 канонічної форми складників,
- * які людина погоджує: перехід групи й кроки. З кроку — лише походження й SQL:
- * решта полів несе факти бази (кількість `NULL`, живі тригери), а вони на
- * копії й на цілі різні.
+ * які людина погоджує: перехід групи, перелік її старих правил, що зникають, і
+ * кроки. З кроку — лише походження й SQL: решта полів несе факти бази
+ * (кількість `NULL`, живі тригери), а вони на копії й на цілі різні.
  */
 function planContentHash({
   group,
+  groupRules,
   steps,
 }: {
   group: GroupMove | null
+  groupRules: GroupRules | null
   steps: readonly Pick<PlanStep, "origin" | "sql">[]
 }): Promise<string> {
   return sha256Hex(
     canonicalize({
       group,
+      lostRules: groupRules?.lost ?? null,
       steps: steps.map(({ origin, sql }) => ({ origin, sql })),
     })
   )

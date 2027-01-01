@@ -281,9 +281,13 @@ it("gives a tabular row the scope of an owner outside the group, held before the
        insert into app.item (id, org_id, description) values ('${u(21)}', '${u(1)}', 'one'), ('${u(22)}', '${u(2)}', 'two');
        insert into app.item_rows (id, item_id) values ('${u(31)}', '${u(21)}'), ('${u(32)}', '${u(22)}')`
     )
-    const artifact = await pass(url, after, [
-      moved("item_rows", { id: "id", note: "note" }),
-    ])
+    const artifact = await pass(
+      url,
+      after,
+      [moved("item_rows", { id: "id", note: "note" })],
+      // Ключ на власника дістає каскад рядка ТЧ
+      { allow: ["remove:app.item_rows"] }
+    )
     // Зміна скоупу власника між записом рядка й `COMMIT` розвела б їх: власник
     // зайнятий ще до першого кроку, бо ключ на нього знімає група
     expect(artifact.locks).toContainEqual({
@@ -449,7 +453,7 @@ it("moves a cycle of three tables, swaps names, and gives a neighbour the old va
     const artifact = await pass(url, after, group, {
       // Старе типове значення колонки дозволу не просить: marker його знає під
       // старою назвою
-      allow: ['ALTER TABLE "app"."blue" ALTER COLUMN "b" DROP NOT NULL'],
+      allow: ["remove:app.red"],
     })
     expect(artifact.steps.map((s) => s.sql)).toContain(
       'ALTER TABLE "app"."blue" ALTER COLUMN "b" DROP DEFAULT'
@@ -557,9 +561,10 @@ it("changes the key of a published register; a deferred column holds nothing", a
       [moved("rates", { zone: "zone", value: "value", currency: "currency" })],
       {
         allow: [
+          "remove:app.hits",
+          "remove:app.rates",
           'DROP TABLE "app"."hits_1"',
           'DROP TABLE "app"."hits"',
-          'ALTER TABLE "app"."rate" ALTER COLUMN "zone" DROP NOT NULL',
         ],
       }
     )
@@ -684,7 +689,7 @@ it("drops every old rule, keeps the old values aside and lets a new attribute ta
     )
     await settle(url)
     const artifact = await pass(url, after, group, {
-      allow: ['DROP TABLE "app"."goods_log"'],
+      allow: ["remove:app.goods", 'DROP TABLE "app"."goods_log"'],
       // `1.255` стає `1.26`
       loss: ["loss:app.goods.price"],
     })

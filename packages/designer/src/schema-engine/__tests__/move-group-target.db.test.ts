@@ -102,6 +102,36 @@ it("refuses a target the move cannot stand on, and only that", async () => {
       unsupported.diagnostics.map((d) => d.message).join(" ")
     ).not.toContain("undefined")
 
+    // Ключ з-поза межі плану стоїть на унікальності, яку перехід знімає: чужої
+    // таблиці платформа не міняє
+    await query(
+      url,
+      `create schema crm;
+       alter table app.goods add constraint goods_title_key unique (title);
+       create table crm.orders (good text constraint k_order references app.goods (title))`
+    )
+    await settle(url)
+    const blocked = await planGroup(url, after, good)
+    expect(params(blocked, "plan.promotion-unsupported")).toEqual([
+      {
+        reason: "outsideKey",
+        table: "crm.orders",
+        key: "k_order",
+        references: "app.goods",
+        columns: "title",
+        held: "unique",
+        sql: "ALTER TABLE crm.orders DROP CONSTRAINT k_order;",
+      },
+    ])
+    expect(errors(blocked)).toEqual(["plan.promotion-unsupported"])
+    // Вихід із поради: готовий SQL — і план будується
+    await query(url, "ALTER TABLE crm.orders DROP CONSTRAINT k_order;")
+    expect(
+      permissionsOf(fromFile(await planGroup(url, after, good)))
+    ).toContain("remove:app.goods")
+    await query(url, "alter table app.goods drop constraint goods_title_key")
+    await settle(url)
+
     // Дрейф поза групою — звичайний дозвіл, дрейф її таблиці — відмова
     await query(url, "alter table app.plains add column extra text")
     const outside = planned(await planGroup(url, after, good))
@@ -246,10 +276,7 @@ it("leaves the rows of the group to the row check", async () => {
       "update app.goods set tag = 2; update app.rates set area = 6 where zone = 'b'"
     )
     await pass(url, after, [goods, rates], {
-      allow: [
-        "access:schema:app",
-        'ALTER TABLE "app"."rate" ALTER COLUMN "zone" DROP NOT NULL',
-      ],
+      allow: ["access:schema:app", "remove:app.rates"],
     })
     expect(
       await query(

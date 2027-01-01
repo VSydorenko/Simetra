@@ -19,6 +19,7 @@ import {
   type PlanArtifact,
   type PlanOutcome,
   type RehearsalReport,
+  type SchemaEngine,
 } from "simetra/schema"
 import { expect } from "vitest"
 import { uuid } from "../../../../simetra/test/support"
@@ -72,10 +73,11 @@ export const planGroup = (
   after: CompiledModel,
   tables: GroupTableDescription[],
   reader: ApplyDatabase = dbs.reader,
-  scratch: ApplyDatabase = dbs.scratch
+  scratch: ApplyDatabase = dbs.scratch,
+  using: SchemaEngine = engine
 ): Promise<PlanOutcome> =>
   buildPlan(
-    engine,
+    using,
     { ...dbs, reader, scratch },
     after,
     { target: { url } },

@@ -1105,12 +1105,28 @@ const DROP_ORDER: Record<
 }
 const PRIMARY_KEY_ORDER = 3
 
+/**
+ * Чи зовнішній ключ перехід не чіпає: він веде ззовні групи на первинний ключ,
+ * який лишається.
+ */
+export const outsideKeyStays = (
+  r: Extract<GroupRule, { kind: "foreignKey" }>,
+  tables: readonly GroupTable[]
+): boolean => {
+  const at = (schema: string, name: string) =>
+    tables.find((t) => t.schema === schema && t.from === name)
+  return (
+    at(r.schema, r.table) === undefined &&
+    r.onPrimaryKey === true &&
+    at(r.toSchema!, r.toTable!)?.primaryKey.to !== null
+  )
+}
+
 /** Крок 2 (спека промоції §5): старі правила — з каталогу живої цілі. */
 function dropSteps(
   rules: readonly GroupRule[],
   tables: readonly GroupTable[]
 ): GroupStep[] {
-  const inGroup = new Map(tables.map((t) => [tableKey(t.schema, t.from), t]))
   const drops: {
     order: number
     table: LockedTable
@@ -1131,7 +1147,7 @@ function dropSteps(
         name: r.name,
         step: step(sql, locked),
       })
-    switch (kind) {
+    switch (r.kind) {
       case "policy":
         add(`DROP POLICY ${name} ON ${at}`)
         break
@@ -1149,14 +1165,7 @@ function dropSteps(
         break
       case "foreignKey": {
         const to = { schema: r.toSchema!, name: r.toTable! }
-        const target = inGroup.get(tableKey(to.schema, to.name))
-        // Ключ ззовні на первинний ключ, який лишається, лишається й сам
-        if (
-          !inGroup.has(tableKey(r.schema, r.table)) &&
-          r.onPrimaryKey === true &&
-          target?.primaryKey.to !== null
-        )
-          break
+        if (outsideKeyStays(r, tables)) break
         // Зняття ключа займає обидві таблиці
         add(
           `ALTER TABLE ${at} DROP CONSTRAINT ${name}`,

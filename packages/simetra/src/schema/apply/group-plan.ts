@@ -4,22 +4,31 @@ import {
   type CatalogModel,
   type PhysicalSnapshot,
 } from "simetra/model"
-import type { DbConnection, EngineDiagnostic, EngineObjectRef } from "../engine"
+import type {
+  DbConnection,
+  EngineDiagnostic,
+  EngineObjectRef,
+  EngineScope,
+} from "../engine"
 import { applyDiagnostic } from "./diagnostic"
 import type { DriftVerdict } from "./drift"
 import type { ObjectRights } from "./fingerprint"
 import {
   buildGroupMove,
   groupMoveSteps,
+  outsideKeyStays,
+  qualified,
   readLiveColumns,
   type GroupDescription,
   type GroupMove,
+  type GroupTable,
   type LiveColumns,
 } from "./group-move"
 import { withOwnTypes } from "./group-rows"
 import { readGroupRules, type GroupRule } from "./group-rules-facts"
+import { readTableParts, type TablePart } from "./group-summary"
 import { ApplyDbError, type ApplyDatabase } from "./port"
-import { groupDriftRefusal } from "./promotion"
+import { groupDriftRefusal, unrealizedObjects } from "./promotion"
 import { readDescendants, readWriteSession } from "./promotion/data"
 import { DATA_SETTINGS, withLocalSettings } from "./settings"
 import { stepId, type PlanStep } from "./steps"
@@ -137,8 +146,64 @@ export type GroupStart =
       /** Правила й колонки таблиць групи на цілі — факти для суду правил. */
       rules: GroupRule[]
       columns: LiveColumns
+      /** Що підсумок рахує як зняте з будови. */
+      parts: TablePart[]
     }
   | { ok: false; diagnostics: EngineDiagnostic[] }
+
+/**
+ * Ключі з-поза межі плану, які перехід мусив би зняти (спека промоції §8.1):
+ * унікальність чи первинний ключ під ними зникає, а чужої таблиці платформа не
+ * міняє.
+ */
+export function blockingKeys(
+  rules: readonly GroupRule[],
+  tables: readonly GroupTable[],
+  scope: EngineScope
+): EngineDiagnostic[] {
+  return rules.flatMap((r) => {
+    if (
+      r.kind !== "foreignKey" ||
+      scope.schemas.includes(r.schema) ||
+      outsideKeyStays(r, tables)
+    )
+      return []
+    const table = qualified(r.schema, r.table)
+    const key = quoteIdent(r.name)
+    return [
+      applyDiagnostic("plan.promotion-unsupported", "error", {
+        reason: "outsideKey",
+        table,
+        key,
+        references: qualified(r.toSchema!, r.toTable!),
+        columns: r.facts.pairs.map((c) => quoteIdent(c.to)).join(", "),
+        held: r.onPrimaryKey === true ? "primaryKey" : "unique",
+        sql: `ALTER TABLE ${table} DROP CONSTRAINT ${key};`,
+      }),
+    ]
+  })
+}
+
+/**
+ * Запобіжник переходу (спека промоції §8.1): дія двигуна, що знищує таблицю
+ * групи, її реквізит на місці чи відкладену колонку. Назви — нові: стару назву
+ * колонки може мати вже новий реквізит.
+ */
+export const unrealizedMove = (
+  steps: readonly PlanStep[],
+  move: GroupMove
+): EngineDiagnostic[] =>
+  unrealizedObjects(steps, {
+    group: true,
+    tables: move.tables.map((t) => ({ schema: t.schema, name: t.to })),
+    columns: move.tables.flatMap((t) =>
+      [...t.kept, ...t.deferred].map((c) => ({
+        schema: t.schema,
+        table: t.to,
+        name: c.to,
+      }))
+    ),
+  })
 
 /**
  * Перехід групи й кроки 1–5 (спека промоції §5) з живої цілі. Порядок відмов:
@@ -155,6 +220,8 @@ export async function readGroup(p: {
   before: Pick<PhysicalSnapshot, "tables">
   after: Pick<PhysicalSnapshot, "tables">
   live: CatalogModel
+  /** Межа плану: таблиць поза нею перехід не міняє. */
+  scope: EngineScope
   role: string
   parse: SqlParser
 }): Promise<GroupStart> {
@@ -194,12 +261,13 @@ export async function readGroup(p: {
         : []
     })
     if (unsupported.length > 0) return { ok: false, diagnostics: unsupported }
-    const { columns, rules } = await withLocalSettings(
+    const { columns, rules, parts } = await withLocalSettings(
       tx,
       DATA_SETTINGS,
       async () => ({
         columns: await readLiveColumns(tx, tables),
         rules: await readGroupRules(tx, tables),
+        parts: await readTableParts(tx, tables),
       })
     )
     const built = buildGroupMove({
@@ -211,6 +279,8 @@ export async function readGroup(p: {
       parse,
     })
     if (!built.ok) return built
+    const blocking = blockingKeys(rules, built.move.tables, p.scope)
+    if (blocking.length > 0) return { ok: false, diagnostics: blocking }
     let move: GroupMove
     try {
       move = await withOwnTypes(tx, built.move)
@@ -255,6 +325,7 @@ export async function readGroup(p: {
       move,
       rules,
       columns,
+      parts,
       steps: steps.map((s, i) => ({ ...s, id: stepId(i) })),
     }
   })

@@ -188,6 +188,18 @@ export {
   type RuleRef,
   type WidenedColumn,
 } from "./group-rules"
+export { lostRuleText, removalItems } from "./group-rules-text"
+export {
+  groupSummary,
+  type GroupRules,
+  type GroupSummary,
+  type GroupSummaryInput,
+  type LostAccess,
+  type RemovedParts,
+  type TablePart,
+  type TableRights,
+  type WriteAction,
+} from "./group-summary"
 export {
   futureRows,
   groupRows,

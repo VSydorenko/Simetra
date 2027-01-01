@@ -92,6 +92,7 @@ const draft = (): PlanDraft => ({
   promotion: null,
   group: null,
   groupRows: null,
+  groupRules: null,
   hostCompatibility: { status: "not-judged", reason: "fresh" },
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 })
@@ -241,6 +242,77 @@ const GROUP = (): NonNullable<PlanArtifact["group"]> => ({
   ],
 })
 
+/** Перелік і підсумок, де є кожне поле кожного варіанта. */
+const RULE = { schema: "app", table: "goods", name: "k" } as const
+const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
+  lost: [
+    {
+      ...RULE,
+      kind: "domain",
+      column: "code",
+      domain: "app.word",
+      definition: "CHECK (VALUE <> '')",
+      consequence: "ruleGone",
+    },
+    {
+      ...RULE,
+      kind: "foreignKey",
+      definition: "FOREIGN KEY (a) REFERENCES app.b(id) ON DELETE CASCADE",
+      consequence: "actionChanged",
+      changes: [{ on: "delete", was: "c", now: "a" }],
+    },
+    {
+      ...RULE,
+      kind: "trigger",
+      definition: "CREATE TRIGGER k",
+      consequence: "reactionLost",
+      reaction: "app.touch",
+    },
+  ],
+  summary: {
+    replaced: [
+      { ...RULE, kind: "trigger", narrowed: ["a"] },
+      { ...RULE, kind: "notNull", column: "k", by: "lineNumber" },
+    ],
+    unclaimed: [{ ...RULE, kind: "check" }],
+    inactive: [{ ...RULE, kind: "unique" }],
+    outsideKeys: [
+      {
+        ...RULE,
+        kind: "foreignKey",
+        toSchema: "app",
+        toTable: "goods",
+        onDelete: "c",
+        onUpdate: "a",
+      },
+    ],
+    widened: [
+      { schema: "app", table: "goods", column: "a", was: "b", now: "c" },
+    ],
+    removed: {
+      indexes: 1,
+      defaults: 2,
+      comments: 3,
+      publications: 4,
+      replicaIdentities: 5,
+      sequences: 6,
+    },
+    deferred: [
+      { schema: "app", table: "goods", column: "a", to: "b", use: "unused" },
+    ],
+    filled: [{ schema: "app", table: "goods", column: "a", default: "now()" }],
+    rights: [
+      {
+        schema: "app",
+        table: "goods",
+        policies: 1,
+        grants: 2,
+        access: [{ role: "reader", read: true, write: ["INSERT"] }],
+      },
+    ],
+  },
+}
+
 /**
  * Інше значення кожного поля артефакту, якого хеш змісту не бере. Повноту
  * тримає тип: нове поле без рядка тут не збереться.
@@ -288,6 +360,15 @@ const OUTSIDE_CONTENT: Omit<PlanDraft, "group" | "steps"> = {
   desiredInvalid: ["index app.i"],
   promotion: PROMOTION(),
   groupRows: GROUP_ROWS,
+  // Той самий перелік, інший підсумок: його кількості — факти середовища
+  groupRules: {
+    ...GROUP_RULES,
+    summary: {
+      ...GROUP_RULES.summary,
+      removed: { ...GROUP_RULES.summary.removed, comments: 0 },
+      rights: [],
+    },
+  },
   hostCompatibility: { status: "compatible" },
   resultCatalog: {
     tables: [],
@@ -567,7 +648,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(17)
+    expect(PLAN_FORMAT).toBe(18)
   })
 
   it("asks to rebuild a plan of the second format", async () => {
@@ -866,6 +947,7 @@ describe("plan artifact", () => {
     const artifact = await stampPlan({
       ...base,
       group: GROUP(),
+      groupRules: GROUP_RULES,
       steps: [
         { ...base.steps[0]!, origin: "group", data: "compute" },
         ...base.steps.slice(1),
@@ -875,6 +957,38 @@ describe("plan artifact", () => {
     if (!parsed.ok) throw new Error(parsed.message)
     expect(parsed.artifact).toEqual(artifact)
     expect(artifact.planHash).not.toBe((await stampPlan(base)).planHash)
+  })
+
+  // Невідомий наслідок чи зайве поле — не перелік, який людина погодила
+  it("is strict about the old rules of the group", async () => {
+    const artifact = await stampPlan({
+      ...draft(),
+      group: GROUP(),
+      groupRules: GROUP_RULES,
+    })
+    const [first, ...rest] = GROUP_RULES.lost
+    const { summary } = GROUP_RULES
+    const invalid: unknown[] = [
+      undefined,
+      { summary },
+      { lost: [] },
+      { ...GROUP_RULES, note: "x" },
+      { ...GROUP_RULES, lost: [{ ...first, note: "x" }, ...rest] },
+      { ...GROUP_RULES, lost: [{ ...first, consequence: "fine" }, ...rest] },
+      // `actionChanged` без змін і `reactionLost` без реакції
+      { ...GROUP_RULES, lost: [{ ...first, consequence: "actionChanged" }] },
+      { ...GROUP_RULES, lost: [{ ...first, consequence: "reactionLost" }] },
+      { ...GROUP_RULES, summary: { ...summary, silent: [] } },
+      {
+        ...GROUP_RULES,
+        summary: { ...summary, removed: { ...summary.removed, indexes: -1 } },
+      },
+    ]
+    for (const groupRules of invalid)
+      expect(
+        parsePlan(JSON.stringify({ ...artifact, groupRules })),
+        JSON.stringify(groupRules)
+      ).toMatchObject({ ok: false, reason: "invalid" })
   })
 
   it("asks to rebuild a plan of the fifteenth format, which had no group", async () => {
@@ -1187,6 +1301,7 @@ describe("content hash", () => {
     return {
       ...base,
       group: GROUP(),
+      groupRules: GROUP_RULES,
       steps: [{ ...base.steps[0]!, origin: "group", data: "compute" }],
     }
   }
@@ -1230,6 +1345,22 @@ describe("content hash", () => {
     ["the origin of a step", { steps: [step({ origin: "engine" })] }],
     ["one step more", { steps: [step({}), step({ id: "s2" })] }],
     ["no group", { group: null }],
+    [
+      "one lost rule less",
+      { groupRules: { ...GROUP_RULES, lost: GROUP_RULES.lost.slice(1) } },
+    ],
+    [
+      "another definition of a lost rule",
+      {
+        groupRules: {
+          ...GROUP_RULES,
+          lost: [
+            { ...GROUP_RULES.lost[0]!, definition: "CHECK (VALUE <> 'x')" },
+            ...GROUP_RULES.lost.slice(1),
+          ],
+        },
+      },
+    ],
     [
       "another expression in the group",
       {

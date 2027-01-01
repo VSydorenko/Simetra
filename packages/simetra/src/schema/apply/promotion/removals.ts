@@ -228,20 +228,34 @@ export function unrealizedRenames(
   intent: RenameIntent,
   record: PromotionRecord
 ): EngineDiagnostic[] {
-  // Ключі `tablesNewToOld` — нові імена саме перейменованих таблиць
-  const tables = [...intent.tablesNewToOld.keys()].map((k) => {
-    const [schema, name] = JSON.parse(k) as [string, string]
-    return { schema, name }
+  return unrealizedObjects(steps, {
+    // Ключі `tablesNewToOld` — нові імена саме перейменованих таблиць
+    tables: [...intent.tablesNewToOld.keys()].map((k) => {
+      const [schema, name] = JSON.parse(k) as [string, string]
+      return { schema, name }
+    }),
+    columns: record.columns
+      .filter((c) => c.from !== c.to)
+      .map((c) => ({ schema: c.schema, table: c.table, name: c.to })),
   })
-  const columns = record.columns
-    .filter((c) => c.from !== c.to)
-    .map((c) => ({ schema: c.schema, table: c.table, name: c.to }))
-  const renamed = [
-    ...tables.map((t) => ({
+}
+
+/** Таблиці й колонки, які перехід зберіг, у нових назвах. */
+export function unrealizedObjects(
+  steps: readonly PlanStep[],
+  kept: {
+    tables: readonly { schema: string; name: string }[]
+    columns: readonly { schema: string; table: string; name: string }[]
+    /** Перехід групи: відмова каже про неї, а не про запис промоції. */
+    group?: true
+  }
+): EngineDiagnostic[] {
+  const objects = [
+    ...kept.tables.map((t) => ({
       text: `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`,
       ref: { kind: "table", schema: t.schema, name: t.name },
     })),
-    ...columns.map((c) => ({
+    ...kept.columns.map((c) => ({
       text: `${quoteIdent(c.schema)}.${quoteIdent(c.table)}.${quoteIdent(c.name)}`,
       ref: { kind: "column", schema: c.schema, table: c.table, name: c.name },
     })),
@@ -249,7 +263,7 @@ export function unrealizedRenames(
   const hit = new Set<string>()
   for (const step of steps) {
     if (step.origin !== "engine") continue
-    for (const r of renamed) {
+    for (const r of objects) {
       const destroyed = step.destroyed.some((d) => sameRef(d, r.ref))
       // Лише структурні форми: рядкова ідентичність
       // двигуна в T2 не відтворюється. `DROP COLUMN` адаптер називає
@@ -263,12 +277,13 @@ export function unrealizedRenames(
       if (destroyed || lossy) hit.add(r.text)
     }
   }
-  const objects = renamed.map((r) => r.text).filter((t) => hit.has(t))
-  return objects.length === 0
+  const lost = objects.map((r) => r.text).filter((t) => hit.has(t))
+  return lost.length === 0
     ? []
     : [
         applyDiagnostic("plan.rename-not-realized", "error", {
-          objects: objects.join(", "),
+          objects: lost.join(", "),
+          ...(kept.group === true ? { group: "yes" } : {}),
         }),
       ]
 }
