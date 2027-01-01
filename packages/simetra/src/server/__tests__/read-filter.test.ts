@@ -1,4 +1,4 @@
-import type { Filter, RuntimeAttribute } from "simetra/model"
+import type { Filter, ObjectFilter, RuntimeAttribute } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
   renderFilter,
@@ -80,7 +80,7 @@ const columns: ReadonlyMap<string, FilterColumn> = new Map([
 ] as [string, FilterColumn][])
 
 /** Рендер з `bind`, що збирає параметри, як будівник `read.ts`. */
-function render(filter: Filter) {
+function render(filter: ObjectFilter) {
   const params: (string | null)[] = []
   const result = renderFilter(
     filter,
@@ -213,7 +213,7 @@ describe("renderFilter", () => {
     }
   )
 
-  it.each<[string, Filter, string, string?]>([
+  it.each<[string, ObjectFilter, string, string?]>([
     [
       "an injected name",
       cond('x"; DROP TABLE t; --', "eq", 1),
@@ -229,6 +229,12 @@ describe("renderFilter", () => {
     ],
     ["a prototype key", cond("__proto__", "eq", 1), "where.attribute"],
     ["a lazy column", cond("body", "eq", "a"), "where.attribute", "lazy"],
+    // «Немає доступу» власна колонка не має: без відмови умова впала б у SQL.
+    [
+      "isHidden of an own column",
+      { not: { attribute: "code", op: "isHidden" } },
+      "where.not.op",
+    ],
     [
       "isNull of a lazy column",
       cond("body", "isNull"),

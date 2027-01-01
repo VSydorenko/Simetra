@@ -45,17 +45,36 @@ export type Filter =
   { and: Filter[] } | { or: Filter[] } | { not: Filter } | FilterCondition
 
 /**
+ * A leaf that holds where the person has no access to the value: a reference on
+ * the path of the field names a row the person does not see. Only for a field
+ * through references, and only in `where` of a list or a count of an object; any
+ * other condition on such a row holds neither itself nor under `not`.
+ */
+// Не в `FILTER_OPERATORS`: той перелік читають звіт, опис для агента, форма
+// умови й повідомлення компілятора, а цей лист ставить курсор сторінки.
+export interface HiddenCondition {
+  attribute: string
+  op: "isHidden"
+  value?: undefined
+}
+
+/** The filter of a list or a count of an object: `isHidden` is a leaf too. */
+export type ObjectFilter = ConditionTree<FilterCondition | HiddenCondition>
+
+const OBJECT_OPERATORS = [...FILTER_OPERATORS, "isHidden"] as const
+
+/**
  * Правила листа умови: оператор, арність, `in`. Спільні для листа фільтра
  * читання й листа `visibleWhen`, щоб два контракти не розійшлися. Повертає
  * текст відмови або `undefined`.
  */
 export function conditionValueProblem(
-  op: FilterOperator,
+  op: (typeof OBJECT_OPERATORS)[number],
   value: unknown,
   inMax: number = FILTER_IN_MAX
 ): string | undefined {
-  if (op === "isNull") {
-    return value === undefined ? undefined : "isNull takes no value"
+  if (op === "isNull" || op === "isHidden") {
+    return value === undefined ? undefined : `${op} takes no value`
   }
   if (op === "in") {
     return Array.isArray(value) && value.length > 0 && value.length <= inMax
@@ -70,22 +89,26 @@ export function conditionValueProblem(
  * `attribute` says what the leaf may name: an attribute of a read, a field of
  * a report.
  */
-export function filterConditionSchema(
+export const filterConditionSchema = (
   attribute: z.ZodType<string>,
+  inMax?: number
+) => conditionLeafSchema(attribute, z.enum(FILTER_OPERATORS), inMax)
+
+function conditionLeafSchema<O extends (typeof OBJECT_OPERATORS)[number]>(
+  attribute: z.ZodType<string>,
+  op: z.ZodType<O>,
   inMax?: number
 ) {
   return z
     .strictObject({
       attribute,
-      op: z.enum(FILTER_OPERATORS),
+      op,
       value: z.unknown().optional(),
     })
     .superRefine((condition, ctx) => {
-      const message = conditionValueProblem(
-        condition.op,
-        condition.value,
-        inMax
-      )
+      // `O` узагальнене, тож тип самого `condition` поля `op` не називає.
+      const { op, value } = condition as { op: O; value?: unknown }
+      const message = conditionValueProblem(op, value, inMax)
       if (message !== undefined) {
         // Код бачить стадія 1 у файлах; `filterSchema` його не переносить.
         ctx.addIssue({
@@ -192,11 +215,11 @@ function located(
     : located(inner, root, path)
 }
 
-/** Схема дерева фільтра з межею значень `in`, яку дає вхід. */
-function filterSchemaOf(inMax: number): z.ZodType<Filter> {
-  const nodeSchema: z.ZodType<Filter> = conditionTreeSchema(
-    filterConditionSchema(z.string(), inMax)
-  )
+/** Судить дерево за `judge`, а описує його й віддає значення за `shape`. */
+function judgedFilter<T>(
+  judge: z.ZodType<T>,
+  shape: z.ZodType<T>
+): z.ZodType<T> {
   return z.preprocess((value, ctx) => {
     if (!filterWithinLimits(value)) {
       ctx.addIssue({
@@ -205,7 +228,7 @@ function filterSchemaOf(inMax: number): z.ZodType<Filter> {
       })
       return value
     }
-    const parsed = nodeSchema.safeParse(value)
+    const parsed = judge.safeParse(value)
     if (!parsed.success) {
       const [issue] = parsed.error.issues
       if (issue !== undefined) {
@@ -213,7 +236,30 @@ function filterSchemaOf(inMax: number): z.ZodType<Filter> {
       }
     }
     return value
-  }, nodeSchema)
+  }, shape)
+}
+
+/**
+ * Фільтри з межею значень `in`, яку дає вхід: `object` — списку й лічильника
+ * об'єкта, `plain` — решти форм. Форма дерева в них одна: схема входу
+ * інструмента агента несе її раз, у `$defs`, і `isHidden` у ній не називає.
+ */
+function filterSchemasOf(inMax: number): {
+  plain: z.ZodType<Filter>
+  object: z.ZodType<ObjectFilter>
+} {
+  const object: z.ZodType<ObjectFilter> = conditionTreeSchema(
+    conditionLeafSchema(
+      z.string(),
+      z.enum(OBJECT_OPERATORS).meta({ enum: [...FILTER_OPERATORS] }),
+      inMax
+    )
+  ) as z.ZodType<ObjectFilter>
+  const plain = conditionTreeSchema(filterConditionSchema(z.string(), inMax))
+  return {
+    plain: judgedFilter(plain, object as z.ZodType<Filter>),
+    object: judgedFilter(object, object),
+  }
 }
 
 /**
@@ -221,7 +267,8 @@ function filterSchemaOf(inMax: number): z.ZodType<Filter> {
  * }`, `{ or }`, `{ not }` and `{ attribute, op, value? }`, bounded in depth,
  * nodes and `in` values.
  */
-export const filterSchema: z.ZodType<Filter> = filterSchemaOf(FILTER_IN_MAX)
+export const filterSchema: z.ZodType<Filter> =
+  filterSchemasOf(FILTER_IN_MAX).plain
 
 /**
  * Upper bound of one server read page of an object, of its tabular section and
@@ -609,11 +656,11 @@ export const HOOK_READ_LIMITS: ReadLimits = {
  * a form or a rule cannot differ between a request and a hook.
  */
 export function readQuerySchemaOf(limits: ReadLimits) {
-  const filter = filterSchemaOf(limits.in)
+  const { plain: filter, object: objectFilter } = filterSchemasOf(limits.in)
   const listQuerySchema = z
     .strictObject({
       object: metadataRefSchema,
-      where: filter.optional(),
+      where: objectFilter.optional(),
       orderBy: orderBySchema.optional(),
       offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
       limit: z.int().min(1).max(limits.page),
@@ -626,7 +673,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
   const countQuerySchema = z
     .strictObject({
       object: metadataRefSchema,
-      where: filter.optional(),
+      where: objectFilter.optional(),
       count: z.literal(true),
     })
     .meta({
@@ -737,6 +784,16 @@ export type RegisterReadQuery = Extract<ServerReadQuery, { register: unknown }>
  * reads a register page as a read part of its own.
  */
 export type ReadQuery = Exclude<ServerReadQuery, { register: unknown }>
+
+/**
+ * The values of fields beside a row, by field name: a field through references
+ * is not in the row itself. `hidden` names the fields the person has no access
+ * to; `values` holds `null` for them, and never the key of the hidden row.
+ */
+export interface ReadCells {
+  readonly values: Readonly<Record<string, unknown>>
+  readonly hidden?: readonly string[]
+}
 
 /** Rows of a read in the logical form: decoded, keyed by logical names. */
 export interface ReadRows {

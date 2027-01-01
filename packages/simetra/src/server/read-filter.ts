@@ -13,6 +13,8 @@ import {
   type FilterFieldType,
   type FilterCondition,
   type FilterOperator,
+  type HiddenCondition,
+  type ObjectFilter,
   type RuntimeAttribute,
 } from "simetra/model"
 import { ident } from "./read"
@@ -158,7 +160,7 @@ const PARAMETER = "\u0000"
 const escapePattern = (text: string) => text.replace(/[\\%_]/g, "\\$&")
 
 function condition(
-  node: FilterCondition,
+  node: FilterCondition | HiddenCondition,
   columns: ReadonlyMap<string, FilterColumn>,
   path: string
 ): Part[] {
@@ -169,6 +171,8 @@ function condition(
     return refuse(`${path}.attribute`, "lazy")
   }
   const { op, value } = node
+  // «Немає доступу» буває лише в чужого поля, а власна колонка його не має.
+  if (op === "isHidden") return refuse(`${path}.op`)
   // Реквізит несе й ознаку масиву; платформна колонка — лише тип.
   const refusal = filterOperatorRefusal(column.attribute ?? column, op)
   if (refusal !== undefined) return refuse(`${path}.op`, refusal)
@@ -275,7 +279,7 @@ function condition(
 }
 
 function node(
-  filter: Filter,
+  filter: ObjectFilter,
   columns: ReadonlyMap<string, FilterColumn>,
   path: string
 ): Part[] {
@@ -308,7 +312,7 @@ function node(
  * statement's parameter list stays untouched.
  */
 export function renderFilter(
-  filter: Filter,
+  filter: ObjectFilter,
   columns: ReadonlyMap<string, FilterColumn>,
   bind: Bind,
   path: string
