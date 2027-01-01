@@ -747,6 +747,26 @@ describe("list order plans under RLS", () => {
           ],
         }
       }
+      // Клієнт тримає рядки саме цієї сторінки.
+      const start =
+        direction === "after"
+          ? (at ?? -1) + 1
+          : Math.max((at ?? SCOPE_ROWS) - PAGE, 0)
+      const { rows: shownRows } = await tx
+        .client()
+        .query<{ key: string; version: string }>(
+          `SELECT ${keyColumn} AS key, ${versionColumn}::text AS version
+           FROM public.${TABLE} WHERE org_id = $1
+           ORDER BY n DESC NULLS LAST, ${keyColumn} DESC OFFSET $2 LIMIT $3`,
+          [scope, start, PAGE]
+        )
+      const held: KnownVersions | undefined = known
+        ? {
+            epoch: EPOCH,
+            keys: shownRows.map((r) => r.key),
+            versions: shownRows.map((r) => r.version),
+          }
+        : undefined
       const prepared = prepareRead(
         catalog,
         {
@@ -755,7 +775,7 @@ describe("list order plans under RLS", () => {
           orderBy: direction === "after" ? forward : backward,
           where,
         },
-        known ? { epoch: EPOCH, keys: [uuid(1)], versions: ["1"] } : undefined
+        held
       )
       if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
       const { passes } = prepared.plan
