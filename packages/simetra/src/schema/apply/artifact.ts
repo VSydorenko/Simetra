@@ -27,7 +27,7 @@ import { applyDiagnostic } from "./diagnostic"
 import { DRIFT_REASONS, type DriftReport } from "./drift"
 import { FINGERPRINT_SECTIONS, type CatalogFingerprint } from "./fingerprint"
 import { PLPGSQL_CHECK_MODES, type PlpgsqlCheckMode } from "./function-checks"
-import type { GroupMove } from "./group-move"
+import { OWN_COMPARES, type GroupMove } from "./group-move"
 import { ROW_CHECK_KINDS, type GroupRows } from "./group-rows"
 import {
   TABLE_LOCK_MODES,
@@ -427,7 +427,7 @@ const groupMoveSchema: z.ZodType<GroupMove> = z.strictObject({
           own: z
             .strictObject({
               type: z.string(),
-              compare: z.enum(["value", "text", "cast"]),
+              compare: z.enum(OWN_COMPARES),
             })
             .optional(),
         })

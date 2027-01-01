@@ -72,6 +72,8 @@ import {
   autonumberedTables,
   legacyNumberingDrops,
   numberingSteps,
+  rebuiltNumbering,
+  type NumberingInput,
   type AppliedNumbering,
 } from "./numbering-steps"
 import {
@@ -1521,7 +1523,7 @@ export async function buildPlan(
   // вставляє рядки й бере номери, тож реєстр і лічильник мусять бути готові до
   // нього. Знімок marker
   // читається лише для порівняння контрактів
-  const numbering = numberingSteps({
+  const numbered: NumberingInput = {
     model,
     applied:
       state.status === "applied"
@@ -1533,8 +1535,8 @@ export async function buildPlan(
       source.model,
       target.extracted.model
     ),
-    offset: planSteps.length,
-  })
+  }
+  const numbering = numberingSteps({ ...numbered, offset: planSteps.length })
   const withNumbering = [...planSteps, ...numbering]
   // 7а. Кроки даних нових копій носіїв (`docs/architecture/rights.md` «Копії
   // носіїв», спека промоції §7.2) — після кроків двигуна, що створюють
@@ -1626,6 +1628,9 @@ export async function buildPlan(
           live: live.extracted.model,
           desired: target.extracted.model,
           model,
+          renumbered: new Set(
+            rebuiltNumbering(numbered).map((e) => e.contract.objectId)
+          ),
           parse,
         })
 
@@ -3186,12 +3191,17 @@ async function rowCheckProof(
       for (const s of steps)
         if (s.data === "compute") await run(s.id, s.data, s.sql)
       for (const c of rows.checks)
-        for (const sql of c.rest === null ? [c.sql] : [c.sql, c.rest])
-          await run(
-            `row check ${c.kind} of ${c.table.schema}.${c.table.name} (${c.columns.join(", ")})`,
-            c.data,
-            sql
-          )
+        // Запит людини йде під налаштуваннями, які `plan` показує поруч
+        for (const [data, sql] of [
+          [c.data, c.sql],
+          ["compute", c.rest],
+        ] as const)
+          if (sql !== null)
+            await run(
+              `row check ${c.kind} of ${c.table.schema}.${c.table.name} (${c.columns.join(", ")})`,
+              data,
+              sql
+            )
     })
     return []
   } catch (error) {

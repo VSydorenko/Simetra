@@ -5,7 +5,6 @@ import {
   type ApplyTransaction,
   type GroupRows,
   type PlanArtifact,
-  type RowCheck,
   type RowFinding,
 } from "simetra/schema"
 import { expect, it } from "vitest"
@@ -49,6 +48,13 @@ const ref = (kind: string, name: string) => ({
   type: "Ref",
   ref: { kind, name },
 })
+const numbered = (n: number, name: string) =>
+  numerator(name, {
+    id: uuid(n),
+    numberType: "String",
+    numberLength: 3,
+    numberPeriodicity: "None",
+  })
 const codesOf = { numerator: { kind: "Numerator", name: "Codes" } }
 const common = {
   "project.meta.json": {
@@ -56,12 +62,8 @@ const common = {
     defaultSchema: "app",
     scopeKinds: scopedProject().scopeKinds.slice(0, 1),
   },
-  "numerators/Codes/Codes.meta.json": numerator("Codes", {
-    id: uuid(7600),
-    numberType: "String",
-    numberLength: 3,
-    numberPeriodicity: "None",
-  }),
+  "numerators/Codes/Codes.meta.json": numbered(7600, "Codes"),
+  "numerators/Other/Other.meta.json": numbered(7609, "Other"),
   [cat("Organization")]: organization({ id: uuid(7601) }),
   // Поза групою: спільний нумератор і ціль складеного ключа скоупу
   [cat("Peer")]: catalog("Peer", {
@@ -92,6 +94,15 @@ const old = (
     columns: [idCol(n * 10), ...columns],
     primaryKey: { name: `${physicalName}_pkey`, columns: ["id"] },
   })
+/** Поза групою: цей самий план переводить його в спільний нумератор. */
+const late = (name: string) => ({
+  [cat("Late")]: catalog("Late", {
+    id: uuid(7610),
+    scope: "org",
+    numerator: { kind: "Numerator", name },
+  }),
+})
+const string = (length: number) => ({ type: "String", length })
 const text = { type: "Text" }
 const at = (day: number) =>
   `2026-01-${String(day).padStart(2, "0")}T00:00:00+00:00`
@@ -103,6 +114,20 @@ const log = (foreignKeys: unknown[]) => ({
 const models = async () => ({
   before: await compiled({
     ...common,
+    ...late("Other"),
+    [ct("Node")]: old(7611, "Node", "nodes", [
+      col(30, "grp", "grp", { type: "Boolean", notNull: true }),
+      col(31, "up", "up", { type: "UUID" }),
+      col(32, "size", "size", { type: "Integer" }),
+      col(33, "must", "must", { type: "Integer" }),
+      col(34, "day", "day", { type: "Date" }),
+      col(35, "uid", "uid", { type: "UUID" }),
+      col(36, "doc", "doc", { type: "Json" }),
+      col(37, "digits", "digits", text),
+    ]),
+    [ct("NodeRow")]: old(7612, "NodeRow", "node_rows", [
+      col(38, "nodeId", "node_id", { type: "UUID", notNull: true }),
+    ]),
     [ct("Item")]: old(7604, "Item", "items", [
       col(1, "title", "title", { ...text, notNull: true }),
       col(2, "folderId", "folder_id", { type: "UUID" }),
@@ -127,6 +152,36 @@ const models = async () => ({
   }),
   after: await compiled({
     ...common,
+    ...late("Codes"),
+    [cat("Node")]: catalog("Node", {
+      id: uuid(7611),
+      physicalName: "node",
+      kindLabel: "node",
+      scope: "none",
+      numbering: false,
+      hierarchyType: "FoldersAndItems",
+      attributes: [
+        col(32, "size", "size", { type: "Integer" }),
+        col(33, "must", "must", { type: "Integer", required: true }),
+        // Типове значення нової колонки групам не належить
+        col(39, "extra", "extra", { type: "Integer", defaultValue: 5 }),
+        col(34, "day", "day", string(4)),
+        col(35, "uid", "uid", string(8)),
+        col(36, "doc", "doc", string(5)),
+        col(37, "whole", "whole", { type: "Integer" }),
+        col(40, "price", "price", { type: "Numeric", precision: 6, scale: 2 }),
+        col(41, "huge", "huge", { type: "Numeric" }),
+        col(42, "same", "same", { type: "Json" }),
+      ],
+      tabularSections: [
+        {
+          id: uuid(7612),
+          name: "rows",
+          physicalName: "node_lines",
+          attributes: [],
+        },
+      ],
+    }),
     [ct("Log")]: log([
       {
         name: "logs_item_fk",
@@ -178,7 +233,24 @@ const models = async () => ({
     },
   }),
 })
+const NODE = {
+  id: "id",
+  description: "'n'",
+  is_folder: "grp",
+  parent_id: "up",
+  size: "size",
+  must: "must",
+  day: "day",
+  uid: "uid",
+  doc: "doc",
+  whole: "CASE WHEN digits LIKE '%.%' THEN NULL ELSE digits END",
+  price: "digits",
+  huge: "CASE must WHEN 9 THEN '1.7976931348623157e308'::float8 WHEN 1 THEN 0.5 END",
+  same: "doc::json",
+}
 const group = [
+  moved("nodes", NODE),
+  moved("node_rows", { id: "id", parent_id: "node_id" }),
   moved(
     "items",
     {
@@ -228,6 +300,20 @@ insert into app.items (id, title, folder_id, price, size, code, tag, level, peer
   ('${u(31)}', 'rule', '${u(12)}', null, null, '003', 'ok', -1, null, null, null),
   ('${u(32)}', 'last', '${u(12)}', null, null, '999', 'ok', null, null, null, null);
 insert into app.item_rows (id, item_id, note) values ('${u(51)}', '${u(20)}', 'x'), ('${u(52)}', '${u(20)}', 'y'), ('${u(53)}', '${u(98)}', 'orphan');
+insert into app.late (id, org_id, description, code) values ('${u(42)}', '${u(1)}', 'late', '004');
+insert into app.nodes (id, grp, up, size, must, day, uid, doc, digits) values
+  ('${u(80)}', true, null, null, null, null, null, null, null),
+  ('${u(81)}', true, '${u(80)}', 1, null, null, null, null, null),
+  ('${u(82)}', false, '${u(80)}', 1, 1, null, null, '"ab"', '5'),
+  ('${u(83)}', false, '${u(82)}', 1, 1, null, null, null, ' +5.50'),
+  ('${u(84)}', false, null, 1, null, null, null, null, null),
+  ('${u(85)}', false, null, 1, 1, '2026-01-02', null, null, null),
+  ('${u(86)}', false, null, 1, 1, null, '${u(86)}', null, null),
+  ('${u(87)}', false, null, 1, 1, null, null, '{"a": 1}', null),
+  ('${u(88)}', false, null, 1, 1, null, null, null, '007'),
+  ('${u(89)}', false, null, 1, 1, null, null, null, '5.678'),
+  ('${u(90)}', false, null, 1, 9, null, null, null, null);
+insert into app.node_rows (id, node_id) values ('${u(91)}', '${u(80)}'), ('${u(92)}', '${u(82)}');
 insert into app.logs (id, item_id) values ('${u(71)}', '${u(20)}'), ('${u(72)}', '${u(96)}');
 insert into app.rates (id, zone, at) values
   ('${u(61)}', 1, '2026-01-01T00:00:00Z'), ('${u(62)}', 1, '2026-01-01T00:00:00Z'), ('${u(63)}', 2, '2026-01-15T00:00:00Z');`
@@ -235,15 +321,18 @@ insert into app.rates (id, zone, at) values
 const findingsOf = async (
   tx: ApplyTransaction,
   rows: GroupRows,
-  pick: (c: RowCheck) => string | null
+  query: "sql" | "rest"
 ): Promise<unknown[]> => {
   const out: unknown[] = []
   for (const c of rows.checks) {
-    const sql = pick(c)
+    const sql = c[query]
     if (sql === null) continue
     const found = await withLocalSettings(
       tx,
-      c.data === "compute" ? DATA_SETTINGS : BACKFILL_SETTINGS,
+      // Запит людини йде під налаштуваннями, які `plan` показує поруч
+      query === "rest" || c.data === "compute"
+        ? DATA_SETTINGS
+        : BACKFILL_SETTINGS,
       () => tx.query<RowFinding>(sql)
     )
     for (const { key, was } of found)
@@ -257,19 +346,29 @@ const findingsOf = async (
   }
   return out
 }
-const sorted = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).sort()
+/** Порядок полів `jsonb` про рядок нічого не каже. */
+const sorted = (rows: unknown[]) =>
+  rows
+    .map((r) =>
+      JSON.stringify(r, (_, v: unknown) =>
+        typeof v === "object" && v !== null && !Array.isArray(v)
+          ? Object.fromEntries(Object.entries(v).sort())
+          : v
+      )
+    )
+    .sort()
 
 /** Звірка на базі, яку вона не міняє. */
 const judge = (
   url: string,
   artifact: PlanArtifact,
   compute: readonly string[],
-  pick: (c: RowCheck) => string | null = (c) => c.sql
+  query: "sql" | "rest" = "sql"
 ) =>
   writer.transaction({ url }, "rollback", async (tx) => {
     for (const sql of compute)
       await withLocalSettings(tx, DATA_SETTINGS, () => tx.query(sql))
-    return sorted(await findingsOf(tx, artifact.groupRows!, pick))
+    return sorted(await findingsOf(tx, artifact.groupRows!, query))
   })
 
 it("names every row the desired state would refuse, and the query for a person gives the same", async () => {
@@ -313,8 +412,25 @@ it("names every row the desired state would refuse, and the query for a person g
     const rest = [
       ["loss", "items", "size", 21, { size: 2.5 }],
       ["loss", "items", "amount", 21, { amount: 7.6 }],
-      // Власний тип виразу — текст, а `5` став `5.00`
-      ["loss", "items", "price", 21, { price: "5" }],
+      ["loss", "nodes", "day", 85, { day: "2026-01-02" }],
+      ["loss", "nodes", "uid", 86, { uid: u(86) }],
+      ["loss", "nodes", "doc", 87, { doc: { a: 1 } }],
+      ["loss", "nodes", "whole", 88, { whole: "007" }],
+      ["loss", "nodes", "price", 88, { price: "007" }],
+      ["loss", "nodes", "price", 89, { price: "5.678" }],
+      ["loss", "nodes", "huge", 90, { huge: 1.7976931348623157e308 }],
+      [
+        "violation",
+        "nodes",
+        "is_folder,size",
+        81,
+        { is_folder: true, size: 1 },
+      ],
+      ["violation", "nodes", "parent_id", 83, { parent_id: u(82) }],
+      ["empty", "nodes", "must", 84, { is_folder: false, must: null }],
+      ["violation", "node_rows", "parent_id", 91, { parent_id: u(80) }],
+      // Сусід поза групою дістає спільний нумератор цим самим планом
+      ["duplicate", "items", "code", 23, { id: u(23), code: "004" }],
       ["empty", "items", "tag", 23, { tag: null }],
       ["empty", "items", "tag", 24, { tag: "  " }],
       ["duplicate", "items", "code", 25, { id: u(25), code: "006" }],
@@ -360,6 +476,99 @@ it("names every row the desired state would refuse, and the query for a person g
     const judged = await judge(url, artifact, steps)
     expect(judged).toEqual(sorted(rest))
     expect(await judge(url, artifact, rows.byRow)).toEqual(judged)
-    expect(await judge(url, artifact, [], (c) => c.rest)).toEqual(judged)
+    expect(await judge(url, artifact, [], "rest")).toEqual(judged)
+  })
+}, 300_000)
+
+/**
+ * Ціна звірки: рядки тимчасової таблиці планувальник оцінює без статистики, а
+ * звірка йде під замками застосування. Посилання й скоуп обидва обчислені —
+ * форма, на якій план ставав квадратичним.
+ */
+it("stays linear on many rows when the reference and the scope are computed", async () => {
+  const columns = (n: number) => [
+    col(n, "folderId", "folder_id", { type: "UUID" }),
+    col(n + 1, "twinId", "twin_id", { type: "Text" }),
+  ]
+  const before = await compiled({
+    ...common,
+    [ct("Item")]: old(7604, "Item", "items", columns(1)),
+    [ct("ItemRow")]: old(7605, "ItemRow", "item_rows", [
+      col(5, "itemId", "item_id", { type: "Text" }),
+      col(6, "twinId", "twin_id", { type: "Text" }),
+    ]),
+  })
+  const twin = { ...ref("Catalog", "Item") }
+  const after = await compiled({
+    ...common,
+    [cat("Item")]: catalog("Item", {
+      id: uuid(7604),
+      physicalName: "item",
+      kindLabel: "item",
+      scope: "org",
+      numbering: false,
+      attributes: [col(7, "twin", "twin", twin)],
+      tabularSections: [
+        {
+          id: uuid(7605),
+          name: "lines",
+          physicalName: "item_lines",
+          attributes: [col(8, "twin", "twin", twin)],
+        },
+      ],
+    }),
+  })
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    const key = (n: string) =>
+      `('00000000-0000-4000-8000-' || lpad(${n}::text, 12, '0'))`
+    await query(
+      url,
+      `insert into app.organization (id, description) values ('${u(1)}', 'A');
+       insert into app.folders (id, org_id) values ('${u(11)}', '${u(1)}');
+       insert into app.items (id, folder_id, twin_id) select ${key("n")}::uuid, '${u(11)}', ${key("n")} from generate_series(1, 200000) n;
+       insert into app.item_rows (id, item_id, twin_id) select ${key("n")}::uuid, ${key("n")}, ${key("n")} from generate_series(1, 200000) n;`
+    )
+    const artifact = fromFile(
+      await planGroup(url, after, [
+        moved(
+          "items",
+          { id: "id", description: "'x'", org_id: "f.org_id", twin: "twin_id" },
+          {
+            joins: [
+              {
+                alias: "f",
+                schema: "app",
+                table: "folders",
+                on: [{ column: "id", expression: "items.folder_id" }],
+              },
+            ],
+          }
+        ),
+        moved("item_rows", { id: "id", parent_id: "item_id", twin: "twin_id" }),
+      ])
+    )
+    expect(
+      artifact
+        .groupRows!.checks.filter((c) => c.kind === "missingReference")
+        .map((c) => [c.table.name, c.columns.join()])
+    ).toEqual(
+      expect.arrayContaining([
+        ["items", "org_id,twin"],
+        ["item_rows", "org_id,twin"],
+      ])
+    )
+    await query(
+      url,
+      `alter database "${new URL(url).pathname.slice(1)}" set statement_timeout = '5s'`
+    )
+    const steps = artifact.steps.filter((s) => s.data === "compute")
+    expect(
+      await judge(
+        url,
+        artifact,
+        steps.map((s) => s.sql)
+      )
+    ).toEqual([])
   })
 }, 300_000)

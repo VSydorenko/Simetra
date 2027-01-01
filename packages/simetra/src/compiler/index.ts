@@ -104,6 +104,7 @@ export {
   registrySourceOf,
   renderNumberingTrigger,
   triggerArgs,
+  type NumberingTable,
 } from "./numbering-units"
 export {
   NUMBERS_TABLE,

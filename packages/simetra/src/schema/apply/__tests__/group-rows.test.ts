@@ -97,6 +97,7 @@ const NO_MODEL = {
   physical: { tables: [], enumTypes: [] },
   contracts: { numbering: [], registers: [] },
   objects: [],
+  folders: [],
   project: { timezone: "UTC" },
 } as unknown as CompiledModel
 
@@ -104,13 +105,15 @@ const rowsOf = (
   tables: GroupTable[],
   desired: CatalogTable[],
   live: CatalogTable[],
-  model: CompiledModel = NO_MODEL
+  model: CompiledModel = NO_MODEL,
+  renumbered: string[] = []
 ) =>
   groupRows({
     move: { tables },
     live: { tables: live },
     desired: { tables: desired },
     model,
+    renumbered: new Set(renumbered),
     parse,
   })
 const brief = (checks: readonly RowCheck[]) =>
@@ -162,7 +165,8 @@ describe("computed values", () => {
       ["missingJoin", "items", "size", "p", "compute"],
     ])
     const head = "SELECT pg_catalog.jsonb_build_object('id', d.k1) AS key, "
-    const fit = "(d.u OPERATOR(pg_catalog.->) 'size') IS NULL"
+    const fit =
+      "NOT coalesce(pg_catalog.jsonb_exists_any(d.u, ARRAY['size']), false)"
     expect(checks.map((c) => c.sql)).toEqual([
       `${head}pg_catalog.jsonb_build_object('size', d.r1) AS was FROM pg_temp.simetra_fill_1 AS d WHERE d.v1::numeric IS DISTINCT FROM d.r1 AND ${fit}`,
       `${head}pg_catalog.jsonb_build_object('size', d.u OPERATOR(pg_catalog.->) 'size' OPERATOR(pg_catalog.->) 'was') AS was FROM pg_temp.simetra_fill_1 AS d WHERE (d.u OPERATOR(pg_catalog.->) 'size') IS NOT NULL`,
@@ -184,18 +188,30 @@ describe("computed values", () => {
   it.each([
     [
       "text",
-      "(d.v1::json)::pg_catalog.text IS DISTINCT FROM d.r1::pg_catalog.text",
+      "text",
+      "d.v1::pg_catalog.text IS DISTINCT FROM d.r1::pg_catalog.text",
     ],
-    ["cast", "(d.v1)::pg_catalog.text IS DISTINCT FROM d.r1::pg_catalog.text"],
-  ] as const)(
-    "compares by %s where the type has no equality",
-    (compare, where) => {
-      const { checks } = build({
-        computed: [{ ...size, own: { type: "json", compare } }],
-      })
-      expect(only(checks, "loss").sql).toContain(` WHERE ${where} AND `)
-    }
-  )
+    [
+      "text",
+      "text[]",
+      "d.v1::pg_catalog.text[] IS DISTINCT FROM d.r1::pg_catalog.text[]",
+    ],
+    [
+      "number",
+      "integer",
+      "d.v1::pg_catalog.numeric IS DISTINCT FROM d.r1::pg_catalog.text::pg_catalog.numeric",
+    ],
+    [
+      "digits",
+      "integer",
+      "(d.v1::pg_catalog.numeric IS DISTINCT FROM d.r1::pg_catalog.text::pg_catalog.numeric OR d.r1::pg_catalog.text ~ '^[[:space:]]*[+-]?0[0-9]')",
+    ],
+  ] as const)("compares by %s for %s", (compare, type, where) => {
+    const { checks } = build({
+      computed: [{ ...size, type, own: { type: "x", compare } }],
+    })
+    expect(only(checks, "loss").sql).toContain(` WHERE ${where} AND NOT `)
+  })
 
   it("has no loss without an own type and nothing for a line number", () => {
     const same = { column: "size", type: "integer", expression: "n" }
@@ -397,6 +413,99 @@ describe("the desired state", () => {
   })
 })
 
+describe("a catalog of folders", () => {
+  const guard = (name: string) => ({
+    fn: { schema: "app", name },
+    insert: `${name}_insert`,
+    update: `${name}_update`,
+  })
+  const folders = [
+    {
+      objectId: "item",
+      table: { schema: "app", name: "item" },
+      key: "id",
+      folder: "is_folder",
+      parent: "parent",
+      attributes: [
+        { attributeId: "a", columns: ["size"], check: "item_size_folder" },
+      ],
+      guard: guard("tree"),
+      sections: [
+        {
+          table: { schema: "app", name: "line" },
+          parent: "owner",
+          guard: guard("lines"),
+        },
+      ],
+    },
+  ]
+  const model = { ...NO_MODEL, folders } as unknown as CompiledModel
+  const LIVE = [
+    table("items", [ID, column("grp", "boolean"), column("up", "uuid")]),
+    table("rows", [ID, column("item", "uuid")]),
+  ]
+  const desired = [
+    table(
+      "item",
+      [
+        ID,
+        column("is_folder", "boolean"),
+        column("parent", "uuid"),
+        column("size", "integer", { default: "5" }),
+      ],
+      {
+        checks: [
+          {
+            name: "item_size_folder",
+            expression: "NOT is_folder OR size IS NULL",
+          },
+        ],
+      }
+    ),
+    table("line", [ID, column("owner", "uuid")]),
+  ]
+  const keep = (from: string, to: string) => ({ from, to })
+  const build = () =>
+    rowsOf(
+      [
+        moved("items", "item", {
+          kept: [
+            keep("id", "id"),
+            keep("grp", "is_folder"),
+            keep("up", "parent"),
+          ],
+        }),
+        moved("rows", "line", {
+          kept: [keep("id", "id"), keep("item", "owner")],
+        }),
+      ],
+      desired,
+      LIVE,
+      model
+    ).checks
+
+  it("a parent that is an item and a line of a folder are violations", () => {
+    const checks = build()
+    const [parent, attribute, lines] = checks as [RowCheck, RowCheck, RowCheck]
+    expect(brief(checks)).toEqual([
+      ["violation", "items", "parent", "tree_insert", "compute"],
+      ["violation", "items", "is_folder,size", "item_size_folder", "write"],
+      ["violation", "rows", "owner", "lines_insert", "compute"],
+    ])
+    expect(parent.sql).toMatch(
+      / AS o ON o\.id = t\.parent WHERE NOT o\.is_folder$/
+    )
+    expect(parent.sql).toContain(
+      "t.up AS parent FROM app.items AS t) AS t JOIN "
+    )
+    expect(lines.sql).toMatch(/ AS o ON o\.id = t\.owner WHERE o\.is_folder$/)
+    // План знімає з груп типове значення нової колонки ще до обмеження
+    expect(attribute.sql).toContain(
+      "CASE WHEN t.grp THEN NULL ELSE (5)::integer END AS size"
+    )
+  })
+})
+
 describe("references", () => {
   const LINES = table("rows", [ID, column("item", "uuid")])
   const lines = moved("rows", "line", {
@@ -431,7 +540,7 @@ describe("references", () => {
     )
     const check = only(checks, "missingReference")
     const owner = (columns: string) =>
-      `(SELECT ${columns} FROM app.items AS t JOIN pg_temp.simetra_fill_1 AS d ON t.id OPERATOR(pg_catalog.=) d.k1 WHERE (d.u OPERATOR(pg_catalog.->) 'org') IS NULL)`
+      `(SELECT ${columns} FROM app.items AS t JOIN pg_temp.simetra_fill_1 AS d ON t.id OPERATOR(pg_catalog.=) d.k1 WHERE NOT coalesce(pg_catalog.jsonb_exists_any(d.u, ARRAY['org']), false))`
     expect(check.sql).toBe(
       `SELECT f.simetra_key AS key, f.simetra_was AS was FROM (SELECT pg_catalog.jsonb_build_object('id', t.id) AS simetra_key, pg_catalog.jsonb_build_object('org', o.org, 'parent', t.item) AS simetra_was, o.org AS org, t.item AS parent FROM app.rows AS t LEFT JOIN ${owner("t.id AS id, d.v1 AS org")} AS o ON o.id OPERATOR(pg_catalog.=) t.item) AS f WHERE f.org IS NOT NULL AND f.parent IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${owner("d.v1 AS org, t.id AS id")} AS r WHERE r.org OPERATOR(pg_catalog.=) f.org AND r.id OPERATOR(pg_catalog.=) f.parent)`
     )
@@ -471,6 +580,24 @@ describe("references", () => {
     expect(created).not.toContain("other")
   })
 
+  it("a new table under a name the group frees is empty", () => {
+    const { checks } = rowsOf(
+      [lines],
+      [
+        line([foreignKey("fk", ["parent"], "rows", ["id"])]),
+        // Цей самий план створює її на місці старої
+        LINES,
+        table("item", [ID, column("org", "uuid")]),
+      ],
+      [LINES]
+    )
+    expect(
+      only(checks, "missingReference").sql.endsWith(
+        " WHERE f.parent IS NOT NULL"
+      )
+    ).toBe(true)
+  })
+
   it("a key from outside is judged only where the plan places it", () => {
     const outside = (columns: string[], to: string[], target = "item") =>
       table("log", [ID, column("org", "uuid"), column("item", "uuid")], {
@@ -502,6 +629,7 @@ describe("references", () => {
       move: back,
       live: { tables: [table("item", [ID, column("name", "text")])] },
       desired: { tables: [ITEMS] },
+      folders: [],
       values: "filled",
       parse,
     })
@@ -541,6 +669,7 @@ describe("numbers", () => {
   const build = async (o: {
     numbering?: Record<string, unknown>
     registry?: boolean
+    renumbered?: string[]
   }) => {
     const model = await kinds(o.numbering)
     const desired = catalogFromSnapshot(model.physical).tables
@@ -557,7 +686,8 @@ describe("numbers", () => {
       ],
       desired,
       live,
-      model
+      model,
+      o.renumbered
     ).checks.filter((c) => c.columns.join() === "code")
   }
 
@@ -584,6 +714,16 @@ describe("numbers", () => {
     )
   })
 
+  it("take an object the plan renumbers from its table, not from the registry", async () => {
+    const [duplicate] = await build({ renumbered: [uuid(11)] })
+    expect(duplicate!.sql).not.toContain("simetra.numbers")
+    expect(duplicate!.sql).toMatch(
+      new RegExp(
+        `UNION ALL SELECT '${uuid(11)}'::uuid, t\\.id, .* FROM app\\.peer AS t\\)`
+      )
+    )
+  })
+
   it("does not read a registry that this plan creates", async () => {
     const [duplicate] = await build({ registry: false })
     expect(duplicate!.sql).not.toContain("simetra.numbers")
@@ -599,43 +739,59 @@ describe("numbers", () => {
 })
 
 describe("own types", () => {
-  const value = { column: "v", type: "integer", expression: "n" }
   /** Відповідає типом `type`; проба рівності падає з `sqlstate`. */
-  const own = async (type: string, sqlstate?: string) => {
+  const own = async (
+    type: string,
+    target: string,
+    o: { category?: string; sqlstate?: string } = {}
+  ) => {
     const tx: ApplyTransaction = {
       query: <R extends Record<string, unknown>>(
         sql: string,
         params?: unknown[]
       ) => {
-        if (sql.includes("FILTER") && sqlstate !== undefined)
-          return Promise.reject(new ApplyDbError("no", sqlstate))
+        if (sql.includes("FILTER") && o.sqlstate !== undefined)
+          return Promise.reject(new ApplyDbError("no", o.sqlstate))
         const rows = sql.includes("AS s(name, i)")
           ? (params![0] as string[]).map(() => ({ value: "" }))
           : sql.includes("pg_typeof")
-            ? [{ type }]
+            ? [{ type, category: o.category ?? "N" }]
             : []
         return Promise.resolve(rows as unknown as R[])
       },
       extract: () => Promise.reject(new Error("not used")),
     }
+    const computed = [{ column: "v", type: target, expression: "n" }]
     const move = await withOwnTypes(tx, {
-      tables: [moved("items", "item", { computed: [value] })],
+      tables: [moved("items", "item", { computed })],
     })
-    return move.tables[0]!.computed[0]!.own
+    return move.tables[0]!.computed[0]!.own?.compare
   }
 
   it.each([
-    ["numeric", undefined, { type: "numeric", compare: "value" }],
-    ["json", "42883", { type: "json", compare: "text" }],
-    ["jsonb", "42846", { type: "jsonb", compare: "cast" }],
-    ["integer", undefined, undefined],
-  ])("%s with %s", async (type, sqlstate, expected) => {
-    expect(await own(type, sqlstate)).toEqual(expected)
+    ["numeric", "integer", "value"],
+    // Обрізаний рядок у власний тип назад не приводиться
+    ["date", "character varying(4)", "text"],
+    ["date[]", "character varying(4)[]", "text"],
+    ["double precision", "numeric(10,2)", "number"],
+    ["integer", "integer", undefined],
+    ["json", "jsonb", undefined],
+  ])("%s into %s compares by %s", async (type, target, expected) => {
+    expect(await own(type, target)).toBe(expected)
   })
 
-  it("does not take another failure for a missing equality", async () => {
-    await expect(own("json", "42501")).rejects.toMatchObject({
-      sqlstate: "42501",
-    })
+  it("keeps the leading zeros of a text in sight, also in an array", async () => {
+    const text = { category: "S" }
+    expect(await own("bpchar", "integer", text)).toBe("digits")
+    expect(await own("text[]", "numeric(6,2)[]", text)).toBe("digits")
+    expect(await own("text", "date", text)).toBe("value")
+  })
+
+  it("falls back to text without an equality or a cast back, and only then", async () => {
+    for (const sqlstate of ["42883", "42846"])
+      expect(await own("jsonb", "integer", { sqlstate })).toBe("text")
+    await expect(
+      own("jsonb", "integer", { sqlstate: "42501" })
+    ).rejects.toMatchObject({ sqlstate: "42501" })
   })
 })

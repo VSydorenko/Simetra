@@ -11,6 +11,7 @@ import {
   requiredCheckNames,
   sqlLiteral,
   type CompiledModel,
+  type FolderContract,
   type SqlParser,
 } from "simetra/compiler"
 import {
@@ -19,7 +20,7 @@ import {
   type CatalogModel,
   type CatalogTable,
 } from "simetra/model"
-import { expressionColumns } from "./backfill"
+import { expressionColumns, folderStructure } from "./backfill"
 import {
   computeSql,
   fillTable,
@@ -38,7 +39,7 @@ import {
 import { ApplyDbError, type ApplyTransaction } from "./port"
 import { castExpression } from "./promotion/data"
 import { DATA_SETTINGS, withLocalSettings } from "./settings"
-import type { PlanStep } from "./steps"
+import { folderStructureFrom, type PlanStep } from "./steps"
 import { tableKey } from "./table-key"
 
 /**
@@ -114,8 +115,13 @@ const equal = (left: string, right: string): string =>
 const present = (columns: readonly string[]): string =>
   columns.map((c) => `f.${quoteIdent(c)} IS NOT NULL`).join(" AND ")
 
-const isFit = (column: string): string =>
-  `(d.u OPERATOR(pg_catalog.->) ${sqlLiteral(column)}) IS NULL`
+/**
+ * Чи всі ці значення вмістились. Один булів вираз, а не по `IS NULL` на
+ * колонку: статистики тимчасова таблиця не має, кожен `IS NULL` планувальник
+ * оцінив би в пів відсотка, і два разом дали б «один рядок» та вкладений цикл.
+ */
+const isFit = (columns: readonly string[]): string =>
+  `NOT coalesce(pg_catalog.jsonb_exists_any(d.u, ARRAY[${columns.map(sqlLiteral).join(", ")}]), false)`
 
 const expectTable = (
   tables: readonly CatalogTable[],
@@ -139,11 +145,31 @@ function readsOf(
   return table.columns.map((c) => c.name).filter((c) => names.includes(c))
 }
 
-/** Колонка майбутнього рядка: значення, старе значення й чи воно вмістилось. */
+/**
+ * Таблиця бажаного стану, як вона є на цілі. `undefined` — її створює цей самий
+ * план, хоч би вона й узяла назву, яку звільняє група.
+ */
+function onTarget(
+  at: TableAt,
+  p: { move: GroupMove; live: Pick<CatalogModel, "tables"> }
+): { live: CatalogTable; moved?: GroupTable } | undefined {
+  const moved = p.move.tables.find((t) =>
+    isAt(at)({ schema: t.schema, name: t.to })
+  )
+  const from = { schema: at.schema, name: moved?.from ?? at.name }
+  const freed =
+    moved === undefined &&
+    p.move.tables.some((t) => isAt(at)({ schema: t.schema, name: t.from }))
+  const live = freed ? undefined : p.live.tables.find(isAt(from))
+  return live === undefined
+    ? undefined
+    : { live, ...(moved === undefined ? {} : { moved }) }
+}
+
+/** Колонка майбутнього рядка: значення й старе значення. */
 interface FutureColumn {
   value: string
   was?: string
-  fit?: string
 }
 
 /**
@@ -166,21 +192,15 @@ export function futureRows(p: {
   move: GroupMove
   live: Pick<CatalogModel, "tables">
   desired: Pick<CatalogModel, "tables">
+  folders: readonly FolderContract[]
   values: "filled" | "inline"
   parse: SqlParser
 }): FutureRows {
   const written = writtenTables(p.move)
-  const added = (c: CatalogColumn): FutureColumn => ({
-    value: `(${c.default ?? "NULL"})::${c.type}`,
-  })
   const rows: FutureRows = (at, columns, finding) => {
-    const moved = p.move.tables.find((t) =>
-      isAt(at)({ schema: t.schema, name: t.to })
-    )
-    const live = p.live.tables.find(
-      isAt(moved === undefined ? at : { schema: at.schema, name: moved.from })
-    )
-    if (live === undefined) return undefined
+    const found = onTarget(at, p)
+    if (found === undefined) return undefined
+    const { live, moved } = found
     const desired = expectTable(p.desired.tables, at)
     const of = (name: string): CatalogColumn => {
       const column = desired.columns.find((c) => c.name === name)
@@ -220,9 +240,11 @@ export function futureRows(p: {
       return {
         value: `d.v${i + 1}`,
         was: `d.${moved.computed[i]!.own === undefined ? "v" : "r"}${i + 1}`,
-        fit: isFit(name),
       }
     }
+    const computed = stored.filter((name) =>
+      moved?.computed.some((c) => c.column === name)
+    )
     const scoped = scope !== undefined && stored.includes(scope.column)
     const owner = scoped
       ? rows({ schema: scope.owner.schema, name: scope.owner.table }, [
@@ -238,7 +260,22 @@ export function futureRows(p: {
             : `o.${quoteIdent(scope.owner.column)}`
         return { value, was: value }
       }
-      return taken(name) ?? added(of(name))
+      return taken(name) ?? added(name)
+    }
+    /** Типове значення нової колонки: групі довідника план його знімає. */
+    const added = (name: string): FutureColumn => {
+      const { default: given, type } = of(name)
+      const folder = p.folders.find(
+        (f) =>
+          isAt(at)(f.table) &&
+          f.attributes.some((a) => a.columns.includes(name))
+      )?.folder
+      return {
+        value:
+          given === undefined || folder === undefined
+            ? `(${given ?? "NULL"})::${type}`
+            : `CASE WHEN ${column(folder).value} THEN NULL ELSE (${given})::${type} END`,
+      }
     }
     const read = stored.map((name) => [name, column(name)] as const)
 
@@ -258,7 +295,6 @@ export function futureRows(p: {
         `LEFT JOIN ${owner} AS o ON ${equal(`o.${quoteIdent(scope!.owner.key)}`, taken(scope!.parent)!.value)}`
       )
     const key = moved?.key ?? live.primaryKey?.columns ?? []
-    const fits = read.flatMap(([, c]) => c.fit ?? [])
     const row = `SELECT ${[
       ...(finding === true
         ? [
@@ -272,7 +308,7 @@ export function futureRows(p: {
       }),
     ].join(
       ", "
-    )} FROM ${from.join(" ")}${fits.length === 0 ? "" : ` WHERE ${fits.join(" AND ")}`}`
+    )} FROM ${from.join(" ")}${computed.length === 0 ? "" : ` WHERE ${isFit(computed)}`}`
     return generated.length === 0
       ? `(${row})`
       : `(SELECT g.*, ${generated.map((c) => `(${of(c).generated!.expression})::${of(c).type} AS ${quoteIdent(c)}`).join(", ")} FROM (${row}) AS g)`
@@ -287,6 +323,8 @@ export interface GroupRowsInput {
   /** Каталог бажаної тіні: вирази — у формі, яку друкує сама база. */
   desired: Pick<CatalogModel, "tables">
   model: CompiledModel
+  /** Об'єкти, чий реєстр номерів перебудовує цей план (`rebuiltNumbering`). */
+  renumbered: ReadonlySet<string>
   parse: SqlParser
 }
 
@@ -298,8 +336,9 @@ type Check = Omit<RowCheck, "sql" | "rest" | "table"> & {
 /** Перевірки групи й обчислення по одному рядку. */
 export function groupRows(p: GroupRowsInput): GroupRows {
   const written = writtenTables(p.move)
-  const filled = futureRows({ ...p, values: "filled" })
-  const inline = futureRows({ ...p, values: "inline" })
+  const source = { ...p, folders: p.model.folders }
+  const filled = futureRows({ ...source, values: "filled" })
+  const inline = futureRows({ ...source, values: "inline" })
   const render = (at: TableAt, checks: readonly Check[]): RowCheck[] =>
     checks.map(({ sql, ...check }) => ({
       ...check,
@@ -334,6 +373,7 @@ export function groupRows(p: GroupRowsInput): GroupRows {
           ...emptyChecks(t, desired, p.live),
           ...uniqueChecks(t, desired, p.parse),
           ...numberChecks(t, p),
+          ...structureChecks(t, desired, p),
           ...desired.foreignKeys
             .filter((k) => !k.columns.some((c) => isVacant(t, desired, c)))
             .map((k) => referenceCheck(desired, k)),
@@ -396,7 +436,7 @@ function valueChecks(t: GroupTable): Check[] {
                 rows(
                   shown([[c.column, was]]),
                   values(t),
-                  `${changed(c.own!, value, was)} AND ${isFit(c.column)}`
+                  `${changed(c.own!, c.type, value, was)} AND ${isFit([c.column])}`
                 ),
             },
           ]),
@@ -432,12 +472,27 @@ function valueChecks(t: GroupTable): Check[] {
   ]
 }
 
-/** Чи приведене значення — вже не те, що дав вираз. */
-function changed(own: OwnType, value: string, was: string): string {
-  const back = own.compare === "cast" ? value : `${value}::${own.type}`
-  return own.compare === "value"
-    ? `${back} IS DISTINCT FROM ${was}`
-    : `(${back})::pg_catalog.text IS DISTINCT FROM ${was}::pg_catalog.text`
+/**
+ * Чи приведене значення — вже не те, що дав вираз. Порівняння не сміє впасти на
+ * даних: одне обрізане значення забрало б увесь список.
+ */
+function changed(
+  { type: own, compare }: OwnType,
+  type: string,
+  value: string,
+  was: string
+): string {
+  if (compare === "value") return `${value}::${own} IS DISTINCT FROM ${was}`
+  const array = type.endsWith("[]")
+  const as = (base: string, x: string) =>
+    `${x}::pg_catalog.${base}${array ? "[]" : ""}`
+  const text = as("text", was)
+  if (compare === "text") return `${as("text", value)} IS DISTINCT FROM ${text}`
+  const differs = `${as("numeric", value)} IS DISTINCT FROM ${as("numeric", text)}`
+  if (compare === "number") return differs
+  // `007` майже завжди код, а число губить його нулі назавжди
+  const zero = (x: string) => `${x} ~ '^[[:space:]]*[+-]?0[0-9]'`
+  return `(${differs} OR ${array ? `EXISTS (SELECT 1 FROM pg_catalog.unnest(${text}) AS x(e) WHERE ${zero("x.e")})` : zero(text)})`
 }
 
 /**
@@ -594,9 +649,17 @@ function numberChecks(t: GroupTable, p: GroupRowsInput): Check[] {
         ownRows(rows, e.table, [...new Set(Object.values(e.columns))])
       )
     )
-  const outside = p.live.tables.some(isAt(NUMBERS))
-    ? shared.filter((e) => !inGroup(e.contract.objectId))
-    : []
+  // Рядки реєстру, які план перебудує, вже не діють: номери таких об'єктів
+  // дає їхня таблиця, як і номери групи
+  const isRebuilt = (e: typeof entry): boolean =>
+    inGroup(e.contract.objectId) || p.renumbered.has(e.contract.objectId)
+  const rebuilt = shared.filter(
+    (e) => isRebuilt(e) && onTarget(e.table, p) !== undefined
+  )
+  const outside =
+    onTarget(NUMBERS, p) === undefined
+      ? []
+      : shared.filter((e) => !isRebuilt(e))
   const own = (rows: FutureRows) =>
     ownRows(rows, table, [columns.id, columns.number])
   const found = (rows: FutureRows, source: string, where: string) =>
@@ -610,9 +673,7 @@ function numberChecks(t: GroupTable, p: GroupRowsInput): Check[] {
       data: "compute",
       sql: (rows) => {
         const all = [
-          ...shared
-            .filter((e) => inGroup(e.contract.objectId))
-            .map((e) => registry(e, rows)),
+          ...rebuilt.map((e) => registry(e, rows)),
           ...(outside.length === 0
             ? []
             : [
@@ -642,6 +703,44 @@ function numberChecks(t: GroupTable, p: GroupRowsInput): Check[] {
   return checks
 }
 
+/** Правила групи довідника, які тримає тригер: наявних рядків він не судить. */
+const structureChecks = (
+  t: GroupTable,
+  desired: CatalogTable,
+  p: GroupRowsInput
+): Check[] =>
+  p.model.folders
+    .flatMap((f) =>
+      folderStructure(f, (at, column) =>
+        expectTable(p.desired.tables, at).columns.some((c) => c.name === column)
+      )
+    )
+    .filter(
+      ({ check }) =>
+        isAt(desired)(check.table) &&
+        !isVacant(t, desired, check.column) &&
+        onTarget(check.owner.table, p) !== undefined
+    )
+    .map(({ check, guard }) => ({
+      kind: "violation",
+      columns: [check.column],
+      rule: guard.insert,
+      data: "compute",
+      sql: (rows) => {
+        const { table, key, folder } = check.owner
+        return `SELECT t.simetra_key AS key, t.simetra_was AS was ${folderStructureFrom(
+          check,
+          {
+            own: ownRows(rows, desired, [check.column]),
+            owner: ownRows(rows, table, [
+              key,
+              ...(folder === undefined ? [] : [folder]),
+            ]),
+          }
+        )}`
+      },
+    }))
+
 type ForeignKey = CatalogTable["foreignKeys"][number]
 
 /** Значення ключа без рядка в цілі; порожня частина ключа посилання знімає. */
@@ -670,9 +769,9 @@ const referenceCheck = (table: CatalogTable, k: ForeignKey): Check => ({
 function incomingChecks(p: GroupRowsInput): { at: TableAt; check: Check }[] {
   const byNew = new Map(p.move.tables.map((t) => [tableKey(t.schema, t.to), t]))
   return p.desired.tables.flatMap((table) => {
-    const live = p.live.tables.find(isAt(table))
-    if (byNew.has(tableKey(table.schema, table.name)) || live === undefined)
-      return []
+    const found = onTarget(table, p)
+    if (found === undefined || found.moved !== undefined) return []
+    const { live } = found
     return table.foreignKeys.flatMap((k) => {
       const target = byNew.get(
         tableKey(k.references.schema, k.references.table)
@@ -804,6 +903,8 @@ function byRowSql(t: GroupTable, n: number): string[] {
 /** Немає приведення назад (`42846`) чи рівності типу (`42883`). */
 const NO_CAST = "42846"
 const NO_EQUALITY = "42883"
+/** `pg_type.typcategory` рядкових типів. */
+const STRING_CATEGORY = "S"
 
 /**
  * Власні типи виразів групи з живої цілі. Рядків не читає: `pg_typeof` бере тип
@@ -832,13 +933,24 @@ async function ownType(
   t: GroupTable,
   c: ComputedColumn
 ): Promise<OwnType | undefined> {
-  const [row] = await tx.query<{ type: string }>(
-    `WITH RECURSIVE x AS (SELECT pg_catalog.pg_typeof((SELECT ${wrapped(c.expression)} FROM ${rowsWithJoins(t, t.joins)} LIMIT 0))::pg_catalog.oid AS type UNION ALL SELECT b.typbasetype FROM x JOIN pg_catalog.pg_type AS b ON b.oid = x.type AND b.typtype = 'd') SELECT pg_catalog.format_type(x.type, -1) AS type FROM x JOIN pg_catalog.pg_type AS b ON b.oid = x.type AND b.typtype <> 'd'`
+  const [row] = await tx.query<{ type: string; category: string }>(
+    `WITH RECURSIVE x AS (SELECT pg_catalog.pg_typeof((SELECT ${wrapped(c.expression)} FROM ${rowsWithJoins(t, t.joins)} LIMIT 0))::pg_catalog.oid AS type UNION ALL SELECT b.typbasetype FROM x JOIN pg_catalog.pg_type AS b ON b.oid = x.type AND b.typtype = 'd') SELECT pg_catalog.format_type(x.type, -1) AS type, coalesce(e.typcategory, b.typcategory)::text AS category FROM x JOIN pg_catalog.pg_type AS b ON b.oid = x.type AND b.typtype <> 'd' LEFT JOIN pg_catalog.pg_type AS e ON e.oid = b.typelem AND b.typcategory = 'A'`
   )
   if (row === undefined) throw new Error("pg_typeof returned no type")
-  const { type } = row
-  // Приведення до того самого типу без довжини значення не міняє
-  if (type === c.type) return undefined
+  const { type, category } = row
+  const own = type.replace(/\[\]$/, "")
+  const target = c.type.replace(/\[\]$/, "")
+  // Приведення до того самого типу без довжини значення не міняє, а `json` від
+  // `jsonb` різниться лише записом
+  if (type === c.type || (own === "json" && target === "jsonb"))
+    return undefined
+  if (/^(text|character varying)/.test(target)) return { type, compare: "text" }
+  if (/^(smallint|integer|bigint|numeric)/.test(target)) {
+    if (category === STRING_CATEGORY) return { type, compare: "digits" }
+    // Найбільше `double precision`, округлене до `numeric`, назад не вміщається
+    if (own === "real" || own === "double precision")
+      return { type, compare: "number" }
+  }
   await tx.query("SAVEPOINT simetra_own_type")
   try {
     // `GROUP BY` питає рівність і в елементів масиву, а не лише в нього самого
@@ -852,7 +964,7 @@ async function ownType(
     )
       throw error
     await tx.query("ROLLBACK TO SAVEPOINT simetra_own_type")
-    return { type, compare: error.sqlstate === NO_CAST ? "cast" : "text" }
+    return { type, compare: "text" }
   }
   await tx.query("RELEASE SAVEPOINT simetra_own_type")
   return { type, compare: "value" }
