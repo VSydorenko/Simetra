@@ -366,7 +366,7 @@ const REHEARSAL_STALE: Readonly<Record<string, string>> = {
     "it was made on another server (version, encoding or collation differ from the plan's)",
   ledger: "it was made on a database with another apply history (ledger head)",
   tables:
-    "it does not hold exactly one row count for every table of the promotion",
+    "it does not hold exactly one row count for every table of the promotion or group",
 }
 
 /**
@@ -3481,7 +3481,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.permission-required": {
     message: (p) =>
-      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, a scope left without a holder of fullAccess, or a promotion's access change, delete or update semantics, removal or repair of existing values${
+      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, a scope left without a holder of fullAccess, a promotion's access change, delete or update semantics, removal or repair of existing values, or values a moved group loses${
         p.access === undefined
           ? ""
           : `. The plan changes access: ${p.access}. Rule: a change that gives a role or PUBLIC a right it does not have on an existing object, any access change of a promoted table, and a rights change that leaves a scope without a holder of fullAccess are applied only with their access: item allowed`
@@ -3502,7 +3502,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "apply.permission-unknown": {
     message: (p) =>
       `Allowed items ${p.items} are not in the plan or need no permission`,
-    hint: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the items the plan lists, each by its token as the plan prints it; a stale item means the permission was given for another plan.",
+    hint: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the items the plan lists, each by its token as the plan prints it, and loss: items only when you apply and as the rehearsal report lists them; a stale item means the permission was given for another plan.",
   },
   "apply.first-apply": {
     message: () =>
@@ -3641,11 +3641,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `The check before plan step ${p.step} for column ${p.column} failed with SQLSTATE ${p.sqlstate}: ${p.error}. The transaction was rolled back`,
     hint: "Nothing was written. The check compares each value with itself after converting it to the new type and back; a type without equality (such as json) cannot be compared, so change such a column through a data step.",
   },
+  "apply.promotion-rows": {
+    message: (p) =>
+      `Rows of the moved group do not fit the desired state: ${p.items}. Rule: the group moves only when every row fits, and a lost value (loss) or a join without a row (missingJoin) needs a loss:<schema>.<table>.<column> item. The transaction was rolled back`,
+    hint: "Nothing was written. Rehearse the plan: the result of the rehearsal names the rows. Correct them or the expression of the description, then plan and rehearse again. To accept a loss instead, allow its loss: item when you apply; only the items the rehearsal report lists are valid.",
+  },
+  "apply.promotion-check-failed": {
+    message: (p) =>
+      `The row check ${p.kind}${p.rule === undefined ? "" : ` ${p.rule}`} of ${p.table} (${p.columns}) failed with SQLSTATE ${p.sqlstate}, so the rows are not checked. Rule: the group moves only when every check ran; the text of the database is not shown because it may hold row values. The transaction was rolled back`,
+    hint: "Nothing was written. Run the query that plan shows for this check to see the failing value, then correct the row or the expression of the description (an explicit cast to the type of the attribute avoids a comparison the type cannot do), plan and rehearse again.",
+  },
   "apply.preservation-failed": {
     message: (p) =>
-      p.rows !== undefined
-        ? `The plan changed the number of rows of ${p.table} (${p.rows}). The transaction was rolled back`
-        : `The plan changed values of column ${p.column} of ${p.table}: the column no longer holds the same value in the same row. The transaction was rolled back`,
+      p.lost !== undefined
+        ? `The plan changed the rows of ${p.table} (${p.rows}; ${p.lost} old key(s) are gone, ${p.added} key(s) are new). The transaction was rolled back`
+        : p.rows !== undefined
+          ? `The plan changed the number of rows of ${p.table} (${p.rows}). The transaction was rolled back`
+          : `The plan changed values of column ${p.column} of ${p.table}: the column no longer holds the same value in the same row. The transaction was rolled back`,
     hint: "Nothing was written. A promotion renames and retypes the tables of the object but keeps every row and every mapped value; a step that changes them is a defect of the plan, so report it to the platform maintainers.",
   },
   "apply.preservation-measure-failed": {
@@ -3750,7 +3762,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.rehearsal-required": {
     message: () =>
-      "The plan carries a promotion, and a promotion is applied with COMMIT only with a valid rehearsal report, but this plan has none",
+      "The plan moves tables into kinds (a promotion or a group), and such a plan is applied with COMMIT only with a valid rehearsal report, but this plan has none",
     hint: "Nothing was written. Rehearse the plan first on a copy of the target with data (`apply --rehearse` against the copy): a successful rehearsal writes its report next to the plan; then apply again.",
   },
   "apply.rehearsal-stale": {

@@ -533,6 +533,7 @@ const ALLOW_FORMS: Readonly<Record<PermissionKind, readonly string[]>> = {
   "update:": ["update:<schema>.<table>.<constraint>"],
   "remove:": ["remove:<schema>.<table>"],
   "repair:": ["repair:<schema>.<table>"],
+  "loss:": ["loss:<schema>.<table>.<column>"],
 }
 
 /**
@@ -630,12 +631,15 @@ export const applyTool = defineTool({
     )
     if (permissions.length > 0) return refusedWith(permissions.map(fromEngine))
 
-    // 6a. Звіт репетиції — лише застосування промоції (спека промоції
+    // 6a. Звіт репетиції — лише застосування промоції чи групи (спека промоції
     // §8), до підключення. Звіт іншого формату — «застарів, повтори
     // репетицію»: строгий тип його не пропустить. Чинність щодо плану,
     // сервера, ledger і таблиць звіряє раннер: він не довіряє інструменту
     let report: RehearsalReport | undefined
-    if (input.rehearse !== true && artifact.promotion !== null) {
+    if (
+      input.rehearse !== true &&
+      (artifact.promotion !== null || artifact.group !== null)
+    ) {
       const file = `${PLANS_DIR}/${rehearsalFileName(artifact.fromHash, artifact.toHash)}`
       const text = await readReport(root, file)
       if (text !== undefined) {

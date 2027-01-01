@@ -1280,14 +1280,15 @@ export const PERMISSION_KINDS = [
   "update:",
   "remove:",
   "repair:",
+  "loss:",
 ] as const
 export type PermissionKind = (typeof PERMISSION_KINDS)[number]
 export type PermissionToken = `${PermissionKind}${string}`
 
 /**
  * Пункт дозволу плану: токен `access:` (розширення прав, платформна спека
- * §6.6, і зміна доступу промоції), `delete:`, `update:`, `remove:` чи
- * `repair:` (спека промоції §8) і те, що людина переглядає перед дозволом.
+ * §6.6, і зміна доступу промоції), `delete:`, `update:`, `remove:`,
+ * `repair:` чи `loss:` (його дає звіт репетиції; спека промоції §8) і те, що людина переглядає перед дозволом.
  */
 export interface PermissionItem {
   token: PermissionToken

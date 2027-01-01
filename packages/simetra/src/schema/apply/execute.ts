@@ -86,6 +86,8 @@ import {
 } from "./promotion/preservation"
 import {
   countOf,
+  lossItems,
+  lossTokens,
   rehearsalHash,
   rehearsalRefusals,
   statementTimeoutFromReport,
@@ -99,7 +101,22 @@ import {
   registerCheckParams,
   type RegisterCheck,
 } from "./register-keys"
-import { groupStepSettings } from "./group-move"
+import {
+  fillTable,
+  groupStepSettings,
+  writtenTables,
+  type GroupMove,
+} from "./group-move"
+import { keptRows, stayingColumns, type KeptRows } from "./group-preservation"
+import {
+  isRowFailure,
+  LOSS_KINDS,
+  type GroupRows,
+  type RowCheck,
+  type RowCount,
+  type RowFinding,
+  type RowFindings,
+} from "./group-rows"
 import { isRetryable } from "./retry"
 import { readInvalidObjects } from "./validity"
 import {
@@ -187,6 +204,7 @@ export type ExecutablePlan = Pick<
   | "desiredInvalid"
   | "promotion"
   | "group"
+  | "groupRows"
   | "resultCatalog"
 >
 
@@ -223,8 +241,8 @@ interface ExecuteBase {
 }
 
 /**
- * `apply` — ціль, `COMMIT`; промоцію — лише з чинним звітом репетиції
- * (`report`, спека промоції §8), план без промоції звіту не потребує;
+ * `apply` — ціль, `COMMIT`; промоцію й групу — лише з чинним звітом репетиції
+ * (`report`, спека промоції §8), інший план звіту не потребує;
  * `rehearse` — ціль чи її копія з даними, усе те саме, але `ROLLBACK`,
  * відбиток цілі без `owner` (копію могли відновити під іншими власниками) і
  * з повним доказом двигуна до відкату (тому `rehearsal` обов'язковий: режим
@@ -272,6 +290,8 @@ export type ExecuteOutcome =
        * коли `COMMIT` встановлено за ledger, а лічильники спроби невідомі.
        */
       backfills?: BackfillResult[]
+      /** Погоджені втрати рядків групи, як їх порахувало застосування. */
+      losses?: RowCount[]
     }
   | {
       /** Відкат буває лише в репетиції, і вона несе докази для звіту. */
@@ -280,11 +300,15 @@ export type ExecuteOutcome =
       attempts: number
       diagnostics: EngineDiagnostic[]
       evidence: RehearsalEvidence
+      /** Звірка рядків групи; без групи її немає. */
+      rows?: RowFindings
     }
   | {
       status: "refused" | "failed"
       attempts: number
       diagnostics: EngineDiagnostic[]
+      /** Лише репетиція групи, яку спинила звірка рядків. */
+      rows?: RowFindings
     }
 
 /**
@@ -350,7 +374,8 @@ const INITIAL = "initial"
 class AttemptStop extends Error {
   constructor(
     readonly status: "refused" | "failed",
-    readonly diagnostics: EngineDiagnostic[]
+    readonly diagnostics: EngineDiagnostic[],
+    readonly rows?: RowFindings
   ) {
     super(diagnostics.map((d) => d.message).join("; "))
     this.name = "AttemptStop"
@@ -400,20 +425,30 @@ export async function executePlan(
     o.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const parse = await loadSqlParser()
+  const stale =
+    o.mode === "apply" ? rehearsalRefusals(plan, o.planHash, o.report) : []
   const refusals = [
     ...fingerprintVersions(plan),
     ...unknownPreamble(plan.preamble),
     ...lintSteps(plan.steps, parse),
     // Пункти дозволу — з поля плану під `planHash`, а не з поля показу
     // `requiredPermissions` (платформна спека §6.6, спека промоції §8)
-    ...checkPermissions(
-      {
-        steps: plan.steps,
-        drift: plan.drift,
-        permissionItems: plan.permissionItems,
-      },
-      o.allow
-    ),
+    // Пункти `loss:` групи дає звіт, тож без чинного звіту судити нічого
+    ...(plan.group !== null && stale.length > 0
+      ? stale
+      : checkPermissions(
+          {
+            steps: plan.steps,
+            drift: plan.drift,
+            permissionItems: [
+              ...plan.permissionItems,
+              ...(o.mode === "apply" && plan.group !== null
+                ? lossItems(o.report!.losses)
+                : []),
+            ],
+          },
+          o.allow
+        )),
   ]
   if (refusals.length > 0)
     return { status: "refused", attempts: 0, diagnostics: refusals }
@@ -467,6 +502,9 @@ export async function executePlan(
     throw new Error(
       "a backfill step does not match its backfill facts, or a step that is not a backfill carries them"
     )
+  // Без переліку перевірок група пройшла б незвіреною
+  if (plan.group !== null && plan.groupRows === null)
+    throw new Error("a plan carries a group without its row checks")
   // Застосування промоції з COMMIT — лише після репетиції на копії з даними
   // (спека промоції §8). План промоцію без
   // `plpgsql_check` відхиляє, тож такий план — підмінений файл: фаза 7 інакше
@@ -482,8 +520,7 @@ export async function executePlan(
     throw new Error(
       "a promotion plan without plpgsql_check cannot be applied: the plan refuses such a promotion"
     )
-  if (o.mode === "apply" && plan.promotion !== null) {
-    const stale = rehearsalRefusals(plan, o.planHash, o.report)
+  if (o.mode === "apply" && movesTables(plan)) {
     if (stale.length > 0)
       return { status: "refused", attempts: 0, diagnostics: stale }
     report = { value: o.report!, hash: await rehearsalHash(o.report!) }
@@ -495,7 +532,7 @@ export async function executePlan(
   const end = o.mode === "rehearse" ? "rollback" : "commit"
   for (let attempt = 1; ; attempt++) {
     try {
-      const { warnings, evidence, backfills } = await db.transaction(
+      const { warnings, evidence, backfills, judged } = await db.transaction(
         target,
         end,
         (tx) => runAttempt(tx, plan, o, timeouts, applyId, parse, report)
@@ -507,6 +544,9 @@ export async function executePlan(
           attempts: attempt,
           diagnostics: warnings,
           backfills,
+          ...(judged === undefined
+            ? {}
+            : { losses: judged.findings.map(countsOnly) }),
         }
       // Докази — лише цієї, останньої спроби: попередні відкочено повтором
       if (evidence === undefined)
@@ -517,13 +557,18 @@ export async function executePlan(
         attempts: attempt,
         diagnostics: warnings,
         evidence,
+        ...(judged === undefined ? {} : { rows: judged }),
       }
     } catch (error) {
       if (error instanceof AttemptStop)
         return {
           status: error.status,
           attempts: attempt,
-          diagnostics: error.diagnostics,
+          diagnostics:
+            plan.group === null || o.mode === "proof"
+              ? error.diagnostics
+              : error.diagnostics.map(withoutValues),
+          ...(error.rows === undefined ? {} : { rows: error.rows }),
         }
       if (error instanceof DefaultPrivilegesRefused)
         return {
@@ -802,6 +847,7 @@ async function runAttempt(
   warnings: EngineDiagnostic[]
   evidence?: RehearsalEvidence
   backfills: BackfillResult[]
+  judged?: RowFindings
 }> {
   // Докази лише в репетиції: застосування й копія доказу йдуть повз обгортку
   const timed =
@@ -996,11 +1042,22 @@ async function runAttempt(
   )
   const warnings: EngineDiagnostic[] = []
 
+  // Група має свій доказ збереження (11в); тут лише кількості рядків
+  const unitRows = [
+    ...preserved.map((t, i) => ({
+      ...oldName(t),
+      rows: countOf(before[i]!.rows),
+    })),
+    ...(o.mode === "proof" || plan.group === null
+      ? []
+      : await countGroupRows(tx, plan.group)),
+  ]
+
   // 6c. Рядки цілі проти копії репетиції й тайм-аут оператора зі звіту
-  // (спека промоції §8) — лише застосування промоції, під замками,
+  // (спека промоції §8) — лише застосування промоції чи групи, під замками,
   // з лічильників 6a. До 6c діє типовий тайм-аут раннера
   if (report !== undefined)
-    await checkCopyRows(tx, report.value, preserved, before, o, warnings)
+    await checkCopyRows(tx, report.value, unitRows, o, warnings)
 
   // 6b. Таблиці, що є до кроків: звірка сліду дивиться лише на них, бо
   // створена планом таблиця нікого не блокує. Застосування з COMMIT звірки
@@ -1048,10 +1105,40 @@ async function runAttempt(
 
   // 9а. Перехід групи (спека промоції §5, кроки 1–5) — до двигуна: далі двигун
   // бачить канонічні назви з обох боків
+  // Звірка рядків стоїть між обчисленням і першою зміною бази. Копія доказу
+  // рядків не має, а кожен запит звірки план уже виконав на ній
   const group = block("group")
+  let judged: RowFindings | undefined
+  let kept: KeptRows[] = []
+  if (plan.group !== null) {
+    phase("measureBefore")
+    kept = keptRows(plan.group, o.mode === "rehearse")
+    await keepGroupRows(tx, kept)
+  }
   if (group.length > 0) {
+    const values = group.filter((s) => s.data === "compute")
     phase("group")
-    await runGroupBlock(tx, group, parse, (id) => phase("group", id))
+    if (o.mode === "proof" || plan.group === null)
+      await runGroupBlock(tx, values, parse, (id) => phase("group", id))
+    else
+      judged = await judgeGroup(
+        tx,
+        {
+          move: plan.group,
+          rows: plan.groupRows!,
+          steps: values,
+          counts: unitRows,
+        },
+        o,
+        phase
+      )
+    phase("group")
+    await runGroupBlock(
+      tx,
+      group.filter((s) => s.data !== "compute"),
+      parse,
+      (id) => phase("group", id)
+    )
   }
 
   // 10. Запис кроків даних — після наміру (колонка-ціль уже є) і до кроків
@@ -1120,7 +1207,14 @@ async function runAttempt(
     await tx.query(RAISE_SYNCHRONOUS_COMMIT_SQL)
     await runVersionSteps(tx, versions, parse, (id) => phase("versions", id))
   }
-  // 11в. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`, тим самим
+  // 11в. Збереження рядків групи (спека промоції §7.2) — до засіву: він
+  // законно додає передвизначені рядки
+  let moved: TableRows[] = []
+  if (kept.length > 0) {
+    phase("measureAfter")
+    moved = await proveGroupRows(tx, kept)
+  }
+  // 11г. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`, тим самим
   // раннером, що й копії: вставка мусить пройти тригери рядка (`origin`), а
   // `row_security = off` під `FORCE ROW LEVEL SECURITY` не пропустить рядок
   // мовчки. Фаза — лише для непорожнього блоку
@@ -1265,6 +1359,7 @@ async function runAttempt(
   // 20. `COMMIT` чи `ROLLBACK` виконує порт за `end`
   return {
     backfills,
+    ...(judged === undefined ? {} : { judged }),
     warnings: [
       ...warnings,
       ...blindWarning(after.blind),
@@ -1277,10 +1372,8 @@ async function runAttempt(
       : {
           evidence: {
             ...identity,
-            rows: preserved.map((t, i) => ({
-              ...oldName(t),
-              rows: countOf(before[i]!.rows),
-            })),
+            rows: unitRows,
+            losses: (judged?.findings ?? []).map(countsOnly),
             durations: timed.durations(),
             data: written,
             backfills: backfills.map(
@@ -1292,10 +1385,13 @@ async function runAttempt(
                 rows,
               })
             ),
-            preservation: preserved.map((t, i) => ({
-              ...oldName(t),
-              rows: countOf(proven[i]!.rows),
-            })),
+            preservation: [
+              ...preserved.map((t, i) => ({
+                ...oldName(t),
+                rows: countOf(proven[i]!.rows),
+              })),
+              ...moved,
+            ],
             plpgsqlCheck:
               baseline.plpgsql === "skipped" || after.plpgsql === "skipped"
                 ? "skipped"
@@ -1432,15 +1528,10 @@ function reissueSkippedWarning(
 async function checkCopyRows(
   tx: ApplyTransaction,
   report: RehearsalReport,
-  preserved: readonly PreservedTable[],
-  before: readonly Measurement[],
+  target: readonly TableRows[],
   o: ExecuteOptions,
   warnings: EngineDiagnostic[]
 ): Promise<void> {
-  const target = preserved.map((t, i) => ({
-    ...oldName(t),
-    rows: countOf(before[i]!.rows),
-  }))
   for (const t of target) {
     // Склад звіту звірено до транзакції (`rehearsalRefusals`)
     const copy = report.rows.find(
@@ -1476,6 +1567,9 @@ async function checkCopyRows(
     [`${timeout.ms}ms`]
   )
 }
+
+/** Рядки таблиці одиниці чи групи в старих іменах. */
+type TableRows = { schema: string; table: string; rows: number }
 
 /** Таблиця заміру в старих іменах — як її знає ціль і звіт репетиції. */
 const oldName = (t: PreservedTable): { schema: string; table: string } => ({
@@ -1523,16 +1617,7 @@ async function computeData(
 ): Promise<Map<string, number>> {
   const computed = new Map<string, number>()
   for (const [n, t] of tables.entries()) {
-    // За пулером на backend може лишитися сесійна тимчасова таблиця
-    // попереднього клієнта з тим самим іменем: CTAS дав би сирий `42P07`, а
-    // читання `pg_temp.<ім'я>` — чужі рядки
-    const name = `pg_temp.${quoteIdent(t.temp)}`
-    const [slot] = await tx.query<{ taken: boolean }>(
-      "SELECT pg_catalog.to_regclass($1) IS NOT NULL AS taken",
-      [name]
-    )
-    if (slot === undefined) throw new Error("to_regclass returned no row")
-    if (slot.taken) throw stop("refused", "apply.temp-name-taken", { name })
+    await freeTempName(tx, `pg_temp.${quoteIdent(t.temp)}`)
     for (const c of t.columns) await dataGuard(tx, t, c)
     statement(`compute-table-${n + 1}`)
     await dataQuery(tx, t, "compute", dataComputeSql(t))
@@ -1546,6 +1631,20 @@ async function computeData(
     computed.set(t.temp, countOf(row.computed))
   }
   return computed
+}
+
+/**
+ * За пулером на backend може лишитися сесійна тимчасова таблиця попереднього
+ * клієнта з тим самим іменем: CTAS дав би сирий `42P07`, а читання
+ * `pg_temp.<ім'я>` — чужі рядки.
+ */
+async function freeTempName(tx: ApplyTransaction, name: string): Promise<void> {
+  const [slot] = await tx.query<{ taken: boolean }>(
+    "SELECT pg_catalog.to_regclass($1) IS NOT NULL AS taken",
+    [name]
+  )
+  if (slot === undefined) throw new Error("to_regclass returned no row")
+  if (slot.taken) throw stop("refused", "apply.temp-name-taken", { name })
 }
 
 /**
@@ -1930,6 +2029,293 @@ async function runGroupBlock(
     await withLocalSettings(tx, groupStepSettings(step), () =>
       runSteps(tx, [step], parse, statement)
     )
+}
+
+/** Рядки таблиць групи до кроків, у старих назвах. */
+const countGroupRows = (
+  tx: ApplyTransaction,
+  move: GroupMove
+): Promise<TableRows[]> =>
+  withLocalSettings(tx, DATA_SETTINGS, async () => {
+    const out: TableRows[] = []
+    for (const t of move.tables) {
+      const [row] = await tx.query<{ rows: string | number }>(
+        `SELECT pg_catalog.count(*) AS rows FROM ${quoteIdent(t.schema)}.${quoteIdent(t.from)}`
+      )
+      if (row === undefined) throw new Error("the row count returned no row")
+      out.push({ schema: t.schema, table: t.from, rows: countOf(row.rows) })
+    }
+    return out
+  })
+
+/** Скільки прикладів рядків несе одна перевірка репетиції. */
+const ROW_EXAMPLES = 20
+
+const countsOnly = (f: RowFindings["findings"][number]): RowCount => ({
+  kind: f.kind,
+  schema: f.schema,
+  table: f.table,
+  columns: f.columns,
+  ...(f.rule === undefined ? {} : { rule: f.rule }),
+  rows: f.rows,
+})
+
+/**
+ * Обчислення значень групи й звірка майбутніх рядків (спека промоції §8.2), до
+ * першої зміни бази. Репетиція називає всі вади разом із прикладами рядків;
+ * застосування читає лише кількості. Вада, яку треба виправити, спиняє обидва
+ * режими, а втрата без згоди — лише застосування.
+ */
+async function judgeGroup(
+  tx: ApplyTransaction,
+  group: {
+    move: GroupMove
+    rows: GroupRows
+    /** Кроки обчислення: по одному на `writtenTables`. */
+    steps: readonly PlanStep[]
+    counts: readonly TableRows[]
+  },
+  o: ExecuteOptions,
+  phase: Mark
+): Promise<RowFindings> {
+  const rehearse = o.mode === "rehearse"
+  const fell = await computeGroup(tx, group, rehearse, phase)
+  phase("rows")
+  const findings = await judgeRows(tx, group.rows.checks, rehearse)
+  const blocking = findings.filter(
+    (f) =>
+      !(LOSS_KINDS as readonly string[]).includes(f.kind) ||
+      (!rehearse && lossTokens(f).some((token) => !o.allow.includes(token)))
+  )
+  const rows: RowFindings = {
+    notChecked: group.counts
+      .filter((t) => t.rows === 0)
+      .map(({ schema, table }) => ({ schema, table })),
+    findings,
+  }
+  if (blocking.length > 0)
+    throw new AttemptStop(
+      "refused",
+      [
+        applyDiagnostic("apply.promotion-rows", "error", {
+          items: blocking
+            .map(
+              (f) =>
+                `${f.kind} ${f.schema}.${f.table} (${f.columns.join(", ")})${f.rule === undefined ? "" : ` ${f.rule}`}: ${f.rows}`
+            )
+            .join("; "),
+        }),
+      ],
+      rehearse ? rows : undefined
+    )
+  // Значення по одному рядку кроків групи не замінюють: обчислення впало
+  if (fell !== undefined) throw fell
+  return rows
+}
+
+/**
+ * Кроки обчислення групи. Падіння на рядку застосування спиняє, а репетиція
+ * обчислює рядки по одному й повертає відмову, на яку розраховує викликач.
+ */
+async function computeGroup(
+  tx: ApplyTransaction,
+  group: { move: GroupMove; rows: GroupRows; steps: readonly PlanStep[] },
+  rehearse: boolean,
+  phase: Mark
+): Promise<AttemptStop | undefined> {
+  if (group.steps.length === 0) return undefined
+  await requireOriginReplication(tx)
+  const written = writtenTables(group.move)
+  for (const [n] of written.entries())
+    await freeTempName(tx, `pg_temp.${fillTable(n)}`)
+  const compute = (sql: string) =>
+    withLocalSettings(tx, groupStepSettings({ data: "compute" }), () =>
+      tx.query(sql)
+    )
+  if (rehearse) await tx.query("SAVEPOINT simetra_group_values")
+  for (const [n, step] of group.steps.entries())
+    try {
+      await withLocalSettings(tx, groupStepSettings(step), () => {
+        phase("group", step.id)
+        return tx.query(step.sql)
+      })
+    } catch (error) {
+      if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+      const failed = stop("failed", "apply.step-failed", {
+        step: step.id,
+        sqlstate: error.sqlstate ?? "unknown",
+        error: error.message,
+      })
+      if (!isRowFailure(error)) throw failed
+      const t = written[n]!
+      if (!rehearse)
+        throw stop("refused", "apply.promotion-rows", {
+          items: `unfit ${t.schema}.${t.from} (SQLSTATE ${error.sqlstate ?? "unknown"})`,
+        })
+      // Відкат повертає й налаштування, які зняв би `withLocalSettings`
+      await tx.query("ROLLBACK TO SAVEPOINT simetra_group_values")
+      phase("rows")
+      for (const sql of group.rows.byRow) await compute(sql)
+      return failed
+    }
+  return undefined
+}
+
+/** Звірка: кількості, а на репетиції ще й перші рядки за ключем. */
+async function judgeRows(
+  tx: ApplyTransaction,
+  checks: readonly RowCheck[],
+  examples: boolean
+): Promise<RowFindings["findings"]> {
+  const found = new Map<RowCheck, RowFindings["findings"][number]>()
+  // Налаштування — раз на вид запиту, а не на кожну перевірку
+  for (const data of ["compute", "write"] as const)
+    await withLocalSettings(tx, groupStepSettings({ data }), async () => {
+      for (const c of checks.filter((x) => x.data === data)) {
+        const rows = await checkQuery(tx, c, examples)
+        const total = countOf(rows[0]?.total ?? 0)
+        if (total === 0) continue
+        found.set(c, {
+          kind: c.kind,
+          schema: c.table.schema,
+          table: c.table.name,
+          columns: c.columns,
+          ...(c.rule === undefined ? {} : { rule: c.rule }),
+          ...(c.period === undefined ? {} : { period: c.period }),
+          ...(c.length === undefined ? {} : { length: c.length }),
+          rows: total,
+          examples: examples
+            ? rows.map(({ key, was }) => ({ key: key!, was: was! }))
+            : [],
+        })
+      }
+    })
+  return checks.flatMap((c) => found.get(c) ?? [])
+}
+
+type CheckRow = { total: string | number } & Partial<RowFinding>
+
+/** Порівняння може впасти на самих даних; текст бази тоді несе значення. */
+async function checkQuery(
+  tx: ApplyTransaction,
+  c: RowCheck,
+  examples: boolean
+): Promise<CheckRow[]> {
+  try {
+    return await tx.query<CheckRow>(
+      examples
+        ? `SELECT s.key, s.was, pg_catalog.count(*) OVER () AS total FROM (${c.sql}) AS s ORDER BY s.key LIMIT ${ROW_EXAMPLES}`
+        : `SELECT pg_catalog.count(*) AS total FROM (${c.sql}) AS s`
+    )
+  } catch (error) {
+    if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+    throw stop("failed", "apply.promotion-check-failed", {
+      kind: c.kind,
+      table: `${c.table.schema}.${c.table.name}`,
+      columns: c.columns.join(", "),
+      ...(c.rule === undefined ? {} : { rule: c.rule }),
+      sqlstate: error.sqlstate ?? "unknown",
+    })
+  }
+}
+
+const groupTable = (t: GroupMove["tables"][number], side: "from" | "to") =>
+  `${t.schema}.${t[side]}`
+
+/** Старі ключі (а на репетиції й значення) — у тимчасові таблиці. */
+const keepGroupRows = (
+  tx: ApplyTransaction,
+  kept: readonly KeptRows[]
+): Promise<void> =>
+  withLocalSettings(tx, DATA_SETTINGS, async () => {
+    for (const { table, create } of kept) {
+      if (create === undefined) continue
+      await freeTempName(tx, create.name)
+      await groupMeasure(tx, groupTable(table, "from"), "before", create.sql)
+    }
+  })
+
+/** Жоден рядок групи не зник, не з'явився й не підмінений. */
+const proveGroupRows = (
+  tx: ApplyTransaction,
+  kept: readonly KeptRows[]
+): Promise<TableRows[]> =>
+  withLocalSettings(tx, DATA_SETTINGS, async () => {
+    const out: TableRows[] = []
+    for (const k of kept) {
+      const table = groupTable(k.table, "to")
+      const measured = (sql: string) => groupMeasure(tx, table, "after", sql)
+      const [keys] = await measured(k.keys)
+      const [was, now, lost, added] = [
+        keys?.was,
+        keys?.now,
+        keys?.lost,
+        keys?.added,
+      ].map(countOf) as [number, number, number, number]
+      if (was !== now || lost > 0 || added > 0)
+        throw stop("failed", "apply.preservation-failed", {
+          table,
+          rows: `${was} → ${now}`,
+          lost,
+          added,
+        })
+      if (k.values !== undefined) {
+        const [values] = await measured(k.values)
+        const changed = stayingColumns(k.table).find(
+          (_, c) => countOf(values?.[`c${c}`]) > 0
+        )
+        if (changed !== undefined)
+          throw stop("failed", "apply.preservation-failed", {
+            table,
+            column: changed.to,
+          })
+      }
+      out.push({ schema: k.table.schema, table: k.table.from, rows: now })
+    }
+    return out
+  })
+
+async function groupMeasure(
+  tx: ApplyTransaction,
+  table: string,
+  side: "before" | "after",
+  sql: string
+): Promise<Measurement[]> {
+  try {
+    return await tx.query(sql)
+  } catch (error) {
+    if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+    throw stop("failed", "apply.preservation-measure-failed", {
+      table,
+      side,
+      sqlstate: error.sqlstate ?? "unknown",
+      error: error.message,
+    })
+  }
+}
+
+/**
+ * Класи SQLSTATE, чий текст називає об'єкти бази, а не значення: форма, права,
+ * залежності й збої сервера. Класу `23` тут немає: його звичайно ставить і
+ * власний `RAISE` тригера застосунку, а той цитує рядок.
+ */
+const NAMES_ONLY = /^(0A|2B|25|40|42|53|55|57)/
+
+/**
+ * Відмова плану з групою без значень рядків (спека промоції §8.4): текст бази
+ * (`22P02` цитує значення) і ключі сторожів не виходять жодним шляхом.
+ */
+function withoutValues(d: EngineDiagnostic): EngineDiagnostic {
+  const { sqlstate, error, keys } = d.params
+  const hidden = {
+    ...(error === undefined || NAMES_ONLY.test(String(sqlstate))
+      ? {}
+      : { error: "the text may hold row values and is not shown" }),
+    ...(keys === undefined ? {} : { keys: "not shown" }),
+  }
+  return Object.keys(hidden).length === 0
+    ? d
+    : applyDiagnostic(d.code, d.severity, { ...d.params, ...hidden })
 }
 
 /**

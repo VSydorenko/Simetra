@@ -22,11 +22,14 @@ import {
   type ExecuteOutcome,
   type Extracted,
   type FingerprintSection,
+  type GroupMove,
   type LiveForeignKey,
   type PlanStep,
   type PreservedTable,
   type RehearsalProof,
   type RehearsalReport,
+  type RowCheck,
+  type RowCount,
 } from "simetra/schema"
 import type { DefaultPrivilege } from "../default-privileges"
 import type { ForeignExecuteRow } from "../foreign-execute"
@@ -135,6 +138,7 @@ const plan: ExecutablePlan = {
   desiredInvalid: [],
   promotion: null,
   group: null,
+  groupRows: null,
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 }
 
@@ -305,6 +309,8 @@ interface Script {
   written?: number
   /** `count(*)` кожного заміру збереження; типово `1`. */
   measured?: string
+  /** Відповідь на оператор за міткою — перед усіма типовими. */
+  answer?: (label: string) => Record<string, unknown>[] | undefined
   /** Набір перевидання функцій (фаза 12a); типово `REISSUED`. */
   reissue?: ReissueRow[]
 }
@@ -361,6 +367,24 @@ interface ValidatorResult {
 
 /** Налаштування транзакції фейкової бази до будь-якого `set_config`. */
 const SESSION = { search_path: '"$user", public', check_function_bodies: "on" }
+
+/** Чинний звіт репетиції плану з групою без таблиць. */
+const groupReport = (over: Partial<RehearsalReport> = {}): RehearsalReport => ({
+  format: REHEARSAL_FORMAT,
+  planHash: options.planHash,
+  server: SERVER,
+  ledgerHead: null,
+  rows: [],
+  durations: { phases: [], steps: [], longestStatementMs: 100, stopMs: 0 },
+  losses: [],
+  data: [],
+  backfills: [],
+  preservation: [],
+  plpgsqlCheck: "skipped",
+  triggers: [],
+  lockFootprint: [],
+  ...over,
+})
 
 /** Мітка оператора для журналу: що саме виконав раннер. */
 function labelOf(sql: string): string | undefined {
@@ -454,6 +478,8 @@ function dataRows(
   script: Script
 ): Record<string, unknown>[] | undefined {
   const computed = script.computed ?? 3
+  const answer = label === undefined ? undefined : script.answer?.(label)
+  if (answer !== undefined) return answer
   if (label === "census") return (script.census ?? []).map((row) => ({ row }))
   if (label === "reissue-set") return script.reissue ?? REISSUED
   if (label === "replication-role")
@@ -2208,6 +2234,7 @@ describe("executePlan", () => {
       ...plan,
       steps,
       group: { tables: [] },
+      groupRows: { checks: [], byRow: [] },
       plpgsqlCheck: "transient",
     }
 
@@ -2243,7 +2270,13 @@ describe("executePlan", () => {
 
     it("refuses to write in replica mode", async () => {
       const { db, log } = fakeDb({ replicationRole: "replica" })
-      expect(await executePlan(db, target, withGroup, options)).toMatchObject({
+      expect(
+        await executePlan(db, target, withGroup, {
+          ...options,
+          mode: "apply",
+          report: groupReport(),
+        })
+      ).toMatchObject({
         status: "refused",
         diagnostics: [{ code: "apply.replication-role" }],
       })
@@ -2257,10 +2290,349 @@ describe("executePlan", () => {
           db,
           target,
           { ...withGroup, plpgsqlCheck: "unavailable" },
-          options
+          { ...options, mode: "apply", report: groupReport() }
         )
       ).rejects.toThrow(/plpgsql_check/)
       expect(log).toEqual([])
+    })
+
+    describe("row checks", () => {
+      const MARK = "value-of-a-row"
+      const check = (
+        over: Pick<RowCheck, "kind" | "columns" | "sql"> & Partial<RowCheck>
+      ): RowCheck => ({
+        table: { schema: "app", name: "old" },
+        data: "compute",
+        rest: null,
+        ...over,
+      })
+      const LOSS = check({ kind: "loss", columns: ["a"], sql: "LOSS" })
+      const EMPTY = check({
+        kind: "empty",
+        columns: ["a"],
+        sql: "EMPTY",
+        data: "write",
+      })
+      const move: GroupMove = {
+        tables: [
+          {
+            id: RECORD.objectId,
+            schema: "app",
+            from: "old",
+            to: "new",
+            primaryKey: { from: "old_pkey", to: "new_pkey" },
+            key: ["id"],
+            kept: [{ from: "id", to: "ref" }],
+            deferred: [],
+            computed: [{ column: "a", type: "integer", expression: "x" }],
+            joins: [],
+          },
+        ],
+      }
+      const judged: ExecutablePlan = {
+        ...withGroup,
+        group: move,
+        groupRows: { checks: [LOSS, EMPTY], byRow: ["BY ROW"] },
+      }
+      const counted = (rows: number): RehearsalReport =>
+        groupReport({ rows: [{ schema: "app", table: "old", rows }] })
+      const LOST: RowCount = {
+        kind: "loss",
+        schema: "app",
+        table: "old",
+        columns: ["a"],
+        rows: 2,
+      }
+      const applying = (
+        report: RehearsalReport | undefined,
+        allow: string[] = []
+      ): ExecuteOptions => ({
+        ...options,
+        mode: "apply",
+        allow,
+        ...(report === undefined ? {} : { report }),
+      })
+      /** Рядки, які назвала кожна перевірка; решта відповідей — «усе гаразд». */
+      const answers =
+        (found: { loss?: number; empty?: number; keys?: object } = {}) =>
+        (sql: string): Record<string, unknown>[] | undefined => {
+          const total = sql.includes("(LOSS)")
+            ? (found.loss ?? 0)
+            : sql.includes("(EMPTY)")
+              ? (found.empty ?? 0)
+              : undefined
+          if (total !== undefined)
+            return sql.startsWith("SELECT s.key")
+              ? total === 0
+                ? []
+                : [{ key: { id: MARK }, was: { a: MARK }, total }]
+              : [{ total }]
+          if (sql.includes(" AS lost, "))
+            return [{ was: 3, now: 3, lost: 0, added: 0, ...found.keys }]
+          if (sql.includes("IS DISTINCT FROM k.o1")) return [{ c0: 0 }]
+          if (sql.startsWith("SELECT pg_catalog.count(*) AS rows FROM"))
+            return [{ rows: "3" }]
+          return undefined
+        }
+      const fellOn =
+        (at: string, error: ApplyDbError): Script["fail"] =>
+        (label) =>
+          label === at ? error : undefined
+      const unfit = new ApplyDbError(
+        `invalid input syntax for type integer: "${MARK}"`,
+        "22P02"
+      )
+
+      it("applies only with a valid report, and the report names the consent", async () => {
+        const lost = { ...counted(3), losses: [LOST] }
+        const refusal = async (o: ExecuteOptions) => {
+          const { db, log } = fakeDb({ answer: answers() })
+          const outcome = await executePlan(db, target, judged, o)
+          expect(log).toEqual([])
+          return outcome.diagnostics.map((d) => [d.code, d.params])
+        }
+        const stale = (reason: string) => [
+          ["apply.rehearsal-stale", { reason }],
+        ]
+        expect(await refusal(applying(undefined, ["loss:app.old.a"]))).toEqual([
+          ["apply.rehearsal-required", {}],
+        ])
+        expect(
+          await refusal(
+            applying({ ...counted(3), planHash: "f".repeat(64) }, [
+              "loss:app.old.a",
+            ])
+          )
+        ).toEqual(stale("plan"))
+        expect(await refusal(applying(groupReport()))).toEqual(stale("tables"))
+        expect(await refusal(applying(lost))).toEqual([
+          ["apply.permission-required", { items: "loss:app.old.a" }],
+        ])
+        expect(await refusal(applying(counted(3), ["loss:app.old.a"]))).toEqual(
+          [["apply.permission-unknown", { items: "loss:app.old.a" }]]
+        )
+      })
+
+      it("is a broken pipeline without the checks", async () => {
+        const { db, log } = fakeDb()
+        await expect(
+          executePlan(
+            db,
+            target,
+            { ...judged, groupRows: null },
+            applying(counted(3))
+          )
+        ).rejects.toThrow(/row checks/)
+        expect(log).toEqual([])
+      })
+
+      it("applies an accepted loss whatever its count, reading counts only", async () => {
+        const { db, log } = fakeDb({ answer: answers({ loss: 9 }) })
+        const outcome = await executePlan(
+          db,
+          target,
+          judged,
+          applying({ ...counted(3), losses: [LOST] }, ["loss:app.old.a"])
+        )
+        expect(outcome).toMatchObject({
+          status: "committed",
+          diagnostics: [],
+          losses: [{ ...LOST, rows: 9 }],
+        })
+        expect(log.filter((l) => /(LOSS|EMPTY)/.test(l))).toEqual([
+          "SELECT pg_catalog.count(*) AS total FROM (LOSS) AS s",
+          "SELECT pg_catalog.count(*) AS total FROM (EMPTY) AS s",
+        ])
+        // Після обчислення, до першої зміни таблиць групи
+        const at = (l: string) => log.findIndex((x) => x.includes(l))
+        expect(at("(LOSS)")).toBeGreaterThan(at(labels[0]!))
+        expect(at("(EMPTY)")).toBeLessThan(at(labels[1]!))
+      })
+
+      it.each([
+        ["a loss nobody accepted", { loss: 1 }, "loss app.old (a): 1"],
+        ["a new defect", { empty: 1 }, "empty app.old (a): 1"],
+      ])("stops the apply on %s", async (_, found, items) => {
+        const { db, log } = fakeDb({ answer: answers(found) })
+        const outcome = await executePlan(
+          db,
+          target,
+          judged,
+          applying(counted(3))
+        )
+        expect(outcome).toMatchObject({
+          status: "refused",
+          diagnostics: [{ code: "apply.promotion-rows", params: { items } }],
+        })
+        expect(outcome).not.toHaveProperty("rows")
+        expect(log).not.toContain(labels[1])
+        expect(log.at(-1)).toBe("ROLLBACK")
+      })
+
+      it("names the table and the code when the values fail on apply, never the value", async () => {
+        const { db, log } = fakeDb({
+          answer: answers(),
+          fail: fellOn(labels[0]!, unfit),
+        })
+        const outcome = await executePlan(
+          db,
+          target,
+          judged,
+          applying(counted(3))
+        )
+        expect(outcome.diagnostics).toMatchObject([
+          {
+            code: "apply.promotion-rows",
+            params: { items: "unfit app.old (SQLSTATE 22P02)" },
+          },
+        ])
+        expect(log).not.toContain("BY ROW")
+        expect(JSON.stringify(outcome)).not.toContain(MARK)
+      })
+
+      it("rehearses row by row when the values fail, and never goes on", async () => {
+        for (const empty of [1, 0]) {
+          const { db, log } = fakeDb({
+            answer: answers({ empty }),
+            fail: fellOn(labels[0]!, unfit),
+          })
+          const outcome = await executePlan(
+            db,
+            target,
+            judged,
+            withMode("rehearse")
+          )
+          expect(log).toContain("BY ROW")
+          expect(log).not.toContain(labels[1])
+          expect(outcome.diagnostics.map((d) => d.code)).toEqual([
+            empty === 1 ? "apply.promotion-rows" : "apply.step-failed",
+          ])
+          expect(JSON.stringify(outcome.diagnostics)).not.toContain(MARK)
+          if (empty === 1)
+            expect(outcome).toMatchObject({
+              rows: {
+                notChecked: [],
+                findings: [
+                  {
+                    kind: "empty",
+                    rows: 1,
+                    examples: [{ key: { id: MARK }, was: { a: MARK } }],
+                  },
+                ],
+              },
+            })
+        }
+      })
+
+      it("does not take a failure of the database for a defect of a row", async () => {
+        const { db, log } = fakeDb({
+          answer: answers(),
+          fail: fellOn(labels[0]!, new ApplyDbError("timeout", "57014")),
+        })
+        const outcome = await executePlan(
+          db,
+          target,
+          judged,
+          withMode("rehearse")
+        )
+        expect(outcome.diagnostics).toMatchObject([
+          {
+            code: "apply.step-failed",
+            params: { step: "s1", sqlstate: "57014" },
+          },
+        ])
+        expect(log).not.toContain("BY ROW")
+      })
+
+      it("keeps the rows of a rehearsal out of its evidence", async () => {
+        const { db } = fakeDb({ answer: answers({ loss: 1 }) })
+        const outcome = await executePlan(
+          db,
+          target,
+          judged,
+          withMode("rehearse")
+        )
+        if (outcome.status !== "rolledBack")
+          throw new Error(JSON.stringify(outcome))
+        expect(JSON.stringify(outcome.rows)).toContain(MARK)
+        const report = rehearsalReport(PLAN_HASH, outcome.evidence)
+        expect(JSON.stringify(report)).not.toContain(MARK)
+        expect(report).toMatchObject({
+          losses: [{ ...LOST, rows: 1 }],
+          rows: [{ schema: "app", table: "old", rows: 3 }],
+          preservation: [{ schema: "app", table: "old", rows: 3 }],
+        })
+      })
+
+      it("names a check that fails on the rows without the text of the database", async () => {
+        const { db } = fakeDb({
+          answer: answers(),
+          fail: (label) => (label.includes("(LOSS)") ? unfit : undefined),
+        })
+        const outcome = await executePlan(
+          db,
+          target,
+          judged,
+          withMode("rehearse")
+        )
+        expect(outcome.diagnostics).toMatchObject([
+          {
+            code: "apply.promotion-check-failed",
+            params: {
+              kind: "loss",
+              table: "app.old",
+              columns: "a",
+              sqlstate: "22P02",
+            },
+          },
+        ])
+        expect(JSON.stringify(outcome)).not.toContain(MARK)
+      })
+
+      // Тригер застосунку цитує рядок у власному `RAISE`; назва таблиці з
+      // `42P01` людині потрібна
+      it.each([
+        ["P0001", false],
+        ["23514", false],
+        ["42P01", true],
+      ])(
+        "shows the text of SQLSTATE %s in a group plan: %s",
+        async (sqlstate, shown) => {
+          const { db } = fakeDb({
+            answer: answers(),
+            fail: fellOn(plan.steps[0]!.sql, new ApplyDbError(MARK, sqlstate)),
+          })
+          const outcome = await executePlan(
+            db,
+            target,
+            judged,
+            withMode("rehearse")
+          )
+          expect(outcome.diagnostics[0]).toMatchObject({
+            code: "apply.step-failed",
+            params: { sqlstate },
+          })
+          expect(JSON.stringify(outcome).includes(MARK)).toBe(shown)
+        }
+      )
+
+      // Кожен бік окремо: рівна кількість не бачить рядка, підміненого іншим
+      it.each([{ lost: 1 }, { added: 1 }, { now: 4 }])(
+        "stops when the keys differ after the steps: %o",
+        async (keys) => {
+          const { db, log } = fakeDb({ answer: answers({ keys }) })
+          const outcome = await executePlan(
+            db,
+            target,
+            judged,
+            applying(counted(3))
+          )
+          expect(outcome.diagnostics).toMatchObject([
+            { code: "apply.preservation-failed", params: { table: "app.new" } },
+          ])
+          expect(log).not.toContain("ledger")
+        }
+      )
     })
   })
 
@@ -3574,7 +3946,13 @@ describe("executePlan", () => {
       server: SERVER,
       ledgerHead: null,
       rows: [{ schema: "app", table: "t", rows: 1 }],
-      durations: { phases: [], steps: [], longestStatementMs: 100 },
+      durations: {
+        phases: [],
+        steps: [],
+        longestStatementMs: 100,
+        stopMs: 0,
+      },
+      losses: [],
       data: [],
       backfills: [],
       preservation: [{ schema: "app", table: "t", rows: 1 }],
@@ -4464,6 +4842,7 @@ describe("executePlan", () => {
         rows: [{ schema: "app", table: "t", rows: 1 }],
         data: [{ schema: "app", table: "t", computed: 3, written: 3 }],
         backfills: [],
+        losses: [],
         preservation: [{ schema: "app", table: "t", rows: 1 }],
         plpgsqlCheck: "skipped",
         triggers: [{ schema: "app", table: "t", name: "tg", enabled: "O" }],

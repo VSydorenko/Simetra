@@ -158,13 +158,16 @@ export {
 export {
   futureRows,
   groupRows,
+  LOSS_KINDS,
   ROW_CHECK_KINDS,
   withOwnTypes,
   type FutureRows,
   type GroupRows,
   type GroupRowsInput,
   type RowCheck,
+  type RowCount,
   type RowFinding,
+  type RowFindings,
 } from "./group-rows"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"
 export {
@@ -223,6 +226,7 @@ export {
 } from "./rights-maintenance"
 export {
   countOf,
+  lossItems,
   parseRehearsal,
   REHEARSAL_FORMAT,
   REHEARSAL_PHASES,
@@ -233,6 +237,7 @@ export {
   rehearsalReportSchema,
   serializeRehearsal,
   statementTimeoutFromReport,
+  stopFromReport,
   type RehearsalEvidence,
   type RehearsalPhase,
   type RehearsalReport,

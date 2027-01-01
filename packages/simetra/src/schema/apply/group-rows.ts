@@ -89,6 +89,40 @@ export type RowFinding = {
   was: Record<string, unknown>
 }
 
+/**
+ * З чим людина може погодитись (спека промоції §8.3): оригінал лишається у
+ * відкладеній колонці. Решта видів потребує виправлення.
+ */
+export const LOSS_KINDS = [
+  "loss",
+  "missingJoin",
+] as const satisfies readonly (typeof ROW_CHECK_KINDS)[number][]
+
+/** Скільки рядків назвала перевірка: без жодного значення й ключа. */
+export interface RowCount {
+  kind: RowCheck["kind"]
+  /** Таблиця рядків у назві цілі. */
+  schema: string
+  table: string
+  columns: string[]
+  rule?: string
+  rows: number
+}
+
+/**
+ * Список звірки — лише для результату репетиції: приклади несуть значення й
+ * ключі рядків, тож ні діагностика, ні звіт його не беруть.
+ */
+export interface RowFindings {
+  /** Таблиці групи без рядків: «не перевірено», а не «вад немає». */
+  notChecked: { schema: string; table: string }[]
+  findings: (RowCount &
+    Pick<RowCheck, "period" | "length"> & {
+      /** Перші рядки за ключем; кількість `rows` — повна. */
+      examples: RowFinding[]
+    })[]
+}
+
 export interface GroupRows {
   checks: RowCheck[]
   /**
@@ -828,6 +862,12 @@ function ruleCheck(
  * помилку даних чи самого виразу — називає список.
  */
 const SYSTEM_FAILURES = "^(40|53|55|57|58|XX)"
+
+/** Обчислення впало на рядку, а не на стані бази: те саме правило, що в SQL. */
+export const isRowFailure = (error: unknown): error is ApplyDbError =>
+  error instanceof ApplyDbError &&
+  error.sqlstate !== undefined &&
+  !new RegExp(SYSTEM_FAILURES).test(error.sqlstate)
 
 /** Таблиця значень, обчислена по одному рядку з перехопленням. */
 function byRowSql(t: GroupTable, n: number): string[] {

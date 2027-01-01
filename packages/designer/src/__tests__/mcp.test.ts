@@ -289,6 +289,7 @@ describe("apply over MCP", () => {
       "update:",
       "remove:",
       "repair:",
+      "loss:",
     ])
     for (const kind of PERMISSION_KINDS) {
       expect(allow([`${kind}app.items`]), kind).toBe(true)

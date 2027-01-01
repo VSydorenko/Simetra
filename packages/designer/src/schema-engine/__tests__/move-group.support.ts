@@ -7,14 +7,18 @@ import {
   buildPlan,
   deferredColumns,
   executePlan,
+  lossItems,
   parsePlan,
   readApplyState,
+  rehearsalReport,
   serializePlan,
   type ApplyDatabase,
+  type ExecuteOutcome,
   type GroupDescription,
   type GroupTableDescription,
   type PlanArtifact,
   type PlanOutcome,
+  type RehearsalReport,
 } from "simetra/schema"
 import { expect } from "vitest"
 import { uuid } from "../../../../simetra/test/support"
@@ -91,14 +95,52 @@ export const applyGroup = (
   url: string,
   artifact: PlanArtifact,
   model: CompiledModel,
-  allow: readonly string[] = [],
-  db: ApplyDatabase = writer
+  o: {
+    report?: RehearsalReport
+    allow?: readonly string[]
+    db?: ApplyDatabase
+  } = {}
 ) =>
-  executePlan(db, { url }, artifact, {
+  executePlan(o.db ?? writer, { url }, artifact, {
     ...base(artifact, model),
     mode: "apply",
-    allow,
+    allow: o.allow ?? [],
+    ...(o.report === undefined ? {} : { report: o.report }),
   })
+
+/** Репетиція зі справжнім доказом двигуна. */
+export async function rehearseGroup(
+  url: string,
+  artifact: PlanArtifact,
+  model: CompiledModel,
+  db: ApplyDatabase = writer
+): Promise<ExecuteOutcome> {
+  const state = await dbs.reader.transaction({ url }, "rollback", (tx) =>
+    readApplyState(tx)
+  )
+  if (state.status === "corrupt") throw new Error("corrupt state")
+  return executePlan(db, { url }, artifact, {
+    ...base(artifact, model),
+    mode: "rehearse",
+    allow: artifact.requiredPermissions,
+    rehearsal: await rehearsalOf(
+      model,
+      artifact,
+      deferredColumns(state, model, artifact.group ?? undefined)
+    ),
+  })
+}
+
+/** Звіт успішної репетиції, як його пише інструмент. */
+export function reportOf(
+  artifact: PlanArtifact,
+  outcome: ExecuteOutcome
+): RehearsalReport {
+  expect(outcome.diagnostics).toEqual([])
+  if (outcome.status !== "rolledBack")
+    throw new Error(`not rolled back: ${outcome.status}`)
+  return rehearsalReport(artifact.planHash, outcome.evidence)
+}
 
 /** План у тій формі, в якій його читає `apply`, — з файлу. */
 export function fromFile(outcome: PlanOutcome): PlanArtifact {
@@ -116,39 +158,35 @@ export const permissionsOf = (artifact: PlanArtifact): string[] =>
 /**
  * Увесь шлях: план із файлу, репетиція, застосування, повторний план без опису.
  * `allow` — дослівний перелік дозволів, крок — його SQL: узятий з артефакту,
- * перелік не показав би зайвого. Замок поза слідом плану видно лише на доказі й репетиції.
+ * перелік не показав би зайвого; `loss` — так само дослівно пункти, які просить
+ * звіт репетиції. Замок поза слідом плану видно лише на доказі й репетиції.
  */
 export async function pass(
   url: string,
   after: CompiledModel,
   tables: GroupTableDescription[],
-  o: { allow?: string[]; codes?: string[]; db?: ApplyDatabase } = {}
+  o: {
+    allow?: string[]
+    loss?: string[]
+    codes?: string[]
+    db?: ApplyDatabase
+  } = {}
 ): Promise<PlanArtifact> {
   const outcome = await planGroup(url, after, tables)
   const artifact = fromFile(outcome)
   expect(permissionsOf(artifact)).toEqual(o.allow ?? [])
-  const allow = artifact.requiredPermissions
   // Сира фікстура має те, чого модель каталогу не несе: це попередження про неї
   expect(codes(outcome).filter((c) => c !== "engine.unrepresentable")).toEqual(
     o.codes ?? ["plan.schema-only-proof"]
   )
-  const state = await dbs.reader.transaction({ url }, "rollback", (tx) =>
-    readApplyState(tx)
-  )
-  if (state.status === "corrupt") throw new Error("corrupt state")
-  const rehearsed = await executePlan(writer, { url }, artifact, {
-    ...base(artifact, after),
-    mode: "rehearse",
-    allow,
-    rehearsal: await rehearsalOf(
-      after,
-      artifact,
-      deferredColumns(state, after, artifact.group ?? undefined)
-    ),
+  const report = reportOf(artifact, await rehearseGroup(url, artifact, after))
+  const loss = lossItems(report.losses).map((i) => i.token)
+  expect(loss).toEqual(o.loss ?? [])
+  const applied = await applyGroup(url, artifact, after, {
+    report,
+    allow: [...artifact.requiredPermissions, ...loss],
+    ...(o.db === undefined ? {} : { db: o.db }),
   })
-  expect(rehearsed.diagnostics).toEqual([])
-  expect(rehearsed.status).toBe("rolledBack")
-  const applied = await applyGroup(url, artifact, after, allow, o.db)
   expect(applied.diagnostics).toEqual([])
   expect(applied.status).toBe("committed")
   expect(await plan(url, after)).toMatchObject({ status: "unchanged" })

@@ -1642,7 +1642,6 @@ export async function buildPlan(
     desired: target,
     model,
     typeChanges: guarded.changes,
-    rows: rowChecks,
     plan: {
       fromHash,
       toHash: model.hash,
@@ -1664,6 +1663,7 @@ export async function buildPlan(
       desiredInvalid: target.desiredInvalid,
       promotion: null,
       group: move ?? null,
+      groupRows: rowChecks,
       targetFingerprint: live.fingerprint,
       desiredFingerprint: target.fingerprint,
       // Модель бажаної тіні лише для marker копії, яку буде викинуто;
@@ -2357,7 +2357,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desired: target,
     model: c.model,
     typeChanges: [],
-    rows: null,
     plan: {
       fromHash: c.fromHash,
       toHash: c.model.hash,
@@ -2379,6 +2378,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       desiredInvalid: target.desiredInvalid,
       promotion: section,
       group: null,
+      groupRows: null,
       targetFingerprint: live.fingerprint,
       desiredFingerprint: target.fingerprint,
       resultCatalog: target.extracted.model,
@@ -3041,8 +3041,6 @@ async function prove(
     model: CompiledModel
     /** Зміни типу колонок плану: їхні відмови видно лише на базі. */
     typeChanges: readonly TypeChange[]
-    /** Звірка рядків групи; без групи її немає. */
-    rows: GroupRows | null
     plan: ExecutablePlan
   }
 ): Promise<ProofResult> {
@@ -3065,9 +3063,14 @@ async function prove(
       if (blocked.length > 0) return { ok: false, diagnostics: blocked }
       // Негодящий запит звірки мусить упасти на плані, а не на робочій базі
       const rows =
-        p.rows === null
+        p.plan.groupRows === null
           ? []
-          : await rowCheckProof(dbs.scratch, clone, p.rows, p.plan.steps)
+          : await rowCheckProof(
+              dbs.scratch,
+              clone,
+              p.plan.groupRows,
+              p.plan.steps
+            )
       if (rows.length > 0) return { ok: false, diagnostics: rows }
 
       const run = await executePlan(dbs.scratch, clone, p.plan, {
