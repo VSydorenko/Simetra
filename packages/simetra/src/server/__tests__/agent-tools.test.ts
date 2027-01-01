@@ -99,7 +99,9 @@ const claims = session as SessionClaims
 // (61267 × 1,05). Дві форми відбору звіту в описах `report` і `describe`
 // (#1417): до — 62024, після — 62424 символи; бюджет 64 331 вистачає, тож він
 // не міняється.
-const AGENT_TOOLS_BUDGET = 64_331
+// Речення `read` про шлях через посилання (#1784) — ціною стиснутого тексту:
+// до — 64326, після — 64323, тож бюджет нижчий на різницю.
+const AGENT_TOOLS_BUDGET = 64_328
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
