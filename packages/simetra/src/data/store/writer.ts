@@ -1069,8 +1069,7 @@ const catchesUp = (ctx: WriterContext, s: Subset): boolean =>
   !inFlight(s) &&
   !inPause(s.targetState) &&
   requirementHold(s) === "absent" &&
-  (ctx.registry.hasPageToAsk(s) ||
-    (s.cellsFlight === undefined && ctx.registry.missingCells(s).length > 0))
+  (ctx.registry.hasPageToAsk(s) || ctx.registry.missingCells(s).length > 0)
 
 /** {@link catchesUp} of a view the tick may read. */
 export const cellsDue = (ctx: WriterContext, s: Subset): boolean =>
@@ -1087,7 +1086,6 @@ export const cellsDue = (ctx: WriterContext, s: Subset): boolean =>
  */
 export function catchUp(ctx: WriterContext, s: Subset): void {
   if (ctx.registry.hasPageToAsk(s)) ctx.registry.askWaitingPages(s)
-  if (s.cellsFlight !== undefined) return
   const keys = ctx.registry.missingCells(s)
   if (keys.length === 0) return
   const { session } = ctx

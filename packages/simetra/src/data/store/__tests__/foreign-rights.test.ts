@@ -209,7 +209,15 @@ describe("the right to an object on the path is lost", () => {
   })
 
   const starts: [string, (h: Stand, handle: ViewHandle) => void][] = [
-    ["a page", (_, handle) => handle.loadAfter()],
+    [
+      "a page",
+      (h, handle) => {
+        // Від краю, а не від удаваного курсора: відповідь несе нові рядки з назвами.
+        const s = subsetOf(h)
+        s.window = { ...s.window!, frontier: {} }
+        handle.loadAfter()
+      },
+    ],
     [
       "a whole re-read",
       (h) => void h.core.revalidate(DEAL, { visibleOnly: true }),
@@ -485,6 +493,38 @@ describe("the cells of a changed row are read again", () => {
     expect(cellsOf(handle)).toEqual(["land4", "land2", "land3", "land4"])
     expect(keysIn(handle.getSnapshot())).toEqual(range(4))
     expect(handle.getSnapshot().needsRefresh).toBe(true)
+  })
+
+  it("the row moves on while the own edit is on its way: its cells wait for the edit", async () => {
+    const sent: (() => void)[] = []
+    const h = stand({
+      server: (fake) => ({
+        ...fake.server,
+        run: async (...args) => {
+          await new Promise<void>((go) => sent.push(go))
+          return fake.server.run(...args)
+        },
+      }),
+    })
+    seed(h, 3)
+    const { handle } = await open(h)
+    const own = h.core.update(
+      DEAL,
+      key(1),
+      { client: clientKey(3) },
+      { expectedVersion: h.fake.row(DEAL, key(1))!.version }
+    )
+    await settle()
+    expect(sent).toHaveLength(1)
+    await touch(h, 1)
+    expect(cellReads(h)).toBe(0)
+    expect(cellsOf(handle)[0]).toBe("not read")
+    sent[0]!()
+    await own.settled
+    await settle()
+    // Запис за старою базою відхилено: рядок сервера показано, клітинку прочитано.
+    expect(cellReads(h)).toBe(1)
+    expect(cellsOf(handle)[0]).toBe("land1")
   })
 
   it("a refused edit waits for the person, its cell does not: the row shows what the server has", async () => {

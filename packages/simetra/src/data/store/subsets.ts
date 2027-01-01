@@ -375,7 +375,8 @@ export interface SubsetRegistry {
   /**
    * The shown rows whose cells are to be read now: none are held for the row, no
    * own mutation of it waits for its outcome, and they were not asked for since
-   * the row last changed. Whence the row came does not matter.
+   * the row last changed. Whence the row came does not matter. Empty while a
+   * read of them is in flight: the rest waits for its end.
    */
   missingCells(s: Subset): readonly Key[]
   /** A page that waited for cells ({@link ReaderTarget.pagesWaiting}) has its cursor now. */
@@ -1918,7 +1919,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
   const missingCells = (s: Subset): Key[] => {
     const { foreign, object } = s.form
-    if (foreign.size === 0) return []
+    if (foreign.size === 0 || s.cellsFlight !== undefined) return []
     return s.layout.filter((key) => {
       const e = object.rows.get(key)
       return (
