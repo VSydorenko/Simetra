@@ -500,9 +500,9 @@ describe("the cells of a changed row are read again", () => {
     const h = stand({
       server: (fake) => ({
         ...fake.server,
-        run: async (...args) => {
+        run: async (command) => {
           await new Promise<void>((go) => sent.push(go))
-          return fake.server.run(...args)
+          return fake.server.run(command)
         },
       }),
     })
