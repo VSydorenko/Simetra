@@ -176,31 +176,38 @@ function references(
   return out
 }
 
+/** Результат без рядків, клітинок і рядків `included`: база міри. */
+const emptyRows = (result: RowsResult): RowsResult => ({
+  ...result,
+  rows: [],
+  ...(result.cells === undefined ? {} : { cells: [] }),
+  included: emptyIncluded(result.included),
+})
+
 /** Розміри результату рядків: значення цілком, кожен рядок і рядок `included`. */
 interface Measured {
   bytes: number
   rowSizes: readonly number[]
+  /** Клітинки рядка за місцем; порожньо — їх результат не несе. */
+  cellSizes: readonly number[]
   includedSizes: ReadonlyMap<string, readonly number[]>
 }
 
 function measure(result: RowsResult): Measured {
   const rowSizes = result.rows.map((row) => jsonBytes(row))
+  const cellSizes = (result.cells ?? []).map((one) => jsonBytes(one))
   const includedSizes = new Map(
     Object.entries(result.included ?? {}).map(([id, rows]) => [
       id,
       rows.map((row) => jsonBytes(row)),
     ])
   )
-  const empty = {
-    ...result,
-    rows: [],
-    included: emptyIncluded(result.included),
-  }
   const bytes =
-    jsonBytes(empty) +
+    jsonBytes(emptyRows(result)) +
     itemsBytes(rowSizes) +
+    itemsBytes(cellSizes) +
     [...includedSizes.values()].reduce((sum, s) => sum + itemsBytes(s), 0)
-  return { bytes, rowSizes, includedSizes }
+  return { bytes, rowSizes, cellSizes, includedSizes }
 }
 
 type RightsValue = z.infer<typeof rightsValueSchema>
@@ -231,23 +238,21 @@ function cutPage(
   index: CatalogIndex,
   query: QueryShape,
   result: RowsResult,
-  { rowSizes, includedSizes }: Measured,
+  { rowSizes, cellSizes, includedSizes }: Measured,
   room: number
 ): WireReadResult | undefined {
   const included = result.included ?? {}
   const refs = references(index, query, included)
   // База — з `more`: обрізана відповідь його несе, і саме це поле може
   // перетнути межу.
-  let total = jsonBytes({
-    ...result,
-    rows: [],
-    included: emptyIncluded(result.included),
-    more: true,
-  })
+  let total = jsonBytes({ ...emptyRows(result), more: true })
   const taken = new Map<string, Set<number>>()
   let kept = 0
   for (const [i, row] of result.rows.entries()) {
-    let cost = rowSizes[i]! + (i > 0 ? 1 : 0)
+    const comma = i > 0 ? 1 : 0
+    let cost = rowSizes[i]! + comma
+    // Клітинки стоять місце в місце з рядками: ідуть і ріжуться разом із ними.
+    if (result.cells !== undefined) cost += cellSizes[i]! + comma
     const pending = new Map<string, Set<number>>()
     // Маркер-позиція колонок не має: цілей `include` він не тягне.
     const record = typeof row === "object" ? row : undefined
@@ -275,6 +280,7 @@ function cutPage(
   }
   if (kept === 0) return undefined
   const out: RowsResult = { ...result, rows: result.rows.slice(0, kept) }
+  if (result.cells !== undefined) out.cells = result.cells.slice(0, kept)
   if (result.included !== undefined) {
     out.included = Object.fromEntries(
       Object.entries(included).map(([id, rows]) => [

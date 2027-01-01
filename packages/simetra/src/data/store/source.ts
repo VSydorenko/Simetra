@@ -1175,6 +1175,8 @@ export async function readRows(
   snapshot?: KnownSnapshot
 ): Promise<{
   rows: ServerRow[]
+  /** The `cells` of the answer, in the order of `rows`. */
+  cells: ReadRows["cells"]
   /** The raw `included` of the answer, keyed `"<kind>.<name>"`. */
   included: ReadRows["included"]
   more: boolean
@@ -1196,6 +1198,7 @@ export async function readRows(
   }
   return {
     rows: rowsOf(entry, item.rows.rows, item.epoch, snapshot),
+    cells: item.rows.cells,
     included: item.rows.included,
     more: item.rows.more === true,
     epoch: item.epoch,

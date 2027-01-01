@@ -9,6 +9,8 @@ import {
   type CatalogEntrySection,
 } from "./catalog"
 import { reportRef, type CatalogEntryReport } from "./catalog-report"
+import { LIMIT_REASONS } from "./errors"
+import { foreignFields, listField } from "./field-path"
 import type {
   WireChange,
   WireCommandError,
@@ -58,6 +60,8 @@ import {
   decodeKey,
   decodeRow,
   decodeValues,
+  decodeCells,
+  encodeCells,
   encodeColumns,
   encodeGroup,
   encodeRow,
@@ -271,10 +275,17 @@ const refuseUnknown = (unknown: MappedUnknown): never => {
   throw new Refusal({ ok: false, unknown })
 }
 
-const refuseInvalid = (path: string, pathKind: ErrorPathKind): never => {
+const refuseInvalid = (
+  path: string,
+  pathKind: ErrorPathKind,
+  reason?: string
+): never => {
   throw new Refusal({
     ok: false,
-    invalid: { code: "command.invalid", path, pathKind },
+    invalid: {
+      ...{ code: "command.invalid", path, pathKind },
+      ...(reason === undefined ? {} : { reason }),
+    },
   })
 }
 
@@ -957,6 +968,35 @@ interface ReadColumn {
 interface ReadTarget {
   columns: readonly ReadColumn[]
   where: { object: string; section?: string }
+  /**
+   * Лише список і лічильник об'єкта: поза своїми колонками умова й порядок
+   * називають поле через посилання.
+   */
+  paths?: { entry: CatalogEntry; objects: readonly CatalogEntry[] }
+}
+
+/**
+ * Поле через посилання за ключем своєї форми: `logical` — імена через «.»,
+ * `wire` — id через «/». `undefined` — цілі шляхи не дозволені чи такого поля
+ * каталог не знає: це відмовляється як невідома колонка. Решту відмов шляху
+ * (крок, тип, довжина) клієнт дістає такими, якими їх каже саме читання.
+ */
+function pathColumn(
+  target: ReadTarget,
+  key: string,
+  form: "logical" | "wire",
+  path: string
+): ReadColumn | undefined {
+  if (target.paths === undefined) return undefined
+  const { entry, objects } = target.paths
+  const field = listField(entry, key, form, objects)
+  if ("attribute" in field) {
+    const { name, column } = field.attribute
+    return { name, column, attribute: field.attribute }
+  }
+  if ("refused" in field && field.refused !== "unknown")
+    refuseInvalid(path, "structural", LIMIT_REASONS.fieldPath)
+  return undefined
 }
 
 const attributeColumns = (
@@ -1021,6 +1061,7 @@ const toWire: ReadWay = {
   sectionOut: (section) => section.id,
   column: (target, name, path) =>
     target.columns.find((c) => c.name === name) ??
+    pathColumn(target, name, "logical", path) ??
     refuseInvalid(path, "structural"),
   columnOut: (column) => column.column,
   value: (column, value, path) => {
@@ -1063,8 +1104,9 @@ const fromWire: ReadWay = {
     entry.tabularSections.find((s) => s.id === id) ??
     refuseUnknown({ object: entry.id, section: id }),
   sectionOut: (section) => section.name,
-  column: (target, column) =>
+  column: (target, column, path) =>
     target.columns.find((c) => c.column === column) ??
+    pathColumn(target, column, "wire", path) ??
     refuseUnknown({ ...target.where, column }),
   columnOut: (column) => column.name,
   // Переклад суворий, як в операції: невідома мітка, число замість рядка
@@ -1266,6 +1308,8 @@ function readQueryMap(
     const section = way.section(entry, query.tabularSection, "tabularSection")
     out.tabularSection = way.sectionOut(section)
     target = sectionTarget(entry, section)
+  } else if (!("groupBy" in query)) {
+    target.paths = { entry, objects: [...index.byId.values()] }
   }
   if (Array.isArray(query.tabularSections)) {
     out.tabularSections = query.tabularSections.map((key, i) =>
@@ -1555,11 +1599,35 @@ function decodeRowOrMarker(
 }
 
 /**
+ * Поля через посилання, клітинки яких несе відповідь на запит: їх називають
+ * порядок і відбір списку об'єкта, кожне раз.
+ */
+function cellFields(
+  index: CatalogIndex,
+  query: ReadQuery,
+  entry: CatalogEntry
+): readonly CatalogEntryAttribute[] {
+  if ("tabularSection" in query) return []
+  const objects = [...index.byId.values()]
+  const fields = new Map<string, CatalogEntryAttribute>()
+  const isForeign = (name: string) => {
+    const field = listField(entry, name, "logical", objects)
+    if (!("attribute" in field)) return false
+    fields.set(name, field.attribute)
+    return true
+  }
+  foreignFields(query as Parameters<typeof foreignFields>[0], isForeign)
+  return [...fields.values()]
+}
+
+/**
  * Encodes a read result for the wire (server): rows through `encodeRow` of
  * the query's object (or its section, for a section read), `included` keyed
  * by the target's UUID, `ownerVersion` as integer text. A marker of a row
  * the client holds becomes its position in `known`, or
- * `{ $known, <copy columns> }` with its copies. A count passes as is; groups
+ * `{ $known, <copy columns> }` with its copies. The `cells` of a list stand
+ * beside the rows, place by place, keyed by the ids of the path joined by "/".
+ * A count passes as is; groups
  * go through `encodeGroup` with the attributes `groupBy` and `sum` of the
  * query name.
  * Throws {@link WireEncodeError} for a value the codec rejects or an object
@@ -1610,6 +1678,19 @@ export function readResultToWire(
           )
         : encodeLines(entry, section, result.rows as LogicalRow[]),
   }
+  // Клітинки є рівно тоді, коли запит називає чужі поля: інше — дефект того,
+  // хто відповів.
+  const fields = cellFields(index, query, entry)
+  const { cells } = result
+  if (
+    fields.length === 0
+      ? cells !== undefined
+      : cells?.length !== out.rows.length
+  )
+    throw new WireEncodeError("cells")
+  if (cells !== undefined) {
+    out.cells = cells.map((one) => encodeCells(fields, one))
+  }
   if (result.included !== undefined) {
     const included = new Map<string, WireRow[]>()
     for (const [key, rows] of Object.entries(result.included)) {
@@ -1642,6 +1723,10 @@ export function readResultToWire(
  * object with the key column is a row, even with a `$known` column. Included
  * rows of an object the catalog does not know are dropped, as `decodeRow`
  * drops unknown columns. Groups go through `decodeGroup`, which is strict.
+ * `cells` come back keyed by the names of the path joined by "."; they are as
+ * strict as groups: one per row, exactly the fields the query names through
+ * references, and `null` in a hidden one. Only an enumeration label outside the
+ * catalog is let through, as in a row.
  * Throws {@link WireDecodeError} for a value of the
  * wrong form, a marker index that is not a non-negative safe integer among
  * them.
@@ -1684,6 +1769,7 @@ export function readResultFromWire(
         return decodeValues(columns, row)
       }),
     }
+    if (wire.cells !== undefined) throw new WireDecodeError("cells")
     if (wire.more !== undefined) out.more = true
     return out
   }
@@ -1699,6 +1785,17 @@ export function readResultFromWire(
       section === undefined
         ? wire.rows.map((row) => decodeRowOrMarker(entry, row))
         : decodeLines(entry, section, wire.rows as WireRow[]),
+  }
+  const fields = cellFields(index, query, entry)
+  const { cells } = wire
+  if (
+    fields.length === 0
+      ? cells !== undefined
+      : cells?.length !== out.rows.length
+  )
+    throw new WireDecodeError("cells")
+  if (cells !== undefined) {
+    out.cells = cells.map((one) => decodeCells(fields, one))
   }
   if (wire.included !== undefined) {
     const included = new Map<string, LogicalRow[]>()

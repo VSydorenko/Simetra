@@ -32,7 +32,9 @@ import {
   ID,
   OTHER,
   REGION,
+  attributeOf,
   client,
+  commandObject,
   link,
   region,
   sample,
@@ -2464,6 +2466,85 @@ describe("write of a register through the handler", () => {
       operation: "write",
       operationIndex: 1,
       fate: "not_applied",
+    })
+  })
+})
+
+describe("createDataHandler: a list ordered and filtered through a reference", () => {
+  const STEP = "00000000-0000-4000-8000-0000000007"
+  const text = (n: number, name: string) => ({
+    ...attributeOf("code"),
+    ...{ id: `${STEP}${n}`, name, column: name, castType: "text" },
+  })
+  const refTo = (n: number, name: string, object: string) => ({
+    ...text(n, name),
+    ...{ column: `${name}_id`, type: "Ref" as const },
+    ...{ pgType: "uuid", castType: "uuid" },
+    ref: { object, constraint: `${name}_fkey` },
+  })
+  const target = commandObject({
+    ...{ name: "Target", table: "target" },
+    attributes: [text(11, "title")],
+  })
+  const deal = commandObject({
+    ...{ name: "Deal", table: "deal" },
+    attributes: [refTo(21, "client", target.id)],
+  })
+  const catalog = runtimeCatalogSchema.parse({
+    ...handlerCatalog,
+    objects: [target, deal],
+  })
+  const PATH = `${STEP}21/${STEP}11`
+  const dealRows: Override = (sql) =>
+    sql.includes('"public"."deal" t')
+      ? {
+          rows: [
+            {
+              row: JSON.stringify({ id: ID, version: 2, client_id: OTHER }),
+              cells: JSON.stringify({
+                // Колонки клітинок звуться коротко, ознаки — шляхом.
+                values: { f0: null },
+                hidden: { "client.title": true },
+              }),
+            },
+          ],
+        }
+      : undefined
+  const read = async (query: object) => {
+    const { runtime } = await setup(dealRows, { catalog })
+    const handle = createDataHandler(runtime)
+    return handle(session, readOf({ object: deal.id, ...query }), HTTP)
+  }
+  const ordered = (attribute: string) => ({
+    limit: 5,
+    orderBy: [{ attribute, direction: "asc" }],
+  })
+
+  it("answers the cells beside the rows, keyed by the ids of the path", async () => {
+    const response = await read(ordered(PATH))
+    expect(partValueOf(response)).toStrictEqual({
+      rows: [{ id: ID, version: "2", client_id: OTHER }],
+      cells: [{ values: { [PATH]: null }, hidden: [PATH] }],
+    })
+  })
+
+  it("takes isHidden on a path through the envelope", async () => {
+    const where = { attribute: PATH, op: "isHidden" }
+    expect(partValueOf(await read({ limit: 5, where }))).toMatchObject({
+      cells: [{ hidden: [PATH] }],
+    })
+  })
+
+  // Крок після значення звірка сумісності пропускає: відмову каже запит, а не
+  // `command.internal` перекладу.
+  it("refuses a path that leads to no field as command.invalid", async () => {
+    const response = await read(ordered(`${PATH}/${STEP}11`))
+    expect(partErrorOf(response)).toStrictEqual({
+      code: "command.invalid",
+      object: deal.id,
+      path: "orderBy.0.attribute",
+      pathKind: "structural",
+      reason: LIMIT_REASONS.fieldPath,
     })
   })
 })
