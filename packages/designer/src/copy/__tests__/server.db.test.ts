@@ -407,6 +407,30 @@ esac`)
     target.close()
   })
 
+  it("opens nothing after its end", async () => {
+    const closed = await startCopyServer({
+      lockLimits: LIMITS,
+      labels: labelled().labels,
+    })
+    await closed.close()
+    let connections = 0
+    const target = createServer((socket) => {
+      connections++
+      socket.destroy()
+    }).listen(0, "127.0.0.1")
+    await once(target, "listening")
+    try {
+      const { port } = target.address() as AddressInfo
+      await expect(
+        closed.openPassage({ host: "127.0.0.1", port })
+      ).rejects.toThrow("did not open")
+      await expect(closed.exec(["true"])).rejects.toThrow("is closed")
+      expect(connections).toBe(0)
+    } finally {
+      target.close()
+    }
+  })
+
   it("ends with the run while a passage is still connecting", async () => {
     const { labels } = labelled()
     const server = await startCopyServer({ lockLimits: LIMITS, labels })

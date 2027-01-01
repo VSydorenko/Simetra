@@ -206,7 +206,9 @@ export async function startCopyServer(o: {
       joinRelay(socket, run(DIAL))
     }
   )
+  let closed = false
   const close = async () => {
+    closed = true
     door.close()
     for (const socket of sockets) socket.destroy()
     container.stdin.end()
@@ -241,6 +243,7 @@ export async function startCopyServer(o: {
     return {
       adminUrl,
       async exec(command, { input = "", signal } = {}) {
+        if (closed) throw new Error("the copy server is closed")
         const child = run(command)
         const stop = () => child.kill("SIGKILL")
         signal?.addEventListener("abort", stop)
@@ -265,6 +268,7 @@ export async function startCopyServer(o: {
         }
       },
       async openPassage(target, { idleMs = 0 } = {}) {
+        if (closed) throw new Error(PASSAGE_FAILED)
         // Ціль набирає designer: так діють DNS, VPN і тунелі цієї машини, а
         // недосяжна ціль видна тут, а не збоєм команди в контейнері
         const socket = connect({
