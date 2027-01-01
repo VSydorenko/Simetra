@@ -3681,6 +3681,23 @@
       overflow: hidden;
     }
 
+    /*
+     * Чужий пояс — під датою: поруч він обрізав би саму дату й заліз би на
+     * сусідню клітинку. Вищим рядок стає лише в людини з іншим поясом.
+     */
+    .simetra-card__table--entry .simetra-date-time {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+    }
+
+    .simetra-card__table--entry .simetra-date-time__zone {
+      max-width: none;
+      overflow: hidden;
+      padding: 0 calc(var(--spacing) * 2.5 + 1px) var(--spacing);
+      text-overflow: ellipsis;
+    }
+
     .simetra-card__table--entry .simetra-switch {
       margin-inline-start: calc(var(--spacing) * 2.5 + 1px);
     }
