@@ -300,7 +300,7 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * folder, `parent` — the key of the folder it goes into. Anything else there
  * means nothing. The loader reads the day a new document opens with and the
  * columns the person chose for the tabular sections, and loads the form code of
- * the object.
+ * the object; in the browser the form opens without waiting for the columns.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
   const { timezone, loadForm, catalog, entry } = entryOf(entity)
@@ -318,8 +318,13 @@ export function entityNewRoute(entity: EntityDescriptor) {
         context: SimetraRouterContext
       }): Promise<{ today: string }> => {
         const runtime = context.data?.current()
+        const tables = runtime && preloadCardTables(runtime, entry, catalog)
+        // Збій, якого не чекає ніхто: про нього каже картка.
+        tables?.catch(() => {})
         await Promise.all([
-          runtime && preloadCardTables(runtime, entry, catalog),
+          // У браузері форма стає одразу, а таблиці беруть читання, що вже
+          // летить. Розмітка сервера без нього була б із типовими колонками.
+          typeof window === "undefined" ? tables : undefined,
           // Про збій каже картка, як і для наявного запису.
           loadForm && loadObjectForm(object, loadForm).catch(() => {}),
         ])

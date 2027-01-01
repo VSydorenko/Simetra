@@ -342,6 +342,8 @@ describe("entityCardRoute", () => {
         ],
       })
       await router.load()
+      // Нового запису перехід не чекає, а читання loader уже летять.
+      await settle()
       const loaded = readsOf(fake, OBJECT).length
       expect(loaded > 0).toBe(withSections)
       const { container } = render(element)
@@ -353,6 +355,34 @@ describe("entityCardRoute", () => {
       expect(readsOf(fake, OBJECT)).toHaveLength(loaded)
     }
   )
+
+  // Форма нового запису стає одразу: таблиці дочекаються вибору самі.
+  it.each([
+    ["the browser opens the form without the choice", true],
+    ["the server waits for it", false],
+  ])("new record: %s", async (_, inBrowser) => {
+    const { rights, ...documents } = documentsEntry(await documentsCatalog())
+    expect(rights).toBeDefined()
+    const { app, fake, holder } = harness({
+      objects: [taskEntry, org, documents],
+    })
+    fake.hold = (read) => read.query?.object.name === documents.name
+    const { handler } = entityNewRoute(app.object(task)).loader
+    const opened = vi.fn()
+    const browser = window
+    if (!inBrowser) vi.stubGlobal("window", undefined)
+    const loading = handler({
+      context: { data: holder } as Parameters<typeof handler>[0]["context"],
+    }).then(opened)
+    vi.stubGlobal("window", browser)
+    await settle()
+    vi.unstubAllGlobals()
+    expect(opened).toHaveBeenCalledTimes(inBrowser ? 1 : 0)
+    expect(fake.pending.length).toBeGreaterThan(0)
+    fake.hold = undefined
+    fake.deliverAll()
+    await loading
+  })
 
   const offline = () => Promise.reject(new Error("offline"))
   it.each<[string, () => Promise<void>, boolean, string]>([
