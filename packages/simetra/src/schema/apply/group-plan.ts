@@ -11,14 +11,13 @@ import type { ObjectRights } from "./fingerprint"
 import {
   buildGroupMove,
   groupMoveSteps,
-  readGroupRules,
   readLiveColumns,
   type GroupDescription,
   type GroupMove,
-  type GroupRule,
   type LiveColumns,
 } from "./group-move"
 import { withOwnTypes } from "./group-rows"
+import { readGroupRules, type GroupRule } from "./group-rules-facts"
 import { ApplyDbError, type ApplyDatabase } from "./port"
 import { groupDriftRefusal } from "./promotion"
 import { readDescendants, readWriteSession } from "./promotion/data"

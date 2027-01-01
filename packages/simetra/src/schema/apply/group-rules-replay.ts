@@ -4,13 +4,12 @@ import type { DbConnection } from "../engine"
 import {
   columnFactKey,
   qualified,
-  readGroupRules,
   type ColumnTakers,
   type GroupMove,
-  type GroupRule,
   type GroupTable,
   type LiveColumns,
 } from "./group-move"
+import { readGroupRules, type GroupRule } from "./group-rules-facts"
 import { ApplyDbError, type ApplyDatabase, type ApplyTransaction } from "./port"
 import {
   ordered,
