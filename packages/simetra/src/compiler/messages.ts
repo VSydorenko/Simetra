@@ -349,6 +349,13 @@ const COPY_REMAKE_HINT =
 const COPY_LEDGER_HINT =
   "A database that received the same plans by separate applies is not a copy: every apply records a random id, so its ledger head differs."
 
+/**
+ * Вихід кожної відмови тимчасової копії (спека промоції §8.4): машина
+ * розробника не мусить мати docker, а власна копія докеру не потребує.
+ */
+const OWN_COPY_HINT =
+  ", or give the address of your own copy with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP)."
+
 /** Етапи `apply.default-privileges` (спека промоції §7.2). */
 const DEFAULT_PRIVILEGES_STAGE: Readonly<Record<string, string>> = {
   lock: "Another session changed the global default privileges of the applying role while the apply was taking its lock on them",
@@ -3793,6 +3800,27 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     message: (p) =>
       `The statement timeout computed from the rehearsal report (${p.computed} ms) exceeds what Postgres accepts, so it was capped at ${p.limit} ms: no statement of this apply is effectively limited in time`,
     hint: "Set the statement timeout explicitly with statementTimeoutMs, or rehearse on a copy closer to the target's size.",
+  },
+  "apply.copy-docker-unavailable": {
+    message: () =>
+      "The rehearsal makes a copy of the target in a temporary Docker container, but the docker command is missing or its daemon does not answer",
+    hint: `Nothing was written. Install or start Docker (\`docker version\` must name a server), then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-docker-remote": {
+    message: (p) =>
+      `Docker is connected to a ${p.scheme} endpoint, not to a socket of this machine: the copy of the target holds people's data and may lie only on the machine that runs the rehearsal`,
+    hint: `Nothing was written and nothing was sent to that endpoint. Unset DOCKER_HOST or select the local engine with \`docker context use\`, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-image-unavailable": {
+    message: (p) =>
+      `The image of the temporary Postgres server, ${p.image}, is not on this machine and could not be pulled`,
+    hint: (p) =>
+      `Nothing was written. Run \`docker pull ${p.image}\` to see the reason (network, registry access or disk space), fix it, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-server-failed": {
+    message: (p) =>
+      `The temporary Postgres server for the copy of the target did not start: ${p.exitCode === undefined ? `it accepted no connection in ${p.seconds} s` : `its container ended with exit code ${p.exitCode}`}`,
+    hint: `Nothing was written, and the container is removed. The usual cause is a lack of disk space or memory for Docker: check them with \`docker system df\` and \`docker info\`, free some, then rehearse again${OWN_COPY_HINT}`,
   },
   "apply.temp-name-taken": {
     message: (p) =>
