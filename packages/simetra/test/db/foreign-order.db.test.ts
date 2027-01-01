@@ -4,6 +4,8 @@ import {
   keysetFilter,
   nullsFirstOf,
   type KeysetCursor,
+  type KnownMarker,
+  type KnownVersions,
   type ObjectFilter,
   type OrderBy,
   type ReadCells,
@@ -202,11 +204,15 @@ describe("a list by fields through references", () => {
   afterAll(() => tx.close())
 
   /** Читання роллю запиту: як частина пакета, оператор за оператором. */
-  const answer = async (query: object, as: ReadRole = "user") => {
+  const answer = async (
+    query: object,
+    as: ReadRole = "user",
+    known?: KnownVersions
+  ) => {
     const prepared = prepareRead(
       catalog,
       { object: LIST, ...query },
-      undefined,
+      known,
       undefined,
       as
     )
@@ -223,7 +229,8 @@ describe("a list by fields through references", () => {
         if ("code" in result) throw new Error(`refused: ${result.code}`)
         return result.rows
       },
-      null
+      // Епоху бази тут заміняє епоха того, що клієнт тримає: маркери можливі.
+      known?.epoch ?? null
     )
   }
   const page = async (query: object, as?: ReadRole): Promise<Page> => {
@@ -384,6 +391,44 @@ describe("a list by fields through references", () => {
       await states([by("client.owner.description", "asc", "last")])
     ).toEqual(["Ann", "Cid", null, "no access"])
   })
+
+  // Маркер несе лише позицію, а клітинки й `include` ідуть поруч: сторінка з
+  // тим, що клієнт уже тримає, мусить дорівнювати звичайній.
+  it.each([0, 7])(
+    "a page with known rows equals the plain read, offset %i",
+    async (offset) => {
+      const query = {
+        orderBy: [by("client.rank", "asc", "last")],
+        include: ["client"],
+        limit: 20,
+        offset,
+      }
+      const plain = await answer(query)
+      if (!("rows" in plain)) throw new Error("not rows")
+      const rows = plain.rows as { ref: string; version: number }[]
+      const held = rows.filter((_, i) => i % 2 === 0)
+      const conditional = await answer(query, "user", {
+        epoch: "a".repeat(64),
+        keys: held.map(({ ref }) => ref),
+        versions: held.map(({ version }) => String(version)),
+      })
+      if (!("rows" in conditional)) throw new Error("not rows")
+      const received = conditional.rows as (
+        (typeof rows)[number] | KnownMarker
+      )[]
+      expect(received.map((row) => "known" in row)).toEqual(
+        rows.map((_, i) => i % 2 === 0)
+      )
+      expect({
+        ...conditional,
+        rows: received.map((row) =>
+          "known" in row ? { ...held[row.known]!, ...row.copies } : row
+        ),
+      }).toEqual(plain)
+      expect(plain.cells).toHaveLength(20)
+      expect(plain.included?.["Catalog.Client"]?.length).toBeGreaterThan(0)
+    }
+  )
 
   // ------------------------------------------------- схованого не видно
 
