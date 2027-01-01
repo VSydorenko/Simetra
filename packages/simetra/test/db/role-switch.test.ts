@@ -125,6 +125,16 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
     reason: "ApplyDatabase.statement runs without a start role (ПГ-2a)",
   },
   {
+    file: "packages/designer/src/io/report.ts",
+    reason:
+      "text for a person: the settings printed above the queries of the row checks, which the person runs; the tool itself executes none of it",
+    within: ["settingsLines"],
+  },
+  {
+    file: "packages/designer/src/__tests__/cli.test.ts",
+    reason: "the expected text of those printed settings",
+  },
+  {
     file: "packages/simetra/src/compiler/messages.ts",
     reason: "the text of the diagnostic that names the forbidden forms",
   },
