@@ -52,7 +52,7 @@ export const LISTEN = [
   "-e",
   `${RELAY}
 my $listener = IO::Socket::INET->new(Listen => 1, LocalAddr => "127.0.0.1") || exit 1;
-print STDERR $listener->sockport, "\\n";
+print STDERR $listener->sockport . "\\n";
 my $socket = $listener->accept || exit 1;
 close $listener;
 relay($socket);`,

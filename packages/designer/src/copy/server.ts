@@ -272,9 +272,13 @@ export async function startCopyServer(o: {
         })
         const relay = run(LISTEN)
         const port = new Promise<number>((resolve, reject) => {
-          // Збій самого `docker exec` приходить тим самим потоком
-          relay.stderr.once("data", (line: Buffer) => {
-            if (/^\d+\n$/.test(line.toString())) resolve(Number(line))
+          // Збій самого `docker exec` приходить тим самим потоком, а рядок порту
+          // docker може віддати частинами
+          let line = ""
+          relay.stderr.on("data", (chunk: Buffer) => {
+            line += chunk.toString()
+            if (!line.includes("\n")) return
+            if (/^\d+\n/.test(line)) resolve(Number.parseInt(line, 10))
             else reject(new Error(PASSAGE_FAILED))
           })
           relay.once("close", () => reject(new Error(PASSAGE_FAILED)))
