@@ -19,7 +19,13 @@ const WIDTHS = {
 } satisfies Record<ReturnType<typeof fieldKind>, string>
 
 /** The CSS variable that holds the width of the column of this name. */
-export const columnVariable = (name: string): string => `--column-width-${name}`
+// Шлях має `/`, `#` і крапку, а вони ламають ім'я змінної. Код стоїть між двома
+// `_`, і саме `_` теж кодується: інакше дві колонки могли б мати одну змінну.
+export const columnVariable = (name: string): string =>
+  `--column-width-${name.replace(
+    /[^A-Za-z0-9-]/gu,
+    (sign) => `_${sign.codePointAt(0)!.toString(16)}_`
+  )}`
 
 const LEAD_WIDTH = "var(--spacing-column-lead)"
 
