@@ -19,8 +19,6 @@ import {
   type RegisterKeyContract,
 } from "simetra/compiler"
 import {
-  isObjectTable,
-  KIND_REGISTRY,
   diffCatalogModels,
   judgeCatalogCompatibility,
   PROVIDER_IDENTITY_SOURCES,
@@ -137,6 +135,7 @@ import {
   type TableLock,
 } from "./locks"
 import { foreignExecute, foreignExecuteDiagnostic } from "./foreign-execute"
+import { adoptedTables } from "./harmless-drops"
 import { checkOwnerAttributes } from "./owner-gate"
 import { checkRoles } from "./platform-roles"
 import {
@@ -763,20 +762,6 @@ export function hasIdentityTriggers(
     const [schema, name] = identityParts(u.identity)
     return schema === table.schema && name === table.name
   })
-}
-
-/** Таблиці прийнятих об'єктів моделі: їхню форму описує файл, а не вид. */
-function adoptedTables(
-  model: Pick<CompiledModel, "objects" | "physical">
-): Set<string> {
-  const declared = new Set(
-    model.objects.filter((o) => KIND_REGISTRY[o.kind].declared).map((o) => o.id)
-  )
-  return new Set(
-    model.physical.tables
-      .filter((t) => isObjectTable(t) && declared.has(t.origin.objectId))
-      .map((t) => tableKey(t.schema, t.name))
-  )
 }
 
 /**

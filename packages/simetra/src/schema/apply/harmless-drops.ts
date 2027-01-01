@@ -4,9 +4,15 @@ import {
   platformTriggers,
   unitIdentity,
   withoutLocations,
+  type CompiledModel,
   type SqlParser,
 } from "simetra/compiler"
-import type { CatalogModel, CatalogUnit } from "simetra/model"
+import {
+  isObjectTable,
+  KIND_REGISTRY,
+  type CatalogModel,
+  type CatalogUnit,
+} from "simetra/model"
 import type { EngineObjectRef } from "../engine"
 import { tableKey } from "./table-key"
 import { stringsOf } from "./type-guard"
@@ -102,6 +108,20 @@ export interface OwnState {
   adopted: ReadonlySet<string>
 }
 
+/** Таблиці прийнятих об'єктів моделі: їхню форму описує файл, а не вид. */
+export function adoptedTables(
+  model: Pick<CompiledModel, "objects" | "physical">
+): Set<string> {
+  const declared = new Set(
+    model.objects.filter((o) => KIND_REGISTRY[o.kind].declared).map((o) => o.id)
+  )
+  return new Set(
+    model.physical.tables
+      .filter((t) => isObjectTable(t) && declared.has(t.origin.objectId))
+      .map((t) => tableKey(t.schema, t.name))
+  )
+}
+
 const sharedCommand = (a: PolicyShape, b: PolicyShape): boolean =>
   a.command === "all" || b.command === "all" || a.command === b.command
 
@@ -132,8 +152,8 @@ const notWider = (now: PolicyShape, was: PolicyShape): boolean =>
  *
  * Тригер — лише з реєстру `platformTriggers` з позначкою `dropIsHarmless`,
  * застосований платформою й відсутній у бажаній моделі, де таблиця лишається
- * таблицею виду. `stmts` — оператори
- * всіх кроків плану: порядок кроків значення не має.
+ * таблицею виду. `stmts` — оператори всіх кроків плану: порядок кроків значення
+ * не має.
  */
 export function harmlessDrops(p: {
   stmts: readonly Node[]

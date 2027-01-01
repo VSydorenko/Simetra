@@ -1,7 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { loadSqlParser, type SqlParser } from "simetra/compiler"
+import { compile, loadSqlParser, type SqlParser } from "simetra/compiler"
 import type { CatalogModel, CatalogTable } from "simetra/model"
-import type { OwnState } from "../harmless-drops"
+import {
+  adoptedRegionRelation,
+  policyDomain,
+} from "../../../compiler/__tests__/fixtures/rights"
+import { adoptedTables, type OwnState } from "../harmless-drops"
 import {
   checkPermissions,
   classifySteps,
@@ -794,6 +798,15 @@ describe("classifySteps of own policies and triggers", () => {
       ).toBe(expected)
     }
   )
+})
+
+describe("adoptedTables", () => {
+  it("names the tables of adopted objects and no table of a kind", async () => {
+    const { model } = await compile(policyDomain(adoptedRegionRelation()))
+    const adopted = adoptedTables(model!)
+    expect(adopted).toContain('["public","member_region"]')
+    expect(adopted).not.toContain('["public","task"]')
+  })
 })
 
 // #156: зняття об'єкта поза останнім застосованим станом — з дозволом
