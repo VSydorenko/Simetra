@@ -1,0 +1,295 @@
+// Тимчасовий сервер копії цілі (спека промоції §8.4): контейнер без мережі,
+// що живе, доки живий прогін. Прибирання чужих залишків тут свідомо немає:
+// контейнер іде з `--rm` і гине сам, а «зайвий» контейнер на машині може
+// бути живою копією іншого прогону.
+import { spawn } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { once } from "node:events"
+import {
+  connect,
+  createServer,
+  type AddressInfo,
+  type NetConnectOpts,
+  type Socket,
+} from "node:net"
+import { setTimeout as delay } from "node:timers/promises"
+import pg from "pg"
+import {
+  diagnostic,
+  type Diagnostic,
+  type DiagnosticParams,
+  type RuleCode,
+} from "simetra/compiler"
+import { docker } from "../io/docker"
+import { COPY_SERVER_IMAGE } from "./image"
+import { DIAL, LISTEN, joinRelay } from "./relay"
+
+/** Живий демон відповідає за частки секунди, навіть на завантаженій машині. */
+const DAEMON_MS = 30_000
+/** `initdb` і перший старт; довше — сервер уже не підніметься. */
+const START_MS = 120_000
+
+/**
+ * Головний процес контейнера. Кінець вводу — кінець прогону або зниклий
+ * designer: процес виходить, а ядро знімає решту. М'якої зупинки сервера
+ * немає: дані копії нікому не потрібні, а `initdb` сигналу не слухав би.
+ * `wait -n` — щоб і сервер, який упав, закінчив контейнер.
+ *
+ * Пароль приходить першим рядком вводу й лежить у пам'яті: прапорець `-e`
+ * показав би його в `docker inspect`. `scram-sha-256` — для всіх входів: образ
+ * інакше пускає з 127.0.0.1 без пароля.
+ */
+const MAIN = `
+umask 077
+IFS= read -r password
+printf %s "$password" >/dev/shm/password
+unset password
+exec 3<&0
+POSTGRES_PASSWORD_FILE=/dev/shm/password POSTGRES_INITDB_ARGS=--auth=scram-sha-256 \\
+  docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1 "$@" </dev/null 3<&- &
+cat <&3 >/dev/null &
+wait -n
+`
+
+/** A refusal to make the copy server; nothing was sent to it yet. */
+export class CopyServerRefused extends Error {
+  override name = "CopyServerRefused"
+  readonly diagnostic: Diagnostic
+  constructor(code: RuleCode, params?: DiagnosticParams) {
+    const refusal = diagnostic(code, "", "", params)
+    super(refusal.message)
+    this.diagnostic = refusal
+  }
+}
+
+/** Settings of the target that size its lock table. */
+export type LockLimits = Readonly<
+  Record<
+    | "max_locks_per_transaction"
+    | "max_connections"
+    | "max_prepared_transactions",
+    number
+  >
+>
+
+/** The end of one command of {@link CopyServer.exec}. */
+export interface CopyCommandResult {
+  readonly code: number | null
+  readonly stdout: string
+  /** May hold row values and connection details: never goes into a message. */
+  readonly stderr: string
+}
+
+/** A running temporary server made by {@link startCopyServer}. */
+export interface CopyServer {
+  /** Superuser connection string: a port of this process on 127.0.0.1. */
+  readonly adminUrl: string
+  /**
+   * Runs `command` in the container. A secret goes only into `input`, never
+   * into `command`: arguments are visible to every process of the machine.
+   */
+  exec(command: readonly string[], input?: string): Promise<CopyCommandResult>
+  /**
+   * Opens a connection from this process to `target` and returns the port on
+   * 127.0.0.1 inside the container that leads to it. One passage carries one
+   * connection: each client command opens its own.
+   */
+  openPassage(
+    target: NetConnectOpts
+  ): Promise<{ readonly port: number; close(): void }>
+  /** Removes the container with its data; safe to repeat. */
+  close(): Promise<void>
+}
+
+/**
+ * Starts the temporary Postgres server of a rehearsal copy. It has no network
+ * and lives until {@link CopyServer.close} or the end of this process,
+ * whatever ends it. Throws {@link CopyServerRefused}.
+ */
+export async function startCopyServer(o: {
+  lockLimits: LockLimits
+  labels?: Readonly<Record<string, string>>
+}): Promise<CopyServer> {
+  const host = ["--host", await localEndpoint()]
+  await ensureImage(host)
+
+  const name = `simetra-copy-${randomBytes(6).toString("hex")}`
+  const password = randomBytes(24).toString("base64url")
+  const labels = { "simetra-copy": "true", ...o.labels }
+  const container = spawn(
+    "docker",
+    [
+      ...host,
+      "run",
+      "--interactive",
+      "--rm",
+      "--name",
+      name,
+      ...Object.entries(labels).flatMap(([k, v]) => ["--label", `${k}=${v}`]),
+      "--network=none",
+      // Журнал сервера містить значення рядків, а docker писав би його на диск
+      "--log-driver=none",
+      // Типових 64 МБ замало паралельному запиту звірки; пам'ять береться
+      // лише в міру потреби
+      "--shm-size=1g",
+      "--entrypoint=bash",
+      COPY_SERVER_IMAGE,
+      "-c",
+      MAIN,
+      "main",
+      ...Object.entries(o.lockLimits).flatMap(([k, v]) => ["-c", `${k}=${v}`]),
+    ],
+    { stdio: ["pipe", "ignore", "ignore"] }
+  )
+  let ended: { code: number | null } | undefined
+  const gone = new Promise<void>((resolve) => {
+    const end = (code: number | null) => {
+      ended ??= { code }
+      resolve()
+    }
+    container.once("exit", end)
+    container.once("error", () => end(null))
+  })
+  container.stdin.on("error", () => undefined)
+  container.stdin.write(`${password}\n`)
+
+  const run = (command: readonly string[]) =>
+    spawn("docker", [...host, "exec", "--interactive", name, ...command])
+  const sockets = new Set<Socket>()
+  const track = (socket: Socket) => {
+    sockets.add(socket)
+    socket.once("close", () => sockets.delete(socket))
+  }
+  const door = createServer(
+    { allowHalfOpen: true, noDelay: true },
+    (socket) => {
+      track(socket)
+      joinRelay(socket, run(DIAL))
+    }
+  )
+  const close = async () => {
+    door.close()
+    for (const socket of sockets) socket.destroy()
+    container.stdin.end()
+    await gone
+  }
+
+  try {
+    door.listen(0, "127.0.0.1")
+    await once(door, "listening")
+    const { port } = door.address() as AddressInfo
+    const adminUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`
+
+    const until = Date.now() + START_MS
+    while (!(await answers(adminUrl))) {
+      if (ended !== undefined)
+        throw new CopyServerRefused("apply.copy-server-failed", {
+          exitCode: ended.code ?? "unknown",
+        })
+      if (Date.now() > until)
+        throw new CopyServerRefused("apply.copy-server-failed", {
+          seconds: START_MS / 1000,
+        })
+      await delay(200)
+    }
+
+    return {
+      adminUrl,
+      async exec(command, input = "") {
+        const child = run(command)
+        const stdout: Buffer[] = []
+        const stderr: Buffer[] = []
+        child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk))
+        child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk))
+        child.stdin.on("error", () => undefined)
+        child.stdin.end(input)
+        const [code] = (await once(child, "close")) as [number | null]
+        return {
+          code,
+          stdout: Buffer.concat(stdout).toString("utf8"),
+          stderr: Buffer.concat(stderr).toString("utf8"),
+        }
+      },
+      async openPassage(target) {
+        // Ціль набирає designer: так діють DNS, VPN і тунелі цієї машини, а
+        // недосяжна ціль видна тут, а не збоєм команди в контейнері
+        const socket = connect({
+          ...target,
+          allowHalfOpen: true,
+          noDelay: true,
+        })
+        track(socket)
+        await once(socket, "connect")
+        const relay = run(LISTEN)
+        const port = new Promise<number>((resolve, reject) => {
+          relay.stderr.once("data", (line: Buffer) => resolve(Number(line)))
+          relay.once("close", () =>
+            reject(new Error("the passage in the copy container did not open"))
+          )
+        })
+        joinRelay(socket, relay)
+        return { port: await port, close: () => void socket.destroy() }
+      },
+      close,
+    }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
+/**
+ * Кінцева точка docker, якою піде кожен наступний виклик: її закріплено, бо
+ * інший термінал міг би перемкнути контекст між перевіркою й пуском. Копія
+ * несе дані людей, тож дозволено лише сокет цієї машини.
+ */
+async function localEndpoint(): Promise<string> {
+  const endpoint = await docker(
+    ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+    { timeoutMs: DAEMON_MS }
+  ).then(
+    (out) => out.trim(),
+    () => {
+      throw new CopyServerRefused("apply.copy-docker-unavailable")
+    }
+  )
+  // `npipe` назвав би й іншу машину Windows: своя — лише крапка
+  if (!/^(?:unix:\/\/|npipe:\/\/\/\/\.\/)/.test(endpoint))
+    throw new CopyServerRefused("apply.copy-docker-remote", {
+      // Без адреси: у ній буває ім'я користувача
+      scheme: endpoint.split(":", 1)[0]!,
+    })
+  return endpoint
+}
+
+/** Демон відповідає, і образ є на машині. */
+async function ensureImage(host: readonly string[]): Promise<void> {
+  await docker([...host, "version"], { timeoutMs: DAEMON_MS }).catch(() => {
+    throw new CopyServerRefused("apply.copy-docker-unavailable")
+  })
+  await docker([...host, "image", "inspect", COPY_SERVER_IMAGE])
+    .catch(() => docker([...host, "pull", COPY_SERVER_IMAGE], { timeoutMs: 0 }))
+    .catch(() => {
+      throw new CopyServerRefused("apply.copy-image-unavailable", {
+        image: COPY_SERVER_IMAGE,
+      })
+    })
+}
+
+/** Чи приймає сервер вхід через увесь шлях, яким піде репетиція. */
+async function answers(url: string): Promise<boolean> {
+  const client = new pg.Client({
+    connectionString: url,
+    connectionTimeoutMillis: 5_000,
+  })
+  client.on("error", () => undefined)
+  try {
+    await client.connect()
+    await client.query("SELECT 1")
+    return true
+  } catch {
+    return false
+  } finally {
+    await client.end().catch(() => undefined)
+  }
+}
