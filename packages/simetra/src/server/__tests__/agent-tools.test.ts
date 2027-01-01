@@ -1032,6 +1032,34 @@ describe("errors (Р-F3-9)", () => {
     }
   )
 
+  // Повтор того самого читання не встигне знову: `outcome` і підказка кажуть одне.
+  it.each([
+    [
+      "narrow-filter",
+      { reason: "narrow-filter" },
+      "fix_input",
+      "Do not send the same call again",
+    ],
+    ["a plain one", {}, "retry", "Retry, or narrow"],
+  ])(
+    "command.timeout of read, %s: outcome and hint agree",
+    async (_, reason, outcome, hint) => {
+      const error = { code: "command.timeout" as const, ...reason }
+      const f = fake({
+        read: () => {
+          throw new CommandFailure(error)
+        },
+      })
+      const r = failed(
+        await f.tools.call(claims, "read", {
+          query: { object: CLIENT, limit: 5 },
+        })
+      )
+      expect(r.outcome).toBe(outcome)
+      expect(r.hint).toContain(hint)
+    }
+  )
+
   it("handler-reads-adopted has its own hint: the object, the rule and the way out", async () => {
     const refused = async (reason: string) => {
       const error = {

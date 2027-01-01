@@ -449,8 +449,10 @@ const appliedHint = (code: string): string =>
 
 /**
  * The next step of an error: a write that stands or may stand (`applied`,
- * `unknown`) is always `verify`, whatever the code; otherwise the outcome of
- * the code, where `retry` is a code of the T0 table of retryable codes.
+ * `unknown`) is always `verify`, whatever the code; a `command.timeout` of the
+ * reason `narrow-filter` is `fix_input`, because the same read would not fit
+ * the time again; otherwise the outcome of the code, where `retry` is a code of
+ * the T0 table of retryable codes.
  *
  * On a write the producers guarantee `fate`, so a write error gets `retry`
  * exactly when T0 `isRetryable` holds; a read error has no `fate` and takes
@@ -461,12 +463,15 @@ const appliedHint = (code: string): string =>
  */
 export function outcomeOf(
   code: AgentErrorCode,
-  fate: WriteFate | undefined
+  fate: WriteFate | undefined,
+  reason?: string
 ): AgentOutcome {
   // `verify` старший за `refresh` і `retry`: повтор після запису, що стоїть,
   // дав би дубль, а не оновлений виклик.
-  return fate === "applied" || fate === "unknown"
-    ? "verify"
+  if (fate === "applied" || fate === "unknown") return "verify"
+  // `retry` суперечив би підказці «не шли той самий виклик».
+  return code === "command.timeout" && reason === LIMIT_REASONS.narrowFilter
+    ? "fix_input"
     : AGENT_OUTCOMES[code]
 }
 
@@ -506,7 +511,7 @@ export function agentError(
         : fate === "unknown"
           ? unknownHint(code)
           : hintOf(code, extra.error),
-    outcome: outcomeOf(code, fate),
+    outcome: outcomeOf(code, fate, extra.error?.reason),
     ...(fate === undefined ? {} : { fate }),
     ...(extra.path === undefined ? {} : { path: extra.path }),
     ...(extra.error === undefined ? {} : { error: extra.error }),
