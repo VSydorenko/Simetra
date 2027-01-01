@@ -5,6 +5,7 @@ import {
   type SqlParser,
 } from "simetra/compiler"
 import {
+  isObjectTable,
   pgEnumTypeName,
   quoteIdent,
   tabularParentColumn,
@@ -34,6 +35,7 @@ import {
   INACTIVE,
   lost,
   fate,
+  type Held,
   type Sides,
   type Court,
   tableIn,
@@ -146,11 +148,15 @@ export type RuleLoss =
 
 export type LostRule = RuleRef & { definition: string } & RuleLoss
 
-/**
- * `narrowed` — лише тригер `UPDATE OF`, який замінила підписка: старі колонки, на
- * яких реакція тепер іде лише за справжньої зміни значення.
- */
-export type ReplacedRule = RuleRef & { narrowed?: string[] }
+export type ReplacedRule = RuleRef & {
+  /**
+   * Лише тригер `UPDATE OF`, який замінила підписка: старі колонки, на яких
+   * реакція тепер іде лише за справжньої зміни значення.
+   */
+  narrowed?: string[]
+  /** Замінено не правилом бази: номер рядка ТЧ веде платформа. */
+  by?: "lineNumber"
+}
 
 /** Ключ з-поза межі плану, який лишається зі своєю дією. */
 export interface OutsideKey extends RuleRef {
@@ -318,11 +324,13 @@ function findingsOf(c: Court, judged: readonly Judged[]): RuleFindings {
         out.lost.push({ ...rule, definition: j.definition, ...verdict.loss })
         break
       case "replaced":
-        out.replaced.push(
-          verdict.narrowed === undefined
-            ? rule
-            : { ...rule, narrowed: verdict.narrowed }
-        )
+        out.replaced.push({
+          ...rule,
+          ...(verdict.narrowed === undefined
+            ? {}
+            : { narrowed: verdict.narrowed }),
+          ...(verdict.by === undefined ? {} : { by: verdict.by }),
+        })
         break
       case "silent":
         out.silent.push({ ...rule, why: verdict.why })
@@ -403,7 +411,7 @@ function judgeRule(c: Court, r: GroupRule): Judged[] {
       const judge = (
         kind: RuleRef["kind"],
         loss: RuleLoss,
-        held: () => boolean
+        held: () => Held
       ): Judged[] => [
         {
           rule: { kind, ...at },
@@ -426,17 +434,25 @@ function judgeRule(c: Court, r: GroupRule): Judged[] {
             heldExclusion(c, s, facts, replayed("constraint"))
           )
         case "p":
-          return judge("primaryKey", { consequence: "rowsMayRepeat" }, () =>
-            heldUnique(c, s, facts, [])
+          return judge(
+            "primaryKey",
+            { consequence: "rowsMayRepeat" },
+            () =>
+              heldUnique(c, s, facts, []) ||
+              (numbersRows(c, s, facts) && "lineNumber")
           )
         default:
-          return judge("unique", { consequence: "valuesMayRepeat" }, () =>
-            heldUnique(
-              c,
-              s,
-              facts,
-              replayed(facts.type === "i" ? "index" : "constraint")
-            )
+          return judge(
+            "unique",
+            { consequence: "valuesMayRepeat" },
+            () =>
+              heldUnique(
+                c,
+                s,
+                facts,
+                replayed(facts.type === "i" ? "index" : "constraint")
+              ) ||
+              (numbersRows(c, s, facts) && "lineNumber")
           )
       }
     }
@@ -461,7 +477,7 @@ function judgeColumn(
   const add = (
     rule: Omit<RuleRef, keyof typeof at>,
     definition: string,
-    held: () => boolean,
+    held: () => Held,
     loss: RuleLoss
   ) =>
     out.push({
@@ -476,7 +492,7 @@ function judgeColumn(
       "NOT NULL",
       () =>
         heldNotNull(c, s, column.name) ||
-        lineNumberOf(c, s, column.name) !== undefined,
+        (numberedOwner(c, s, column.name) !== undefined && "lineNumber"),
       { consequence: "mayBeEmpty" }
     )
     const own = out[0]!
@@ -589,61 +605,39 @@ function sidesOf(c: Court, r: { schema: string; table: string }): Sides {
 
 // Номер рядка ТЧ
 
-/** Унікальність «власник, номер рядка» без умови. */
-const isLineUnique = (k: KeyFacts, owner: string, line: string): boolean =>
-  k.unique &&
-  k.valid &&
-  k.ready &&
-  k.predicate === null &&
-  k.keys.length === 2 &&
-  [owner, line].every((name) => k.keys.some((x) => x.column === name))
-
 /**
- * Новий номер рядка, якому відповідає стара колонка порядку, і колонка власника
- * — лише для `NOT NULL` і унікальності: значення платформа рахує наново, тож
- * жоден вираз над ними не той самий. Умова — обов'язковий номер і його
- * унікальність у власника.
+ * Колонка власника в рядку ТЧ виду, коли номер рядка за старою `column` тепер
+ * веде платформа: ядро запису ставить його за місцем рядка на кожному записі.
+ * Лише для `NOT NULL` і унікальності: значення інші, тож жоден вираз над ними не
+ * той самий. Реквізит, що теж бере `column`, судиться сам.
  */
-function lineNumberOf(
-  c: Court,
-  s: Sides,
-  column: string
-): { line: string; owner: string } | undefined {
-  const { bare, lineNumber: line } = takersOf(c, s, column)
-  if (line === undefined || bare.length > 0) return undefined
+function numberedOwner(c: Court, s: Sides, column: string): string | undefined {
+  const { bare, lineNumber } = takersOf(c, s, column)
+  if (lineNumber === undefined || bare.length > 0) return undefined
   const table = tableAt(c.physical.tables, {
     schema: s.table.schema,
     table: s.table.to,
   })
-  const owner =
-    table === undefined
-      ? undefined
-      : findStyleFreeColumn(table, tabularParentColumn())?.name
-  return owner !== undefined &&
-    required(c, s, line) &&
-    c.desiredRules.rules.some(
-      (r) =>
-        r.schema === s.table.schema &&
-        r.table === s.table.to &&
-        (r.kind === "constraint" || r.kind === "index") &&
-        r.facts.type !== "c" &&
-        isLineUnique(r.facts, owner, line)
-    )
-    ? { line, owner }
+  return table !== undefined &&
+    isObjectTable(table) &&
+    table.origin.tabularSectionId !== undefined &&
+    required(c, s, lineNumber)
+    ? findStyleFreeColumn(table, tabularParentColumn())?.name
     : undefined
 }
 
-/** Ключ `line` правила `now` нумерує рядки власника за старою колонкою. */
-function numbersRows(
-  c: Court,
-  s: Sides,
-  column: string,
-  line: string,
-  now: KeyFacts
-): boolean {
-  const found = lineNumberOf(c, s, column)
-  return found?.line === line && now.keys.some((k) => k.column === found.owner)
-}
+/** Унікальність номера рядка разом із власником, без умови. */
+const numbersRows = (c: Court, s: Sides, was: KeyFacts): boolean =>
+  was.predicate === null &&
+  was.keys.some(({ column: line }) => {
+    const owner = line === null ? undefined : numberedOwner(c, s, line)
+    return (
+      owner !== undefined &&
+      was.keys.some(
+        (k) => k.column !== null && bareOf(c, s, k.column).includes(owner)
+      )
+    )
+  })
 
 const keyOf = (o: ReplayOutcome | undefined): string | undefined =>
   o?.status === "object" ? o.object.key : undefined
@@ -826,17 +820,10 @@ function heldUnique(
           if (old.column !== null)
             return (
               key.column !== null &&
-              ((
-                now.predicate === null
-                  ? bareOf(c, s, old.column).includes(key.column)
-                  : imageOf(c, s, old.column, k) === key.column
-              )
-                ? sameEquality(
-                    old,
-                    key,
-                    typeChange(c, s, old.column, key.column)
-                  )
-                : numbersRows(c, s, old.column, key.column, now))
+              (now.predicate === null
+                ? bareOf(c, s, old.column).includes(key.column)
+                : imageOf(c, s, old.column, k) === key.column) &&
+              sameEquality(old, key, typeChange(c, s, old.column, key.column))
             )
           const tree = trees.keys[at]
           return (

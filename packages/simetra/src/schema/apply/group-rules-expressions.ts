@@ -22,7 +22,7 @@ import {
  */
 
 export type Fate =
-  | { in: "replaced"; narrowed?: string[] }
+  | { in: "replaced"; narrowed?: string[]; by?: "lineNumber" }
   | { in: "unclaimed" | "inactive" | "outsideKeys" }
   | { in: "silent"; why: RuleFindings["silent"][number]["why"] }
   | { in: "lost"; loss: RuleLoss }
@@ -31,8 +31,14 @@ export const REPLACED: Fate = { in: "replaced" }
 export const UNCLAIMED: Fate = { in: "unclaimed" }
 export const INACTIVE: Fate = { in: "inactive" }
 export const lost = (loss: RuleLoss): Fate => ({ in: "lost", loss })
-export const fate = (held: boolean, loss: RuleLoss): Fate =>
-  held ? REPLACED : lost(loss)
+/** Чи тримає правило бажаний стан; `lineNumber` — номер рядка веде платформа. */
+export type Held = boolean | "lineNumber"
+export const fate = (held: Held, loss: RuleLoss): Fate =>
+  held === "lineNumber"
+    ? { in: "replaced", by: held }
+    : held
+      ? REPLACED
+      : lost(loss)
 
 /** Таблиця групи з обох боків переходу. */
 export interface Sides {

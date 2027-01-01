@@ -577,7 +577,6 @@ alter table app.good
   alter number set not null,
   alter number add generated always as identity;
 create unique index n_lower on app.good (lower(sku)) where amount > 0;
-alter table app.good_lines add constraint n_line unique (parent_id, line_number);
 create unique index n_phase on app.good (phase);
 create unique index n_sum_key on app.good (amount);
 create function app.touch() returns trigger language plpgsql as $$begin return new; end$$;
@@ -690,7 +689,11 @@ const verdicts = (f: RuleFindings) => {
     Object.entries(lists).flatMap(([list, rules]) =>
       rules.map((r) => [
         `${r.kind} ${r.table}.${r.column === undefined || r.column === r.name ? "" : `${r.column}: `}${r.name}`,
-        "consequence" in r ? r.consequence : list,
+        "consequence" in r
+          ? r.consequence
+          : "by" in r
+            ? `${list} by ${r.by}`
+            : list,
       ])
     )
   )
@@ -796,11 +799,11 @@ it("judges old rules of every kind against the desired state", async () => {
       expect(verdicts(f)).toEqual({
         "primaryKey goods.goods_pkey": "replaced",
         "primaryKey good_rows.good_rows_pkey": "replaced",
-        "unique good_rows.r_line": "replaced",
+        "unique good_rows.r_line": "replaced by lineNumber",
         "check good_rows.r_positive": "ruleGone",
         "notNull good_rows.good_id": "replaced",
         "notNull good_rows.id": "replaced",
-        "notNull good_rows.line_no": "replaced",
+        "notNull good_rows.line_no": "replaced by lineNumber",
         "foreignKey good_rows.r_good": "replaced",
         "primaryKey rates.rates_pkey": "replaced",
         "primaryKey tariffs.tariffs_pkey": "rowsMayRepeat",

@@ -60,6 +60,8 @@ interface World {
   triggers?: string[]
   key?: string[]
   keyStays?: false
+  /** `good` — таблиця рядків ТЧ. */
+  section?: true
 }
 
 const columns = (of: Record<string, Partial<CatalogColumn>>): CatalogColumn[] =>
@@ -83,12 +85,15 @@ const table = (
   indexes: [],
 })
 
-/** Бажаний довідник: `id` — ключ виду, як його каже фізична модель. */
-const physical: Pick<PhysicalSnapshot, "tables"> = {
+/** Бажана таблиця виду: `id` — її ключ, як його каже фізична модель. */
+const physicalOf = (section: boolean): Pick<PhysicalSnapshot, "tables"> => ({
   tables: [
     {
       ...table("good", {}),
-      origin: { objectId: "o1" },
+      origin: {
+        objectId: "o1",
+        ...(section ? { tabularSectionId: "s1" } : {}),
+      },
       columns: [
         {
           name: "id",
@@ -107,7 +112,7 @@ const physical: Pick<PhysicalSnapshot, "tables"> = {
       checks: [],
     },
   ],
-}
+})
 
 function judge(w: World): RuleFindings {
   const old = Object.entries(w.old)
@@ -197,7 +202,7 @@ function judge(w: World): RuleFindings {
         ...(w.objects ?? []),
       ],
     },
-    physical,
+    physical: physicalOf(w.section === true),
     attributeCase: "camelCase",
     parse,
   })
@@ -251,7 +256,13 @@ function verdict(f: RuleFindings, kind: string, name = "k"): string {
   ).flatMap((list) =>
     f[list]
       .filter((r) => r.kind === kind && r.name === name)
-      .map((r) => ("consequence" in r ? `${list} ${r.consequence}` : list))
+      .map((r) =>
+        "consequence" in r
+          ? `${list} ${r.consequence}`
+          : "by" in r
+            ? `${list} by ${r.by}`
+            : list
+      )
   )
   return found.join(" + ")
 }
@@ -922,12 +933,12 @@ describe("NOT NULL", () => {
 })
 
 describe("the old order column of tabular rows", () => {
-  const OWN = ["parent_id", "line_number"]
+  const ROWS = ["good_id", "line_no"]
   const w = (o: {
     line?: Old
     number?: Partial<CatalogColumn>
-    rule?: GroupRule
-    desired?: GroupRule[]
+    rule?: Parameters<typeof facts>
+    section?: false
   }): World => ({
     old: {
       good_id: { type: "uuid", bare: ["parent_id"] },
@@ -940,48 +951,44 @@ describe("the old order column of tabular rows", () => {
     now: {
       parent_id: { type: "uuid", notNull: true },
       line_number: { ...INT, notNull: true, ...o.number },
+      place: INT,
     },
-    rules: [o.rule ?? unique("goods", ["good_id", "line_no"])],
-    desired: o.desired ?? [unique("good", OWN)],
+    rules: [unique("goods", ...(o.rule ?? [ROWS]))],
+    ...(o.section === false ? {} : { section: true }),
   })
+  const HELD = "replaced by lineNumber"
   const LOST = "lost valuesMayRepeat"
   const EMPTY = "lost mayBeEmpty"
   it.each<[string, string, string, World]>([
-    ["with the owner", "replaced", "replaced", w({})],
+    ["with the owner", HELD, HELD, w({})],
+    ["an index with the owner", HELD, HELD, w({ rule: [ROWS, { type: "i" }] })],
     // `columnTakers` назви номера не дає
     ["one of two order columns", LOST, EMPTY, w({ line: { read: true } })],
+    ["without the owner", LOST, HELD, w({ rule: [["line_no"]] })],
     [
-      "without the owner",
+      "under a condition",
       LOST,
-      "replaced",
-      w({ rule: unique("goods", ["line_no"]) }),
+      HELD,
+      w({ rule: [ROWS, { type: "i", predicate: "(line_no > 0)" }] }),
     ],
-    ["no unique number in the desired state", LOST, EMPTY, w({ desired: [] })],
-    [
-      "a number unique under a condition only",
-      LOST,
-      EMPTY,
-      w({ desired: [unique("good", OWN, { predicate: "(line_number > 0)" })] }),
-    ],
+    ["not a tabular section", LOST, EMPTY, w({ section: false })],
     ["an optional number", LOST, EMPTY, w({ number: { notNull: false } })],
     // Реквізит, що бере стару колонку, номером рядка не стає
     [
       "an attribute that takes the column too",
       LOST,
       EMPTY,
-      {
-        ...w({ line: { lineNumber: "line_number", bare: ["place"] } }),
-        now: {
-          parent_id: { type: "uuid", notNull: true },
-          line_number: { ...INT, notNull: true },
-          place: INT,
-        },
-      },
+      w({ line: { lineNumber: "line_number", bare: ["place"] } }),
     ],
   ])("%s → UNIQUE %s, NOT NULL %s", (_, rule, notNull, world) => {
     const f = judge(world)
     expect(verdict(f, "unique")).toBe(rule)
     expect(verdict(f, "notNull", "line_no")).toBe(notNull)
+  })
+
+  it("holds the primary key of the rows too", () => {
+    const f = judge(w({ rule: [ROWS, { type: "p" }] }))
+    expect(verdict(f, "primaryKey")).toBe(HELD)
   })
 
   it("does not hold a CHECK over the old number", () => {
