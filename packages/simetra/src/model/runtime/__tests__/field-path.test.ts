@@ -120,6 +120,11 @@ describe("a path of a report", () => {
     expect(fields({ array: true }).path(ref)).toEqual({ refused: "step" })
     expect(fields({ array: true }).has(ref)).toBe(false)
   })
+
+  it("ends with a reference to several kinds, which has a label column", () => {
+    const ref = way(DIMENSION, ID.owner)
+    expect(fields({}).get(ref)).toHaveProperty("pair.typeColumn", `${ref}_type`)
+  })
 })
 
 describe("a field of a list", () => {
@@ -175,12 +180,6 @@ describe("a field of a list", () => {
       [PARTY, COUNTRY],
     ],
     [
-      "a reference to several kinds has no target of its own",
-      [ID.client, ID.owner],
-      ["client", "owner"],
-      [PARTY],
-    ],
-    [
       "a lazy reference in the middle",
       [...passport, ID.region],
       ["client", "passport", "name"],
@@ -207,12 +206,10 @@ describe("a field of a list", () => {
     )
   })
 
-  it("may always be empty, and a pair has its own label column", () => {
+  it("may always be empty", () => {
     const title = wire(way(ID.client, ID.title))
     expect(title).toHaveProperty("attribute.type", "String")
     expect(title).not.toHaveProperty("attribute.notNull")
-    const ref = way(ID.client, ID.owner)
-    expect(wire(ref)).toHaveProperty("attribute.pair.typeColumn", `${ref}_type`)
   })
 
   const parents = (n: number) => Array<string>(n).fill(ID.parent)
@@ -235,6 +232,7 @@ describe("a field of a list", () => {
     ["a lazy reference at the end", way(...passport), "type"],
     ["an array at the end", way(ID.client, ID.tags), "type"],
     ["a target out of the catalog", way(ID.client, ID.old), "type"],
+    ["several kinds at the end", way(ID.client, ID.owner), "type"],
     ["one kind of two out of the catalog", way(ID.client, ID.stranger), "type"],
     [
       "a seventh step that is not the name of the target",

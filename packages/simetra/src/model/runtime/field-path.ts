@@ -170,6 +170,8 @@ type ListObject<A> = PathObject<A> & {
  *
  * A path has at most {@link REPORT_PATH_MAX} steps, and one more only when it is
  * the presentation attribute of the target: the order by a reference adds it.
+ * A path does not end with a reference to several kinds (`type`), unlike in a
+ * report.
  */
 export function listField<A extends CatalogEntryAttribute>(
   entry: ListObject<A>,
@@ -199,7 +201,10 @@ export function listField<A extends CatalogEntryAttribute>(
     if (target?.presentation?.attribute !== last.name)
       return { refused: "length" }
   }
-  if (!pathEndAllowed(path, objects)) return { refused: "type" }
+  // Посилання на кілька видів на кінці шляху — лише у звіті. Список віддав би
+  // ключ рядка, якого людина не бачить: своєї цілі такого поля `targets` ще не має.
+  if (last.pair !== undefined || !pathEndAllowed(path, objects))
+    return { refused: "type" }
   const chain = [root, ...path.steps.map(({ attribute }) => attribute)]
   return {
     ...path,
