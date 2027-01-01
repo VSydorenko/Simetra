@@ -198,6 +198,10 @@
     --spacing-sidebar: 252px;
     --spacing-sidebar-collapsed: 56px;
     --spacing-page-x: 24px;
+    /* Панель із двома колонками: налаштування таблиці */
+    --spacing-panel-wide: 720px;
+    /* Скільки кінця таблиці накрила панель її налаштувань: ставить сама панель */
+    --spacing-table-cover: 0px;
     --spacing-card: 10px;
     --spacing-spinner: 14px;
     --spacing-glyph: 22px;

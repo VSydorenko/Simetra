@@ -35,6 +35,7 @@ import {
   storedChoices,
   withIds,
 } from "./card-choice.support"
+import { pressEscape, settleFocus } from "../../__tests__/dialog.support"
 import { flush, opened, save, type } from "./new-card.support"
 
 /*
@@ -105,6 +106,29 @@ const chosen = (columns: readonly string[], widths?: object) =>
   cardBody({
     [SECTION_ID]: { columns: columns.map(idOf), ...(widths && { widths }) },
   })
+
+const own = { movable: true }
+const tabOf = (id: string, { id: section, attributes }: typeof LINES) => ({
+  ...{ type: "tab" as const, id, title: { en: id }, ...own },
+  children: [
+    {
+      ...{ type: "table" as const, section, ...own },
+      children: attributes.map((one) => ({
+        ...{ type: "column" as const, attribute: one.id!, ...own },
+      })),
+    },
+  ],
+})
+/** Дві частини, кожна на своїй вкладці картки. */
+const TWO_TABS = {
+  sections: [LINES, PARTS],
+  form: [
+    {
+      ...{ type: "tabs" as const, id: "tabs", ...own },
+      children: [tabOf("one", LINES), tabOf("two", PARTS)],
+    },
+  ],
+}
 
 /** Календар застосунку: бере фокус, щойно став. */
 const Calendar = ({ onPick }: CalendarProps) =>
@@ -188,22 +212,26 @@ async function open(
       head(name).querySelector<HTMLElement>('[role="separator"]')!,
     stored: () => storedChoices(o.fake, run),
     buttons: () => [
-      ...o.c.querySelectorAll<HTMLElement>('[data-action="columns"]'),
+      ...o.c.querySelectorAll<HTMLElement>('[data-action="table-settings"]'),
     ],
     async form() {
       await act(
         async () =>
-          void fireEvent.click(o.c.querySelector('[data-action="columns"]')!, {
-            detail: 0,
-          })
+          void fireEvent.click(
+            o.c.querySelector('[data-action="table-settings"]')!,
+            {
+              detail: 0,
+            }
+          )
       )
       await flush()
-      const list = document.querySelector(".simetra-columns")!
+      await settleFocus()
+      const list = document.querySelector('[data-region="table-settings"]')!
       return {
         list,
         switchOf: (name: string) =>
           list.querySelector<HTMLInputElement>(
-            `[data-column="${name}"] input`
+            `[data-region="all-fields"] [data-column="${name}"] input`
           )!,
       }
     },
@@ -354,7 +382,7 @@ describe("колонки табличної частини", () => {
     await flush()
   })
 
-  it("обов'язкову колонку не сховати: перемикач каже чому, а старий вибір її не ховає", async () => {
+  it("обов'язкову колонку не сховати: позначка каже чому, а старий вибір її не ховає", async () => {
     const o = await open(chosen(["qty", "due"]))
     expect(o.columns()).toEqual(["qty", "due", "good"])
     const { switchOf } = await o.form()
@@ -461,7 +489,7 @@ describe("колонки табличної частини", () => {
     expect(switchOf("price").checked).toBe(false)
     act(() => void fireEvent.click(switchOf("qty")))
     expect(o.columns()).toEqual(["due", "good", "qty", "price"])
-    act(() => void fireEvent.keyDown(switchOf("qty"), { key: "Escape" }))
+    act(pressEscape)
     await flush()
     expect(o.stored()).toEqual([chosen(["due", "good", "qty"])])
   })
@@ -518,7 +546,7 @@ describe("колонки табличної частини", () => {
   })
 })
 
-describe("«Колонки» в картці", () => {
+describe("«Налаштування…» в картці", () => {
   it("кнопка своя в кожної частини, а причину сказано раз — над першою", async () => {
     const o = await open("damaged", { sections: [LINES, PARTS] })
     const told = o.c.querySelectorAll('[data-region="columns-problem"]')
@@ -542,26 +570,7 @@ describe("«Колонки» в картці", () => {
   })
 
   it("частини на різних вкладках: причину сказано на відкритій", async () => {
-    const own = { movable: true }
-    const tableOf = ({ id, attributes }: typeof LINES) => ({
-      ...{ type: "table" as const, section: id, ...own },
-      children: attributes.map((one) => ({
-        ...{ type: "column" as const, attribute: one.id!, ...own },
-      })),
-    })
-    const tab = (id: string, section: typeof LINES) => ({
-      ...{ type: "tab" as const, id, title: { en: id }, ...own },
-      children: [tableOf(section)],
-    })
-    const o = await open("damaged", {
-      sections: [LINES, PARTS],
-      form: [
-        {
-          ...{ type: "tabs", id: "tabs", ...own },
-          children: [tab("one", LINES), tab("two", PARTS)],
-        },
-      ],
-    })
+    const o = await open("damaged", TWO_TABS)
     const told = () =>
       o.c
         .querySelector('[data-region="columns-problem"]')!
@@ -625,11 +634,89 @@ describe("«Колонки» в картці", () => {
     expect(o.variable("qty")).toBe("210px")
   })
 
-  it("складений рядок ширин не має: форма каже, що видно, і підбору не дає", async () => {
+  it("складений рядок ширин не має: вікно каже, що видно, і підбору не дає", async () => {
     const o = await open()
     o.table()!.querySelector("colgroup")!.style.display = "none"
     const { list } = await o.form()
     expect(list.textContent).toContain(en["columns.narrowLines"])
     expect(screen.queryByText(en["columns.fit"])).toBeNull()
+  })
+
+  const settings = () =>
+    document.querySelector<HTMLElement>('[data-region="table-settings"]')
+  const press = (label: string, title: string) =>
+    act(async () => screen.getByLabelText(`${label}: ${title}`).click())
+
+  it("недописане в клітинці лишається в тому самому полі, хоч що роблять у вікні", async () => {
+    const o = await open()
+    await fill([{ good: "a", qty: 1 }])
+    const input = o.at(0, "price")
+    act(() => void fireEvent.change(input, { target: { value: "1x" } }))
+    const stays = () => {
+      expect(o.at(0, "price")).toBe(input)
+      expect(input.value).toBe("1x")
+      expect(o.c.querySelector("[data-field-error]")).not.toBeNull()
+    }
+    const { switchOf } = await o.form()
+    stays()
+    act(() => void fireEvent.click(switchOf("due")))
+    expect(o.columns()).toEqual(["good", "qty", "price"])
+    stays()
+    await press(en["columns.up"], "price")
+    expect(o.columns()).toEqual(["good", "price", "qty"])
+    stays()
+    act(() => void fireEvent.click(switchOf("due")))
+    stays()
+    await press(en["action.remove"], "price")
+    stays()
+    await act(async () => screen.getByText(en["columns.usual"]).click())
+    expect(o.columns()).toEqual(["good", "qty", "price", "due"])
+    stays()
+    act(pressEscape)
+    await settleFocus()
+    expect(settings()).toBeNull()
+    stays()
+  })
+
+  it("частина зникла з вкладкою: вікно теж, а зміну записано одразу й раз", async () => {
+    const o = await open(undefined, TWO_TABS)
+    const run = vi.mocked(o.fake.server.run)
+    const { switchOf } = await o.form()
+    act(() => void fireEvent.click(switchOf("due")))
+    expect(run).not.toHaveBeenCalled()
+    act(() => void fireEvent.click(screen.getByRole("tab", { name: /^two/ })))
+    await flush()
+    expect(settings()).toBeNull()
+    expect(run).toHaveBeenCalledOnce()
+    expect(o.stored()).toEqual([chosen(["good", "qty", "price"])])
+  })
+
+  it("події вікна до таблиці не доходять: Enter у пошуку рядка не додає, фокус лишається у вікні", async () => {
+    const o = await open()
+    await fill([{ good: "a" }])
+    await o.form()
+    expect((focused() as HTMLInputElement).type).toBe("search")
+    act(() => void fireEvent.keyDown(focused(), { key: "Enter" }))
+    await flush()
+    expect(o.rows()).toHaveLength(1)
+    const remove = screen.getByLabelText(`${en["action.remove"]}: due`)
+    act(() => remove.focus())
+    await act(async () => remove.click())
+    await flush()
+    expect(remove.isConnected).toBe(false)
+    expect(settings()!.contains(focused())).toBe(true)
+  })
+
+  it("«Налаштування…» іншої частини міняє таблицю в тому самому вікні", async () => {
+    const o = await open(undefined, { sections: [LINES, PARTS] })
+    const { switchOf } = await o.form()
+    act(() => void fireEvent.click(switchOf("due")))
+    await act(async () => void fireEvent.click(o.buttons()[1]!))
+    await settleFocus()
+    const windows = screen.getAllByRole("dialog")
+    expect(windows).toHaveLength(1)
+    expect(windows[0]!.getAttribute("aria-label")).toContain("arts")
+    await flush()
+    expect(o.stored()).toEqual([chosen(["good", "qty", "price"])])
   })
 })

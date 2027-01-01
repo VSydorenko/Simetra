@@ -38,6 +38,7 @@ import {
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import { pressEscape, settleFocus } from "../../__tests__/dialog.support"
 import { client, reference, target } from "../../__tests__/ref-targets"
 import { CatalogProvider } from "../../catalog"
 import { en } from "../../model/messages"
@@ -161,6 +162,7 @@ async function mount(
       task.id
     )
   options.prepare?.(fake)
+  const openCard = vi.fn()
   const view = render(
     createElement(
       CatalogProvider,
@@ -169,7 +171,7 @@ async function mount(
         NavigationProvider,
         {
           adapter: {
-            openCard: vi.fn(),
+            openCard,
             list: () => undefined,
             newCard: () => undefined,
             openReport: () => undefined,
@@ -197,6 +199,7 @@ async function mount(
     ...view,
     fake,
     catalog,
+    openCard,
     /** Сервер без підміни. */
     serve,
     run,
@@ -206,18 +209,19 @@ async function mount(
       [
         ...c.querySelectorAll<HTMLElement>("[data-column][role=columnheader]"),
       ].map((h) => h.dataset.column),
-    open: () => act(async () => button(en["action.columns"]).click()),
-    close: () =>
-      act(async () => {
-        fireEvent.keyDown(document.querySelector(".simetra-columns")!, {
-          key: "Escape",
-        })
-      }),
+    async open() {
+      await act(async () => button(en["action.tableSettings"]).click())
+      await settleFocus()
+    },
+    async close() {
+      act(pressEscape)
+      await settleFocus()
+    },
     toggle: (name: string) =>
       act(async () =>
         document
           .querySelector<HTMLInputElement>(
-            `.simetra-columns [data-column="${name}"] input`
+            `[data-region="all-fields"] [data-column="${name}"] input`
           )!
           .click()
       ),
@@ -315,7 +319,7 @@ describe("the columns a person chose", () => {
     await o.open()
     expect(
       document.querySelector<HTMLInputElement>(
-        '.simetra-columns [data-column="status"] input'
+        '[data-region="all-fields"] [data-column="status"] input'
       )!.disabled
     ).toBe(true)
     await act(async () => o.button(en["columns.usual"]).click())
@@ -328,16 +332,16 @@ describe("the columns a person chose", () => {
     const o = await mount({ ...chosen(), extra: 1 })
     expect(o.headers()).toEqual(["title", "status", "subject"])
     expect(o.problem()).toContain(en["state.documentDamaged"])
-    expect(o.button(en["action.columns"]).getAttribute("aria-disabled")).toBe(
-      "true"
-    )
+    expect(
+      o.button(en["action.tableSettings"]).getAttribute("aria-disabled")
+    ).toBe("true")
     expect(o.run).not.toHaveBeenCalled()
   })
 
   it("without the right to keep a choice: no button and no warning", async () => {
     const o = await mount({ ...chosen(), extra: 1 }, { denied: true })
     expect(o.headers()).toEqual(["title", "status", "subject"])
-    expect(o.button(en["action.columns"])).toBeUndefined()
+    expect(o.button(en["action.tableSettings"])).toBeUndefined()
     expect(o.problem()).toBeUndefined()
   })
 
@@ -442,6 +446,7 @@ describe("the widths in the list", () => {
     expect(variable(o.container, "title")).toBe("300px")
     await o.open()
     await act(async () => o.button(en["columns.fit"]).click())
+    await o.close()
     await flush()
     const [body] = o.stored() as { columns?: unknown; widths: object }[]
     expect(Object.keys(body!.widths).sort()).toEqual(
@@ -463,7 +468,7 @@ describe("the widths in the list", () => {
     ["columns.fit", (stored: readonly unknown[]) => stored.length === 1],
     ["columns.usual", (stored: readonly unknown[]) => stored.length === 0],
   ] as const)(
-    "%s closes the form: the focus is on its button, the change is written",
+    "%s leaves the window; «Done» writes at once and gives the focus to its button",
     async (key, isWritten) => {
       stubCanvas()
       const o = await mount(
@@ -474,9 +479,16 @@ describe("the widths in the list", () => {
       await o.open()
       await act(async () => o.button(en[key]).click())
       await flush()
-      expect(document.querySelector(".simetra-columns")).toBeNull()
+      expect(
+        document.querySelector('[data-region="table-settings"]')
+      ).not.toBeNull()
+      await act(async () => o.button(en["action.done"]).click())
+      await flush()
+      expect(
+        document.querySelector('[data-region="table-settings"]')
+      ).toBeNull()
       expect(document.activeElement).toBe(
-        o.container.querySelector('[data-action="columns"]')
+        o.container.querySelector('[data-action="table-settings"]')
       )
       expect(isWritten(o.stored())).toBe(true)
     }
@@ -491,6 +503,195 @@ describe("the widths in the list", () => {
     await o.open()
     expect(o.button(en["columns.fit"])).toBeUndefined()
     expect(o.button(en["columns.usual"])).toBeDefined()
+  })
+})
+
+const settings = () =>
+  document.querySelector<HTMLElement>('[data-region="table-settings"]')
+const part = (region: "all-fields" | "chosen-columns") =>
+  settings()!.querySelector<HTMLElement>(`[data-region="${region}"]`)!
+const namesIn = (region: "all-fields" | "chosen-columns") =>
+  [...part(region).querySelectorAll<HTMLElement>("[data-column]")].map(
+    (one) => one.dataset.column
+  )
+/** Кнопка рядка «вище», «нижче» чи «прибрати» в складі. */
+const inRow = (name: string, action: "up" | "down" | "remove") =>
+  part("chosen-columns").querySelector<HTMLElement>(
+    `[data-column="${name}"] [data-part="${action}"]`
+  )!
+
+describe("the settings window of a list", () => {
+  beforeAll(() => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(LIST_HEIGHT)
+    return () => height.mockRestore()
+  })
+
+  it("names the table; every field stands as declared, the search finds by a part of a name", async () => {
+    const o = await mount(chosen(id("subject"), id("title")))
+    await o.open()
+    expect(
+      document.querySelector('[role="dialog"]')!.getAttribute("aria-label")
+    ).toBe(`Settings: ${document.querySelector("h1")!.textContent}`)
+    // Один розділ: смуги вкладок немає.
+    expect(document.querySelector('[role="tablist"]')).toBeNull()
+    expect(namesIn("all-fields")).toEqual(["title", "status", "subject"])
+    expect(namesIn("chosen-columns")).toEqual(["subject", "title"])
+    const search = document.activeElement as HTMLInputElement
+    expect(search.type).toBe("search")
+    fireEvent.change(search, { target: { value: "TAT" } })
+    expect(namesIn("all-fields")).toEqual(["status"])
+    fireEvent.change(search, { target: { value: "no such" } })
+    expect(namesIn("all-fields")).toEqual([])
+    expect(part("all-fields").textContent).toContain(en["report.fieldsNone"])
+    expect(namesIn("chosen-columns")).toEqual(["subject", "title"])
+  })
+
+  it("moves and removes; the focus stays with the row, and of a removed one goes to its neighbour", async () => {
+    const o = await mount()
+    await o.open()
+    const press = async (name: string, action: "up" | "down" | "remove") => {
+      inRow(name, action).focus()
+      await act(async () => inRow(name, action).click())
+    }
+    expect(inRow("title", "up").getAttribute("aria-disabled")).toBe("true")
+    expect(inRow("subject", "down").getAttribute("aria-disabled")).toBe("true")
+    await press("title", "down")
+    expect(o.headers()).toEqual(["status", "title", "subject"])
+    expect(document.activeElement).toBe(inRow("title", "down"))
+    await press("status", "remove")
+    expect(o.headers()).toEqual(["title", "subject"])
+    expect(document.activeElement).toBe(inRow("title", "remove"))
+    await press("subject", "remove")
+    expect(document.activeElement).toBe(inRow("title", "remove"))
+    // Порожній список себе не пояснює: остання лишається.
+    await press("title", "remove")
+    expect(o.headers()).toEqual(["title"])
+  })
+
+  it("is one on the page: the settings of another table take its place and write its changes", async () => {
+    const o = await mount(undefined, {
+      screen: createElement(
+        Fragment,
+        null,
+        createElement(ListHost, { object: TASK }),
+        createElement(ListHost, { object: TASK })
+      ),
+    })
+    const buttons = () =>
+      [
+        ...o.container.querySelectorAll<HTMLElement>(
+          '[data-action="table-settings"]'
+        ),
+      ].map((one) => one.getAttribute("aria-expanded"))
+    await o.open()
+    await o.toggle("subject")
+    expect(buttons()).toEqual(["true", "false"])
+    const second = o.container.querySelectorAll<HTMLElement>(
+      '[data-action="table-settings"]'
+    )[1]!
+    await act(async () => second.click())
+    await settleFocus()
+    expect(buttons()).toEqual(["false", "true"])
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+    // Фокус уже в новому вікні: попереднє не забрало його на свою кнопку.
+    expect(settings()!.contains(document.activeElement)).toBe(true)
+    await flush()
+    expect(o.stored()).toEqual([chosen(id("title"), id("status"))])
+    act(pressEscape)
+    await settleFocus()
+    expect(document.activeElement).toBe(second)
+  })
+
+  it("a press of a row closes it and writes what has changed", async () => {
+    const o = await mount()
+    await o.open()
+    await o.toggle("subject")
+    await act(async () =>
+      o.container
+        .querySelector<HTMLElement>('[data-row-key] [role="row"]')!
+        .click()
+    )
+    expect(o.openCard).toHaveBeenCalledOnce()
+    expect(settings()).toBeNull()
+    await flush()
+    expect(o.stored()).toEqual([chosen(id("title"), id("status"))])
+  })
+
+  it("what is not saved is told in the window too, once for a reader", async () => {
+    const o = await mount()
+    await o.open()
+    await o.toggle("subject")
+    o.run.mockImplementationOnce(() => {
+      throw new CommandFailure({
+        code: "command.forbidden",
+        fate: "not_applied",
+      })
+    })
+    await o.close()
+    await o.open()
+    expect(settings()!.textContent).toContain(en["columns.notSaved"])
+    expect(
+      [...document.querySelectorAll('[role="status"]')].filter((one) =>
+        one.textContent?.includes(en["columns.notSaved"])
+      )
+    ).toHaveLength(1)
+  })
+
+  describe("over the end of the table", () => {
+    /** Панель стоїть від `panel`, таблиця — від 200 до 1000, колонки по 400. */
+    const layout = (panel: number) => {
+      const scrollTo = vi.fn()
+      Object.assign(HTMLElement.prototype, { scrollTo })
+      const rect = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: HTMLElement) {
+          const at = [...(this.parentElement?.children ?? [])].indexOf(this)
+          return this.role === "dialog"
+            ? new DOMRect(panel, 0, 720, 800)
+            : this.role === "columnheader"
+              ? new DOMRect(200 + at * 400, 0, 400, 30)
+              : new DOMRect(200, 0, 800, 500)
+        })
+      undo.push(() => {
+        rect.mockRestore()
+        delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo
+      })
+      /** Прокрутки вбік: угору-вниз список гортає сам. */
+      return () =>
+        scrollTo.mock.calls.flatMap(([to]) =>
+          (to as ScrollToOptions).left === undefined ? [] : [to as unknown]
+        )
+    }
+    const room = (c: Element) =>
+      c
+        .querySelector<HTMLElement>("[data-scroll]")!
+        .style.getPropertyValue("--spacing-table-cover")
+
+    it("the table gets as much room after its columns; a new column comes into view", async () => {
+      const scrolled = layout(700)
+      const o = await mount(chosen(id("title")))
+      await o.open()
+      expect(room(o.container)).toBe("300px")
+      await o.toggle("status")
+      // Друга колонка кінчається на 1000, а видно до 700.
+      const once = [{ left: 300, behavior: "smooth" }]
+      expect(scrolled()).toEqual(once)
+      await act(async () => inRow("status", "up").click())
+      expect(scrolled()).toEqual(once)
+      await o.close()
+      expect(room(o.container)).toBe("")
+    })
+
+    it("a table covered whole gets no room and is not scrolled", async () => {
+      const scrolled = layout(0)
+      const o = await mount(chosen(id("title")))
+      await o.open()
+      await o.toggle("status")
+      expect(room(o.container)).toBe("")
+      expect(scrolled()).toEqual([])
+    })
   })
 })
 

@@ -183,7 +183,14 @@ export const en = {
   "action.openList": "To list",
   "action.openPage": "Open on page",
   "action.filter": "Filter",
-  "action.columns": "Columns",
+  "action.tableSettings": "Settings…",
+  "action.done": "Done",
+  "tableSettings.title": "Settings: {name}",
+  "tableSettings.columns": "Columns",
+  "columns.all": "All fields",
+  "columns.shown": "In the table: {count}",
+  "columns.usualNote":
+    "“Restore defaults” removes your set, order and widths of the columns.",
   "columns.usual": "Restore defaults",
   "columns.fit": "Fit all widths",
   "columns.narrow":
@@ -907,7 +914,14 @@ export const uk: Record<MessageKey, string> = {
   "action.openList": "До списку",
   "action.openPage": "Відкрити на сторінці",
   "action.filter": "Відбір",
-  "action.columns": "Колонки",
+  "action.tableSettings": "Налаштування…",
+  "action.done": "Готово",
+  "tableSettings.title": "Налаштування: {name}",
+  "tableSettings.columns": "Колонки",
+  "columns.all": "Усі поля",
+  "columns.shown": "У таблиці: {count}",
+  "columns.usualNote":
+    "«Повернути стандартні» зніме ваші склад, порядок і ширину колонок.",
   "columns.usual": "Повернути стандартні",
   "columns.fit": "Підібрати всі ширини",
   "columns.narrow":
