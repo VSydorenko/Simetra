@@ -4,7 +4,7 @@ import {
   PLATFORM_SCHEMA,
   PROVIDER_API_ROLES,
 } from "simetra/model"
-import type { CompiledModel } from "simetra/compiler"
+import { SECRET_HASH_TABLES, type CompiledModel } from "simetra/compiler"
 import {
   GRANT_FILE,
   INVITATIONS,
@@ -41,6 +41,22 @@ const invitationUnits = (model: CompiledModel) =>
     .sort()
 
 describe("invitation storage", () => {
+  // Копія цілі не бере рядків цих таблиць: нова таблиця з хешем секрету без
+  // рядка в переліку віддала б його
+  it("lists every table that holds a hash of a secret", async () => {
+    const model = await compiled(INVITATIONS)
+    const holders = model.physical.tables
+      .filter((t) => t.columns.some((c) => c.name === "secret_hash"))
+      .map((t) => `${t.schema}.${t.name}`)
+    expect(holders.sort()).toEqual([
+      "simetra.invitations",
+      "simetra.principal_keys",
+    ])
+    expect(
+      SECRET_HASH_TABLES.map((t) => `${t.schema}.${t.name}`).sort()
+    ).toEqual(holders)
+  })
+
   it("adds the invitation tables closed to application roles", async () => {
     const model = await compiled(INVITATIONS)
     const shape = (name: string) => {

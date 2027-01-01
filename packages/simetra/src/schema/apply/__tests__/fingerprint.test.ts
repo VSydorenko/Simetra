@@ -60,7 +60,12 @@ describe("readFingerprint", () => {
     const tx = {
       query: async (sql: string) => {
         sqls.push(sql)
-        return [Object.fromEntries(FINGERPRINT_SECTIONS.map((s) => [s, "h"]))]
+        return [
+          {
+            ...Object.fromEntries(FINGERPRINT_SECTIONS.map((s) => [s, "h"])),
+            prints: "{}",
+          },
+        ]
       },
     } as unknown as ApplyTransaction
     await readFingerprint(tx, { schemas: ["app"] })

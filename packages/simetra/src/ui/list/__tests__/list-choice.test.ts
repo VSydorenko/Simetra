@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render } from "@testing-library/react"
-import { createElement, type ReactElement } from "react"
+import { createElement, Fragment, type ReactElement } from "react"
 import {
   afterEach,
   beforeAll,
@@ -439,7 +439,6 @@ describe("the widths in the list", () => {
     expect(variable(o.container, "title")).toBe("300px")
     await o.open()
     await act(async () => o.button(en["columns.fit"]).click())
-    await o.close()
     await flush()
     const [body] = o.stored() as { columns?: unknown; widths: object }[]
     expect(Object.keys(body!.widths).sort()).toEqual(
@@ -456,6 +455,29 @@ describe("the widths in the list", () => {
     expect(o.stored()).toEqual([])
     expect(variable(o.container, "title")).toBe("var(--spacing-column-lead)")
   })
+
+  it.each([
+    ["columns.fit", (stored: readonly unknown[]) => stored.length === 1],
+    ["columns.usual", (stored: readonly unknown[]) => stored.length === 0],
+  ] as const)(
+    "%s closes the form: the focus is on its button, the change is written",
+    async (key, isWritten) => {
+      stubCanvas()
+      const o = await mount(
+        key === "columns.fit"
+          ? undefined
+          : kept({ widths: { [id("title")]: 300 } })
+      )
+      await o.open()
+      await act(async () => o.button(en[key]).click())
+      await flush()
+      expect(document.querySelector(".simetra-columns")).toBeNull()
+      expect(document.activeElement).toBe(
+        o.container.querySelector('[data-action="columns"]')
+      )
+      expect(isWritten(o.stored())).toBe(true)
+    }
+  )
 
   it("a narrow list has no widths to fit", async () => {
     const sheet = document.createElement("style")
@@ -713,6 +735,217 @@ describe("the widths a person set", () => {
     expect(o.stored()).toStrictEqual([
       kept({ widths: { [id("status")]: 200 } }),
     ])
+  })
+})
+
+/** Два списки одного об'єкта на одній сторінці: документ у них один. */
+async function mountTwo(body?: unknown) {
+  const frames: ListChoice[][] = [[], []]
+  const Probe = (props: {
+    at: number
+    choice: ChosenDocumentChoice<"listVariant">
+  }) => {
+    frames[props.at]!.push(useListChoice(offered, props.choice))
+    return null
+  }
+  const o = await mount(body, {
+    screen: createElement(
+      Fragment,
+      null,
+      ...[0, 1].map((at) =>
+        createElement(ChosenDocument<"listVariant">, {
+          key: at,
+          kind: "listVariant",
+          target: task.id,
+          anew: false,
+          children: (choice) => createElement(Probe, { at, choice }),
+        })
+      )
+    ),
+  })
+  const now = (at: number) => frames[at]!.at(-1)!
+  return {
+    ...o,
+    frames,
+    now,
+    /** Зміна, яку записано й прочитано. */
+    width: async (at: number, name: string, width: number) => {
+      await act(async () => now(at).setWidths({ [id(name)]: width }, "now"))
+      await flush()
+    },
+  }
+}
+
+describe("what the screen has changed gives way to what is read", () => {
+  it.each([
+    ["no document yet", undefined],
+    ["a document of format 1", chosenBefore(id("title"), "gone#column")],
+  ])(
+    "two lists of one object, %s: neither loses what the other chose",
+    async (_, body) => {
+      const o = await mountTwo(body)
+      const columns = body && { columns: body.columns }
+      await o.width(0, "title", 300)
+      await o.width(1, "status", 200)
+      expect(o.now(0).widths).toEqual({
+        [id("title")]: 300,
+        [id("status")]: 200,
+      })
+      await o.width(0, "title", 310)
+      const widths = { [id("title")]: 310, [id("status")]: 200 }
+      expect(o.stored()).toStrictEqual([kept({ ...columns, widths })])
+      expect(o.now(1).widths).toEqual(widths)
+      // Своє записане вже не діє: чужа пізніша зміна тієї ж колонки — діє.
+      await o.width(1, "title", 320)
+      expect(o.now(0).widths).toEqual({ ...widths, [id("title")]: 320 })
+      await act(async () => o.now(1).edit!.reset())
+      await flush()
+      expect(o.stored()).toEqual([])
+      expect(o.now(0).widths).toEqual({})
+    }
+  )
+
+  it.each([
+    ["the first choice", undefined],
+    ["a later one", kept({ widths: { [id("title")]: 200 } })],
+  ])(
+    "%s: nothing old is shown between the change and its reading",
+    async (_, body) => {
+      const o = await mountHook(body)
+      o.fake.hold = () => true
+      const from = o.frames.length
+      await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+      await flush()
+      // Запис підтверджено, а читання ще стоять.
+      expect(o.stored()).toStrictEqual([
+        kept({ widths: { [id("title")]: 300 } }),
+      ])
+      expect(o.now().widths).toEqual({ [id("title")]: 300 })
+      o.fake.hold = undefined
+      act(() => o.fake.deliverAll())
+      await flush()
+      const shown = o.frames.slice(from + 1).map(({ widths }) => widths)
+      expect(shown.length).toBeGreaterThan(0)
+      for (const widths of shown) expect(widths).toEqual({ [id("title")]: 300 })
+    }
+  )
+
+  it("a change not written yet stays over what another list has written", async () => {
+    const o = await mountTwo(kept({ widths: { [id("title")]: 200 } }))
+    await o.width(0, "title", 300)
+    o.run.mockImplementationOnce(() => {
+      throw new CommandFailure({
+        code: "command.forbidden",
+        fate: "not_applied",
+      })
+    })
+    await o.width(0, "status", 150)
+    expect(o.now(0).problem?.kind).toBe("not-saved")
+    await o.width(1, "subject", 220)
+    expect(o.now(0).widths).toEqual({
+      [id("title")]: 300,
+      [id("status")]: 150,
+      [id("subject")]: 220,
+    })
+    await act(async () => {
+      const { problem } = o.now(0)
+      if (problem?.kind === "not-saved") problem.retry()
+    })
+    await flush()
+    expect(o.now(0).problem).toBeUndefined()
+    expect(o.stored()).toStrictEqual([
+      kept({
+        widths: {
+          [id("title")]: 300,
+          [id("subject")]: 220,
+          [id("status")]: 150,
+        },
+      }),
+    ])
+  })
+
+  it("a change made between the write and its acknowledgement stays when the written one is read", async () => {
+    const o = await mountHook()
+    let answer = () => {}
+    o.run.mockImplementationOnce(
+      (...request) =>
+        new Promise((resolve) => {
+          answer = () => resolve(o.serve(...request))
+        })
+    )
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await o.doing((c) => c.setWidths({ [id("status")]: 200 }, "after-pause"))
+    const from = o.frames.length
+    const widths = { [id("title")]: 300, [id("status")]: 200 }
+    answer()
+    await flush()
+    expect(o.frames.length).toBeGreaterThan(from)
+    for (const frame of o.frames.slice(from))
+      expect(frame.widths).toEqual(widths)
+    // Записано ще лише першу.
+    expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 300 } })])
+    await o.doing((c) => c.edit!.save())
+    await flush()
+    expect(o.stored()).toStrictEqual([kept({ widths })])
+  })
+
+  it("a failed reading under a change not written yet loses nothing of the body", async () => {
+    const frames: ListChoice[] = []
+    let isBroken = false
+    const Probe = (props: { choice: ChosenDocumentChoice<"listVariant"> }) => {
+      const { choice } = props
+      const current = {
+        state: "failed",
+        error: { code: "command.unavailable" },
+        retry: undefined,
+      } as const
+      frames.push(
+        useListChoice(
+          offered,
+          choice.available && isBroken ? { ...choice, current } : choice
+        )
+      )
+      return null
+    }
+    const o = await mount(kept({ widths: { [id("subject")]: 100 } }), {
+      screen: createElement(ChosenDocument<"listVariant">, {
+        kind: "listVariant",
+        target: task.id,
+        anew: false,
+        children: (choice) => createElement(Probe, { choice }),
+      }),
+    })
+    const now = () => frames.at(-1)!
+    await act(async () =>
+      now().setWidths({ [id("title")]: 300 }, "after-pause")
+    )
+    isBroken = true
+    await act(async () => now().setWidths({ [id("status")]: 200 }, "now"))
+    await flush()
+    const widths = {
+      [id("subject")]: 100,
+      [id("title")]: 300,
+      [id("status")]: 200,
+    }
+    expect(now().widths).toEqual(widths)
+    expect(o.stored()).toStrictEqual([kept({ widths })])
+  })
+
+  it("no right to keep a choice: the usual columns do not wait for the body", async () => {
+    const o = await mount(chosen(id("status")), {
+      denied: true,
+      // Право приходить з переліком; стоїть лише тіло.
+      prepare: (fake) => {
+        fake.hold = ({ query }) =>
+          query?.object.name === documents.name && "id" in query
+      },
+    })
+    expect(o.fake.pending.length).toBeGreaterThan(0)
+    expect(o.headers()).toEqual(["title", "status", "subject"])
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(o.headers()).toEqual(["status"])
   })
 })
 

@@ -1,7 +1,7 @@
 import { parsePlPgSQLSync, scanSync } from "@libpg-query/parser"
 import { beforeAll, describe, expect, it, vi } from "vitest"
+import { LEXEME } from "../sql/lexeme"
 import {
-  LEXEME,
   loadPlpgsqlParser,
   type PlpgsqlFunction,
   type PlpgsqlParser,

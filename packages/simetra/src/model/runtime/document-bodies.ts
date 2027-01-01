@@ -20,6 +20,9 @@ export type DefaultVariantBody = z.infer<typeof defaultVariantBodySchema>
 /** Скільки колонок тримає один вибір: межа від хибного запису, а не від людини. */
 const COLUMNS_MAX = 200
 
+/** Скільки табличних частин тримає вибір картки: межа така сама. */
+const SECTIONS_MAX = 200
+
 /** The narrowest column a person may set, px. */
 export const COLUMN_WIDTH_MIN = 60
 
@@ -27,14 +30,15 @@ export const COLUMN_WIDTH_MIN = 60
 export const COLUMN_WIDTH_MAX = 2000
 
 /**
- * Id реквізиту. Рядок, а не UUID: стандартний реквізит має складений id. Чи є
- * такий у каталозі, судить читач: його може знати новіша збірка.
+ * Id реквізиту чи табличної частини. Рядок, а не UUID: стандартний елемент має
+ * складений id. Чи є такий у каталозі, судить читач: його може знати новіша
+ * збірка.
  */
-const columnIdSchema = z.string().min(1).max(200)
+const elementKeySchema = z.string().min(1).max(200)
 
 /** Id реквізитів у порядку показу. */
 const columnsSchema = z
-  .array(columnIdSchema)
+  .array(elementKeySchema)
   .min(1)
   .max(COLUMNS_MAX)
   .refine((ids) => new Set(ids).size === ids.length, {
@@ -43,7 +47,7 @@ const columnsSchema = z
 
 const widthsSchema = z
   .record(
-    columnIdSchema,
+    elementKeySchema,
     z.number().int().min(COLUMN_WIDTH_MIN).max(COLUMN_WIDTH_MAX)
   )
   .refine(
@@ -89,6 +93,24 @@ const listVariantBodySchema2 = z
   })
   .refine(...choosesSomething)
 
+/**
+ * Вибір для таблиць картки за id табличної частини. Один документ на картку:
+ * відкрита картка читає його раз, скільки б таблиць не мала.
+ */
+const cardVariantBodySchema = z.strictObject({
+  kind: z.literal("cardVariant"),
+  format: z.literal(1),
+  sections: z
+    .record(elementKeySchema, tableChoiceSchema.refine(...choosesSomething))
+    .refine(
+      (sections) => {
+        const count = Object.keys(sections).length
+        return count > 0 && count <= SECTIONS_MAX
+      },
+      { message: `A choice names from 1 to ${SECTIONS_MAX} tabular sections.` }
+    ),
+})
+
 /** Body of a list variant document: what a person chose for a list. */
 export type ListVariantBody = DocumentBody<"listVariant">
 
@@ -99,6 +121,7 @@ export type DocumentBodySchemas = Readonly<
 
 /** The body schemas of the platform. */
 export const DOCUMENT_BODY_SCHEMAS = {
+  cardVariant: { 1: cardVariantBodySchema },
   defaultVariant: { 1: defaultVariantBodySchema },
   listVariant: { 1: listVariantBodySchema1, 2: listVariantBodySchema2 },
   reportVariant: { 1: reportVariantBodySchema },

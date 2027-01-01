@@ -3,6 +3,7 @@ import {
   createElement,
   memo,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -14,12 +15,7 @@ import {
   type ReactNode,
 } from "react"
 import { isUnknownValue } from "simetra/data"
-import {
-  sectionLineFields,
-  type CatalogEntrySection,
-  type CatalogIndex,
-  type CommandError,
-} from "simetra/model"
+import { type CatalogEntrySection, type CommandError } from "simetra/model"
 import {
   refusalPlaces,
   type CardWriteError,
@@ -29,14 +25,11 @@ import {
   type MessageKey,
   type OpenReason,
 } from "simetra/ui/model"
-import { useCatalogEntry, useCatalogIndex } from "../catalog"
+import { useCatalogEntry } from "../catalog"
 import {
   HostFieldEditor,
   RefView,
-  namedColumns,
-  isEditableType,
   isEnter,
-  requiredFor,
   type FieldColumn,
   useLineTargets,
   type HostTarget,
@@ -66,9 +59,11 @@ import {
   requiredId,
   useColumnTitles,
   useTotalsFoot,
+  WITH_END,
+  type ChoiceProblemPlace,
   type ColumnTitles,
-  type RequiredColumns,
 } from "./section-frame"
+import { useSectionColumns, type RequiredColumns } from "./section-columns"
 import type { CardReason } from "./refusal-reasons"
 import { ValueBox } from "./value-box"
 
@@ -141,6 +136,8 @@ interface LineActs {
   ): void
   /** The person completed what they typed in a cell. */
   commit(this: void): void
+  /** The focus came into the cell of the column, or into a popup of its field. */
+  stand(this: void, column: string): void
 }
 
 interface LineProps {
@@ -178,6 +175,8 @@ interface LineProps {
 
 const NO_TARGETS: LineProps["targets"] = {}
 const NO_REASONS: readonly OpenReason[] = []
+/** Доки вибір колонок читається. */
+const NO_COLUMNS: readonly FieldColumn[] = []
 
 /** What the card sends the focus to; a new object — a new request. */
 export interface LinesGoal {
@@ -186,26 +185,6 @@ export interface LinesGoal {
   readonly rowId?: string | undefined
   /** None — the first editor of the line. */
   readonly column?: string | undefined
-}
-
-/** The columns with an editor. A field outside them no write takes: an editor would promise too much. */
-export function editableColumns(
-  section: CatalogEntrySection,
-  columns: readonly FieldColumn[],
-  readOnly: readonly string[] | undefined,
-  catalog: CatalogIndex
-): ReadonlySet<string> {
-  const written = new Set(sectionLineFields(section).map(({ name }) => name))
-  return new Set(
-    columns
-      .filter(
-        ({ name, attribute }) =>
-          written.has(name) &&
-          readOnly?.includes(name) !== true &&
-          isEditableType(attribute, catalog)
-      )
-      .map(({ name }) => name)
-  )
 }
 
 type ByName = Readonly<Record<string, unknown>>
@@ -295,6 +274,8 @@ const Line = memo(function Line(props: LineProps): ReactElement {
         "td",
         {
           ...lineCellProps(columns, column),
+          // Подія React іде й зі спливного вікна поля: воно — теж ця клітинка.
+          onFocus: () => acts.stand(name),
           id: column === lead ? `${id}-lead` : undefined,
           "data-label": titles[name],
           "data-required": required[name] === undefined ? undefined : "",
@@ -384,7 +365,7 @@ const Line = memo(function Line(props: LineProps): ReactElement {
     }),
     createElement(
       "td",
-      { role: "cell" },
+      { role: "cell", colSpan: WITH_END },
       blocked
         ? null
         : createElement(
@@ -417,6 +398,8 @@ export function LinesTable(props: {
   readOnly?: readonly string[] | undefined
   /** The tab says the title of the section: the heading is for a reader only. */
   alone?: boolean
+  /** Where the card tells that the choice of columns does not act. */
+  problemAt: ChoiceProblemPlace
   /** What the user has to decide about the section, under its heading. */
   decision?: ReactNode
   /** What the refusal in `shown` left undone, said before it. */
@@ -450,7 +433,6 @@ export function LinesTable(props: {
     [section, server]
   )
   const { message } = useTexts()
-  const catalog = useCatalogIndex()
   const headingId = useId()
   const entry = useCatalogEntry(object)
   const place = useRefusalPlace(entry, error)
@@ -458,15 +440,25 @@ export function LinesTable(props: {
   const inside = refusalPlaces(error, entry).some(
     (at) => at.section !== undefined && (at.line ?? at.field) !== undefined
   )
-  const columns = useMemo(
-    () => namedColumns(section, props.columns),
-    [section, props.columns]
-  )
-  const { readOnly } = props
-  const editable = useMemo(
-    () => editableColumns(section, columns, readOnly, catalog),
-    [section, columns, readOnly, catalog]
-  )
+  /** Колонка, у полі якої чи в його спливному вікні людина стоїть. */
+  const [at, setAt] = useState<string>()
+  /** Подія фокуса, яка пройшла крізь таблицю, і клітинка на її шляху. */
+  const passing = useRef<{ column?: string; event?: Event }>({})
+  // Чи лишила людина таблицю, `blur` не каже: спливне вікно стоїть у порталі.
+  // `window` чує подію після React, тож своя вже позначена.
+  useEffect(() => {
+    const onFocusIn = (event: Event) => {
+      if (passing.current.event !== event) setAt(undefined)
+    }
+    window.addEventListener("focusin", onFocusIn)
+    return () => window.removeEventListener("focusin", onFocusIn)
+  }, [])
+  const choice = useSectionColumns(object, section, props.columns, {
+    ...{ shown, reasons, readOnly: props.readOnly, at },
+  })
+  const { editable, required } = choice
+  const isReading = choice.shown === undefined
+  const columns = choice.shown ?? NO_COLUMNS
   // Картка складає скоуп щокадру: інший об'єкт перемалював би всі рядки.
   const { rowScope: given } = props
   const rowScope = useMemo(
@@ -482,18 +474,9 @@ export function LinesTable(props: {
       .map(({ from }) => [from, props.header[from]])
   )
   const targetOf = useLineTargets(columns, lines)
-  const titles = useColumnTitles(object, section, columns)
+  // І схованих: причину про ТЧ каже назва колонки.
+  const titles = useColumnTitles(object, section, choice.offered)
   const totals = useTotalsFoot(lines, lineErrors, columns, titles)
-  const required = useMemo<RequiredColumns>(
-    () =>
-      Object.fromEntries(
-        columns
-          .filter(({ name }) => editable.has(name))
-          .map(({ name, attribute }) => [name, requiredFor(attribute)])
-      ),
-    [columns, editable]
-  )
-
   const now = useRef({ change, commit, lines, name: section.name })
   useLayoutEffect(() => {
     now.current = { change, commit, lines, name: section.name }
@@ -555,7 +538,8 @@ export function LinesTable(props: {
   const left = useRef<Spot>(undefined)
   const frame = () => box.current?.querySelector<HTMLElement>('[role="region"]')
   useLayoutEffect(() => {
-    if (goal === reached.current) return
+    // Ціль дочекається таблиці: доки вибір колонок читається, стати нема куди.
+    if (goal === reached.current || isReading) return
     reached.current = goal
     if (goal === undefined || goal.section !== section.name) return
     const { rowId } = goal
@@ -622,6 +606,8 @@ export function LinesTable(props: {
     // повернуть, поле не сховається під рукою.
     const { field } = (event.target as HTMLElement).dataset
     const rowId = rowKeyOf(event.target)
+    setAt(passing.current.column)
+    passing.current = { event: event.nativeEvent }
     if (field !== undefined && rowId !== undefined)
       setOpened((before) => (before.has(rowId) ? before : new Set([rowId])))
   }
@@ -666,6 +652,7 @@ export function LinesTable(props: {
         )
       },
       commit: () => now.current.commit(),
+      stand: (column) => void (passing.current = { column }),
       move(rowId, by) {
         const rowIds = now.current.lines.map(({ key }) => key)
         const from = rowIds.indexOf(rowId)
@@ -753,6 +740,7 @@ export function LinesTable(props: {
     {
       ...{ object, section, headingId, place: box },
       alone: props.alone,
+      ...{ choice, problemAt: props.problemAt },
       ...{ onFocus, onBlur, onKeyDown },
       ...(server === undefined ? {} : { side: "mine" as const }),
     },
@@ -822,7 +810,8 @@ export function LinesTable(props: {
     createElement(
       SectionTable,
       {
-        ...{ object, section, headingId, columns, entry: true, required },
+        ...{ object, section, headingId, choice, entry: true },
+        marked: marks !== undefined,
         controls:
           blocked === undefined && lines.length > 0 && editable.size > 0,
         foot,

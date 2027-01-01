@@ -75,6 +75,16 @@ export const INVITATION_JOURNAL_TABLE = {
   name: "invitation_journal",
 } as const satisfies QualifiedName
 
+/**
+ * Platform tables that hold hashes of secrets (`secret_hash`). Their rows
+ * never leave the database they belong to: a copy of the target carries only
+ * their form.
+ */
+export const SECRET_HASH_TABLES: readonly QualifiedName[] = [
+  INVITATIONS_TABLE,
+  PRINCIPAL_KEYS_TABLE,
+]
+
 /** Походження рядка входу й причина журналу функції гранту. */
 export const ROOT_CREATOR_REASON = "root-creator"
 

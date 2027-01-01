@@ -472,10 +472,11 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         await cliInput(
           tool("apply"),
           {
+            // Тим самим шляхом, що й команда: забута назва зникла б мовчки
+            ...toCliArgs({ _: [], rehearse: true, "copy-url-env": "MY_COPY" }),
             _: ["plans/initial-0123456789ab.plan.json", "meta"],
             "plan-hash": hash,
             allow: "drift,s2",
-            rehearse: true,
             "lock-timeout-ms": "5000",
             "statement-timeout-ms": "60000",
           },
@@ -487,6 +488,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           planHash: hash,
           allow: ["drift", "s2"],
           rehearse: true,
+          copyUrlEnv: "MY_COPY",
           lockTimeoutMs: 5000,
           statementTimeoutMs: 60000,
         },
@@ -590,6 +592,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         "plan-hash",
         "allow",
         "rehearse",
+        "copy-url-env",
         "lock-timeout-ms",
         "statement-timeout-ms",
         "yes",

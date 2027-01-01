@@ -4,6 +4,8 @@ import {
   canonicalRenames,
   tableKey,
   type EquivalenceObject,
+  readEquivalenceObjects,
+  type ApplyTransaction,
 } from "simetra/schema"
 
 /**
@@ -289,5 +291,44 @@ describe("canonicalRenames of a value list (#1568)", () => {
       canonicalRenames([was], [check("new_check", ["a", "b"])], none, parse)
         .steps
     ).toEqual([])
+  })
+})
+
+describe("readEquivalenceObjects", () => {
+  // Копія й тінь — різні бази: без спільної форми індекс дістав би DROP+CREATE
+  // замість перейменування
+  it("gives one key to a predicate that two databases print differently", async () => {
+    const keyOf = async (list: string) => {
+      const tx = {
+        query: async (sql: string) =>
+          sql.includes("pg_get_constraintdef")
+            ? [
+                {
+                  kind: "index",
+                  schema: "app",
+                  table: "t",
+                  name: "i",
+                  parts: ["btree", [`((v)::text = ANY (${list}))`], null],
+                  valid: true,
+                },
+              ]
+            : [],
+      } as unknown as ApplyTransaction
+      return (
+        await readEquivalenceObjects(tx, [{ schema: "app", name: "t" }])
+      )[0]!.key
+    }
+    const stable =
+      "ARRAY[('b'::character varying)::text, ('a'::character varying)::text]"
+    expect(
+      await keyOf(
+        "(ARRAY['b'::character varying, 'a'::character varying])::text[]"
+      )
+    ).toBe(await keyOf(stable))
+    expect(
+      await keyOf(
+        "(ARRAY['b'::character varying, 'c'::character varying])::text[]"
+      )
+    ).not.toBe(await keyOf(stable))
   })
 })

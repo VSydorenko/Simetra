@@ -36,8 +36,21 @@ export {
   type ApplyStateObjects,
   type MarkerRecord,
 } from "./state"
-export { readServerFacts, type ServerFacts } from "./server"
+export {
+  differingServerFacts,
+  readServerFacts,
+  type ServerFacts,
+} from "./server"
 export { checkOwnerAttributes, ownerRefusal } from "./owner-gate"
+export {
+  checkCopy,
+  copyDifferences,
+  holdCopyProbe,
+  readLockLimits,
+  readPlanTarget,
+  type CopyFacts,
+  type LockLimits,
+} from "./copy-check"
 export { reachingGrantsSql, roleReachSql } from "./execute-right"
 export {
   foreignExecute,
