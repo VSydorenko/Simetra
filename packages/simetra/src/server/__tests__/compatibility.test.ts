@@ -469,6 +469,60 @@ describe("checkCompatibility: a read part", () => {
   })
 })
 
+describe("checkCompatibility: a path through references", () => {
+  // Реквізити фікстури `id` не мають, а шлях у мережі складено саме з них.
+  const at = (n: number) => `00000000-0000-4000-8000-0000000009${n}0`
+  const [REGION_STEP, CODE_STEP, LAZY_STEP] = [at(1), at(2), at(3)]
+  const named = (o: typeof link, ids: Record<string, string>) => ({
+    ...o,
+    attributes: o.attributes.map((a) =>
+      ids[a.name] === undefined ? a : { ...a, id: ids[a.name]! }
+    ),
+  })
+  const paths = catalogIndex([
+    named(link, { region: REGION_STEP, code: at(4), archive: LAZY_STEP }),
+    named(region, { code: CODE_STEP }),
+  ])
+  const query = (rest: object) =>
+    part({ type: "query", query: { object: link.id, ...rest } })
+  const where = (attribute: string, op = "isNull") => ({
+    where: { not: { attribute, op } },
+  })
+  const good = `${REGION_STEP}/${CODE_STEP}`
+
+  it.each<[string, Checked]>([
+    [
+      "a list ordered by it",
+      query({ limit: 1, orderBy: [{ attribute: good, direction: "asc" }] }),
+    ],
+    ["a list filtered by it", query({ limit: 1, ...where(good, "isHidden") })],
+    ["a count", query({ count: true, ...where(good) })],
+    // Відмову з іншої причини каже саме читання: оновлення клієнта її не зніме.
+    [
+      "a step after a value",
+      query({ count: true, ...where(`${at(4)}/${good}`) }),
+    ],
+  ])("%s is compatible", (_, body) => {
+    expect(checkCompatibility(paths, body)).toBeUndefined()
+  })
+
+  it.each<[string, Checked]>([
+    [
+      "a step the catalog does not know",
+      query({ count: true, ...where(`${REGION_STEP}/${UNKNOWN}`) }),
+    ],
+    [
+      "a start it does not know",
+      query({ count: true, ...where(`${UNKNOWN}/${CODE_STEP}`) }),
+    ],
+    ["one step by id", query({ count: true, ...where(REGION_STEP) })],
+    ["groups", query({ groupBy: [{ attribute: good }] })],
+    ["the condition of groups", query({ groupBy: [], ...where(good) })],
+  ])("%s is stale-client", (_, body) => {
+    expect(checkCompatibility(paths, body)).toStrictEqual(staleOf(link.id))
+  })
+})
+
 describe("checkCompatibility: a register read part (client-data «Звірка сумісності й контракт сесії»)", () => {
   const registers = catalogIndex(
     registerCatalog.objects,
