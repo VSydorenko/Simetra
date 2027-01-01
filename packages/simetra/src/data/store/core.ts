@@ -99,7 +99,7 @@ import type {
   SettleOutcome,
   SiteCode,
 } from "./sync/vocabulary"
-import { listKind, type ObjectState } from "./forms"
+import { listKind, orderPathObjects, type ObjectState } from "./forms"
 import type { PreloadedResult, ResultSpec } from "./result-view"
 import {
   createRightsLosses,
@@ -145,6 +145,8 @@ import {
 import {
   activeViews,
   createWriter,
+  catchUp,
+  cellsDue,
   deniedPairs,
   hasDueViews,
   nextViewDue,
@@ -155,6 +157,8 @@ import {
   revalidateHydrated,
   holdersOf,
   holdsKeys,
+  loseCells,
+  pathViewsOf,
   tailCause,
   requirementDue,
   viewDue,
@@ -1041,8 +1045,9 @@ export function createCore(options: {
       return dispatch(parts, flight)
     },
   }
-  // Об'єкти, рядки яких можуть записати частини читання: об'єкт частини й
-  // цілі її `include`.
+  // Об'єкти, значення яких несуть частини читання: об'єкт частини, цілі її
+  // `include` і об'єкти на шляхах порядку — їх рядків відповідь не має, але
+  // клітинки прочитано за правом на них.
   const writesOf = (parts: readonly CorePart[]): Set<ObjectName> => {
     const objects = new Set<ObjectName>()
     for (const part of parts) {
@@ -1051,6 +1056,10 @@ export function createCore(options: {
       const object = `${kind}.${name}` as ObjectName
       objects.add(object)
       const entry = index.byRef.get(object)
+      const orderBy = "orderBy" in part.query ? part.query.orderBy : undefined
+      if (entry !== undefined && orderBy !== undefined)
+        for (const name of orderPathObjects(index, entry, orderBy))
+          objects.add(name)
       const include = "include" in part.query ? part.query.include : undefined
       for (const attribute of include ?? []) {
         const ref = entry?.attributes.find((a) => a.name === attribute)?.ref
@@ -1359,7 +1368,8 @@ export function createCore(options: {
       (scope) => {
         buryNarrowed(narrowed, at)
         loads.push(
-          ...hideNarrowed(createWriter(writerContext, scope), narrowed, at)
+          ...hideNarrowed(createWriter(writerContext, scope), narrowed, at),
+          ...losePaths(narrowed.map(({ o }) => o.name))
         )
       },
       session.token(),
@@ -1643,7 +1653,23 @@ export function createCore(options: {
     if (loss !== undefined)
       losses.record(loss, prev === undefined ? requestOf(item) : undefined)
     const results = loss !== undefined && resultViews(registry).length > 0
+    // Право на об'єкт шляху порядку: рядків його сховище може не мати, тож пар
+    // тут не судять. Ті самі входи, що й у звуження, а зняття винятку R — для
+    // кожного скоупленого об'єкта: пару R, яку знімок заборонив, зі сховища не
+    // видно. Перший знімок, крім об'єктів раніших читань, забирає значення, яких
+    // не читав жоден запит (SSR без знімка прав), — за правилом ТЧ з невідомим
+    // скоупом: знімок забороняє хоч одну пару об'єкта.
+    const lostPaths = new Set<ObjectName>(whole.map((o) => o.name))
+    if (lifted.size > 0)
+      for (const o of objects.values())
+        if (o.entry.rights !== undefined && o.entry.scopeColumn !== undefined)
+          lostPaths.add(o.name)
+    const unproved = prev === undefined ? denying.map((o) => o.name) : []
+    const paths = [...lostPaths, ...unproved].some(
+      (name) => pathViewsOf(registry, name).length > 0
+    )
     if (
+      paths ||
       judged.length > 0 ||
       headerless.length > 0 ||
       narrowed.length > 0 ||
@@ -1659,6 +1685,10 @@ export function createCore(options: {
             // Прохід звуження — після purge: рядки заборонених пар
             // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
             loads.push(...hideNarrowed(writer, narrowed, at, reopened))
+            loads.push(...losePaths(lostPaths))
+            // Завантажень тут не чіпаємо: що стартувало до знімка іншим
+            // запитом, звузить `noteAnswered`, а відповідь його ж запиту чинна.
+            losePaths(unproved)
             for (const { o, owner } of headerless) {
               ops.clearOwner(scope, o, owner)
               // Позначка `hide` власника — той самий шлях, що й `hide` прав:
@@ -1808,6 +1838,19 @@ export function createCore(options: {
       }
     }
     return [...loads]
+  }
+
+  // Вигляди, чий порядок іде через ці об'єкти, втрачають усе, що тримали за
+  // правом на них, у цій самій області запису. Судити, що саме лишилось видимим, клієнт не може:
+  // це каже наступне читання клітинок. Повертає вигляди, чиї завантаження
+  // треба перезапустити (`invalidateLoads`).
+  function losePaths(names: Iterable<ObjectName>): Subset[] {
+    const views = new Set(
+      [...names].flatMap((name) => pathViewsOf(registry, name))
+    )
+    // До першої відповіді втрачати нічого.
+    for (const s of views) if (s.loaded) loseCells(s)
+    return [...views]
   }
 
   // Ключі звуженого об'єкта, які ховає прохід: рядки сховища й
@@ -2014,6 +2057,7 @@ export function createCore(options: {
   const collator = filterCollator(options.sortLanguage)
   const registry = createRegistry({
     ownPending: (object, key) => overlay.ownPending(object, key),
+    ownAwaited: (object, key) => overlay.ownAwaited(object, key),
     session,
     tabHidden: () => gate.tabHidden(),
     closed: () => gate.closed(),
@@ -2846,6 +2890,9 @@ export function createCore(options: {
           : [],
         required ? RIGHTS_UNCONFIRMED : { reason: "interval" }
       )
+      // Останніми: читання всього вигляду, яке щойно пішло, принесе й клітинки.
+      for (const s of registry.subsets())
+        if (cellsDue(writerContext, s)) catchUp(writerContext, s)
     },
     defects,
   })

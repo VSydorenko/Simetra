@@ -1,4 +1,5 @@
 import {
+  CommandFailure,
   rightsValueSchema,
   type ReadCells,
   type RightsSnapshot,
@@ -117,8 +118,10 @@ function windowLeaks(registry: SubsetRegistry, s: Subset): boolean {
   const w = s.window
   if (w === undefined) return false
   const o = s.form.object
-  const lowers = w.pages.flatMap((page) =>
-    page.lower.kind === "start" ? [] : [page.lower.cursor]
+  // Межі, яку забрала втрата права, клієнт не відновив би: читає список сам.
+  if (w.pages.some(({ lower }) => lower.kind === "unread")) return true
+  const lowers = w.pages.flatMap(({ lower }) =>
+    lower.kind === "after" || lower.kind === "from" ? [lower.cursor] : []
   )
   const frontier = [w.frontier.after, w.frontier.before].filter(
     (c): c is WindowCursor => c !== undefined
@@ -154,6 +157,9 @@ function cellsSnapshot(cells: ReadCells | undefined): CellsSnapshot | null {
 }
 
 function lowerSnapshot(lower: WindowLower): LowerSnapshot {
+  // Такого вигляду в знімку немає (`windowLeaks`).
+  if (lower.kind === "unread")
+    throw new CommandFailure({ code: "command.internal" })
   return lower.kind === "start"
     ? { kind: "start" }
     : { kind: lower.kind, cursor: cursorSnapshot(lower.cursor) }

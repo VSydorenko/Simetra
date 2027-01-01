@@ -15,7 +15,14 @@ import {
   type DataStateCode,
 } from "../errors"
 import type { Defects } from "./defects"
-import { forgetRow, forgetRows, heldCells, holdCells, placeOf } from "./cells"
+import {
+  askedRow,
+  forgetRow,
+  forgetRows,
+  heldCells,
+  holdCells,
+  placeOf,
+} from "./cells"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
 import { lazyFieldStale, visibleRow } from "./object-store"
@@ -151,6 +158,12 @@ export interface RegistryContext {
    * the journal then decides its exit from the filter (`Overlay.ownPending`).
    */
   ownPending(object: ObjectName, key: Key): boolean
+  /**
+   * Whether an own mutation of the key still waits for its outcome
+   * (`Overlay.ownAwaited`). A refused one does not: the row shows what the
+   * server has, until the person decides.
+   */
+  ownAwaited(object: ObjectName, key: Key): boolean
   objectOf(name: ObjectName): ObjectState
   dirtySections(): ReadonlyMap<ObjectName, ReadonlySet<Key>>
   /** Objects whose stale-client mark changed in the current `commit`. */
@@ -355,9 +368,20 @@ export interface SubsetRegistry {
   misplaced(s: Subset, key: Key): boolean
   /**
    * The cells of the order fields through references of a shown row; `undefined`
-   * — not read: the row or its version moved on, or an own mutation of it waits.
+   * — not read: the row or its version moved on, or an own mutation of it waits
+   * for its outcome.
    */
   cellsOf(s: Subset, key: Key): ReadCells | undefined
+  /**
+   * The shown rows whose cells are to be read now: none are held for the row, no
+   * own mutation of it waits for its outcome, and they were not asked for since
+   * the row last changed. Whence the row came does not matter.
+   */
+  missingCells(s: Subset): readonly Key[]
+  /** A page that waited for cells ({@link ReaderTarget.pagesWaiting}) has its cursor now. */
+  hasPageToAsk(s: Subset): boolean
+  /** Asks for the pages that waited for cells. */
+  askWaitingPages(s: Subset): void
   /**
    * The list cannot be read on now: rows are shown, but none of them has its
    * cells, so there is no cursor to read from until the cells are read again.
@@ -1253,7 +1277,12 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     if (direction === "after" ? s.atEnd : w.atStart) return
     if (s.paging.has(direction)) return
     const edge = edgeCursor(s, direction)
-    if (edge === undefined) return
+    if (edge === undefined) {
+      // Хост просить сторінку лише за зміни видимого діапазону: відмови він не
+      // повторить, тож повторює ядро, щойно клітинки дадуть курсор.
+      if (waitsForCells(s)) s.pagesWaiting.add(direction)
+      return
+    }
     const { cursor } = edge
     // Токен читання сторінки: покоління цього читання. Новий ланцюжок
     // чи `purge` прибирає його з `paging`, і пізня відповідь нічого не пише:
@@ -1859,6 +1888,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         placement: new Map(),
         cells: new Map(),
         cellReads: 0,
+        cellsAsked: new Map(),
+        cellsFlight: undefined,
+        pagesWaiting: new Set(),
         // Знімок без утримання — той самий LOADING: перша підписка не дає
         // зайвого кадру з рівним знімком.
         snapshot: form.spec.kind === "card" ? undefined : LOADING,
@@ -1880,9 +1912,24 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     rowViews.get(o.name, key, o.rows.get(key), o.lazyFields)
 
   const cellsOf = (s: Subset, key: Key): ReadCells | undefined =>
-    s.cells.size === 0 || ctx.ownPending(s.form.object.name, key)
+    s.cells.size === 0 || ctx.ownAwaited(s.form.object.name, key)
       ? undefined
       : heldCells(s, key)
+
+  const missingCells = (s: Subset): Key[] => {
+    const { foreign, object } = s.form
+    if (foreign.size === 0) return []
+    return s.layout.filter((key) => {
+      const e = object.rows.get(key)
+      return (
+        e !== undefined &&
+        visibleRow(e) !== undefined &&
+        s.cellsAsked.get(key) !== askedRow(e) &&
+        heldCells(s, key) === undefined &&
+        !ctx.ownAwaited(object.name, key)
+      )
+    })
+  }
 
   /** The place of a shown row now (`placeOf`); `undefined` — no values, or not read. */
   function placeIn(s: Subset, key: Key): Values | undefined {
@@ -2482,6 +2529,13 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     misplaced,
     cellsOf,
     waitsForCells,
+    missingCells,
+    hasPageToAsk: (s) => s.pagesWaiting.size > 0 && !waitsForCells(s),
+    askWaitingPages(s) {
+      const directions = [...s.pagesWaiting]
+      s.pagesWaiting.clear()
+      for (const direction of directions) loadMore(s, direction)
+    },
     find: (spec) => heldOf(formOf(ctx, spec)),
     formOf: (spec) => formOf(ctx, spec),
     resultFormOf: (spec) => resultFormOf(ctx, spec),

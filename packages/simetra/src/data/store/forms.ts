@@ -72,6 +72,12 @@ export interface Form {
    * see `cells.ts`. Only a `window` has them.
    */
   readonly foreign: ForeignFields
+  /**
+   * Every object on the paths of {@link Form.foreign}, the intermediate ones and
+   * the own target of a reference field too: the view holds values the person
+   * has by the right to each of them, whether or not the store has its rows.
+   */
+  readonly pathObjects: ReadonlySet<ObjectName>
   /** The fields the order may name: those of the object and {@link Form.foreign}. */
   readonly orderInfo: FieldInfo
   readonly include: readonly IncludeStep[]
@@ -166,6 +172,7 @@ function pageSizeOf(ctx: FormContext, spec: ViewSpec): number {
 }
 
 const NO_FOREIGN: ForeignFields = new Map()
+const NO_PATHS: ReadonlySet<ObjectName> = new Set()
 
 /**
  * Поля порядку через посилання. Назва, яка нікуди не веде, сюди не входить: її
@@ -186,6 +193,24 @@ function foreignOrder(
     if ("steps" in field) fields.set(attribute, field)
   }
   return fields
+}
+
+/** The objects the paths of an order of `entry` go through: {@link Form.pathObjects}. */
+export function orderPathObjects(
+  index: CatalogIndex,
+  entry: CatalogEntry,
+  orderBy: OrderBy
+): ReadonlySet<ObjectName> {
+  const fields = foreignOrder(index, entry, orderBy)
+  if (fields.size === 0) return NO_PATHS
+  return new Set(
+    [...fields.values()].flatMap(({ targets }) =>
+      targets.map((id): ObjectName => {
+        const { kind, name } = index.byId.get(id)!
+        return `${kind}.${name}`
+      })
+    )
+  )
 }
 
 /**
@@ -213,7 +238,11 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
   const { entry } = object
   const all = () => true
   const pageSize = pageSizeOf(ctx, spec)
-  const ownOrder = { foreign: NO_FOREIGN, orderInfo: object.info }
+  const ownOrder = {
+    foreign: NO_FOREIGN,
+    pathObjects: NO_PATHS,
+    orderInfo: object.info,
+  }
   switch (spec.kind) {
     case "keys": {
       const keys = [...new Set(spec.keys)]
@@ -342,6 +371,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
           ]),
         ],
         foreign,
+        pathObjects: orderPathObjects(ctx.index, entry, orderBy),
         orderInfo,
         include,
         pageSize,

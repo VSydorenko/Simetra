@@ -48,9 +48,13 @@ export interface WindowCursor extends ReadCells {
  * The lower bound a page was read with: `start` — from the first row of the
  * order; `after` — strictly after the last row of the previous page at the
  * moment of the read; `from` — from the page's own first row inclusive, while
- * the previous page is unknown (a page read by `loadBefore`).
+ * the previous page is unknown (a page read by `loadBefore`); `unread` — the
+ * bound went with a lost right: until `restorePlaces` (`cells-loss.ts`) names a
+ * new one, the rows of the page are read by key.
  */
-export type WindowLower =
+export type WindowLower = KnownLower | { readonly kind: "unread" }
+/** A bound a page can be read from. */
+export type KnownLower =
   | { readonly kind: "start" }
   | { readonly kind: "after"; readonly cursor: WindowCursor }
   | { readonly kind: "from"; readonly cursor: WindowCursor }
@@ -106,6 +110,22 @@ export function dropKeys(
     }))
     .filter((page) => page.keys.length > 0)
   return { ...window, pages }
+}
+
+/**
+ * The window without the values of its cursors: a right to them is lost. The
+ * keys stay. Every page gets a new generation, so a re-read in flight, whose
+ * answer still has the values, writes nothing.
+ */
+export function withoutCursors(window: WindowState): WindowState {
+  let { generation } = window
+  const pages = window.pages.map((page) => ({
+    ...page,
+    lower:
+      page.lower.kind === "start" ? page.lower : { kind: "unread" as const },
+    generation: ++generation,
+  }))
+  return { ...window, pages, generation, frontier: {} }
 }
 
 /** The keys of the pages, in list order. */
@@ -332,7 +352,7 @@ export async function rereadPages(
   source: BoundSource,
   form: Form,
   pages: readonly {
-    readonly lower: WindowLower
+    readonly lower: KnownLower
     readonly keys: readonly Key[]
   }[],
   known: (keys: readonly Key[]) => KnownSnapshot | undefined,

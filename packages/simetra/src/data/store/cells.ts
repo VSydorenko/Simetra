@@ -6,7 +6,7 @@ import {
 } from "simetra/model"
 import { heldEpoch } from "./epoch"
 import type { Form } from "./forms"
-import { visibleRow, type PutResult } from "./object-store"
+import { visibleRow, type PutResult, type RowEntry } from "./object-store"
 import type { ReaderTarget } from "./readers"
 import type { Key, ServerRow, Values } from "./types"
 
@@ -169,17 +169,25 @@ export function takeCells(
   holdCells(s, row.key, cells, read)
 }
 
+/** The row an answer without its cells was asked for, for `ReaderTarget.cellsAsked`. */
+export const askedRow = (e: RowEntry): string =>
+  JSON.stringify([e.versionEpoch ?? null, e.version])
+
 /** What the view keeps of the values of a row besides the store; a key that leaves takes it along. */
 export function forgetRow(
-  s: Pick<ReaderTarget, "placement" | "cells">,
+  s: Pick<ReaderTarget, "placement" | "cells" | "cellsAsked">,
   key: Key
 ): void {
   s.placement.delete(key)
   s.cells.delete(key)
+  s.cellsAsked.delete(key)
 }
 
 /** {@link forgetRow} of every key. */
-export function forgetRows(s: Pick<ReaderTarget, "placement" | "cells">): void {
+export function forgetRows(
+  s: Pick<ReaderTarget, "placement" | "cells" | "cellsAsked">
+): void {
   s.placement.clear()
   s.cells.clear()
+  s.cellsAsked.clear()
 }

@@ -1,12 +1,13 @@
-import type { CatalogEntryAttribute, OrderBy } from "simetra/model"
+import type { CatalogEntryAttribute, OrderBy, ReadQuery } from "simetra/model"
 import {
   ORGANIZATION_ID,
   catalogEntry,
   catalogEntryAttribute,
+  catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import type { FakeSource } from "../testing/fake-source"
 import type { Key, Values } from "../types"
-import { S, key, org, setup, task } from "./core-support"
+import { S, isKeys, key, org, setup, task } from "./core-support"
 
 /*
  * Список із порядком за полем через посилання: угода → клієнт → країна. Клієнт
@@ -65,12 +66,35 @@ export const deal = catalogEntry({
 })
 export const DEAL_OBJECTS = [deal, client, country, org]
 
+const rights = catalogRights()
+/**
+ * The same objects with read rights. The country has a scope too ({@link COUNTRY_ORG}),
+ * so its right goes apart from the ones on deals and clients.
+ */
+export const DEAL_OBJECTS_R = [
+  { ...deal, kindLabel: "deal", rights },
+  { ...client, kindLabel: "client", rights },
+  catalogEntry({
+    id: COUNTRY_ID,
+    name: "Country",
+    kindLabel: "country",
+    attributes: [scope, attr(711, "name")],
+    tabularSections: [],
+    rights,
+  }),
+  org,
+]
+
 export const DEAL = "Catalog.Deal"
 export const CLIENT = "Catalog.Client"
 export const COUNTRY = "Catalog.Country"
 /** The organization whose rows the reader does not see. */
 export const HIDDEN_ORG = ORGANIZATION_ID
 export const EPOCH = "a".repeat(64)
+
+/** A read of missing cells: by keys, in the order of the list. */
+export const isCellsRead = (read: { query: ReadQuery | undefined }): boolean =>
+  isKeys(read) && read.query !== undefined && "orderBy" in read.query
 
 /** The list order of the platform: NULL after the values, whatever the direction. */
 export const byClient = (

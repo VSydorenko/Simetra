@@ -16,6 +16,7 @@ import {
   type RowCells,
   type ViewCell,
 } from "./cells"
+import { restorePlaces } from "./cells-loss"
 import type { Form, ObjectState } from "./forms"
 import {
   completeIncluded,
@@ -226,6 +227,23 @@ export interface ReaderTarget extends IncludeOwner {
   readonly cells: Map<Key, ViewCell>
   /** The reads that may bring {@link cells}, counted at their start. */
   cellReads: number
+  /**
+   * The row each key was last asked for its cells by, as `cellsAskedOf` names
+   * it: an answer that brought none is not asked for again until the row
+   * changes.
+   */
+  readonly cellsAsked: Map<Key, string>
+  /**
+   * The number ({@link cellReads}) of the read of missing cells in flight, one
+   * per view. Whoever clears it makes its answer write nothing.
+   */
+  cellsFlight: number | undefined
+  /**
+   * The directions whose page waits for cells: no shown row could be its
+   * cursor, or the page in flight went with a lost right. Asked again once the
+   * list has a cursor.
+   */
+  readonly pagesWaiting: Set<"after" | "before">
   /**
    * Section form only: the owner state a snapshot brought for a header the
    * store does not hold; any accepted read of the section drops it.
@@ -909,8 +927,9 @@ function writePage(
     if (s.layoutSet.has(row.key))
       takeCells(s, row, puts[i]!, page.cells.get(row), page.read)
   // Новий ланцюжок міг відпустити ключі старого.
-  for (const key of [...s.cells.keys()])
+  for (const key of [...s.cells.keys(), ...s.cellsAsked.keys()])
     if (!s.layoutSet.has(key)) forgetRow(s, key)
+  restorePlaces(s)
 }
 
 /**
@@ -1010,6 +1029,7 @@ function seatPage(
   // не мають блокувати читання нового. Новий ланцюжок ставить кожен ключ наново.
   if (replace) {
     cancelPages(s)
+    s.pagesWaiting.clear()
     s.placement.clear()
   }
   // Ключ, що вже стояв у вікні, сюди не входить: його місце вирішила інша

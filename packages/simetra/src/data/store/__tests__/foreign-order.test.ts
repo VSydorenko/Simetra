@@ -14,6 +14,7 @@ import {
   byClient,
   clientKey,
   dealSetup,
+  isCellsRead,
 } from "./foreign-support"
 
 /*
@@ -68,8 +69,13 @@ const toTheEnd = async (handle: ViewHandle) => {
     await scroll(handle)
   expect(handle.getSnapshot().atEnd).toBe(true)
 }
-/** A foreign change of deals reaches the store past the list: their cells grow old. */
+/**
+ * A foreign change of deals reaches the store past the list: their cells grow
+ * old. The server holds the read of the cells until {@link reread}: here it is
+ * the time in between that counts.
+ */
 const touch = async ({ core, fake }: Stand, ...numbers: number[]) => {
+  fake.hold = isCellsRead
   for (const n of numbers) fake.edit(DEAL, key(n), { title: `new ${n}` })
   const cards = core.view({
     kind: "keys",
@@ -82,7 +88,8 @@ const touch = async ({ core, fake }: Stand, ...numbers: number[]) => {
   await settle()
   unsubscribe()
 }
-const reread = async ({ core }: Stand) => {
+const reread = async ({ core, fake }: Stand) => {
+  fake.hold = undefined
   await core.revalidate(DEAL, { visibleOnly: true })
   await settle()
 }
@@ -232,7 +239,8 @@ describe("a row whose cells are not read", () => {
     expect(pages(h.fake)).toBe(before)
     await reread(h)
     expect(waits(h, spec(2))).toBe(false)
-    await scroll(handle)
+    // Сторінку, якої просили без курсора, ядро просить саме.
+    expect(pages(h.fake)).toBe(before + 2)
     expect(keysIn(handle.getSnapshot())).toEqual(keys(...range(1, 4)))
   })
 
@@ -257,6 +265,8 @@ describe("which answer the cells are taken from", () => {
     seed(h.fake, 4)
     const { handle } = await open(h, spec(2))
     await touch(h, 2)
+    // Читання самих клітинок тут мовчить: рахуються лише дві відповіді нижче.
+    h.fake.take()
     h.fake.hold = isPage
     const again = h.core.revalidate(DEAL, { visibleOnly: true })
     await settle()
@@ -283,6 +293,7 @@ describe("which answer the cells are taken from", () => {
     seed(h.fake, 2)
     const { handle } = await open(h, spec(2))
     const version = h.fake.row(DEAL, key(1))!.version
+    h.fake.hold = isCellsRead
     h.fake.restore("b".repeat(64), DEAL, key(1), { client: clientKey(2) })
     const card = h.core.view({ kind: "card", object: DEAL, key: key(1) })
     watch(card)
@@ -385,6 +396,7 @@ describe("a shown row never moves (spec §5.1, the table of stability)", () => {
     const h = dealSetup()
     seed(h.fake, 3)
     const { handle } = await open(h, spec(5))
+    h.fake.hold = isCellsRead
     const own = h.core.update(
       DEAL,
       key(1),
@@ -411,6 +423,7 @@ describe("an own record and the way back", () => {
     const h = dealSetup()
     seed(h.fake, 3)
     const { handle } = await open(h, spec(5))
+    h.fake.hold = isCellsRead
     const own = h.core.create(DEAL, { org: S, title: "own", client: null })
     await settle()
     const result = await own.settled
