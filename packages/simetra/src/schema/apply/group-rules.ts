@@ -1,19 +1,16 @@
 import type { Node } from "libpg-query"
 import {
   findStyleFreeColumn,
-  keyColumnOf,
   withoutLocations,
   type SqlParser,
 } from "simetra/compiler"
 import {
-  isObjectTable,
   pgEnumTypeName,
   quoteIdent,
   tabularParentColumn,
   type AttributeCase,
   type CatalogColumn,
   type CatalogModel,
-  type CatalogTable,
   type PhysicalSnapshot,
 } from "simetra/model"
 import type { EngineScope } from "../engine"
@@ -21,36 +18,64 @@ import {
   columnFactKey,
   type ColumnTakers,
   type GroupMove,
-  type GroupTable,
-  type LiveColumn,
   type LiveColumns,
 } from "./group-move"
 import type {
   CheckFacts,
   ForeignKeyAction,
-  ForeignKeyFacts,
   GroupRule,
   KeyFacts,
   ReactionFacts,
 } from "./group-rules-facts"
+import {
+  type Fate,
+  REPLACED,
+  UNCLAIMED,
+  INACTIVE,
+  lost,
+  fate,
+  type Sides,
+  type Court,
+  tableIn,
+  columnIn,
+  liveColumn,
+  takersOf,
+  bareOf,
+  unclaimed,
+  imageOf,
+  tableAt,
+  DEFAULT_OPCLASS,
+  ENUM_OPCLASS,
+  typeParts,
+  type TypeChange,
+  typeChange,
+  sameType,
+  checkTree,
+  expressionTree,
+  walkColumns,
+  columnsOf,
+  sameMeaning,
+  renamedColumns,
+  desiredObjects,
+  desiredChecks,
+  required,
+} from "./group-rules-expressions"
+import { judgeForeignKey } from "./group-rules-foreign-key"
 import type {
   DesiredRules,
   ReplayedRule,
   ReplayOutcome,
   RuleReplay,
 } from "./group-rules-replay"
-import type { EquivalenceObject } from "./promotion"
 import {
   changedColumns,
   constraintNode,
   contentConditions,
   labelCheck,
   replacedTrigger,
-  sameAction,
   strings,
   triggerShape,
   type LabelCheck,
-  type TriggerTarget,
 } from "./promotion/replacements"
 import { tableKey } from "./table-key"
 
@@ -197,39 +222,12 @@ export interface RuleJudgeInput {
   parse: SqlParser
 }
 
-type Fate =
-  | { in: "replaced"; narrowed?: string[] }
-  | { in: "unclaimed" | "inactive" | "outsideKeys" }
-  | { in: "silent"; why: RuleFindings["silent"][number]["why"] }
-  | { in: "lost"; loss: RuleLoss }
-
 /** Правило, його текст для переліку й присуд; зовнішній ключ — ще й факти. */
 interface Judged {
   rule: RuleRef
   definition: string
   fate: Fate
   key?: GroupRule & { kind: "foreignKey" }
-}
-
-const REPLACED: Fate = { in: "replaced" }
-const UNCLAIMED: Fate = { in: "unclaimed" }
-const INACTIVE: Fate = { in: "inactive" }
-const lost = (loss: RuleLoss): Fate => ({ in: "lost", loss })
-const fate = (held: boolean, loss: RuleLoss): Fate =>
-  held ? REPLACED : lost(loss)
-
-/** Таблиця групи з обох боків переходу. */
-interface Sides {
-  table: GroupTable
-  old: CatalogTable
-  now: CatalogTable
-}
-
-interface Court extends RuleJudgeInput {
-  sides: ReadonlyMap<string, Sides>
-  outcomes: ReadonlyMap<string, readonly ReplayOutcome[]>
-  enums: ReadonlySet<string>
-  content: TriggerTarget["content"]
 }
 
 export function judgeGroupRules(p: RuleJudgeInput): RuleFindings {
@@ -567,8 +565,6 @@ function judgeColumn(
   return out
 }
 
-// Відповідність колонок
-
 const replayKey = (r: ReplayedRule): string =>
   JSON.stringify(
     r.kind === "domain"
@@ -584,255 +580,11 @@ const replayKey = (r: ReplayedRule): string =>
       : [r.kind, r.schema, r.table, r.name]
   )
 
-function tableIn(
-  tables: readonly CatalogTable[],
-  schema: string,
-  name: string
-): CatalogTable {
-  const found = tables.find((t) => t.schema === schema && t.name === name)
-  // Обидва каталоги читав той самий план: відсутня таблиця — зламаний конвеєр
-  if (found === undefined)
-    throw new Error(`group rules: no table ${schema}.${name}`)
-  return found
-}
-
-function columnIn(table: CatalogTable, name: string): CatalogColumn {
-  const found = table.columns.find((c) => c.name === name)
-  if (found === undefined)
-    throw new Error(`group rules: no column ${table.name}.${name}`)
-  return found
-}
-
 function sidesOf(c: Court, r: { schema: string; table: string }): Sides {
   const s = c.sides.get(tableKey(r.schema, r.table))
   if (s === undefined)
     throw new Error(`group rules: ${r.schema}.${r.table} is not in the group`)
   return s
-}
-
-function liveColumn(c: Court, s: Sides, column: string): LiveColumn {
-  const { schema, from } = s.table
-  const fact = c.columns.get(columnFactKey(schema, from, column))
-  if (fact === undefined)
-    throw new Error(`group rules: no live column ${from}.${column}`)
-  return fact
-}
-
-const takersOf = (c: Court, s: Sides, column: string): ColumnTakers =>
-  c.takers.get(columnFactKey(s.table.schema, s.table.from, column)) ?? {
-    bare: [],
-    only: [],
-  }
-const bareOf = (c: Court, s: Sides, column: string): readonly string[] =>
-  takersOf(c, s, column).bare
-
-/**
- * Усі колонки — ті, яких ніхто не бере. Порожній перелік такого не каже:
- * `CHECK` без колонок діє на кожен рядок.
- */
-const unclaimed = (s: Sides, columns: readonly string[]): boolean =>
-  columns.length > 0 &&
-  columns.every(
-    (name) => s.table.deferred.find((d) => d.from === name)?.use === "unused"
-  )
-
-/** Кожна колонка виразу має відповідну. */
-const everyTaken = (c: Court, s: Sides, columns: readonly string[]): boolean =>
-  columns.length > 0 && columns.every((name) => bareOf(c, s, name).length > 0)
-
-/** Нова колонка, яку бере варіант `k` повтору (`RuleReplay.variants`). */
-function imageOf(
-  c: Court,
-  s: Sides,
-  column: string,
-  k: number
-): string | undefined {
-  const bare = bareOf(c, s, column)
-  return bare[k] ?? bare[0]
-}
-
-// Зміна типу
-
-/** Точні числа від найвужчого. */
-const EXACT_NUMBERS = ["smallint", "integer", "bigint", "numeric"]
-
-/** Типовий клас операторів btree: з ним унікальність іде за рівністю типу. */
-const DEFAULT_OPCLASS: Readonly<Record<string, string>> = {
-  smallint: "pg_catalog.int2_ops",
-  integer: "pg_catalog.int4_ops",
-  bigint: "pg_catalog.int8_ops",
-  numeric: "pg_catalog.numeric_ops",
-  text: "pg_catalog.text_ops",
-  "character varying": "pg_catalog.text_ops",
-}
-/** Один тип за рівністю й порядком; `character` доповнює пробілами. */
-const TEXTS: ReadonlySet<string> = new Set(["text", "character varying"])
-const ENUM_OPCLASS = "pg_catalog.enum_ops"
-
-const MODIFIER = /\((-?\d+(?:,-?\d+)*)\)/
-
-/** Тип без модифікатора й сам модифікатор; дужки в лапках — частина назви. */
-function typeParts(type: string): { base: string; size?: number[] } {
-  const found = type.includes('"') ? null : MODIFIER.exec(type)
-  return found === null
-    ? { base: type }
-    : {
-        base: type.replace(MODIFIER, ""),
-        size: found[1]!.split(",").map(Number),
-      }
-}
-
-interface TypeChange {
-  /**
-   * `same` — той самий базовий тип, зокрема `text` і `varchar`; `wider` і
-   * `number` — точне число в ширше й у будь-яке інше; `label` — енам у `text` чи
-   * `varchar`.
-   */
-  type: "same" | "wider" | "number" | "label" | "other"
-  sameCollation: boolean
-  from: string
-  to: string
-}
-
-const collationName = (collation: CatalogColumn["collation"]): string =>
-  collation === undefined
-    ? ""
-    : JSON.stringify([collation.schema ?? "pg_catalog", collation.name])
-
-/** Як змінився тип старої колонки в новій. */
-function typeChange(
-  c: Court,
-  s: Sides,
-  column: string,
-  image: string
-): TypeChange {
-  const old = columnIn(s.old, column)
-  const now = columnIn(s.now, image)
-  const live = liveColumn(c, s, column)
-  const from = typeParts(live.domainBase ?? old.type).base
-  const to = typeParts(now.type).base
-  // Той самий домен: власний порядок сортування обидва каталоги міряють від нього
-  const sameDomain = old.type === now.type
-  const sameCollation =
-    collationName(sameDomain ? old.collation : live.collation) ===
-    collationName(now.collation)
-  const was = EXACT_NUMBERS.indexOf(from)
-  const is = EXACT_NUMBERS.indexOf(to)
-  const type =
-    sameDomain || from === to || (TEXTS.has(from) && TEXTS.has(to))
-      ? "same"
-      : was >= 0 && is >= 0
-        ? is > was
-          ? "wider"
-          : "number"
-        : live.enumLabels !== undefined &&
-            TEXTS.has(to) &&
-            // Порядок сортування міг би вважати дві мітки рівними
-            now.collation === undefined
-          ? "label"
-          : "other"
-  return { type, sameCollation, from, to }
-}
-
-const sameType = (t: TypeChange): boolean =>
-  t.type === "same" && t.sameCollation
-
-// Дерева виразів
-
-/** Дерево виразу з `pg_get_expr` чи тексту `CHECK`. */
-const checkTree = (def: string, parse: SqlParser): Node | undefined =>
-  constraintNode(def, parse)?.raw_expr
-const expressionTree = (expression: string, parse: SqlParser) =>
-  checkTree(`CHECK (${expression})`, parse)
-
-const walkColumns = (
-  node: unknown,
-  visit: (fields: readonly Node[]) => void
-): void => {
-  if (typeof node !== "object" || node === null) return
-  if ("ColumnRef" in node) {
-    visit((node.ColumnRef as { fields?: Node[] }).fields ?? [])
-    return
-  }
-  for (const value of Object.values(node)) walkColumns(value, visit)
-}
-
-/**
- * Колонки виразу; `undefined` — рядок цілим (`f(t.*)`): його текст той самий за
- * іншого набору колонок, тож рівний текст нічого не доводить.
- */
-function columnsOf(tree: unknown): readonly string[] | undefined {
-  const out = new Set<string>()
-  let whole = false
-  walkColumns(tree, (fields) => {
-    const name = columnField(fields)
-    if (name === undefined) whole = true
-    else out.add(name)
-  })
-  return whole ? undefined : [...out]
-}
-
-const columnField = (fields: readonly Node[]): string | undefined => {
-  const [only] = fields
-  return fields.length === 1 && only !== undefined && "String" in only
-    ? only.String.sval
-    : undefined
-}
-
-const COMPARISONS = new Set(["=", "<>", "<", "<=", ">", ">="])
-
-/**
- * Чи вираз — лише порівняння колонки з літералом чи колонкою, `AND`, `OR`,
- * `NOT` та `IS [NOT] NULL`: тоді ширше точне число його сенсу не міняє. Перелік
- * дозволеного: `n / 2` над цілим і над `numeric` — різні числа.
- */
-function comparesOnly(node: Node | undefined): boolean {
-  if (node === undefined) return false
-  if ("BoolExpr" in node) return (node.BoolExpr.args ?? []).every(comparesOnly)
-  if ("NullTest" in node) {
-    const { arg } = node.NullTest
-    return arg !== undefined && "ColumnRef" in arg
-  }
-  if (!("A_Expr" in node)) return false
-  const { kind, name, lexpr, rexpr } = node.A_Expr
-  const operator = strings(name)
-  return (
-    kind === "AEXPR_OP" &&
-    operator.length === 1 &&
-    COMPARISONS.has(operator[0]!) &&
-    [lexpr, rexpr].every(
-      (side) => side !== undefined && ("ColumnRef" in side || isLiteral(side))
-    )
-  )
-}
-
-/** Константа, можливо з приведенням: від типу колонки вона не залежить. */
-const isLiteral = (node: Node): boolean =>
-  "A_Const" in node ||
-  ("TypeCast" in node &&
-    node.TypeCast.arg !== undefined &&
-    isLiteral(node.TypeCast.arg))
-
-/**
- * Чи вираз над колонками варіанта `k` має той самий сенс після зміни їхніх
- * типів: рівний текст цього ще не каже (`citext` у `text`). `columns` —
- * відповідь `columnsOf`.
- */
-function sameMeaning(
-  c: Court,
-  s: Sides,
-  columns: readonly string[] | undefined,
-  k: number,
-  tree: Node | undefined
-): boolean {
-  if (columns === undefined || !everyTaken(c, s, columns)) return false
-  const changed = columns
-    .map((name) => typeChange(c, s, name, imageOf(c, s, name, k)!))
-    .filter((t) => !sameType(t))
-  return (
-    changed.length === 0 ||
-    (changed.every((t) => t.type === "wider") && comparesOnly(tree))
-  )
 }
 
 // Номер рядка ТЧ
@@ -892,25 +644,6 @@ function numbersRows(
   const found = lineNumberOf(c, s, column)
   return found?.line === line && now.keys.some((k) => k.column === found.owner)
 }
-
-// Форма бажаного боку
-
-const desiredObjects = (
-  c: Court,
-  s: Sides,
-  kind: "constraint" | "index"
-): EquivalenceObject[] =>
-  c.desiredRules.objects.filter(
-    (o) =>
-      o.kind === kind && o.schema === s.table.schema && o.table === s.table.to
-  )
-
-/** Тексти `CHECK` бажаної таблиці. */
-const desiredChecks = (c: Court, s: Sides): string[] =>
-  desiredObjects(c, s, "constraint").flatMap((o) => {
-    const [type, definition] = JSON.parse(o.key) as [string, string]
-    return type === "c" ? [definition] : []
-  })
 
 const keyOf = (o: ReplayOutcome | undefined): string | undefined =>
   o?.status === "object" ? o.object.key : undefined
@@ -1150,21 +883,6 @@ function sameEquality(
 
 // `NOT NULL`, вираз
 
-/** Колонка обов'язкова в базі: сама чи правилом рядка `CHECK (… IS NOT NULL)`. */
-const required = (c: Court, s: Sides, column: string): boolean =>
-  columnIn(s.now, column).notNull ||
-  desiredChecks(c, s).some((definition) => {
-    const tree = checkTree(definition, c.parse)
-    if (tree === undefined || !("NullTest" in tree)) return false
-    const { arg, nulltesttype } = tree.NullTest
-    return (
-      nulltesttype === "IS_NOT_NULL" &&
-      arg !== undefined &&
-      "ColumnRef" in arg &&
-      columnField(arg.ColumnRef.fields ?? []) === column
-    )
-  })
-
 /**
  * Колонку, яку читає лише вираз, тримає реквізит, чий вираз читає тільки її;
  * вираз над кількома пропустив би порожню одну з них. Поруч із голим реквізитом
@@ -1201,172 +919,6 @@ function heldExpression(
       sameType(typeChange(c, s, column, image))
     )
   })
-}
-
-function renamedColumns(
-  node: unknown,
-  rename: (name: string) => string
-): unknown {
-  if (Array.isArray(node)) return node.map((n) => renamedColumns(n, rename))
-  if (typeof node !== "object" || node === null) return node
-  if ("ColumnRef" in node) {
-    const name = columnField(
-      (node.ColumnRef as { fields?: Node[] }).fields ?? []
-    )
-    return name === undefined
-      ? node
-      : { ColumnRef: { fields: [{ String: { sval: rename(name) } }] } }
-  }
-  return Object.fromEntries(
-    Object.entries(node).map(([k, v]) => [k, renamedColumns(v, rename)])
-  )
-}
-
-// Зовнішній ключ
-
-function judgeForeignKey(c: Court, r: GroupRule, was: ForeignKeyFacts): Fate {
-  const from = c.sides.get(tableKey(r.schema, r.table))
-  const to = c.sides.get(tableKey(r.toSchema!, r.toTable!))
-  if (
-    from === undefined &&
-    !c.scope.schemas.includes(r.schema) &&
-    r.onPrimaryKey === true &&
-    to !== undefined &&
-    to.table.primaryKey.to !== null
-  )
-    return sameAction(was.onDelete, "a") && sameAction(was.onUpdate, "a")
-      ? { in: "silent", why: "outsideKeyStays" }
-      : { in: "outsideKeys" }
-  // Каскад над нічиєю колонкою видаляє рядок, який лишається
-  if (
-    from !== undefined &&
-    was.onDelete !== "c" &&
-    unclaimed(
-      from,
-      was.pairs.map((p) => p.from)
-    )
-  )
-    return UNCLAIMED
-
-  const images = (s: Sides | undefined, column: string) =>
-    s === undefined ? [column] : bareOf(c, s, column)
-  const at = { schema: r.schema, table: from?.table.to ?? r.table }
-  const target = {
-    schema: r.toSchema!,
-    table: to?.table.to ?? r.toTable!,
-  }
-  const now = tableAt(c.desired.tables, at)
-  const mandatory = (column: string): boolean =>
-    from === undefined
-      ? now?.columns.find((x) => x.name === column)?.notNull === true
-      : required(c, from, column)
-
-  const changes = c.desiredRules.rules.flatMap((d) => {
-    if (
-      d.kind !== "foreignKey" ||
-      d.schema !== at.schema ||
-      d.table !== at.table ||
-      d.toSchema !== target.schema ||
-      d.toTable !== target.table
-    )
-      return []
-    const { facts } = d
-    const pairs = was.pairs.map((p) =>
-      facts.pairs.find(
-        (n) =>
-          images(from, p.from).includes(n.from) &&
-          images(to, p.to).includes(n.to)
-      )
-    )
-    const covered = pairs.filter((p) => p !== undefined)
-    if (covered.length !== was.pairs.length) return []
-    const added = facts.pairs.filter((n) => !covered.includes(n))
-    // Порожня додана колонка вимикає `MATCH SIMPLE` цілком
-    if (!added.every((n) => mandatory(n.from))) return []
-    if (
-      was.match !== "s" &&
-      was.pairs.length > 1 &&
-      facts.match === "s" &&
-      !facts.pairs.every((n) => mandatory(n.from))
-    )
-      return []
-    return [actionChanges(c, was, facts, covered, target)]
-  })
-  // Каталог порядку ключів не обіцяє, а рядок переліку входить у хеш плану
-  const [closest] = changes.sort(
-    (a, b) =>
-      a.length - b.length || (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)
-  )
-  if (closest === undefined) return lost({ consequence: "linkLost" })
-  return closest.length === 0
-    ? REPLACED
-    : lost({ consequence: "actionChanged", changes: closest })
-}
-
-const tableAt = <T extends { schema: string; name: string }>(
-  tables: readonly T[],
-  at: { schema: string; table: string }
-): T | undefined =>
-  tables.find((t) => t.schema === at.schema && t.name === at.table)
-
-/** Дії, що стали іншими; `covered[i]` — нова пара старої `i`. */
-function actionChanges(
-  c: Court,
-  was: ForeignKeyFacts,
-  now: ForeignKeyFacts,
-  covered: readonly ForeignKeyFacts["pairs"][number][],
-  target: { schema: string; table: string }
-): ActionChange[] {
-  const out: ActionChange[] = []
-  if (
-    !sameAction(was.onDelete, now.onDelete) ||
-    !sameClearing(c, was, now, covered)
-  )
-    out.push({ on: "delete", was: was.onDelete, now: now.onDelete })
-  // Зміну ключа виду забороняє його тригер, тож дія вже не спрацює
-  if (
-    !sameAction(was.onUpdate, now.onUpdate) &&
-    !covered.every((p) => isKindKey(c, target, p.to))
-  )
-    out.push({ on: "update", was: was.onUpdate, now: now.onUpdate })
-  return out
-}
-
-/** `SET NULL` і `SET DEFAULT` скидають ті самі колонки ключа. */
-function sameClearing(
-  c: Court,
-  was: ForeignKeyFacts,
-  now: ForeignKeyFacts,
-  covered: readonly ForeignKeyFacts["pairs"][number][]
-): boolean {
-  if (was.onDelete !== "n" && was.onDelete !== "d") return true
-  const cleared = (f: ForeignKeyFacts) => {
-    const own = strings(constraintNode(f.definition, c.parse)?.fk_del_set_cols)
-    return own.length > 0 ? own : f.pairs.map((p) => p.from)
-  }
-  const old = cleared(was)
-  const expected = covered.flatMap((p, i) =>
-    old.includes(was.pairs[i]!.from) ? [p.from] : []
-  )
-  const actual = cleared(now)
-  return (
-    expected.length === actual.length &&
-    expected.every((name) => actual.includes(name))
-  )
-}
-
-/** Ключ `id` довідника, документа чи рядка ТЧ (`buildKeyUnits`). */
-function isKindKey(
-  c: Court,
-  at: { schema: string; table: string },
-  column: string
-): boolean {
-  const table = tableAt(c.physical.tables, at)
-  return (
-    table !== undefined &&
-    isObjectTable(table) &&
-    keyColumnOf(table, c.attributeCase) === column
-  )
 }
 
 // Тригер і правило перезапису
