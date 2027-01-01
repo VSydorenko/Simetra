@@ -35,13 +35,15 @@ export interface UsualWidths {
   edited?: ReadonlySet<string>
   /** The usual width of a lead column of text or a reference, a CSS length. */
   leadWidth?: string
+  /** The usual width of a column of numbers, a CSS length. */
+  numberWidth?: string
 }
 
 /** Ширина колонки, яку людина не міняла: токен за типом значення. */
 function usualWidth(
   { name, attribute }: FieldColumn,
   isLead: boolean,
-  { edited, leadWidth = LEAD_WIDTH }: UsualWidths = {}
+  { edited, leadWidth = LEAD_WIDTH, numberWidth }: UsualWidths = {}
 ): string {
   // Пара «тип і ключ» каже вид запису й номер: вужча обрізала б саме номер.
   if (attribute.pair !== undefined) return "var(--spacing-column-record)"
@@ -50,6 +52,7 @@ function usualWidth(
   // Дату видно цілою й у полі: кнопка календаря стоїть у ньому поруч.
   if (edited?.has(name) === true && (kind === "date" || kind === "dateTime"))
     return `calc(${usual} + var(--spacing-column-editor))`
+  if (usual === WIDTHS.decimal) return numberWidth ?? usual
   // Головна колонка називає запис текстом чи посиланням, а сама не тягнеться:
   // 200 px обрізали б назву поруч із порожнім кінцем рядка.
   return isLead && usual === WIDTHS.text ? leadWidth : usual

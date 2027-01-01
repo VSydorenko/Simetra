@@ -23,6 +23,7 @@ import {
   type ListChoice,
   type Session,
 } from "../list/list-choice"
+import { SECTION_LOOK } from "../list/table-look"
 import type { OfferedColumns } from "../list/list-columns"
 import {
   ChosenDocument,
@@ -182,6 +183,7 @@ export function useSectionChoice(
       change,
       save,
     },
-    { shown: session.shown[section] ?? NO_WIDTHS, now, set }
+    { shown: session.shown[section] ?? NO_WIDTHS, now, set },
+    SECTION_LOOK
   )
 }

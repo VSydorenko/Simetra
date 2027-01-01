@@ -19,6 +19,7 @@ import type { ChosenDocumentChoice } from "../settings/chosen-document"
 import type { ChosenState } from "../settings/chosen-document-rules"
 import type { SettingsError } from "../settings/documents"
 import { chosenColumns, showing, type OfferedColumns } from "./list-columns"
+import { LIST_LOOK, shownLook, type TableLook } from "./table-look"
 
 /** Why the choice cannot be changed now, and what a person can do about it. */
 export type ChoiceProblem =
@@ -79,6 +80,8 @@ export interface ListChoice {
   readonly columns: readonly FieldColumn[] | undefined
   /** The widths a person set, also of the columns not shown now. */
   readonly widths: ColumnWidths
+  /** The look of the table: what the person chose over the usual one. */
+  readonly look: TableLook
   /**
    * Sets the widths of the named columns, whole px within the limits. With
    * nothing to keep them they stay until the screen is closed.
@@ -310,12 +313,18 @@ export function useSession<T>(initial: T): Session<T> {
 /**
  * The choice of one table out of what a writer keeps. `offered` is a stable
  * value: the columns are computed again with another one. `session` holds the
- * widths nothing keeps; its owner says how long they live.
+ * widths nothing keeps; its owner says how long they live. `usualLook` is the
+ * look of a table of this kind nobody has changed.
  */
 export function useTableChoice(
   offered: OfferedColumns,
   { state, now, problem, change, save }: ChoiceWriter<TableChoice>,
-  { shown: session, now: sessionNow, set: keepInSession }: Session<ColumnWidths>
+  {
+    shown: session,
+    now: sessionNow,
+    set: keepInSession,
+  }: Session<ColumnWidths>,
+  usualLook: TableLook
 ): ListChoice {
   // За змістом, а не за посиланням: зміна вигляду чи ширини й прочитане тіло
   // дають новий масив, а ті самі колонки не мають малювати рядків наново.
@@ -370,6 +379,7 @@ export function useTableChoice(
   return {
     columns,
     widths,
+    look: shownLook(usualLook, state?.look),
     setWidths,
     problem:
       problem?.kind === "damaged"
@@ -440,5 +450,6 @@ export const useListChoice = (
     offered,
     useChoiceWriter(choice, LIST_FORM),
     // Поверх вибору, доки список відкрито.
-    useSession(NO_WIDTHS)
+    useSession(NO_WIDTHS),
+    LIST_LOOK
   )

@@ -11,6 +11,12 @@ function seenPart(area: HTMLElement | null, panel: HTMLElement | null) {
   return edge <= left ? undefined : { left, right, end: Math.min(right, edge) }
 }
 
+/** Скільки області ліворуч закриває закріплена колонка: те саме, що для фокуса. */
+const pinnedWidth = (area: HTMLElement): number =>
+  Number.parseFloat(
+    getComputedStyle(area).getPropertyValue("scroll-padding-left")
+  ) || 0
+
 const isMotionless = () =>
   window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
 
@@ -57,16 +63,19 @@ export function useTableCover(
   return (name) => {
     const node = area()
     const seen = hasColumns ? seenPart(node, panelOf()) : undefined
-    const cell = [
+    const cells = [
       ...(node?.querySelectorAll<HTMLElement>("[data-column]") ?? []),
-    ].find((one) => one.dataset.column === name)
+    ]
+    const cell = cells.find((one) => one.dataset.column === name)
     if (node === null || seen === undefined || cell === undefined) return
     const { left, right } = cell.getBoundingClientRect()
+    // Закріплену видно завжди; решту — лише праворуч від неї.
+    const start = seen.left + (cell === cells[0] ? 0 : pinnedWidth(node))
     const by =
       right > seen.end
         ? // Ширша за видиме стає своїм початком.
-          Math.min(right - seen.end, left - seen.left)
-        : Math.min(left - seen.left, 0)
+          Math.min(right - seen.end, left - start)
+        : Math.min(left - start, 0)
     if (by === 0) return
     node.scrollTo?.({
       left: node.scrollLeft + by,

@@ -692,6 +692,18 @@ describe("the settings window of a list", () => {
       expect(room(o.container)).toBe("")
     })
 
+    it("a new column wider than what is seen starts after the pinned one, not under it", async () => {
+      const scrolled = layout(700)
+      const o = await mount(chosen(id("title")))
+      o.container
+        .querySelector<HTMLElement>("[data-scroll]")!
+        .style.setProperty("scroll-padding-left", "374px")
+      await o.open()
+      await o.toggle("status")
+      // Початок колонки — на 600, закріплена кінчається на 574.
+      expect(scrolled()).toEqual([{ left: 26, behavior: "smooth" }])
+    })
+
     it("a table covered whole gets no room and is not scrolled", async () => {
       const scrolled = layout(0)
       const o = await mount(chosen(id("title")))
@@ -788,6 +800,22 @@ describe("the widths a person set", () => {
       expect(o.stored()).toStrictEqual([kept({ look })])
     }
   )
+
+  it.each([
+    [
+      "the usual one of a list; no density of its own — the general one acts",
+      undefined,
+      { stripes: false, lines: false, pinned: true },
+    ],
+    [
+      "the choice over the usual one",
+      { stripes: true, pinned: false, dense: false },
+      { stripes: true, lines: false, pinned: false, dense: false },
+    ],
+  ])("the look is %s", async (_, look, shown) => {
+    const o = await mountHook(kept({ widths: { [id("title")]: 300 }, look }))
+    expect(o.now().look).toStrictEqual(shown)
+  })
 
   it("what this build does not know and a hidden column stay in the body", async () => {
     const widths = { "gone#column": 150, [id("status")]: 200 }

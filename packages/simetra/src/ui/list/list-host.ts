@@ -924,6 +924,7 @@ function ListScreen(
       titleOf,
       widths: chosen.widths,
       setWidths: chosen.setWidths,
+      look: chosen.look,
       textOf,
       signsOf,
       fit,

@@ -54,7 +54,7 @@ export interface EnteredColumns {
 /** The columns of one table of a section and their widths. */
 export interface SectionColumns extends Pick<
   ListChoice,
-  "widths" | "setWidths" | "edit" | "problem"
+  "widths" | "setWidths" | "look" | "edit" | "problem"
 > {
   /** Every column the form names, in its order. */
   readonly offered: readonly FieldColumn[]
@@ -167,6 +167,7 @@ export function useSectionColumns(
   return {
     widths: choice.widths,
     setWidths: choice.setWidths,
+    look: choice.look,
     edit: choice.edit,
     problem: choice.problem,
     ...{ offered, chosen, shown, editable, required },

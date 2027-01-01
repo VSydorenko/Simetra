@@ -25,6 +25,7 @@ import type { FieldColumn } from "../../fields"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import type { ColumnWidths, SaveTime } from "../list-choice"
 import { ListTable } from "../list-table"
+import type { TableLook } from "../table-look"
 import { narrowLines, tableRow, type TableRowData } from "../table-row"
 
 beforeAll(() => {
@@ -146,7 +147,15 @@ describe("ширина колонок", () => {
   const saved = vi.fn<(widths: ColumnWidths, when: SaveTime) => void>()
   const commits = vi.fn()
 
-  function Table({ stored = {} }: { stored?: ColumnWidths }) {
+  function Table({
+    stored = {},
+    look,
+    columns: shown = columns,
+  }: {
+    stored?: ColumnWidths
+    look?: TableLook
+    columns?: readonly FieldColumn[]
+  }) {
     const grid = useRef<HTMLDivElement>(null)
     const fit = useRef<(() => void) | null>(null)
     const [widths, setWidths] = useState(stored)
@@ -158,7 +167,8 @@ describe("ширина колонок", () => {
         Profiler,
         { id: "table", onRender: commits },
         createElement(ListTable<TableRowData>, {
-          ...{ grid, fit, labelledBy: "title", columns, lead: title },
+          ...{ grid, fit, labelledBy: "title", columns: shown, lead: title },
+          look,
           ...{ hasEnd: true, order: [], onSort, status: "ready" },
           ...{ contentKey: "one", empty: null, size: "fixed", rows },
           titleOf: ({ name }) => name,
@@ -172,8 +182,8 @@ describe("ширина колонок", () => {
           setVisibleRange: () => {},
           renderRow: (row, index) =>
             tableRow({
-              ...{ row, index, columns, lead: title },
-              lines: narrowLines(row.values, columns, {
+              ...{ row, index, columns: shown, lead: title },
+              lines: narrowLines(row.values, shown, {
                 ...{ lead: title, hasEnd: true },
               }),
               catalog: catalogIndex([task, org, ...OBJECTS.slice(2)]),
@@ -266,6 +276,57 @@ describe("ширина колонок", () => {
       ".simetra-virtual__header, .simetra-virtual__rows"
     ))
       expect(one.style.minWidth).toContain(reads)
+  })
+
+  it("вигляд — на сітці: кожна його зміна лишає ті самі рядки й клітинки", () => {
+    const look = { stripes: false, lines: false, pinned: false }
+    const { rerender, container } = render(createElement(Table, { look }))
+    const grid = screen.getByRole("grid")
+    const seen = () =>
+      ["stripes", "lines", "pinned", "density"].map((name) =>
+        grid.getAttribute(`data-${name}`)
+      )
+    const nodes = () => [...container.querySelectorAll("*")]
+    expect(seen()).toEqual([null, null, null, null])
+    const before = nodes()
+    expect(before.length).toBeGreaterThan(50)
+    for (const [next, attributes] of [
+      [{ ...look, stripes: true }, ["", null, null, null]],
+      [{ ...look, lines: true }, [null, "", null, null]],
+      [{ ...look, pinned: true }, [null, null, "", null]],
+      [{ ...look, dense: true }, [null, null, null, "compact"]],
+      [{ ...look, dense: false }, [null, null, null, "comfortable"]],
+    ] as const) {
+      rerender(createElement(Table, { look: next }))
+      expect(seen()).toEqual(attributes)
+      const now = nodes()
+      expect(now.length).toBe(before.length)
+      expect(now.every((node, at) => node === before[at])).toBe(true)
+    }
+  })
+
+  it("без вибору закріплено першу; її каже місце, а не головна колонка", () => {
+    const pinned = () =>
+      screen.getByRole("grid").style.getPropertyValue("--spacing-table-pinned")
+    const { rerender } = render(createElement(Table, {}))
+    expect(screen.getByRole("grid").hasAttribute("data-pinned")).toBe(true)
+    expect(pinned()).toContain("--column-width-title,")
+    rerender(createElement(Table, { columns: [sum, title] }))
+    expect(pinned()).toContain("--column-width-sum,")
+  })
+
+  it("тінь закріпленої — лише після зсуву: його каже область прокрутки", () => {
+    render(createElement(Table, {}))
+    const area = document.querySelector<HTMLElement>("[data-scroll]")!
+    expect(area.hasAttribute("data-moved")).toBe(false)
+    const scrollTo = (left: number) => {
+      area.scrollLeft = left
+      fireEvent.scroll(area)
+    }
+    scrollTo(40)
+    expect(area.hasAttribute("data-moved")).toBe(true)
+    scrollTo(0)
+    expect(area.hasAttribute("data-moved")).toBe(false)
   })
 
   it("після назви стоїть її ручка; назва шапки її підпису не бере", () => {

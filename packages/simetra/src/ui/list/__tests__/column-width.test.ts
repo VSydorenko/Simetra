@@ -77,6 +77,16 @@ describe("ширина колонки", () => {
     expect(variables(sum)).toEqual(["var(--spacing-column-number)"])
   })
 
+  it("ширину чисел теж може дати таблиця, решти вона не міняє", () => {
+    const own = { numberWidth: "var(--own)" }
+    expect(Object.values(columnVariables([sum], {}, undefined, own))).toEqual([
+      "var(--own)",
+    ])
+    expect(Object.values(columnVariables([title], {}, undefined, own))).toEqual(
+      ["var(--spacing-column-text)"]
+    )
+  })
+
   it("посилання не в головній колонці лишається звичайним", () => {
     expect(columnWidth(good)).toBe(
       "var(--column-width-good, var(--spacing-column-text))"

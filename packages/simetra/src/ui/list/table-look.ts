@@ -1,0 +1,60 @@
+import type { UIEvent } from "react"
+import type { TableChoice } from "simetra/model"
+
+/** How a table looks: the choice of the person over the usual look of its kind. */
+export interface TableLook {
+  /** Every second row has a background of its own. */
+  readonly stripes: boolean
+  /** Lines between the columns. */
+  readonly lines: boolean
+  /** The first column stays when the rest scroll sideways. */
+  readonly pinned: boolean
+  /** `undefined` — the person has not chosen: the density of all tables acts. */
+  readonly dense?: boolean | undefined
+}
+
+/** The usual look of a list and of a register. */
+export const LIST_LOOK: TableLook = {
+  stripes: false,
+  lines: false,
+  pinned: true,
+}
+
+/** The usual look of the table of a section. */
+export const SECTION_LOOK: TableLook = {
+  stripes: true,
+  lines: true,
+  pinned: false,
+}
+
+/** The look of a table: what the person has not touched is usual. */
+export const shownLook = (
+  usual: TableLook,
+  chosen: TableChoice["look"]
+): TableLook => ({ ...usual, ...chosen })
+
+/** The CSS variable with the width of the first column: as much is always covered. */
+export const PINNED = "--spacing-table-pinned"
+
+/** The attributes of the table `styles.css` draws the look by. */
+// На таблиці, а не на рядках: зміна вигляду не чіпає ні рядка, ні поля в ньому.
+export const lookAttributes = ({
+  stripes,
+  lines,
+  pinned,
+}: Omit<TableLook, "dense">) => ({
+  "data-stripes": stripes ? "" : undefined,
+  "data-lines": lines ? "" : undefined,
+  "data-pinned": pinned ? "" : undefined,
+})
+
+/** `data-moved` on a scroll area: something of the table is under the pinned column. */
+// Прямо в DOM: прокрутка вбік нічого не малює наново.
+export const markMoved = (area: Element): void => {
+  area.toggleAttribute("data-moved", area.scrollLeft > 0)
+}
+
+/** {@link markMoved} for a scroll area that is not a list. */
+export const MARKS_MOVED = {
+  onScroll: (event: UIEvent) => markMoved(event.currentTarget),
+}
