@@ -1275,7 +1275,7 @@ describe("CommandRuntime.readParts", () => {
       expect(items).toEqual([ok(valueOf(OTHER)), fail(NARROW)])
     })
 
-    it("so does the spent time budget, and the read beside keeps its error", async () => {
+    it("a budget spent before their statements says nothing about the condition", async () => {
       vi.useFakeTimers()
       try {
         const { runtime } = await setup(
@@ -1287,7 +1287,44 @@ describe("CommandRuntime.readParts", () => {
           { catalog: foreignCatalog }
         )
         const { items } = await runtime.readParts(session, [page, card(OTHER)])
+        expect(items).toEqual([fail(TIMEOUT), fail(TIMEOUT)])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    // Власний оператор сторінки пішов і з'їв час: `include` уже не встиг.
+    it("a budget spent by the page itself, over on its include, says to narrow", async () => {
+      vi.useFakeTimers()
+      try {
+        const { db, runtime } = await setup(
+          (text, params) => {
+            if (!text.includes('"public"."link"')) return answers(text, params)
+            vi.advanceTimersByTime(20_000)
+            return {
+              rows: [
+                {
+                  row: JSON.stringify({ id: ID, version: 1, region_id: R1 }),
+                  cells: JSON.stringify({
+                    values: { "region.code": "N" },
+                    hidden: { "region.code": false },
+                  }),
+                },
+              ],
+            }
+          },
+          { catalog: foreignCatalog }
+        )
+        const { items } = await runtime.readParts(session, [
+          { ...page, query: { ...page.query, include: ["region"] } },
+          card(OTHER),
+        ] as ReadPart[])
         expect(items).toEqual([fail(NARROW), fail(TIMEOUT)])
+        expect(
+          db.calls.filter(
+            (c) => "text" in c && c.text.includes('"region"."id"')
+          )
+        ).toEqual([])
       } finally {
         vi.useRealTimers()
       }
