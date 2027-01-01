@@ -95,7 +95,8 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
   const widthAt = ({ startWidth, startX }: Drag, x: number) =>
     clamp(startWidth + x - startX)
 
-  useLayoutEffect(() => say(width ?? measured()), [width])
+  // Схована шапка вузького вигляду ширини не має, і нуль був би неправдою.
+  useLayoutEffect(() => say(width ?? (measured() || null)), [width])
 
   // Зникнення посеред руху — теж обрив: слухач вікна, кадр і клас body пережили б ручку.
   const leave = useRef(abort)
