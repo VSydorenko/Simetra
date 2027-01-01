@@ -247,7 +247,7 @@ const nodesOf = (filter: ObjectFilter): number =>
  * directions and every pattern of states of the cursor row: a value, NULL and,
  * for a `foreign` field, hidden. The window checks a user filter against this
  * worst case, so a page never fails on the server for the cursor it happens to
- * hold (spec §6.4). Assumes every column nullable, so it bounds the tree of any
+ * hold (`docs/architecture/client-data.md` «Публічний API читання»). Assumes every column nullable, so it bounds the tree of any
  * nullability. `orderBy` is the query order without the key.
  */
 export function keysetNodesMax(
