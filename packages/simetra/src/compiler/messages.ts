@@ -3822,6 +3822,27 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `The temporary Postgres server for the copy of the target did not start: ${p.exitCode === undefined ? `it accepted no connection in ${p.seconds} s` : `its container ended with exit code ${p.exitCode}`}`,
     hint: `Nothing was written, and the container is removed. The usual cause is a lack of disk space or memory for Docker: check them with \`docker system df\` and \`docker info\`, free some, then rehearse again${OWN_COPY_HINT}`,
   },
+  "apply.copy-address-parameter": {
+    message: (p) =>
+      `The address of the target has the parameter ${p.parameter}, which the snapshot for the copy cannot pass on: it takes only parameters whose effect on pg_dump is known`,
+    hint: (p) =>
+      `Nothing was written and no connection was opened. Remove ${p.parameter} from the address for the rehearsal${OWN_COPY_HINT}`,
+  },
+  "apply.copy-pooler": {
+    message: () =>
+      "The address of the target leads to a transaction-mode pooler: statements of one connection ran in different server processes. The snapshot for the copy needs a direct or session-mode connection, because the session settings of pg_dump would stay on a server connection that the working application takes next",
+    hint: `Nothing was written and pg_dump did not run. Use the direct address of the database, or the session-mode port of the pooler, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-target-unsupported": {
+    message: (p) =>
+      `The temporary Postgres server cannot stand in for the target: ${p.extension === undefined ? `it differs in ${p.facts}` : `its image has no extension ${p.extension} of version ${p.version}`}. A copy must have the same server facts and extensions, or the rehearsal proves nothing about the target`,
+    hint: "Nothing was written, and the temporary server is removed. Make a copy yourself on a server like the target and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
+  },
+  "apply.copy-snapshot-failed": {
+    message: (p) =>
+      `The copy of the target failed at the step "${p.step}"${p.seconds === undefined ? "" : `: the target sent no data for ${p.seconds} s`}${p.sqlstate === undefined ? "" : `, SQLSTATE ${p.sqlstate}`}${p.object === undefined ? "" : `, object ${p.object}`}. The text of the tool is withheld, because it can hold values of rows`,
+    hint: `Nothing was written to the target, and the copy is removed. Check that the role of the plan may read the named object and every table of the database, and that no object of the application depends on a table of the identity provider other than its user table, then rehearse again${OWN_COPY_HINT}`,
+  },
   "apply.temp-name-taken": {
     message: (p) =>
       `The name ${p.name} the apply needs inside its transaction is already taken. Nothing was written`,
