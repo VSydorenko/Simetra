@@ -467,7 +467,8 @@ esac`)
     await delay(500)
     const reason = new Error("the call was cancelled")
     abort.abort(reason)
-    expect(await ended).toBe(reason)
+    // Раніше, ніж команда скінчилася б сама
+    expect(await Promise.race([ended, delay(10_000, "running")])).toBe(reason)
     await expectGone(attempt, volume)
   })
 
