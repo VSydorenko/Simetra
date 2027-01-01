@@ -752,6 +752,163 @@ it("applies what the copy showed: consent, a new defect, a full copy, the same r
   })
 }, 300_000)
 
+// Судить лише звірка: сторожа двигуна для номера немає, а кроків групи — теж
+it("checks a table that keeps its name and every column", async () => {
+  const before = await compiled({
+    ...common,
+    [ct("Item")]: old(7604, "Item", "item", [
+      col(1, "description", "description", string(30)),
+      col(5, "code", "code", string(3)),
+    ]),
+  })
+  const after = await compiled({
+    ...common,
+    "numerators/Own/Own.meta.json": numbered(7613, "Own"),
+    [cat("Item")]: catalog("Item", {
+      id: uuid(7604),
+      physicalName: "item",
+      kindLabel: "item",
+      scope: "none",
+      numerator: { kind: "Numerator", name: "Own" },
+      descriptionLength: 30,
+    }),
+  })
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    const artifact = fromFile(
+      await planGroup(url, after, [
+        moved("item", { id: "id", description: "description", code: "code" }),
+      ])
+    )
+    expect(artifact.group).not.toBeNull()
+    expect(artifact.steps.filter((s) => s.origin === "group")).toEqual([])
+    const empty = await rehearseGroup(url, artifact, after)
+    if (empty.status !== "rolledBack") throw new Error(JSON.stringify(empty))
+    expect(empty.rows!.notChecked).toEqual([{ schema: "app", table: "item" }])
+
+    await query(
+      url,
+      `insert into app.item (id, description, code) values ('${u(1)}', 'a', '001')`
+    )
+    const report = reportOf(artifact, await rehearseGroup(url, artifact, after))
+    // Після 999 лічильник не вміститься, і новий запис не створиться
+    await query(url, "update app.item set code = '999'")
+    for (const outcome of [
+      await rehearseGroup(url, artifact, after),
+      await applyGroup(url, artifact, after, { report }),
+    ])
+      expect(outcome).toMatchObject({
+        status: "refused",
+        diagnostics: [
+          {
+            code: "apply.promotion-rows",
+            params: { items: "violation app.item (code): 1" },
+          },
+        ],
+      })
+  })
+}, 300_000)
+
+it("moves a composite key of a domain the same plan drops", async () => {
+  const before = await compiled({
+    ...common,
+    "sql/app/old.sql":
+      "CREATE DOMAIN app.zone_key AS text;\nCREATE DOMAIN app.mark AS character(4);",
+    [ct("Rate")]: customTable("Rate", {
+      id: uuid(7606),
+      physicalName: "rates",
+      kindLabel: "rate",
+      scope: "none",
+      columns: [
+        col(1, "area", "area", {
+          type: "Raw",
+          pgType: "app.zone_key",
+          notNull: true,
+        }),
+        col(2, "part", "part", { type: "Integer", notNull: true }),
+        col(3, "mark", "mark", { type: "Raw", pgType: "app.mark" }),
+      ],
+      primaryKey: { name: "rates_pkey", columns: ["area", "part"] },
+    }),
+  })
+  const after = await compiled({
+    ...common,
+    "information-registers/Rate/Rate.meta.json": {
+      id: uuid(7606),
+      kind: "InformationRegister",
+      name: "Rate",
+      physicalName: "rate",
+      kindLabel: "rate",
+      scope: "none",
+      dimensions: [
+        col(4, "zone", "zone", string(9)),
+        col(5, "position", "position", { type: "Integer" }),
+      ],
+      resources: [col(6, "mark", "mark", string(3))],
+    },
+  })
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
+    await query(
+      url,
+      "insert into app.rates values ('a', 1, 'abcd'), ('a', 2, 'ab')"
+    )
+    const artifact = fromFile(
+      await planGroup(url, after, [
+        moved("rates", { zone: "area", position: "part + 0", mark: "mark" }),
+      ])
+    )
+    expect(
+      artifact.steps.filter((s) => s.sql.startsWith("DROP DOMAIN"))
+    ).toHaveLength(2)
+    const rehearsed = await rehearseGroup(url, artifact, after)
+    const report = reportOf(artifact, rehearsed)
+    if (rehearsed.status !== "rolledBack") throw new Error(rehearsed.status)
+    // Втрачено лише справді обрізане: базовий тип довжини не має
+    expect(rehearsed.rows!.findings).toMatchObject([
+      {
+        kind: "loss",
+        columns: ["mark"],
+        rows: 1,
+        examples: [{ key: { area: "a", part: 1 }, was: { mark: "abcd" } }],
+      },
+    ])
+    // Одна частина ключа та сама, друга — ні: це вже інший рядок
+    expect(
+      (
+        await rehearseGroup(
+          url,
+          artifact,
+          after,
+          tampering(
+            "update app.rate set simetra_old_part = 9 where simetra_old_part = 2"
+          )
+        )
+      ).diagnostics
+    ).toMatchObject([
+      {
+        code: "apply.preservation-failed",
+        params: { rows: "2 → 2", lost: 1, added: 1 },
+      },
+    ])
+    expect(
+      await applyGroup(url, artifact, after, {
+        report,
+        allow: [...artifact.requiredPermissions, "loss:app.rates.mark"],
+      })
+    ).toMatchObject({ status: "committed", diagnostics: [] })
+    expect(
+      await query(
+        url,
+        "select zone, position, mark, simetra_old_mark as old from app.rate order by position"
+      )
+    ).toEqual([
+      { zone: "a", position: 1, mark: "abc", old: "abcd" },
+      { zone: "a", position: 2, mark: "ab", old: "ab  " },
+    ])
+  })
+}, 300_000)
+
 /**
  * Ціна звірки: рядки тимчасової таблиці планувальник оцінює без статистики, а
  * звірка йде під замками застосування. Посилання й скоуп обидва обчислені —

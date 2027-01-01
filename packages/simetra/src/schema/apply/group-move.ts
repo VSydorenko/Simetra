@@ -890,6 +890,16 @@ export function missingJoin(j: GroupJoin): string {
 }
 
 /**
+ * Колонка старого ключа для тимчасової таблиці. Домен там не лишається: колонка
+ * його типу не дала б плану цей домен зняти.
+ */
+export function keyValue(t: GroupTable, column: string, alias: string): string {
+  const value = `${alias}.${quoteIdent(column)}`
+  const held = t.deferred.find((c) => c.from === column)
+  return held?.releases.domain === undefined ? value : `${value}::${held.type}`
+}
+
+/**
  * Значення таблиці — у старих назвах: ключ `k<n>`, приведене `v<n>`, а для
  * звірки рядків (спека промоції §8.2) ще вираз у власному типі `r<n>`, ключ
  * з'єднання без рядка `j<n>` і `u` — значення, що не вміщаються: їх називає
@@ -898,11 +908,13 @@ export function missingJoin(j: GroupJoin): string {
 export const valuesSql = (t: GroupTable): string =>
   `SELECT ${[
     ...t.key.map(
-      (c, i) => `${quoteIdent(t.from)}.${quoteIdent(c)} AS k${i + 1}`
+      (c, i) => `${keyValue(t, c, quoteIdent(t.from))} AS k${i + 1}`
     ),
     ...t.computed.map((c, i) => `${castExpression(c)} AS v${i + 1}`),
     ...t.computed.flatMap((c, i) =>
-      c.own === undefined ? [] : [`${wrapped(c.expression)} AS r${i + 1}`]
+      c.own === undefined
+        ? []
+        : [`${wrapped(c.expression)}::${c.own.type} AS r${i + 1}`]
     ),
     ...t.joins.map((j, i) => `${missingJoin(j)} AS j${i + 1}`),
     "NULL::pg_catalog.jsonb AS u",

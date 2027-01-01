@@ -1,6 +1,7 @@
 import { quoteIdent } from "simetra/model"
 import {
   fillTable,
+  keyValue,
   qualified,
   writtenTables,
   type GroupMove,
@@ -52,7 +53,7 @@ export function keptRows(move: GroupMove, values: boolean): KeptRows[] {
     const staying = stayingColumns(t)
     const now = qualified(t.schema, t.to)
     const columns = [
-      ...t.key.map((c, k) => `t.${quoteIdent(c)} AS k${k + 1}`),
+      ...t.key.map((c, k) => `${keyValue(t, c, "t")} AS k${k + 1}`),
       ...(values
         ? staying.map(
             (c, k) => `t.${quoteIdent(c.from)}::pg_catalog.text AS o${k + 1}`

@@ -177,7 +177,7 @@ describe("computed values", () => {
   it("the query for a person holds the computation instead of the temporary table", () => {
     const { checks } = build({})
     const computed =
-      "(\nSELECT items.id AS k1, ((\nn::numeric\n)::integer) AS v1, (\nn::numeric\n) AS r1, NULL::pg_catalog.jsonb AS u FROM app.items AS items\n)"
+      "(\nSELECT items.id AS k1, ((\nn::numeric\n)::integer) AS v1, (\nn::numeric\n)::numeric AS r1, NULL::pg_catalog.jsonb AS u FROM app.items AS items\n)"
     expect(checks[0]!.rest).toBe(
       checks[0]!.sql.replace("pg_temp.simetra_fill_1", computed)
     )
