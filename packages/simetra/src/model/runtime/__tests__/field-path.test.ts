@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { CatalogEntryAttribute } from "../catalog"
 import { reportFields } from "../catalog-report"
-import { listField } from "../field-path"
+import { foreignFields, listField } from "../field-path"
 import { catalogEntryAttribute } from "./entries"
 
 // Шлях поля через посилання: один суд списку й звіту (спека динамічних списків §5.1).
@@ -267,5 +267,46 @@ describe("a field of a list", () => {
   it("one form is not the other", () => {
     expect(wire("client.title")).toEqual({ refused: "unknown" })
     expect(logical(way(ID.client, ID.title))).toEqual({ refused: "unknown" })
+  })
+})
+
+describe("the fields through references of one read", () => {
+  const isForeign = (name: string) => name.includes("/")
+  it("each once, at its first place, from the order and every leaf", () => {
+    expect([
+      ...foreignFields(
+        {
+          orderBy: [
+            { attribute: "total", direction: "asc" },
+            { attribute: "a/b", direction: "asc" },
+          ],
+          where: {
+            and: [
+              { attribute: "a/b", op: "isNull" },
+              { attribute: "number", op: "eq", value: 1 },
+              {
+                or: [
+                  { not: { attribute: "a/c", op: "isHidden" } },
+                  { attribute: "a/d", op: "eq", value: 1 },
+                ],
+              },
+            ],
+          },
+        },
+        isForeign
+      ),
+    ]).toEqual([
+      ["a/b", "orderBy.1.attribute"],
+      ["a/c", "where.and.2.or.0.not.attribute"],
+      ["a/d", "where.and.2.or.1.attribute"],
+    ])
+  })
+
+  it("a condition of one leaf and no query at all", () => {
+    const where = { attribute: "a/b", op: "isNull" as const }
+    expect([...foreignFields({ where }, isForeign)]).toEqual([
+      ["a/b", "where.attribute"],
+    ])
+    expect(foreignFields({}, isForeign).size).toBe(0)
   })
 })

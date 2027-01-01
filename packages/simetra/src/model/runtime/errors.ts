@@ -149,6 +149,13 @@ export const LIMIT_REASONS = {
   payloadTooLarge: "payload-too-large",
   /** A response over `RESPONSE_BUDGET_BYTES` that cannot be cut. */
   responseTooLarge: "response-too-large",
+  /**
+   * A read of a list whose order or condition names a field through references
+   * did not fit the time of a statement (`command.timeout`): such a read joins
+   * and sorts every row under the condition. Narrow the condition, or order by a
+   * field of the object itself. The client does not repeat the read by itself.
+   */
+  narrowFilter: "narrow-filter",
   /** The session changed between the client's request and the server. */
   sessionChanged: "session-changed",
   /** A request from an origin the handler does not accept. */

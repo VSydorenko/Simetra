@@ -1,6 +1,8 @@
+import { conditionLeaves } from "../kinds/presentation"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { CatalogEntryAttribute } from "./catalog-attribute"
 import { attributeGroupable } from "./filter-operators"
+import type { ObjectFilter, OrderBy } from "./read"
 import { REPORT_PATH_MAX, reportPathNames } from "./report"
 
 /*
@@ -208,4 +210,29 @@ export function listField<A extends CatalogEntryAttribute>(
     ),
     targets: chain.flatMap((one) => pathTarget(one) ?? []),
   }
+}
+
+/**
+ * The different fields through references that the order and the condition of one
+ * read name, each with the path of its first place in the query: `orderBy.0.attribute`,
+ * `where.and.1.attribute`. A field named several times counts once. `isForeign`
+ * tells such a field from a column of the object. The bound is
+ * `READ_FOREIGN_FIELDS_MAX`.
+ */
+export function foreignFields(
+  { orderBy = [], where }: { orderBy?: OrderBy; where?: ObjectFilter },
+  isForeign: (attribute: string) => boolean
+): ReadonlyMap<string, string> {
+  const places = [
+    ...orderBy.map(({ attribute }, i) => [attribute, `orderBy.${i}`] as const),
+    ...(where === undefined ? [] : conditionLeaves(where, "where")).map(
+      ({ leaf, pointer }) =>
+        [leaf.attribute, pointer.replaceAll("/", ".")] as const
+    ),
+  ]
+  const found = new Map<string, string>()
+  for (const [attribute, at] of places)
+    if (!found.has(attribute) && isForeign(attribute))
+      found.set(attribute, `${at}.attribute`)
+  return found
 }

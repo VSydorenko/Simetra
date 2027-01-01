@@ -853,6 +853,16 @@ export const READ_BATCH_MAX = 16
  * before the database.
  */
 export const READ_BATCH_STATEMENTS_MAX = 32
+/**
+ * Upper bound of different fields through references that the order and the
+ * condition of one read name together; {@link foreignFields} counts them.
+ */
+export const READ_FOREIGN_FIELDS_MAX = 16
+/**
+ * Upper bound of reads of one `read` request whose order or condition names a
+ * field through references: a list and its count.
+ */
+export const READ_BATCH_FOREIGN_MAX = 2
 
 /** The row version epoch of a database: 64 lowercase hex (a hash). */
 export const versionEpochSchema = z.string().regex(/^[0-9a-f]{64}$/)
