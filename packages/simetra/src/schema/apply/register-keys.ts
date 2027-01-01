@@ -84,6 +84,11 @@ export interface RegisterTarget {
     table: (t: Table) => Table
     column: (t: Table, column: string) => string
   }
+  /**
+   * `tableKey` таблиць, чиї рядки судить звірка групи (спека промоції §8.2):
+   * план їх не лічить, а сторожі перед обмеженням лишаються.
+   */
+  judged?: ReadonlySet<string>
 }
 
 /**
@@ -110,7 +115,12 @@ export function withRegisterChecks(
           table: relation(p.names.table(check.check.table)),
           ...(live === undefined ? {} : { show: registerRowsSql(live) }),
         }
-        if (live !== undefined) countable.push({ ...live, target })
+        const { schema, name } = check.check.table
+        if (
+          live !== undefined &&
+          p.judged?.has(tableKey(schema, name)) !== true
+        )
+          countable.push({ ...live, target })
         return { ...check.check, target }
       })
     return checks.length === 0 ? step : { ...step, registers: checks }

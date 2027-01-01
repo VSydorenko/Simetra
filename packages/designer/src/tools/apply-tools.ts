@@ -17,6 +17,7 @@ import { PLATFORM_VERSION } from "simetra/model"
 import {
   buildPlan,
   checkPermissions,
+  DATA_SETTINGS,
   DRIFT_PERMISSION,
   PERMISSION_KINDS,
   checkOwnerAttributes,
@@ -25,10 +26,13 @@ import {
   desiredForApply,
   executePlan,
   FINGERPRINT_VERSION,
+  LOSS_KINDS,
+  lossItems,
   parsePlan,
   parseRehearsal,
   planFileName,
   rehearsalFileName,
+  rehearsalRefusals,
   rehearsalReport,
   serializePlan,
   serializeRehearsal,
@@ -39,6 +43,7 @@ import {
   type DriftReport,
   type EngineDiagnostic,
   type EngineIdentity,
+  type EngineSetting,
   type ExecuteOutcome,
   type ImplicitLock,
   type PermissionItem,
@@ -49,6 +54,9 @@ import {
   type PromotionSection,
   type RehearsalReport,
   type RightsOrphans,
+  type RowCheck,
+  type RowCount,
+  type RowFindings,
   type TableLock,
   readApplyState,
   readShadowEnvironment,
@@ -133,6 +141,17 @@ export interface PlanData {
   rightsOrphans: RightsOrphans
   deferredColumns: PlanDeferredColumn[]
   /**
+   * Звірка рядків таблиць, які план переносить (спека промоції §8.2); поле є
+   * лише з ними. `query` — у назвах цілі, його людина виконує сама.
+   */
+  rowChecks?: {
+    /** Налаштування, під якими запити дають той самий список, що й звірка. */
+    settings: readonly EngineSetting[]
+    checks: (Omit<RowCheck, "data" | "sql" | "rest"> & {
+      query: string | null
+    })[]
+  }
+  /**
    * Чи стартують після застосування хости з каталогом попереднього
    * застосування (ADR-0159): оператор бачить це до `apply`.
    */
@@ -161,8 +180,30 @@ type ApplyRun =
   | { shadowFailed: EngineDiagnostic[] }
   | { rolesRefused: EngineDiagnostic[] }
 
+/** Вада рядків разом із запитом решти в назвах цілі. */
+export type ApplyRowFinding = RowFindings["findings"][number] & {
+  /** `null` — «не вміщається»: вираз падає на першому такому рядку. */
+  query: string | null
+}
+
+/**
+ * Список звірки репетиції групи (спека промоції §8.2). Єдине місце виводу, де
+ * є значення й ключі рядків.
+ */
+export interface ApplyRows {
+  notChecked: RowFindings["notChecked"]
+  findings: ApplyRowFinding[]
+  /** Скільки таблиць групи мали рядки, тобто були перевірені. */
+  checked: number
+  /** Налаштування, під якими запити дають той самий список, що й звірка. */
+  settings: readonly EngineSetting[]
+  /** Пункти, яких попросить застосування: самого плану й `loss:`. */
+  allow: string[]
+}
+
 export interface ApplyData {
-  status: "committed" | "rolledBack"
+  /** `refused` і `failed` — лише репетиція, яку спинила звірка рядків. */
+  status: "committed" | "rolledBack" | "refused" | "failed"
   attempts: number
   /**
    * Звіт успішної репетиції в `plans/` відносно кореня проєкту; `null` —
@@ -177,6 +218,54 @@ export interface ApplyData {
   backfills: BackfillResult[]
   /** Звіт сумісності хостів застосованого плану — той, що показав `plan`. */
   hostCompatibility: PlanArtifact["hostCompatibility"]
+  /** Лише репетиція групи. */
+  rows?: ApplyRows
+  /** Лише застосування групи: погоджені втрати, без значень і ключів. */
+  losses?: RowCount[]
+}
+
+/** Довше значення старого рядка обрізається: у списку воно лише прикмета. */
+const SHOWN_VALUE_LENGTH = 120
+
+function shortened(value: unknown): unknown {
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  return text.length <= SHOWN_VALUE_LENGTH
+    ? value
+    : `${text.slice(0, SHOWN_VALUE_LENGTH)}… (truncated, ${text.length} characters)`
+}
+
+function applyRows(artifact: PlanArtifact, rows: RowFindings): ApplyRows {
+  const identity = (c: Omit<RowCount, "rows">): string =>
+    JSON.stringify([c.kind, c.schema, c.table, c.columns, c.rule ?? null])
+  const queries = new Map(
+    artifact.groupRows?.checks.map((c) => [
+      identity({ ...c, schema: c.table.schema, table: c.table.name }),
+      c.rest,
+    ])
+  )
+  const losses = rows.findings.filter((f) =>
+    (LOSS_KINDS as readonly string[]).includes(f.kind)
+  )
+  return {
+    notChecked: rows.notChecked,
+    // Звірка рядків буває лише в плану з групою
+    checked: artifact.group!.tables.length - rows.notChecked.length,
+    findings: rows.findings.map((f) => ({
+      ...f,
+      examples: f.examples.map(({ key, was }) => ({
+        key,
+        was: Object.fromEntries(
+          Object.entries(was).map(([name, value]) => [name, shortened(value)])
+        ),
+      })),
+      query: queries.get(identity(f)) ?? null,
+    })),
+    settings: DATA_SETTINGS,
+    allow: [
+      ...artifact.requiredPermissions,
+      ...lossItems(losses).map((i) => i.token),
+    ],
+  }
 }
 
 /**
@@ -267,6 +356,24 @@ function planData(
     plpgsqlCheck: artifact.plpgsqlCheck,
     rightsOrphans,
     deferredColumns: planDeferred(deferred),
+    ...(artifact.groupRows === null
+      ? {}
+      : {
+          rowChecks: {
+            settings: DATA_SETTINGS,
+            checks: artifact.groupRows.checks.map(
+              ({ kind, table, columns, rule, period, length, rest }) => ({
+                kind,
+                table,
+                columns,
+                ...(rule === undefined ? {} : { rule }),
+                ...(period === undefined ? {} : { period }),
+                ...(length === undefined ? {} : { length }),
+                query: rest,
+              })
+            ),
+          },
+        }),
     hostCompatibility: artifact.hostCompatibility,
   }
 }
@@ -501,6 +608,7 @@ const ALLOW_FORMS: Readonly<Record<PermissionKind, readonly string[]>> = {
   "update:": ["update:<schema>.<table>.<constraint>"],
   "remove:": ["remove:<schema>.<table>"],
   "repair:": ["repair:<schema>.<table>"],
+  "loss:": ["loss:<schema>.<table>.<column>"],
 }
 
 /**
@@ -515,7 +623,7 @@ const ALLOW_ITEM = new RegExp(
 export const applyTool = defineTool({
   name: "apply",
   description:
-    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A rehearsal also builds the desired shadow and proves the resulting state with the engine on the same connection, holding the plan's locks a little longer; a successful rehearsal writes its report to plans/<from>-<to>.rehearsal.json next to the plan. Needs the plan's hash; destructive and relaxing steps need `allow` by id, drift needs `drift`, a right wider than the target gives now and scopes left without a fullAccess holder need their access: item, and a promotion needs every item the plan lists and a valid report from a rehearsal on a copy of the target with data.",
+    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A rehearsal also builds the desired shadow and proves the resulting state with the engine on the same connection, holding the plan's locks a little longer; a successful rehearsal writes its report to plans/<from>-<to>.rehearsal.json next to the plan. Needs the plan's hash; destructive and relaxing steps need `allow` by id, drift needs `drift`, a right wider than the target gives now and scopes left without a fullAccess holder need their access: item, and a promotion needs every item the plan lists and a valid report from a rehearsal on a copy of the target with data. A table group needs it too, plus its `loss:` items.",
   input: z.strictObject({
     plan: z.string().min(1).meta({
       description:
@@ -588,22 +696,31 @@ export const applyTool = defineTool({
     const allow = input.allow ?? []
     // Пункти дозволу — з поля артефакту під хешем (платформна спека §6.6);
     // раннер перевіряє їх знову
-    const permissions = checkPermissions(
-      {
-        steps: artifact.steps,
-        drift: artifact.drift,
-        permissionItems: artifact.permissionItems,
-      },
-      allow
-    )
-    if (permissions.length > 0) return refusedWith(permissions.map(fromEngine))
+    const refusedPermissions = (loss: readonly PermissionItem[]) =>
+      checkPermissions(
+        {
+          steps: artifact.steps,
+          drift: artifact.drift,
+          permissionItems: [...artifact.permissionItems, ...loss],
+        },
+        allow
+      ).map(fromEngine)
+    // Застосування групи судиться пізніше: пункти `loss:` дає звіт
+    const groupApply = input.rehearse !== true && artifact.group !== null
+    if (!groupApply) {
+      const refusals = refusedPermissions([])
+      if (refusals.length > 0) return refusedWith(refusals)
+    }
 
-    // 6a. Звіт репетиції — лише застосування промоції (спека промоції
+    // 6a. Звіт репетиції — лише застосування промоції чи групи (спека промоції
     // §8), до підключення. Звіт іншого формату — «застарів, повтори
     // репетицію»: строгий тип його не пропустить. Чинність щодо плану,
     // сервера, ledger і таблиць звіряє раннер: він не довіряє інструменту
     let report: RehearsalReport | undefined
-    if (input.rehearse !== true && artifact.promotion !== null) {
+    if (
+      input.rehearse !== true &&
+      (artifact.promotion !== null || artifact.group !== null)
+    ) {
       const file = `${PLANS_DIR}/${rehearsalFileName(artifact.fromHash, artifact.toHash)}`
       const text = await readReport(root, file)
       if (text !== undefined) {
@@ -618,6 +735,15 @@ export const applyTool = defineTool({
           )
         report = parsed.report
       }
+    }
+
+    // 6b. Дозволи застосування групи — з кількостями звіту; без чинного звіту
+    // судити нічого, як і в раннері
+    if (groupApply) {
+      const stale = rehearsalRefusals(artifact, input.planHash, report)
+      if (stale.length > 0) return refusedWith(stale.map(fromEngine))
+      const refusals = refusedPermissions(lossItems(report!.losses))
+      if (refusals.length > 0) return refusedWith(refusals)
     }
 
     // 7. Лише тут відкривається пул, що може писати в ціль. Тайм-аути — лише
@@ -715,6 +841,10 @@ export const applyTool = defineTool({
       ...outcome.diagnostics,
     ].map(fromEngine)
     const ok = !hasErrors(diagnostics)
+    const judged =
+      outcome.status !== "committed" && outcome.rows !== undefined
+        ? { rows: applyRows(artifact, outcome.rows) }
+        : {}
     switch (outcome.status) {
       case "committed":
         return {
@@ -727,6 +857,7 @@ export const applyTool = defineTool({
             report: null,
             backfills: outcome.backfills ?? [],
             hostCompatibility: artifact.hostCompatibility,
+            ...(outcome.losses === undefined ? {} : { losses: outcome.losses }),
           },
         }
       // Звіт успішної репетиції — поруч із файлом плану (спека промоції
@@ -762,6 +893,7 @@ export const applyTool = defineTool({
               }
             }),
             hostCompatibility: artifact.hostCompatibility,
+            ...judged,
           },
           artifacts: ok
             ? [
@@ -775,12 +907,27 @@ export const applyTool = defineTool({
             : [],
         }
       }
+      // Відмова звірки — саме те, заради чого репетиція: список іде з нею
       case "refused":
       case "failed":
-        return refusedWith(diagnostics)
+        return {
+          ...refusedWith<ApplyData>(diagnostics),
+          ...(judged.rows === undefined
+            ? {}
+            : {
+                data: {
+                  status: outcome.status,
+                  attempts: outcome.attempts,
+                  report: null,
+                  backfills: [],
+                  hostCompatibility: artifact.hostCompatibility,
+                  ...judged,
+                },
+              }),
+        }
     }
   },
   present: {
-    text: (data, v) => renderApply(data, v.diagnostics, v.report),
+    text: (data, v) => renderApply(data, v.diagnostics, v.report, v.channel),
   },
 })

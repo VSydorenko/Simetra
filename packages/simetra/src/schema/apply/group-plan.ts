@@ -15,7 +15,8 @@ import {
   type GroupDescription,
   type GroupMove,
 } from "./group-move"
-import type { ApplyDatabase } from "./port"
+import { withOwnTypes } from "./group-rows"
+import { ApplyDbError, type ApplyDatabase } from "./port"
 import { groupDriftRefusal } from "./promotion"
 import { readDescendants, readWriteSession } from "./promotion/data"
 import { stepId, type PlanStep } from "./steps"
@@ -99,6 +100,7 @@ export const groupWrites = (move: GroupMove) => ({
       ].map((c) => JSON.stringify([t.schema, t.to, c.column]))
     )
   ),
+  rowsJudged: true as const,
 })
 
 /**
@@ -191,7 +193,23 @@ export async function readGroup(p: {
       parse,
     })
     if (!built.ok) return built
-    const steps = await groupMoveSteps(tx, built.move)
+    let move: GroupMove
+    try {
+      move = await withOwnTypes(tx, built.move)
+    } catch (error) {
+      if (!(error instanceof ApplyDbError)) throw error
+      return {
+        ok: false,
+        diagnostics: [
+          applyDiagnostic("apply.step-failed", "error", {
+            step: "group values",
+            sqlstate: error.sqlstate ?? "unknown",
+            error: error.message,
+          }),
+        ],
+      }
+    }
+    const steps = await groupMoveSteps(tx, move)
     // Значення групи йдуть через тимчасові таблиці, а їхній запис спирається на
     // внутрішні тригери ключів — ті самі умови, що й у кроків даних
     if (steps.some((s) => s.data !== undefined)) {
@@ -216,7 +234,7 @@ export async function readGroup(p: {
     }
     return {
       ok: true,
-      move: built.move,
+      move,
       steps: steps.map((s, i) => ({ ...s, id: stepId(i) })),
     }
   })

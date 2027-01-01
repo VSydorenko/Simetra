@@ -42,6 +42,7 @@ import {
   type FolderCheck,
   type FolderColumn,
   type FolderFillCount,
+  type FolderStructureCheck,
   type NotNullCheck,
   type NotNullColumn,
   type NotNullCount,
@@ -90,6 +91,13 @@ export interface BackfillInput {
   promotion?: {
     tables: ReadonlySet<string>
     dataColumns: ReadonlySet<string>
+    /**
+     * Порожнє в обов'язкових колонках цих таблиць і порушення правил групи
+     * довідника називає звірка рядків (спека промоції §8.2): відмова плану
+     * спинила б його на першій ваді, і одного списку не було б. Заповнення для
+     * них однаково немає.
+     */
+    rowsJudged?: true
   }
 }
 
@@ -230,8 +238,9 @@ interface FolderSite {
   /** Групи, яким default щойно доданої колонки не належить. */
   clears: FolderFillCount[]
   /**
-   * Ті самі колонки, коли ознаку групи дає крок даних промоції: на плані її
-   * ще немає, тож групи не рахуються, а крок ставиться завжди.
+   * Ті самі колонки, коли ознаку групи дає крок даних промоції (на плані її ще
+   * немає) чи таблицю судить звірка групи: групи не рахуються, а крок ставиться
+   * завжди.
    */
   uncounted: string[]
   checks: { check: FolderCheck; detail: FolderDetail }[]
@@ -306,6 +315,11 @@ function folderSites(p: BackfillInput): FolderSite[] {
     const promoted =
       p.promotion?.tables.has(tableKey(at.schema, at.name)) === true
     const liveFolder = liveOf(folder)?.name
+    // Крок таблиці групи стоїть завжди: від кількості груп змінився б зміст
+    // плану, до якого прив'язана згода (спека промоції §8.3)
+    const blind =
+      written(folder) ||
+      (promoted && p.promotion?.rowsJudged === true && liveFolder !== undefined)
     return contract.attributes.flatMap((attribute): FolderSite[] => {
       const placed = (check: string | undefined): check is string =>
         check !== undefined &&
@@ -337,10 +351,10 @@ function folderSites(p: BackfillInput): FolderSite[] {
       const sites: FolderSite[] = []
       if (placed(folderRule)) {
         const uncounted = columns.flatMap(({ name, filled }) =>
-          filled && written(folder) ? [name] : []
+          filled && blind ? [name] : []
         )
         const clears = columns.flatMap(({ name, filled }) =>
-          filled && liveFolder !== undefined && !written(folder)
+          filled && liveFolder !== undefined && !blind
             ? [
                 {
                   table: at,
@@ -512,7 +526,7 @@ const folderCheck = (
 
 /** Правило, яке тримає тригер, і порушення, яких він у наявних рядків не судить. */
 interface FolderStructure {
-  check: FolderCheck
+  check: FolderStructureCheck
   /** Таблиця й імена запобіжника: за ними — крок, що його ставить. */
   table: { schema: string; name: string }
   guard: FolderContract["guard"]
@@ -524,7 +538,7 @@ interface FolderStructure {
  * бажаний каталог після кроку. Чого в ньому немає, те порушень не має; без
  * колонки «це група» кожен батько — елемент.
  */
-function folderStructure(
+export function folderStructure(
   contract: FolderContract,
   has: (table: { schema: string; name: string }, column: string) => boolean
 ): FolderStructure[] {
@@ -1003,7 +1017,7 @@ function columnRefs(node: unknown, out: string[] = []): string[] {
  * Колонки, які читає вираз (`undefined` — не розбирається): з дерева
  * розбору, а не з тексту.
  */
-function expressionColumns(
+export function expressionColumns(
   expression: string,
   parse: SqlParser
 ): string[] | undefined {
@@ -1199,10 +1213,15 @@ export function planBackfills(
       throw new Error(`no row count for ${qualified(target.table)}`)
     return rows
   }
+  const promoted = (t: { schema: string; name: string }): boolean =>
+    p.promotion?.tables.has(tableKey(t.schema, t.name)) === true
+  const judged = (t: { schema: string; name: string }): boolean =>
+    promoted(t) && p.promotion?.rowsJudged === true
   for (const site of notNullSites(p)) {
     const { target } = site
     const rows = rowsOf(target)
     if (rows === 0) continue
+    if (judged(target.table)) continue
     const params = {
       table: qualified(target.table),
       column: quoteIdent(target.column),
@@ -1232,11 +1251,7 @@ export function planBackfills(
     }
     // Таблицю одиниці звіряє доказ збереження: заповнення дало б
     // `apply.preservation-failed`, тож це межа
-    if (
-      p.promotion?.tables.has(
-        tableKey(target.table.schema, target.table.name)
-      ) === true
-    ) {
+    if (promoted(target.table)) {
       refusals.push(
         refusal("plan.not-null-violation", { ...params, detail: "promotion" })
       )
@@ -1298,7 +1313,7 @@ export function planBackfills(
 
   function refuse(check: FolderCheck, detail?: FolderDetail): void {
     const rows = rowsOf(check)
-    if (rows === 0) return
+    if (rows === 0 || judged(check.table)) return
     const named = p.onTarget?.(check) ?? check
     refusals.push(
       folderRefusal(

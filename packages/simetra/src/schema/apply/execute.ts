@@ -30,6 +30,15 @@ import {
   countFolderCheck,
   readLiveTriggers,
 } from "./backfill"
+import {
+  AttemptStop,
+  freeTempName,
+  requireOriginReplication,
+  retryable,
+  stop,
+  type Mark,
+  type TableRows,
+} from "./attempt"
 import { applyDiagnostic } from "./diagnostic"
 import { differencePaths } from "./drift"
 import {
@@ -86,6 +95,7 @@ import {
 } from "./promotion/preservation"
 import {
   countOf,
+  lossItems,
   rehearsalHash,
   rehearsalRefusals,
   statementTimeoutFromReport,
@@ -100,6 +110,16 @@ import {
   type RegisterCheck,
 } from "./register-keys"
 import { groupStepSettings } from "./group-move"
+import { keptRows, type KeptRows } from "./group-preservation"
+import type { RowCount, RowFindings } from "./group-rows"
+import {
+  countGroupRows,
+  countsOnly,
+  judgeGroup,
+  keepGroupRows,
+  proveGroupRows,
+  withoutValues,
+} from "./group-run"
 import { isRetryable } from "./retry"
 import { readInvalidObjects } from "./validity"
 import {
@@ -187,6 +207,7 @@ export type ExecutablePlan = Pick<
   | "desiredInvalid"
   | "promotion"
   | "group"
+  | "groupRows"
   | "resultCatalog"
 >
 
@@ -223,8 +244,8 @@ interface ExecuteBase {
 }
 
 /**
- * `apply` — ціль, `COMMIT`; промоцію — лише з чинним звітом репетиції
- * (`report`, спека промоції §8), план без промоції звіту не потребує;
+ * `apply` — ціль, `COMMIT`; промоцію й групу — лише з чинним звітом репетиції
+ * (`report`, спека промоції §8), інший план звіту не потребує;
  * `rehearse` — ціль чи її копія з даними, усе те саме, але `ROLLBACK`,
  * відбиток цілі без `owner` (копію могли відновити під іншими власниками) і
  * з повним доказом двигуна до відкату (тому `rehearsal` обов'язковий: режим
@@ -272,6 +293,8 @@ export type ExecuteOutcome =
        * коли `COMMIT` встановлено за ledger, а лічильники спроби невідомі.
        */
       backfills?: BackfillResult[]
+      /** Погоджені втрати рядків групи, як їх порахувало застосування. */
+      losses?: RowCount[]
     }
   | {
       /** Відкат буває лише в репетиції, і вона несе докази для звіту. */
@@ -280,11 +303,15 @@ export type ExecuteOutcome =
       attempts: number
       diagnostics: EngineDiagnostic[]
       evidence: RehearsalEvidence
+      /** Звірка рядків групи; без групи її немає. */
+      rows?: RowFindings
     }
   | {
       status: "refused" | "failed"
       attempts: number
       diagnostics: EngineDiagnostic[]
+      /** Лише репетиція групи, яку спинила звірка рядків. */
+      rows?: RowFindings
     }
 
 /**
@@ -343,38 +370,6 @@ const LOCK_PRIVILEGE = "42501"
 const INITIAL = "initial"
 
 /**
- * Зупинка спроби з діагностиками. Порт відкочує лише на винятку, тож кожна
- * відмова чи збій після `BEGIN` летить із `fn` цим винятком, а раннер ловить
- * його поза транзакцією.
- */
-class AttemptStop extends Error {
-  constructor(
-    readonly status: "refused" | "failed",
-    readonly diagnostics: EngineDiagnostic[]
-  ) {
-    super(diagnostics.map((d) => d.message).join("; "))
-    this.name = "AttemptStop"
-  }
-}
-
-const stop = (
-  status: "refused" | "failed",
-  code: Parameters<typeof applyDiagnostic>[0],
-  params: Record<string, string | number> = {}
-): AttemptStop =>
-  new AttemptStop(status, [applyDiagnostic(code, "error", params)])
-
-/**
- * Конфлікт блокувань (`lock_timeout`, deadlock) — єдине, на чому повторюється
- * спроба. Збій серіалізації (`40001`) перевірки тіл лише прокидають далі, а не
- * записують помилкою функції; під `READ COMMITTED` порту він не виникає, тож
- * раннер прокидає його сирим, як будь-яку іншу помилку бази.
- */
-const retryable = (error: unknown): boolean =>
-  isRetryable(error) &&
-  !(error instanceof ApplyDbError && error.sqlstate === "40001")
-
-/**
  * Застосування плану однією транзакцією (платформна спека §6.2 п.4–5, §6.6;
  * спека промоції §7.2). Лінт і дозволи — до будь-якої транзакції: раннер
  * не покладається на те, що інструмент уже перевірив. Повтор обгортає всю
@@ -400,20 +395,30 @@ export async function executePlan(
     o.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const parse = await loadSqlParser()
+  const stale =
+    o.mode === "apply" ? rehearsalRefusals(plan, o.planHash, o.report) : []
   const refusals = [
     ...fingerprintVersions(plan),
     ...unknownPreamble(plan.preamble),
     ...lintSteps(plan.steps, parse),
     // Пункти дозволу — з поля плану під `planHash`, а не з поля показу
     // `requiredPermissions` (платформна спека §6.6, спека промоції §8)
-    ...checkPermissions(
-      {
-        steps: plan.steps,
-        drift: plan.drift,
-        permissionItems: plan.permissionItems,
-      },
-      o.allow
-    ),
+    // Пункти `loss:` групи дає звіт, тож без чинного звіту судити нічого
+    ...(plan.group !== null && stale.length > 0
+      ? stale
+      : checkPermissions(
+          {
+            steps: plan.steps,
+            drift: plan.drift,
+            permissionItems: [
+              ...plan.permissionItems,
+              ...(o.mode === "apply" && plan.group !== null
+                ? lossItems(o.report!.losses)
+                : []),
+            ],
+          },
+          o.allow
+        )),
   ]
   if (refusals.length > 0)
     return { status: "refused", attempts: 0, diagnostics: refusals }
@@ -467,6 +472,9 @@ export async function executePlan(
     throw new Error(
       "a backfill step does not match its backfill facts, or a step that is not a backfill carries them"
     )
+  // Без переліку перевірок група пройшла б незвіреною
+  if (plan.group !== null && plan.groupRows === null)
+    throw new Error("a plan carries a group without its row checks")
   // Застосування промоції з COMMIT — лише після репетиції на копії з даними
   // (спека промоції §8). План промоцію без
   // `plpgsql_check` відхиляє, тож такий план — підмінений файл: фаза 7 інакше
@@ -482,8 +490,7 @@ export async function executePlan(
     throw new Error(
       "a promotion plan without plpgsql_check cannot be applied: the plan refuses such a promotion"
     )
-  if (o.mode === "apply" && plan.promotion !== null) {
-    const stale = rehearsalRefusals(plan, o.planHash, o.report)
+  if (o.mode === "apply" && movesTables(plan)) {
     if (stale.length > 0)
       return { status: "refused", attempts: 0, diagnostics: stale }
     report = { value: o.report!, hash: await rehearsalHash(o.report!) }
@@ -495,7 +502,7 @@ export async function executePlan(
   const end = o.mode === "rehearse" ? "rollback" : "commit"
   for (let attempt = 1; ; attempt++) {
     try {
-      const { warnings, evidence, backfills } = await db.transaction(
+      const { warnings, evidence, backfills, judged } = await db.transaction(
         target,
         end,
         (tx) => runAttempt(tx, plan, o, timeouts, applyId, parse, report)
@@ -507,6 +514,9 @@ export async function executePlan(
           attempts: attempt,
           diagnostics: warnings,
           backfills,
+          ...(judged === undefined
+            ? {}
+            : { losses: judged.findings.map(countsOnly) }),
         }
       // Докази — лише цієї, останньої спроби: попередні відкочено повтором
       if (evidence === undefined)
@@ -517,13 +527,18 @@ export async function executePlan(
         attempts: attempt,
         diagnostics: warnings,
         evidence,
+        ...(judged === undefined ? {} : { rows: judged }),
       }
     } catch (error) {
       if (error instanceof AttemptStop)
         return {
           status: error.status,
           attempts: attempt,
-          diagnostics: error.diagnostics,
+          diagnostics:
+            plan.group === null || o.mode === "proof"
+              ? error.diagnostics
+              : error.diagnostics.map(withoutValues),
+          ...(error.rows === undefined ? {} : { rows: error.rows }),
         }
       if (error instanceof DefaultPrivilegesRefused)
         return {
@@ -766,12 +781,6 @@ export function timedTransaction(
   }
 }
 
-/**
- * Позначка фази репетиції: `step` — id наступного оператора. Поза
- * репетицією нічого не робить.
- */
-type Mark = (phase: RehearsalPhase, step?: string) => void
-
 /** Відмова за переписом `EXECUTE` (спека `2026-12-25-sql-origin-design.md` §5.1). */
 async function refuseForeignExecute(
   tx: ApplyTransaction,
@@ -802,6 +811,7 @@ async function runAttempt(
   warnings: EngineDiagnostic[]
   evidence?: RehearsalEvidence
   backfills: BackfillResult[]
+  judged?: RowFindings
 }> {
   // Докази лише в репетиції: застосування й копія доказу йдуть повз обгортку
   const timed =
@@ -996,11 +1006,22 @@ async function runAttempt(
   )
   const warnings: EngineDiagnostic[] = []
 
+  // Група має свій доказ збереження (11в); тут лише кількості рядків
+  const unitRows = [
+    ...preserved.map((t, i) => ({
+      ...oldName(t),
+      rows: countOf(before[i]!.rows),
+    })),
+    ...(o.mode === "proof" || plan.group === null
+      ? []
+      : await countGroupRows(tx, plan.group)),
+  ]
+
   // 6c. Рядки цілі проти копії репетиції й тайм-аут оператора зі звіту
-  // (спека промоції §8) — лише застосування промоції, під замками,
+  // (спека промоції §8) — лише застосування промоції чи групи, під замками,
   // з лічильників 6a. До 6c діє типовий тайм-аут раннера
   if (report !== undefined)
-    await checkCopyRows(tx, report.value, preserved, before, o, warnings)
+    await checkCopyRows(tx, report.value, unitRows, o, warnings)
 
   // 6b. Таблиці, що є до кроків: звірка сліду дивиться лише на них, бо
   // створена планом таблиця нікого не блокує. Застосування з COMMIT звірки
@@ -1048,10 +1069,35 @@ async function runAttempt(
 
   // 9а. Перехід групи (спека промоції §5, кроки 1–5) — до двигуна: далі двигун
   // бачить канонічні назви з обох боків
+  // Звірка рядків стоїть між обчисленням і першою зміною бази. Копія доказу
+  // рядків не має, а кожен запит звірки план уже виконав на ній
   const group = block("group")
-  if (group.length > 0) {
+  let judged: RowFindings | undefined
+  let kept: KeptRows[] = []
+  if (plan.group !== null) {
+    phase("measureBefore")
+    kept = keptRows(plan.group, o.mode === "rehearse")
+    await keepGroupRows(tx, kept)
+  }
+  // Група без жодного кроку (назви ті самі, реквізити голі) звіряється так
+  // само: нові правила її рядкам ставить двигун
+  const isJudged = plan.group !== null && o.mode !== "proof"
+  if (isJudged)
+    judged = await judgeGroup(
+      tx,
+      {
+        move: plan.group!,
+        rows: plan.groupRows!,
+        steps: group.filter((s) => s.data === "compute"),
+        counts: unitRows,
+      },
+      o,
+      phase
+    )
+  const moving = isJudged ? group.filter((s) => s.data !== "compute") : group
+  if (moving.length > 0) {
     phase("group")
-    await runGroupBlock(tx, group, parse, (id) => phase("group", id))
+    await runGroupBlock(tx, moving, parse, (id) => phase("group", id))
   }
 
   // 10. Запис кроків даних — після наміру (колонка-ціль уже є) і до кроків
@@ -1120,7 +1166,14 @@ async function runAttempt(
     await tx.query(RAISE_SYNCHRONOUS_COMMIT_SQL)
     await runVersionSteps(tx, versions, parse, (id) => phase("versions", id))
   }
-  // 11в. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`, тим самим
+  // 11в. Збереження рядків групи (спека промоції §7.2) — до засіву: він
+  // законно додає передвизначені рядки
+  let moved: TableRows[] = []
+  if (kept.length > 0) {
+    phase("measureAfter")
+    moved = await proveGroupRows(tx, kept)
+  }
+  // 11г. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`, тим самим
   // раннером, що й копії: вставка мусить пройти тригери рядка (`origin`), а
   // `row_security = off` під `FORCE ROW LEVEL SECURITY` не пропустить рядок
   // мовчки. Фаза — лише для непорожнього блоку
@@ -1265,6 +1318,7 @@ async function runAttempt(
   // 20. `COMMIT` чи `ROLLBACK` виконує порт за `end`
   return {
     backfills,
+    ...(judged === undefined ? {} : { judged }),
     warnings: [
       ...warnings,
       ...blindWarning(after.blind),
@@ -1277,10 +1331,8 @@ async function runAttempt(
       : {
           evidence: {
             ...identity,
-            rows: preserved.map((t, i) => ({
-              ...oldName(t),
-              rows: countOf(before[i]!.rows),
-            })),
+            rows: unitRows,
+            losses: (judged?.findings ?? []).map(countsOnly),
             durations: timed.durations(),
             data: written,
             backfills: backfills.map(
@@ -1292,10 +1344,13 @@ async function runAttempt(
                 rows,
               })
             ),
-            preservation: preserved.map((t, i) => ({
-              ...oldName(t),
-              rows: countOf(proven[i]!.rows),
-            })),
+            preservation: [
+              ...preserved.map((t, i) => ({
+                ...oldName(t),
+                rows: countOf(proven[i]!.rows),
+              })),
+              ...moved,
+            ],
             plpgsqlCheck:
               baseline.plpgsql === "skipped" || after.plpgsql === "skipped"
                 ? "skipped"
@@ -1432,15 +1487,10 @@ function reissueSkippedWarning(
 async function checkCopyRows(
   tx: ApplyTransaction,
   report: RehearsalReport,
-  preserved: readonly PreservedTable[],
-  before: readonly Measurement[],
+  target: readonly TableRows[],
   o: ExecuteOptions,
   warnings: EngineDiagnostic[]
 ): Promise<void> {
-  const target = preserved.map((t, i) => ({
-    ...oldName(t),
-    rows: countOf(before[i]!.rows),
-  }))
   for (const t of target) {
     // Склад звіту звірено до транзакції (`rehearsalRefusals`)
     const copy = report.rows.find(
@@ -1523,16 +1573,7 @@ async function computeData(
 ): Promise<Map<string, number>> {
   const computed = new Map<string, number>()
   for (const [n, t] of tables.entries()) {
-    // За пулером на backend може лишитися сесійна тимчасова таблиця
-    // попереднього клієнта з тим самим іменем: CTAS дав би сирий `42P07`, а
-    // читання `pg_temp.<ім'я>` — чужі рядки
-    const name = `pg_temp.${quoteIdent(t.temp)}`
-    const [slot] = await tx.query<{ taken: boolean }>(
-      "SELECT pg_catalog.to_regclass($1) IS NOT NULL AS taken",
-      [name]
-    )
-    if (slot === undefined) throw new Error("to_regclass returned no row")
-    if (slot.taken) throw stop("refused", "apply.temp-name-taken", { name })
+    await freeTempName(tx, `pg_temp.${quoteIdent(t.temp)}`)
     for (const c of t.columns) await dataGuard(tx, t, c)
     statement(`compute-table-${n + 1}`)
     await dataQuery(tx, t, "compute", dataComputeSql(t))
@@ -1824,22 +1865,6 @@ async function readPlpgsqlChecked(
     warnings.push(copy)
     return "skipped"
   }
-}
-
-/**
- * Режим реплікації транзакції — лише `origin` (спека промоції
- * §7.2): у `replica` не спрацювали б ні внутрішні тригери FK (запис даних
- * обійшов би перевірку посилань), ні тригери носіїв (крок копій записав би
- * значення без перевиведення). План це вже бачив, але налаштування бази чи
- * ролі могло змінитися після нього, тож гарантія — тут.
- */
-async function requireOriginReplication(tx: ApplyTransaction): Promise<void> {
-  const [session] = await tx.query<{ role: string }>(
-    "SELECT pg_catalog.current_setting('session_replication_role') AS role"
-  )
-  if (session === undefined) throw new Error("current_setting returned no row")
-  if (session.role !== "origin")
-    throw stop("refused", "apply.replication-role", { value: session.role })
 }
 
 /** Таблиця й тригери, які крок вимикає й повертає (`triggerSql`). */

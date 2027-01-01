@@ -58,6 +58,30 @@ beforeAll(async () => {
 
 const OBJECT_ID = "00000000-0000-4000-8000-000000000001"
 
+/**
+ * Відмова за рядками лишається звичайному плану й старій промоції, а таблиці
+ * групи `judged` її не дістають: їхні рядки називає звірка.
+ */
+function expectOnlyGroupFree(
+  judged: string[],
+  expected: string[],
+  refusals: (p: Pick<BackfillInput, "promotion">) => PlanRefusals
+): void {
+  const codesOf = (tables: string[], rowsJudged?: true) =>
+    refusals({
+      promotion: {
+        tables: new Set(tables.map((t) => tableKey("app", t))),
+        dataColumns: new Set(),
+        ...(rowsJudged && { rowsJudged }),
+      },
+    }).map((d) => d.code)
+  expect(refusals({}).map((d) => d.code)).toEqual(expected)
+  expect(codesOf(judged)).toEqual(expected)
+  expect(codesOf(["other"], true)).toEqual(expected)
+  expect(codesOf(judged, true)).toEqual([])
+}
+type PlanRefusals = ReturnType<typeof planBackfills>["refusals"]
+
 function action(sql: string, over: Partial<EngineAction> = {}): EngineAction {
   return {
     sql,
@@ -455,6 +479,11 @@ describe("planBackfills", () => {
         count: "rows",
       },
     ])
+    expectOnlyGroupFree(
+      ["items"],
+      ["plan.not-null-violation"],
+      (p) => run({ actions: [add], ...p }, { extra: 2 }).refusals
+    )
     expect(codes(run({ actions: [add] }, { extra: 0 }))).toEqual([])
     const filled = action(
       'ALTER TABLE "app"."items" ADD COLUMN "extra" text NOT NULL DEFAULT \'\''
@@ -591,6 +620,15 @@ describe("planBackfills", () => {
         { table: "app.items", column: "g", rows: 3, detail: "generated" },
       ],
     ])
+    expectOnlyGroupFree(
+      ["items"],
+      ["plan.not-null-violation"],
+      (p) =>
+        planBackfills({
+          ...input({ actions: [addGenerated], desired: generated, ...p }),
+          rows: () => 3,
+        }).refusals
+    )
     expect(
       planBackfills({
         ...input({ actions: [addGenerated], desired: generated }),
@@ -635,6 +673,10 @@ describe("planBackfills", () => {
     expect(
       run({ promotion: unit }).refusals.map((d) => d.params.detail)
     ).toEqual(["promotion"])
+    // Таблицю групи судить звірка рядків: ні відмови, ні заповнення
+    const group = run({ promotion: { ...unit, rowsJudged: true } })
+    expect(group.refusals).toEqual([])
+    expect(group.actions).toEqual(run({ promotion }).actions)
   })
 
   it("refuses one default for several NULL of a unique column", () => {
@@ -1632,6 +1674,11 @@ describe("the folder rule of an own attribute", () => {
     expect(codes(r)).toEqual(["plan.folder-values"])
     expect(order(r.actions)).toEqual([ADD_FOLDER.sql, ADD_REQUIRED.sql])
     expect(kinds()).not.toContain("folders")
+    expectOnlyGroupFree(
+      ["items"],
+      ["plan.folder-values", "plan.folder-item-empty"],
+      (p) => plan(p, { folderValues: 1, itemEmpty: 1 }).refusals
+    )
   })
 
   it("asks for the same permission as a fill of NOT NULL", () => {
@@ -1752,10 +1799,11 @@ describe("the folder rule of an own attribute", () => {
     }
     const p = { actions, source: state, desired: state, folders: [contract] }
     expect(kinds(p)).toEqual(["itemParent", "folderLines"])
-    expect(codes(plan(p, { itemParent: 1, folderLines: 2 }))).toEqual([
-      "plan.folder-item-parent",
-      "plan.folder-lines",
-    ])
+    expectOnlyGroupFree(
+      ["items", "lines"],
+      ["plan.folder-item-parent", "plan.folder-lines"],
+      (q) => plan({ ...p, ...q }, { itemParent: 1, folderLines: 2 }).refusals
+    )
     const steps = withNotNullChecks(
       classifySteps(actions, state, parse),
       parse,

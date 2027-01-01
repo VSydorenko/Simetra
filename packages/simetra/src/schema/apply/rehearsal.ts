@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { canonicalize, serializeCanonical, sha256Hex } from "simetra/compiler"
+import { quoteIdent } from "simetra/model"
 import {
   hashSchema,
   planFileStem,
@@ -15,13 +16,15 @@ import {
   type PlpgsqlCheckMode,
 } from "./function-checks"
 import { DATA_TRIGGER_MODES } from "./promotion/data"
+import { LOSS_KINDS, type RowCount } from "./group-rows"
 import type { ServerFacts } from "./server"
+import type { PermissionItem } from "./steps"
 
 /**
  * Форма файлу звіту (спека промоції §8). Інший формат — «звіт
  * застарів»: репетицію повторюють, шиму немає.
  */
-export const REHEARSAL_FORMAT = 3
+export const REHEARSAL_FORMAT = 4
 
 /**
  * Фази репетиції, яким `timedTransaction` приписує оператори. Один перелік і для раннера, і для схеми звіту: фаза поза ним — не
@@ -42,6 +45,7 @@ export const REHEARSAL_PHASES = [
   "compute",
   "intent",
   "group",
+  "rows",
   "write",
   "engine",
   "numbering",
@@ -68,11 +72,11 @@ export type RehearsalPhase = (typeof REHEARSAL_PHASES)[number]
  * table }`, скрізь у старих іменах (до кроків), як їх знає ціль.
  */
 export interface RehearsalReport {
-  format: 3
+  format: 4
   planHash: string
   server: ServerFacts
   ledgerHead: string | null
-  /** Рядки таблиць одиниці з заміру «до» (фаза 6a). */
+  /** Рядки таблиць одиниці чи групи до кроків; нуль — «не перевірено». */
   rows: { schema: string; table: string; rows: number }[]
   /** Цілі мілісекунди; округлює лише `rehearsalReport`. */
   durations: {
@@ -82,7 +86,17 @@ export interface RehearsalReport {
     steps: { id: string; ms: number }[]
     /** Найдовший оператор `steps` — не сума фази й не витяг. */
     longestStatementMs: number
+    /**
+     * Зупинка на копії: оператори від першого замка до кінця без доказу
+     * двигуна, якого застосування не робить. На цілі — `stopFromReport`.
+     */
+    stopMs: number
   }
+  /**
+   * Кількості звірки рядків групи за видом і реквізитом: лише втрати, бо з
+   * іншою вадою репетиція звіту не дає. Прикладів рядків тут бути не може.
+   */
+  losses: RowCount[]
   /** Лічильники кроків даних: обчислено (фаза 8) і записано (фаза 10). */
   data: { schema: string; table: string; computed: number; written: number }[]
   /**
@@ -165,8 +179,17 @@ export function rehearsalReport(
       })),
       steps: steps.map(({ id, ms }) => ({ id, ms })),
       longestStatementMs: steps.reduce((max, s) => Math.max(max, s.ms), 0),
+      stopMs: stopSteps(steps).reduce((sum, s) => sum + s.ms, 0),
     },
   }
+}
+
+/** Оператори під замками; порядок `steps` — порядок виконання. */
+function stopSteps<T extends { phase: RehearsalPhase }>(
+  steps: readonly T[]
+): T[] {
+  const first = steps.findIndex((s) => s.phase === "lock")
+  return first < 0 ? [] : steps.slice(first).filter((s) => s.phase !== "proof")
 }
 
 const positive = "[1-9][0-9]*"
@@ -242,7 +265,17 @@ export const rehearsalReportSchema: z.ZodType<RehearsalReport> = z.strictObject(
           }
         }),
       longestStatementMs: ms,
+      stopMs: ms,
     }),
+    losses: z.array(
+      z.strictObject({
+        kind: z.enum(LOSS_KINDS),
+        ...tableName,
+        columns: z.array(z.string()),
+        rule: z.string().optional(),
+        rows: count,
+      })
+    ),
     data: z.array(
       z.strictObject({ ...tableName, computed: count, written: count })
     ),
@@ -358,21 +391,22 @@ export function countOf(value: unknown): number {
 }
 
 /**
- * Чи звіт чинний для застосування промоції цього плану (спека
+ * Чи звіт чинний для застосування промоції чи групи цього плану (спека
  * промоції §8) — до будь-якої транзакції, чисто. Звіт не під
  * `planHash`, тож раннер звіряє його з даним планом і `planHash` викликача
  * (сам хеш плану перевіряє інструмент через `verifyPlanHash` до виклику):
  * звіт іншого плану, сервера чи голови ledger — «звіт застарів». Склад `rows` — рівно
  * один запис на кожну таблицю одиниці в старих іменах і нічого більше:
  * інакше звіт без рядків оминув би гейт порожньої копії фази 6c. План без
- * промоції звіту не потребує. Одна діагностика — перша розбіжність.
+ * промоції й групи звіту не потребує. Одна діагностика — перша розбіжність.
  */
 export function rehearsalRefusals(
-  plan: Pick<PlanArtifact, "server" | "ledgerHead" | "promotion">,
+  plan: Pick<PlanArtifact, "server" | "ledgerHead" | "promotion" | "group">,
   planHash: string,
   report: RehearsalReport | undefined
 ): EngineDiagnostic[] {
-  if (plan.promotion === null) return []
+  const tables = plan.promotion?.record.tables ?? plan.group?.tables
+  if (tables === undefined) return []
   if (report === undefined)
     return [applyDiagnostic("apply.rehearsal-required", "error")]
   const stale = (reason: "plan" | "server" | "ledger" | "tables") => [
@@ -382,7 +416,6 @@ export function rehearsalRefusals(
   if (canonicalize(report.server) !== canonicalize(plan.server))
     return stale("server")
   if (report.ledgerHead !== plan.ledgerHead) return stale("ledger")
-  const { tables } = plan.promotion.record
   const covered =
     report.rows.length === tables.length &&
     tables.every(
@@ -392,6 +425,32 @@ export function rehearsalRefusals(
     )
   return covered ? [] : stale("tables")
 }
+
+/**
+ * Пункти `loss:<таблиця>.<реквізит>` зі звіту (спека промоції §8.3). Згода — на
+ * реквізит, а не на число: оригінал лишається у відкладеній колонці.
+ */
+export function lossItems(losses: readonly RowCount[]): PermissionItem[] {
+  const items = new Map<PermissionItem["token"], string[]>()
+  for (const l of losses)
+    for (const token of lossTokens(l)) {
+      const summary = items.get(token) ?? []
+      summary.push(
+        `${l.rows} ${l.kind === "loss" ? "changed value(s)" : `row(s) without a joined row${l.rule === undefined ? "" : ` in ${l.rule}`}`}`
+      )
+      items.set(token, summary)
+    }
+  return [...items].map(([token, summary]) => ({ token, summary }))
+}
+
+/** Згоди, яких просить одна втрата: з'єднання читає не один реквізит. */
+export const lossTokens = (
+  l: Pick<RowCount, "schema" | "table" | "columns">
+): PermissionItem["token"][] =>
+  l.columns.map(
+    (c) =>
+      `loss:${quoteIdent(l.schema)}.${quoteIdent(l.table)}.${quoteIdent(c)}` as const
+  )
 
 /** Нижня межа тайм-ауту оператора зі звіту: хвилина (спека промоції §8). */
 const MIN_STATEMENT_TIMEOUT_MS = 60_000
@@ -403,6 +462,31 @@ const MIN_STATEMENT_TIMEOUT_MS = 60_000
  * формула притискається до неї, а людина отримує попередження.
  */
 const MAX_STATEMENT_TIMEOUT_MS = 2_147_483_647
+
+type TableRows = { schema: string; table: string; rows: number }
+
+/** Час копії, помножений на найгірше відношення рядків «ціль / копія». */
+function scaled(
+  copyMs: number,
+  report: Pick<RehearsalReport, "rows">,
+  targetRows: readonly TableRows[]
+): number {
+  let out = copyMs
+  for (const t of targetRows) {
+    const copy = report.rows.find(
+      (r) => r.schema === t.schema && r.table === t.table
+    )?.rows
+    if (copy === undefined || copy === 0) continue
+    out = Math.max(out, Math.ceil((copyMs * t.rows) / copy))
+  }
+  return out
+}
+
+/** Розрахунок зупинки на цілі (спека промоції §8.4, «Звіт»), мс. */
+export const stopFromReport = (
+  report: Pick<RehearsalReport, "rows" | "durations">,
+  targetRows: readonly TableRows[]
+): number => scaled(report.durations.stopMs, report, targetRows)
 
 /**
  * `statement_timeout` застосування промоції зі звіту (спека
@@ -416,17 +500,12 @@ const MAX_STATEMENT_TIMEOUT_MS = 2_147_483_647
  */
 export function statementTimeoutFromReport(
   report: RehearsalReport,
-  targetRows: readonly { schema: string; table: string; rows: number }[]
+  targetRows: readonly TableRows[]
 ): { ms: number; computed: number; clamped: boolean } {
-  const base = 3 * report.durations.longestStatementMs
-  let computed = Math.max(MIN_STATEMENT_TIMEOUT_MS, base)
-  for (const t of targetRows) {
-    const copy = report.rows.find(
-      (r) => r.schema === t.schema && r.table === t.table
-    )?.rows
-    if (copy === undefined || copy === 0) continue
-    computed = Math.max(computed, Math.ceil((base * t.rows) / copy))
-  }
+  const computed = Math.max(
+    MIN_STATEMENT_TIMEOUT_MS,
+    scaled(3 * report.durations.longestStatementMs, report, targetRows)
+  )
   const clamped = computed > MAX_STATEMENT_TIMEOUT_MS
   return {
     ms: clamped ? MAX_STATEMENT_TIMEOUT_MS : computed,

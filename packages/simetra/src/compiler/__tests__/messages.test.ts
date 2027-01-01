@@ -88,6 +88,26 @@ describe("messages catalog", () => {
     )
   })
 
+  // Порада «виправ рядок» за тайм-ауту чи браку права веде не туди
+  it.each([
+    ["22003", "correct the row"],
+    ["57014", "statementTimeoutMs"],
+    ["42501", "privilege"],
+    ["53200", "fix the cause on the server"],
+  ])(
+    "apply.promotion-check-failed advises by the code %s",
+    (sqlstate, advice) => {
+      const hint = (code: string) =>
+        renderMessage({
+          code: "apply.promotion-check-failed",
+          params: { kind: "loss", table: "t", columns: "c", sqlstate: code },
+        }).hint
+      expect(hint(sqlstate)).toContain(advice)
+      if (sqlstate !== "22003")
+        expect(hint(sqlstate)).not.toContain("correct the row")
+    }
+  )
+
   it("plan.foreign-function-executable shows only the ways out the census needs, without DROP", () => {
     const params = {
       count: 1,

@@ -527,14 +527,18 @@ function reseedBody(): string {
   ].join("\n")
 }
 
-/** Джерело реєстру для таблиці об'єкта з нумерацією. */
+/**
+ * Джерело реєстру для таблиці об'єкта з нумерацією. `rows` — рядки цієї
+ * таблиці, яких у ній ще немає: підзапит у дужках із тими самими колонками.
+ */
 export function registrySourceOf(
   entry: NumberingTable,
-  timezone: string
+  timezone: string,
+  rows: string = relation(entry.table)
 ): RegistrySource {
-  const { contract, columns, table } = entry
+  const { contract, columns } = entry
   return {
-    table: relation(table),
+    table: rows,
     objectId: contract.objectId,
     numeratorId: contract.numeratorId,
     numeric: contract.type === "Number",

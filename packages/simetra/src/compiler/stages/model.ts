@@ -2344,6 +2344,12 @@ export const folderCheckName = (table: string, column: string): string =>
 /** Мітка CHECK непорожнього рядка (`<таблиця>_<колонка>_nonempty`). */
 const NONEMPTY_LABEL = "nonempty"
 
+/** Names of the `CHECK`s that require a value of an attribute. */
+export const requiredCheckNames = (table: string, column: string): string[] =>
+  [REQUIRED_LABEL, NONEMPTY_LABEL].map((label) =>
+    makeObjectName(table, column, label)
+  )
+
 /** Мітка CHECK періоду, обрізаного до періодичності (`<таблиця>_<колонка>_truncated`). */
 const TRUNCATED_LABEL = "truncated"
 

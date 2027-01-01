@@ -72,6 +72,8 @@ import {
   autonumberedTables,
   legacyNumberingDrops,
   numberingSteps,
+  rebuiltNumbering,
+  type NumberingInput,
   type AppliedNumbering,
 } from "./numbering-steps"
 import {
@@ -95,6 +97,7 @@ import {
   type GroupStart,
 } from "./group-plan"
 import { groupStepSettings, type GroupDescription } from "./group-move"
+import { groupRows, type GroupRows } from "./group-rows"
 import { withLocalSettings } from "./settings"
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
@@ -556,6 +559,8 @@ async function backfillChecks(p: {
   folders: readonly FolderContract[]
   registers: readonly RegisterKeyContract[]
   names: TargetNames
+  /** `RegisterTarget.judged`. */
+  judged?: ReadonlySet<string>
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
@@ -567,6 +572,7 @@ async function backfillChecks(p: {
       live: p.live,
       desired: p.desired,
       names: p.names,
+      ...(p.judged === undefined ? {} : { judged: p.judged }),
     }
   )
   const registers = await registerRefusals(p.reader, p.target, countable)
@@ -1499,6 +1505,7 @@ export async function buildPlan(
     folders: model.folders,
     registers: registerKeyContracts(model),
     names,
+    ...(move === undefined ? {} : { judged: groupWrites(move).tables }),
   })
   if (!checked.ok) return refused([...diagnostics, ...checked.diagnostics])
   const planSteps = [...groupSteps, ...checked.steps]
@@ -1516,7 +1523,7 @@ export async function buildPlan(
   // вставляє рядки й бере номери, тож реєстр і лічильник мусять бути готові до
   // нього. Знімок marker
   // читається лише для порівняння контрактів
-  const numbering = numberingSteps({
+  const numbered: NumberingInput = {
     model,
     applied:
       state.status === "applied"
@@ -1528,8 +1535,8 @@ export async function buildPlan(
       source.model,
       target.extracted.model
     ),
-    offset: planSteps.length,
-  })
+  }
+  const numbering = numberingSteps({ ...numbered, offset: planSteps.length })
   const withNumbering = [...planSteps, ...numbering]
   // 7а. Кроки даних нових копій носіїв (`docs/architecture/rights.md` «Копії
   // носіїв», спека промоції §7.2) — після кроків двигуна, що створюють
@@ -1611,6 +1618,21 @@ export async function buildPlan(
   if (hasError(checkDiagnostics))
     return refused([...diagnostics, ...checkDiagnostics])
   const { preamble } = source.enginePlan
+  // 7в. Звірка рядків групи (спека промоції §8.2): лише запити, рядків план не
+  // читає
+  const rowChecks =
+    move === undefined
+      ? null
+      : groupRows({
+          move,
+          live: live.extracted.model,
+          desired: target.extracted.model,
+          model,
+          renumbered: new Set(
+            rebuiltNumbering(numbered).map((e) => e.contract.objectId)
+          ),
+          parse,
+        })
 
   // 8–10. Доказ на копії. План доказу несе той самий дрейф, тож дозволи
   // `requiredPermissions` йому відповідають
@@ -1641,6 +1663,7 @@ export async function buildPlan(
       desiredInvalid: target.desiredInvalid,
       promotion: null,
       group: move ?? null,
+      groupRows: rowChecks,
       targetFingerprint: live.fingerprint,
       desiredFingerprint: target.fingerprint,
       // Модель бажаної тіні лише для marker копії, яку буде викинуто;
@@ -1677,6 +1700,7 @@ export async function buildPlan(
     desiredInvalid: target.desiredInvalid,
     promotion: null,
     group: move ?? null,
+    groupRows: rowChecks,
     hostCompatibility: hosts,
     resultCatalog: proof.resultCatalog,
   })
@@ -2354,6 +2378,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       desiredInvalid: target.desiredInvalid,
       promotion: section,
       group: null,
+      groupRows: null,
       targetFingerprint: live.fingerprint,
       desiredFingerprint: target.fingerprint,
       resultCatalog: target.extracted.model,
@@ -2387,6 +2412,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desiredInvalid: target.desiredInvalid,
     promotion: section,
     group: null,
+    groupRows: null,
     hostCompatibility: c.hostCompatibility,
     resultCatalog: proof.resultCatalog,
   })
@@ -3035,6 +3061,17 @@ async function prove(
           ? []
           : await typeChangeProof(dbs.scratch, clone, p.typeChanges, p.plan)
       if (blocked.length > 0) return { ok: false, diagnostics: blocked }
+      // Негодящий запит звірки мусить упасти на плані, а не на робочій базі
+      const rows =
+        p.plan.groupRows === null
+          ? []
+          : await rowCheckProof(
+              dbs.scratch,
+              clone,
+              p.plan.groupRows,
+              p.plan.steps
+            )
+      if (rows.length > 0) return { ok: false, diagnostics: rows }
 
       const run = await executePlan(dbs.scratch, clone, p.plan, {
         mode: "proof",
@@ -3118,6 +3155,62 @@ async function typeChangeProof(
           "the connection to the copy was lost while checking the column type changes, so the plan could not be proved; nothing was written to the database",
       }),
     ]
+  }
+}
+
+/** Кожен запит звірки рядків групи — на копії, яка ще має старі назви. */
+async function rowCheckProof(
+  scratch: ApplyDatabase,
+  clone: DbConnection,
+  rows: GroupRows,
+  steps: readonly PlanStep[]
+): Promise<EngineDiagnostic[]> {
+  try {
+    await scratch.transaction(clone, "rollback", async (tx) => {
+      const run = async (
+        step: string,
+        data: PlanStep["data"],
+        sql: string
+      ): Promise<void> => {
+        try {
+          await withLocalSettings(tx, groupStepSettings({ data }), () =>
+            tx.query(sql)
+          )
+        } catch (error) {
+          if (!(error instanceof ApplyDbError)) throw error
+          throw new IntentStepFailed(
+            applyDiagnostic("apply.step-failed", "error", {
+              step,
+              sqlstate: error.sqlstate ?? "unknown",
+              error: error.message,
+            })
+          )
+        }
+      }
+      // Обчислення по одному рядку займає ті самі назви тимчасових таблиць
+      await tx.query("SAVEPOINT simetra_by_row")
+      for (const sql of rows.byRow) await run("group rows", "compute", sql)
+      await tx.query("ROLLBACK TO SAVEPOINT simetra_by_row")
+      for (const s of steps)
+        if (s.data === "compute") await run(s.id, s.data, s.sql)
+      for (const c of rows.checks)
+        // Запит людини йде під налаштуваннями, які `plan` показує поруч
+        for (const [data, sql] of [
+          [c.data, c.sql],
+          ["compute", c.rest],
+        ] as const)
+          if (sql !== null)
+            await run(
+              `row check ${c.kind} of ${c.table.schema}.${c.table.name} (${c.columns.join(", ")})`,
+              data,
+              sql
+            )
+    })
+    return []
+  } catch (error) {
+    if (error instanceof IntentStepFailed) return [error.diagnostic]
+    if (error instanceof ApplyConnectionLost) return [cloneLost()]
+    throw error
   }
 }
 

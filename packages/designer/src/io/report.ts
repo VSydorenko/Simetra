@@ -1,18 +1,27 @@
-import type {
-  Diagnostic,
-  Explanation,
-  FunctionExplanation,
-  PromotionRecord,
+import {
+  sqlLiteral,
+  type Diagnostic,
+  type Explanation,
+  type FunctionExplanation,
+  type PromotionRecord,
 } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
-import { LOCK_MODE_SQL } from "simetra/schema"
+import {
+  LOCK_MODE_SQL,
+  type EngineSetting,
+  type RowCheck,
+  type RowCount,
+} from "simetra/schema"
+import { printableJson } from "./printable-json"
 import type {
   ApplyData,
+  ApplyRows,
   PlanData,
   PlanPromotion,
   UnchangedPlanData,
 } from "../tools/apply-tools"
 import type { DiffData } from "../tools/database-tools"
+import type { PresentationView } from "../tools/types"
 
 export interface ReportOptions {
   dir: string
@@ -247,6 +256,7 @@ export function renderPlan(
       `implicit lock: ${qualified(l.schema, l.name)} ${LOCK_MODE_SQL[l.mode]} taken by step ${l.step}, not up front: the apply role may not lock it explicitly`
     )
   lines.push(...deferredLines(d.deferredColumns))
+  lines.push(...rowCheckLines(d.rowChecks))
   lines.push(`plpgsql_check: ${PLPGSQL_CHECK_LABEL[d.plpgsqlCheck]}`)
   lines.push(hostsLine(d.hostCompatibility))
   lines.push(report)
@@ -268,6 +278,148 @@ const deferredLines = (columns: PlanData["deferredColumns"]): string[] =>
         ),
       ]
 
+const ROW_CHECK_LABEL: Record<RowCheck["kind"], string> = {
+  loss: "the cast to the attribute type changes the value",
+  unfit: "the expression or the cast fails",
+  empty: "a required attribute has no value",
+  duplicate: "the value repeats under a unique rule",
+  missingJoin: "the join finds no row for its key",
+  missingReference: "the reference has no target row",
+  violation: "the row breaks a rule of the table",
+}
+
+/** Перевірка, її таблиця й реквізити — спільно для плану й репетиції. */
+const checkTitle = (
+  kind: RowCheck["kind"],
+  table: { schema: string; name: string },
+  columns: readonly string[],
+  rule: string | undefined
+): string =>
+  `${kind} ${qualified(table.schema, table.name)} (${columns.map(quoteIdent).join(", ")})${rule === undefined ? "" : ` ${quoteIdent(rule)}`}`
+
+const checkReason = (c: Pick<RowCheck, "kind" | "length">): string =>
+  c.length === undefined
+    ? ROW_CHECK_LABEL[c.kind]
+    : `the number after it does not fit in length ${c.length}`
+
+const periodLines = (period: RowCheck["period"]): string[] =>
+  period === undefined
+    ? []
+    : [
+        `    truncate the period in the expression of the description to the start of its period: periodicity ${period.periodicity}, time zone ${period.timezone}`,
+      ]
+
+const queryLines = (query: string | null): string[] =>
+  query === null
+    ? ["    no query: it would fail on the first such row"]
+    : query.split("\n").map((line) => `    ${line}`)
+
+const settingsLines = (settings: readonly EngineSetting[]): string[] => [
+  "  run them in one transaction after these settings, or the list can differ:",
+  "    BEGIN;",
+  ...settings.map(
+    ({ name, value }) =>
+      `    SELECT pg_catalog.set_config(${sqlLiteral(name)}, ${sqlLiteral(value)}, true);`
+  ),
+]
+
+/**
+ * Звірка рядків групи (спека промоції §8.2): план рядків не читає, тож показує
+ * запити, якими людина побачить їх сама.
+ */
+function rowCheckLines(rows: PlanData["rowChecks"]): string[] {
+  if (rows === undefined) return []
+  const { settings, checks } = rows
+  return [
+    `row checks (${checks.length}): each query lists the rows of the moved tables that fail; the plan itself reads no rows`,
+    ...settingsLines(settings),
+    ...checks.flatMap((c) => [
+      `  ${checkTitle(c.kind, c.table, c.columns, c.rule)}: ${checkReason(c)}`,
+      ...periodLines(c.period),
+      ...queryLines(c.query),
+    ]),
+  ]
+}
+
+/**
+ * Список репетиції: приклади зі старими значеннями, повна кількість, а коли
+ * показано не всі рядки — запит решти.
+ */
+function foundRowLines(
+  rows: ApplyRows,
+  channel: PresentationView["channel"]
+): string[] {
+  const rest = rows.findings.some(
+    (f) => f.examples.length < f.rows && f.query !== null
+  )
+  return [
+    ...foundHeading(rows),
+    ...(rest ? settingsLines(rows.settings) : []),
+    ...rows.findings.flatMap((f) => [
+      `  ${checkTitle(f.kind, { schema: f.schema, name: f.table }, f.columns, f.rule)}: ${f.rows} row(s), ${checkReason(f)}`,
+      ...periodLines(f.period),
+      ...f.examples.map(
+        (e) => `    key ${printableJson(e.key)} was ${printableJson(e.was)}`
+      ),
+      ...restLines(f),
+    ]),
+    ...rows.notChecked.map(
+      (t) =>
+        `not checked: ${qualified(t.schema, t.table)} has no rows in this database`
+    ),
+    ...consentLines(rows.allow, channel),
+  ]
+}
+
+/** Порожня таблиця — не «вад немає»: без перевірених рядків рядка немає. */
+function foundHeading({ findings, notChecked, checked }: ApplyRows): string[] {
+  if (findings.length > 0)
+    return [
+      `row findings (${findings.length}): the values are the ones the rows have now`,
+    ]
+  if (notChecked.length === 0) return ["row findings: none"]
+  return checked === 0 ? [] : ["row findings: none in the checked tables"]
+}
+
+function restLines(f: ApplyRows["findings"][number]): string[] {
+  if (f.examples.length >= f.rows) return []
+  const shown = `    ${f.examples.length} of ${f.rows} rows shown;`
+  return f.query === null
+    ? [
+        `${shown} there is no query for the rest: it would fail on the first such row`,
+      ]
+    : [`${shown} the query for all of them:`, ...queryLines(f.query)]
+}
+
+/**
+ * Дозволи застосування одним аргументом: повторити прапорець не можна, тож тут
+ * і пункти самого плану. Репетиція пунктів `loss:` не бере.
+ */
+function consentLines(
+  tokens: readonly string[],
+  channel: PresentationView["channel"]
+): string[] {
+  if (tokens.length === 0) return []
+  const head = "apply needs these permissions:"
+  const list = `allow: ${JSON.stringify(tokens)}`
+  if (channel === "mcp") return [`${head} ${list}`]
+  if (tokens.some((t) => t.includes(",")))
+    return [
+      `${head} a name holds a comma and --allow splits on commas, so apply through MCP with ${list}`,
+    ]
+  const joined = tokens.join(",")
+  // Ім'я в лапках чи з пробілом оболонка інакше розірвала б
+  return [
+    `${head} --allow ${/^[\w.:,-]+$/.test(joined) ? joined : `'${joined.replaceAll("'", `'\\''`)}'`}`,
+  ]
+}
+
+const lossLines = (losses: readonly RowCount[] = []): string[] =>
+  losses.map(
+    (l) =>
+      `  ${checkTitle(l.kind, { schema: l.schema, name: l.table }, l.columns, l.rule)}: ${l.rows} row(s)`
+  )
+
 /**
  * Підсумок застосування; репетиція нагадує, що блокування були справжні.
  * Без даних заголовок судить за діагностикою: після обриву з невідомим
@@ -277,7 +429,8 @@ const deferredLines = (columns: PlanData["deferredColumns"]): string[] =>
 export function renderApply(
   d: ApplyData | undefined,
   diagnostics: readonly Diagnostic[],
-  report: string
+  report: string,
+  channel: PresentationView["channel"] = "cli"
 ): string {
   const unknown = diagnostics.find(
     (x) => x.code === "apply.connection-lost" && x.params?.outcome === "unknown"
@@ -289,7 +442,9 @@ export function renderApply(
         : `apply: outcome unknown — check simetra.ledger for apply id ${String(unknown.params?.applyId)}`
       : d.status === "committed"
         ? `apply: committed in ${d.attempts} attempt(s)`
-        : `rehearse: rolled back after ${d.attempts} attempt(s); the database was not changed; ${d.report === null ? "no rehearsal report was written" : `rehearsal report written to ${d.report}`}. The rehearsal took the plan's locks, as apply does.`
+        : d.status !== "rolledBack"
+          ? `rehearse: ${d.status} by the row checks; the database was not changed and no rehearsal report was written`
+          : `rehearse: rolled back after ${d.attempts} attempt(s); the database was not changed; ${d.report === null ? "no rehearsal report was written" : `rehearsal report written to ${d.report}`}. The rehearsal took the plan's locks, as apply does.`
   // Заповнення (платформна спека §6.6): фактична кількість поруч із тією,
   // що показав план, — різниця означає рядки, що з'явилися після плану
   const backfills = (d?.backfills ?? []).map(
@@ -303,6 +458,8 @@ export function renderApply(
   return [
     head,
     ...backfills,
+    ...lossLines(d?.losses),
+    ...(d?.rows === undefined ? [] : foundRowLines(d.rows, channel)),
     ...(d === undefined ? [] : [hostsLine(d.hostCompatibility)]),
     report,
   ].join("\n")

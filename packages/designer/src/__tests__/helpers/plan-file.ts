@@ -69,6 +69,7 @@ export async function writePlan(
     desiredInvalid: [],
     promotion,
     group: null,
+    groupRows: null,
     hostCompatibility: { status: "not-judged", reason: "fresh" },
     resultCatalog: { tables: [], enumTypes: [], units: [] },
   })

@@ -15,7 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
 import { runTool } from "../cli/command"
 import { databaseResource } from "../io/database"
+import { renderApply } from "../io/report"
 import { createMcpServer } from "../mcp/server"
+import type { ApplyData } from "../tools/apply-tools"
 import { toolByName } from "../tools/catalog"
 import { invoke } from "../tools/invoke"
 import { project, useTmpProjects } from "./helpers/catalog"
@@ -265,7 +267,8 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
         server: SERVER,
         ledgerHead: null,
         rows: [{ schema: "app", table: "t", rows: 1 }],
-        durations: { phases: [], steps: [], longestStatementMs: 1 },
+        durations: { phases: [], steps: [], longestStatementMs: 1, stopMs: 0 },
+        losses: [],
         data: [],
         backfills: [],
         preservation: [{ schema: "app", table: "t", rows: 1 }],
@@ -344,5 +347,90 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
       ])
       expect(lost.transactions).toBeGreaterThan(0)
     })
+  })
+})
+
+describe("the row findings of a group rehearsal as text", () => {
+  const finding = {
+    kind: "unfit" as const,
+    schema: "app",
+    table: "items",
+    columns: ["price"],
+    rows: 25,
+    examples: [{ key: { id: "1" }, was: { price: "abc" } }],
+    query: null,
+  }
+  const render = (
+    rows: Partial<NonNullable<ApplyData["rows"]>>,
+    channel: "cli" | "mcp" = "cli"
+  ) =>
+    renderApply(
+      {
+        status: "refused",
+        attempts: 1,
+        report: null,
+        backfills: [],
+        hostCompatibility: { status: "compatible" },
+        rows: {
+          checked: 1,
+          notChecked: [],
+          findings: [],
+          settings: [{ name: "search_path", value: "pg_catalog" }],
+          allow: [],
+          ...rows,
+        },
+      },
+      [],
+      "",
+      channel
+    )
+
+  // Значення пишуть користувачі старого застосунку: сирий C1 чи знак
+  // напрямку керував би терміналом
+  it("escapes every control character of a key and a value", () => {
+    const controls = [
+      0x1b, 0x7f, 0x85, 0x9b, 0x061c, 0x200e, 0x2028, 0x2029, 0x202e, 0x2066,
+    ].map((c) => String.fromCharCode(c))
+    const text = render({
+      findings: [
+        {
+          ...finding,
+          examples: [
+            {
+              key: { id: `k${controls.join("")}` },
+              was: { price: `v${controls.join("")}` },
+            },
+          ],
+        },
+      ],
+    })
+    for (const control of controls) expect(text).not.toContain(control)
+    expect(text.match(/\\u009b/g)).toHaveLength(2)
+    expect(text.match(/\\u202e/g)).toHaveLength(2)
+  })
+
+  it("promises no query and prints no settings when there is none", () => {
+    const text = render({ findings: [finding] })
+    expect(text).toContain("1 of 25 rows shown; there is no query")
+    expect(text).not.toContain("the query for all of them")
+    expect(text).not.toContain("set_config")
+  })
+
+  it("says nothing was checked rather than no findings when every table is empty", () => {
+    const notChecked = [{ schema: "app", table: "items" }]
+    const empty = render({ checked: 0, notChecked })
+    expect(empty).toContain("not checked: app.items")
+    expect(empty).not.toContain("row findings")
+    expect(render({ checked: 1, notChecked })).toContain(
+      "row findings: none in the checked tables"
+    )
+  })
+
+  it("offers the MCP list instead of --allow for a name with a comma", () => {
+    const allow = ['loss:app."a,b".price']
+    const text = render({ allow })
+    expect(text).toContain(`allow: ${JSON.stringify(allow)}`)
+    expect(text).toContain("--allow splits on commas")
+    expect(text).not.toContain("--allow '")
   })
 })
