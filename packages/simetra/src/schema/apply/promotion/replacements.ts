@@ -767,7 +767,7 @@ export const strings = (nodes: readonly Node[] | undefined): string[] =>
 /** `NO ACTION` (`a`) і `RESTRICT` (`r`) спека §9.2 вважає неістотною зміною. */
 const NO_ACTION_PAIR: ReadonlySet<string> = new Set(["a", "r"])
 
-const sameAction = (a = "a", b = "a"): boolean =>
+export const sameAction = (a = "a", b = "a"): boolean =>
   a === b || (NO_ACTION_PAIR.has(a) && NO_ACTION_PAIR.has(b))
 
 function sameForeignKey(was: ConstraintNode, now: ConstraintNode): boolean {

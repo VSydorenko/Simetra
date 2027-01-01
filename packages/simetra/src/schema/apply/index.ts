@@ -181,6 +181,7 @@ export {
   type ActionChange,
   type LostRule,
   type OutsideKey,
+  type ReplacedRule,
   type RuleFindings,
   type RuleJudgeInput,
   type RuleLoss,

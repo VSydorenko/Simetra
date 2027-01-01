@@ -136,7 +136,7 @@ export {
   type AdoptionLayer,
   type FamilyFate,
 } from "./adoption-fate"
-export { KEY_FUNCTION, keyTriggerNames } from "./key-units"
+export { KEY_FUNCTION, keyColumnOf, keyTriggerNames } from "./key-units"
 export {
   MECHANICS_FUNCTION,
   ROW_VERSION_COLUMN,

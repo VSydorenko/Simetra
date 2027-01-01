@@ -1101,64 +1101,75 @@ describe("old rules", () => {
   })
 })
 
-it("names the new columns that hold the rule of an old one", () => {
-  const column = (name: string, expression: string, rest = {}) => ({
-    column: name,
-    type: "text",
-    expression,
-    ...rest,
-  })
-  const old = (from: string) => ({
-    from,
-    to: `simetra_old_${from}`,
-    type: "text",
-    use: "read" as const,
-    releases: {},
-  })
-  const takers = columnTakers(
-    {
-      tables: [
-        {
-          id: uuid(1),
-          schema: "app",
-          from: "items",
-          to: "item",
-          primaryKey: { from: "items_pkey", to: "item_pkey" },
-          key: ["id"],
-          kept: [{ from: "title", to: "name" }],
-          deferred: [old("note"), old("rank"), old("idle")],
-          computed: [
-            column("copy", "(items.title)"),
-            column("note", "note"),
-            column("upper", "upper(title) || title"),
-            // Дві колонки, чужий рядок, рядок цілим, нічого — жодна не тримає
-            column("both", "title || note"),
-            column("foreign", "rank || f.name"),
-            column("whole", "items::text"),
-            column("constant", "'x'"),
-            column("line", "row_number() OVER (ORDER BY rank)", {
-              overRows: true,
-            }),
-          ],
-          joins: [
-            {
-              alias: "f",
-              schema: "app",
-              table: "folders",
-              on: [{ column: "id", expression: "rank" }],
-              readers: ["foreign"],
-            },
-          ],
-        },
-      ],
-    },
-    [],
-    parse
-  )
-  expect(Object.fromEntries(takers)).toEqual({
-    '["app","items","title"]': { bare: ["name", "copy"], only: ["upper"] },
-    '["app","items","note"]': { bare: ["note"], only: [] },
-    '["app","items","rank"]': { bare: [], only: [] },
-    '["app","items","idle"]': { bare: [], only: [] },
-  })
-})
+it.each<[string, string, object]>([
+  ["one column", "items.rank DESC NULLS LAST, ", { lineNumber: "line" }],
+  // За двома колонками номер кожної з них не тримає
+  ["two columns", "items.rank ASC NULLS LAST, items.note ASC NULLS LAST, ", {}],
+  ["no column", "", {}],
+])(
+  "names the new columns that hold the rule of an old one; rows go by %s",
+  (_, order, rank) => {
+    const column = (name: string, expression: string, rest = {}) => ({
+      column: name,
+      type: "text",
+      expression,
+      ...rest,
+    })
+    const old = (from: string) => ({
+      from,
+      to: `simetra_old_${from}`,
+      type: "text",
+      use: "read" as const,
+      releases: {},
+    })
+    const takers = columnTakers(
+      {
+        tables: [
+          {
+            id: uuid(1),
+            schema: "app",
+            from: "items",
+            to: "item",
+            primaryKey: { from: "items_pkey", to: "item_pkey" },
+            key: ["id"],
+            kept: [{ from: "title", to: "name" }],
+            deferred: [old("note"), old("rank"), old("idle")],
+            computed: [
+              column("copy", "(items.title)"),
+              column("note", "note"),
+              column("upper", "upper(title) || title"),
+              // Дві колонки, чужий рядок, рядок цілим, нічого — жодна не тримає
+              column("both", "title || note"),
+              column("foreign", "rank || f.name"),
+              column("whole", "items::text"),
+              column("constant", "'x'"),
+              // Після порядку опису завжди йде старий ключ
+              column(
+                "line",
+                `row_number() OVER (PARTITION BY (note) ORDER BY ${order}items.id)`,
+                { overRows: true }
+              ),
+            ],
+            joins: [
+              {
+                alias: "f",
+                schema: "app",
+                table: "folders",
+                on: [{ column: "id", expression: "rank" }],
+                readers: ["foreign"],
+              },
+            ],
+          },
+        ],
+      },
+      [],
+      parse
+    )
+    expect(Object.fromEntries(takers)).toEqual({
+      '["app","items","title"]': { bare: ["name", "copy"], only: ["upper"] },
+      '["app","items","note"]': { bare: ["note"], only: [] },
+      '["app","items","rank"]': { bare: [], only: [], ...rank },
+      '["app","items","idle"]': { bare: [], only: [] },
+    })
+  }
+)

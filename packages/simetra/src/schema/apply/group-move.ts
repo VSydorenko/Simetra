@@ -883,6 +883,38 @@ export interface ColumnTakers {
   bare: string[]
   /** Їхній вираз читає тільки цю колонку й нічого більше. */
   only: string[]
+  /** Номер рядка ТЧ, коли порядок опису — ця одна колонка. */
+  lineNumber?: string
+}
+
+/** Єдина колонка порядку з `lineNumberSql`; після порядку там ідуть `key`. */
+function soleOrder(
+  expression: string,
+  key: readonly string[],
+  parse: SqlParser
+): string | undefined {
+  const parsed = parse(`SELECT ${expression}`)
+  const stmt = parsed.ok ? parsed.statements[0]?.stmt : undefined
+  const target =
+    stmt !== undefined && "SelectStmt" in stmt
+      ? stmt.SelectStmt.targetList?.[0]
+      : undefined
+  const call =
+    target !== undefined && "ResTarget" in target
+      ? target.ResTarget.val
+      : undefined
+  const order =
+    call !== undefined && "FuncCall" in call
+      ? (call.FuncCall.over?.orderClause ?? [])
+      : []
+  const [first] = order
+  if (order.length !== key.length + 1 || first === undefined) return undefined
+  const node = "SortBy" in first ? first.SortBy.node : undefined
+  const last =
+    node !== undefined && "ColumnRef" in node
+      ? node.ColumnRef.fields?.at(-1)
+      : undefined
+  return last !== undefined && "String" in last ? last.String.sval : undefined
 }
 
 /** Відповідність кожної старої колонки групи; ключ — `columnFactKey`. */
@@ -901,7 +933,11 @@ export function columnTakers(
     const joined = joinedColumns(t.joins, sources)
     for (const c of t.computed) {
       // Номер рядка залежить від інших рядків, а не від значення колонки
-      if (c.overRows === true) continue
+      if (c.overRows === true) {
+        const column = soleOrder(c.expression, t.key, parse)
+        if (column !== undefined) of.get(column)!.lineNumber = c.column
+        continue
+      }
       const reads = expressionReads(
         c.expression,
         { name: t.from, columns: new Set(own) },

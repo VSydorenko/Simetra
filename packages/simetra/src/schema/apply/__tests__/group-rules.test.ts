@@ -42,6 +42,7 @@ interface Old extends Partial<CatalogColumn> {
   live?: LiveColumn
   bare?: string[]
   only?: string[]
+  lineNumber?: string
   kept?: true
   /** Читає вираз над кількома колонками, з'єднання чи порядок рядків. */
   read?: true
@@ -96,6 +97,12 @@ const physical: Pick<PhysicalSnapshot, "tables"> = {
           origin: { standard: "ref" },
         },
         { name: "code", type: TEXT, notNull: false, origin: {} },
+        {
+          name: "parent_id",
+          type: "uuid",
+          notNull: true,
+          origin: { standard: "parent" },
+        },
       ],
       checks: [],
     },
@@ -130,7 +137,9 @@ function judge(w: World): RuleFindings {
                   use:
                     c.bare !== undefined
                       ? ("taken" as const)
-                      : c.only !== undefined || c.read === true
+                      : c.only !== undefined ||
+                          c.lineNumber !== undefined ||
+                          c.read === true
                         ? ("read" as const)
                         : ("unused" as const),
                   releases: {},
@@ -159,7 +168,11 @@ function judge(w: World): RuleFindings {
     takers: new Map(
       old.map(([name, c]) => [
         JSON.stringify(["app", "goods", name]),
-        { bare: c.bare ?? [], only: c.only ?? [] },
+        {
+          bare: c.bare ?? [],
+          only: c.only ?? [],
+          ...(c.lineNumber === undefined ? {} : { lineNumber: c.lineNumber }),
+        },
       ])
     ),
     replay: w.replay ?? [],
@@ -417,7 +430,7 @@ describe("a unique rule", () => {
     ],
     [
       "one column of the key is not taken",
-      LOST,
+      HELD,
       {
         old: { code, org: { read: true } },
         now,
@@ -427,11 +440,21 @@ describe("a unique rule", () => {
     ],
     [
       "nobody takes one column of the key",
-      LOST,
+      HELD,
       {
         old: { code, org: {} },
         now,
         rules: old(["code", "org"]),
+        desired: wanted(["sku"]),
+      },
+    ],
+    [
+      "nobody takes an INCLUDE column",
+      HELD,
+      {
+        old: { code, legacy: {} },
+        now,
+        rules: old(["code"], { columns: ["code", "legacy"] }),
         desired: wanted(["sku"]),
       },
     ],
@@ -517,6 +540,16 @@ describe("a unique rule", () => {
   // Той самий текст визначення, а рівність інша
   it.each<[string, string, Old, Partial<CatalogColumn>, string, string]>([
     ["varchar to text", HELD, { type: VARCHAR }, {}, "text_ops", "text_ops"],
+    ["text to varchar", HELD, {}, { type: VARCHAR }, "text_ops", "text_ops"],
+    ["enum to varchar", HELD, STAGE, { type: VARCHAR }, "enum_ops", "text_ops"],
+    [
+      "char(n) to text",
+      LOST,
+      { type: "character(3)" },
+      {},
+      "text_ops",
+      "text_ops",
+    ],
     [
       "another length",
       HELD,
@@ -609,6 +642,24 @@ describe("a unique rule", () => {
       ["the same expression", HELD, lower({})],
       ["another expression", LOST, lower({ text: "upper(sku)" })],
       [
+        "an expression over the whole row",
+        LOST,
+        (() => {
+          const row = lower({
+            variants: [indexStood(["app.f(good.*)"])],
+            text: "app.f(good.*)",
+          })
+          return {
+            ...row,
+            rules: old([key(null)], {
+              type: "i",
+              definition: indexOn("app.f(goods.*)"),
+              columns: ["code"],
+            }),
+          }
+        })(),
+      ],
+      [
         "an expression that was not replayed",
         LOST,
         { ...lower({}), replay: [] },
@@ -657,7 +708,7 @@ describe("a unique rule", () => {
     }): World => ({
       old: {
         code: { bare: ["sku"] },
-        sum: { ...INT, ...o.sum, bare: ["amount"] },
+        sum: { ...INT, bare: ["amount"], ...o.sum },
       },
       now: { sku: {}, amount: o.amount ?? NUM },
       rules: old(["code"], {
@@ -697,6 +748,34 @@ describe("a unique rule", () => {
         "a predicate that the desired state drops",
         HELD,
         partial({ was: "(sum > 0)", where: POSITIVE, desired: null }),
+      ],
+      [
+        "a predicate over a column nobody takes",
+        LOST,
+        partial({
+          was: "(sum > 0)",
+          where: POSITIVE,
+          sum: { bare: undefined },
+        }),
+      ],
+      [
+        "a dropped predicate over a column nobody takes",
+        HELD,
+        partial({
+          was: "(sum > 0)",
+          where: POSITIVE,
+          desired: null,
+          sum: { bare: undefined },
+        }),
+      ],
+      [
+        "a predicate over the whole row",
+        LOST,
+        partial({
+          was: "app.fits(goods.*)",
+          where: "app.fits(good.*)",
+          amount: INT,
+        }),
       ],
       [
         "another predicate",
@@ -824,6 +903,14 @@ describe("NOT NULL", () => {
       w({ code: { only: ["sku"] } }),
     ],
     [
+      "an optional column beside a mandatory expression over it",
+      "lost mayBeEmpty",
+      w({
+        code: { bare: ["other"], only: ["sku"] },
+        sku: MANDATORY,
+      }),
+    ],
+    [
       "an expression over several columns",
       "lost mayBeEmpty",
       w({ code: { read: true }, sku: MANDATORY }),
@@ -831,6 +918,80 @@ describe("NOT NULL", () => {
     ["a column nobody takes", "unclaimed", w({ code: {} })],
   ])("%s → %s", (_, expected, world) => {
     expect(verdict(judge(world), "notNull", "code")).toBe(expected)
+  })
+})
+
+describe("the old order column of tabular rows", () => {
+  const OWN = ["parent_id", "line_number"]
+  const w = (o: {
+    line?: Old
+    number?: Partial<CatalogColumn>
+    rule?: GroupRule
+    desired?: GroupRule[]
+  }): World => ({
+    old: {
+      good_id: { type: "uuid", bare: ["parent_id"] },
+      line_no: {
+        ...INT,
+        notNull: true,
+        ...(o.line ?? { lineNumber: "line_number" }),
+      },
+    },
+    now: {
+      parent_id: { type: "uuid", notNull: true },
+      line_number: { ...INT, notNull: true, ...o.number },
+    },
+    rules: [o.rule ?? unique("goods", ["good_id", "line_no"])],
+    desired: o.desired ?? [unique("good", OWN)],
+  })
+  const LOST = "lost valuesMayRepeat"
+  const EMPTY = "lost mayBeEmpty"
+  it.each<[string, string, string, World]>([
+    ["with the owner", "replaced", "replaced", w({})],
+    // `columnTakers` назви номера не дає
+    ["one of two order columns", LOST, EMPTY, w({ line: { read: true } })],
+    [
+      "without the owner",
+      LOST,
+      "replaced",
+      w({ rule: unique("goods", ["line_no"]) }),
+    ],
+    ["no unique number in the desired state", LOST, EMPTY, w({ desired: [] })],
+    [
+      "a number unique under a condition only",
+      LOST,
+      EMPTY,
+      w({ desired: [unique("good", OWN, { predicate: "(line_number > 0)" })] }),
+    ],
+    ["an optional number", LOST, EMPTY, w({ number: { notNull: false } })],
+    // Реквізит, що бере стару колонку, номером рядка не стає
+    [
+      "an attribute that takes the column too",
+      LOST,
+      EMPTY,
+      {
+        ...w({ line: { lineNumber: "line_number", bare: ["place"] } }),
+        now: {
+          parent_id: { type: "uuid", notNull: true },
+          line_number: { ...INT, notNull: true },
+          place: INT,
+        },
+      },
+    ],
+  ])("%s → UNIQUE %s, NOT NULL %s", (_, rule, notNull, world) => {
+    const f = judge(world)
+    expect(verdict(f, "unique")).toBe(rule)
+    expect(verdict(f, "notNull", "line_no")).toBe(notNull)
+  })
+
+  it("does not hold a CHECK over the old number", () => {
+    const f = judge({
+      ...w({}),
+      rules: [check("CHECK ((line_no > 0))", ["line_no"])],
+      replay: [replayed("constraint", stood("c", "CHECK ((line_number > 0))"))],
+      checks: ["CHECK ((line_number > 0))"],
+    })
+    expect(verdict(f, "check")).toBe("lost ruleGone")
   })
 })
 
@@ -920,6 +1081,24 @@ describe("a CHECK", () => {
       }),
     ],
     ["a column nobody takes", "unclaimed", w({ old: { code: {} } })],
+    [
+      "a whole row whose every column is taken",
+      LOST,
+      w({
+        definition: "CHECK (app.fits(goods.*))",
+        variants: [stood("c", "CHECK (app.fits(good.*))")],
+        checks: ["CHECK (app.fits(good.*))"],
+      }),
+    ],
+    [
+      "text to varchar",
+      HELD,
+      w({
+        now: { sku: { type: VARCHAR } },
+        variants: [stood("c", "CHECK ((length((sku)::text) > 2))")],
+        checks: ["CHECK ((length((sku)::text) > 2))"],
+      }),
+    ],
     ["a rule without columns", LOST, w({ columns: [] })],
     [
       "a comparison over a wider number",
@@ -992,6 +1171,16 @@ describe("a CHECK", () => {
         labels(`${list(["b", "a"], TEXT, "code")} NOT VALID`, AB),
       ],
       [
+        "labels of an enum that becomes varchar",
+        HELD,
+        labels(
+          list(["b", "a"], "app.stage", "code"),
+          "CHECK (((sku)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])))",
+          STAGE,
+          { type: VARCHAR }
+        ),
+      ],
+      [
         "labels of an enum",
         HELD,
         labels(list(["b", "a"], "app.stage", "code"), AB, STAGE),
@@ -1041,7 +1230,7 @@ describe("an EXCLUDE", () => {
       unique("goods", ["code"], {
         type: "x",
         unique: false,
-        definition: DEFINITION,
+        definition: o.definition ?? DEFINITION,
       }),
     ],
     replay: [
@@ -1062,7 +1251,21 @@ describe("an EXCLUDE", () => {
       "lost ruleGone",
       w({ code: { type: "public.citext", bare: ["sku"] } }),
     ],
-    ["a column nobody takes", "lost ruleGone", w({ code: {} })],
+    ["a column nobody takes", "unclaimed", w({ code: {} })],
+    [
+      "a column only an expression reads",
+      "lost ruleGone",
+      w({ code: { read: true } }),
+    ],
+    [
+      "the whole row",
+      "lost ruleGone",
+      w({
+        definition: "EXCLUDE USING btree (app.f(goods.*) WITH =)",
+        variants: [stood("x", "EXCLUDE USING btree (app.f(good.*) WITH =)")],
+        wanted: "EXCLUDE USING btree (app.f(good.*) WITH =)",
+      }),
+    ],
   ])("%s → %s", (_, expected, world) => {
     expect(verdict(judge(world), "exclusion")).toBe(expected)
   })
@@ -1398,7 +1601,12 @@ describe("a computed column", () => {
       "lost notComputed",
       w({ total: { generated: { expression: "(amount * 3)" } } }),
     ],
-    ["another type", "lost notComputed", w({ amount: NUM })],
+    ["another type of a source", "lost notComputed", w({ amount: NUM })],
+    [
+      "another type of the column itself",
+      "lost notComputed",
+      w({ total: { ...NUM, generated: { expression: "(amount * 2)" } } }),
+    ],
     ["a source nobody takes", "lost notComputed", w({ sum: { bare: [] } })],
     ["a column nobody takes", "unclaimed", w({ taken: { bare: undefined } })],
   ])("%s → %s", (_, expected, world) => {
@@ -1485,7 +1693,7 @@ describe("a domain", () => {
         ...(o.code ?? { bare: ["sku"] }),
       },
     },
-    now: { sku: o.sku ?? {} },
+    now: { sku: o.sku ?? {}, filled: { notNull: true } },
     replay: [
       replay(LABEL, ...(o.variants ?? [stood("c", LENGTH)])),
       replay(WORD, FAILED),
@@ -1500,6 +1708,11 @@ describe("a domain", () => {
       "the rules of the column",
       ["replaced", "replaced", "replaced"],
       w({ sku: { notNull: true }, checks: [LENGTH, LIST] }),
+    ],
+    [
+      "an optional column beside a mandatory expression over it",
+      [GONE, GONE, GONE],
+      w({ code: { bare: ["sku"], only: ["filled"] } }),
     ],
     // Кожна ланка — своє правило
     [
@@ -1674,7 +1887,7 @@ describe("a trigger", () => {
     // Рядок цілим має вже інший набір колонок
     ["the whole row", LOST, w({ was: WHOLE, now: WHOLE })],
     ["a disabled trigger", "inactive", w({ enabled: "D", now: null })],
-    ["a trigger for replicas only", LOST, w({ enabled: "R" })],
+    ["a trigger for replicas only", "inactive", w({ enabled: "R" })],
     ["a trigger that fires always", LOST, w({ enabled: "A" })],
   ])("%s → %s", (_, expected, world) => {
     expect(verdict(judge(world), "trigger")).toBe(expected)
@@ -1703,6 +1916,18 @@ describe("a trigger", () => {
     expect(verdict(f, "trigger")).toBe(expected)
   })
 
+  it("names the old columns that UPDATE OF watched, and only then", () => {
+    const narrowed = (was: Shape) =>
+      judge(w({ was, now: CHANGED })).replaced.filter(
+        (r) => r.kind === "trigger"
+      )
+    const rule = { kind: "trigger", schema: "app", table: "goods", name: "k" }
+    expect(narrowed({ event: "UPDATE OF sku" })).toEqual([
+      { ...rule, narrowed: ["code"] },
+    ])
+    expect(narrowed(CHANGED)).toEqual([rule])
+  })
+
   it("names the function", () => {
     expect(judge(w({ now: null })).lost).toMatchObject([
       { kind: "trigger", reaction: "app.touch" },
@@ -1713,6 +1938,8 @@ describe("a trigger", () => {
 it.each<[string, ReactionFacts["enabled"]]>([
   ["lost reactionLost", "O"],
   ["inactive", "D"],
+  ["inactive", "R"],
+  ["lost reactionLost", "A"],
 ])("a rewrite rule → %s", (expected, enabled) => {
   const f = judge({
     old: { code: {} },
@@ -1726,7 +1953,7 @@ it.each<[string, ReactionFacts["enabled"]]>([
   })
   expect(verdict(f, "rule")).toBe(expected)
   expect(f.lost.map((r) => "reaction" in r && r.reaction)).toEqual(
-    enabled === "O" ? ["DELETE"] : []
+    expected === "inactive" ? [] : ["DELETE"]
   )
 })
 

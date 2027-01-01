@@ -510,6 +510,10 @@ it("replays every old rule on the new types and leaves the copy as it was", asyn
 
 /** Решту колонок і правил дає SQL: модель прийнятої таблиці їх не описує. */
 const JUDGED_OLD = `
+alter table app.good_rows
+  add good_id uuid not null constraint r_good references app.goods (id) on delete cascade,
+  add line_no integer not null constraint r_positive check (line_no > 0),
+  add constraint r_line unique (good_id, line_no);
 create type app.stage as enum ('a', 'b');
 create domain app.word as text constraint word_check check (value <> ''::text);
 create domain app.label as text not null constraint label_check check (length(value) > 2);
@@ -573,6 +577,7 @@ alter table app.good
   alter number set not null,
   alter number add generated always as identity;
 create unique index n_lower on app.good (lower(sku)) where amount > 0;
+alter table app.good_lines add constraint n_line unique (parent_id, line_number);
 create unique index n_phase on app.good (phase);
 create unique index n_sum_key on app.good (amount);
 create function app.touch() returns trigger language plpgsql as $$begin return new; end$$;
@@ -597,13 +602,19 @@ const judgedModels = async () => {
       primaryKey: { name: `${physicalName}_pkey`, columns: ["id"] },
     }),
   })
-  const now = (n: number, name: string, attributes: Json[]) => ({
+  const now = (
+    n: number,
+    name: string,
+    attributes: Json[],
+    tabularSections: Json[] = []
+  ) => ({
     [cat(name)]: catalog(name, {
       id: uuid(n),
       physicalName: name.toLowerCase(),
       kindLabel: name.toLowerCase(),
       numbering: false,
       attributes,
+      tabularSections,
     }),
   })
   const integer = (n: number, name: string) =>
@@ -611,6 +622,7 @@ const judgedModels = async () => {
   return {
     before: await compiled({
       ...old(7800, "Good", "goods"),
+      ...old(7870, "GoodRow", "good_rows"),
       ...old(7850, "Rate", "rates"),
       ...old(7860, "Tariff", "tariffs"),
     }),
@@ -625,27 +637,43 @@ const judgedModels = async () => {
           { id: uuid(7892), name: "B", physicalName: "b" },
         ],
       },
-      ...now(7800, "Good", [
-        col(7802, "sku", "sku", { type: "Text", unique: true, required: true }),
-        col(7803, "lot", "lot", { type: "Text", unique: true }),
-        number(7804, "amount", {}),
-        labels(7805, "phase", "phase"),
-        labels(7806, "mode", "mode"),
-        text(7807, "mood", "mood"),
-        text(7808, "title", "title"),
-        text(7809, "word", "word"),
-        col(7810, "words", "words", { type: "Text", array: true }),
-        col(7811, "moods", "moods", { type: "Text", array: true }),
-        text(7812, "remark", "remark"),
-        integer(7813, "qty"),
-        integer(7814, "doubled"),
-        integer(7815, "thrice"),
-        integer(7816, "number"),
-        integer(7817, "seq"),
-        good(7818, "parent"),
-        good(7819, "twin"),
-        text(7820, "gone", "gone"),
-      ]),
+      ...now(
+        7800,
+        "Good",
+        [
+          col(7802, "sku", "sku", {
+            type: "Text",
+            unique: true,
+            required: true,
+          }),
+          col(7803, "lot", "lot", { type: "Text", unique: true }),
+          number(7804, "amount", {}),
+          labels(7805, "phase", "phase"),
+          labels(7806, "mode", "mode"),
+          text(7807, "mood", "mood"),
+          text(7808, "title", "title"),
+          text(7809, "word", "word"),
+          col(7810, "words", "words", { type: "Text", array: true }),
+          col(7811, "moods", "moods", { type: "Text", array: true }),
+          text(7812, "remark", "remark"),
+          integer(7813, "qty"),
+          integer(7814, "doubled"),
+          integer(7815, "thrice"),
+          integer(7816, "number"),
+          integer(7817, "seq"),
+          good(7818, "parent"),
+          good(7819, "twin"),
+          text(7820, "gone", "gone"),
+        ],
+        [
+          {
+            id: uuid(7870),
+            name: "lines",
+            physicalName: "good_lines",
+            attributes: [text(7873, "note", "note")],
+          },
+        ]
+      ),
       ...now(7850, "Rate", [
         col(7852, "code", "code", { type: "Text", unique: true }),
       ]),
@@ -675,7 +703,7 @@ it("judges old rules of every kind against the desired state", async () => {
     await query(url, JUDGED_OLD)
     const parse = await loadSqlParser()
     const { model: source } = await engine.extract({ url }, targetScope)
-    const tables = ["goods", "rates", "tariffs"].map((name) => ({
+    const tables = ["goods", "good_rows", "rates", "tariffs"].map((name) => ({
       schema: "app",
       name,
     }))
@@ -714,6 +742,11 @@ it("judges old rules of every kind against the desired state", async () => {
             gone: "gone",
             description: "goods.code || goods.note",
           }),
+          moved(
+            "good_rows",
+            { id: "id", note: "id::text" },
+            { order: [{ column: "line_no", direction: "asc" }] }
+          ),
           // `NOT NULL` коду тримав би й опис, якби читав його
           ...["rates", "tariffs"].map((name) =>
             moved(name, { id: "id", code: "code", description: "id::text" })
@@ -762,6 +795,13 @@ it("judges old rules of every kind against the desired state", async () => {
       })
       expect(verdicts(f)).toEqual({
         "primaryKey goods.goods_pkey": "replaced",
+        "primaryKey good_rows.good_rows_pkey": "replaced",
+        "unique good_rows.r_line": "replaced",
+        "check good_rows.r_positive": "ruleGone",
+        "notNull good_rows.good_id": "replaced",
+        "notNull good_rows.id": "replaced",
+        "notNull good_rows.line_no": "replaced",
+        "foreignKey good_rows.r_good": "replaced",
         "primaryKey rates.rates_pkey": "replaced",
         "primaryKey tariffs.tariffs_pkey": "rowsMayRepeat",
         "unique goods.goods_code_key": "replaced",
@@ -811,6 +851,15 @@ it("judges old rules of every kind against the desired state", async () => {
       expect(
         f.lost.flatMap((l) => ("reaction" in l ? [l.reaction] : []))
       ).toEqual(["DELETE", "app.audit"])
+      expect(f.replaced.filter((x) => x.narrowed !== undefined)).toEqual([
+        {
+          kind: "trigger",
+          schema: "app",
+          table: "goods",
+          name: "k_touch",
+          narrowed: ["state"],
+        },
+      ])
       expect(f.widened).toEqual([
         {
           schema: "app",

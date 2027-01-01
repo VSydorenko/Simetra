@@ -1,14 +1,15 @@
 import type { Node } from "libpg-query"
 import {
-  findStandardColumn,
+  findStyleFreeColumn,
+  keyColumnOf,
   withoutLocations,
   type SqlParser,
 } from "simetra/compiler"
 import {
   isObjectTable,
-  keyColumn,
   pgEnumTypeName,
   quoteIdent,
+  tabularParentColumn,
   type AttributeCase,
   type CatalogColumn,
   type CatalogModel,
@@ -45,6 +46,7 @@ import {
   contentConditions,
   labelCheck,
   replacedTrigger,
+  sameAction,
   strings,
   triggerShape,
   type LabelCheck,
@@ -119,6 +121,12 @@ export type RuleLoss =
 
 export type LostRule = RuleRef & { definition: string } & RuleLoss
 
+/**
+ * `narrowed` — лише тригер `UPDATE OF`, який замінила підписка: старі колонки, на
+ * яких реакція тепер іде лише за справжньої зміни значення.
+ */
+export type ReplacedRule = RuleRef & { narrowed?: string[] }
+
 /** Ключ з-поза межі плану, який лишається зі своєю дією. */
 export interface OutsideKey extends RuleRef {
   toSchema: string
@@ -143,7 +151,7 @@ export interface WidenedColumn {
  */
 export interface RuleFindings {
   lost: LostRule[]
-  replaced: RuleRef[]
+  replaced: ReplacedRule[]
   /** Усі колонки правила — ті, яких ніхто не бере. */
   unclaimed: RuleRef[]
   /** Правило, яке на цілі не діяло. */
@@ -190,7 +198,8 @@ export interface RuleJudgeInput {
 }
 
 type Fate =
-  | { in: "replaced" | "unclaimed" | "inactive" | "outsideKeys" }
+  | { in: "replaced"; narrowed?: string[] }
+  | { in: "unclaimed" | "inactive" | "outsideKeys" }
   | { in: "silent"; why: RuleFindings["silent"][number]["why"] }
   | { in: "lost"; loss: RuleLoss }
 
@@ -310,6 +319,13 @@ function findingsOf(c: Court, judged: readonly Judged[]): RuleFindings {
       case "lost":
         out.lost.push({ ...rule, definition: j.definition, ...verdict.loss })
         break
+      case "replaced":
+        out.replaced.push(
+          verdict.narrowed === undefined
+            ? rule
+            : { ...rule, narrowed: verdict.narrowed }
+        )
+        break
       case "silent":
         out.silent.push({ ...rule, why: verdict.why })
         break
@@ -367,7 +383,8 @@ function judgeRule(c: Court, r: GroupRule): Judged[] {
           rule: { kind: r.kind, ...at },
           definition: r.facts.definition,
           fate:
-            r.facts.enabled === "D"
+            // Звичайні сесії не запускають і `ENABLE REPLICA`
+            r.facts.enabled === "D" || r.facts.enabled === "R"
               ? INACTIVE
               : r.kind === "trigger"
                 ? judgeTrigger(c, sidesOf(c, r), r.name, r.facts)
@@ -396,9 +413,9 @@ function judgeRule(c: Court, r: GroupRule): Judged[] {
           fate:
             facts.type !== "c" && !facts.ready
               ? INACTIVE
-              : kind !== "exclusion" && unclaimed(s, facts.columns)
+              : unclaimed(s, facts.columns)
                 ? UNCLAIMED
-                : fate(everyTaken(c, s, facts.columns) && held(), loss),
+                : fate(held(), loss),
         },
       ]
       switch (facts.type) {
@@ -459,7 +476,9 @@ function judgeColumn(
     add(
       { kind: "notNull", name: column.name },
       "NOT NULL",
-      () => heldNotNull(c, s, column.name),
+      () =>
+        heldNotNull(c, s, column.name) ||
+        lineNumberOf(c, s, column.name) !== undefined,
       { consequence: "mayBeEmpty" }
     )
     const own = out[0]!
@@ -471,7 +490,7 @@ function judgeColumn(
     add(
       { kind: "expression", name: column.name },
       `GENERATED ALWAYS AS (${generated.expression}) STORED`,
-      () => heldExpression(c, s, generated.expression, bare),
+      () => heldExpression(c, s, column.name, generated.expression),
       { consequence: "notComputed" }
     )
   if (identity !== undefined)
@@ -502,22 +521,21 @@ function judgeColumn(
         check.definition,
         () =>
           sameRaw ||
-          (bare.length > 0 &&
-            heldCheck(
-              c,
-              s,
-              { definition: check.definition, columns: [column.name] },
-              c.outcomes.get(
-                replayKey({
-                  kind: "domain",
-                  schema,
-                  table,
-                  column: column.name,
-                  domain: { schema: link.schema, name: link.name },
-                  name: check.name,
-                })
-              ) ?? []
-            )),
+          heldCheck(
+            c,
+            s,
+            { definition: check.definition, columns: [column.name] },
+            c.outcomes.get(
+              replayKey({
+                kind: "domain",
+                schema,
+                table,
+                column: column.name,
+                domain: { schema: link.schema, name: link.name },
+                name: check.name,
+              })
+            ) ?? []
+          ),
         { consequence: "ruleGone" }
       )
   }
@@ -618,10 +636,7 @@ const unclaimed = (s: Sides, columns: readonly string[]): boolean =>
     (name) => s.table.deferred.find((d) => d.from === name)?.use === "unused"
   )
 
-/**
- * Кожна колонка правила має відповідну. Колонки — з фактів, а не з тексту:
- * рядок цілим лишає той самий текст за іншого набору колонок.
- */
+/** Кожна колонка виразу має відповідну. */
 const everyTaken = (c: Court, s: Sides, columns: readonly string[]): boolean =>
   columns.length > 0 && columns.every((name) => bareOf(c, s, name).length > 0)
 
@@ -648,7 +663,10 @@ const DEFAULT_OPCLASS: Readonly<Record<string, string>> = {
   bigint: "pg_catalog.int8_ops",
   numeric: "pg_catalog.numeric_ops",
   text: "pg_catalog.text_ops",
+  "character varying": "pg_catalog.text_ops",
 }
+/** Один тип за рівністю й порядком; `character` доповнює пробілами. */
+const TEXTS: ReadonlySet<string> = new Set(["text", "character varying"])
 const ENUM_OPCLASS = "pg_catalog.enum_ops"
 
 const MODIFIER = /\((-?\d+(?:,-?\d+)*)\)/
@@ -666,8 +684,9 @@ function typeParts(type: string): { base: string; size?: number[] } {
 
 interface TypeChange {
   /**
-   * `same` — той самий базовий тип чи `varchar` у `text`; `wider` і `number` —
-   * точне число в ширше й у будь-яке інше; `label` — енам у `text`.
+   * `same` — той самий базовий тип, зокрема `text` і `varchar`; `wider` і
+   * `number` — точне число в ширше й у будь-яке інше; `label` — енам у `text` чи
+   * `varchar`.
    */
   type: "same" | "wider" | "number" | "label" | "other"
   sameCollation: boolean
@@ -700,14 +719,14 @@ function typeChange(
   const was = EXACT_NUMBERS.indexOf(from)
   const is = EXACT_NUMBERS.indexOf(to)
   const type =
-    sameDomain || from === to || (from === "character varying" && to === "text")
+    sameDomain || from === to || (TEXTS.has(from) && TEXTS.has(to))
       ? "same"
       : was >= 0 && is >= 0
         ? is > was
           ? "wider"
           : "number"
         : live.enumLabels !== undefined &&
-            to === "text" &&
+            TEXTS.has(to) &&
             // Порядок сортування міг би вважати дві мітки рівними
             now.collation === undefined
           ? "label"
@@ -739,18 +758,18 @@ const walkColumns = (
 }
 
 /**
- * Колонки виразу з `known`. Рядок цілим (`f(t.*)`) чи незнана назва читає
- * всі.
+ * Колонки виразу; `undefined` — рядок цілим (`f(t.*)`): його текст той самий за
+ * іншого набору колонок, тож рівний текст нічого не доводить.
  */
-function columnsOf(tree: Node, known: readonly string[]): readonly string[] {
+function columnsOf(tree: unknown): readonly string[] | undefined {
   const out = new Set<string>()
   let whole = false
   walkColumns(tree, (fields) => {
     const name = columnField(fields)
-    if (name !== undefined && known.includes(name)) out.add(name)
-    else whole = true
+    if (name === undefined) whole = true
+    else out.add(name)
   })
-  return whole ? known : [...out]
+  return whole ? undefined : [...out]
 }
 
 const columnField = (fields: readonly Node[]): string | undefined => {
@@ -796,15 +815,17 @@ const isLiteral = (node: Node): boolean =>
 
 /**
  * Чи вираз над колонками варіанта `k` має той самий сенс після зміни їхніх
- * типів: рівний текст цього ще не каже (`citext` у `text`).
+ * типів: рівний текст цього ще не каже (`citext` у `text`). `columns` —
+ * відповідь `columnsOf`.
  */
 function sameMeaning(
   c: Court,
   s: Sides,
-  columns: readonly string[],
+  columns: readonly string[] | undefined,
   k: number,
   tree: Node | undefined
 ): boolean {
+  if (columns === undefined || !everyTaken(c, s, columns)) return false
   const changed = columns
     .map((name) => typeChange(c, s, name, imageOf(c, s, name, k)!))
     .filter((t) => !sameType(t))
@@ -812,6 +833,64 @@ function sameMeaning(
     changed.length === 0 ||
     (changed.every((t) => t.type === "wider") && comparesOnly(tree))
   )
+}
+
+// Номер рядка ТЧ
+
+/** Унікальність «власник, номер рядка» без умови. */
+const isLineUnique = (k: KeyFacts, owner: string, line: string): boolean =>
+  k.unique &&
+  k.valid &&
+  k.ready &&
+  k.predicate === null &&
+  k.keys.length === 2 &&
+  [owner, line].every((name) => k.keys.some((x) => x.column === name))
+
+/**
+ * Новий номер рядка, якому відповідає стара колонка порядку, і колонка власника
+ * — лише для `NOT NULL` і унікальності: значення платформа рахує наново, тож
+ * жоден вираз над ними не той самий. Умова — обов'язковий номер і його
+ * унікальність у власника.
+ */
+function lineNumberOf(
+  c: Court,
+  s: Sides,
+  column: string
+): { line: string; owner: string } | undefined {
+  const { bare, lineNumber: line } = takersOf(c, s, column)
+  if (line === undefined || bare.length > 0) return undefined
+  const table = tableAt(c.physical.tables, {
+    schema: s.table.schema,
+    table: s.table.to,
+  })
+  const owner =
+    table === undefined
+      ? undefined
+      : findStyleFreeColumn(table, tabularParentColumn())?.name
+  return owner !== undefined &&
+    required(c, s, line) &&
+    c.desiredRules.rules.some(
+      (r) =>
+        r.schema === s.table.schema &&
+        r.table === s.table.to &&
+        (r.kind === "constraint" || r.kind === "index") &&
+        r.facts.type !== "c" &&
+        isLineUnique(r.facts, owner, line)
+    )
+    ? { line, owner }
+    : undefined
+}
+
+/** Ключ `line` правила `now` нумерує рядки власника за старою колонкою. */
+function numbersRows(
+  c: Court,
+  s: Sides,
+  column: string,
+  line: string,
+  now: KeyFacts
+): boolean {
+  const found = lineNumberOf(c, s, column)
+  return found?.line === line && now.keys.some((k) => k.column === found.owner)
 }
 
 // Форма бажаного боку
@@ -848,6 +927,7 @@ function heldCheck(
   const definition = r.definition.replace(/ NOT VALID$/, "")
   const keys = new Set(desiredObjects(c, s, "constraint").map((o) => o.key))
   const tree = checkTree(definition, c.parse)
+  if (columnsOf(tree) === undefined) return false
   return (
     variants.some((v, k) => {
       const key = keyOf(v)
@@ -911,6 +991,8 @@ function heldExclusion(
   r: KeyFacts,
   variants: readonly ReplayOutcome[]
 ): boolean {
+  if (columnsOf(constraintNode(r.definition, c.parse)) === undefined)
+    return false
   const keys = new Set(desiredObjects(c, s, "constraint").map((o) => o.key))
   return variants.some((v, k) => {
     const key = keyOf(v)
@@ -955,7 +1037,8 @@ function indexTrees(definition: string, parse: SqlParser) {
 
 /**
  * Чи тримає стару унікальність якась бажана: той самий ключ чи його підмножина
- * без слабшої умови. Обмеження, індекс і первинний ключ взаємозамінні.
+ * без слабшої умови. Обмеження, індекс і первинний ключ взаємозамінні. Стара
+ * колонка, якої бажане правило не читає, не заважає: без неї воно строгіше.
  */
 function heldUnique(
   c: Court,
@@ -997,7 +1080,7 @@ function heldUnique(
           replayed.where !== null &&
           replayed.where === texts?.where &&
           trees.where !== undefined &&
-          sameMeaning(c, s, columnsOf(trees.where, was.columns), k, trees.where)
+          sameMeaning(c, s, columnsOf(trees.where), k, trees.where)
         )
       )
         return false
@@ -1010,10 +1093,17 @@ function heldUnique(
           if (old.column !== null)
             return (
               key.column !== null &&
-              (now.predicate === null
-                ? bareOf(c, s, old.column).includes(key.column)
-                : imageOf(c, s, old.column, k) === key.column) &&
-              sameEquality(old, key, typeChange(c, s, old.column, key.column))
+              ((
+                now.predicate === null
+                  ? bareOf(c, s, old.column).includes(key.column)
+                  : imageOf(c, s, old.column, k) === key.column
+              )
+                ? sameEquality(
+                    old,
+                    key,
+                    typeChange(c, s, old.column, key.column)
+                  )
+                : numbersRows(c, s, old.column, key.column, now))
             )
           const tree = trees.keys[at]
           return (
@@ -1023,7 +1113,7 @@ function heldUnique(
             replayed.keys[at] === texts?.keys[j] &&
             old.opclass === key.opclass &&
             old.collation === key.collation &&
-            sameMeaning(c, s, columnsOf(tree, was.columns), k, undefined)
+            sameMeaning(c, s, columnsOf(tree), k, undefined)
           )
         })
         used.add(i)
@@ -1076,45 +1166,41 @@ const required = (c: Court, s: Sides, column: string): boolean =>
   })
 
 /**
- * Реквізит, чий вираз читає тільки цю колонку, тримає `NOT NULL` так само;
- * вираз над кількома пропустив би порожню одну з них.
+ * Колонку, яку читає лише вираз, тримає реквізит, чий вираз читає тільки її;
+ * вираз над кількома пропустив би порожню одну з них. Поруч із голим реквізитом
+ * такий вираз нічого не тримає: сам реквізит однаково можна лишити порожнім.
  */
 function heldNotNull(c: Court, s: Sides, column: string): boolean {
   const { bare, only } = takersOf(c, s, column)
-  return [...bare, ...only].some((to) => required(c, s, to))
+  return (bare.length > 0 ? bare : only).some((to) => required(c, s, to))
 }
 
-/** Той самий вираз над відповідними колонками тих самих типів. */
+/** Той самий вираз над відповідними колонками; кожен тип, і власний, той самий. */
 function heldExpression(
   c: Court,
   s: Sides,
-  expression: string,
-  bare: readonly CatalogColumn[]
+  column: string,
+  expression: string
 ): boolean {
   const tree = expressionTree(expression, c.parse)
-  if (tree === undefined) return false
-  const columns = columnsOf(
-    tree,
-    s.old.columns.map((column) => column.name)
-  )
-  if (!everyTaken(c, s, columns)) return false
+  if (!sameMeaning(c, s, columnsOf(tree), 0, undefined)) return false
   const wanted = JSON.stringify(
     withoutLocations(
       renamedColumns(tree, (name) => imageOf(c, s, name, 0) ?? name)
     )
   )
-  return (
-    sameMeaning(c, s, columns, 0, undefined) &&
-    bare.some((b) => {
-      const now =
-        b.generated === undefined
-          ? undefined
-          : expressionTree(b.generated.expression, c.parse)
-      return (
-        now !== undefined && JSON.stringify(withoutLocations(now)) === wanted
-      )
-    })
-  )
+  return bareOf(c, s, column).some((image) => {
+    const { generated } = columnIn(s.now, image)
+    const now =
+      generated === undefined
+        ? undefined
+        : expressionTree(generated.expression, c.parse)
+    return (
+      now !== undefined &&
+      JSON.stringify(withoutLocations(now)) === wanted &&
+      sameType(typeChange(c, s, column, image))
+    )
+  })
 }
 
 function renamedColumns(
@@ -1138,10 +1224,6 @@ function renamedColumns(
 
 // Зовнішній ключ
 
-/** `RESTRICT` і `NO ACTION` — та сама дія. */
-const plainAction = (a: ForeignKeyAction): ForeignKeyAction =>
-  a === "r" ? "a" : a
-
 function judgeForeignKey(c: Court, r: GroupRule, was: ForeignKeyFacts): Fate {
   const from = c.sides.get(tableKey(r.schema, r.table))
   const to = c.sides.get(tableKey(r.toSchema!, r.toTable!))
@@ -1152,8 +1234,7 @@ function judgeForeignKey(c: Court, r: GroupRule, was: ForeignKeyFacts): Fate {
     to !== undefined &&
     to.table.primaryKey.to !== null
   )
-    return plainAction(was.onDelete) === "a" &&
-      plainAction(was.onUpdate) === "a"
+    return sameAction(was.onDelete, "a") && sameAction(was.onUpdate, "a")
       ? { in: "silent", why: "outsideKeyStays" }
       : { in: "outsideKeys" }
   // Каскад над нічиєю колонкою видаляє рядок, який лишається
@@ -1238,13 +1319,13 @@ function actionChanges(
 ): ActionChange[] {
   const out: ActionChange[] = []
   if (
-    plainAction(was.onDelete) !== plainAction(now.onDelete) ||
+    !sameAction(was.onDelete, now.onDelete) ||
     !sameClearing(c, was, now, covered)
   )
     out.push({ on: "delete", was: was.onDelete, now: now.onDelete })
   // Зміну ключа виду забороняє його тригер, тож дія вже не спрацює
   if (
-    plainAction(was.onUpdate) !== plainAction(now.onUpdate) &&
+    !sameAction(was.onUpdate, now.onUpdate) &&
     !covered.every((p) => isKindKey(c, target, p.to))
   )
     out.push({ on: "update", was: was.onUpdate, now: now.onUpdate })
@@ -1284,8 +1365,7 @@ function isKindKey(
   return (
     table !== undefined &&
     isObjectTable(table) &&
-    findStandardColumn(table, keyColumn(false), c.attributeCase)?.name ===
-      column
+    keyColumnOf(table, c.attributeCase) === column
   )
 }
 
@@ -1301,27 +1381,34 @@ function judgeTrigger(
   const variants =
     c.outcomes.get(replayKey({ kind: "trigger", schema, table: from, name })) ??
     []
-  // `ENABLE REPLICA` й `ENABLE ALWAYS` спрацьовують інакше за звичайний
-  const held =
-    facts.enabled === "O" &&
-    variants.some((v, k) => {
+  // `ENABLE ALWAYS` діє й там, де підписка мовчить, — під час реплікації
+  if (facts.enabled === "O")
+    for (const [k, v] of variants.entries()) {
       const shape =
         v.status === "trigger" ? triggerOf(v.definition, c.parse) : undefined
-      return (
-        shape !== undefined &&
-        sameCondition(c, s, shape.when, k) &&
-        replacedTrigger(shape, {
-          desired: c.desired,
-          parse: c.parse,
-          content: c.content,
-          schema,
-          table: to,
-          newColumns: (column) => bareOf(c, s, column),
-        }).replaced
-      )
-    })
+      if (shape === undefined || !sameCondition(c, s, shape.when, k)) continue
+      const { replaced, narrowed } = replacedTrigger(shape, {
+        desired: c.desired,
+        parse: c.parse,
+        content: c.content,
+        schema,
+        table: to,
+        newColumns: (column) => bareOf(c, s, column),
+      })
+      if (!replaced) continue
+      return narrowed === undefined
+        ? REPLACED
+        : {
+            in: "replaced",
+            narrowed: narrowed.map(
+              (name) =>
+                s.old.columns.find((o) => imageOf(c, s, o.name, k) === name)
+                  ?.name ?? name
+            ),
+          }
+    }
   const fn = triggerOf(facts.definition, c.parse)?.function
-  return fate(held, {
+  return lost({
     consequence: "reactionLost",
     reaction:
       fn === undefined
