@@ -138,7 +138,7 @@ version and system image:
 pg_dumpall --roles-only --no-role-passwords -d "$TARGET" | psql -d "$COPY_SERVER"
 psql -d "$COPY_SERVER" -c 'CREATE DATABASE <copy> TEMPLATE template0 OWNER <role of the plan>'
 pg_dump -Fc -d "$TARGET" \
-  --exclude-table-data='better_auth.(account|session|verification)' \
+  --exclude-table-data='better_auth.[^u]*' \
   --exclude-table-data='agent_oauth.*' \
   --exclude-table-data='simetra.(invitations|principal_keys)' | pg_restore --exit-on-error -d "$COPY_ADMIN"
 simetra roles --yes --database-url-env COPY_ADMIN
@@ -156,9 +156,10 @@ repeat the last command after the fixes. Dump the whole database in one
 `pg_dump`: a copy with fewer rows proves less.
 
 The excluded rows are passwords, sessions, tokens and hashes of login keys: they
-must not leave the target, and the rehearsal does not need them. The copy still
-holds names and emails, so protect its server as the target and drop the copy
-after the rehearsal.
+must not leave the target, and the rehearsal does not need them. Of the sign-in
+provider's schema only the table `user` keeps its rows; if a plugin added another
+table whose name starts with `u`, exclude it too. The copy still holds names and
+emails, so protect its server as the target and drop the copy after the rehearsal.
 
 ## Which connection to use
 
