@@ -49,6 +49,7 @@ import {
   type PromotionSection,
   type RehearsalReport,
   type RightsOrphans,
+  type RowCheck,
   type TableLock,
   readApplyState,
   readShadowEnvironment,
@@ -132,6 +133,13 @@ export interface PlanData {
    */
   rightsOrphans: RightsOrphans
   deferredColumns: PlanDeferredColumn[]
+  /**
+   * Звірка рядків таблиць, які план переносить (спека промоції §8.2); поле є
+   * лише з ними. `query` — у назвах цілі, його людина виконує сама.
+   */
+  rowChecks?: (Omit<RowCheck, "data" | "sql" | "rest"> & {
+    query: string | null
+  })[]
   /**
    * Чи стартують після застосування хости з каталогом попереднього
    * застосування (ADR-0159): оператор бачить це до `apply`.
@@ -267,6 +275,21 @@ function planData(
     plpgsqlCheck: artifact.plpgsqlCheck,
     rightsOrphans,
     deferredColumns: planDeferred(deferred),
+    ...(artifact.groupRows === null
+      ? {}
+      : {
+          rowChecks: artifact.groupRows.checks.map(
+            ({ kind, table, columns, rule, period, length, rest }) => ({
+              kind,
+              table,
+              columns,
+              ...(rule === undefined ? {} : { rule }),
+              ...(period === undefined ? {} : { period }),
+              ...(length === undefined ? {} : { length }),
+              query: rest,
+            })
+          ),
+        }),
     hostCompatibility: artifact.hostCompatibility,
   }
 }

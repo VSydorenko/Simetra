@@ -5,7 +5,7 @@ import type {
   PromotionRecord,
 } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
-import { LOCK_MODE_SQL } from "simetra/schema"
+import { LOCK_MODE_SQL, type RowCheck } from "simetra/schema"
 import type {
   ApplyData,
   PlanData,
@@ -247,6 +247,7 @@ export function renderPlan(
       `implicit lock: ${qualified(l.schema, l.name)} ${LOCK_MODE_SQL[l.mode]} taken by step ${l.step}, not up front: the apply role may not lock it explicitly`
     )
   lines.push(...deferredLines(d.deferredColumns))
+  lines.push(...rowCheckLines(d.rowChecks ?? []))
   lines.push(`plpgsql_check: ${PLPGSQL_CHECK_LABEL[d.plpgsqlCheck]}`)
   lines.push(hostsLine(d.hostCompatibility))
   lines.push(report)
@@ -267,6 +268,38 @@ const deferredLines = (columns: PlanData["deferredColumns"]): string[] =>
             `  ${qualified(c.schema, c.table)}.${quoteIdent(c.column)} ${c.type}`
         ),
       ]
+
+const ROW_CHECK_LABEL: Record<RowCheck["kind"], string> = {
+  loss: "the cast to the attribute type changes the value",
+  unfit: "the expression or the cast fails",
+  empty: "a required attribute has no value",
+  duplicate: "the value repeats under a unique rule",
+  missingJoin: "the join finds no row for its key",
+  missingReference: "the reference has no target row",
+  violation: "the row breaks a rule of the table",
+}
+
+/**
+ * Звірка рядків групи (спека промоції §8.2): план рядків не читає, тож показує
+ * запити, якими людина побачить їх сама.
+ */
+function rowCheckLines(checks: NonNullable<PlanData["rowChecks"]>): string[] {
+  if (checks.length === 0) return []
+  return [
+    `row checks (${checks.length}): each query lists the rows of the moved tables that fail; the plan itself reads no rows`,
+    ...checks.flatMap((c) => [
+      `  ${c.kind} ${qualified(c.table.schema, c.table.name)} (${c.columns.map(quoteIdent).join(", ")})${c.rule === undefined ? "" : ` ${quoteIdent(c.rule)}`}: ${c.length === undefined ? ROW_CHECK_LABEL[c.kind] : `the number after it does not fit in length ${c.length}`}`,
+      ...(c.period === undefined
+        ? []
+        : [
+            `    truncate the period in the expression of the description to the start of its period: periodicity ${c.period.periodicity}, time zone ${c.period.timezone}`,
+          ]),
+      ...(c.query === null
+        ? ["    no query: it would fail on the first such row"]
+        : c.query.split("\n").map((line) => `    ${line}`)),
+    ]),
+  ]
+}
 
 /**
  * Підсумок застосування; репетиція нагадує, що блокування були справжні.

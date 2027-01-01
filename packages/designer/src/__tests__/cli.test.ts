@@ -1068,6 +1068,69 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       }
     )
 
+    it("shows the row checks of moved tables with a query for a person", () => {
+      const table = { schema: "app", name: "rates" }
+      const data: PlanData = {
+        file: "plans/initial-ba9876543210.plan.json",
+        planHash: hash,
+        fromHash: null,
+        toHash: "ba9876543210".padEnd(64, "0"),
+        drift: null,
+        promotion: null,
+        steps: [],
+        locks: [],
+        implicitLocks: [],
+        requiredPermissions: [],
+        permissionItems: [],
+        plpgsqlCheck: "transient",
+        rightsOrphans: NO_ORPHANS,
+        deferredColumns: [],
+        rowChecks: [
+          { kind: "unfit", table, columns: ["price"], query: null },
+          {
+            kind: "violation",
+            table,
+            columns: ["period"],
+            rule: "rate_period_truncated",
+            period: { periodicity: "Month", timezone: "Europe/Kyiv" },
+            query: "SELECT 1\nFROM x",
+          },
+          {
+            kind: "violation",
+            table,
+            columns: ["code"],
+            length: 9,
+            query: "SELECT 2",
+          },
+        ],
+        hostCompatibility: { status: "compatible" },
+      }
+      const lines = renderResult(
+        tool("plan"),
+        {
+          ok: true,
+          written: true,
+          changes: [],
+          artifacts: [data.file],
+          diagnostics: [],
+          data,
+        },
+        { dir: "metadata", format: "text" }
+      ).stdout.split("\n")
+      const at = lines.findIndex((l) => l.startsWith("row checks"))
+      expect(lines.slice(at, at + 9)).toEqual([
+        "row checks (3): each query lists the rows of the moved tables that fail; the plan itself reads no rows",
+        "  unfit app.rates (price): the expression or the cast fails",
+        "    no query: it would fail on the first such row",
+        "  violation app.rates (period) rate_period_truncated: the row breaks a rule of the table",
+        "    truncate the period in the expression of the description to the start of its period: periodicity Month, time zone Europe/Kyiv",
+        "    SELECT 1",
+        "    FROM x",
+        "  violation app.rates (code): the number after it does not fit in length 9",
+        "    SELECT 2",
+      ])
+    })
+
     it("renders an unchanged plan with orphans and deferred columns", () => {
       // Артефакту немає, але сироти прав клієнт бере саме з незмінного плану
       const data: UnchangedPlanData = {
