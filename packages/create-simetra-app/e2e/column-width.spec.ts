@@ -372,9 +372,9 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
       id: issue,
       values: { date: "2026-12-20T09:00:00Z" },
       tabularSections: {
-        lines: [1, 2].map((quantity) => ({
-          ...{ ref: randomUUID(), product, price: "10.00" },
-          quantity: String(quantity),
+        // Довше за два екрани: далекі рядки руху не бачать
+        lines: Array.from({ length: 80 }, () => ({
+          ...{ ref: randomUUID(), product, price: "10.00", quantity: "1" },
         })),
       },
     },
@@ -390,9 +390,29 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         await expect(save).toBeDisabled()
         const before = await boxes(page)
         expect(before.row).toEqual(before.head)
+        const far = () =>
+          page.evaluate(() => {
+            const rows = [
+              ...document.querySelectorAll('[data-section="lines"] tbody > tr'),
+            ]
+            return {
+              hidden: rows.filter(
+                (row) => getComputedStyle(row).display === "none"
+              ).length,
+              foot: document
+                .querySelector('[data-do="addLine"]')!
+                .getBoundingClientRect().top,
+            }
+          })
+        const still = await far()
+        expect(still.hidden).toBe(0)
         const [lead, ...rest] = before.head
         await pull(page, "product", 60)
         const during = await boxes(page)
+        // Далекі рядки не малюються, а низ таблиці стоїть, де стояв
+        const moving = await far()
+        expect(moving.hidden).toBeGreaterThan(0)
+        expect(moving.foot).toBe(still.foot)
         // Сусіди ширини не міняють, а зсуваються рівно на рух
         expect(during.head).toEqual([
           [lead![0], lead![1]! + 60],
@@ -402,6 +422,7 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         expect(during.scroll).toBe(before.scroll + 60)
         await page.mouse.up()
         expect(await boxes(page)).toEqual(during)
+        expect(await far()).toEqual(still)
         const width = lead![1]! + 60
         await expect.poll(() => keptSections(app)).toEqual([[[width]]])
         expect(await boxes(page)).toEqual(during)
