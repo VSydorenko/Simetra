@@ -5,7 +5,7 @@ import { coreInternals } from "../core"
 import { orderPathObjects } from "../forms"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import type { CoreSnapshot, ViewHandle, ViewSpec } from "../types"
-import { S, isPage, key, keysIn, settle, watch } from "./core-support"
+import { ORG, S, isPage, key, keysIn, settle, watch } from "./core-support"
 import {
   CLIENT,
   COUNTRY,
@@ -19,7 +19,7 @@ import {
   isCellsRead,
   roadSetup,
 } from "./foreign-support"
-import { T, grant, readRow, snapshotOf } from "./rights-support"
+import { T, grant, orgRoot, readRow, snapshotOf } from "./rights-support"
 
 /*
  * Список у порядку за назвою країни клієнта угоди: угода → клієнт → країна.
@@ -288,6 +288,33 @@ describe("the right to an object on the path is lost", () => {
     await change(h, ALL, S, T)
     expect(cellsOf(handle)).toEqual(["land1", "land2", "land3", "land4"])
     expect(handle.getSnapshot().needsRefresh).toBe(false)
+  })
+
+  it("the window of a created root closes without the right: its names go, though the snapshot is the same", async () => {
+    const h = stand({
+      isApart: true,
+      objects: [...DEAL_OBJECTS_R.slice(0, 3), orgRoot],
+    })
+    seed(h, 1)
+    watch(h.core.view({ kind: "full", object: ORG }))
+    await settle()
+    // Знімок після створення читається сам: вікно стоїть, доки він у дорозі.
+    h.fake.holdRights = true
+    const created = await h.core.create(ORG, {}).settled
+    const root = created.ok ? created.key! : ""
+    await settle()
+    // Країна в новому скоупі: творець її бачить, хоч знімок про скоуп не знає.
+    h.fake.edit(COUNTRY, key(901), { org: root })
+    h.fake.setVisibleScopes([S, T, root, null])
+    const { handle } = await open(h)
+    expect(cellsOf(handle)).toEqual(["land1"])
+    h.fake.hold = isCellsRead
+    h.fake.setVisibleScopes([S, T, null])
+    const version = h.core.rights()!.rightsVersion
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()!.rightsVersion).toBe(version)
+    expect(held(h)).toEqual(NOTHING)
   })
 
   it("rights to another object change nothing here", async () => {
