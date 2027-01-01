@@ -990,7 +990,8 @@ create sequence app.goods_legacy_seq owned by app.goods.legacy;
 alter table app.goods alter legacy set default nextval('app.goods_legacy_seq');
 create policy goods_policy on app.goods using (legacy > 0);
 grant select, insert on app.goods to ${READER}, ${USER};
-grant update (title) on app.goods to ${WRITER};`
+grant update (title) on app.goods to ${WRITER};
+grant select (code) on app.goods to ${USER};`
 
 const names = (
   rules: readonly { kind: string; table: string; name: string }[]
@@ -1052,13 +1053,17 @@ it("asks for every old rule that goes, once, and applies only with that consent"
       "updated_at",
     ])
     expect(summary.rights).toEqual([
-      expect.objectContaining({
+      {
+        schema: "app",
         table: "goods",
+        policies: 2,
+        // Читання `code` користувач має й після переходу, тож воно не зняте
+        grants: 5,
         access: [
           { role: READER, read: true, write: ["INSERT"] },
           { role: WRITER, read: false, write: ["UPDATE"] },
         ],
-      }),
+      },
     ])
 
     // Правило оголошено у виді: рядок зник, а зі змістом змінився й хеш
