@@ -467,6 +467,7 @@ export const COMPILER_RULES = [
   "apply.copy-extension-missing",
   "apply.copy-schema-usage",
   "apply.copy-role",
+  "apply.copy-role-attributes",
   "apply.copy-stale",
   "apply.copy-owners",
   "apply.copy-lock-limits",

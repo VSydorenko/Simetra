@@ -9,7 +9,6 @@ import {
   type FingerprintSection,
 } from "./fingerprint"
 import { PLPGSQL_CHECK } from "./function-checks"
-import { checkOwnerAttributes } from "./owner-gate"
 import { ApplyDbError, type ApplyTransaction } from "./port"
 import {
   differingServerFacts,
@@ -55,6 +54,8 @@ type CopyPlan = Pick<
 export interface CopyFacts {
   server: ServerFacts
   role: string
+  /** Of the role of the plan, whoever the session is; `null` — no such role. */
+  planRole: { superuser: boolean; bypassrls: boolean } | null
   /** `undefined` — the role of the session may not read the ledger. */
   ledgerHead: string | null | undefined
   fingerprint: CatalogFingerprint
@@ -72,11 +73,14 @@ async function readCopyFacts(
 ): Promise<CopyFacts> {
   const [session] = await tx.query<{
     role: string
+    planRole: CopyFacts["planRole"]
     checkOffered: boolean
     usableSchemas: string[]
   }>(
     // Ролі плану на копії може не бути: тоді вона має лише права PUBLIC
     `SELECT current_user::text AS role,
+            (SELECT pg_catalog.json_build_object('superuser', rolsuper, 'bypassrls', rolbypassrls)
+               FROM pg_catalog.pg_roles WHERE rolname = $1) AS "planRole",
             EXISTS (SELECT FROM pg_catalog.pg_available_extensions WHERE name = '${PLPGSQL_CHECK}') AS "checkOffered",
             ARRAY(SELECT n.nspname::text FROM pg_catalog.pg_namespace n
                    WHERE pg_catalog.has_schema_privilege(
@@ -211,13 +215,12 @@ export async function checkCopy(
         ...madeBy(o.temporary),
       }),
     ]
-  const copy = await readCopyFacts(tx, plan)
-  const gate =
-    copy.role === plan.role ? await checkOwnerAttributes(tx) : undefined
-  return [
-    ...copyDifferences(plan, target, copy, o.temporary),
-    ...(gate === undefined ? [] : [gate]),
-  ]
+  return copyDifferences(
+    plan,
+    target,
+    await readCopyFacts(tx, plan),
+    o.temporary
+  )
 }
 
 /** Поради про команди на копії не мають сенсу, коли її робила платформа. */
@@ -232,25 +235,34 @@ const PROVIDERS: Readonly<Record<string, string>> = {
   b: "builtin",
 }
 
+/** Факти, які база дістає лише при створенні; решта — факти сервера. */
+const DATABASE_FACTS: ReadonlySet<keyof ServerFacts> = new Set([
+  "encoding",
+  "collate",
+  "ctype",
+  "localeProvider",
+  "locale",
+])
+
 /**
- * Частина `CREATE DATABASE` для факту; `null` — факт самого сервера, і базою
- * його не виправити.
+ * Усі властивості бази цілі для `CREATE DATABASE`. Неназвану взяла б база
+ * `template0` того сервера, а вона в нього своя.
  */
-const DATABASE_OPTIONS: Readonly<
-  Record<keyof ServerFacts, ((s: ServerFacts) => string) | null>
-> = {
-  major: null,
-  encoding: (s) => `ENCODING ${literal(s.encoding)}`,
-  collate: (s) => `LC_COLLATE ${literal(s.collate)}`,
-  ctype: (s) => `LC_CTYPE ${literal(s.ctype)}`,
-  localeProvider: (s) =>
+const databaseOptions = (s: ServerFacts): string =>
+  [
+    `ENCODING ${literal(s.encoding)}`,
+    `LC_COLLATE ${literal(s.collate)}`,
+    `LC_CTYPE ${literal(s.ctype)}`,
     `LOCALE_PROVIDER ${PROVIDERS[s.localeProvider] ?? s.localeProvider}`,
-  locale: (s) =>
-    s.locale === null
-      ? `LOCALE_PROVIDER ${PROVIDERS[s.localeProvider] ?? s.localeProvider}`
-      : `${s.localeProvider === "i" ? "ICU_LOCALE" : "BUILTIN_LOCALE"} ${literal(s.locale)}`,
-  collationVersion: null,
-}
+    ...(s.locale === null
+      ? []
+      : [
+          `${s.localeProvider === "i" ? "ICU_LOCALE" : "BUILTIN_LOCALE"} ${literal(s.locale)}`,
+        ]),
+  ].join(" ")
+
+const roleAttributes = (r: NonNullable<CopyFacts["planRole"]>): string =>
+  `${r.superuser ? "" : "NO"}SUPERUSER ${r.bypassrls ? "" : "NO"}BYPASSRLS`
 
 /** Скільки замків уміщає таблиця замків сервера. */
 const slots = (l: LockLimits): number =>
@@ -269,20 +281,31 @@ export function copyDifferences(
       applyDiagnostic(code, "error", { ...params, ...madeBy(temporary) })
     )
 
-  for (const fact of differingServerFacts(target.server, copy.server)) {
-    const option = DATABASE_OPTIONS[fact]
-    const params = {
+  const facts = differingServerFacts(target.server, copy.server)
+  const ofDatabase = facts.filter((f) => DATABASE_FACTS.has(f))
+  // Версію дає колація, тож судити її можна лише в базі з тією самою
+  const ofServer = facts.filter(
+    (f) =>
+      !DATABASE_FACTS.has(f) &&
+      (f !== "collationVersion" || ofDatabase.length === 0)
+  )
+  for (const fact of ofServer)
+    differs("apply.copy-server-differs", {
       fact,
       target: target.server[fact] ?? "none",
       copy: copy.server[fact] ?? "none",
-    }
-    if (option === null) differs("apply.copy-server-differs", params)
-    else
-      differs("apply.copy-database-differs", {
-        ...params,
-        option: option(target.server),
-      })
-  }
+    })
+  if (ofDatabase.length > 0)
+    differs("apply.copy-database-differs", {
+      facts: ofDatabase.join(", "),
+      target: ofDatabase.map((f) => target.server[f] ?? "none").join(", "),
+      copy: ofDatabase.map((f) => copy.server[f] ?? "none").join(", "),
+      options: databaseOptions(target.server),
+      ...(facts.includes("collationVersion") &&
+      target.server.collationVersion !== null
+        ? { collationVersion: target.server.collationVersion }
+        : {}),
+    })
 
   const installed = new Set(copy.extensions.map((e) => e.name))
   for (const { name, version, schema } of target.extensions)
@@ -310,6 +333,20 @@ export function copyDifferences(
 
   if (copy.role !== plan.role)
     differs("apply.copy-role", { plan: plan.role, current: copy.role })
+  const was = target.planRole
+  const now = copy.planRole
+  // Суперкористувачеві обхід RLS нічого не додає
+  if (
+    was !== null &&
+    now !== null &&
+    (was.superuser !== now.superuser ||
+      (!was.superuser && was.bypassrls !== now.bypassrls))
+  )
+    differs("apply.copy-role-attributes", {
+      role: plan.role,
+      target: roleAttributes(was),
+      copy: roleAttributes(now),
+    })
   if (ledgerDiffers(plan, target.ledgerHead, copy))
     differs("apply.copy-stale", { part: "ledger" })
 

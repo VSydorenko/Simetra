@@ -1,9 +1,21 @@
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
-import { APPLY_ADVISORY_LOCK, type PlanArtifact } from "simetra/schema"
-import { diagnostic } from "simetra/compiler"
+import {
+  APPLY_ADVISORY_LOCK,
+  checkCopy,
+  readPlanTarget,
+  readServerFacts,
+  type PlanArtifact,
+} from "simetra/schema"
+import { diagnostic, renderMessage } from "simetra/compiler"
 import { PROVIDER_API_ROLES, PROVIDER_OWNER_ROLES } from "simetra/model"
-import { withSessionOptions } from "../../../simetra/test/support"
+import {
+  testDatabaseName,
+  testRoleName,
+  testSuperuserUrl,
+  withSessionOptions,
+} from "../../../simetra/test/support"
+import { dropTestDatabase } from "../../../simetra/test/db/drop-database"
 import { runTool } from "../cli/command"
 import { CopyServerRefused } from "../copy/server"
 import type { TargetCopy, copyTarget } from "../copy/snapshot"
@@ -27,6 +39,7 @@ import {
   moved,
   planGroup,
 } from "../schema-engine/__tests__/move-group.support"
+import { createApplyDatabase } from "../schema-engine"
 import type { ApplyData } from "../tools/apply-tools"
 import { toolByName } from "../tools/catalog"
 import { invoke } from "../tools/invoke"
@@ -40,7 +53,13 @@ import {
   withCopyOf,
   writeProject,
 } from "./group-tool.support"
-import { asSuperuser, ownerLoginOf, query } from "./support/db"
+import {
+  asSuperuser,
+  dropRoles,
+  ownerLoginOf,
+  query,
+  withCopy,
+} from "./support/db"
 
 /**
  * Репетиція групи на копії цілі (спека промоції §8.4). DB-рівень: чи та сама
@@ -160,7 +179,7 @@ async function rehearse(copy?: string) {
 const found = (r: ToolResult) =>
   r.diagnostics.map((d) => [
     d.code,
-    d.params?.fact ??
+    d.params?.facts ??
       d.params?.extension ??
       d.params?.schema ??
       d.params?.sections ??
@@ -178,6 +197,30 @@ const shownOf = (r: ToolResult) =>
 const copyOf = <T>(fn: (copy: string, su: string) => Promise<T>) =>
   withCopyOf(target, (url) => fn(ownerLoginOf(url), asSuperuser(url)))
 
+const serverOf = (url: string) =>
+  createApplyDatabase({ readOnly: true }).transaction(
+    { url },
+    "rollback",
+    readServerFacts
+  )
+/** Команда з поради дослівно: нова база мусить мати факти цілі, і з першого разу. */
+async function expectCreatesTarget(found: ToolResult["diagnostics"][number]) {
+  expect(found.code).toBe("apply.copy-database-differs")
+  const name = testDatabaseName("made")
+  const command = /`(CREATE DATABASE [^`]+;)`/.exec(found.hint!)![1]!
+  try {
+    await query(testSuperuserUrl(), command.replace("<copy>", `"${name}"`))
+    const made = new URL(testSuperuserUrl())
+    made.pathname = `/${name}`
+    expect(await serverOf(made.toString())).toEqual(await serverOf(target))
+  } finally {
+    await dropTestDatabase(
+      { query: (sql) => query(testSuperuserUrl(), sql) },
+      name
+    )
+  }
+}
+
 it("names a missing extension, another collation and a missing right in one answer, each with its command", async () => {
   await copyOf(async (copy, su) => {
     // Колація `C` лишає решту каталогу тією самою: базу створено з шаблону
@@ -194,9 +237,7 @@ it("names a missing extension, another collation and a missing right in one answ
       ["apply.copy-extension-missing", "plpgsql_check"],
       ["apply.copy-schema-usage", "extensions"],
     ])
-    expect(r.diagnostics[0]!.hint).toContain(
-      `TEMPLATE template0 LC_COLLATE '${artifact.server.collate}'`
-    )
+    await expectCreatesTarget(r.diagnostics[0]!)
     // Команди з порад дослівно: лишається тільки те, що ставить створення бази
     for (const { hint } of r.diagnostics.slice(1))
       await query(su, /`([^`]+;)`/.exec(hint!)![1]!)
@@ -205,6 +246,46 @@ it("names a missing extension, another collation and a missing right in one answ
     ])
   })
   expect(maker.calls).toBe(0)
+}, 60_000)
+
+it("gives a command that makes the database of the target when only the locale differs", async () => {
+  const { encoding, collate, ctype, localeProvider, locale } = artifact.server
+  expect(localeProvider).toBe("i")
+  const other = locale === "de" ? "fr" : "de"
+  await withCopy(
+    `template template0 encoding '${encoding}' lc_collate '${collate}' lc_ctype '${ctype}' locale_provider icu icu_locale '${other}'`,
+    async (url) => {
+      const [found] = (await rehearse(ownerLoginOf(url))).diagnostics
+      expect(found!.message).toContain(`locale is ${other}`)
+      await expectCreatesTarget(found!)
+    }
+  )
+}, 60_000)
+
+it("tells a superuser from the role of the target, and the command makes them equal", async () => {
+  // Роль стека спільна, тож повноваження має роль із тегом прогону
+  const role = testRoleName("copy_superuser")
+  await query(testSuperuserUrl(), `create role ${role} superuser`)
+  try {
+    const reader = createApplyDatabase({ readOnly: true })
+    const plan = { ...artifact, role }
+    const read = await reader.transaction({ url: target }, "rollback", (tx) =>
+      readPlanTarget(tx, artifact)
+    )
+    if (!read.ok) throw new Error("the target has changed")
+    const judge = () =>
+      reader.transaction({ url: target }, "rollback", async (tx) =>
+        (
+          await checkCopy(tx, plan, read.facts, { key: "1", temporary: false })
+        ).filter((d) => d.code === "apply.copy-role-attributes")
+      )
+    const [found] = await judge()
+    const { hint } = renderMessage(found!)
+    await query(testSuperuserUrl(), /`(ALTER ROLE [^`]+;)`/.exec(hint!)![1]!)
+    expect(await judge()).toEqual([])
+  } finally {
+    await dropRoles(role)
+  }
 }, 60_000)
 
 it("names another role, another ledger head and another catalog in one answer", async () => {

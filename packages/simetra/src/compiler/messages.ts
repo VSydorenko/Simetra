@@ -3895,10 +3895,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.copy-database-differs": {
     message: (p) =>
-      `The database of the copy was created with another ${p.fact}: ${p.copy}, and on the target it is ${p.target}. A copy must have the server facts of the target, or the same rows sort and compare differently`,
+      `The database of the copy was created with other properties: ${p.facts} is ${p.copy}, and on the target it is ${p.target}. A copy must have the server facts of the target, or the same rows sort and compare differently`,
     hint: copyFix(
       (p) =>
-        `Postgres sets this only when it creates a database: run \`CREATE DATABASE <copy> TEMPLATE template0 ${p.option};\` with every such option of this answer, and restore the target into it.`
+        `Postgres sets them only when it creates a database: run \`CREATE DATABASE <copy> TEMPLATE template0 ${p.options};\` and restore the target into it.${p.collationVersion === undefined ? "" : ` The command cannot set the version of the collation: if it is not ${p.collationVersion} in the new database, take a server with the same system image as the target.`}`
     ),
   },
   "apply.copy-extension-missing": {
@@ -3906,7 +3906,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `The copy has no extension ${p.extension}, which the target has. A copy must have every extension of the target, or the plan and the checks of function bodies run without it`,
     hint: copyFix((p) => {
       const schema = quoteIdent(String(p.schema))
-      return `Run on the copy as a superuser: \`CREATE SCHEMA IF NOT EXISTS ${schema}; CREATE EXTENSION ${quoteIdent(String(p.extension))} SCHEMA ${schema} VERSION '${p.version}';\`. If the server does not offer the extension (pg_available_extensions), install its package first.`
+      // Схему `pg_catalog` Postgres не створює навіть з IF NOT EXISTS
+      const create =
+        p.schema === "pg_catalog"
+          ? ""
+          : `CREATE SCHEMA IF NOT EXISTS ${schema}; `
+      return `Run on the copy as a superuser: \`${create}CREATE EXTENSION ${quoteIdent(String(p.extension))} SCHEMA ${schema} VERSION '${p.version}';\`. If the server does not offer the extension (pg_available_extensions), install its package first.`
     }),
   },
   "apply.copy-schema-usage": {
@@ -3923,6 +3928,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: copyFix(
       (p) =>
         `Use an address of the copy that logs in as ${p.plan}, or let the login act as it: \`ALTER ROLE ${quoteIdent(String(p.current))} IN DATABASE <copy> SET role TO ${quoteIdent(String(p.plan))};\`. If the server of the copy has no such role, restore the roles of the target first (\`pg_dumpall --roles-only\`).`
+    ),
+  },
+  "apply.copy-role-attributes": {
+    message: (p) =>
+      `The role of the plan, ${p.role}, is ${p.copy} on the copy and ${p.target} on the target. With other powers the rehearsal can pass where the apply is refused a right, or the other way round`,
+    hint: copyFix(
+      (p) =>
+        `Run on the copy's server as another superuser: \`ALTER ROLE ${quoteIdent(String(p.role))} ${p.target};\`. Postgres refuses to take SUPERUSER from the role that created the server: then make the copy on a server created with a superuser of another name.`
     ),
   },
   "apply.copy-stale": {
