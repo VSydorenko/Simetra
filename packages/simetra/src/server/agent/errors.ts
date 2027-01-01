@@ -456,7 +456,7 @@ const appliedHint = (code: string): string =>
  *
  * On a write the producers guarantee `fate`, so a write error gets `retry`
  * exactly when T0 `isRetryable` holds; a read error has no `fate` and takes
- * the outcome of its code. The guarantee is held by the describes "every
+ * the outcome of its code, the reason above aside. The guarantee is held by the describes "every
  * write-tool error carries fate" in `server/__tests__/agent-tools.test.ts`
  * and "every write-tool error carries fate through callCatalog" in
  * `shell/mcp/__tests__/entry.test.ts`.

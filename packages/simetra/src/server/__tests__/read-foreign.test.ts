@@ -306,6 +306,7 @@ describe("refusals before the database", () => {
       "isHidden of an own field",
       { limit: 5, where: { attribute: "client", op: "isHidden" } },
       "where.op",
+      "field-path",
     ],
     [
       "a path in groups",
