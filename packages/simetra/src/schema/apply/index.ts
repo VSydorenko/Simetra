@@ -139,6 +139,7 @@ export {
   groupMoveSteps,
   readLiveColumns,
   type ColumnReleases,
+  type ComputedColumn,
   type DeferredColumn,
   type GroupDescription,
   type GroupJoin,
@@ -147,11 +148,27 @@ export {
   type GroupMoveResult,
   type GroupTable,
   type GroupTableDescription,
+  type GroupTableJoin,
   type IdentityOptions,
   type LiveColumn,
   type LiveColumns,
   type OwnerScope,
+  type OwnType,
 } from "./group-move"
+export {
+  futureRows,
+  groupRows,
+  LOSS_KINDS,
+  ROW_CHECK_KINDS,
+  withOwnTypes,
+  type FutureRows,
+  type GroupRows,
+  type GroupRowsInput,
+  type RowCheck,
+  type RowCount,
+  type RowFinding,
+  type RowFindings,
+} from "./group-rows"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"
 export {
   BACKFILL_SETTINGS,
@@ -209,6 +226,7 @@ export {
 } from "./rights-maintenance"
 export {
   countOf,
+  lossItems,
   parseRehearsal,
   REHEARSAL_FORMAT,
   REHEARSAL_PHASES,
@@ -219,6 +237,7 @@ export {
   rehearsalReportSchema,
   serializeRehearsal,
   statementTimeoutFromReport,
+  stopFromReport,
   type RehearsalEvidence,
   type RehearsalPhase,
   type RehearsalReport,

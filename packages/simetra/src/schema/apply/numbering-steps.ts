@@ -9,6 +9,7 @@ import {
   registryInsert,
   registrySourceOf,
   type CompiledModel,
+  type NumberingTable,
 } from "simetra/compiler"
 import type { CatalogModel } from "simetra/model"
 import { stepId, type PlanStep } from "./steps"
@@ -111,44 +112,60 @@ export const autonumberedTables = (
       .map((e) => tableKey(e.table.schema, e.table.name))
   )
 
+export interface NumberingInput {
+  model: Pick<CompiledModel, "physical" | "contracts" | "objects" | "project">
+  applied: AppliedNumbering | undefined
+  promoted: ReadonlySet<string>
+  legacyDropped: ReadonlySet<string>
+}
+
 /**
- * Кроки нумерації з порівняння бажаних контрактів із marker цілі. Реєстр
- * об'єкта перебудовується (видалити рядки — вибрати з таблиці), коли запису
+ * Об'єкти, чий реєстр план перебудовує: видалити рядки — вибрати з таблиці.
+ * Так є, коли запису
  * про нього немає, інше **будь-яке** поле контракту (зокрема `type`: `ALTER
  * TYPE` колонки міняє канонічний текст), об'єкт промотовано, при періодичності
  * не `None` змінився пояс проєкту (період реєстру обчислено за поясом) чи
- * блок двигуна знімає `UNIQUE` шапки або `number_period`. Об'єкт, що мав
+ * блок двигуна знімає `UNIQUE` шапки або `number_period`. Той самий перелік
+ * бере звірка рядків групи: старий рядок реєстру такого об'єкта вже не діє.
+ */
+export function rebuiltNumbering({
+  model,
+  applied,
+  promoted,
+  legacyDropped,
+}: NumberingInput): NumberingTable[] {
+  const timezoneMoved =
+    applied !== undefined && applied.timezone !== model.project.timezone
+  return numberedTables(
+    model.physical,
+    model.contracts.numbering,
+    model.objects
+  ).filter(({ contract }) => {
+    const was = applied?.contracts.get(contract.objectId)
+    return (
+      was === undefined ||
+      canonicalize(was) !== canonicalize(contract) ||
+      promoted.has(contract.objectId) ||
+      legacyDropped.has(contract.objectId) ||
+      (timezoneMoved && contract.periodicity !== "None")
+    )
+  })
+}
+
+/**
+ * Кроки нумерації з порівняння бажаних контрактів із marker цілі: реєстр
+ * об'єктів `rebuiltNumbering` перебудовується. Об'єкт, що мав
  * нумерацію в marker і не має її тепер, — лише видалення його рядків: таблиці
  * реєстру й лічильника лишаються, тож номери не повторяться. Порядок: усі
  * видалення, усі наповнення, засів кожного зачепленого нумератора — вставка
  * до видалення сусіда дала б хибну відмову індексу, коли номери переходять
  * між об'єктами.
  */
-export function numberingSteps(input: {
-  model: Pick<CompiledModel, "physical" | "contracts" | "objects" | "project">
-  applied: AppliedNumbering | undefined
-  promoted: ReadonlySet<string>
-  legacyDropped: ReadonlySet<string>
-  offset: number
-}): PlanStep[] {
+export function numberingSteps(
+  input: NumberingInput & { offset: number }
+): PlanStep[] {
   const { model, applied } = input
-  const entries = numberedTables(
-    model.physical,
-    model.contracts.numbering,
-    model.objects
-  )
-  const timezoneMoved =
-    applied !== undefined && applied.timezone !== model.project.timezone
-  const rebuilt = entries.filter(({ contract }) => {
-    const was = applied?.contracts.get(contract.objectId)
-    return (
-      was === undefined ||
-      canonicalize(was) !== canonicalize(contract) ||
-      input.promoted.has(contract.objectId) ||
-      input.legacyDropped.has(contract.objectId) ||
-      (timezoneMoved && contract.periodicity !== "None")
-    )
-  })
+  const rebuilt = rebuiltNumbering(input)
   const current = new Set(model.contracts.numbering.map((c) => c.objectId))
   const removed = [...(applied?.contracts.keys() ?? [])]
     .filter((id) => !current.has(id))

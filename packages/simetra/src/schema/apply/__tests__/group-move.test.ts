@@ -278,6 +278,43 @@ describe("the fate of a column", () => {
     ])
   })
 
+  it("names the attributes that read a join, also through a later join", async () => {
+    const models = await goods(
+      [TITLE, col(12, "zone", "Text")],
+      [col(17, "area", "Text"), col(18, "land", "Text"), col(19, "own", "Text")]
+    )
+    const join = (alias: string, expression: string) => ({
+      alias,
+      schema: "app",
+      table: "goods",
+      on: [{ column: "title", expression }],
+    })
+    const table = only(
+      moved(models, [
+        {
+          table: at("goods"),
+          values: [
+            ID,
+            DESCRIPTION,
+            { column: "area", expression: "upper(a.title)" },
+            { column: "land", expression: "b.title" },
+            { column: "own", expression: "upper(goods.zone)" },
+          ],
+          joins: [
+            join("a", "goods.zone"),
+            join("b", "a.zone"),
+            join("c", "zone"),
+          ],
+        },
+      ])
+    )
+    expect(table.joins.map((j) => [j.alias, j.readers])).toEqual([
+      ["a", ["area", "land"]],
+      ["b", ["land"]],
+      ["c", []],
+    ])
+  })
+
   it("keeps the primary key in place when another attribute takes it too", async () => {
     const models = await goods([TITLE], [col(17, "oldId", "UUID")])
     const table = only(
@@ -603,8 +640,8 @@ describe("a tabular section", () => {
       key("a_rows", "item_rows_item_fk", "items"),
     ])
     expect(all.map((s) => s.sql)).toEqual([
-      "CREATE TEMP TABLE simetra_fill_1 ON COMMIT DROP AS SELECT items.id AS k1, ((\nf.org_id\n)::uuid) AS v1, ((\ntitle\n)::character varying(100)) AS v2 FROM app.items AS items LEFT JOIN app.folders AS f ON f.id OPERATOR(pg_catalog.=) (\nitems.folder_id\n)",
-      "CREATE TEMP TABLE simetra_fill_2 ON COMMIT DROP AS SELECT a_rows.id AS k1, ((\npg_catalog.row_number() OVER (PARTITION BY (\na_rows.item_id\n) ORDER BY a_rows.sort DESC NULLS LAST, a_rows.id)\n)::integer) AS v1 FROM app.a_rows AS a_rows",
+      "CREATE TEMP TABLE simetra_fill_1 ON COMMIT DROP AS SELECT items.id AS k1, ((\nf.org_id\n)::uuid) AS v1, ((\ntitle\n)::character varying(100)) AS v2, CASE WHEN f.id IS NULL AND (\nitems.folder_id\n) IS NOT NULL THEN pg_catalog.jsonb_build_object('id', (\nitems.folder_id\n)) END AS j1, NULL::pg_catalog.jsonb AS u FROM app.items AS items LEFT JOIN app.folders AS f ON f.id OPERATOR(pg_catalog.=) (\nitems.folder_id\n)",
+      "CREATE TEMP TABLE simetra_fill_2 ON COMMIT DROP AS SELECT a_rows.id AS k1, ((\npg_catalog.row_number() OVER (PARTITION BY (\na_rows.item_id\n) ORDER BY a_rows.sort DESC NULLS LAST, a_rows.id)\n)::integer) AS v1, NULL::pg_catalog.jsonb AS u FROM app.a_rows AS a_rows",
       "DROP POLICY p ON app.items",
       "ALTER TABLE app.a_rows DROP CONSTRAINT item_rows_item_fk",
       "ALTER TABLE app.items RENAME TO item",

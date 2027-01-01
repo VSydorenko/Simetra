@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   countOf,
+  lossItems,
   parseRehearsal,
   planFileName,
   REHEARSAL_FORMAT,
@@ -9,6 +10,7 @@ import {
   rehearsalReport,
   serializeRehearsal,
   statementTimeoutFromReport,
+  stopFromReport,
   type RehearsalEvidence,
   type RehearsalReport,
 } from "simetra/schema"
@@ -54,7 +56,10 @@ const evidence: RehearsalEvidence = {
       { phase: "compute", extractMs: 0 },
       { phase: "write", extractMs: 0 },
       { phase: "intent", extractMs: 0 },
-      { phase: "proof", extractMs: 12.2 },
+      { phase: "lock", extractMs: 0 },
+      { phase: "group", extractMs: 0 },
+      { phase: "targetChecks", extractMs: 0 },
+      { phase: "proof", extractMs: 30.2 },
       { phase: "state", extractMs: 0 },
     ],
     steps: [
@@ -64,9 +69,23 @@ const evidence: RehearsalEvidence = {
       { id: "write-table-1", phase: "write", ms: 3 },
       { id: "constraints-data", phase: "write", ms: 0.01 },
       { id: "s1", phase: "intent", ms: 4.4 },
+      { id: "lock-1", phase: "lock", ms: 6.5 },
+      { id: "s2", phase: "group", ms: 20 },
+      { id: "targetChecks-1", phase: "targetChecks", ms: 1 },
       { id: "proof-1", phase: "proof", ms: 0.5 },
     ],
   },
+  losses: [
+    { kind: "loss", schema: "app", table: "t", columns: ["a"], rows: 2 },
+    {
+      kind: "missingJoin",
+      schema: "app",
+      table: "t",
+      columns: ["a", "B"],
+      rule: "j",
+      rows: 1,
+    },
+  ],
   data: [{ schema: "app", table: "t", computed: 10, written: 10 }],
   backfills: [
     { step: "s3", schema: "app", table: "t", column: "note", rows: 2 },
@@ -112,6 +131,9 @@ describe("rehearsalReport", () => {
       { id: "write-table-1", ms: 3 },
       { id: "constraints-data", ms: 1 },
       { id: "s1", ms: 5 },
+      { id: "lock-1", ms: 7 },
+      { id: "s2", ms: 20 },
+      { id: "targetChecks-1", ms: 1 },
       { id: "proof-1", ms: 1 },
     ])
     // Фаза — сума вже округлених операторів; доказ — ще й округлений витяг
@@ -120,11 +142,16 @@ describe("rehearsalReport", () => {
       { phase: "compute", ms: 5 },
       { phase: "write", ms: 4 },
       { phase: "intent", ms: 5 },
-      { phase: "proof", ms: 1 + 13 },
+      { phase: "lock", ms: 7 },
+      { phase: "group", ms: 20 },
+      { phase: "targetChecks", ms: 1 },
+      { phase: "proof", ms: 1 + 31 },
       { phase: "state", ms: 0 },
     ])
     // Найдовший — максимум округлених операторів, не витяг
-    expect(durations.longestStatementMs).toBe(5)
+    expect(durations.longestStatementMs).toBe(20)
+    // Зупинка — від замка до кінця, без доказу двигуна
+    expect(durations.stopMs).toBe(7 + 20 + 1)
   })
 })
 
@@ -148,6 +175,15 @@ describe("rehearsal file", () => {
 
   it("refuses an unknown field", () => {
     for (const text of [
+      // Приклад рядка й вада, з якою звіту не буває
+      JSON.stringify({
+        ...report(),
+        losses: [{ ...evidence.losses[0], examples: [] }],
+      }),
+      JSON.stringify({
+        ...report(),
+        losses: [{ ...evidence.losses[0], kind: "empty" }],
+      }),
       JSON.stringify({ ...report(), extra: 1 }),
       JSON.stringify({
         ...report(),
@@ -290,6 +326,31 @@ describe("rehearsal file", () => {
       "initial-0123456789ab.rehearsal.json"
     )
   })
+})
+
+it("asks one consent per attribute, whatever lost its value", () => {
+  expect(lossItems(evidence.losses)).toEqual([
+    {
+      token: "loss:app.t.a",
+      summary: ["2 changed value(s)", "1 row(s) without a joined row in j"],
+    },
+    {
+      token: 'loss:app.t."B"',
+      summary: ["1 row(s) without a joined row in j"],
+    },
+  ])
+})
+
+it("scales the stop by the worst table", () => {
+  const copy = { ...report(), rows: [{ schema: "app", table: "t", rows: 10 }] }
+  const on = (rows: number) =>
+    stopFromReport(copy, [
+      { schema: "app", table: "t", rows },
+      { schema: "app", table: "not-on-copy", rows: 99 },
+    ])
+  expect(on(25)).toBe(70)
+  // Менша ціль зупинки не скорочує
+  expect(on(1)).toBe(28)
 })
 
 describe("statementTimeoutFromReport", () => {

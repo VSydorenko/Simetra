@@ -133,6 +133,17 @@ export const registryInsert = (source: RegistrySource): string =>
   `INSERT INTO ${NUMBERS_TABLE} (${REGISTRY_LIST}) ${registrySelect(source)}`
 
 /**
+ * Чи доводить номер свій лічильник до межі: наступний за ним не вміщається в
+ * довжину, і призначення відмовило б (`number_assign`).
+ */
+export const numberExhausts = (
+  number: string,
+  type: keyof typeof NUMBER_PATTERNS,
+  length: number
+): string =>
+  `EXISTS (SELECT 1 FROM pg_catalog.regexp_match(${number}, ${sqlLiteral(NUMBER_PATTERNS[type])}) AS x(m) WHERE (x.m)[2]::numeric <= ${COUNTER_MAX} AND pg_catalog.char_length(((x.m)[2]::numeric + 1)::text) > ${length} - pg_catalog.char_length((x.m)[1]))`
+
+/**
  * Засів лічильника нумератора з реєстру для плану застосування: лічильник
  * лише росте (`GREATEST`). Шаблон розбору — за типом контракту: числовий
  * номер не дає зайвого ключа з префіксом `-`, на відміну від перезасіву, що

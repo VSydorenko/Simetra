@@ -215,6 +215,7 @@ export async function planFor(
     desiredInvalid: [],
     promotion: null,
     group: null,
+    groupRows: null,
     resultCatalog: EMPTY_MODEL,
     targetFingerprint: await read(url),
     ...(await reader.transaction({ url }, "rollback", async (tx) => ({

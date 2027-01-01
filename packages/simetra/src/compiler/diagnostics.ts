@@ -431,6 +431,8 @@ export const COMPILER_RULES = [
   "apply.connection-lost",
   "apply.type-narrowing",
   "apply.type-guard-failed",
+  "apply.promotion-rows",
+  "apply.promotion-check-failed",
   "apply.preservation-failed",
   "apply.preservation-measure-failed",
   "apply.function-check-failed",

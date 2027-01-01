@@ -361,7 +361,7 @@ function argsFor(tool: Tool): ArgsDef {
     args.allow = {
       type: "string",
       description:
-        "Comma-separated plan items to permit, as the plan prints them after `needs allow:`: step ids (s1,s2), drift and the permission items (a name with a comma only via MCP)",
+        "Comma-separated plan items to permit, as the plan prints them after `needs allow:`: step ids (s1,s2), drift and the permission items, loss: items as a group rehearsal prints them (a name with a comma only via MCP)",
     }
     args.rehearse = {
       type: "boolean",

@@ -19,6 +19,7 @@ import {
   cat,
   col,
   ct,
+  fromFile,
   idCol,
   moved,
   pass,
@@ -168,7 +169,7 @@ it("refuses a target the move cannot stand on, and only that", async () => {
   })
 }, 300_000)
 
-it("counts rows of the target under the old names", async () => {
+it("leaves the rows of the group to the row check", async () => {
   const before = await compiled({
     [ct("Good")]: customTable("Good", {
       id: uuid(7511),
@@ -218,14 +219,32 @@ it("counts rows of the target under the old names", async () => {
       `insert into app.goods values ('${u(1)}', 1), ('${u(2)}', null);
        insert into app.rates values ('${u(3)}', 5, 'a'), ('${u(4)}', 5, 'b')`
     )
-    const empty = await planGroup(url, after, [goods, rates])
-    expect(params(empty, "plan.not-null-violation")).toEqual([
-      expect.objectContaining({ rows: 1, detail: "promotion" }),
+    // Порожнє й збіг ключа план не спиняють: їх називає звірка рядків, а сторожі
+    // двигуна лишаються
+    const artifact = fromFile(await planGroup(url, after, [goods, rates]))
+    const at = (name: string) => ({ schema: "app", name })
+    expect(
+      artifact.steps.flatMap((s) => [
+        ...(s.notNull ?? []).map((c) => c.column),
+        ...(s.registers ?? []).map((c) => c.count),
+      ])
+    ).toEqual(expect.arrayContaining(["mark", "duplicates"]))
+    expect(artifact.groupRows!.checks).toEqual([
+      expect.objectContaining({
+        kind: "empty",
+        table: at("goods"),
+        columns: ["mark"],
+      }),
+      expect.objectContaining({
+        kind: "duplicate",
+        table: at("rates"),
+        columns: ["zone"],
+      }),
     ])
-    await query(url, "update app.goods set tag = 2")
-    const repeated = await planGroup(url, after, [goods, rates])
-    expect(errors(repeated)).toEqual(["plan.register-key-duplicates"])
-    await query(url, "update app.rates set area = 6 where zone = 'b'")
+    await query(
+      url,
+      "update app.goods set tag = 2; update app.rates set area = 6 where zone = 'b'"
+    )
     await pass(url, after, [goods, rates], {
       allow: [
         "access:schema:app",

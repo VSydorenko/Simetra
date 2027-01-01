@@ -91,6 +91,7 @@ const draft = (): PlanDraft => ({
   desiredInvalid: [],
   promotion: null,
   group: null,
+  groupRows: null,
   hostCompatibility: { status: "not-judged", reason: "fresh" },
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 })
@@ -212,13 +213,22 @@ const GROUP = (): NonNullable<PlanArtifact["group"]> => ({
           },
         },
       ],
-      computed: [{ column: "a", type: "text", expression: "n::text" }],
+      computed: [
+        {
+          column: "a",
+          type: "text",
+          expression: "n::text",
+          overRows: true,
+          own: { type: "integer", compare: "value" },
+        },
+      ],
       joins: [
         {
           alias: "p",
           schema: "app",
           table: "parents",
           on: [{ column: "id", expression: "goods.id" }],
+          readers: ["a"],
         },
       ],
       ownerScope: {
@@ -235,6 +245,23 @@ const GROUP = (): NonNullable<PlanArtifact["group"]> => ({
  * Інше значення кожного поля артефакту, якого хеш змісту не бере. Повноту
  * тримає тип: нове поле без рядка тут не збереться.
  */
+const GROUP_ROWS: NonNullable<PlanArtifact["groupRows"]> = {
+  checks: [
+    {
+      kind: "violation",
+      table: { schema: "app", name: "goods" },
+      columns: ["period"],
+      rule: "good_period_truncated",
+      period: { periodicity: "Month", timezone: "UTC" },
+      length: 9,
+      data: "write",
+      sql: "SELECT 1",
+      rest: null,
+    },
+  ],
+  byRow: ["DO 'BEGIN END'"],
+}
+
 const OUTSIDE_CONTENT: Omit<PlanDraft, "group" | "steps"> = {
   format: 1 as unknown as PlanDraft["format"],
   platformVersion: "0.0.0-other",
@@ -260,6 +287,7 @@ const OUTSIDE_CONTENT: Omit<PlanDraft, "group" | "steps"> = {
   platformFunctions: ["simetra.f()"],
   desiredInvalid: ["index app.i"],
   promotion: PROMOTION(),
+  groupRows: GROUP_ROWS,
   hostCompatibility: { status: "compatible" },
   resultCatalog: {
     tables: [],
@@ -539,7 +567,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(16)
+    expect(PLAN_FORMAT).toBe(17)
   })
 
   it("asks to rebuild a plan of the second format", async () => {

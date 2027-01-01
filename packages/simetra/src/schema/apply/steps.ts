@@ -195,6 +195,9 @@ export type FolderCheck = {
     }
 )
 
+/** Порушення правила, яке тримає тригер, а не `CHECK`. */
+export type FolderStructureCheck = Extract<FolderCheck, { owner: unknown }>
+
 /**
  * Рядки, які пише заповнення довідника з групами: `itemNulls` — елементи без
  * значення, `folders` — групи. `folder` немає, доки груп у базі ще не було.
@@ -212,14 +215,18 @@ export const FOLDER_KEY_LIMIT = 5
 const relation = (t: TableName): string =>
   `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`
 
-/** Рядки `t`, які порушують правило батька чи рядків ТЧ. */
-const folderStructureFrom = (
-  c: Extract<FolderCheck, { owner: unknown }>
+/**
+ * Рядки `t`, які порушують правило батька чи рядків ТЧ. `rows` — звідки їх
+ * читати, коли в таблицях їх іще немає: звірка групи бере майбутні рядки.
+ */
+export const folderStructureFrom = (
+  c: FolderStructureCheck,
+  rows = { own: relation(c.table), owner: relation(c.owner.table) }
 ): string => {
   const { owner } = c
   const folder =
     owner.folder === undefined ? "false" : `o.${quoteIdent(owner.folder)}`
-  return `FROM ${relation(c.table)} AS t JOIN ${relation(owner.table)} AS o ON o.${quoteIdent(owner.key)} = t.${quoteIdent(c.column)} WHERE ${c.count === "itemParent" ? `NOT ${folder}` : folder}`
+  return `FROM ${rows.own} AS t JOIN ${rows.owner} AS o ON o.${quoteIdent(owner.key)} = t.${quoteIdent(c.column)} WHERE ${c.count === "itemParent" ? `NOT ${folder}` : folder}`
 }
 
 /** Запит, яким людина побачить усі рядки з відмови, а не лише перші ключі. */
@@ -1273,14 +1280,15 @@ export const PERMISSION_KINDS = [
   "update:",
   "remove:",
   "repair:",
+  "loss:",
 ] as const
 export type PermissionKind = (typeof PERMISSION_KINDS)[number]
 export type PermissionToken = `${PermissionKind}${string}`
 
 /**
  * Пункт дозволу плану: токен `access:` (розширення прав, платформна спека
- * §6.6, і зміна доступу промоції), `delete:`, `update:`, `remove:` чи
- * `repair:` (спека промоції §8) і те, що людина переглядає перед дозволом.
+ * §6.6, і зміна доступу промоції), `delete:`, `update:`, `remove:`,
+ * `repair:` чи `loss:` (його дає звіт репетиції; спека промоції §8) і те, що людина переглядає перед дозволом.
  */
 export interface PermissionItem {
   token: PermissionToken

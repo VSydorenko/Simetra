@@ -29,6 +29,8 @@ import {
   moved,
   pass,
   planGroup,
+  rehearseGroup,
+  reportOf,
   u,
 } from "./move-group.support"
 
@@ -187,22 +189,20 @@ it("takes the scope from a parent table, numbers tabular rows and holds the sour
     await establish(url, before)
     await query(url, ITEMS)
 
-    // Рядок без джерела: значення порожнє, відмова названа, усе відкочено
+    // Рядок без джерела з'явився після репетиції: значення порожнє, відмова
+    // названа, усе відкочено
+    const checked = fromFile(await planGroup(url, after, itemGroup))
+    const report = reportOf(checked, await rehearseGroup(url, checked, after))
     await query(
       url,
       `insert into app.items (id, title) values ('${u(23)}', 'orphan')`
     )
-    const orphan = await applyGroup(
-      url,
-      fromFile(await planGroup(url, after, itemGroup)),
-      after
-    )
-    expect(orphan).toMatchObject({
-      status: "failed",
+    expect(await applyGroup(url, checked, after, { report })).toMatchObject({
+      status: "refused",
       diagnostics: [
         {
-          code: "apply.not-null-violation",
-          params: { table: "app.item", column: "org_id", rows: 1 },
+          code: "apply.promotion-rows",
+          params: { items: "empty app.items (org_id): 1" },
         },
       ],
     })
@@ -685,6 +685,8 @@ it("drops every old rule, keeps the old values aside and lets a new attribute ta
     await settle(url)
     const artifact = await pass(url, after, group, {
       allow: ['DROP TABLE "app"."goods_log"'],
+      // `1.255` стає `1.26`
+      loss: ["loss:app.goods.price"],
     })
     const rows = (columns: string) =>
       query(url, `select ${columns} from app.good`)
