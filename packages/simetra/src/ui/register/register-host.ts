@@ -158,11 +158,13 @@ function ChosenRegister({
 }): ReactElement {
   const known = useRegisterColumns(props.entry)
   const offered = useMemo(() => ({ available: known, usual: known }), [known])
-  const { columns, edit, problem } = useListChoice(offered, choice)
+  const { columns, edit, problem, widths, setWidths } = useListChoice(
+    offered,
+    choice
+  )
   return createElement(RegisterScreen, {
     ...props,
-    known,
-    columns,
+    ...{ known, columns, widths, setWidths },
     choice: choice.available
       ? { store: choice.object, edit, problem }
       : undefined,
@@ -215,6 +217,9 @@ function RegisterScreen(
     known: readonly FieldColumn[]
     /** The shown ones; `undefined` — the choice is still being read. */
     columns: readonly FieldColumn[] | undefined
+    /** The widths by the choice; without them the table keeps its own. */
+    widths?: ListChoice["widths"]
+    setWidths?: ListChoice["setWidths"]
     /** What keeps the choice of columns; without it there is nothing to choose. */
     choice:
       (Pick<ListChoice, "edit" | "problem"> & { store: string }) | undefined
@@ -288,6 +293,7 @@ function RegisterScreen(
   const scope = registerScope(entry, catalog, selectedScope)
   const root = useRef<HTMLDivElement | null>(null)
   const grid = useRef<HTMLDivElement | null>(null)
+  const fit = useRef<(() => void) | null>(null)
   const onTableFocus = useTableFocus(grid)
   const records = useRegisterRecords({
     ...{ name: object, register: entry, place: props.record },
@@ -303,6 +309,9 @@ function RegisterScreen(
     register: entry,
     view,
     columns: props.columns,
+    widths: props.widths,
+    setWidths: props.setWidths,
+    fit,
     grid,
     labelledBy: titleId,
     titleOf,
@@ -370,6 +379,7 @@ function RegisterScreen(
         store: choice?.store,
         edit: choice?.edit,
         reasonId,
+        onFitColumns: () => fit.current?.(),
         grid,
         search: hasSlice(entry)
           ? createElement(SliceSwitch, { date, onChange: onSlice })

@@ -1681,6 +1681,50 @@ describe("колонки списку", () => {
     }
   )
 
+  it("підбір ширини рахує крапку ознаки і знак групи перед назвою", async () => {
+    const canvas = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue({
+        measureText: (one: string) => ({ width: one.length * 10 }),
+      } as unknown as RenderingContext)
+    const grouped: CatalogEntry = {
+      ...marked,
+      attributes: [
+        ...marked.attributes,
+        catalogEntryAttribute({
+          id: standardElementId(task.id, { logicalName: "isFolder" }),
+          ...{ name: "is_folder", column: "is_folder", type: "Boolean" },
+          maxLength: undefined,
+        }),
+      ],
+    }
+    const harness = makeRuntime({
+      objects: [grouped, { ...org, rights: catalogRights() }],
+    })
+    harness.fake.insert(TASK, {
+      ...taskValues(1, { title: "twelve chars" }),
+      ...{ deletion_mark: false, is_posted: false, is_folder: true },
+    })
+    const { container: c } = mount(
+      createRuntimeHolder(harness.runtime),
+      harness.catalog
+    )
+    await flush()
+    const fitted = (name: string) => {
+      fireEvent.doubleClick(
+        c.querySelector(`[data-column="${name}"] > [role="separator"]`)!
+      )
+      return c
+        .querySelector<HTMLElement>('[role="grid"]')!
+        .style.getPropertyValue(`--column-width-${name}`)
+    }
+    expect(fitted("title")).toBe(`${12 * 10 + 24}px`)
+    expect(fitted("is_posted")).toBe(
+      `${text("posting.notPosted").length * 10 + 14}px`
+    )
+    canvas.mockRestore()
+  })
+
   // Вузький рядок має дві лінії, на другій — дві колонки: стан із крапкою стоїть праворуч і лінії не
   // займає. Яка клітинка — лінія, каже `data-line`; широкий рядок має всі.
   it.each<[string, object, boolean]>([

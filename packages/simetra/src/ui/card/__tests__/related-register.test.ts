@@ -470,3 +470,20 @@ it("відбір і дата переживають перехід на іншу
   await o.go("Prices")
   expect(o.rows()).toHaveLength(1)
 })
+
+it("ширина колонки діє без кнопки «Колонки»", async () => {
+  const o = await opened(pricesOf)
+  await o.go("Prices")
+  const head = o.panel().querySelector<HTMLElement>('[role="columnheader"]')!
+  const width = () =>
+    o
+      .panel()
+      .querySelector<HTMLElement>('[role="grid"]')!
+      .style.getPropertyValue(`--column-width-${head.dataset.column}`)
+  fireEvent.keyDown(head.querySelector('[role="separator"]')!, {
+    key: "ArrowRight",
+    shiftKey: true,
+  })
+  // Ширини jsdom не рахує, тож крок — від найменшої.
+  expect(width()).toBe("60px")
+})

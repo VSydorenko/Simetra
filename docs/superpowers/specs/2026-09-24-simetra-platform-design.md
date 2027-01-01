@@ -1307,7 +1307,7 @@ Supabase Realtime (`realtime.send`, Postgres Changes) не використов�
   peer ([ADR-0196](../../adr/0196-ui-ready-css-primitives-optional-peers.md)).
   react-aria-components — лише календар полів дати, окремий вхід `simetra/ui/calendar`, який дає застосунок;
   чернетка картки — власне сховище моделі інтерфейсу, форм-движка платформа не
-  вживає ([ADR-0187](../../adr/0187-own-draft-store.md)); списки — TanStack Table + Virtual;
+  вживає ([ADR-0187](../../adr/0187-own-draft-store.md)); списки — власна таблиця над TanStack Virtual;
   табличні частини — таблиця з редакторами полів, а сітка з буфером і стрілками —
   react-data-grid за власним `GridAdapter` (версія закріплена точно; #1479); дерево — headless-tree; панелі — react-resizable-panels; палітра
   команд — Autocomplete Base UI у вікні платформи; перетягування — pragmatic-drag-and-drop; RefPicker — Combobox

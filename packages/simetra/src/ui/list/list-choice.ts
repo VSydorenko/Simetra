@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCanEach } from "simetra/data/react"
+import {
+  COLUMN_WIDTH_MAX,
+  COLUMN_WIDTH_MIN,
+  type DocumentBody,
+  type DocumentKind,
+  type TableChoice,
+} from "simetra/model"
 import type { FieldColumn } from "../fields"
 import type { ChosenDocumentChoice } from "../settings/chosen-document"
+import type { ChosenState } from "../settings/chosen-document-rules"
 import type { SettingsError } from "../settings/documents"
 import { chosenColumns, type OfferedColumns } from "./list-columns"
 
@@ -19,63 +28,106 @@ export type ChoiceProblem =
       readonly retry: () => void
     }
 
+/**
+ * When a change is written: `"now"` — a finished action, `"after-pause"` — one
+ * step of a series, such as a key held down.
+ */
+export type SaveTime = "now" | "after-pause"
+
+/** Widths in px by the id of the attribute. */
+export type ColumnWidths = Readonly<Record<string, number>>
+
+/** The choice a document body holds: of one table or of several. */
+export interface ChoiceForm<K extends DocumentKind, S> {
+  /** The choice of a person who has changed nothing. */
+  readonly empty: S
+  read(body: DocumentBody<K>): S
+  /** `undefined` — nothing is chosen: the document is taken out. */
+  write(state: S): DocumentBody<K> | undefined
+}
+
+/** One choice and its one writer. */
+export interface ChoiceWriter<S> {
+  /** What is chosen now; `undefined` — it is still being read. */
+  readonly state: S | undefined
+  readonly problem: ChoiceProblem | undefined
+  /**
+   * Changes the latest choice, shown at once; `undefined` — nothing keeps it
+   * now.
+   */
+  readonly change:
+    ((next: (latest: S) => S, when: SaveTime) => void) | undefined
+  /** Writes what has changed since the last write; nothing — does nothing. */
+  save(): void
+}
+
+/** What a person chose for one table, and what changes it. */
 export interface ListChoice {
   /** The columns to show; `undefined` — the choice is still being read. */
   readonly columns: readonly FieldColumn[] | undefined
+  /** The widths a person set, also of the columns not shown now. */
+  readonly widths: ColumnWidths
+  /**
+   * Sets the widths of the named columns, whole px within the limits. With
+   * nothing to keep them they stay until the screen is closed.
+   */
+  setWidths(widths: ColumnWidths, when: SaveTime): void
   readonly problem: ChoiceProblem | undefined
   /** What changes the choice; `undefined` — nothing keeps it now. */
   readonly edit:
     | {
-        /** Shows the columns at once; {@link save} writes them. */
+        /** Shows the columns at once and writes them after a pause. */
         show(columns: readonly FieldColumn[]): void
-        /** Writes what was shown since the last write; nothing — does nothing. */
+        /** Writes at once what waits for the pause; nothing — does nothing. */
         save(): void
-        /** Returns the usual columns at once: the choice is taken out. */
+        /** Returns the usual columns and widths at once. */
         reset(): void
       }
     | undefined
 }
 
+/** Скільки чекати після останньої зміни: перестановка — це кілька натисків. */
+const SAVE_PAUSE_MS = 1_000
+
+const NO_WIDTHS: ColumnWidths = {}
+
 /**
- * The columns of a list by the choice of the person. What the person has just
- * chosen stays on the screen whatever happens to the write. `offered` is a
- * stable value: the columns are computed again with another one.
+ * The choice kept in one document. What the person has just chosen stays on
+ * the screen whatever happens to the write. `form` is a stable value.
  */
-export function useListChoice(
-  offered: OfferedColumns,
-  choice: ChosenDocumentChoice<"listVariant">
-): ListChoice {
+export function useChoiceWriter<K extends DocumentKind, S>(
+  choice: ChosenDocumentChoice<K>,
+  form: ChoiceForm<K, S>
+): ChoiceWriter<S> {
   // Перечитування не скидає показаного: доки воно йде, діє прочитане раніше.
-  const [settled, setSettled] = useState(choice.current)
+  const [settled, setSettled] = useState<ChosenState<K>>(choice.current)
   if (choice.current.state !== "reading" && choice.current !== settled)
     setSettled(choice.current)
   const current = choice.current.state === "reading" ? settled : choice.current
+  const base = useMemo(
+    () => (current.state === "ready" ? form.read(current.body) : form.empty),
+    [current, form]
+  )
 
-  /** Вибір цього екрана: id колонок; `null` — типові; `undefined` — як у базі. */
-  const [own, setOwn] = useState<readonly string[] | null>()
+  /**
+   * Вибір цього екрана, увесь; `undefined` — як у базі. Запис складає тіло з
+   * нього: прочитане не знає ні сусідньої зміни, ні тієї, що ще пишеться.
+   */
+  const [own, setOwn] = useState<S>()
+  const ownNow = useRef<S | undefined>(undefined)
   const [failed, setFailed] = useState<{
     error: SettingsError
     retry: () => void
   }>()
-  const stored = current.state === "ready" ? current.body.columns : undefined
-  const ids = own === undefined ? stored : (own ?? undefined)
-  const columns = useMemo(
-    () =>
-      own === undefined && current.state === "reading"
-        ? undefined
-        : ids === undefined
-          ? offered.usual
-          : chosenColumns(offered, ids).shown,
-    [offered, own, current.state, ids]
-  )
 
-  const { available } = choice
-  const set = available ? choice.set : undefined
-  const clear = available ? choice.clear : undefined
-  /** Показане, але ще не записане. */
-  const unsaved = useRef<readonly string[] | undefined>(undefined)
-  /** Номер останньої дії: збій старішої вже нічого не каже й не вертає. */
-  const turn = useRef(0)
+  const [right] = useCanEach(
+    "create",
+    choice.available ? [{ object: choice.object }] : []
+  )
+  // Без права запис однаково відмовлять; доки права невідомі, судить база.
+  const keeps = choice.available && right !== "denied"
+  const set = keeps ? choice.set : undefined
+  const clear = keeps ? choice.clear : undefined
   const seen = useMemo(
     () =>
       current.state === "ready"
@@ -85,77 +137,197 @@ export function useListChoice(
           : undefined,
     [current]
   )
+
+  const unsaved = useRef(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /** Номер останньої дії: збій старішої вже нічого не каже й не вертає. */
+  const turn = useRef(0)
   const save = useCallback(() => {
-    const columns = unsaved.current
-    if (columns === undefined || set === undefined) return
+    clearTimeout(timer.current)
+    const state = ownNow.current
+    if (!unsaved.current || state === undefined) return
+    if (set === undefined || clear === undefined) return
     const mine = ++turn.current
-    unsaved.current = undefined
+    unsaved.current = false
     setFailed(undefined)
-    void set(
-      { kind: "listVariant", format: 1, columns: [...columns] },
-      seen
-    ).then((done) => {
+    const body = form.write(state)
+    void (body === undefined ? clear(seen) : set(body, seen)).then((done) => {
       if (done.ok || mine !== turn.current) return
-      unsaved.current = columns
+      unsaved.current = true
       setFailed({ error: done.error, retry: () => latest.current() })
     })
-  }, [set, seen])
+  }, [set, clear, seen, form])
+  // Пауза, повтор і зникнення екрана пишуть тим, що діє в ту мить.
   const latest = useRef(save)
   useEffect(() => {
     latest.current = save
   }, [save])
+  // Зі сторінки пішли раніше, ніж минула пауза.
+  useEffect(() => () => latest.current(), [])
 
-  const reset = useCallback(() => {
-    if (clear === undefined) return
-    const mine = ++turn.current
-    unsaved.current = undefined
-    setOwn(null)
-    setFailed(undefined)
-    void clear(seen).then((done) => {
-      if (!done.ok && mine === turn.current)
-        setFailed({ error: done.error, retry: () => resetLatest.current() })
-    })
-  }, [clear, seen])
-  const resetLatest = useRef(reset)
-  useEffect(() => {
-    resetLatest.current = reset
-  }, [reset])
-
-  const show = useCallback(
-    (next: readonly FieldColumn[]) => {
-      const shown = next.flatMap(({ attribute }) => attribute.id ?? [])
-      // Колонку, якої ця збірка не знає, зберігаємо: її може знати новіша.
-      const { unknown } = chosenColumns(offered, stored ?? [])
+  const change = useCallback(
+    (next: (latest: S) => S, when: SaveTime) => {
+      ownNow.current = next(ownNow.current ?? base)
+      setOwn(ownNow.current)
       turn.current++
-      unsaved.current = [...shown, ...unknown]
-      setOwn(unsaved.current)
+      unsaved.current = true
+      clearTimeout(timer.current)
+      if (when === "now") latest.current()
+      else timer.current = setTimeout(() => latest.current(), SAVE_PAUSE_MS)
     },
-    [offered, stored]
+    [base]
   )
+  const flush = useCallback(() => latest.current(), [])
 
   const problem = ((): ChoiceProblem | undefined => {
     if (failed !== undefined) return { kind: "not-saved", ...failed }
     if (own !== undefined) return undefined
     if (current.state === "failed")
-      return {
-        kind: "not-read",
-        error: current.error,
-        retry: current.retry,
-      }
-    if (current.state !== "none" || !("reason" in current)) return undefined
+      return { kind: "not-read", error: current.error, retry: current.retry }
+    if (current.state !== "none" || current.reason === undefined)
+      return undefined
     return current.reason === "damaged"
-      ? { kind: "damaged", reset }
-      : current.reason === "format-unknown"
-        ? { kind: "format-unknown" }
-        : undefined
+      ? { kind: "damaged", reset: () => change(() => form.empty, "now") }
+      : { kind: "format-unknown" }
   })()
 
+  const state = own ?? (current.state === "reading" ? undefined : base)
   const closed =
-    columns === undefined ||
+    state === undefined ||
     (problem !== undefined && problem.kind !== "not-saved")
   return {
-    columns,
+    state,
     problem,
-    edit: available && !closed ? { show, save, reset } : undefined,
+    change: keeps && !closed ? change : undefined,
+    save: flush,
   }
 }
+
+/**
+ * The choice of one table out of what a writer keeps. `offered` is a stable
+ * value: the columns are computed again with another one.
+ */
+export function useTableChoice(
+  offered: OfferedColumns,
+  { state, problem, change, save }: ChoiceWriter<TableChoice>
+): ListChoice {
+  const ids = state?.columns
+  const reading = state === undefined
+  const columns = useMemo(
+    () =>
+      reading
+        ? undefined
+        : ids === undefined
+          ? offered.usual
+          : chosenColumns(offered, ids).shown,
+    [offered, reading, ids]
+  )
+
+  /** Ширини, які нічому зберегти: діють поверх вибору, доки екран відкрито. */
+  const [session, setSession] = useState(NO_WIDTHS)
+  const sessionNow = useRef(NO_WIDTHS)
+  const keepInSession = useCallback((widths: ColumnWidths) => {
+    sessionNow.current = widths
+    setSession(widths)
+  }, [])
+  const stored = state?.widths
+  const widths = useMemo(
+    () => ({ ...stored, ...session }) satisfies ColumnWidths,
+    [stored, session]
+  )
+
+  const setWidths = useCallback(
+    (next: ColumnWidths, when: SaveTime) => {
+      const all = { ...sessionNow.current, ...wholeWidths(next) }
+      if (change === undefined) return keepInSession(all)
+      if (Object.keys(all).length === 0) return
+      // Далі їх тримає вибір: стара ширина екрана не має перекрити нової.
+      keepInSession(NO_WIDTHS)
+      change(
+        (latest) => ({ ...latest, widths: { ...latest.widths, ...all } }),
+        when
+      )
+    },
+    [change, keepInSession]
+  )
+
+  const edit = useMemo(
+    () =>
+      change && {
+        show(next: readonly FieldColumn[]) {
+          const shown = next.flatMap(({ attribute }) => attribute.id ?? [])
+          change((latest) => {
+            // Колонку, якої ця збірка не знає, зберігаємо: її може знати новіша.
+            const { unknown } = chosenColumns(offered, latest.columns ?? [])
+            return { ...latest, columns: [...shown, ...unknown] }
+          }, "after-pause")
+        },
+        save,
+        reset() {
+          keepInSession(NO_WIDTHS)
+          change(() => ({}), "now")
+        },
+      },
+    [change, offered, save, keepInSession]
+  )
+
+  return {
+    columns,
+    widths,
+    setWidths,
+    problem:
+      problem?.kind === "damaged"
+        ? {
+            kind: "damaged",
+            reset() {
+              keepInSession(NO_WIDTHS)
+              problem.reset()
+            },
+          }
+        : problem,
+    edit,
+  }
+}
+
+/** The widths of a table nothing keeps: they act while it is shown. */
+export function useScreenWidths(): Pick<ListChoice, "widths" | "setWidths"> {
+  const [widths, setOwn] = useState(NO_WIDTHS)
+  const setWidths = useCallback(
+    (next: ColumnWidths) =>
+      setOwn((latest) => ({ ...latest, ...wholeWidths(next) })),
+    []
+  )
+  return { widths, setWidths }
+}
+
+/** Ширини, які прийме схема: за дробове число вона відмовила б усьому тілу. */
+const wholeWidths = (widths: ColumnWidths): ColumnWidths =>
+  Object.fromEntries(
+    Object.entries(widths).map(([id, width]) => [
+      id,
+      Math.min(COLUMN_WIDTH_MAX, Math.max(COLUMN_WIDTH_MIN, Math.round(width))),
+    ])
+  )
+
+const LIST_FORM: ChoiceForm<"listVariant", TableChoice> = {
+  empty: {},
+  read: (body) =>
+    body.format === 1
+      ? { columns: body.columns }
+      : { columns: body.columns, widths: body.widths },
+  write: ({ columns, widths }) =>
+    columns === undefined && widths === undefined
+      ? undefined
+      : {
+          kind: "listVariant",
+          format: 2,
+          ...(columns && { columns }),
+          ...(widths && { widths }),
+        },
+}
+
+/** The columns of a list and their widths by the choice of the person. */
+export const useListChoice = (
+  offered: OfferedColumns,
+  choice: ChosenDocumentChoice<"listVariant">
+): ListChoice => useTableChoice(offered, useChoiceWriter(choice, LIST_FORM))
