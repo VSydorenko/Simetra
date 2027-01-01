@@ -135,6 +135,7 @@ import {
   type TableLock,
 } from "./locks"
 import { foreignExecute, foreignExecuteDiagnostic } from "./foreign-execute"
+import { adoptedTables } from "./harmless-drops"
 import { checkOwnerAttributes } from "./owner-gate"
 import { checkRoles } from "./platform-roles"
 import {
@@ -1478,6 +1479,16 @@ export async function buildPlan(
       offset,
       names.original
     ),
+    ...(applied === undefined
+      ? {}
+      : {
+          own: {
+            applied,
+            desired: target.extracted.model,
+            original: names.original,
+            adopted: adoptedTables(model),
+          },
+        }),
   })
   const undeclared = undeclaredProviderTriggers(engineActions, foreign)
   // Зняти тригер провізії з чужої таблиці може лише її власник: відмова з
@@ -2659,7 +2670,8 @@ async function analyseOnClone(p: {
     const canonical = canonicalRenames(
       equivalence,
       p.shadowEquivalence,
-      p.intent.tablesNewToOld
+      p.intent.tablesNewToOld,
+      parse
     )
     const names = canonical.steps.map((s, i) => ({
       ...s,
@@ -2693,12 +2705,19 @@ async function analyseOnClone(p: {
     const unitTables = new Set(
       p.newTables.map((t) => tableKey(t.schema, t.name))
     )
+    // Перейменований за множиною міток `CHECK` двигун знімає під канонічним
+    // іменем, а marker і запис знають його під прийнятим
+    const intent = withTempNames(
+      p.intent,
+      new Map([...canonical.tempNames, ...canonical.relabelled])
+    )
     const engineSteps = classifySteps(actions, extracted.model, parse, offset, {
       noReplacement: adoptedReplacements(
         actions,
         extracted.model,
         unitTables,
-        offset
+        offset,
+        { equivalence: p.shadowEquivalence, parse }
       ),
       // Дії — у нових іменах наміру, marker — у старих
       foreign: foreignChanges(
@@ -2706,13 +2725,13 @@ async function analyseOnClone(p: {
         p.applied,
         extracted.model,
         offset,
-        (ref) => beforeIntent(p.intent, ref)
+        (ref) => beforeIntent(intent, ref)
       ),
       conditionalToPlain: conditionalToPlain(
         actions,
         p.applied,
         offset,
-        (ref) => beforeIntent(p.intent, ref)
+        (ref) => beforeIntent(intent, ref)
       ),
     })
     const steps = [...renames, ...names, ...engineSteps]
@@ -2734,7 +2753,7 @@ async function analyseOnClone(p: {
       model: extracted.model,
       rights,
       created: createdByPlan(actions),
-      intent: withTempNames(p.intent, canonical.tempNames),
+      intent,
       equivalence,
       canonicalNames: canonical.renames,
       changes: guarded.changes,

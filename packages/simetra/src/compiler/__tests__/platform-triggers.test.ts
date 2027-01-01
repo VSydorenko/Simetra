@@ -173,6 +173,30 @@ describe("platformTriggers", () => {
     )
   })
 
+  // Платформна спека §6.6: зняття решти запобіжників просить дозвіл, бо те, що
+  // вони стережуть, переживає тригер. Перелік — літерали: нова родина без
+  // доказу лишається поза ним
+  it("marks as harmless to drop only triggers that leave nothing unguarded", () => {
+    expect(
+      platformTriggers({ schema: "public", name: "note" })
+        .filter((e) => e.dropIsHarmless)
+        .map((e) => e.trigger)
+        .sort()
+    ).toEqual([
+      "note_simetra_author_update",
+      "note_simetra_carriers",
+      "note_simetra_carriers_bnd",
+      "note_simetra_carriers_out",
+      "note_simetra_carriers_out_insert",
+      "note_simetra_effects_update",
+      "note_simetra_rights_snapshot",
+      "note_simetra_totals_delete",
+      "note_simetra_totals_insert",
+      "note_simetra_totals_update",
+      "note_simetra_touch_update",
+    ])
+  })
+
   it("lists the shared functions", () => {
     expect(SHARED_TRIGGER_FUNCTIONS).toEqual([
       MECHANICS_FUNCTION,

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
+import { loadSqlParser, type SqlParser } from "simetra/compiler"
 import {
   canonicalRenames,
   readEquivalenceObjects,
@@ -20,6 +21,11 @@ const engine = createPgDeltaEngine()
 const scope: EngineScope = { schemas: ["app"] }
 const reader = createApplyDatabase({ readOnly: true })
 const writer = createApplyDatabase({ readOnly: false })
+
+let parse: SqlParser
+beforeAll(async () => {
+  parse = await loadSqlParser()
+})
 
 /**
  * Окрема база з `sql` поруч із довільною ціллю, а не зі стеком, як спільний
@@ -232,7 +238,8 @@ describe("canonicalRenames", () => {
         const { steps, tempNames } = canonicalRenames(
           await read(clone, "items"),
           await read(shadow, "items"),
-          new Map()
+          new Map(),
+          parse
         )
         expect(steps).toHaveLength(CANONICAL.length)
         expect(tempNames.size).toBe(0)
@@ -268,7 +275,8 @@ describe("canonicalRenames", () => {
             const { steps, renames } = canonicalRenames(
               await read(clone, "items"),
               await read(shadow, "items"),
-              new Map()
+              new Map(),
+              parse
             )
             expect(steps).toEqual([])
             expect(renames).toEqual([])
@@ -310,7 +318,8 @@ describe("canonicalRenames", () => {
             const { steps, renames } = canonicalRenames(
               await read(clone, "items"),
               await read(shadow, "items"),
-              new Map()
+              new Map(),
+              parse
             )
             expect(steps).toEqual([])
             expect(renames).toEqual([])

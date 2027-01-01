@@ -1,6 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { loadSqlParser, type SqlParser } from "simetra/compiler"
+import { compile, loadSqlParser, type SqlParser } from "simetra/compiler"
 import type { CatalogModel, CatalogTable } from "simetra/model"
+import {
+  adoptedRegionRelation,
+  policyDomain,
+} from "../../../compiler/__tests__/fixtures/rights"
+import { adoptedTables, type OwnState } from "../harmless-drops"
 import {
   checkPermissions,
   classifySteps,
@@ -503,6 +508,346 @@ describe("classifySteps", () => {
         noReplacement: new Set(["s1"]),
       })[0]?.class
     ).toBe("catalogOnly")
+  })
+})
+
+// #1776: зняття, що доступу не відкриває, дозволу не просить
+describe("classifySteps of own policies and triggers", () => {
+  const policy = (
+    name: string,
+    using: string,
+    o: { mode?: string; command?: string; to?: string; check?: string } = {}
+  ) =>
+    `CREATE POLICY ${name} ON app.t${o.mode === undefined ? "" : ` AS ${o.mode}`} FOR ${o.command ?? "SELECT"} TO ${o.to ?? "simetra_user"} USING (${using})${o.check === undefined ? "" : ` WITH CHECK (${o.check})`}`
+  const trigger = (name: string, fn: string) =>
+    `CREATE TRIGGER ${name} BEFORE INSERT ON app.t FOR EACH STATEMENT EXECUTE FUNCTION ${fn}()`
+  const model = (...sql: string[]): CatalogModel => ({
+    ...PLAIN,
+    units: sql.map((text) => {
+      const [, kind, name] = /^CREATE (POLICY|TRIGGER) (\S+)/.exec(text)!
+      const cls = kind === "POLICY" ? "policy" : "trigger"
+      return {
+        class: cls,
+        identity: `${cls}:app.t.${name!}`,
+        schema: "app",
+        name: name!,
+        sql: text,
+      }
+    }),
+  })
+  const drop = (kind: "POLICY" | "TRIGGER", name: string) =>
+    action(`DROP ${kind} ${name} ON app.t`, {
+      verb: "drop",
+      destroys: [`${kind.toLowerCase()}:app.t.${name}`],
+    })
+  const create = (sql: string) => action(sql, { verb: "create" })
+  const SNAPSHOT = "t_simetra_rights_snapshot"
+  const MEMBERS = "t_simetra_rights_members_insert"
+  const own = (
+    target: CatalogModel,
+    over: Partial<OwnState> = {}
+  ): { own: OwnState } => ({
+    own: {
+      applied: target,
+      desired: model(),
+      original: (ref) => ref,
+      adopted: new Set(),
+      ...over,
+    },
+  })
+  const dropClass = (
+    actions: EngineAction[],
+    target: CatalogModel,
+    o: Parameters<typeof classifySteps>[4] = own(target)
+  ) => classifySteps(actions, target, parse, 0, o)[0]!.class
+
+  const OWN = policy("own_a", "a = 1")
+  const POLICIES: [string, string[], string[], StepClass][] = [
+    ["a permissive policy alone", [OWN], [], "catalogOnly"],
+    [
+      "a restrictive policy",
+      [policy("own_a", "a = 1", { mode: "RESTRICTIVE" })],
+      [],
+      "relaxation",
+    ],
+    ["a policy the target does not show", [], [], "relaxation"],
+    [
+      "a wider policy under another name",
+      [OWN],
+      [policy("public_read", "true")],
+      "relaxation",
+    ],
+    [
+      // Два носії стали одним: `own` має вираз другого з них
+      "a new policy with the expression and roles of another old one",
+      [OWN, policy("own_b", "b = 1", { to: "simetra_user, simetra_command" })],
+      [policy("own", "b = 1")],
+      "catalogOnly",
+    ],
+    [
+      "the same expression for more roles",
+      [OWN],
+      [policy("own", "a = 1", { to: "simetra_user, simetra_anon" })],
+      "relaxation",
+    ],
+    [
+      "the same expression for PUBLIC",
+      [OWN],
+      [policy("own", "a = 1", { to: "PUBLIC" })],
+      "relaxation",
+    ],
+    [
+      "the same expression for a role of an old PUBLIC policy",
+      [policy("own_a", "a = 1", { to: "PUBLIC" })],
+      [policy("own", "a = 1")],
+      "catalogOnly",
+    ],
+    [
+      "a wider policy for a role of the dropped PUBLIC policy",
+      [policy("own_a", "a = 1", { to: "PUBLIC" })],
+      [policy("own", "true")],
+      "relaxation",
+    ],
+    [
+      "the expression of an old policy of another command",
+      [OWN, policy("upd", "b = 1", { command: "UPDATE" })],
+      [policy("own", "b = 1")],
+      "relaxation",
+    ],
+    [
+      "the expression of an old restrictive policy",
+      [OWN, policy("lim", "b = 1", { mode: "RESTRICTIVE" })],
+      [policy("own", "b = 1")],
+      "relaxation",
+    ],
+    [
+      "another WITH CHECK",
+      [policy("own_a", "a = 1", { command: "UPDATE", check: "a = 1" })],
+      [policy("own", "a = 1", { command: "UPDATE", check: "true" })],
+      "relaxation",
+    ],
+    [
+      "a wider policy of another command",
+      [OWN],
+      [policy("upd", "true", { command: "UPDATE" })],
+      "catalogOnly",
+    ],
+    [
+      "a wider policy of every command",
+      [OWN],
+      [policy("every", "true", { command: "ALL" })],
+      "relaxation",
+    ],
+    [
+      "a wider policy of another role",
+      [OWN],
+      [policy("anon", "true", { to: "simetra_anon" })],
+      "catalogOnly",
+    ],
+    [
+      "a wider policy of another table",
+      [OWN],
+      [policy("own", "true").replace("app.t", "app.other")],
+      "catalogOnly",
+    ],
+    [
+      "a new restrictive policy",
+      [OWN],
+      [policy("lim", "true", { mode: "RESTRICTIVE" })],
+      "relaxation",
+    ],
+    [
+      "a new restrictive policy with the same expression",
+      [OWN],
+      [policy("lim", "a = 1", { mode: "RESTRICTIVE" })],
+      "relaxation",
+    ],
+    [
+      "a new restrictive policy of another command",
+      [OWN],
+      [policy("lim", "true", { mode: "RESTRICTIVE", command: "UPDATE" })],
+      "catalogOnly",
+    ],
+    [
+      "a restrictive policy recreated under the same name",
+      [OWN, policy("lim", "b = 1", { mode: "RESTRICTIVE" })],
+      [policy("lim", "true", { mode: "RESTRICTIVE" })],
+      "relaxation",
+    ],
+    [
+      "a restrictive policy recreated for another command",
+      [OWN, policy("lim", "b = 1", { mode: "RESTRICTIVE" })],
+      [policy("lim", "b = 1", { mode: "RESTRICTIVE", command: "UPDATE" })],
+      "relaxation",
+    ],
+    [
+      "a restrictive policy altered away from the shared role",
+      [
+        OWN,
+        policy("lim", "b = 1", {
+          mode: "RESTRICTIVE",
+          to: "simetra_user, simetra_anon",
+        }),
+      ],
+      ["ALTER POLICY lim ON app.t TO simetra_anon"],
+      "relaxation",
+    ],
+    [
+      "an altered restrictive policy of another command",
+      [OWN, policy("lim", "b = 1", { mode: "RESTRICTIVE", command: "UPDATE" })],
+      ["ALTER POLICY lim ON app.t USING (true)"],
+      "catalogOnly",
+    ],
+    [
+      "an old policy altered to a wider expression",
+      [OWN, policy("other", "b = 1")],
+      ["ALTER POLICY other ON app.t USING (true)"],
+      "relaxation",
+    ],
+    [
+      "an old policy altered to more roles",
+      [OWN, policy("other", "b = 1")],
+      ["ALTER POLICY other ON app.t TO simetra_user, simetra_anon"],
+      "relaxation",
+    ],
+    [
+      "an old policy altered to fewer roles",
+      [OWN, policy("other", "b = 1", { to: "simetra_user, simetra_anon" })],
+      ["ALTER POLICY other ON app.t TO simetra_user"],
+      "catalogOnly",
+    ],
+    [
+      "an altered policy the target does not show",
+      [OWN],
+      ["ALTER POLICY other ON app.t TO simetra_user"],
+      "relaxation",
+    ],
+  ]
+  it.each(POLICIES)(
+    "drops a policy: %s",
+    (_name, before, changes, expected) => {
+      const target = model(...before)
+      const dropped = drop("POLICY", "own_a")
+      const other = changes.map(create)
+      expect(dropClass([dropped, ...other], target)).toBe(expected)
+      // Порядок кроків не важить: ширшу політику план може створити й раніше
+      expect(
+        classifySteps([...other, dropped], target, parse, 0, own(target)).at(
+          -1
+        )!.class
+      ).toBe(expected)
+    }
+  )
+
+  it("keeps a foreign policy and a dropped publication condition a relaxation", () => {
+    const target = model(OWN)
+    for (const key of ["foreign", "conditionalToPlain"] as const)
+      expect(
+        dropClass([drop("POLICY", "own_a")], target, {
+          ...own(target),
+          [key]: new Set(["s1"]),
+        })
+      ).toBe("relaxation")
+  })
+
+  it("keeps every drop a relaxation without the own state", () => {
+    const target = model(OWN, trigger(SNAPSHOT, `app.${SNAPSHOT}`))
+    expect(dropClass([drop("POLICY", "own_a")], target, {})).toBe("relaxation")
+    expect(dropClass([drop("TRIGGER", SNAPSHOT)], target, {})).toBe(
+      "relaxation"
+    )
+  })
+
+  const snapshot = trigger(SNAPSHOT, `app.${SNAPSHOT}`)
+  const TRIGGERS: [
+    string,
+    string,
+    string | undefined,
+    Partial<OwnState>,
+    StepClass,
+  ][] = [
+    ["a rights snapshot", SNAPSHOT, snapshot, {}, "catalogOnly"],
+    [
+      "an application trigger",
+      "audit",
+      trigger("audit", "app.audit"),
+      {},
+      "relaxation",
+    ],
+    [
+      "an application trigger on a platform function",
+      "audit",
+      trigger("audit", `app.${SNAPSHOT}`),
+      {},
+      "relaxation",
+    ],
+    [
+      "a platform name on another function",
+      SNAPSHOT,
+      trigger(SNAPSHOT, "app.audit"),
+      {},
+      "relaxation",
+    ],
+    [
+      "a platform function in another schema",
+      SNAPSHOT,
+      trigger(SNAPSHOT, `other.${SNAPSHOT}`),
+      {},
+      "relaxation",
+    ],
+    [
+      "a guard whose subject outlives it",
+      MEMBERS,
+      trigger(MEMBERS, `app.${MEMBERS}`),
+      {},
+      "relaxation",
+    ],
+    [
+      "a trigger the target does not show",
+      SNAPSHOT,
+      undefined,
+      {},
+      "relaxation",
+    ],
+    [
+      "a trigger the applied state does not have",
+      SNAPSHOT,
+      snapshot,
+      { applied: model() },
+      "relaxation",
+    ],
+    [
+      "a trigger the desired model still has",
+      SNAPSHOT,
+      snapshot,
+      { desired: model(snapshot) },
+      "relaxation",
+    ],
+    [
+      "a table that became adopted",
+      SNAPSHOT,
+      snapshot,
+      { adopted: new Set(['["app","t"]']) },
+      "relaxation",
+    ],
+  ]
+  it.each(TRIGGERS)(
+    "drops a trigger: %s",
+    (_name, name, sql, over, expected) => {
+      const target = model(...(sql === undefined ? [] : [sql]))
+      expect(
+        dropClass([drop("TRIGGER", name)], target, own(target, over))
+      ).toBe(expected)
+    }
+  )
+})
+
+describe("adoptedTables", () => {
+  it("names the tables of adopted objects and no table of a kind", async () => {
+    const { model } = await compile(policyDomain(adoptedRegionRelation()))
+    const adopted = adoptedTables(model!)
+    expect(adopted).toContain('["public","member_region"]')
+    expect(adopted).not.toContain('["public","task"]')
   })
 })
 
