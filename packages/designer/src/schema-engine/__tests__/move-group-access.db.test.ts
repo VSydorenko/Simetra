@@ -135,12 +135,13 @@ const OLD_SQL: Record<string, string> = {
     "title LIKE 'old%'"
   ),
   // Гість, якого рантайм не впустив би, не побачив би нічого
-  "custom-tables/Paper/Paper.sql": policy(
-    "old_paper",
-    ANON,
-    `${claims} ->> 'sub' <> '' AND (${claims} ->> 'is_anonymous')::boolean`,
-    "app"
-  ),
+  "custom-tables/Paper/Paper.sql": `GRANT USAGE ON SCHEMA app TO ${ANON};
+${policy(
+  "old_paper",
+  ANON,
+  `${claims} ->> 'sub' <> '' AND (${claims} ->> 'is_anonymous')::boolean`,
+  "app"
+)}`,
   "custom-tables/Rate/Rate.sql": policy("old_rate", USER, "true"),
   "custom-tables/Broken/Broken.sql": policy(
     "old_broken",
