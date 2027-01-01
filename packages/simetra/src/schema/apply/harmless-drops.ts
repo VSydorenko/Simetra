@@ -210,7 +210,10 @@ export function harmlessDrops(p: {
       const stmt =
         unit.class === "policy" ? statementOf(unit, parse) : undefined
       const shape = stmt === undefined ? undefined : policyShape(stmt)
-      return shape !== undefined && onTable(shape, at) ? [shape] : []
+      return shape !== undefined &&
+        onTable({ ...shape, schema: shape.schema ?? unit.schema }, at)
+        ? [shape]
+        : []
     })
     return opened(at).every(
       (now) =>
