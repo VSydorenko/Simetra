@@ -188,6 +188,9 @@ export const en = {
   "columns.fit": "Fit all widths",
   "columns.narrow":
     "A narrow screen shows the first three: one names the row, two stand under it; a column with a coloured dot stands on the right.",
+  "columns.narrowLines":
+    "On a narrow screen the first column names the line, the last number stands beside it, and the rest stand under them.",
+  "columns.required": "needed for entry",
   "columns.up": "Move up",
   "columns.down": "Move down",
   "columns.width": "Width of column “{name}”",
@@ -909,6 +912,9 @@ export const uk: Record<MessageKey, string> = {
   "columns.fit": "Підібрати всі ширини",
   "columns.narrow":
     "На вузькому екрані видно три перші: одна називає рядок, дві стоять під нею; колонка з кольоровою крапкою стоїть праворуч.",
+  "columns.narrowLines":
+    "На вузькому екрані перша колонка називає рядок, останнє число стоїть поруч, решта — під ними.",
+  "columns.required": "потрібна для введення",
   "columns.up": "Вище",
   "columns.down": "Нижче",
   "columns.width": "Ширина колонки «{name}»",

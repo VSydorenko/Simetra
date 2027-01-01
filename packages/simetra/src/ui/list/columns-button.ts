@@ -8,6 +8,7 @@ import {
   type ReactElement,
 } from "react"
 import { useCan } from "simetra/data/react"
+import type { MessageKey } from "simetra/ui/model"
 import type { FieldColumn } from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -30,8 +31,13 @@ export interface ColumnsButtonProps {
   edit: ListChoice["edit"]
   /** The id of the text that says why the button is disabled. */
   reasonId: string
-  /** Whether the list shows two lines of text, with the state on the right. */
-  isNarrow(): boolean
+  /** Why the person cannot hide the column; `undefined` — they can. */
+  lockOf?(column: FieldColumn): string | undefined
+  /**
+   * What a narrow table without a header shows of the columns; `undefined` — the
+   * table has its header, so its widths act.
+   */
+  narrowHint(): MessageKey | undefined
   /** Fits every shown column to what the loaded rows say. */
   onFit(): void
 }
@@ -70,7 +76,8 @@ function ColumnsForm({
   shown,
   titleOf,
   edit,
-  isNarrow,
+  lockOf,
+  narrowHint,
   onFit,
 }: ColumnsButtonProps & {
   edit: NonNullable<ListChoice["edit"]>
@@ -87,7 +94,7 @@ function ColumnsForm({
   const keepFocus = useRowFocus(list, "column")
   // Форма стоїть у порталі, і запит контейнера списку її не бачить: ширину
   // питаємо в самого списку, коли форму відкрито.
-  const [narrow] = useState(isNarrow)
+  const [narrow] = useState(narrowHint)
   const move = (at: number, by: number) => {
     keepFocus(shown[at]!.name, `[data-move="${by < 0 ? "up" : "down"}"]`)
     edit.show(moved(shown, at, by))
@@ -103,6 +110,7 @@ function ColumnsForm({
         const title = titleOf(column)
         const on = at < shown.length
         const id = `${titleId}-${column.name}`
+        const lock = on ? lockOf?.(column) : undefined
         const step = (by: number, glyph: typeof ArrowUp, label: string) =>
           createElement(
             Button,
@@ -130,7 +138,8 @@ function ColumnsForm({
             id,
             checked: on,
             // Порожній список себе не пояснює: остання колонка лишається.
-            disabled: on && shown.length === 1,
+            disabled: lock !== undefined || (on && shown.length === 1),
+            "aria-describedby": lock === undefined ? undefined : `${id}-lock`,
             onChange: () => {
               keepFocus(column.name, "input")
               edit.show(
@@ -145,29 +154,36 @@ function ColumnsForm({
             { htmlFor: id, className: "simetra-columns__title" },
             title
           ),
+          lock === undefined
+            ? null
+            : createElement(
+                "span",
+                { id: `${id}-lock`, className: "simetra-columns__hint" },
+                lock
+              ),
           on ? step(-1, ArrowUp, message("columns.up")) : null,
           on ? step(1, ArrowDown, message("columns.down")) : null
         )
       })
     ),
-    narrow
-      ? createElement(
+    narrow === undefined
+      ? null
+      : createElement(
           "p",
           { className: "simetra-columns__hint" },
-          message("columns.narrow")
-        )
-      : null,
+          message(narrow)
+        ),
     createElement(
       "div",
       { className: "simetra-columns__foot" },
       // Вузький рядок ширин колонок не має: підбирати нічого.
-      narrow
-        ? null
-        : createElement(
+      narrow === undefined
+        ? createElement(
             Button,
             { variant: "ghost", onClick: onFit },
             message("columns.fit")
-          ),
+          )
+        : null,
       createElement(
         Button,
         { variant: "ghost", onClick: edit.reset },

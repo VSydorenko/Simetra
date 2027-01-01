@@ -135,11 +135,13 @@ export function ListBar(props: ListBarProps): ReactElement {
             reasonId: props.reasonId,
             onFit: props.onFitColumns,
             // Вузька таблиця шапки не має: інших ознак ширини тут не треба.
-            isNarrow: () => {
+            narrowHint: () => {
               const head = props.grid.current?.querySelector(
                 ".simetra-list__head"
               )
               return head != null && getComputedStyle(head).display === "none"
+                ? "columns.narrow"
+                : undefined
             },
           }),
     order: createElement(OrderLabel, {

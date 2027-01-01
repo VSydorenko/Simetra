@@ -244,6 +244,14 @@
     --spacing-column-flag: 120px;
     /* Головна текстова колонка: вона не тягнеться, а 200px обрізали б назви */
     --spacing-column-lead: 340px;
+    /* Місце кнопки календаря в полі дати: типова ширина дати його не має */
+    --spacing-column-editor: 32px;
+    /* Номер рядка табличної частини; зі словом різниці; кнопка «…» */
+    --spacing-column-line: 44px;
+    --spacing-column-line-marked: 156px;
+    --spacing-column-actions: calc(
+      var(--spacing-control-md) + var(--spacing) * 2
+    );
     /* Риска межі колонки в шапці */
     --spacing-column-mark: 16px;
     --spacing-column-gap: 20px;

@@ -22,10 +22,18 @@ const WIDTHS = {
 export const columnVariable = (name: string): string => `--column-width-${name}`
 
 /** Ширина колонки, яку людина не міняла: токен за типом значення. */
-function usualWidth({ attribute }: FieldColumn, isLead: boolean): string {
+function usualWidth(
+  { attribute }: FieldColumn,
+  isLead: boolean,
+  isEdited = false
+): string {
   // Пара «тип і ключ» каже вид запису й номер: вужча обрізала б саме номер.
   if (attribute.pair !== undefined) return "var(--spacing-column-record)"
-  const usual = WIDTHS[fieldKind(attribute)]
+  const kind = fieldKind(attribute)
+  const usual = WIDTHS[kind]
+  // Дату видно цілою й у полі: кнопка календаря стоїть у ньому поруч.
+  if (isEdited && (kind === "date" || kind === "dateTime"))
+    return `calc(${usual} + var(--spacing-column-editor))`
   // Головна колонка називає запис текстом чи посиланням, а сама не тягнеться:
   // 200 px обрізали б назву поруч із порожнім кінцем рядка.
   return isLead && usual === WIDTHS.text ? "var(--spacing-column-lead)" : usual
@@ -34,12 +42,13 @@ function usualWidth({ attribute }: FieldColumn, isLead: boolean): string {
 /**
  * The variables of the element that holds the widths of a table (the grid of a
  * list, the `colgroup` of a section): the width the person set, else the usual
- * one of the column.
+ * one of the column. `edited` — the names of the columns with an editor.
  */
 export function columnVariables(
   columns: readonly FieldColumn[],
   widths: ColumnWidths,
-  lead?: FieldColumn
+  lead?: FieldColumn,
+  edited?: ReadonlySet<string>
 ): Record<string, string> {
   return Object.fromEntries(
     columns.map((column) => {
@@ -47,7 +56,9 @@ export function columnVariables(
       const set = id === undefined ? undefined : widths[id]
       return [
         columnVariable(column.name),
-        set === undefined ? usualWidth(column, column === lead) : `${set}px`,
+        set === undefined
+          ? usualWidth(column, column === lead, edited?.has(column.name))
+          : `${set}px`,
       ]
     })
   )
