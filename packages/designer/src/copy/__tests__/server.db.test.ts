@@ -116,7 +116,8 @@ describe("a running copy server", () => {
     ).rejects.toMatchObject({ code: "28P01" })
     for (const host of ["127.0.0.1", "/var/run/postgresql"]) {
       const inside = await server.exec([
-        ...["psql", "-w", "-U", "postgres", "-h", host, "-c", "SELECT 1"],
+        ...["psql", "-w", "-U", new URL(server.adminUrl).username],
+        ...["-h", host, "-c", "SELECT 1"],
       ])
       expect(inside.code, host).toBe(2)
       expect(inside.stderr, host).toContain("no password supplied")
@@ -181,13 +182,13 @@ describe("a running copy server", () => {
          FROM generate_series(1, 80000) g`
       )
     })
-    const { password, port } = new URL(server.adminUrl)
+    const { username, password, port } = new URL(server.adminUrl)
     const passage = await server.openPassage({
       host: "127.0.0.1",
       port: Number(port),
     })
     const service = (name: string, at: number, db: string) =>
-      `[${name}]\nhost=localhost\nhostaddr=127.0.0.1\nport=${at}\nuser=postgres\npassword=${password}\ndbname=${db}\n`
+      `[${name}]\nhost=localhost\nhostaddr=127.0.0.1\nport=${at}\nuser=${username}\npassword=${password}\ndbname=${db}\n`
     const result = await server.exec(
       [
         "bash",
@@ -199,7 +200,7 @@ describe("a running copy server", () => {
       ],
       {
         input:
-          service("target", passage.port, "postgres") +
+          service("target", passage.port, username) +
           service("copy", 5432, "restored"),
       }
     )

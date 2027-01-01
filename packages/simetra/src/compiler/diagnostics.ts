@@ -457,7 +457,10 @@ export const COMPILER_RULES = [
   "apply.copy-target-unreachable",
   "apply.copy-pooler",
   "apply.copy-target-unsupported",
+  "apply.copy-foreign-options",
   "apply.copy-snapshot-failed",
+  "apply.copy-key-omitted",
+  "apply.copy-view-not-refreshed",
   "apply.temp-name-taken",
   "apply.plpgsql-check-unavailable",
   "apply.extension-unavailable",
@@ -684,6 +687,8 @@ export interface Diagnostic {
  * запрошень §8).
  */
 const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
+  "apply.copy-key-omitted",
+  "apply.copy-view-not-refreshed",
   "interface.not-shown-yet",
   "sql.head-settings",
   "physical.reserved-word",

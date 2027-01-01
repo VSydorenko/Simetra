@@ -73,11 +73,16 @@ export async function readTarget(tx: ApplyTransaction, scope: EngineScope) {
        SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = ANY($1::text[])
      )
+     , wanted AS (
+       SELECT oid FROM boundary
+       UNION SELECT confrelid FROM pg_constraint
+              WHERE contype = 'f' AND conrelid IN (SELECT oid FROM boundary)
+     )
      SELECT c.oid::text AS oid, n.nspname AS schema, c.relname AS name
        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE (c.oid IN (SELECT oid FROM boundary)
-             OR c.oid IN (SELECT confrelid FROM pg_constraint
-                           WHERE contype = 'f' AND conrelid IN (SELECT oid FROM boundary)))
+      WHERE c.oid IN (SELECT oid FROM wanted
+                      -- Рядки таблиці лежать у партиціях, хоч би в якій схемі
+                      UNION SELECT t.relid FROM wanted w, pg_partition_tree(w.oid) t)
         AND c.relkind IN ('r', 'p', 'S')
         AND NOT n.nspname = ANY($2::text[])
         AND NOT n.nspname || '.' || c.relname = ANY($3::text[])
@@ -110,9 +115,11 @@ export async function readTarget(tx: ApplyTransaction, scope: EngineScope) {
     memberships: await statements(
       `SELECT format('GRANT %I TO %I WITH ADMIN %s, INHERIT %s, SET %s',
                 pg_get_userbyid(roleid), pg_get_userbyid(member),
-                admin_option::text, inherit_option::text, set_option::text) AS sql
+                bool_or(admin_option)::text, bool_or(inherit_option)::text, bool_or(set_option)::text) AS sql
          FROM pg_auth_members
-        WHERE NOT starts_with(pg_get_userbyid(member), 'pg_') ORDER BY oid`
+        WHERE NOT starts_with(pg_get_userbyid(member), 'pg_')
+        -- Кожен надавач має свій рядок, а діє їх сума; на копії надавач один
+        GROUP BY roleid, member ORDER BY min(oid)`
     ),
     schemas: await statements(
       `SELECT format('CREATE SCHEMA %I AUTHORIZATION %I', nspname, pg_get_userbyid(nspowner)) AS sql
@@ -204,16 +211,42 @@ export async function readTarget(tx: ApplyTransaction, scope: EngineScope) {
     ],
     // Скопійована таблиця посилається далі, ніж ідуть дані: ключ лишається,
     // але рядки, яких тут немає, він не перевіряє
-    unverified: await tx.query<{ oid: string; sql: string }>(
-      `SELECT f.oid::text AS oid, format('ALTER TABLE ONLY %I.%I ADD CONSTRAINT %I %s NOT VALID',
-                n.nspname, c.relname, f.conname, pg_get_constraintdef(f.oid)) AS sql
+    unverified: await tx.query<{
+      oid: string
+      key: string
+      table: string
+      sql: string | null
+    }>(
+      `SELECT f.oid::text AS oid, f.conname AS key, n.nspname || '.' || c.relname AS table,
+              -- Для партиціонованої таблиці Postgres не має NOT VALID
+              CASE c.relkind WHEN 'p' THEN NULL ELSE format('ALTER TABLE ONLY %I.%I ADD CONSTRAINT %I %s NOT VALID',
+                n.nspname, c.relname, f.conname, pg_get_constraintdef(f.oid)) END AS sql
          FROM pg_constraint f JOIN pg_class c ON c.oid = f.conrelid
          JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE f.contype = 'f' AND f.convalidated AND f.conrelid = ANY($1::text[]::oid[])
+        WHERE f.contype = 'f' AND f.convalidated
+          -- Похідні ключі партицій відновлює сам головний
+          AND f.conparentid = 0
+          AND (f.conrelid = ANY($1::text[]::oid[])
+               OR EXISTS (SELECT FROM pg_partition_tree(f.conrelid) t WHERE t.relid = ANY($1::text[]::oid[])))
           AND NOT f.confrelid = ANY($1::text[]::oid[])
           AND f.confrelid IS DISTINCT FROM ${identity}
         ORDER BY f.oid`,
       [data.map((t) => t.oid)]
+    ),
+    views: await tx.query<{ name: string; sql: string }>(
+      `SELECT n.nspname || '.' || c.relname AS name,
+              format('REFRESH MATERIALIZED VIEW %I.%I', n.nspname, c.relname) AS sql
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind = 'm' AND c.relispopulated AND n.nspname = ANY($1::text[])
+        ORDER BY c.oid`,
+      [schemas]
+    ),
+    // Записи змісту `pg_restore -l`, текст яких несе значення `OPTIONS`
+    foreign: await tx.query<{ entry: string; name: string }>(
+      `SELECT '2328 ' || oid AS entry, fdwname::text AS name FROM pg_foreign_data_wrapper
+       UNION ALL SELECT '1417 ' || oid, srvname FROM pg_foreign_server
+       UNION ALL SELECT '1259 ' || c.oid, n.nspname || '.' || c.relname
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'f'`
     ),
     names: new Set(
       (

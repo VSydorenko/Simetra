@@ -3848,6 +3848,21 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `The temporary Postgres server cannot stand in for the target: ${p.extension === undefined ? `it differs in ${p.facts}` : `its image has no extension ${p.extension} of version ${p.version}`}. A copy must have the same server facts and extensions, or the rehearsal proves nothing about the target`,
     hint: "Nothing was written, and the temporary server is removed. Make a copy yourself on a server like the target and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
   },
+  "apply.copy-foreign-options": {
+    message: (p) =>
+      `The copy cannot create the foreign object ${p.object} without its options${p.sqlstate === undefined ? "" : ` (SQLSTATE ${p.sqlstate})`}. The snapshot never copies values of OPTIONS, because keys of external systems live there, and this foreign-data wrapper requires them`,
+    hint: "Nothing was written to the target, and the copy is removed. Make a copy yourself and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
+  },
+  "apply.copy-key-omitted": {
+    message: (p) =>
+      `The copy has no foreign key ${p.key} of the partitioned table ${p.table}: it leads to rows that the snapshot does not copy, and Postgres cannot add such a key unverified`,
+    hint: "The rehearsal goes on without this key. To rehearse with it, make a copy yourself and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
+  },
+  "apply.copy-view-not-refreshed": {
+    message: (p) =>
+      `The materialized view ${p.view} is empty on the copy: its query failed there (SQLSTATE ${p.sqlstate}). A query may read only what the snapshot copies, and people are only keys there`,
+    hint: "A step of the plan that reads this view fails on the copy. To rehearse it, make a copy yourself and give its address with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP).",
+  },
   "apply.copy-snapshot-failed": {
     message: (p) =>
       `The copy of the target failed at the step "${p.step}"${p.seconds === undefined ? "" : `: the target sent no data for ${p.seconds} s`}${p.sqlstate === undefined ? "" : `, SQLSTATE ${p.sqlstate}`}${p.object === undefined ? "" : `, object ${p.object}`}. The text of the tool is withheld, because it can hold values of rows`,

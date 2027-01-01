@@ -95,7 +95,10 @@ export interface CopyCommandResult {
 
 /** A running temporary server made by {@link startCopyServer}. */
 export interface CopyServer {
-  /** Superuser connection string: a port of this process on 127.0.0.1. */
+  /**
+   * Connection string of the superuser to its own database: a port of this
+   * process on 127.0.0.1. No target has a role or a database of that name.
+   */
   readonly adminUrl: string
   /**
    * Runs `command` in the container. A secret goes only into `input`, never
@@ -140,6 +143,9 @@ export async function startCopyServer(o: {
 
   const name = `simetra-copy-${randomBytes(6).toString("hex")}`
   const password = randomBytes(24).toString("base64url")
+  // Ціль може мати власну роль `postgres` без прав суперкористувача; випадкової
+  // назви вона не має. База з цією ж назвою лишає `postgres` цілі вільною
+  const admin = `copy_admin_${randomBytes(6).toString("hex")}`
   const labels = { "simetra-copy": "true", ...o.labels }
   const container = spawn(
     "docker",
@@ -157,6 +163,7 @@ export async function startCopyServer(o: {
       // Типових 64 МБ замало паралельному запиту звірки; пам'ять береться
       // лише в міру потреби
       "--shm-size=1g",
+      `--env=POSTGRES_USER=${admin}`,
       "--entrypoint=bash",
       COPY_SERVER_IMAGE,
       "-c",
@@ -213,7 +220,7 @@ export async function startCopyServer(o: {
     door.listen(0, "127.0.0.1")
     await once(door, "listening")
     const { port } = door.address() as AddressInfo
-    const adminUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres?${OWN_SETTINGS}`
+    const adminUrl = `postgresql://${admin}:${password}@127.0.0.1:${port}/${admin}?${OWN_SETTINGS}`
 
     const until = Date.now() + START_MS
     for (;;) {

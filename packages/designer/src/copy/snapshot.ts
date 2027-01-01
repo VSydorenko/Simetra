@@ -4,7 +4,12 @@
 // Каталог, форма й дані мусять бачити один стан, а це кілька з'єднань: усі
 // беруть знімок однієї транзакції, яку тримає designer.
 import pg from "pg"
-import type { DiagnosticParams } from "simetra/compiler"
+import {
+  diagnostic,
+  type Diagnostic,
+  type DiagnosticParams,
+  type RuleCode,
+} from "simetra/compiler"
 import { PROVIDER_SCHEMAS, quoteIdent } from "simetra/model"
 import {
   ApplyDbError,
@@ -53,6 +58,8 @@ export interface TargetCopy {
   readonly url: string
   /** Names only: a value may be a key of an external service. */
   readonly omittedSettings: readonly OmittedSetting[]
+  /** What the copy lacks besides; the rehearsal goes on without it. */
+  readonly warnings: readonly Diagnostic[]
   /** Removes the copy with its server; safe to repeat. */
   close(): Promise<void>
 }
@@ -185,7 +192,7 @@ async function restore(
       .openPassage(session.address.net, { idleMs })
       .catch((error: unknown) => Promise.reject(ownFailure(step, error, names)))
     try {
-      const { password } = new URL(server.adminUrl)
+      const { username, password } = new URL(server.adminUrl)
       await put(
         "service",
         service("target", {
@@ -194,7 +201,7 @@ async function restore(
         }) +
           service("copy", {
             host: "127.0.0.1",
-            user: "postgres",
+            user: username,
             password: decodeURIComponent(password),
             dbname: database,
             sslmode: "disable",
@@ -206,35 +213,38 @@ async function restore(
     }
   }
 
-  await cluster(writer, on, target.server, names)
+  await cluster(writer, server.adminUrl, on, target.server, names)
   await write(
     "roles",
     async (tx) => {
-      const [own] = await tx.query<{ name: string; present: string[] }>(
-        `SELECT session_user::text AS name, array_agg(rolname::text) AS present FROM pg_catalog.pg_roles`
+      const present = await tx.query<{ name: string }>(
+        "SELECT rolname AS name FROM pg_catalog.pg_roles"
       )
       for (const role of target.roles) {
-        if (role.name === own!.name) continue
-        const verb = own!.present.includes(role.name) ? "ALTER" : "CREATE"
+        const verb = present.some((r) => r.name === role.name)
+          ? "ALTER"
+          : "CREATE"
         await tx.query(
           `${verb} ROLE ${quoteIdent(role.name)} ${role.attributes}`
         )
       }
       for (const sql of target.memberships) await tx.query(sql)
     },
-    { url: on("postgres") }
+    { url: server.adminUrl }
   )
   const { encoding, collate, ctype, locale } = target.server
-  await writer
-    .statement(
-      { url: on("postgres") },
-      `CREATE DATABASE ${quoteIdent(database)} TEMPLATE template0 OWNER ${quoteIdent(target.owner)}
+  const maintain = (sql: string) =>
+    writer
+      .statement({ url: server.adminUrl }, sql)
+      .catch((error: unknown) =>
+        Promise.reject(ownFailure("database", error, names))
+      )
+  if (database === "postgres") await maintain("DROP DATABASE postgres")
+  await maintain(
+    `CREATE DATABASE ${quoteIdent(database)} TEMPLATE template0 OWNER ${quoteIdent(target.owner)}
          ENCODING ${pg.escapeLiteral(encoding)} LC_COLLATE ${pg.escapeLiteral(collate)} LC_CTYPE ${pg.escapeLiteral(ctype)}
          LOCALE_PROVIDER icu ICU_LOCALE ${pg.escapeLiteral(locale ?? "")}`
-    )
-    .catch((error: unknown) =>
-      Promise.reject(ownFailure("database", error, names))
-    )
+  )
   await write("extensions", async (tx) => {
     // До першого рядка: на іншому сервері знімок нічого не доводив би
     const facts = differingServerFacts(target.server, await readServerFacts(tx))
@@ -277,27 +287,50 @@ async function restore(
   const contents = await run("form", `pg_restore -l ${FILES}/form`)
   const skipped = new Set([
     ...target.unverified.map((f) => `2606 ${f.oid}`),
-    ...target.extensions.map((e) => `2615 ${e.schemaOid}`),
+    // Крім `public`: її копія не створювала, тож власника дає лише форма
+    ...target.extensions
+      .filter((e) => e.schema !== "public")
+      .map((e) => `2615 ${e.schemaOid}`),
   ])
-  await put(
-    "contents",
-    contents
-      .split("\n")
-      .filter((line) => {
-        const [, object, type] = /^\d+; (\d+ \d+) (.*)$/.exec(line) ?? []
-        // `USER MAPPING` несе пароль чужого сервера, а свого ключа `pg_dump`
-        // для нього не має
-        return !skipped.has(object ?? "") && !type?.startsWith("USER MAPPING ")
-      })
-      .join("\n")
-  )
-  const form = (section: string) =>
-    run(
+  const entryOf = (line: string) =>
+    /^\d+; (\d+ \d+) (.*)$/.exec(line)?.slice(1) ?? []
+  const kept = contents.split("\n").filter((line) => {
+    const [object = "", type = ""] = entryOf(line)
+    // `USER MAPPING` несе пароль чужого сервера, а свого ключа `pg_dump` для
+    // нього не має
+    return !skipped.has(object) && !type.startsWith("USER MAPPING ")
+  })
+  const read = `pg_restore -f - --no-tablespaces -L ${FILES}/contents ${FILES}/form`
+  const form = async (section: string, lines = kept) => {
+    await put("contents", lines.join("\n"))
+    await run(
       `restore the form, ${section}`,
-      `pg_restore -f - --no-tablespaces --section=${section} -L ${FILES}/contents ${FILES}/form | ${PSQL}`
+      `${read} --section=${section} | ${PSQL}`
     )
+  }
 
-  await form("pre-data")
+  // Чужі сервери й таблиці — по одному, на своєму місці в порядку залежностей:
+  // їхній текст іде через designer, який прибирає з нього значення `OPTIONS`
+  let start = 0
+  for (const [i, line] of kept.entries()) {
+    const found = target.foreign.find((f) => f.entry === entryOf(line)[0])
+    if (found === undefined) continue
+    await form("pre-data", kept.slice(start, i))
+    start = i + 1
+    await put("contents", line)
+    const sql = withoutOptions(await run("foreign objects", read))
+    await run("foreign objects", PSQL, { input: sql }).catch(
+      (error: unknown) => {
+        if (!(error instanceof CopyServerRefused)) throw error
+        const { sqlstate } = error.diagnostic.params ?? {}
+        throw new CopyServerRefused("apply.copy-foreign-options", {
+          object: found.name,
+          ...(sqlstate === undefined ? {} : { sqlstate }),
+        })
+      }
+    )
+  }
+  await form("pre-data", kept.slice(start))
   // Порожній перелік означав би для `pg_dump` усю базу
   if (target.data.length > 0) {
     await put(
@@ -307,6 +340,8 @@ async function restore(
           (t) => `include table ${quoteIdent(t.schema)}.${quoteIdent(t.name)}\n`
         )
         .join("")
+        // У цьому файлі зворотна риска — початок екранування
+        .replaceAll("\\", "\\\\")
     )
     await dump(
       "copy the rows",
@@ -319,10 +354,26 @@ async function restore(
   await all("keys of people", target.people)
   await all("triggers of the table of people", target.triggers)
   await form("post-data")
-  await all(
-    "foreign keys",
-    target.unverified.map((f) => f.sql)
-  )
+  const warnings: Diagnostic[] = []
+  const warn = (code: RuleCode, params: DiagnosticParams) =>
+    warnings.push(diagnostic(code, "", "", params))
+  const keys: string[] = []
+  for (const { key, table, sql } of target.unverified)
+    if (sql === null) warn("apply.copy-key-omitted", { key, table })
+    else keys.push(sql)
+  await all("foreign keys", keys)
+  for (const { name, sql } of target.views)
+    await writer
+      .transaction(copy, "commit", (tx) => tx.query(sql))
+      .catch((error: unknown) => {
+        // Подання може читати те, чого на копії свідомо немає
+        if (!(error instanceof ApplyDbError))
+          throw ownFailure("materialized views", error, names)
+        warn("apply.copy-view-not-refreshed", {
+          view: name,
+          sqlstate: error.sqlstate ?? "unknown",
+        })
+      })
   await run("files", `rm -rf ${FILES}`)
   await write("statistics", (tx) => tx.query("ANALYZE"))
   // Останніми: `role` бази забрав би права в кроків вище
@@ -338,6 +389,7 @@ async function restore(
     omittedSettings: target.settings
       .filter((s) => s.value === null)
       .map(({ role, name }) => ({ role, name })),
+    warnings,
     close: server.close,
   }
 }
@@ -348,6 +400,7 @@ async function restore(
  */
 async function cluster(
   writer: ApplyDatabase,
+  admin: string,
   on: (name: string) => string,
   facts: ServerFacts,
   names: ReadonlySet<string>
@@ -361,7 +414,7 @@ async function cluster(
   const result = await ensurePostgresCluster(
     writer,
     {
-      maintenance: { url: on("postgres") },
+      maintenance: { url: admin },
       target: { url: on(set.database) },
       template: { url: on(set.template) },
     },
@@ -373,6 +426,28 @@ async function cluster(
     const [first] = result.error
     throw new CopyServerRefused(first!.code, first!.params)
   }
+}
+
+/**
+ * Текст `pg_dump` без значень `OPTIONS`: там лежать ключі чужих серверів.
+ * Рядки, назви й коментарі йдуть як є, тож те саме слово в них не збиває.
+ */
+function withoutOptions(sql: string): string {
+  const quoted = `'(?:[^']|'')*'|"(?:[^"]|"")*"`
+  const options = `OPTIONS \\((?:${quoted}|[^'")])*\\)`
+  return sql.replace(
+    new RegExp(
+      `--[^\\n]*|(ALTER COLUMN (?:"(?:[^"]|"")*"|[^\\s"']+) )${options}|${quoted}|\\b${options}`,
+      "g"
+    ),
+    (text, column: string | undefined) =>
+      // Оператор без `OPTIONS` не мав би що робити
+      column !== undefined
+        ? `${column}SET STATISTICS -1`
+        : /^OPTIONS /.test(text)
+          ? ""
+          : text
+  )
 }
 
 async function copySettings(
