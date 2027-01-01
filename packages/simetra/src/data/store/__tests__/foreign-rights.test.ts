@@ -566,7 +566,7 @@ describe("the cells of a changed row are read again", () => {
     expect(cellsOf(handle)).toEqual(Array(4).fill("land4"))
   })
 
-  it("a whole re-read that is under way brings them: no read of its own", async () => {
+  it("an own edit does not wait for the whole re-read under way: its cell is read beside it, once", async () => {
     const { h, handle } = await ready()
     h.fake.hold = (read) => isPage(read)
     const whole = h.core.revalidate(DEAL, { visibleOnly: true })
@@ -579,13 +579,35 @@ describe("the cells of a changed row are read again", () => {
     )
     await own.settled
     await settle()
-    expect(cellReads(h)).toBe(0)
+    expect(h.fake.pending).toHaveLength(1)
+    expect(cellReads(h)).toBe(1)
+    expect(cellsOf(handle)[0]).toBe("land2")
     h.fake.hold = undefined
     for (const read of [...h.fake.pending]) read.answer()
     await whole
     await settle()
-    expect(cellReads(h)).toBe(0)
+    expect(cellReads(h)).toBe(1)
     expect(cellsOf(handle)[0]).toBe("land2")
+  })
+
+  it("the cells that were missing when the whole re-read started come with it: no read of their own", async () => {
+    const { h, handle } = await ready()
+    h.fake.hold = isCellsRead
+    moveDeal(h, 1, 4)
+    await touch(h, 1)
+    h.fake.hold = isPage
+    const whole = h.core.revalidate(DEAL, { visibleOnly: true })
+    await settle()
+    // Збій окремого читання: повне, що летить, стартувало вже за новим рядком.
+    h.fake.take(isCellsRead).fail("command.unavailable")
+    await settle()
+    expect(cellReads(h)).toBe(1)
+    h.fake.hold = undefined
+    for (const read of [...h.fake.pending]) read.answer()
+    await whole
+    await settle()
+    expect(cellReads(h)).toBe(1)
+    expect(cellsOf(handle)[0]).toBe("land4")
   })
 
   it("a tick that starts a whole re-read asks for no cells beside it", async () => {

@@ -334,6 +334,47 @@ export async function fetchPage(
   }
 }
 
+/** A page to re-read: `at` — its place in the window. */
+export interface PageToRead {
+  readonly lower: KnownLower
+  readonly keys: readonly Key[]
+  readonly at: number
+}
+
+/** What one chain of reads covers: a page, or neighbouring ones together. */
+interface Span {
+  readonly lower: KnownLower
+  readonly keys: readonly Key[]
+  /** The rows to read: as many as the pages would read one by one. */
+  readonly size: number
+}
+
+/**
+ * The spans of a list ordered through references: every read sorts the whole
+ * list, whatever its `limit`, so neighbouring pages go by one statement up to
+ * `READ_LIMIT_MAX` rows. A page without a bound is not read by the order at all,
+ * so it parts its neighbours.
+ */
+function spansOf(pages: readonly PageToRead[], pageSize: number): Span[] {
+  const spans: Span[] = []
+  pages.forEach(({ lower, keys, at }, i) => {
+    const size = Math.max(pageSize, keys.length)
+    const last = spans.at(-1)
+    if (
+      last !== undefined &&
+      pages[i - 1]!.at === at - 1 &&
+      last.size + size <= READ_LIMIT_MAX
+    )
+      spans[spans.length - 1] = {
+        ...last,
+        keys: [...last.keys, ...keys],
+        size: last.size + size,
+      }
+    else spans.push({ lower, keys, size })
+  })
+  return spans
+}
+
 /**
  * The system re-read of a window's pages (`client-data.md` «Швидкодія», «Системне перечитування вікна й `full`»): every page again from its
  * lower bound, all of them in one call of the source per round, `pageSize`
@@ -346,15 +387,19 @@ export async function fetchPage(
  * (`more`) goes on from its last row in the next round, with the `known` of
  * its keys not yet read. The rows come per page, in the order
  * of `pages`, with their cells; a `from` page starts strictly after its cursor, the cursor row
- * is the caller's to confirm. `undefined` once `token` is invalid.
+ * is the caller's to confirm.
+ *
+ * In an order through references the rows come per span ({@link spansOf}), and
+ * the spans are read one after another, each to its end: the database does one
+ * heavy read of the list at a time.
+ *
+ * `undefined` once `token` is invalid: judged after every request, no further
+ * one is sent.
  */
 export async function rereadPages(
   source: BoundSource,
   form: Form,
-  pages: readonly {
-    readonly lower: KnownLower
-    readonly keys: readonly Key[]
-  }[],
+  pages: readonly PageToRead[],
   known: (keys: readonly Key[]) => KnownSnapshot | undefined,
   token: GenerationToken,
   pageSize: number
@@ -363,23 +408,32 @@ export async function rereadPages(
   const spec = form.spec as Extract<ViewSpec, { kind: "full" | "window" }>
   const orderBy = spec.orderBy ?? []
   const keyName = o.entry.keyName
-  const rows: ServerRow[][] = pages.map(() => [])
+  const isInTurn = form.foreign.size > 0
+  const spans: readonly Span[] = isInTurn
+    ? spansOf(pages, pageSize)
+    : pages.map(({ lower, keys }) => ({
+        lower,
+        keys,
+        size: Math.max(pageSize, keys.length),
+      }))
+  const rows: ServerRow[][] = spans.map(() => [])
   const cells = new Map<ServerRow, ReadCells>()
-  const sizes = pages.map(({ keys }) => Math.max(pageSize, keys.length))
-  const cursors: (WindowCursor | undefined)[] = pages.map(({ lower }) =>
+  const cursors: (WindowCursor | undefined)[] = spans.map(({ lower }) =>
     lower.kind === "start" ? undefined : lower.cursor
   )
-  let open = pages.map((_, i) => i)
+  const waiting = spans.map((_, i) => i)
+  const nextSpans = () => waiting.splice(0, isInTurn ? 1 : waiting.length)
+  let open = nextSpans()
   while (open.length > 0) {
     // Продовження сторінки несе `known` лише ще не прочитаних її ключів.
     const snapshots = open.map((i) => {
       const read = new Set(rows[i]!.map((row) => row.key))
-      return known(pages[i]!.keys.filter((key) => !read.has(key)))
+      return known(spans[i]!.keys.filter((key) => !read.has(key)))
     })
     // Сторінка з власним `create` попереду може бути більшою за межу
     // одного запиту: її дочитує наступний раунд від останнього рядка.
     const limits = open.map((i) =>
-      Math.min(READ_LIMIT_MAX, sizes[i]! - rows[i]!.length)
+      Math.min(READ_LIMIT_MAX, spans[i]!.size - rows[i]!.length)
     )
     const { items } = await source.read(
       open.map((i, at) => {
@@ -408,7 +462,7 @@ export async function rereadPages(
       if (
         tail !== undefined &&
         (item.rows.more === true || got.length >= limits[at]!) &&
-        rows[i]!.length < sizes[i]!
+        rows[i]!.length < spans[i]!.size
       ) {
         cursors[i] = cursorOf(
           orderBy,
@@ -418,7 +472,7 @@ export async function rereadPages(
         next.push(i)
       }
     }
-    open = next
+    open = next.length > 0 ? next : nextSpans()
   }
   return { rows, cells }
 }

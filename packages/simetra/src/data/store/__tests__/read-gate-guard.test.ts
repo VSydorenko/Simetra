@@ -951,6 +951,15 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
+      "(i) Продовження польоту: черга запитів перечитування вікна в порядку через посилання судить між запитами токен польоту разом із вікном, з яким почала; нового читання вона не починає",
+    sites: [
+      "writer.ts::readWindowAgain token",
+      "writer.ts::readWindowAgain child-token",
+    ],
+  },
+  {
+    inventory: true,
+    reason:
       "(ii) Токен охороняє не-читальні ефекти після закриття: журнал (`rights-failed`, `listener-failed`), застосування версії й знімка прав, `core.close`, `commit` після таймауту K4 й тихий вихід осідання відповіді (гачок `quiet`), підсумок спроби `closed` (`watchAttempts`), підписки приймача; читання судить `admit`",
     sites: [
       "core.ts::createCore.dispatch token",

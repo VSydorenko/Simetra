@@ -234,6 +234,11 @@ export interface ReaderTarget extends IncludeOwner {
    */
   readonly cellsAsked: Map<Key, string>
   /**
+   * The rows of the composition at the start of the last system re-read, as
+   * `askedRow` names them: what its answer may bring the cells of.
+   */
+  rereadRows: ReadonlyMap<Key, string | undefined>
+  /**
    * The number ({@link cellReads}) of the read of missing cells in flight, one
    * per view. Whoever clears it makes its answer write nothing.
    */

@@ -1890,6 +1890,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         cells: new Map(),
         cellReads: 0,
         cellsAsked: new Map(),
+        rereadRows: new Map(),
         cellsFlight: undefined,
         pagesWaiting: new Set(),
         // Знімок без утримання — той самий LOADING: перша підписка не дає
