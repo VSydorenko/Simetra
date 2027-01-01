@@ -108,7 +108,7 @@ describe("a cast over an array, which Postgres prints differently after a reload
         const same = await plan(url, model)
         expect(errors(same)).toEqual([])
         expect(codes(same)).toContain("apply.drift-partial")
-        if (same.status === "planned") expect(same.artifact.drift).toBeNull()
+        expect(same.status).toBe("unchanged")
 
         await query(
           url,
