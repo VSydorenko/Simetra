@@ -1516,8 +1516,12 @@ export function CardScreen(props: {
 
   const problemAt = {
     id: useId(),
-    section: shownSections.find(({ place }) => place.tab === open)?.section
-      .name,
+    // Без таблиці немає й вибору, який тут лагодять.
+    section: shownSections.find(
+      ({ place, section }) =>
+        place.tab === open &&
+        sectionNeeds(section, waiting).unread === undefined
+    )?.section.name,
   }
 
   const tables = new Map<string, SectionPlaces>(

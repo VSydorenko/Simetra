@@ -56,7 +56,7 @@ const SIDES = {
 export interface ChoiceProblemPlace {
   /** The id of the words: the button «Columns» is described by them. */
   readonly id: string
-  /** The section that stands first on the open tab. */
+  /** The first section with a table on the open tab. */
   readonly section: string | undefined
 }
 
