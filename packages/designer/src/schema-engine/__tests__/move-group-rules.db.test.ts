@@ -880,6 +880,15 @@ it("judges old rules of every kind against the desired state", async () => {
         "trigger goods.k_off": "inactive",
         "rule goods.k_rule": "reactionLost",
       })
+      // Вихід унікальності — за справжнім каталогом: число в тексті й `upper()`
+      // виду не має
+      expect(
+        f.lost.flatMap((l) => ("exit" in l ? [[l.name, l.exit]] : []))
+      ).toEqual([
+        ["tariffs_pkey", { form: "unique", column: "code" }],
+        ["goods_lot_key", { form: "none" }],
+        ["k_upper", { form: "none" }],
+      ])
       expect(
         f.lost.flatMap((l) => ("reaction" in l ? [l.reaction] : []))
       ).toEqual(["DELETE", "app.audit"])
@@ -1031,6 +1040,9 @@ it("asks for every old rule that goes, once, and applies only with that consent"
       "trigger goods.goods_audit",
       "unique goods.goods_code_key",
     ])
+    expect(lost.at(-1)).toMatchObject({
+      exit: { form: "unique", column: "code" },
+    })
     expect(
       artifact.permissionItems.map((i) => [i.token, i.summary.length])
     ).toEqual([

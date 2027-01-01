@@ -268,6 +268,22 @@ const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
       consequence: "reactionLost",
       reaction: "app.touch",
     },
+    ...[
+      {
+        form: "unique",
+        column: "code",
+        ignoreCase: true,
+        stricter: true,
+      } as const,
+      { form: "scope", column: "code" } as const,
+      { form: "none" } as const,
+    ].map((exit) => ({
+      ...RULE,
+      kind: "unique" as const,
+      definition: "UNIQUE (code)",
+      consequence: "valuesMayRepeat" as const,
+      exit,
+    })),
   ],
   summary: {
     replaced: [
@@ -978,6 +994,13 @@ describe("plan artifact", () => {
       // `actionChanged` без змін і `reactionLost` без реакції
       { ...GROUP_RULES, lost: [{ ...first, consequence: "actionChanged" }] },
       { ...GROUP_RULES, lost: [{ ...first, consequence: "reactionLost" }] },
+      // Вихід унікальності — лише відомі форми
+      ...[undefined, { form: "index" }, { form: "none", column: "code" }].map(
+        (exit) => ({
+          ...GROUP_RULES,
+          lost: [{ ...first, consequence: "valuesMayRepeat", exit }],
+        })
+      ),
       { ...GROUP_RULES, summary: { ...summary, silent: [] } },
       {
         ...GROUP_RULES,

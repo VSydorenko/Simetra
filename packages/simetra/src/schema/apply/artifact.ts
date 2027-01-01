@@ -506,14 +506,31 @@ const lostRuleSchema: z.ZodType<LostRule> = z.discriminatedUnion(
       ...ruleRefShape,
       definition: z.string(),
       consequence: z.enum([
-        "rowsMayRepeat",
-        "valuesMayRepeat",
         "ruleGone",
         "mayBeEmpty",
         "linkLost",
         "notComputed",
         "anyValue",
         "elementsNotProven",
+      ]),
+    }),
+    z.strictObject({
+      ...ruleRefShape,
+      definition: z.string(),
+      consequence: z.enum(["rowsMayRepeat", "valuesMayRepeat"]),
+      exit: z.union([
+        z.strictObject({
+          form: z.enum(["unique", "withinOwner"]),
+          column: z.string(),
+          ignoreCase: z.literal(true).optional(),
+          stricter: z.literal(true).optional(),
+        }),
+        z.strictObject({
+          form: z.enum(["scope", "withinParent"]),
+          column: z.string(),
+          ignoreCase: z.literal(true).optional(),
+        }),
+        z.strictObject({ form: z.literal("none") }),
       ]),
     }),
     z.strictObject({

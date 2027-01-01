@@ -61,7 +61,7 @@ import {
   keyOf,
 } from "./group-rules-expressions"
 import { judgeForeignKey } from "./group-rules-foreign-key"
-import { heldUnique } from "./group-rules-unique"
+import { heldUnique, uniqueExit, type UniqueExit } from "./group-rules-unique"
 import type {
   DesiredRules,
   ReplayedRule,
@@ -127,9 +127,9 @@ export interface ActionChange {
 /** Що перестане діяти, коли правило зникне. */
 export type RuleLoss =
   /** Рядки можуть повторюватись: первинний ключ. */
-  | { consequence: "rowsMayRepeat" }
+  | { consequence: "rowsMayRepeat"; exit: UniqueExit }
   /** Значення можуть повторюватись: унікальність. */
-  | { consequence: "valuesMayRepeat" }
+  | { consequence: "valuesMayRepeat"; exit: UniqueExit }
   /** Правило зникає: `CHECK`, `EXCLUDE`, домен. */
   | { consequence: "ruleGone" }
   | { consequence: "mayBeEmpty" }
@@ -413,7 +413,7 @@ function judgeRule(c: Court, r: GroupRule): Judged[] {
         c.outcomes.get(replayKey({ kind, schema, table, name })) ?? []
       const judge = (
         kind: RuleRef["kind"],
-        loss: RuleLoss,
+        loss: () => RuleLoss,
         held: () => Held
       ): Judged[] => [
         {
@@ -429,34 +429,33 @@ function judgeRule(c: Court, r: GroupRule): Judged[] {
       ]
       switch (facts.type) {
         case "c":
-          return judge("check", { consequence: "ruleGone" }, () =>
-            heldCheck(c, s, facts, replayed("constraint"))
+          return judge(
+            "check",
+            () => ({ consequence: "ruleGone" }),
+            () => heldCheck(c, s, facts, replayed("constraint"))
           )
         case "x":
-          return judge("exclusion", { consequence: "ruleGone" }, () =>
-            heldExclusion(c, s, facts, replayed("constraint"))
-          )
-        case "p":
           return judge(
-            "primaryKey",
-            { consequence: "rowsMayRepeat" },
+            "exclusion",
+            () => ({ consequence: "ruleGone" }),
+            () => heldExclusion(c, s, facts, replayed("constraint"))
+          )
+        default: {
+          const isKey = facts.type === "p"
+          const variants = isKey
+            ? []
+            : replayed(facts.type === "i" ? "index" : "constraint")
+          return judge(
+            isKey ? "primaryKey" : "unique",
+            () => ({
+              consequence: isKey ? "rowsMayRepeat" : "valuesMayRepeat",
+              exit: uniqueExit(c, s, facts, variants),
+            }),
             () =>
-              heldUnique(c, s, facts, []) ||
+              heldUnique(c, s, facts, variants) ||
               (numbersRows(c, s, facts) && "lineNumber")
           )
-        default:
-          return judge(
-            "unique",
-            { consequence: "valuesMayRepeat" },
-            () =>
-              heldUnique(
-                c,
-                s,
-                facts,
-                replayed(facts.type === "i" ? "index" : "constraint")
-              ) ||
-              (numbersRows(c, s, facts) && "lineNumber")
-          )
+        }
       }
     }
   }
@@ -486,7 +485,7 @@ function judgeColumn(
     out.push({
       rule: { ...rule, ...at },
       definition,
-      fate: unused ? UNCLAIMED : fate(held(), loss),
+      fate: unused ? UNCLAIMED : fate(held(), () => loss),
     })
 
   if (column.notNull) {

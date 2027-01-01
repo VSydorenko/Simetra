@@ -33,12 +33,13 @@ export const INACTIVE: Fate = { in: "inactive" }
 export const lost = (loss: RuleLoss): Fate => ({ in: "lost", loss })
 /** Чи тримає правило бажаний стан; `lineNumber` — номер рядка веде платформа. */
 export type Held = boolean | "lineNumber"
-export const fate = (held: Held, loss: RuleLoss): Fate =>
+/** Наслідок рахується лише для рядка переліку: вихід унікальності судить наново. */
+export const fate = (held: Held, loss: () => RuleLoss): Fate =>
   held === "lineNumber"
     ? { in: "replaced", by: held }
     : held
       ? REPLACED
-      : lost(loss)
+      : lost(loss())
 
 /** Таблиця групи з обох боків переходу. */
 export interface Sides {

@@ -18,6 +18,7 @@ import {
   type ReplayOutcome,
   type RuleFindings,
   type RuleReplay,
+  type UniqueExit,
 } from "simetra/schema"
 
 /**
@@ -64,6 +65,11 @@ interface World {
   section?: true
   /** Таблиці поза групою: що бачить модель цілі й що лишає бажаний стан. */
   others?: { source: string[]; desired: string[] }
+  /** Походження бажаних колонок; без нього `now` — власний реквізит. */
+  origins?: Record<
+    string,
+    PhysicalSnapshot["tables"][number]["columns"][number]["origin"]
+  >
 }
 
 const columns = (of: Record<string, Partial<CatalogColumn>>): CatalogColumn[] =>
@@ -88,13 +94,17 @@ const table = (
 })
 
 /** Бажана таблиця виду: `id` — її ключ, як його каже фізична модель. */
-const physicalOf = (section: boolean): Pick<PhysicalSnapshot, "tables"> => ({
+const physicalOf = ({
+  section,
+  now = {},
+  origins = {},
+}: World): Pick<PhysicalSnapshot, "tables"> => ({
   tables: [
     {
       ...table("good", {}),
       origin: {
         objectId: "o1",
-        ...(section ? { tabularSectionId: "s1" } : {}),
+        ...(section === true ? { tabularSectionId: "s1" } : {}),
       },
       columns: [
         {
@@ -104,13 +114,24 @@ const physicalOf = (section: boolean): Pick<PhysicalSnapshot, "tables"> => ({
           origin: { standard: "ref" },
         },
         { name: "code", type: TEXT, notNull: false, origin: {} },
-        {
-          name: "parent_id",
-          type: "uuid",
-          notNull: true,
-          origin: { standard: "parent" },
-        },
+        ...(section === true
+          ? [
+              {
+                name: "parent_id",
+                type: "uuid",
+                notNull: true,
+                origin: { standard: "parent" as const },
+              },
+            ]
+          : []),
+        ...columns(now)
+          .filter((x) => !["id", "code", "parent_id"].includes(x.name))
+          .map((x) => ({
+            ...x,
+            origin: origins[x.name] ?? { elementId: x.name },
+          })),
       ],
+      primaryKey: { name: "good_pkey", columns: ["id"] },
       checks: [],
     },
   ],
@@ -204,7 +225,7 @@ function judge(w: World): RuleFindings {
         ...(w.objects ?? []),
       ],
     },
-    physical: physicalOf(w.section === true),
+    physical: physicalOf(w),
     attributeCase: "camelCase",
     parse,
   })
@@ -825,6 +846,313 @@ describe("a unique rule", () => {
       rules: old(["code"], { type: "i", unique: false }),
     })
     expect(verdict(f, "unique")).toBe("")
+  })
+})
+
+/**
+ * Вихід рядка про унікальність. Порада, після якої рядок зникає, доведена судом:
+ * `advised` — ключ, який за нею дає компілятор (`addField`), а не той, що
+ * перебирає сам `uniqueExit`.
+ */
+describe("the way to keep a unique rule", () => {
+  const SCOPE = { scopeKindId: "k1" }
+  const lowered = (column: string, text = `lower(${column})`) => ({
+    definition: `CREATE UNIQUE INDEX k ON app.goods USING btree (${text})`,
+    type: "i" as const,
+    columns: [column],
+  })
+  const EXPRESSION = key(null)
+  const code: Record<string, Old> = { code: { bare: ["sku"] } }
+  const org = { org: { type: "uuid", bare: ["org_id"] } }
+  const owner = { owner: { type: "uuid", bare: ["owner_id"] } }
+  const uuid = (name: string) => key(name, "uuid_ops")
+  const scoped = { sku: {}, org_id: { type: "uuid" } }
+  const owned = { sku: {}, owner_id: { type: "uuid" } }
+  const index = (keys: string[], where?: string) => ({
+    replay: [replayed("index", indexStood(keys, where))],
+  })
+  /** Ключ за порадою; другий елемент — друк виразу індексу. */
+  const plain = (...keys: Parameters<typeof facts>[0]) => ({
+    desired: [unique("good", keys)],
+  })
+  const ignoring = (print: string, lead: string[] = []): Partial<World> => ({
+    desired: [
+      unique("good", [...lead.map((name) => uuid(name)), EXPRESSION], {
+        type: "i",
+      }),
+    ],
+    objects: [object("index", "k", indexParts([...lead, print]))],
+  })
+
+  it.each<[string, World, UniqueExit, Partial<World>, "replaced" | "lost"]>([
+    [
+      "one column",
+      { old: code, now: { sku: {} }, rules: [unique("goods", ["code"])] },
+      { form: "unique", column: "code" },
+      plain("sku"),
+      "replaced",
+    ],
+    [
+      // `ignoreCase` тут рядка не прибрав би
+      "one column, and not without case",
+      { old: code, now: { sku: {} }, rules: [unique("goods", ["code"])] },
+      { form: "unique", column: "code" },
+      ignoring("lower(sku)"),
+      "lost",
+    ],
+    [
+      "one column that is not empty",
+      {
+        old: code,
+        now: { sku: {} },
+        rules: [
+          unique("goods", ["code"], {
+            ...lowered("code", "code"),
+            definition:
+              "CREATE UNIQUE INDEX k ON app.goods USING btree (code) WHERE (code IS NOT NULL)",
+            predicate: "(code IS NOT NULL)",
+          }),
+        ],
+        ...index(["sku"], "(sku IS NOT NULL)"),
+      },
+      { form: "unique", column: "code" },
+      plain("sku"),
+      "replaced",
+    ],
+    [
+      "lower() of a text",
+      {
+        old: code,
+        now: { sku: {} },
+        rules: [unique("goods", [EXPRESSION], lowered("code"))],
+        ...index(["lower(sku)"]),
+      },
+      { form: "unique", column: "code", ignoreCase: true },
+      ignoring("lower(sku)"),
+      "replaced",
+    ],
+    [
+      "lower() of a varchar",
+      {
+        old: { code: { type: VARCHAR, bare: ["sku"] } },
+        now: { sku: { type: VARCHAR } },
+        rules: [
+          unique("goods", [EXPRESSION], lowered("code", "lower((code)::text)")),
+        ],
+        ...index(["lower((sku)::text)"]),
+      },
+      { form: "unique", column: "code", ignoreCase: true },
+      ignoring("lower((sku)::text)"),
+      "replaced",
+    ],
+    [
+      "another expression",
+      {
+        old: code,
+        now: { sku: {} },
+        rules: [unique("goods", [EXPRESSION], lowered("code", "upper(code)"))],
+        ...index(["upper(sku)"]),
+      },
+      { form: "none" },
+      ignoring("lower(sku)"),
+      "lost",
+    ],
+    [
+      "one column of a scoped object",
+      {
+        old: code,
+        now: scoped,
+        origins: { org_id: SCOPE },
+        rules: [unique("goods", ["code"])],
+      },
+      { form: "scope", column: "code" },
+      plain(uuid("org_id"), "sku"),
+      "lost",
+    ],
+    [
+      "the scope and a column",
+      {
+        old: { ...org, ...code },
+        now: scoped,
+        origins: { org_id: SCOPE },
+        rules: [unique("goods", [uuid("org"), "code"])],
+      },
+      { form: "unique", column: "code" },
+      plain(uuid("org_id"), "sku"),
+      "replaced",
+    ],
+    [
+      "the scope and lower()",
+      {
+        old: { ...org, ...code },
+        now: scoped,
+        origins: { org_id: SCOPE },
+        rules: [
+          unique("goods", [uuid("org"), EXPRESSION], {
+            ...lowered("code", "org, lower(code)"),
+            columns: ["org", "code"],
+          }),
+        ],
+        ...index(["org_id", "lower(sku)"]),
+      },
+      { form: "unique", column: "code", ignoreCase: true },
+      ignoring("lower(sku)", ["org_id"]),
+      "replaced",
+    ],
+    [
+      "two columns",
+      {
+        old: { ...code, kind: { bare: ["kind"] } },
+        now: { sku: {}, kind: {} },
+        rules: [unique("goods", ["code", "kind"])],
+      },
+      { form: "unique", column: "code", stricter: true },
+      plain("sku"),
+      "replaced",
+    ],
+    [
+      "two columns of a scoped object",
+      {
+        old: { ...code, kind: { bare: ["kind"] } },
+        now: { ...scoped, kind: {} },
+        origins: { org_id: SCOPE },
+        rules: [unique("goods", ["code", "kind"])],
+      },
+      { form: "none" },
+      plain(uuid("org_id"), "sku"),
+      "lost",
+    ],
+    [
+      "under a condition",
+      {
+        old: { ...code, kind: { bare: ["kind"] } },
+        now: { sku: {}, kind: {} },
+        rules: [
+          unique("goods", ["code"], {
+            type: "i",
+            definition:
+              "CREATE UNIQUE INDEX k ON app.goods USING btree (code) WHERE (kind = 'a'::text)",
+            columns: ["code", "kind"],
+            predicate: "(kind = 'a'::text)",
+          }),
+        ],
+        ...index(["sku"], "(kind = 'a'::text)"),
+      },
+      { form: "unique", column: "code", stricter: true },
+      plain("sku"),
+      "replaced",
+    ],
+    [
+      "the owner and a column",
+      {
+        old: { ...owner, ...code },
+        now: owned,
+        origins: { owner_id: { standard: "owner" } },
+        rules: [unique("goods", [uuid("owner"), "code"])],
+      },
+      { form: "withinOwner", column: "code" },
+      plain(uuid("owner_id"), "sku"),
+      "replaced",
+    ],
+    [
+      "the parent and a column",
+      {
+        old: { ...owner, ...code },
+        now: owned,
+        origins: { owner_id: { standard: "parent" } },
+        rules: [unique("goods", [uuid("owner"), "code"])],
+      },
+      { form: "withinParent", column: "code" },
+      {
+        desired: [
+          unique("good", [uuid("owner_id"), "sku"], {
+            type: "i",
+            nullsNotDistinct: true,
+            predicate: "(sku IS NOT NULL)",
+          }),
+        ],
+        objects: [
+          object(
+            "index",
+            "k",
+            indexParts(["owner_id", "sku"], "(sku IS NOT NULL)")
+          ),
+        ],
+      },
+      "lost",
+    ],
+    [
+      "a column that only a standard attribute takes",
+      {
+        old: code,
+        now: { sku: {} },
+        origins: { sku: { standard: "description" } },
+        rules: [unique("goods", ["code"])],
+      },
+      { form: "none" },
+      {},
+      "lost",
+    ],
+    [
+      // Рівність чисел у тексті інша
+      "a number that becomes text",
+      {
+        old: { n: { type: "integer", bare: ["sku"] } },
+        now: { sku: {} },
+        rules: [unique("goods", [key("n", "int4_ops")])],
+      },
+      { form: "none" },
+      plain("sku"),
+      "lost",
+    ],
+    [
+      // Поліморфне посилання: `unique` дає ключ із пари
+      "half of a pair of columns",
+      {
+        old: { ref: { type: "uuid", bare: ["ref_id"] } },
+        now: { ref_type: {}, ref_id: { type: "uuid" } },
+        origins: {
+          ref_type: { elementId: "ref" },
+          ref_id: { elementId: "ref" },
+        },
+        rules: [unique("goods", [uuid("ref")])],
+      },
+      { form: "none" },
+      plain("ref_type", uuid("ref_id")),
+      "lost",
+    ],
+    [
+      "NULLS NOT DISTINCT",
+      {
+        old: code,
+        now: { sku: {} },
+        rules: [unique("goods", ["code"], { nullsNotDistinct: true })],
+      },
+      { form: "none" },
+      plain("sku"),
+      "lost",
+    ],
+  ])("%s", (_, world, exit, advised, then) => {
+    const [line] = judge(world).lost
+    expect(line).toMatchObject({ consequence: "valuesMayRepeat" })
+    expect(line).toHaveProperty("exit", exit)
+    expect(judge({ ...world, ...advised }).lost).toHaveLength(
+      then === "lost" ? 1 : 0
+    )
+  })
+
+  it("says the same of a primary key", () => {
+    const world: World = {
+      old: code,
+      now: { sku: {} },
+      rules: [unique("goods", ["code"], { type: "p" })],
+    }
+    expect(judge(world).lost).toEqual([
+      expect.objectContaining({
+        consequence: "rowsMayRepeat",
+        exit: { form: "unique", column: "code" },
+      }),
+    ])
   })
 })
 

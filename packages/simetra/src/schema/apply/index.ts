@@ -201,7 +201,12 @@ export {
   type RuleRef,
   type WidenedColumn,
 } from "./group-rules"
-export { lostRuleText, removalItems } from "./group-rules-text"
+export type { UniqueExit } from "./group-rules-unique"
+export {
+  LOST_RULES_HEADER,
+  lostRuleText,
+  removalItems,
+} from "./group-rules-text"
 export {
   groupSummary,
   type GroupRules,
