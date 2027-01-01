@@ -1067,7 +1067,8 @@ describe("classifyRemovals", () => {
       actions,
       clone,
       new Set([tableKey("app", "items")]),
-      1
+      1,
+      { equivalence: [], parse }
     )
     expect([...noReplacement]).toEqual(["s2"])
     expect(
@@ -1154,7 +1155,8 @@ describe("classifyRemovals", () => {
         actions,
         clone,
         new Set([tableKey("app", "items")]),
-        0
+        0,
+        { equivalence: [], parse }
       )
       expect([...noReplacement]).toEqual(["s1"])
       expect(
@@ -1164,6 +1166,85 @@ describe("classifyRemovals", () => {
       expect(classifySteps(actions, clone, parse, 0)[0]?.class).toBe(
         "catalogOnly"
       )
+    }
+  )
+
+  const kindCheck = (labels: string, column = "kind") =>
+    `CHECK ((${column} = ANY (ARRAY[${labels}])))`
+  const WAS = kindCheck("'b'::text, 'a'::text")
+
+  it.each<[string, string | undefined, string, string?]>([
+    [
+      "the same labels in another order",
+      kindCheck("'a'::text, 'b'::text"),
+      "catalogOnly",
+    ],
+    ["another label", kindCheck("'a'::text, 'c'::text"), "relaxation"],
+    [
+      "another column",
+      kindCheck("'a'::text, 'b'::text", "state"),
+      "relaxation",
+    ],
+    ["no such constraint", undefined, "relaxation"],
+    // Не перелік міток: і дослівно той самий текст лишається прийнятим
+    [
+      "the identical text of another form",
+      "CHECK ((qty > 0))",
+      "relaxation",
+      "CHECK ((qty > 0))",
+    ],
+  ])(
+    "judges an adopted value-list CHECK re-created with %s (#1568)",
+    (_, definition, cls, before = WAS) => {
+      const actions = [
+        action("ALTER TABLE app.items DROP CONSTRAINT items_k", {
+          verb: "drop",
+          destroys: ["constraint:app.items.items_k"],
+          destroyed: [
+            {
+              kind: "constraint",
+              schema: "app",
+              table: "items",
+              name: "items_k",
+            },
+          ],
+        }),
+        action(
+          `ALTER TABLE app.items ADD CONSTRAINT items_k ${definition ?? before}`,
+          { verb: "create", produces: ["constraint:app.items.items_k"] }
+        ),
+      ]
+      const clone = model([
+        table("items", {
+          // Модель каталогу тримає вираз без обгортки `CHECK (…)`
+          checks: [{ name: "items_k", expression: before.slice(7, -1) }],
+        }),
+      ])
+      const noReplacement = adoptedReplacements(
+        actions,
+        clone,
+        new Set([tableKey("app", "items")]),
+        0,
+        {
+          equivalence:
+            definition === undefined
+              ? []
+              : [
+                  {
+                    kind: "constraint",
+                    schema: "app",
+                    table: "items",
+                    name: "items_k",
+                    key: JSON.stringify(["c", definition]),
+                    valid: true,
+                  },
+                ],
+          parse,
+        }
+      )
+      expect(
+        classifySteps(actions, clone, parse, 0, { noReplacement })[0]?.class
+      ).toBe(cls)
     }
   )
 
@@ -1180,7 +1261,8 @@ describe("classifyRemovals", () => {
         actions,
         model([table("items")]),
         new Set([tableKey("app", "items")]),
-        0
+        0,
+        { equivalence: [], parse }
       ).size
     ).toBe(0)
   })
@@ -1223,7 +1305,8 @@ describe("classifyRemovals", () => {
         actions,
         clone,
         new Set([tableKey("app", "items")]),
-        0
+        0,
+        { equivalence: [], parse }
       ).size
     ).toBe(0)
   })
@@ -2397,6 +2480,34 @@ describe("platformReplacements", () => {
       "CHECK (status IN ('a', 'b'))",
     ])("passes %s when the mapped column is a Ref to an enumeration", (def) => {
       expect(adopted(def)).toEqual([])
+    })
+
+    // Визначення — як їх друкує `pg_get_constraintdef`. Приведення літерала,
+    // крім `text` і `varchar` без довжини, — не перелік міток (#1568); вихід
+    // розробника — порівнювати `status::text`
+    it.each<[string, string, string[]]>([
+      [
+        "enum literals",
+        "CHECK ((status = ANY (ARRAY['a'::app.status, 'b'::app.status])))",
+        ["plan.platform-replacement-missing"],
+      ],
+      [
+        "bpchar literals",
+        "CHECK ((status = ANY (ARRAY['a'::bpchar, 'b'::bpchar])))",
+        ["plan.platform-replacement-missing"],
+      ],
+      [
+        "a varchar(20) column",
+        "CHECK (((status)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])))",
+        [],
+      ],
+      [
+        "the column cast to text",
+        "CHECK (((status)::text = ANY (ARRAY['a'::text, 'b'::text])))",
+        [],
+      ],
+    ])("judges the value list with %s", (_, def, codes) => {
+      expect(adopted(def).map((d) => d.code)).toEqual(codes)
     })
 
     it("refuses the value list when the mapped column is no such Ref", () => {
@@ -3932,6 +4043,24 @@ describe("propertyReproductions", () => {
       [unique("item_code_key", "UNIQUE (code)")]
     )
     expect(out).toEqual([])
+  })
+
+  it.each<[string, string, string[]]>([
+    ["the same labels in another order", "'a'::text, 'b'::text", []],
+    ["another label", "'a'::text, 'c'::text", ["plan.property-not-reproduced"]],
+  ])("judges a value-list CHECK with %s (#1568)", (_, labels, codes) => {
+    const def = (list: string) => `CHECK ((kind = ANY (ARRAY[${list}])))`
+    const out = gate(
+      [conversion("property", constraint("items_kind_check"))],
+      [
+        eq("constraint", "items_kind_check", [
+          "c",
+          def("'b'::text, 'a'::text"),
+        ]),
+      ],
+      [eq("constraint", "item_kind_check", ["c", def(labels)])]
+    )
+    expect(out.map((d) => d.code)).toEqual(codes)
   })
 
   it("refuses a deferred unique the shadow recreates immediate", () => {

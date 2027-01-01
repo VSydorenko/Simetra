@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
+import { loadSqlParser, type SqlParser } from "simetra/compiler"
 import {
   canonicalRenames,
   tableKey,
@@ -56,6 +57,11 @@ const seq = (
 
 const none = new Map<string, string>()
 
+let parse: SqlParser
+beforeAll(async () => {
+  parse = await loadSqlParser()
+})
+
 describe("canonicalRenames", () => {
   it("renames the equivalent primary key, unique constraint, foreign key, index and sequence", () => {
     const fk = "FOREIGN KEY (owner) REFERENCES app.owners(id)"
@@ -80,7 +86,8 @@ describe("canonicalRenames", () => {
     const { steps, tempNames, renames } = canonicalRenames(
       clone,
       shadow,
-      tablesNewToOld
+      tablesNewToOld,
+      parse
     )
     // Секція плану бере канонічні імена звідси, у порядку кроків
     const items = { schema: "app", name: "items" }
@@ -121,13 +128,13 @@ describe("canonicalRenames", () => {
       con("items", "new_check", "c", def),
       idx("items", "new_idx", "btree(name)"),
     ]
-    expect(canonicalRenames(clone, shadow, none).steps).toEqual([])
+    expect(canonicalRenames(clone, shadow, none, parse).steps).toEqual([])
   })
 
   it("does not match a unique constraint to a standalone unique index", () => {
     const clone = [idx("items", "items_code_idx", "unique btree(code)")]
     const shadow = [con("items", "items_code_key", "u", "UNIQUE (code)")]
-    expect(canonicalRenames(clone, shadow, none).steps).toEqual([])
+    expect(canonicalRenames(clone, shadow, none, parse).steps).toEqual([])
   })
 
   it("matches each candidate once and takes the first by name", () => {
@@ -142,7 +149,7 @@ describe("canonicalRenames", () => {
       idx("items", "z_idx", "btree(name)"),
     ]
     expect(
-      canonicalRenames(clone, shadow, none).steps.map((s) => s.sql)
+      canonicalRenames(clone, shadow, none, parse).steps.map((s) => s.sql)
     ).toEqual([
       'ALTER INDEX app."B_idx" RENAME TO x_idx',
       "ALTER INDEX app.a_idx RENAME TO y_idx",
@@ -157,7 +164,7 @@ describe("canonicalRenames", () => {
       seq("items", "b_seq", "id", false),
     ]
     const shadow = [seq("items", "items_id_seq", "id", false)]
-    expect(canonicalRenames(clone, shadow, none).steps).toEqual([])
+    expect(canonicalRenames(clone, shadow, none, parse).steps).toEqual([])
   })
 
   it("prefers the sequence the column default uses", () => {
@@ -167,7 +174,7 @@ describe("canonicalRenames", () => {
     ]
     const shadow = [seq("items", "items_id_seq", "id", true)]
     expect(
-      canonicalRenames(clone, shadow, none).steps.map((s) => s.sql)
+      canonicalRenames(clone, shadow, none, parse).steps.map((s) => s.sql)
     ).toEqual(["ALTER SEQUENCE app.b_seq RENAME TO items_id_seq"])
   })
 
@@ -180,7 +187,7 @@ describe("canonicalRenames", () => {
       con("items", "legacy_code_uq", "u", "UNIQUE (code)"),
     ]
     const shadow = [con("items", "items_code_key", "u", "UNIQUE (code)")]
-    const { steps, tempNames } = canonicalRenames(clone, shadow, none)
+    const { steps, tempNames } = canonicalRenames(clone, shadow, none, parse)
     expect(steps.map((s) => s.sql)).toEqual([
       "ALTER INDEX app.items_code_key RENAME TO simetra_tmp_1",
       "ALTER TABLE app.items RENAME CONSTRAINT legacy_code_uq TO items_code_key",
@@ -200,7 +207,7 @@ describe("canonicalRenames", () => {
       idx("items", "a_idx", "btree(b)"),
     ]
     // Ім'я тіні на копії вже є — кандидатів не шукаємо, двигун перебудує
-    expect(canonicalRenames(clone, shadow, none).steps).toEqual([])
+    expect(canonicalRenames(clone, shadow, none, parse).steps).toEqual([])
   })
 
   it("swaps names across tables through a temporary name that does not survive", () => {
@@ -213,7 +220,7 @@ describe("canonicalRenames", () => {
       idx("t1", "b_idx", "btree(x)"),
       idx("t2", "a_idx", "btree(y)"),
     ]
-    const { steps, tempNames } = canonicalRenames(clone, shadow, none)
+    const { steps, tempNames } = canonicalRenames(clone, shadow, none, parse)
     expect(steps.map((s) => s.sql)).toEqual([
       "ALTER INDEX app.a_idx RENAME TO simetra_tmp_1",
       "ALTER INDEX app.b_idx RENAME TO a_idx",
@@ -232,7 +239,55 @@ describe("canonicalRenames", () => {
       idx("items", "items_name_idx", "btree(name)"),
     ]
     expect(
-      canonicalRenames(clone, shadow, none).steps.map((s) => s.sql)
+      canonicalRenames(clone, shadow, none, parse).steps.map((s) => s.sql)
     ).toEqual(["ALTER INDEX app.legacy_idx RENAME TO items_name_idx"])
+  })
+})
+
+describe("canonicalRenames of a value list (#1568)", () => {
+  const check = (name: string, labels: readonly string[], column = "kind") =>
+    con(
+      "items",
+      name,
+      "c",
+      `CHECK ((${column} = ANY (ARRAY[${labels.map((l) => `'${l}'::text`).join(", ")}])))`
+    )
+
+  it("renames the CHECK whose labels stand in another order and names it", () => {
+    const { steps, relabelled } = canonicalRenames(
+      [check("old_check", ["b", "a"])],
+      [check("new_check", ["a", "b"])],
+      none,
+      parse
+    )
+    expect(steps.map((s) => s.sql)).toEqual([
+      "ALTER TABLE app.items RENAME CONSTRAINT old_check TO new_check",
+    ])
+    expect([...relabelled]).toEqual([
+      [JSON.stringify(["app", "items", "new_check"]), "old_check"],
+    ])
+  })
+
+  it("prefers the literally equal CHECK", () => {
+    const { steps, relabelled } = canonicalRenames(
+      [check("a_check", ["b", "a"]), check("b_check", ["a", "b"])],
+      [check("new_check", ["a", "b"])],
+      none,
+      parse
+    )
+    expect(steps.map((s) => s.sql)).toEqual([
+      "ALTER TABLE app.items RENAME CONSTRAINT b_check TO new_check",
+    ])
+    expect(relabelled.size).toBe(0)
+  })
+
+  it.each([
+    ["another label", check("old_check", ["b", "c"])],
+    ["another column", check("old_check", ["b", "a"], "state")],
+  ])("does not rename a CHECK with %s", (_, was) => {
+    expect(
+      canonicalRenames([was], [check("new_check", ["a", "b"])], none, parse)
+        .steps
+    ).toEqual([])
   })
 })

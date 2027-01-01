@@ -1,8 +1,11 @@
 import type { QualifiedName } from "../contracts"
 import { generatedTableFunctionName } from "./generated-names"
 
+/** Мітка тригера знімка прав актора. */
+export const RIGHTS_SNAPSHOT_LABEL = "simetra_rights_snapshot"
+
 const TABLE_GUARDS = [
-  ["simetra_rights_snapshot", "simetra_rights_snapshot"],
+  [RIGHTS_SNAPSHOT_LABEL, RIGHTS_SNAPSHOT_LABEL],
   ["simetra_rights_insert", "simetra_rights"],
   ["simetra_rights_update", "simetra_rights"],
   ["simetra_rights_delete", "simetra_rights"],

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { compile } from "simetra/compiler"
+import { compile, loadSqlParser } from "simetra/compiler"
 import { renderDesiredState } from "simetra/schema"
 import { readCatalog } from "../../../test/db/catalog"
 import { withRollback } from "../../../test/db/connection"
@@ -78,7 +78,13 @@ describe("paper test", () => {
     // FK чи індекс посилання, замінений складеним із носієм скоупу першим.
     // Прийнята форма лишається чесною (звичайні FK), тож заміна в плані є.
     expect(
-      scopeReplacementViolations(diff, accepted, compiled, carriers)
+      scopeReplacementViolations(
+        diff,
+        accepted,
+        compiled,
+        carriers,
+        await loadSqlParser()
+      )
     ).toEqual([])
   })
 })

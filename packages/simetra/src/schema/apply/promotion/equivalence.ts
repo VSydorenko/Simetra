@@ -1,9 +1,11 @@
+import type { SqlParser } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
 import type { LockedTable } from "../../engine"
 import type { ApplyTransaction } from "../port"
 import { intentStep, type PlanStep } from "../steps"
 import { tableKey } from "../table-key"
 import { temporaryNames } from "./intent"
+import { sameEquivalence } from "./replacements"
 
 /**
  * Обмеження, окремий індекс чи послідовність таблиці одиниці з канонічною
@@ -183,7 +185,9 @@ interface Move {
 /**
  * Кроки канонічних імен (спека промоції §5): для кожного об'єкта тіні, чийого імені
  * на копії немає, кандидати — дійсні об'єкти копії того самого виду й
- * таблиці з рівним ключем, чиїх імен немає в тіні й які ще не зіставлено.
+ * таблиці з рівним ключем (`CHECK` переліку — з тією самою множиною міток,
+ * `sameEquivalence`), чиїх імен немає в тіні й які ще не зіставлено;
+ * дослівно рівний ключ має перевагу.
  * Обмеження й індекс беруть першого за ім'ям; послідовність — лише єдиного
  * кандидата: лічильник — дані, і вибір за ім'ям міг би віддати канонічне ім'я
  * чужому лічильнику. Незіставлене лишається DROP двигуна. Ціль, зайнята
@@ -194,10 +198,17 @@ interface Move {
 export function canonicalRenames(
   clone: readonly EquivalenceObject[],
   shadow: readonly EquivalenceObject[],
-  tablesNewToOld: ReadonlyMap<string, string>
+  tablesNewToOld: ReadonlyMap<string, string>,
+  parse: SqlParser
 ): {
   steps: Omit<PlanStep, "id">[]
   tempNames: ReadonlyMap<string, string>
+  /**
+   * Канонічне ім'я → прийняте для пар, рівних лише за множиною міток: двигун
+   * такий `CHECK` знімає й створює наново, а запис і marker знають його під
+   * прийнятим іменем. Ключ — як у `tempNames`.
+   */
+  relabelled: ReadonlyMap<string, string>
   /**
    * Перейменування в порядку кроків, зокрема відведення вбік: секція плану
    * показує саме їх, а не розбір SQL. Таблиця — у новому
@@ -209,6 +220,7 @@ export function canonicalRenames(
   const inShadow = new Set(shadow.map((o) => identity(o)))
   const used = new Set<EquivalenceObject>()
   const matches: Move[] = []
+  const relabelled = new Map<string, string>()
 
   const ordered = [...shadow].sort(
     (a, b) =>
@@ -226,16 +238,22 @@ export function canonicalRenames(
           c.kind === s.kind &&
           c.schema === s.schema &&
           c.table === s.table &&
-          c.key === s.key &&
+          sameEquivalence(c, s, parse) &&
           !inShadow.has(identity(c)) &&
           !used.has(c)
       )
-      .sort((a, b) => byCodeUnit(a.name, b.name))
+      .sort(
+        (a, b) =>
+          Number(a.key !== s.key) - Number(b.key !== s.key) ||
+          byCodeUnit(a.name, b.name)
+      )
     if (candidates.length === 0) continue
     if (s.kind === "sequence" && candidates.length !== 1) continue
     const c = candidates[0]!
     used.add(c)
     matches.push({ of: c, from: c.name, to: s.name })
+    if (c.key !== s.key)
+      relabelled.set(JSON.stringify([s.schema, s.table, s.name]), c.name)
   }
 
   // Тимчасові імена — поза іменами копії: інакше «вільне» ім'я само
@@ -288,7 +306,7 @@ export function canonicalRenames(
     from: m.from,
     to: m.to,
   }))
-  return { steps, tempNames, renames }
+  return { steps, tempNames, relabelled, renames }
 }
 
 /** Одне канонічне перейменування підоб'єкта таблиці одиниці. */

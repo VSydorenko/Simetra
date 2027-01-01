@@ -22,6 +22,7 @@ import { isDerivedDrop } from "./derived-columns"
 import { applyDiagnostic } from "./diagnostic"
 import type { DataTable } from "./promotion/data"
 import type { DriftReport } from "./drift"
+import { harmlessDrops, type OwnState } from "./harmless-drops"
 import {
   isLossless,
   parseType,
@@ -408,6 +409,8 @@ interface Facts {
   createdTables: ReadonlySet<string>
   /** Тип колонки вихідного стану; `undefined` — колонки не видно або тип не розібрано. */
   columnType(table: CatalogTable, column: string): ColumnType | undefined
+  /** Зняття політики чи тригера, що нічого не послаблює (`harmlessDrops`). */
+  harmless(stmt: Node): boolean
 }
 
 /**
@@ -529,7 +532,7 @@ function statementEffects(stmt: Node, facts: Facts): Effect[] {
   if ("DropStmt" in stmt) {
     const { removeType, objects } = stmt.DropStmt
     if (removeType !== undefined && RELAXING_DROPS.has(removeType))
-      return ["relaxation"]
+      return facts.harmless(stmt) ? [] : ["relaxation"]
     if (removeType !== "OBJECT_INDEX") return []
     // Унікальність знятого індексу знає лише модель цілі: в операторі її
     // немає. Індекса, якого модель не бачить (опції зберігання, tablespace,
@@ -1069,6 +1072,8 @@ export function backfillAction(facts: BackfillFacts): BackfillAction {
  * видалення плюс створення (спека промоції §8).
  * Дія з позначкою `DerivedDrop` (`planDerivedColumns`), що знімає з даних
  * лише похідні колонки, не `destructive`.
+ * `own` вмикає суд зняття власних політик і тригерів (`harmlessDrops`); без
+ * нього кожне таке зняття — послаблення, як під промоцією, де об'єкти прийняті.
  */
 export function classifySteps(
   actions: readonly PlanAction[],
@@ -1079,8 +1084,12 @@ export function classifySteps(
     noReplacement?: ReadonlySet<string>
     foreign?: ReadonlySet<string>
     conditionalToPlain?: ReadonlySet<string>
+    own?: OwnState
   } = {}
 ): PlanStep[] {
+  const trees = actions.map((action, index) =>
+    isBackfill(action) ? [] : parsed(stepId(offset + index), action.sql, parse)
+  )
   const facts: Facts = {
     indexes: target.tables.flatMap((t) =>
       t.indexes.map((i) => ({
@@ -1094,6 +1103,10 @@ export function classifySteps(
       actions.flatMap((a) => a.produces.filter((id) => id.startsWith("table:")))
     ),
     columnType: columnTypeReader(parse),
+    harmless:
+      o.own === undefined
+        ? () => false
+        : harmlessDrops({ stmts: trees.flat(), target, state: o.own, parse }),
   }
   return actions.map((action, index): PlanStep => {
     const id = stepId(offset + index)
@@ -1108,7 +1121,7 @@ export function classifySteps(
         guards: [],
         backfill: action.backfill,
       }
-    const base = baseClass(action, parsed(id, action.sql, parse), facts)
+    const base = baseClass(action, trees[index]!, facts)
     // Виняток не перекриває втрату даних: `destructive` сюди не доходить.
     // Зняття чужого об'єкта — щонайменше послаблення з дозволом, а виняток
     // «заміна» для нього не діє
