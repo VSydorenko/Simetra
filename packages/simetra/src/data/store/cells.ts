@@ -8,7 +8,6 @@ import { heldEpoch } from "./epoch"
 import type { Form } from "./forms"
 import { visibleRow, type PutResult } from "./object-store"
 import type { ReaderTarget } from "./readers"
-import { derivedInputChanged } from "./sync/target-state"
 import type { Key, ServerRow, Values } from "./types"
 
 /*
@@ -122,7 +121,8 @@ const sameCells = (a: ReadCells, b: ReadCells): boolean => {
 
 /**
  * Holds `cells` for the row the store shows now, of its version and epoch. `read`
- * — see {@link startRead}; a core snapshot comes before every read.
+ * — see {@link startRead}; a core snapshot comes before every read. The revision
+ * of the view moves with the settle of the read that brought them.
  */
 export function holdCells(
   s: ReaderTarget,
@@ -134,7 +134,6 @@ export function holdCells(
   if (e === undefined || visibleRow(e) === undefined) return
   const held = s.cells.get(key)
   const isSame = held !== undefined && sameCells(held.cells, cells)
-  const wasHeld = heldCells(s, key) !== undefined
   s.cells.set(key, {
     // Той самий об'єкт — знімок вигляду без змін.
     cells: isSame
@@ -144,9 +143,6 @@ export function holdCells(
     versionEpoch: heldEpoch(e.versionEpoch),
     read,
   })
-  // Рядок міг не змінитись, тож сам він ревізії вигляду не рушить.
-  if (!isSame || !wasHeld)
-    s.targetState = derivedInputChanged(s.targetState, "affected")
 }
 
 /**

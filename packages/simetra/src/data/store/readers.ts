@@ -1132,6 +1132,7 @@ export async function readWindowMore(
       direction === "after" ? [...rows, ...page.rows] : [...page.rows, ...rows]
     for (const [row, one] of page.cells) cells.set(row, one)
   }
+  const seen = new Set<Key>()
   let fetched = await next(from)
   while (
     fetched !== undefined &&
@@ -1141,8 +1142,10 @@ export async function readWindowMore(
     fetched.rows.every((row) => s.layoutSet.has(row.key))
   ) {
     const edge = direction === "after" ? fetched.rows.at(-1)! : fetched.rows[0]!
-    // Відповідь, що не просунула курсора, повторилась би без кінця.
-    if (from?.key === edge.key) break
+    // Сторінка без жодного нового для цього читання рядка курсора не просунула:
+    // повторюватись вона могла б без кінця.
+    if (fetched.rows.every((row) => seen.has(row.key))) break
+    for (const row of fetched.rows) seen.add(row.key)
     const place = answeredPlace(form, edge, fetched.cells)
     // Показані рядки теж ідуть у запис: сторінка принесла їхні клітинки.
     take(fetched)

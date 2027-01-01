@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { OrderBy } from "simetra/model"
+import { filterFitsPages, type OrderBy } from "simetra/model"
 import { coreInternals } from "../core"
 import { derivedInputChanged } from "../sync/target-state"
 import type { CoreSnapshot, ViewHandle, ViewSpec } from "../types"
@@ -61,6 +61,13 @@ const scroll = async (handle: ViewHandle) => {
   handle.loadAfter()
   await settle()
 }
+/** Scrolls while the list has more. */
+const toTheEnd = async (handle: ViewHandle) => {
+  // Межа: хибний курсор повертав би ту саму сторінку вічно.
+  for (let i = 0; i < 20 && handle.getSnapshot().atEnd === false; i++)
+    await scroll(handle)
+  expect(handle.getSnapshot().atEnd).toBe(true)
+}
 /** A foreign change of deals reaches the store past the list: their cells grow old. */
 const touch = async ({ core, fake }: Stand, ...numbers: number[]) => {
   for (const n of numbers) fake.edit(DEAL, key(n), { title: `new ${n}` })
@@ -113,7 +120,7 @@ describe("the pages of a list ordered through references", () => {
       fill(h.fake)
       const orderBy: OrderBy = [{ attribute: NAME, direction, nulls }]
       const { handle } = await open(h, spec(2, orderBy))
-      while (handle.getSnapshot().atEnd === false) await scroll(handle)
+      await toTheEnd(handle)
       const snapshot = handle.getSnapshot()
       expect(keysIn(snapshot)).toEqual(keys(...order))
       expect(snapshot.needsRefresh).toBe(false)
@@ -143,7 +150,7 @@ describe("a row whose cells are not read", () => {
     const { handle } = await open(h, spec(3))
     await touch(h, 3)
     expect([2, 3].map((n) => cellOf(handle, n))).toEqual(["c20", "not read"])
-    while (handle.getSnapshot().atEnd === false) await scroll(handle)
+    await toTheEnd(handle)
     expect(keysIn(handle.getSnapshot())).toEqual(keys(...range(1, 6)))
     // Сторінка від ближчого рядка принесла й цю клітинку.
     expect(cellOf(handle, 3)).toBe("c30")
@@ -205,7 +212,7 @@ describe("a row whose cells are not read", () => {
     seed(h.fake, 4)
     const { handle } = await open(h, spec(2))
     await scroll(handle)
-    expect(first).toHaveLength(2)
+    expect(first).toHaveLength(3)
     expect(keysIn(handle.getSnapshot())).toEqual(keys(1, 2))
     expect(handle.getSnapshot().atEnd).toBe(false)
   })
@@ -491,6 +498,40 @@ describe("the form of the view", () => {
     await settle()
     expect(h.fake.log).toEqual([])
     expect(h.core.residencyOf(DEAL, byClient())).toBe("window")
+  })
+
+  it("counts the third state of its fields in the budget of the filter", async () => {
+    const order = [NAME, "client.grade", "client.country.name", "title"].map(
+      (attribute) => ({ attribute, direction: "asc" as const })
+    )
+    const where = (nodes: number) => ({
+      and: Array.from({ length: nodes }, () => ({
+        attribute: "title",
+        op: "ne" as const,
+        value: "x",
+      })),
+    })
+    // Межа, якої ще вистачило б, якби «немає доступу» не рахувати.
+    const fits = (nodes: number, foreign: (name: string) => boolean) =>
+      filterFitsPages(where(nodes), order, "ref", foreign)
+    const most = range(1, 64)
+      .filter((n) => fits(n, () => false))
+      .at(-1)!
+    expect(fits(most, (name) => name.includes("."))).toBe(false)
+    const { core } = dealSetup()
+    const view = (nodes: number) =>
+      core.view({
+        kind: "window",
+        object: DEAL,
+        where: where(nodes),
+        orderBy: order,
+      })
+    expect(() => view(most)).toThrow(
+      expect.objectContaining({
+        error: expect.objectContaining({ path: "where" }) as unknown,
+      })
+    )
+    expect(() => view(1)).not.toThrow()
   })
 
   it.each([
