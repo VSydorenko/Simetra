@@ -7,7 +7,7 @@ import {
   type CatalogEntryAttribute,
   type MetadataRef,
   type ReportFields,
-  type ReportPath,
+  type FieldPath,
   type ReportPeriodStep,
   type ReportStandardField,
 } from "simetra/model"
@@ -236,7 +236,7 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
   const idsOf = ({
     root,
     steps,
-  }: ReportPath<CatalogEntryAttribute>): string[] => [
+  }: FieldPath<CatalogEntryAttribute>): string[] => [
     root.id!,
     ...steps.map((one) => one.attribute.id!),
   ]

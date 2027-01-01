@@ -23,6 +23,12 @@ export {
 } from "./report-judge"
 export * from "./filter-operators"
 export * from "./filter-evaluator"
+export {
+  listField,
+  type FieldPath,
+  type FieldPathRefusal,
+  type ForeignField,
+} from "./field-path"
 export { sameFieldValue } from "./same-field-value"
 export * from "./rights-snapshot"
 export * from "./keyset"
@@ -54,9 +60,7 @@ export {
   type ReportFieldPaths,
   type ReportFields,
   type ReportLook,
-  type ReportPath,
   type ReportPathRefusal,
-  type ReportPathStep,
   type RuntimeReport,
 } from "./catalog-report"
 export {
