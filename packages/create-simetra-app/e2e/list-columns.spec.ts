@@ -139,13 +139,23 @@ test("the settings beside a list: the last column comes out from under them, a p
         return Math.round(box.x + box.width)
       })
       .toBeLessThanOrEqual(720)
+    // Прокрутка до неї плавна: рівняють місце, коли вона стала
+    let last = -1
+    await expect
+      .poll(async () => {
+        const { left } = await scroll()
+        const isStill = left === last
+        last = left
+        return isStill
+      })
+      .toBe(true)
     await page.keyboard.press("Escape")
     await expect(settings).toHaveCount(0)
     await expect(button).toBeFocused()
-    // Порожнього місця вже немає
-    await expect
-      .poll(async () => (await scroll()).most)
-      .toBeLessThanOrEqual(before.most + 200)
+    // Порожнього місця вже немає, а таблиця зсувається лише на те, чого не стало
+    const after = await scroll()
+    expect(after.most).toBeLessThanOrEqual(before.most + 200)
+    expect(after.left).toBe(Math.min(last, after.most))
 
     // Картка вже стоїть поруч: під вікном налаштувань її зміни не видно
     const card = page.getByRole("dialog", { name: "Contracts", exact: true })
@@ -192,7 +202,12 @@ test("Esc closes the settings before the pick window they stand over", async ({
     await page.mouse.click(20, 20)
     await expect(settings).toBeVisible()
     await expect(list).toBeVisible()
-    await list.getByRole("heading").click({ position: { x: 4, y: 4 } })
+    // Набране в пошуку списку `Esc` лише стирає, вікно стоїть
+    const search = list.getByRole("textbox", { name: "Search" })
+    await search.fill("B-only")
+    await page.keyboard.press("Escape")
+    await expect(search).toHaveValue("")
+    await expect(settings).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(settings).toHaveCount(0)
     await expect(list).toBeVisible()
