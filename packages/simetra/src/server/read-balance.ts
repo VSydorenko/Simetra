@@ -11,6 +11,7 @@ import {
 } from "simetra/model"
 import { ident, literal, textArray, utcText, type GroupBy } from "./read"
 import { renderFilter, type FilterColumn } from "./read-filter"
+import { referenceJoins, type ReferenceStep } from "./reference-joins"
 
 /**
  * Рядки звіту для плану груп (спека звітів §5.4): одне згортання за
@@ -98,18 +99,6 @@ export interface LevelsFold {
   balance?: LevelsBalance
 }
 
-/** One object on the way from a dimension to an attribute. */
-export interface LevelsStep {
-  /** The table of the object, rendered, and its key. */
-  table: string
-  key: string
-  /**
-   * Columns of the attribute taken from it: of every step but the last it is the
-   * one column that refers to the object of the next step.
-   */
-  columns: readonly string[]
-}
-
 /**
  * An attribute that references lead to from a dimension, taken as a dimension of
  * the query: `attribute` names it and its columns in the folded rows, the columns
@@ -120,7 +109,7 @@ export interface LevelsThrough {
   /** Column of the dimension in the source. */
   dimension: string
   /** At least one. */
-  steps: readonly LevelsStep[]
+  steps: readonly ReferenceStep[]
   /**
    * The code of the application gives the value for the object the steps lead
    * to: the last step takes the key of its own row. Without `values` the
@@ -688,45 +677,25 @@ export function levelRows(
       ]),
     ]
     const list = [...dimensionColumns(source, "d"), ...rest]
-    /** З'єднання: спільний початок шляхів — раз, за виміром і колонками кроків. */
-    const joins = new Map<string, { alias: string; sql: string }>()
+    const joins = referenceJoins()
     /** Місце колонки після з'єднання: за іменем, яким її зве запит. */
     const places = new Map(source.map((name, i) => [name, `d${i}`]))
     const values = used.flatMap(({ attribute, dimension, steps }, i) => {
-      let from = `t.${places.get(dimension)!}`
-      let taken: string[] = []
-      const prefix = [dimension]
-      const hidden = steps.map(({ table, key, columns }) => {
-        const id = JSON.stringify(prefix)
-        let join = joins.get(id)
-        if (join === undefined) {
-          const alias = `r${joins.size}`
-          join = {
-            alias,
-            sql: ` LEFT JOIN ${table} ${alias} ON ${alias}.${ident(key)} = ${from}`,
-          }
-          joins.set(id, join)
-        }
-        const { alias } = join
-        // Порожнє посилання рядка не має теж, але ховати там нічого.
-        const flag = `(${from} IS NOT NULL AND ${alias}.${ident(key)} IS NULL)`
-        taken = columns.map((column) => `${alias}.${ident(column)}`)
-        from = taken[0]!
-        prefix.push(columns[0]!)
-        return flag
-      })
+      const { taken, hidden } = joins.add(
+        dimension,
+        `t.${places.get(dimension)!}`,
+        steps
+      )
       columnsOf(attribute).forEach((name, n) => places.set(name, `c${i}_${n}`))
       places.set(hiddenColumn(attribute), `h${i}`)
       return [
         ...taken.map((column, n) => `${column} AS c${i}_${n}`),
-        // Посилання схованого рядка порожнє, тож дальші кроки самі сховали б
-        // його за «порожньо»: досить одного схованого на шляху.
-        `${hidden.length === 1 ? hidden[0]! : `(${hidden.join(" OR ")})`} AS h${i}`,
+        `${hidden} AS h${i}`,
       ]
     })
     const from =
       `SELECT ${["t.*", ...values].join(", ")} FROM (${foldedFrom(readOf(list), list)}) t` +
-      [...joins.values()].map(({ sql }) => sql).join("")
+      joins.sql()
     const placedColumns = () =>
       new Map(
         leaves.map((name): [string, FilterColumn] => {
