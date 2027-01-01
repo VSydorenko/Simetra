@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
+import { fitColumnWidths, textMeasure } from "../column-fit"
+import { columnVariables, columnWidth, rowWidth } from "../column-width"
+
+const column = (name: string, id: string | undefined, over: object = {}) => ({
+  name,
+  attribute: catalogEntryAttribute({
+    ...{ id, name, column: name, type: "String" },
+    ...over,
+  }),
+})
+const title = column("title", "a1")
+const sum = column("sum", "a2", { type: "Numeric" })
+const stage = column("stage", "a3", {
+  type: "Ref",
+  enumValues: [{ name: "Won", label: "won", tone: "success" }],
+})
+const note = column("note", undefined)
+
+describe("ширина колонки", () => {
+  it("носій змінних несе ширину людини, інакше токен типу", () => {
+    expect(columnVariables([title, sum, note], { a2: 90 }, title)).toEqual({
+      "--column-width-title": "var(--spacing-column-lead)",
+      "--column-width-sum": "90px",
+      "--column-width-note": "var(--spacing-column-text)",
+    })
+  })
+
+  it("головна колонка не тексту бере токен свого типу", () => {
+    expect(columnVariables([sum], {}, sum)).toEqual({
+      "--column-width-sum": "var(--spacing-column-number)",
+    })
+  })
+
+  it("клітинка читає змінну, а без носія — токен", () => {
+    expect(columnWidth(sum)).toBe(
+      "var(--column-width-sum, var(--spacing-column-number))"
+    )
+    expect(columnWidth(title, true)).toBe(
+      "var(--column-width-title, var(--spacing-column-lead))"
+    )
+  })
+
+  it("рядок — сума тих самих змінних", () => {
+    expect(rowWidth([title, sum], false, title)).toBe(
+      "calc(var(--column-width-title, var(--spacing-column-lead)) + var(--column-width-sum, var(--spacing-column-number)) + 1 * var(--spacing-column-gap) + 2 * var(--spacing-page-x))"
+    )
+  })
+})
+
+// Літера — 10 px.
+const measure = (text: string) => text.length * 10
+type Row = Readonly<Record<string, string>>
+const fit = (
+  rows: readonly Row[],
+  columns = [title],
+  over: Partial<Parameters<typeof fitColumnWidths<Row>>[0]> = {}
+) =>
+  fitColumnWidths<Row>({
+    rows,
+    columns,
+    textOf: (row, one) => row[one.name] ?? "",
+    titleOf: () => "Назва",
+    measureCell: measure,
+    measureTitle: measure,
+    ...over,
+  })
+
+describe("підбір ширини", () => {
+  it("бере найширший текст з усіх рядків", () => {
+    const rows = [
+      ...Array.from({ length: 500 }, () => ({ title: "short" })),
+      { title: "x".repeat(20) },
+    ]
+    expect(fit(rows)).toEqual({ a1: 200 })
+  })
+
+  it("заголовок і доповнення теж рахуються", () => {
+    expect(
+      fit([{ title: "a" }], [title], {
+        extraOf: () => ({ cell: 5, title: 30 }),
+      })
+    ).toEqual({ a1: 80 })
+    expect(
+      fit([{ title: "x".repeat(10) }], [title], {
+        extraOf: () => ({ cell: 7 }),
+      })
+    ).toEqual({ a1: 107 })
+  })
+
+  it("тримає найменшу ширину й 640", () => {
+    expect(fit([], [title], { titleOf: () => "" })).toEqual({ a1: 60 })
+    expect(fit([{ title: "x".repeat(100) }])).toEqual({ a1: 640 })
+  })
+
+  it("переліку з тонами додає крапку", () => {
+    expect(fit([{ stage: "x".repeat(10) }], [stage])).toEqual({ a3: 114 })
+  })
+
+  it("переноси рядка міряє як один пробіл, нерозривні лишає", () => {
+    expect(fit([{ title: "abcde\n\n  fghij" }])).toEqual({ a1: 110 })
+    expect(fit([{ title: "1\u00a0\u00a0000000" }])).toEqual({ a1: 90 })
+  })
+
+  it("колонку без id пропускає", () => {
+    expect(fit([{ title: "abcdefgh" }], [title, note])).toEqual({ a1: 80 })
+  })
+
+  it("без полотна нічого не міняє", () => {
+    expect(fit([{ title: "a" }], [title], { measureCell: undefined })).toBe(
+      undefined
+    )
+    expect(fit([{ title: "a" }], [title], { measureTitle: undefined })).toBe(
+      undefined
+    )
+  })
+})
+
+describe("вимір тексту", () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it("міряє шрифтом елемента", () => {
+    const context = {
+      font: "",
+      measureText: (text: string) => ({ width: text.length }),
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as unknown as CanvasRenderingContext2D
+    )
+    const cell = document.createElement("span")
+    cell.style.cssText =
+      "font-style: italic; font-weight: 500; font-size: 13px; font-family: serif"
+    document.body.append(cell)
+    expect(textMeasure(cell)?.("abc")).toBe(3)
+    expect(context.font).toBe("italic 500 13px serif")
+    cell.remove()
+  })
+
+  it("без контексту — немає виміру", () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
+    expect(textMeasure(document.body)).toBeUndefined()
+  })
+})
