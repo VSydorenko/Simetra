@@ -102,6 +102,8 @@ export interface ListBarProps {
   edit: ListChoice["edit"]
   /** The id of the text that tells why the choice cannot be changed. */
   reasonId: string
+  /** Fits every shown column to what the loaded rows say. */
+  onFitColumns(): void
   /** The table under the bar. */
   grid: RefObject<HTMLElement | null>
   /** The search line. */
@@ -131,6 +133,7 @@ export function ListBar(props: ListBarProps): ReactElement {
             titleOf,
             edit: props.edit,
             reasonId: props.reasonId,
+            onFit: props.onFitColumns,
             // Вузька таблиця шапки не має: інших ознак ширини тут не треба.
             isNarrow: () => {
               const head = props.grid.current?.querySelector(

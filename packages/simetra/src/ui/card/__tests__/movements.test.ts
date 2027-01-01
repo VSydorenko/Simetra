@@ -253,3 +253,26 @@ it("зміна прав прибирає рухи з екрана, доки їх
   expect(card.table("Stock")).toContain("Stock of goods")
   expect(card.table("Stock")).not.toContain("5.000")
 })
+
+it("ширина колонки рухів міняється й лишається після перечитування", async () => {
+  const card = await opened(true)
+  await card.press("movements.title")
+  const region = document.querySelector(`[data-movements="${STOCK_NAME}"]`)!
+  const head = region.querySelector<HTMLElement>('[role="columnheader"]')!
+  const width = () =>
+    region
+      .querySelector<HTMLElement>('[role="grid"]')!
+      .style.getPropertyValue(`--column-width-${head.dataset.column}`)
+  fireEvent.keyDown(head.querySelector('[role="separator"]')!, {
+    key: "ArrowRight",
+    shiftKey: true,
+  })
+  // Ширини jsdom не рахує, тож крок — від найменшої.
+  expect(width()).toBe("60px")
+  await act(() =>
+    serverEvents(card.runtime).foreignChange(TASK, K, { title: "other" })
+  )
+  await flush()
+  expect(card.reads()).toBe(2)
+  expect(width()).toBe("60px")
+})

@@ -10,7 +10,7 @@ import type { ColumnWidths } from "./list-choice"
 /** Довший за це текст обрізається: одна колонка не займає весь екран. */
 const FIT_MAX = 640
 /** Крапка тону перед словом переліку з відступом (`.simetra-mark::before`). */
-const TONE_DOT = 14
+export const TONE_DOT = 14
 
 /** The width in px of a line of text in one font. */
 export type TextMeasure = (text: string) => number

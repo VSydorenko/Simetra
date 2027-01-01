@@ -5,6 +5,7 @@ import type { FormState } from "simetra/ui/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, refInclude } from "../fields"
 import type { RowScope } from "../fields/ref-search"
+import { useScreenWidths } from "../list/list-choice"
 import { useTableFocus } from "../list/list-table"
 import { useTexts } from "../messages"
 import { EmptyState } from "../primitives/empty-state"
@@ -30,6 +31,7 @@ function RegisterMovements(props: {
   const titleId = useId()
   const grid = useRef<HTMLDivElement | null>(null)
   const onFocus = useTableFocus(grid)
+  const widths = useScreenWidths()
   // Документ у кожному рядку той самий.
   const recorder = standardColumn(register, "recorder")!.name
   const columns = useMemo(
@@ -82,6 +84,7 @@ function RegisterMovements(props: {
       register,
       view,
       columns,
+      ...widths,
       grid,
       labelledBy: titleId,
       titleOf: ({ name, attribute }) =>

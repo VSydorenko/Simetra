@@ -57,7 +57,7 @@ test("the chosen columns are there after a reload, from the first paint", async 
     await page.goto(`${app.origin}/clients`)
     await page.waitForSelector("html[data-hydrated]")
     await page.getByRole("button", { name: "Columns", exact: true }).click()
-    await page.getByRole("button", { name: "Usual columns" }).click()
+    await page.getByRole("button", { name: "Restore defaults" }).click()
     await expect.poll(() => headers(page)).toEqual(usual)
   } finally {
     await context.close()

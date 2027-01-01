@@ -10,7 +10,7 @@ import {
   it,
   vi,
 } from "vitest"
-import { DataRuntimeProvider } from "simetra/data/react"
+import { DataRuntimeProvider, useCanEach } from "simetra/data/react"
 import {
   CommandFailure,
   catalogIndex,
@@ -370,12 +370,16 @@ async function mountHook(
   options: Parameters<typeof mount>[1] = {}
 ) {
   const frames: ListChoice[] = []
+  const rights: unknown[] = []
   const Probe = ({
     choice,
   }: {
     choice: ChosenDocumentChoice<"listVariant">
   }) => {
     frames.push(useListChoice(offered, choice))
+    rights.push(
+      ...useCanEach("create", choice.available ? [{ object: OBJECT }] : [])
+    )
     return null
   }
   const o = await mount(body, {
@@ -392,6 +396,7 @@ async function mountHook(
     ...o,
     frames,
     now,
+    right: () => rights.at(-1),
     /** Дії одного такту, без кадру між ними. */
     doing: (action: (choice: ListChoice) => void) =>
       act(async () => action(now())),
@@ -400,6 +405,69 @@ async function mountHook(
       names.map((name) => offered.available.find((c) => c.name === name)!),
   }
 }
+
+/** Полотна в jsdom немає: знак тексту — 10 px. Повертає все виміряне. */
+function stubCanvas(): string[] {
+  const measured: string[] = []
+  const spy = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue({
+      measureText(text: string) {
+        measured.push(text)
+        return { width: text.length * 10 }
+      },
+    } as unknown as RenderingContext)
+  undo.push(() => spy.mockRestore())
+  return measured
+}
+
+describe("the widths in the list", () => {
+  beforeAll(() => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(LIST_HEIGHT)
+    return () => height.mockRestore()
+  })
+  const variable = (c: Element, name: string) =>
+    c
+      .querySelector<HTMLElement>('[role="grid"]')!
+      .style.getPropertyValue(`--column-width-${name}`)
+
+  it("are drawn from the choice; all are fitted in the form and go with the defaults", async () => {
+    const measured = stubCanvas()
+    const o = await mount(kept({ widths: { [id("title")]: 300 } }))
+    expect(variable(o.container, "title")).toBe("300px")
+    await o.open()
+    await act(async () => o.button(en["columns.fit"]).click())
+    await o.close()
+    await flush()
+    const [body] = o.stored() as { columns?: unknown; widths: object }[]
+    expect(Object.keys(body!.widths).sort()).toEqual(
+      ["title", "status", "subject"].map(id).sort()
+    )
+    expect(body!.columns).toBeUndefined()
+    // Клітинка каже слово переліку, а не його мітку в базі.
+    const row = o.container.querySelector('[data-row-key] [role="row"]')!
+    for (const cell of row.querySelectorAll(".simetra-list__cell"))
+      if (cell.textContent !== "") expect(measured).toContain(cell.textContent)
+    await o.open()
+    await act(async () => o.button(en["columns.usual"]).click())
+    await flush()
+    expect(o.stored()).toEqual([])
+    expect(variable(o.container, "title")).toBe("var(--spacing-column-lead)")
+  })
+
+  it("a narrow list has no widths to fit", async () => {
+    const sheet = document.createElement("style")
+    sheet.textContent = ".simetra-list__head { display: none }"
+    document.head.append(sheet)
+    undo.push(() => sheet.remove())
+    const o = await mount()
+    await o.open()
+    expect(o.button(en["columns.fit"])).toBeUndefined()
+    expect(o.button(en["columns.usual"])).toBeDefined()
+  })
+})
 
 describe("the widths a person set", () => {
   beforeEach(() => void vi.useFakeTimers())
@@ -415,6 +483,20 @@ describe("the widths a person set", () => {
     await flush()
     expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 300 } })])
     expect(o.names()).toEqual(["title", "status", "subject"])
+  })
+
+  it("are written while the right to keep them is still being read", async () => {
+    const o = await mountHook(undefined, {
+      // Право є лише в знімку, а знімка ще немає.
+      denied: true,
+      prepare: (fake) => {
+        fake.rightsError = { code: "command.unavailable" }
+      },
+    })
+    expect(o.right()).toBe("awaiting-snapshot")
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await flush()
+    expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 300 } })])
   })
 
   it("a choice of format 1 is read, and the first save writes format 2", async () => {

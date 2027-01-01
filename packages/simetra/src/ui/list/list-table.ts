@@ -1,21 +1,25 @@
 import {
   createElement,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   type CSSProperties,
   type ReactElement,
   type ReactNode,
+  type Ref,
   type RefObject,
   type UIEvent,
 } from "react"
 import { fieldOrderable, type OrderBy } from "simetra/model"
-import type { FieldColumn } from "../fields"
+import { isNumeric, type FieldColumn } from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { EmptyState } from "../primitives/empty-state"
 import { Skeleton } from "../primitives/skeleton"
 import { useReturnFocus } from "../return-focus"
-import { rowWidth } from "./column-width"
+import { fitColumnWidths, textMeasure } from "./column-fit"
+import { ColumnHandle } from "./column-handle"
+import { columnVariables, rowWidth } from "./column-width"
 import {
   areaHeight,
   LIST_HEIGHT,
@@ -23,6 +27,7 @@ import {
   PART_ROWS_EMPTY,
   PART_ROWS_MAX,
 } from "./geometry"
+import type { ColumnWidths, ListChoice, SaveTime } from "./list-choice"
 import { SortButton, ariaSort, directionOf } from "./sort-button"
 import { cellProps } from "./table-row"
 import {
@@ -134,6 +139,15 @@ export interface ListTableProps<Row extends VirtualListRow> extends Pick<
   /** The rows end with a cell of the host after the columns. */
   hasEnd: boolean
   titleOf(this: void, column: FieldColumn): string
+  /** The widths a person set, and what changes them. */
+  widths: ColumnWidths
+  setWidths: ListChoice["setWidths"]
+  /** What a cell shows, as text; `""` — nothing, or the row shows no values. */
+  textOf(this: void, row: Row, column: FieldColumn): string
+  /** What stands before the text in the cells of a column, px. */
+  signsOf?: ((this: void, column: FieldColumn) => number) | undefined
+  /** Fits every shown column to what the loaded rows say. */
+  fit?: Ref<() => void> | undefined
   /** The order as a person knows it. */
   order: OrderBy
   /** Without it the header only names the columns. */
@@ -167,7 +181,7 @@ export function ListTable<Row extends VirtualListRow>(
   props: ListTableProps<Row>
 ): ReactElement {
   const { grid, columns, lead, titleOf, order, rows, status, size } = props
-  const { onSort } = props
+  const { onSort, widths, setWidths } = props
 
   // Місце вбік: колонка, за якою впорядкували, лишається на екрані.
   const left = useRef(0)
@@ -180,7 +194,43 @@ export function ListTable<Row extends VirtualListRow>(
     if (now !== null) now.scrollLeft = left.current
   })
 
-  const contentWidth = rowWidth(columns ?? [], props.hasEnd)
+  const fitted = (column: FieldColumn): ColumnWidths | undefined => {
+    const at = columns?.indexOf(column) ?? -1
+    const head = grid.current?.querySelectorAll("[data-column]")[at]
+    if (head === undefined) return undefined
+    // Кожна колонка — своїм шрифтом: назва рядка жирніша за решту.
+    const cell = grid.current?.querySelector(
+      `.simetra-list__row > .simetra-list__cell:nth-child(${at + 1})`
+    )
+    const title = head.querySelector<HTMLElement>(".simetra-sort__title")
+    const button = title?.parentElement
+    return fitColumnWidths({
+      rows,
+      columns: [column],
+      textOf: (row) => {
+        const text = props.textOf(row, column)
+        // Цифри чисел у таблиці однакової ширини, а полотно цього не знає.
+        return isNumeric(column.attribute) ? text.replace(/\d/g, "0") : text
+      },
+      titleOf,
+      measureCell: textMeasure(cell ?? head),
+      measureTitle: textMeasure(head),
+      extraOf: () => ({
+        cell: props.signsOf?.(column) ?? 0,
+        // Місце стрілки; зайвий піксель — бо обидві ширини округлені.
+        title: title && button ? button.offsetWidth - title.offsetWidth + 1 : 0,
+      }),
+    })
+  }
+  const fit = (some: readonly FieldColumn[], when: SaveTime) => {
+    const next: ColumnWidths = Object.assign({}, ...some.map(fitted))
+    // Затиснутий `Enter` підбирає те саме: писати нема чого.
+    if (Object.entries(next).some(([id, width]) => widths[id] !== width))
+      setWidths(next, when)
+  }
+  useImperativeHandle(props.fit, () => () => fit(columns ?? [], "after-pause"))
+
+  const contentWidth = rowWidth(columns ?? [], props.hasEnd, lead)
   const header =
     columns === undefined
       ? null
@@ -189,6 +239,8 @@ export function ListTable<Row extends VirtualListRow>(
           { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
           ...columns.map((column) => {
             const direction = directionOf(order, column.name)
+            const title = titleOf(column)
+            const { id } = column.attribute
             return createElement(
               "span",
               {
@@ -197,14 +249,33 @@ export function ListTable<Row extends VirtualListRow>(
                 "data-column": column.name,
                 ...cellProps(column, column === lead),
                 "aria-sort": ariaSort(direction),
+                // Інакше назва клітинки зібрала б і підпис ручки.
+                "aria-label": title,
               },
               onSort !== undefined && fieldOrderable(column.attribute)
                 ? createElement(SortButton, {
-                    title: titleOf(column),
+                    title,
                     direction,
                     onSort: () => onSort(column.name),
                   })
-                : titleOf(column)
+                : createElement(
+                    "span",
+                    { className: "simetra-list__column-title" },
+                    title
+                  ),
+              // Ширину тримають за id: без нього її нікуди записати.
+              id === undefined
+                ? null
+                : createElement(ColumnHandle, {
+                    title,
+                    name: column.name,
+                    holder: grid,
+                    width: widths[id],
+                    onRelease: (width) => setWidths({ [id]: width }, "now"),
+                    onStep: (width) =>
+                      setWidths({ [id]: width }, "after-pause"),
+                    onFit: () => fit([column], "now"),
+                  })
             )
           }),
           props.hasEnd
@@ -307,6 +378,7 @@ export function ListTable<Row extends VirtualListRow>(
       // Остання ціль фокусу, коли рядків не лишилось.
       tabIndex: -1,
       className: "simetra-list__grid",
+      style: columnVariables(columns ?? [], widths, lead) as CSSProperties,
       "data-wide": props.hasLines === false ? "" : undefined,
     },
     body

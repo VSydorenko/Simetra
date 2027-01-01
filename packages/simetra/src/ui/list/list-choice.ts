@@ -289,6 +289,17 @@ export function useTableChoice(
   }
 }
 
+/** The widths of a table nothing keeps: they act until its screen is closed. */
+export function useScreenWidths(): Pick<ListChoice, "widths" | "setWidths"> {
+  const [widths, setOwn] = useState(NO_WIDTHS)
+  const setWidths = useCallback(
+    (next: ColumnWidths) =>
+      setOwn((latest) => ({ ...latest, ...wholeWidths(next) })),
+    []
+  )
+  return { widths, setWidths }
+}
+
 /** Ширини, які прийме схема: за дробове число вона відмовила б усьому тілу. */
 const wholeWidths = (widths: ColumnWidths): ColumnWidths =>
   Object.fromEntries(

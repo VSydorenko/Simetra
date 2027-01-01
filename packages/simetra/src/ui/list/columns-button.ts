@@ -32,6 +32,8 @@ export interface ColumnsButtonProps {
   reasonId: string
   /** Whether the list shows two lines of text, with the state on the right. */
   isNarrow(): boolean
+  /** Fits every shown column to what the loaded rows say. */
+  onFit(): void
 }
 
 /** «Columns» of a list; absent when the person may not keep a choice. */
@@ -69,6 +71,7 @@ function ColumnsForm({
   titleOf,
   edit,
   isNarrow,
+  onFit,
 }: ColumnsButtonProps & {
   edit: NonNullable<ListChoice["edit"]>
 }): ReactElement {
@@ -154,7 +157,23 @@ function ColumnsForm({
           message("columns.narrow")
         )
       : null,
-    createElement(Button, { onClick: edit.reset }, message("columns.usual"))
+    createElement(
+      "div",
+      { className: "simetra-columns__foot" },
+      // Вузький рядок ширин колонок не має: підбирати нічого.
+      narrow
+        ? null
+        : createElement(
+            Button,
+            { variant: "ghost", onClick: onFit },
+            message("columns.fit")
+          ),
+      createElement(
+        Button,
+        { variant: "ghost", onClick: edit.reset },
+        message("columns.usual")
+      )
+    )
   )
 }
 

@@ -184,7 +184,8 @@ export const en = {
   "action.openPage": "Open on page",
   "action.filter": "Filter",
   "action.columns": "Columns",
-  "columns.usual": "Usual columns",
+  "columns.usual": "Restore defaults",
+  "columns.fit": "Fit all widths",
   "columns.narrow":
     "A narrow screen shows the first three: one names the row, two stand under it; a column with a coloured dot stands on the right.",
   "columns.up": "Move up",
@@ -904,7 +905,8 @@ export const uk: Record<MessageKey, string> = {
   "action.openPage": "Відкрити на сторінці",
   "action.filter": "Відбір",
   "action.columns": "Колонки",
-  "columns.usual": "Типові колонки",
+  "columns.usual": "Повернути стандартні",
+  "columns.fit": "Підібрати всі ширини",
   "columns.narrow":
     "На вузькому екрані видно три перші: одна називає рядок, дві стоять під нею; колонка з кольоровою крапкою стоїть праворуч.",
   "columns.up": "Вище",

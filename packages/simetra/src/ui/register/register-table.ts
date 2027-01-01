@@ -17,7 +17,7 @@ import { useSingularTitles } from "../card/record-heading"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import { isObjectRef, type FieldColumn } from "../fields"
 import { ListTable, type ListTableProps } from "../list/list-table"
-import { tableRow, type OwnCell } from "../list/table-row"
+import { tableRow, useCellText, type OwnCell } from "../list/table-row"
 import { useTextOptions, useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { HostStatus } from "../primitives/host-status"
@@ -89,7 +89,16 @@ export function RegisterStatus({
 
 export interface RegisterTableProps extends Pick<
   ListTableProps<Row>,
-  "grid" | "labelledBy" | "titleOf" | "order" | "onSort" | "size" | "contentKey"
+  | "grid"
+  | "labelledBy"
+  | "titleOf"
+  | "widths"
+  | "setWidths"
+  | "fit"
+  | "order"
+  | "onSort"
+  | "size"
+  | "contentKey"
 > {
   register: CatalogEntryRegister
   view: UseResultResult
@@ -178,6 +187,7 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
       : { state: "reading" }
 
   const words = (key: MessageKey): OwnCell => ({
+    text: message(key),
     isBlank: false,
     content: createElement(
       "span",
@@ -214,16 +224,16 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
             ? `${singular(entry)} ${title.text}`
             : singular(entry)
         return {
+          text,
           isBlank: false,
           // Обрізане дає підказка.
           content: createElement("span", { title: text }, text),
         }
       }
-      if (name === period && step !== undefined && typeof value === "string")
-        return {
-          isBlank: false,
-          content: momentPeriodText(value, step, { ...options, timezone }),
-        }
+      if (name === period && step !== undefined && typeof value === "string") {
+        const text = momentPeriodText(value, step, { ...options, timezone })
+        return { text, isBlank: false, content: text }
+      }
       // Цілі приходять разом із рядками: `null` — людина їх не бачить, а ключ
       // їй нічого не каже.
       const target = refs[name]
@@ -234,6 +244,8 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
         : undefined
     }
 
+  const cellText = useCellText({ catalog })
+
   return createElement(ListTable<Row>, {
     grid: props.grid,
     labelledBy: props.labelledBy,
@@ -242,6 +254,10 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
     hasEnd: isInForce !== undefined,
     hasLines: shape.value !== undefined,
     titleOf: props.titleOf,
+    widths: props.widths,
+    setWidths: props.setWidths,
+    textOf: (row, column) => cellText(row, column, cellOf(row)(column)),
+    fit: props.fit,
     order: props.order,
     onSort: props.onSort,
     // Несумісний клієнт нічого не прочитав: «порожньо» було б неправдою.

@@ -16,6 +16,7 @@ import {
   type FieldColumn,
   type useLineTargets,
   type useRefsRead,
+  useFieldText,
 } from "../fields"
 import { columnWidth } from "./column-width"
 
@@ -30,6 +31,8 @@ export interface TableRowData {
 /** What a host shows in a cell instead of the value of the column. */
 export interface OwnCell {
   readonly content: ReactNode
+  /** What the eye reads in it: the width of the column is fitted to it. */
+  readonly text: string
   /** Nothing in it is for the eye. */
   readonly isBlank: boolean
 }
@@ -108,13 +111,68 @@ export const cellProps = (column: FieldColumn, isLead: boolean) => ({
   className: "simetra-list__cell",
   "data-numeric": isNumeric(column.attribute) ? "" : undefined,
   "data-lead": isLead ? "" : undefined,
-  style: { flexBasis: columnWidth(column) },
+  // Ширину клітинка читає зі змінної сітки: нова ширина рядків не чіпає.
+  style: { flexBasis: columnWidth(column, isLead) },
 })
 
 /** Перший рядок сітки — заголовок, а нумерація — з одиниці. */
 export const rowIndexOf = (index: number): number => index + 2
 
-export interface TableRowOptions {
+/** What the cells of references need beside the row. */
+export interface RowTargets {
+  catalog: CatalogIndex
+  /** How far the targets of the view are read: see `useRefsRead`. */
+  refsRead?: ReturnType<typeof useRefsRead> | undefined
+  /** The target of a column the view does not include: see `useLineTargets`. */
+  targetOf?: ReturnType<typeof useLineTargets> | undefined
+}
+
+/** Значення клітинки з ціллю посилання: одне для показу й для підбору ширини. */
+function shownValue(
+  { values, refs }: Pick<TableRowData, "values" | "refs">,
+  column: FieldColumn,
+  { catalog, refsRead, targetOf }: RowTargets
+) {
+  const { name, attribute } = column
+  const { ref } = attribute
+  // Колонка поза `include` цілі в рядку не має: її дає окреме читання
+  // хоста, а без нього назви тут ніхто не знає.
+  const known = refs?.[name]
+  const target =
+    known === undefined
+      ? targetOf?.(column, values)
+      : known === null && refsRead === "failed"
+        ? ({ state: "unreadable" } as const)
+        : includedTarget(known, refsRead === "reading")
+  const entry =
+    ref !== undefined && isObjectRef(attribute)
+      ? catalog.byId.get(ref.object)
+      : undefined
+  return {
+    attribute,
+    value: values[name],
+    unknown: isUnknownValue(values, name),
+    target:
+      entry === undefined || target === undefined
+        ? undefined
+        : { row: target, entry },
+  }
+}
+
+/** The text a cell of {@link tableRow} shows; `own` — what the host gives it. */
+export function useCellText(
+  targets: RowTargets
+): (
+  row: Pick<TableRowData, "values" | "refs">,
+  column: FieldColumn,
+  own: OwnCell | undefined
+) => string {
+  const text = useFieldText()
+  return (row, column, own) =>
+    own?.text ?? text(shownValue(row, column, targets))
+}
+
+export interface TableRowOptions extends RowTargets {
   row: TableRowData
   /** Position in the rows of the view, not in the rendered window. */
   index: number
@@ -123,11 +181,6 @@ export interface TableRowOptions {
   lead?: FieldColumn | undefined
   /** {@link narrowLines} of this row. */
   lines: NarrowLines
-  catalog: CatalogIndex
-  /** How far the targets of the view are read: see `useRefsRead`. */
-  refsRead?: ReturnType<typeof useRefsRead> | undefined
-  /** The target of a column the view does not include: see `useLineTargets`. */
-  targetOf?: ReturnType<typeof useLineTargets> | undefined
   selected?: boolean | undefined
   /** The name of the row is struck out. */
   isStruck?: boolean
@@ -173,20 +226,6 @@ export function tableRow(props: TableRowOptions): ReactElement {
         }),
     },
     ...props.columns.map((column) => {
-      const ref = column.attribute.ref
-      // Колонка поза `include` цілі в рядку не має: її дає окреме читання
-      // хоста, а без нього назви тут ніхто не знає.
-      const known = row.refs?.[column.name]
-      const target =
-        known === undefined
-          ? props.targetOf?.(column, row.values)
-          : known === null && props.refsRead === "failed"
-            ? ({ state: "unreadable" } as const)
-            : includedTarget(known, props.refsRead === "reading")
-      const entry =
-        ref !== undefined && isObjectRef(column.attribute)
-          ? props.catalog.byId.get(ref.object)
-          : undefined
       const own = props.cell?.(column)
       return createElement(
         "span",
@@ -208,15 +247,7 @@ export function tableRow(props: TableRowOptions): ReactElement {
         },
         column === lines.bearer ? props.signs : null,
         own === undefined
-          ? createElement(HostFieldView, {
-              attribute: column.attribute,
-              value: row.values[column.name],
-              unknown: isUnknownValue(row.values, column.name),
-              target:
-                entry === undefined || target === undefined
-                  ? undefined
-                  : { row: target, entry },
-            })
+          ? createElement(HostFieldView, shownValue(row, column, props))
           : own.content
       )
     }),
