@@ -1320,11 +1320,12 @@ describe("CommandRuntime.readParts", () => {
           card(OTHER),
         ] as ReadPart[])
         expect(items).toEqual([fail(NARROW), fail(TIMEOUT)])
+        // Таблицю називає лише приєднання сторінки: `include` не пішов.
         expect(
           db.calls.filter(
-            (c) => "text" in c && c.text.includes('"region"."id"')
+            (c) => "text" in c && c.text.includes('"public"."region"')
           )
-        ).toEqual([])
+        ).toHaveLength(1)
       } finally {
         vi.useRealTimers()
       }
