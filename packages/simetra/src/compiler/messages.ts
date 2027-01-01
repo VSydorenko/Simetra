@@ -3920,7 +3920,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: copyFix((p) =>
       p.commands === undefined
         ? `pg_dump does not write the version of an extension, so the copy got the default one of its server, and that server does not offer ${p.version}. Make the copy on a server with the same set of extensions as the target.`
-        : `pg_dump does not write the version of an extension, so the copy got the default one of its server. Run on the copy as a superuser: \`${p.commands}\`. If DROP EXTENSION refuses because of objects that use the extension, make the copy again and create the extension at this version and in this schema before the restore.`
+        : `pg_dump does not write the version of an extension, so the copy got the default one of its server. Run on the copy as a superuser: \`${p.commands}\`. DROP EXTENSION also removes the rows in the extension's own tables. If the extension keeps data, or DROP EXTENSION refuses because of objects that use it, make the copy again and create the extension at this version and in this schema before the restore.`
     ),
   },
   "apply.copy-schema-usage": {
