@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render } from "@testing-library/react"
-import {
-  createElement,
-  Fragment,
-  useMemo,
-  useState,
-  type ReactElement,
-} from "react"
+import { createElement, Fragment, type ReactElement } from "react"
 import {
   afterEach,
   beforeAll,
@@ -53,6 +47,7 @@ import {
   type ChosenDocumentChoice,
 } from "../../settings/chosen-document"
 import { preloadChoice } from "../../settings/preload-choice"
+import { drivenChoice } from "../../settings/__tests__/driven-choice.support"
 import {
   OBJECT,
   documentsCatalog,
@@ -1001,45 +996,12 @@ describe("what the screen has changed gives way to what is read", () => {
 
 /** Писар над документом, який веде тест: прочитане й відповідь запису — його. */
 async function mountDriven(...columns: string[]) {
-  type Choice = Extract<
-    ChosenDocumentChoice<"listVariant">,
-    { available: true }
-  >
-  type Body = DocumentBody<"listVariant">
+  const { useChoice, written, read } = drivenChoice<"listVariant">(
+    chosen(...columns)
+  )
   const frames: ListChoice[] = []
-  const written: Body[] = []
-  let read: (body: Body) => void
   const Probe = () => {
-    const [{ body, version }, setRead] = useState({
-      body: chosen(...columns) as Body,
-      version: 1,
-    })
-    read = (next) => setRead({ body: next, version: version + 1 })
-    const current = useMemo<Choice["current"]>(
-      () => ({
-        state: "ready",
-        id: key(500),
-        base: { version, versionEpoch: EPOCH, bodySeen: true },
-        body,
-      }),
-      [body, version]
-    )
-    const [actions] = useState<Pick<Choice, "set" | "clear">>(() => ({
-      // Відповіді ще немає: зміни вважають себе незаписаними.
-      set: (next) => {
-        written.push(next)
-        return new Promise(() => {})
-      },
-      clear: () => new Promise(() => {}),
-    }))
-    frames.push(
-      useListChoice(offered, {
-        available: true,
-        object: OBJECT,
-        current,
-        ...actions,
-      })
-    )
+    frames.push(useListChoice(offered, useChoice()))
     return null
   }
   await mount(undefined, { screen: createElement(Probe) })
@@ -1047,7 +1009,7 @@ async function mountDriven(...columns: string[]) {
   return {
     now,
     written,
-    read: (body: object) => act(async () => read(body as Body)),
+    read,
     show: (...names: string[]) =>
       act(async () =>
         now().edit!.show(
@@ -1059,25 +1021,33 @@ async function mountDriven(...columns: string[]) {
 }
 
 describe("the order of the columns under repeated changes", () => {
-  it("a column this build does not know stays where it was when its own written body is read before the answer", async () => {
-    const [a, c, b] = [id("title"), id("subject"), id("status")]
-    const gone = "gone/path"
-    const o = await mountDriven(a, gone, c)
-    await o.show("title")
-    await o.show("title", "status")
-    await o.show("status", "title")
-    await o.show("status")
-    await o.save()
-    expect(o.written.at(-1)).toStrictEqual(chosen(b, gone))
-    // Той самий ланцюг змін лягає на тіло, яке його вже має.
-    await o.read(o.written.at(-1)!)
-    expect(o.now().columns?.map(({ name }) => name)).toEqual(["status"])
-    await act(async () => o.now().setWidths({ [b]: 200 }, "now"))
-    expect(o.written).toHaveLength(2)
-    expect(o.written.at(-1)).toStrictEqual(
-      kept({ columns: [b, gone], widths: { [b]: 200 } })
-    )
-  })
+  it.each([
+    ["the first frame", true],
+    // Маршрут вибору не прочитав: перший кадр мав інше тіло.
+    ["a later frame", false],
+  ])(
+    "a column this build does not know, read by %s, stays where it was when its own written body is read before the answer",
+    async (_, isFirst) => {
+      const [a, c, b] = [id("title"), id("subject"), id("status")]
+      const gone = "gone/path"
+      const o = await mountDriven(...(isFirst ? [a, gone, c] : [a]))
+      if (!isFirst) await o.read(chosen(a, gone, c))
+      await o.show("title")
+      await o.show("title", "status")
+      await o.show("status", "title")
+      await o.show("status")
+      await o.save()
+      expect(o.written.at(-1)).toStrictEqual(chosen(b, gone))
+      // Той самий ланцюг змін лягає на тіло, яке його вже має.
+      await o.read(o.written.at(-1)!)
+      expect(o.now().columns?.map(({ name }) => name)).toEqual(["status"])
+      await act(async () => o.now().setWidths({ [b]: 200 }, "now"))
+      expect(o.written).toHaveLength(2)
+      expect(o.written.at(-1)).toStrictEqual(
+        kept({ columns: [b, gone], widths: { [b]: 200 } })
+      )
+    }
+  )
 
   it("several changes of one tick: each counts from the one before it", async () => {
     const o = await mountDriven(id("title"), "gone/path", id("subject"))

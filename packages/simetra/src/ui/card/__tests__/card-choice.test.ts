@@ -24,6 +24,7 @@ import { namedColumns } from "../../fields"
 import type { ListChoice } from "../../list/list-choice"
 import type { OfferedColumns } from "../../list/list-columns"
 import { OBJECT } from "../../settings/__tests__/documents.support"
+import { drivenChoice } from "../../settings/__tests__/driven-choice.support"
 import { fillColumns } from "../../settings/__tests__/port.support"
 import { CardTablesProvider, useSectionChoice } from "../card-choice"
 import { CardHost } from "../card-host"
@@ -61,6 +62,24 @@ vi.mock("../section-frame", async (importOriginal) => {
   }
 })
 
+/** Документ вибору, який веде тест; без нього — справжній. */
+const driven = vi.hoisted(() => ({
+  useChoice: undefined as (() => unknown) | undefined,
+}))
+vi.mock("../../settings/chosen-document", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../../settings/chosen-document")>()
+  const Driven = (props: { children(choice: unknown): ReactNode }) =>
+    props.children(driven.useChoice!())
+  return {
+    ...real,
+    ChosenDocument: (props: Parameters<typeof real.ChosenDocument>[0]) =>
+      driven.useChoice === undefined
+        ? createElement(real.ChosenDocument, props)
+        : createElement(Driven, props as Parameters<typeof Driven>[0]),
+  }
+})
+
 const PARTS_ID = "00000000-0000-4000-8000-0000000000a7"
 const LINES = withIds(catalogEntrySection())
 const PARTS = withIds(
@@ -79,7 +98,9 @@ const OFFERED = {
   [PARTS.id]: offeredOf(PARTS),
 }
 const names = offeredOf(LINES).usual.map(({ name }) => name)
-const A = offeredOf(LINES).usual[0]!.attribute.id!
+const [COLUMN_A, COLUMN_C] = OFFERED[LINES.id]!.usual
+const A = COLUMN_A!.attribute.id!
+const C = COLUMN_C!.attribute.id!
 const B = offeredOf(PARTS).usual[0]!.attribute.id!
 
 /** Чи показано таблиці: вкладка картки знімає їх і ставить наново. */
@@ -109,6 +130,7 @@ beforeAll(async () => {
 })
 beforeEach(() => {
   tables = { shown: true, listeners: new Set() }
+  driven.useChoice = undefined
   for (const id of Object.keys(frames)) delete frames[id]
 })
 
@@ -234,6 +256,46 @@ describe("the choice of a card", () => {
         "gone#section": gone,
         [LINES.id]: { columns: [A, "x/y"], widths: { [A]: 300 } },
       }),
+    ])
+  })
+
+  it("a column this build does not know keeps its place through several changes of one tick", async () => {
+    const o = await mount(kept({ [LINES.id]: { columns: [A, "x/y"] } }))
+    await o.doing(() => {
+      const { edit } = o.lines()
+      edit!.show([COLUMN_A!])
+      edit!.show([COLUMN_A!, COLUMN_C!])
+      edit!.show([COLUMN_C!, COLUMN_A!])
+      edit!.show([COLUMN_C!])
+      edit!.save()
+    })
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({ [LINES.id]: { columns: [C, "x/y"] } }),
+    ])
+  })
+
+  it("…and when its own written body is read before the answer", async () => {
+    const { useChoice, written, read } = drivenChoice<"cardVariant">(
+      kept({ [LINES.id]: { columns: [A, "x/y"] } })
+    )
+    driven.useChoice = useChoice
+    const o = await mount()
+    for (const columns of [
+      [COLUMN_A!],
+      [COLUMN_A!, COLUMN_C!],
+      [COLUMN_C!, COLUMN_A!],
+      [COLUMN_C!],
+    ])
+      await o.doing(() => o.lines().edit!.show(columns))
+    await o.doing(() => o.lines().edit!.save())
+    const columns = [C, "x/y"]
+    expect(written).toStrictEqual([kept({ [LINES.id]: { columns } })])
+    // Той самий ланцюг змін лягає на тіло, яке його вже має.
+    await read(written[0]!)
+    await o.doing(() => o.lines().setWidths({ [C]: 200 }, "now"))
+    expect(written.slice(1)).toStrictEqual([
+      kept({ [LINES.id]: { columns, widths: { [C]: 200 } } }),
     ])
   })
 
