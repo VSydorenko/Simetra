@@ -238,6 +238,7 @@ function largest(
 
 interface ReadRowsJson {
   rows?: Record<string, unknown>[]
+  cells?: unknown[]
   included?: Record<string, Record<string, unknown>[]>
   [key: string]: unknown
 }
@@ -287,6 +288,8 @@ function cutPage(
       data: {
         ...data,
         rows: kept,
+        // Клітинки стоять місце в місце з рядками, тож ріжуться разом.
+        ...(data.cells === undefined ? {} : { cells: data.cells.slice(0, n) }),
         ...(included === undefined ? {} : { included }),
       },
       truncated: true,

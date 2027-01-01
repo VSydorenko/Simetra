@@ -753,6 +753,22 @@ describe("result size (Р-F3-11)", () => {
     expect(JSON.stringify(r).length).toBeLessThanOrEqual(1500)
   })
 
+  it("клітинки ріжуться разом із рядками", async () => {
+    const cells = rows(30).map(({ ref }) => ({ values: { "a.b": ref } }))
+    const f = fake({
+      maxResultChars: 1500,
+      read: () => ({ rows: rows(30), cells }),
+    })
+    const { data } = ok(
+      await f.tools.call(claims, "read", {
+        query: { object: CLIENT, limit: 30 },
+      })
+    )
+    const page = data as { rows: unknown[]; cells: unknown[] }
+    expect(page.rows.length).toBeGreaterThan(0)
+    expect(page.cells).toEqual(cells.slice(0, page.rows.length))
+  })
+
   it("included лишається лише для лишених рядків", async () => {
     const f = fake({
       maxResultChars: 1500,
