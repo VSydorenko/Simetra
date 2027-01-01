@@ -409,10 +409,11 @@ async function renameTables(
   for (const schema of new Set(tables.map((t) => t.schema))) {
     const own = tables.filter((t) => t.schema === schema)
     const held = standing.filter((d) => d.relation && d.table.schema === schema)
+    // Перейменування індексу перейменовує й обмеження, тож зайняті й назви `CHECK`
     const temporary = temporaryNames(
       new Set([
         ...own.flatMap((t) => [t.from, t.to]),
-        ...held.map((d) => d.name),
+        ...standing.map((d) => d.name),
       ])
     )
     for (const d of held) {

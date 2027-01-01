@@ -142,6 +142,10 @@ create trigger k_touch before update of code on app.goods
 create trigger k_off after insert on app.goods for each row execute function app.touch();
 alter table app.goods disable trigger k_off;
 create rule k_rule as on delete to app.goods do also notify goods;`
+const TAKEN_NAMES = `
+alter index app.good rename to k_index;
+alter table app.goods rename constraint k_unique to good;
+alter table app.goods rename constraint k_len to simetra_tmp_1;`
 /** Тип рядка старої таблиці: функція падає разом із нею. */
 const WHOLE_ROW = `
 create function app.fits(r app.goods) returns boolean language sql immutable as $$select r.sum > 0$$;
@@ -454,11 +458,29 @@ it("replays every old rule on the new types and leaves the copy as it was", asyn
     expect(again.steps).toEqual(artifact.steps)
     expect(again.planHash).toBe(artifact.planHash)
 
+    // Нову назву таблиці тримає обмеження, а `simetra_tmp_1` — власний `CHECK`:
+    // тимчасові назви доменів та індексу їх обходять
+    await query(url, TAKEN_NAMES)
+    const {
+      "constraint k_unique": unique,
+      "constraint k_len": length,
+      "index good": index,
+      ...others
+    } = shown(replay)
+    const renamed = {
+      ...others,
+      "constraint good": unique,
+      "constraint simetra_tmp_1": length,
+      "index k_index": index,
+    }
+    const taken = await replayOn(url, move, after)
+    expect(shown(taken.replay)).toEqual(renamed)
+
     // Функція з типом рядка падає разом із таблицею: не стає лише її правило
     await query(url, WHOLE_ROW)
     const whole = await replayOn(url, move, after)
     expect(shown(whole.replay)).toEqual({
-      ...shown(replay),
+      ...renamed,
       "constraint k_row": same("42883"),
       "index k_row_idx": same("42883"),
     })
