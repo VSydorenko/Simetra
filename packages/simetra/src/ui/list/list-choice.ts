@@ -379,13 +379,12 @@ export function useTableChoice(
 
 /** The widths of a table nothing keeps: they act while it is shown. */
 export function useScreenWidths(): Pick<ListChoice, "widths" | "setWidths"> {
-  const [widths, setOwn] = useState(NO_WIDTHS)
+  const { shown, now, set } = useSession(NO_WIDTHS)
   const setWidths = useCallback(
-    (next: ColumnWidths) =>
-      setOwn((latest) => ({ ...latest, ...wholeWidths(next) })),
-    []
+    (next: ColumnWidths) => set({ ...now(), ...wholeWidths(next) }),
+    [now, set]
   )
-  return { widths, setWidths }
+  return { widths: shown, setWidths }
 }
 
 /** Ширини, які прийме схема: за дробове число вона відмовила б усьому тілу. */
