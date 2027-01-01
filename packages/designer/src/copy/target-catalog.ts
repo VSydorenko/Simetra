@@ -14,7 +14,6 @@ import {
   type ApplyTransaction,
   type EngineScope,
 } from "simetra/schema"
-import type { LockLimits } from "./server"
 
 const IDENTITY = PROVIDER_IDENTITY_SOURCES.table
 const IDENTITY_KEY = PROVIDER_IDENTITY_SOURCES.keyColumn
@@ -26,16 +25,6 @@ const COPIED_SETTINGS = [
   "role",
   ...PINNED_SESSION_SETTINGS.map((s) => s.name.toLowerCase()),
 ]
-
-/** Settings that size the lock table of the copy server. */
-export async function readLimits(tx: ApplyTransaction): Promise<LockLimits> {
-  const [limits] = await tx.query<LockLimits>(
-    `SELECT pg_catalog.current_setting('max_locks_per_transaction')::int AS max_locks_per_transaction,
-            pg_catalog.current_setting('max_connections')::int AS max_connections,
-            pg_catalog.current_setting('max_prepared_transactions')::int AS max_prepared_transactions`
-  )
-  return limits!
-}
 
 /** Отримувач гранту в тексті SQL; `a` — рядок `aclexplode`. */
 const GRANTEE = `CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END

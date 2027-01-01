@@ -17,6 +17,7 @@ import {
   ENGINE_SESSION_TIMEOUTS,
   ensurePostgresCluster,
   postgresClusterSet,
+  readLockLimits,
   readServerFacts,
   type ApplyDatabase,
   type ApplyTransaction,
@@ -25,7 +26,7 @@ import {
 } from "simetra/schema"
 import { CopyServerRefused, startCopyServer, type CopyServer } from "./server"
 import { codeOf } from "./target-address"
-import { readLimits, readTarget, type TargetCatalog } from "./target-catalog"
+import { readTarget, type TargetCatalog } from "./target-catalog"
 import { openTarget, type TargetSession } from "./target-session"
 
 /** Довше ціль мовчить, лише коли з'єднання мертве чи замок не віддають. */
@@ -90,7 +91,7 @@ export async function copyTarget(o: {
   let step = "read the catalog"
   try {
     await tx.query("BEGIN READ ONLY")
-    const lockLimits = await readLimits(tx)
+    const lockLimits = await readLockLimits(tx)
     // Образ може тягтися довго, а відкрита транзакція заважала б цілі
     await tx.query("ROLLBACK")
     const server = await startCopyServer({

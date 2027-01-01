@@ -1,0 +1,341 @@
+import type { DiagnosticParams, RuleCode } from "simetra/compiler"
+import type { EngineDiagnostic } from "../engine"
+import type { PlanArtifact } from "./artifact"
+import { applyDiagnostic } from "./diagnostic"
+import {
+  compareFingerprints,
+  readFingerprint,
+  type CatalogFingerprint,
+  type FingerprintSection,
+} from "./fingerprint"
+import { PLPGSQL_CHECK } from "./function-checks"
+import { checkOwnerAttributes } from "./owner-gate"
+import { ApplyDbError, type ApplyTransaction } from "./port"
+import {
+  differingServerFacts,
+  readServerFacts,
+  serverVersionRefusal,
+  type ServerFacts,
+} from "./server"
+import { readLedgerHead } from "./state"
+
+/** Settings that size the lock table of a server. */
+export type LockLimits = Readonly<
+  Record<
+    | "max_locks_per_transaction"
+    | "max_connections"
+    | "max_prepared_transactions",
+    number
+  >
+>
+
+/** Reads the {@link LockLimits} of the server. */
+export async function readLockLimits(
+  tx: ApplyTransaction
+): Promise<LockLimits> {
+  const [limits] = await tx.query<LockLimits>(
+    `SELECT pg_catalog.current_setting('max_locks_per_transaction')::int AS max_locks_per_transaction,
+            pg_catalog.current_setting('max_connections')::int AS max_connections,
+            pg_catalog.current_setting('max_prepared_transactions')::int AS max_prepared_transactions`
+  )
+  return limits!
+}
+
+type CopyPlan = Pick<
+  PlanArtifact,
+  | "scope"
+  | "role"
+  | "server"
+  | "ledgerHead"
+  | "targetFingerprint"
+  | "plpgsqlCheck"
+>
+
+/** What a copy of the target must share with it. */
+export interface CopyFacts {
+  server: ServerFacts
+  role: string
+  /** `undefined` — the role of the session may not read the ledger. */
+  ledgerHead: string | null | undefined
+  fingerprint: CatalogFingerprint
+  extensions: { name: string; version: string; schema: string }[]
+  /** Whether the server offers `plpgsql_check`. */
+  checkOffered: boolean
+  /** Schemas the role of the plan may use. */
+  usableSchemas: string[]
+  lockLimits: LockLimits
+}
+
+async function readCopyFacts(
+  tx: ApplyTransaction,
+  plan: Pick<CopyPlan, "scope" | "role">
+): Promise<CopyFacts> {
+  const [session] = await tx.query<{
+    role: string
+    checkOffered: boolean
+    usableSchemas: string[]
+  }>(
+    // Ролі плану на копії може не бути: тоді вона має лише права PUBLIC
+    `SELECT current_user::text AS role,
+            EXISTS (SELECT FROM pg_catalog.pg_available_extensions WHERE name = '${PLPGSQL_CHECK}') AS "checkOffered",
+            ARRAY(SELECT n.nspname::text FROM pg_catalog.pg_namespace n
+                   WHERE pg_catalog.has_schema_privilege(
+                     coalesce((SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = $1), 'public'::name), n.oid, 'USAGE')
+            ) AS "usableSchemas"`,
+    [plan.role]
+  )
+  return {
+    ...session!,
+    server: await readServerFacts(tx),
+    ledgerHead: await readableLedgerHead(tx),
+    fingerprint: await readFingerprint(tx, plan.scope),
+    extensions: await tx.query(
+      `SELECT e.extname::text AS name, e.extversion AS version, n.nspname::text AS schema
+         FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+        ORDER BY e.extname`
+    ),
+    lockLimits: await readLockLimits(tx),
+  }
+}
+
+/** Чужа роль на копії ledger не читає, а перелік мусить дійти до кінця. */
+async function readableLedgerHead(
+  tx: ApplyTransaction
+): Promise<string | null | undefined> {
+  await tx.query("SAVEPOINT simetra_copy_ledger")
+  try {
+    return await readLedgerHead(tx)
+  } catch (error) {
+    if (!(error instanceof ApplyDbError) || error.sqlstate !== "42501")
+      throw error
+    await tx.query("ROLLBACK TO SAVEPOINT simetra_copy_ledger")
+    return undefined
+  }
+}
+
+/** Нечитний чужій ролі ledger нічого не каже про саму базу. */
+const ledgerDiffers = (
+  plan: Pick<CopyPlan, "role">,
+  expected: string | null | undefined,
+  facts: CopyFacts
+): boolean =>
+  facts.ledgerHead !== expected &&
+  (facts.ledgerHead !== undefined || facts.role === plan.role)
+
+function sectionsOf(
+  a: CatalogFingerprint,
+  b: CatalogFingerprint,
+  owner: boolean
+): FingerprintSection[] {
+  const comparison = compareFingerprints(a, b, { owner })
+  if (!comparison.comparable)
+    throw new Error("the plan holds a fingerprint of another version")
+  return comparison.differing
+}
+
+/**
+ * Reads the target of a group plan before a copy of it is made or judged. A
+ * target that is no longer the one of the plan is refused here: otherwise its
+ * own changes would look like defects of the copy. Only reads.
+ */
+export async function readPlanTarget(
+  tx: ApplyTransaction,
+  plan: CopyPlan
+): Promise<
+  | { ok: true; facts: CopyFacts }
+  | { ok: false; diagnostics: EngineDiagnostic[] }
+> {
+  const unsupported = await serverVersionRefusal(tx)
+  if (unsupported !== undefined)
+    return { ok: false, diagnostics: [unsupported] }
+  const facts = await readCopyFacts(tx, plan)
+  const changed = (sections: string) =>
+    applyDiagnostic("apply.target-changed", "error", { sections })
+  const sections = sectionsOf(plan.targetFingerprint, facts.fingerprint, true)
+  const diagnostics = [
+    ...(facts.role === plan.role
+      ? []
+      : [
+          applyDiagnostic("apply.role-mismatch", "error", {
+            plan: plan.role,
+            current: facts.role,
+          }),
+        ]),
+    ...(differingServerFacts(plan.server, facts.server).length === 0
+      ? []
+      : [changed("server")]),
+    ...(ledgerDiffers(plan, plan.ledgerHead, facts) ? [changed("ledger")] : []),
+    ...(sections.length === 0 ? [] : [changed(sections.join(", "))]),
+  ]
+  return diagnostics.length === 0
+    ? { ok: true, facts }
+    : { ok: false, diagnostics }
+}
+
+/**
+ * Takes a random lock on the target and returns its key for {@link checkCopy}.
+ * Advisory locks live within one database, so a copy that cannot take the same
+ * key is the target itself, whatever its address says.
+ */
+export async function holdCopyProbe(tx: ApplyTransaction): Promise<string> {
+  const key = String(crypto.getRandomValues(new BigInt64Array(1))[0])
+  await tx.query("SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", [key])
+  return key
+}
+
+/**
+ * Judges a copy of the target before the rehearsal: every difference at once,
+ * one diagnostic with the fix for each; empty — the copy is good. `key` comes
+ * from {@link holdCopyProbe}, whose transaction on the target is still open.
+ */
+export async function checkCopy(
+  tx: ApplyTransaction,
+  plan: CopyPlan,
+  target: CopyFacts,
+  o: { key: string; temporary: boolean }
+): Promise<EngineDiagnostic[]> {
+  const [probe] = await tx.query<{ free: boolean }>(
+    "SELECT pg_catalog.pg_try_advisory_xact_lock($1::bigint) AS free",
+    [o.key]
+  )
+  if (probe?.free !== true)
+    return [applyDiagnostic("apply.copy-is-target", "error")]
+  const old = await serverVersionRefusal(tx)
+  // Каталог старішого сервера має іншу форму: решти не прочитати
+  if (old !== undefined)
+    return [
+      applyDiagnostic("apply.copy-server-differs", "error", {
+        fact: "major",
+        target: target.server.major,
+        copy: old.params!.version!,
+        ...madeBy(o.temporary),
+      }),
+    ]
+  const copy = await readCopyFacts(tx, plan)
+  const gate =
+    copy.role === plan.role ? await checkOwnerAttributes(tx) : undefined
+  return [
+    ...copyDifferences(plan, target, copy, o.temporary),
+    ...(gate === undefined ? [] : [gate]),
+  ]
+}
+
+/** Поради про команди на копії не мають сенсу, коли її робила платформа. */
+const madeBy = (temporary: boolean): DiagnosticParams =>
+  temporary ? { copy: "temporary" } : {}
+
+const literal = (text: string): string => `'${text.replaceAll("'", "''")}'`
+
+const PROVIDERS: Readonly<Record<string, string>> = {
+  c: "libc",
+  i: "icu",
+  b: "builtin",
+}
+
+/**
+ * Частина `CREATE DATABASE` для факту; `null` — факт самого сервера, і базою
+ * його не виправити.
+ */
+const DATABASE_OPTIONS: Readonly<
+  Record<keyof ServerFacts, ((s: ServerFacts) => string) | null>
+> = {
+  major: null,
+  encoding: (s) => `ENCODING ${literal(s.encoding)}`,
+  collate: (s) => `LC_COLLATE ${literal(s.collate)}`,
+  ctype: (s) => `LC_CTYPE ${literal(s.ctype)}`,
+  localeProvider: (s) =>
+    `LOCALE_PROVIDER ${PROVIDERS[s.localeProvider] ?? s.localeProvider}`,
+  locale: (s) =>
+    s.locale === null
+      ? `LOCALE_PROVIDER ${PROVIDERS[s.localeProvider] ?? s.localeProvider}`
+      : `${s.localeProvider === "i" ? "ICU_LOCALE" : "BUILTIN_LOCALE"} ${literal(s.locale)}`,
+  collationVersion: null,
+}
+
+/** Скільки замків уміщає таблиця замків сервера. */
+const slots = (l: LockLimits): number =>
+  l.max_connections + l.max_prepared_transactions
+
+/** Every difference between a copy and the target of the plan; pure. */
+export function copyDifferences(
+  plan: Pick<CopyPlan, "role" | "plpgsqlCheck">,
+  target: CopyFacts,
+  copy: CopyFacts,
+  temporary: boolean
+): EngineDiagnostic[] {
+  const found: EngineDiagnostic[] = []
+  const differs = (code: RuleCode, params: DiagnosticParams) =>
+    found.push(
+      applyDiagnostic(code, "error", { ...params, ...madeBy(temporary) })
+    )
+
+  for (const fact of differingServerFacts(target.server, copy.server)) {
+    const option = DATABASE_OPTIONS[fact]
+    const params = {
+      fact,
+      target: target.server[fact] ?? "none",
+      copy: copy.server[fact] ?? "none",
+    }
+    if (option === null) differs("apply.copy-server-differs", params)
+    else
+      differs("apply.copy-database-differs", {
+        ...params,
+        option: option(target.server),
+      })
+  }
+
+  const installed = new Set(copy.extensions.map((e) => e.name))
+  for (const { name, version, schema } of target.extensions)
+    if (!installed.has(name))
+      differs("apply.copy-extension-missing", {
+        extension: name,
+        version,
+        schema,
+      })
+  // Ціль бере його тимчасово, тож серед її розширень його немає
+  if (
+    plan.plpgsqlCheck === "transient" &&
+    !installed.has(PLPGSQL_CHECK) &&
+    !copy.checkOffered
+  )
+    differs("apply.extension-unavailable", { extension: PLPGSQL_CHECK })
+
+  // За схемою цілі, а не копії: без розширення право там теж потрібне
+  for (const schema of new Set(target.extensions.map((e) => e.schema)))
+    if (
+      target.usableSchemas.includes(schema) &&
+      !copy.usableSchemas.includes(schema)
+    )
+      differs("apply.copy-schema-usage", { schema, role: plan.role })
+
+  if (copy.role !== plan.role)
+    differs("apply.copy-role", { plan: plan.role, current: copy.role })
+  if (ledgerDiffers(plan, target.ledgerHead, copy))
+    differs("apply.copy-stale", { part: "ledger" })
+
+  const sections = sectionsOf(target.fingerprint, copy.fingerprint, false)
+  const owners = sectionsOf(
+    target.fingerprint,
+    copy.fingerprint,
+    true
+  ).includes("owner")
+  // ACL пишеться відносно власника, тож сам він різниться через власників
+  if (owners && sections.length > 0 && sections.every((s) => s === "acl"))
+    differs("apply.copy-owners", { role: plan.role })
+  else if (sections.length > 0)
+    differs("apply.copy-stale", {
+      part: "catalog",
+      sections: sections.join(", "),
+    })
+
+  const needed =
+    target.lockLimits.max_locks_per_transaction * slots(target.lockLimits)
+  const has = copy.lockLimits.max_locks_per_transaction * slots(copy.lockLimits)
+  if (has < needed)
+    differs("apply.copy-lock-limits", {
+      target: needed,
+      copy: has,
+      value: Math.ceil(needed / slots(copy.lockLimits)),
+    })
+  return found
+}

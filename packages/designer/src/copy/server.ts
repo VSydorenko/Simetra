@@ -20,6 +20,7 @@ import {
   type DiagnosticParams,
   type RuleCode,
 } from "simetra/compiler"
+import type { LockLimits } from "simetra/schema"
 import { docker } from "../io/docker"
 import { COPY_SERVER_IMAGE } from "./image"
 import { DIAL, LISTEN, joinRelay } from "./relay"
@@ -74,16 +75,6 @@ export class CopyServerRefused extends Error {
     this.diagnostic = refusal
   }
 }
-
-/** Settings of the target that size its lock table. */
-export type LockLimits = Readonly<
-  Record<
-    | "max_locks_per_transaction"
-    | "max_connections"
-    | "max_prepared_transactions",
-    number
-  >
->
 
 /** The end of one command of {@link CopyServer.exec}. */
 export interface CopyCommandResult {

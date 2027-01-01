@@ -15,6 +15,7 @@ import {
   OPERATOR_REASONS,
   PLATFORM_SCHEMA,
   PROVIDER_IDENTITY_SOURCES,
+  quoteIdent,
 } from "simetra/model"
 import type {
   Diagnostic,
@@ -355,6 +356,17 @@ const COPY_LEDGER_HINT =
  */
 const OWN_COPY_HINT =
   ", or give the address of your own copy with `--copy-url-env <VAR>` (`copyUrlEnv` in MCP)."
+
+/**
+ * Порада розбіжності копії з ціллю (спека промоції §8.4). Тимчасову копію
+ * робить платформа, тож команда на ній нікому не допоможе.
+ */
+const copyFix =
+  (fix: (p: DiagnosticParams) => string) =>
+  (p: DiagnosticParams): string =>
+    p.copy === "temporary"
+      ? `Nothing was written, and the temporary copy is removed. Rehearse again, because the target can change while its copy is made; if the difference stays, make a copy yourself and give its address with \`--copy-url-env <VAR>\` (\`copyUrlEnv\` in MCP).`
+      : `Nothing was written. ${fix(p)} Then rehearse again.`
 
 /** Етапи `apply.default-privileges` (спека промоції §7.2). */
 const DEFAULT_PRIVILEGES_STAGE: Readonly<Record<string, string>> = {
@@ -3779,7 +3791,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   "apply.rehearsal-required": {
     message: () =>
       "The plan moves tables into kinds (a promotion or a group), and such a plan is applied with COMMIT only with a valid rehearsal report, but this plan has none",
-    hint: "Nothing was written. Rehearse the plan first on a copy of the target with data (`apply --rehearse` against the copy): a successful rehearsal writes its report next to the plan; then apply again.",
+    hint: "Nothing was written. Rehearse the plan first on a copy of the target with data: for a table group `apply --rehearse` makes the copy itself, for a promotion run it against your copy. A successful rehearsal writes its report next to the plan; then apply again.",
   },
   "apply.rehearsal-stale": {
     message: (p) =>
@@ -3867,6 +3879,75 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     message: (p) =>
       `The copy of the target failed at the step "${p.step}"${p.seconds === undefined ? "" : `: the target sent no data for ${p.seconds} s`}${p.sqlstate === undefined ? "" : `, SQLSTATE ${p.sqlstate}`}${p.object === undefined ? "" : `, object ${p.object}`}. The text of the tool is withheld, because it can hold values of rows`,
     hint: `Nothing was written to the target, and the copy is removed. Check that the role of the plan may read the named object and every table of the database, and that no object of the application depends on a table of the identity provider other than its user table, then rehearse again${OWN_COPY_HINT}`,
+  },
+  "apply.copy-is-target": {
+    message: () =>
+      "The address of the copy leads to the target itself: a lock held on the target is taken there too. A table group is rehearsed only on a copy, because the rehearsal takes the locks of the plan and would stop the working application",
+    hint: "Nothing was written. Name a variable with the address of another database in `--copy-url-env <VAR>` (`copyUrlEnv` in MCP), or leave it out: the rehearsal then makes a temporary copy itself.",
+  },
+  "apply.copy-server-differs": {
+    message: (p) =>
+      `The copy is on another kind of server: ${p.fact} is ${p.copy}, and on the target it is ${p.target}. A copy must have the server facts of the target, or the same rows sort and compare differently`,
+    hint: copyFix(
+      (p) =>
+        `No command changes this in the database: restore the copy on a server with ${p.fact} ${p.target} (the same Postgres version and system image as the target).`
+    ),
+  },
+  "apply.copy-database-differs": {
+    message: (p) =>
+      `The database of the copy was created with another ${p.fact}: ${p.copy}, and on the target it is ${p.target}. A copy must have the server facts of the target, or the same rows sort and compare differently`,
+    hint: copyFix(
+      (p) =>
+        `Postgres sets this only when it creates a database: run \`CREATE DATABASE <copy> TEMPLATE template0 ${p.option};\` with every such option of this answer, and restore the target into it.`
+    ),
+  },
+  "apply.copy-extension-missing": {
+    message: (p) =>
+      `The copy has no extension ${p.extension}, which the target has. A copy must have every extension of the target, or the plan and the checks of function bodies run without it`,
+    hint: copyFix((p) => {
+      const schema = quoteIdent(String(p.schema))
+      return `Run on the copy as a superuser: \`CREATE SCHEMA IF NOT EXISTS ${schema}; CREATE EXTENSION ${quoteIdent(String(p.extension))} SCHEMA ${schema} VERSION '${p.version}';\`. If the server does not offer the extension (pg_available_extensions), install its package first.`
+    }),
+  },
+  "apply.copy-schema-usage": {
+    message: (p) =>
+      `The role of the plan, ${p.role}, may not use the schema ${p.schema} on the copy, and on the target it may. The plan calls functions of the extensions in that schema, so the copy must give the same right`,
+    hint: copyFix(
+      (p) =>
+        `Run on the copy as the owner of the schema or a superuser: \`GRANT USAGE ON SCHEMA ${quoteIdent(String(p.schema))} TO ${quoteIdent(String(p.role))};\`.`
+    ),
+  },
+  "apply.copy-role": {
+    message: (p) =>
+      `The address of the copy leads in as ${p.current}, but the plan was built for role ${p.plan}: its locks, owners and write path hold for that role only`,
+    hint: copyFix(
+      (p) =>
+        `Use an address of the copy that logs in as ${p.plan}, or let the login act as it: \`ALTER ROLE ${quoteIdent(String(p.current))} IN DATABASE <copy> SET role TO ${quoteIdent(String(p.plan))};\`. If the server of the copy has no such role, restore the roles of the target first (\`pg_dumpall --roles-only\`).`
+    ),
+  },
+  "apply.copy-stale": {
+    message: (p) =>
+      `The copy is not the target of this plan: ${p.part === "ledger" ? "the head of its apply ledger differs" : `its catalog differs in ${p.sections}`}. A rehearsal proves a plan only on the state the plan was built from`,
+    hint: copyFix(
+      (p) =>
+        `Make the copy from the target again, after the plan was built: restore the roles first (\`pg_dumpall --roles-only\`), then one \`pg_dump\` of the whole database with its rights.${p.part === "ledger" ? ` ${COPY_LEDGER_HINT}` : ""}`
+    ),
+  },
+  "apply.copy-owners": {
+    message: (p) =>
+      `The objects of the copy have other owners than on the target, so their rights differ too. On the copy they must belong to the same roles, and the plan acts as ${p.role}`,
+    hint: copyFix(
+      (p) =>
+        `Restore the copy as ${p.role} with \`pg_restore --no-owner\`, or give the objects back with \`ALTER … OWNER TO\`.`
+    ),
+  },
+  "apply.copy-lock-limits": {
+    message: (p) =>
+      `The lock table of the copy's server holds ${p.copy} locks, and the one of the target ${p.target}. The plan locks every table it changes at once, so a smaller server can run out of locks where the target does not`,
+    hint: copyFix(
+      (p) =>
+        `Run on the copy's server as a superuser: \`ALTER SYSTEM SET max_locks_per_transaction = ${p.value};\`, and restart it.`
+    ),
   },
   "apply.temp-name-taken": {
     message: (p) =>
