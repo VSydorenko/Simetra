@@ -9,6 +9,7 @@ import { NavigationProvider } from "simetra/ui"
 import { defineObjectForm, en, objectFormChange } from "simetra/ui/model"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
+import { createDataRuntime } from "../../data/runtime/runtime"
 import {
   OBJECTS,
   ORG,
@@ -22,6 +23,13 @@ import {
   settle,
   task as taskEntry,
 } from "../../data/store/__tests__/core-support"
+import {
+  DEAL,
+  DEAL_OBJECTS,
+  addClient,
+  addDeal,
+  byClient,
+} from "../../data/store/__tests__/foreign-support"
 import { createFakeSource } from "../../data/store/testing/fake-source"
 import {
   createTestRuntime,
@@ -123,6 +131,54 @@ describe("entityListRoute", () => {
     expect(loaded).toBeGreaterThan(0)
     expect(events.viewRequests(TASK)).toHaveLength(loaded)
     // Хост справді змонтовано й він показує дані, які втримав loader (jsdom без розкладки рядків не малює).
+    expect(
+      container
+        .querySelector('[data-region="list"]')
+        ?.getAttribute("data-view-state")
+    ).toBe("ready")
+  })
+
+  it("an order through references of an object with residency full: a window, the same for the host", async () => {
+    const catalog = testCatalog(DEAL_OBJECTS)
+    const app = simetraApp(catalog)
+    const fake = createFakeSource({ objects: DEAL_OBJECTS })
+    addClient(fake, 1)
+    addDeal(fake, 1, 1)
+    const { runtime } = createTestRuntime({
+      fake,
+      catalog,
+      create: (options) =>
+        createDataRuntime({
+          ...options,
+          catalog,
+          residency: { [DEAL]: "full" },
+        }),
+    })
+    const preload = vi.spyOn(runtime, "preload")
+    const entity = app.object({ kind: "Catalog", name: "Deal" })
+    const { router, element } = memoryRouter({
+      app,
+      data: createRuntimeHolder(runtime),
+      initial: "/deals",
+      routes: (root) => [
+        route(
+          root,
+          "/deals",
+          entityListRoute(entity, { orderBy: byClient(), include: [] })
+        ),
+      ],
+    })
+    await router.load()
+    expect(preload.mock.calls[0]![0]).toMatchObject({
+      kind: "window",
+      object: DEAL,
+      orderBy: byClient(),
+    })
+    const loaded = readsOf(fake, DEAL).length
+    expect(loaded).toBeGreaterThan(0)
+    const { container } = render(element)
+    await flush()
+    expect(readsOf(fake, DEAL)).toHaveLength(loaded)
     expect(
       container
         .querySelector('[data-region="list"]')
