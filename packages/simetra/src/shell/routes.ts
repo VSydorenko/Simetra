@@ -25,6 +25,7 @@ import {
   RegisterHost,
   cardQuery,
   listQuery,
+  preloadCardTables,
   preloadListColumns,
   preloadRegisterColumns,
   registerQuery,
@@ -237,7 +238,8 @@ export function entityListRoute(
 /**
  * The route options of the standard card of an object: a loader that
  * preloads the card view and its tabular sections for the `id` path
- * parameter and the form code of the object, the `CardHost` component,
+ * parameter, the columns the person chose for the sections and the form code of
+ * the object, the `CardHost` component,
  * `ssr: true` and the `staticData` the navigation adapter looks up (P4-D spec
  * §6). Use it as
  * `createFileRoute("/clients/$id")(entityCardRoute(Client))`.
@@ -269,6 +271,7 @@ export function entityCardRoute(entity: EntityDescriptor) {
         ...tabularSections.map((section) =>
           runtime.preload({ kind: "section", object, owner: id, section })
         ),
+        preloadCardTables(runtime, entry, catalog),
         // Збій сторінки не валить: без коду форми працює й картка, вона ж і
         // каже про нього.
         ...(loadForm === undefined
@@ -295,11 +298,12 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * tabular sections are entered in the same form and saved with the record. For
  * a catalog with folders the address says what is created: `folder=true` — a
  * folder, `parent` — the key of the folder it goes into. Anything else there
- * means nothing. The loader reads the day a new document opens with and loads
- * the form code of the object.
+ * means nothing. The loader reads the day a new document opens with and the
+ * columns the person chose for the tabular sections, and loads the form code of
+ * the object.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
-  const { timezone, loadForm, catalog } = entryOf(entity)
+  const { timezone, loadForm, catalog, entry } = entryOf(entity)
   const object = entity.ref
   const hasSources = [...catalog.byRef.values()].some((one) =>
     one.basisOf?.includes(entity.id)
@@ -308,10 +312,17 @@ export function entityNewRoute(entity: EntityDescriptor) {
     // День читається тут, а не під час рендера: сервер і перший кадр браузера
     // по різні боки півночі дали б різний.
     loader: {
-      handler: async (): Promise<{ today: string }> => {
-        // Про збій каже картка, як і для наявного запису.
-        if (loadForm !== undefined)
-          await loadObjectForm(object, loadForm).catch(() => {})
+      handler: async ({
+        context,
+      }: {
+        context: SimetraRouterContext
+      }): Promise<{ today: string }> => {
+        const runtime = context.data?.current()
+        await Promise.all([
+          runtime && preloadCardTables(runtime, entry, catalog),
+          // Про збій каже картка, як і для наявного запису.
+          loadForm && loadObjectForm(object, loadForm).catch(() => {}),
+        ])
         return { today: dayInZone(new Date().toISOString(), timezone) }
       },
       // Форма читає день раз: кешований (повторний вхід, preload) дочитати

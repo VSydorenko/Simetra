@@ -122,6 +122,7 @@ import {
   usePostingRights,
   type PostingRights,
 } from "./posting"
+import { CardTablesProvider } from "./card-choice"
 import {
   cardReasons,
   nextReason,
@@ -1337,13 +1338,20 @@ function CardBody(props: CardHostProps): ReactElement {
 
 type ScreenProps = Omit<Parameters<typeof CardScreen>[0], "posting">
 
-/** {@link CardScreen} with the rights of the posting, when the object has it. */
+/**
+ * {@link CardScreen} with the rights of the posting, when the object has it, and
+ * with the choice of the person for its section tables.
+ */
 export function RecordScreen(props: ScreenProps): ReactElement {
-  // Права питає лише документ, що проводиться: решті карток знімок не потрібен.
-  return createElement(
-    canBePosted(useCatalogEntry(props.object)) ? DocumentScreen : CardScreen,
-    props
-  )
+  const entry = useCatalogEntry(props.object)
+  return createElement(CardTablesProvider, {
+    entry,
+    // Права питає лише документ, що проводиться: решті карток знімок не потрібен.
+    children: createElement(
+      canBePosted(entry) ? DocumentScreen : CardScreen,
+      props
+    ),
+  })
 }
 
 function DocumentScreen(props: ScreenProps): ReactElement {

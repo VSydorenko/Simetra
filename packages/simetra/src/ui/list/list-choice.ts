@@ -89,7 +89,8 @@ export interface ListChoice {
 /** Скільки чекати після останньої зміни: перестановка — це кілька натисків. */
 const SAVE_PAUSE_MS = 1_000
 
-const NO_WIDTHS: ColumnWidths = {}
+/** No widths: every column has its usual one. */
+export const NO_WIDTHS: ColumnWidths = {}
 
 /**
  * The choice kept in one document. What the person has just chosen stays on
@@ -191,7 +192,8 @@ export function useChoiceWriter<K extends DocumentKind, S>(
       : { kind: "format-unknown" }
   })()
 
-  const state = own ?? (current.state === "reading" ? undefined : base)
+  // Хто зберегти вибір не може, того й не чекає: типові колонки діють одразу.
+  const state = own ?? (current.state === "reading" && keeps ? undefined : base)
   const closed =
     state === undefined ||
     (problem !== undefined && problem.kind !== "not-saved")
@@ -203,13 +205,35 @@ export function useChoiceWriter<K extends DocumentKind, S>(
   }
 }
 
+/** What nothing keeps: it acts as long as its owner is shown. */
+export interface Session<T> {
+  readonly shown: T
+  /** The latest value, also before the next frame. */
+  now(): T
+  set(next: T): void
+}
+
+/** `now` and `set` stay the same between renders. */
+export function useSession<T>(initial: T): Session<T> {
+  const [shown, setShown] = useState(initial)
+  const latest = useRef(initial)
+  const now = useCallback(() => latest.current, [])
+  const set = useCallback((next: T) => {
+    latest.current = next
+    setShown(next)
+  }, [])
+  return { shown, now, set }
+}
+
 /**
  * The choice of one table out of what a writer keeps. `offered` is a stable
- * value: the columns are computed again with another one.
+ * value: the columns are computed again with another one. `session` holds the
+ * widths nothing keeps; its owner says how long they live.
  */
 export function useTableChoice(
   offered: OfferedColumns,
-  { state, problem, change, save }: ChoiceWriter<TableChoice>
+  { state, problem, change, save }: ChoiceWriter<TableChoice>,
+  { shown: session, now: sessionNow, set: keepInSession }: Session<ColumnWidths>
 ): ListChoice {
   const ids = state?.columns
   const reading = state === undefined
@@ -223,13 +247,6 @@ export function useTableChoice(
     [offered, reading, ids]
   )
 
-  /** Ширини, які нічому зберегти: діють поверх вибору, доки екран відкрито. */
-  const [session, setSession] = useState(NO_WIDTHS)
-  const sessionNow = useRef(NO_WIDTHS)
-  const keepInSession = useCallback((widths: ColumnWidths) => {
-    sessionNow.current = widths
-    setSession(widths)
-  }, [])
   const stored = state?.widths
   const widths = useMemo(
     () => ({ ...stored, ...session }) satisfies ColumnWidths,
@@ -238,7 +255,7 @@ export function useTableChoice(
 
   const setWidths = useCallback(
     (next: ColumnWidths, when: SaveTime) => {
-      const all = { ...sessionNow.current, ...wholeWidths(next) }
+      const all = { ...sessionNow(), ...wholeWidths(next) }
       if (change === undefined) return keepInSession(all)
       if (Object.keys(all).length === 0) return
       // Далі їх тримає вибір: стара ширина екрана не має перекрити нової.
@@ -248,7 +265,7 @@ export function useTableChoice(
         when
       )
     },
-    [change, keepInSession]
+    [change, sessionNow, keepInSession]
   )
 
   const edit = useMemo(
@@ -309,25 +326,35 @@ const wholeWidths = (widths: ColumnWidths): ColumnWidths =>
     ])
   )
 
+/** The choice of one table as a body holds it; `undefined` — nothing is chosen. */
+export const tableBody = ({
+  columns,
+  widths,
+}: TableChoice): TableChoice | undefined =>
+  columns === undefined && widths === undefined
+    ? undefined
+    : { ...(columns && { columns }), ...(widths && { widths }) }
+
 const LIST_FORM: ChoiceForm<"listVariant", TableChoice> = {
   empty: {},
   read: (body) =>
     body.format === 1
       ? { columns: body.columns }
       : { columns: body.columns, widths: body.widths },
-  write: ({ columns, widths }) =>
-    columns === undefined && widths === undefined
-      ? undefined
-      : {
-          kind: "listVariant",
-          format: 2,
-          ...(columns && { columns }),
-          ...(widths && { widths }),
-        },
+  write: (choice) => {
+    const body = tableBody(choice)
+    return body && { kind: "listVariant", format: 2, ...body }
+  },
 }
 
 /** The columns of a list and their widths by the choice of the person. */
 export const useListChoice = (
   offered: OfferedColumns,
   choice: ChosenDocumentChoice<"listVariant">
-): ListChoice => useTableChoice(offered, useChoiceWriter(choice, LIST_FORM))
+): ListChoice =>
+  useTableChoice(
+    offered,
+    useChoiceWriter(choice, LIST_FORM),
+    // Поверх вибору, доки список відкрито.
+    useSession(NO_WIDTHS)
+  )

@@ -84,6 +84,7 @@ export {
 } from "./list/list-host"
 export type { ListSearch } from "./list/list-address"
 export { CardHost, cardQuery, type CardHostProps } from "./card/card-host"
+export { preloadCardTables } from "./card/card-choice"
 export { CardWindow, type CardWindowProps } from "./card/card-window"
 export { NewCardHost, type NewCardHostProps } from "./card/new-card-host"
 export { blockInput } from "./block-input"

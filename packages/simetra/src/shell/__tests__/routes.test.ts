@@ -28,6 +28,7 @@ import {
   testCatalog,
 } from "../../data/store/testing/test-runtime"
 import {
+  SECTION_ID,
   catalogEntry,
   catalogEntryAttribute,
   catalogEntrySection,
@@ -297,6 +298,58 @@ describe("entityCardRoute", () => {
       "error"
     )
   })
+
+  // Таблиці картки мають стати одразу з вибраними колонками.
+  it.each<[string, string, boolean]>([
+    ["card", `/tasks/${key(2)}`, true],
+    ["new record", "/tasks/new", true],
+    ["card without sections", `/tasks/${key(2)}`, false],
+    ["new record without sections", "/tasks/new", false],
+  ])(
+    "the choice of the sections is read by the loader, not by the host: %s",
+    async (_, initial, withSections) => {
+      const { rights, ...documents } = documentsEntry(await documentsCatalog())
+      expect(rights).toBeDefined()
+      const entry = withSections
+        ? taskEntry
+        : { ...taskEntry, tabularSections: [] }
+      const { app, fake, holder } = harness({
+        objects: [entry, org, documents],
+      })
+      fake.insert(OBJECT, {
+        ref: key(500),
+        description: "cardVariant",
+        documentKind: "cardVariant",
+        target: taskEntry.id,
+        sharing: "personal",
+        deletionMark: false,
+        createdAt: "2031-01-01T00:00:00Z",
+        updatedAt: "2031-01-01T00:00:00Z",
+        body: {
+          kind: "cardVariant",
+          format: 1,
+          sections: { [SECTION_ID]: { widths: { a: 120 } } },
+        },
+      })
+      const { router, element } = memoryRouter({
+        app,
+        data: holder,
+        selectedScope: { org: S },
+        initial,
+        routes: (root) => [
+          route(root, "/tasks/new", entityNewRoute(app.object(task))),
+          route(root, "/tasks/$id", entityCardRoute(app.object(task))),
+        ],
+      })
+      await router.load()
+      const loaded = readsOf(fake, OBJECT).length
+      expect(loaded > 0).toBe(withSections)
+      const { container } = render(element)
+      await flush()
+      expect(container.querySelector('[data-region="card"]')).not.toBeNull()
+      expect(readsOf(fake, OBJECT)).toHaveLength(loaded)
+    }
+  )
 
   const offline = () => Promise.reject(new Error("offline"))
   it.each<[string, () => Promise<void>, boolean, string]>([
