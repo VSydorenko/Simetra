@@ -11,6 +11,7 @@ import {
 import { ApplyDbError, type ApplyDatabase } from "../port"
 import type { DbConnection } from "../../engine"
 import type { PlanStep } from "../steps"
+import { tableKey } from "../table-key"
 
 /**
  * Які рядки регістра план лічить на цілі, а які лише раннер перед обмеженням
@@ -196,6 +197,18 @@ describe("what the plan counts and what it leaves to the runner", () => {
       expect(registerRefusal(check, 2).params).toMatchObject({
         detail: "subordinate",
       })
+  })
+
+  it("a table of a group is judged by the row check, and the guards stay", () => {
+    expect(split({ judged: new Set([tableKey("app", "price")]) })).toEqual({
+      guarded: BOTH,
+      counted: [],
+    })
+    // Інша таблиця групи цього регістра не звільняє
+    expect(split({ judged: new Set([tableKey("app", "other")]) })).toEqual({
+      guarded: BOTH,
+      counted: BOTH,
+    })
   })
 
   it("a table the plan creates has no records", () => {

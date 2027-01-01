@@ -557,6 +557,8 @@ async function backfillChecks(p: {
   folders: readonly FolderContract[]
   registers: readonly RegisterKeyContract[]
   names: TargetNames
+  /** `RegisterTarget.judged`. */
+  judged?: ReadonlySet<string>
 }): Promise<
   | { ok: true; steps: PlanStep[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
@@ -568,6 +570,7 @@ async function backfillChecks(p: {
       live: p.live,
       desired: p.desired,
       names: p.names,
+      ...(p.judged === undefined ? {} : { judged: p.judged }),
     }
   )
   const registers = await registerRefusals(p.reader, p.target, countable)
@@ -1500,6 +1503,7 @@ export async function buildPlan(
     folders: model.folders,
     registers: registerKeyContracts(model),
     names,
+    ...(move === undefined ? {} : { judged: groupWrites(move).tables }),
   })
   if (!checked.ok) return refused([...diagnostics, ...checked.diagnostics])
   const planSteps = [...groupSteps, ...checked.steps]

@@ -635,6 +635,10 @@ describe("planBackfills", () => {
     expect(
       run({ promotion: unit }).refusals.map((d) => d.params.detail)
     ).toEqual(["promotion"])
+    // Таблицю групи судить звірка рядків: ні відмови, ні заповнення
+    const group = run({ promotion: { ...unit, rowsJudged: true } })
+    expect(group.refusals).toEqual([])
+    expect(group.actions).toEqual(run({ promotion }).actions)
   })
 
   it("refuses one default for several NULL of a unique column", () => {

@@ -100,6 +100,7 @@ export const groupWrites = (move: GroupMove) => ({
       ].map((c) => JSON.stringify([t.schema, t.to, c.column]))
     )
   ),
+  rowsJudged: true as const,
 })
 
 /**

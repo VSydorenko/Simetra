@@ -90,6 +90,12 @@ export interface BackfillInput {
   promotion?: {
     tables: ReadonlySet<string>
     dataColumns: ReadonlySet<string>
+    /**
+     * Порожнє в обов'язкових колонках цих таблиць називає звірка рядків
+     * (спека промоції §8.2): відмова плану спинила б його на першій ваді, і
+     * одного списку не було б. Заповнення для них однаково немає.
+     */
+    rowsJudged?: true
   }
 }
 
@@ -1203,6 +1209,11 @@ export function planBackfills(
     const { target } = site
     const rows = rowsOf(target)
     if (rows === 0) continue
+    const promoted =
+      p.promotion?.tables.has(
+        tableKey(target.table.schema, target.table.name)
+      ) === true
+    if (promoted && p.promotion?.rowsJudged === true) continue
     const params = {
       table: qualified(target.table),
       column: quoteIdent(target.column),
@@ -1232,11 +1243,7 @@ export function planBackfills(
     }
     // Таблицю одиниці звіряє доказ збереження: заповнення дало б
     // `apply.preservation-failed`, тож це межа
-    if (
-      p.promotion?.tables.has(
-        tableKey(target.table.schema, target.table.name)
-      ) === true
-    ) {
+    if (promoted) {
       refusals.push(
         refusal("plan.not-null-violation", { ...params, detail: "promotion" })
       )
