@@ -2482,6 +2482,34 @@ describe("platformReplacements", () => {
       expect(adopted(def)).toEqual([])
     })
 
+    // Визначення — як їх друкує `pg_get_constraintdef`. Приведення літерала,
+    // крім `text` і `varchar` без довжини, — не перелік міток (#1568); вихід
+    // розробника — порівнювати `status::text`
+    it.each<[string, string, string[]]>([
+      [
+        "enum literals",
+        "CHECK ((status = ANY (ARRAY['a'::app.status, 'b'::app.status])))",
+        ["plan.platform-replacement-missing"],
+      ],
+      [
+        "bpchar literals",
+        "CHECK ((status = ANY (ARRAY['a'::bpchar, 'b'::bpchar])))",
+        ["plan.platform-replacement-missing"],
+      ],
+      [
+        "a varchar(20) column",
+        "CHECK (((status)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])))",
+        [],
+      ],
+      [
+        "the column cast to text",
+        "CHECK (((status)::text = ANY (ARRAY['a'::text, 'b'::text])))",
+        [],
+      ],
+    ])("judges the value list with %s", (_, def, codes) => {
+      expect(adopted(def).map((d) => d.code)).toEqual(codes)
+    })
+
     it("refuses the value list when the mapped column is no such Ref", () => {
       const out = adopted(
         "CHECK ((status = ANY (ARRAY['a'::text, 'b'::text])))",
