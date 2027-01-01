@@ -287,7 +287,7 @@ describe("колонки табличної частини", () => {
     expect(o.columns()).toEqual(["due", "good"])
   })
 
-  it("схована колонка з причиною стоїть у кінці й бере фокус, доки її правлять; у вибір не йде", async () => {
+  it("схована колонка з причиною стоїть у кінці й бере фокус, доки її правлять", async () => {
     const o = await open(chosen(["due", "good"]))
     await fill([{ good: "a", price: 1 }])
     type(o, "title", "t")
@@ -301,10 +301,23 @@ describe("колонки табличної частини", () => {
     )
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(focused()).toBe(o.at(0, "price"))
-    const { switchOf } = await o.form()
-    expect(switchOf("price").checked).toBe(false)
     act(() => o.at(0, "good").focus())
     expect(o.columns()).toEqual(["due", "good"])
+  })
+
+  it("зміна складу, доки відмова відкрита, схованої колонки не вмикає", async () => {
+    const o = await open(chosen(["due", "good"]))
+    await fill([{ good: "a", price: 1 }])
+    type(o, "title", "t")
+    o.server.refuse(refusal("lines.0.price"))
+    await save(o)
+    const { switchOf } = await o.form()
+    expect(switchOf("price").checked).toBe(false)
+    act(() => void fireEvent.click(switchOf("qty")))
+    expect(o.columns()).toEqual(["due", "good", "qty", "price"])
+    act(() => void fireEvent.keyDown(switchOf("qty"), { key: "Escape" }))
+    await flush()
+    expect(o.stored()).toEqual([chosen(["due", "good", "qty"])])
   })
 
   it("помилка клітинки теж лишає колонку, яку ховають", async () => {
