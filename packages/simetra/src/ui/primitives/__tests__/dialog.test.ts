@@ -303,6 +303,26 @@ describe("a wide panel", () => {
     pressEscape()
     expect(onClose).toHaveBeenCalledTimes(times)
   })
+
+  it.each([
+    ["beside the page: its search takes the focus", false, "search of it"],
+    ["over the whole phone: the window takes the focus", true, "Record"],
+  ] as const)("%s", async (_, isPhone, focused) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: isPhone }))
+    render(
+      createElement(
+        Dialog,
+        {
+          ...{ label: "Record", view: "panel", isWide: true },
+          ...{ startsWithInput: true, onClose() {} },
+        },
+        createElement("input", { "aria-label": "search of it" })
+      )
+    )
+    vi.unstubAllGlobals()
+    await settleFocus()
+    expect(document.activeElement).toBe(screen.getByLabelText(focused))
+  })
 })
 
 describe("Question", () => {

@@ -132,7 +132,7 @@ export interface DialogProps {
   /**
    * A `panel` wide enough for two columns. On a phone it takes the whole screen:
    * nothing beside it is seen, so it keeps the focus and every `Esc`. Without
-   * motion: an input of its own takes the focus at once.
+   * motion: it takes the focus at once.
    */
   isWide?: boolean | undefined
   /**
@@ -150,7 +150,10 @@ export interface DialogProps {
    * what had it before; `false` — the focus stays where it is.
    */
   finalFocus?: ((this: void) => HTMLElement | null | false) | undefined
-  /** The first input takes the focus instead of the window: a search starts it. */
+  /**
+   * The first input takes the focus instead of the window: a search starts it.
+   * Not in a wide panel over a whole phone screen: there the window keeps it.
+   */
   startsWithInput?: boolean | undefined
   /** Actions of the header, before «Close»: icon buttons, square as it is. */
   actions?: ReactNode
@@ -242,9 +245,11 @@ export function Dialog(props: DialogProps): ReactElement {
           className: `simetra-dialog simetra-dialog--${view}`,
           ref: popup,
           "aria-label": label,
-          // Після дотику Base UI сам фокусував би вікно, а не поле.
+          // Після дотику Base UI сам фокусував би вікно, а не поле. На весь
+          // екран телефона фокус лишається вікну: поле відкрило б клавіатуру, а
+          // та сховала б половину вікна.
           initialFocus:
-            view === "top" || props.startsWithInput === true
+            !fills && (view === "top" || props.startsWithInput === true)
               ? () => popup.current?.querySelector("input") ?? null
               : popup,
           finalFocus:
