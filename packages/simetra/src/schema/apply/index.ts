@@ -139,6 +139,7 @@ export {
   groupMoveSteps,
   readLiveColumns,
   type ColumnReleases,
+  type ComputedColumn,
   type DeferredColumn,
   type GroupDescription,
   type GroupJoin,
@@ -147,11 +148,24 @@ export {
   type GroupMoveResult,
   type GroupTable,
   type GroupTableDescription,
+  type GroupTableJoin,
   type IdentityOptions,
   type LiveColumn,
   type LiveColumns,
   type OwnerScope,
+  type OwnType,
 } from "./group-move"
+export {
+  futureRows,
+  groupRows,
+  ROW_CHECK_KINDS,
+  withOwnTypes,
+  type FutureRows,
+  type GroupRows,
+  type GroupRowsInput,
+  type RowCheck,
+  type RowFinding,
+} from "./group-rows"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"
 export {
   BACKFILL_SETTINGS,

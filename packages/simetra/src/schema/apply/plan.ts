@@ -95,6 +95,7 @@ import {
   type GroupStart,
 } from "./group-plan"
 import { groupStepSettings, type GroupDescription } from "./group-move"
+import { groupRows, type GroupRows } from "./group-rows"
 import { withLocalSettings } from "./settings"
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
@@ -1611,6 +1612,18 @@ export async function buildPlan(
   if (hasError(checkDiagnostics))
     return refused([...diagnostics, ...checkDiagnostics])
   const { preamble } = source.enginePlan
+  // 7в. Звірка рядків групи (спека промоції §8.2): лише запити, рядків план не
+  // читає
+  const rowChecks =
+    move === undefined
+      ? null
+      : groupRows({
+          move,
+          live: live.extracted.model,
+          desired: target.extracted.model,
+          model,
+          parse,
+        })
 
   // 8–10. Доказ на копії. План доказу несе той самий дрейф, тож дозволи
   // `requiredPermissions` йому відповідають
@@ -1620,6 +1633,7 @@ export async function buildPlan(
     desired: target,
     model,
     typeChanges: guarded.changes,
+    rows: rowChecks,
     plan: {
       fromHash,
       toHash: model.hash,
@@ -1677,6 +1691,7 @@ export async function buildPlan(
     desiredInvalid: target.desiredInvalid,
     promotion: null,
     group: move ?? null,
+    groupRows: rowChecks,
     hostCompatibility: hosts,
     resultCatalog: proof.resultCatalog,
   })
@@ -2333,6 +2348,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desired: target,
     model: c.model,
     typeChanges: [],
+    rows: null,
     plan: {
       fromHash: c.fromHash,
       toHash: c.model.hash,
@@ -2387,6 +2403,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desiredInvalid: target.desiredInvalid,
     promotion: section,
     group: null,
+    groupRows: null,
     hostCompatibility: c.hostCompatibility,
     resultCatalog: proof.resultCatalog,
   })
@@ -3015,6 +3032,8 @@ async function prove(
     model: CompiledModel
     /** Зміни типу колонок плану: їхні відмови видно лише на базі. */
     typeChanges: readonly TypeChange[]
+    /** Звірка рядків групи; без групи її немає. */
+    rows: GroupRows | null
     plan: ExecutablePlan
   }
 ): Promise<ProofResult> {
@@ -3035,6 +3054,12 @@ async function prove(
           ? []
           : await typeChangeProof(dbs.scratch, clone, p.typeChanges, p.plan)
       if (blocked.length > 0) return { ok: false, diagnostics: blocked }
+      // Негодящий запит звірки мусить упасти на плані, а не на робочій базі
+      const rows =
+        p.rows === null
+          ? []
+          : await rowCheckProof(dbs.scratch, clone, p.rows, p.plan.steps)
+      if (rows.length > 0) return { ok: false, diagnostics: rows }
 
       const run = await executePlan(dbs.scratch, clone, p.plan, {
         mode: "proof",
@@ -3118,6 +3143,57 @@ async function typeChangeProof(
           "the connection to the copy was lost while checking the column type changes, so the plan could not be proved; nothing was written to the database",
       }),
     ]
+  }
+}
+
+/** Кожен запит звірки рядків групи — на копії, яка ще має старі назви. */
+async function rowCheckProof(
+  scratch: ApplyDatabase,
+  clone: DbConnection,
+  rows: GroupRows,
+  steps: readonly PlanStep[]
+): Promise<EngineDiagnostic[]> {
+  try {
+    await scratch.transaction(clone, "rollback", async (tx) => {
+      const run = async (
+        step: string,
+        data: PlanStep["data"],
+        sql: string
+      ): Promise<void> => {
+        try {
+          await withLocalSettings(tx, groupStepSettings({ data }), () =>
+            tx.query(sql)
+          )
+        } catch (error) {
+          if (!(error instanceof ApplyDbError)) throw error
+          throw new IntentStepFailed(
+            applyDiagnostic("apply.step-failed", "error", {
+              step,
+              sqlstate: error.sqlstate ?? "unknown",
+              error: error.message,
+            })
+          )
+        }
+      }
+      // Обчислення по одному рядку займає ті самі назви тимчасових таблиць
+      await tx.query("SAVEPOINT simetra_by_row")
+      for (const sql of rows.byRow) await run("group rows", "compute", sql)
+      await tx.query("ROLLBACK TO SAVEPOINT simetra_by_row")
+      for (const s of steps)
+        if (s.data === "compute") await run(s.id, s.data, s.sql)
+      for (const c of rows.checks)
+        for (const sql of c.rest === null ? [c.sql] : [c.sql, c.rest])
+          await run(
+            `row check ${c.kind} of ${c.table.schema}.${c.table.name} (${c.columns.join(", ")})`,
+            c.data,
+            sql
+          )
+    })
+    return []
+  } catch (error) {
+    if (error instanceof IntentStepFailed) return [error.diagnostic]
+    if (error instanceof ApplyConnectionLost) return [cloneLost()]
+    throw error
   }
 }
 

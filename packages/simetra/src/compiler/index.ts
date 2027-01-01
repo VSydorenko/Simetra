@@ -93,6 +93,7 @@ export {
   authorTriggerName,
   authorUpdateTriggerName,
 } from "./author-units"
+export { dollarTag } from "./movement-functions"
 export { folderLinesNames, hierarchyNames } from "./hierarchy-units"
 export { languageStateNames } from "./language-state-units"
 export {
@@ -107,6 +108,7 @@ export {
 export {
   NUMBERS_TABLE,
   REGISTRY_LIST,
+  numberExhausts,
   numeratorSeed,
   registryDelete,
   registryInsert,
@@ -184,7 +186,13 @@ export type {
   RangeVar,
 } from "libpg-query"
 export { mainTableOf, qualified } from "./contracts"
-export { folderCheckName, kindKeyColumns, type KindKey } from "./stages/model"
+export {
+  folderCheckName,
+  kindKeyColumns,
+  requiredCheckNames,
+  sqlLiteral,
+  type KindKey,
+} from "./stages/model"
 export { roleTableJoin, sourceConditions } from "./rights/functions"
 export { rightsDomainRows } from "./rights/functions"
 export { rightsGuardNames } from "./rights/guard-names"

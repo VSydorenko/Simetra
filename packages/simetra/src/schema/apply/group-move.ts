@@ -1,5 +1,6 @@
 import {
   findStyleFreeColumn,
+  sqlLiteral,
   type Node,
   type SqlParser,
 } from "simetra/compiler"
@@ -84,10 +85,39 @@ export interface GroupTable {
   kept: { from: string; to: string }[]
   deferred: DeferredColumn[]
   /** Нові колонки, значення яких обчислено у старих назвах. */
-  computed: { column: string; type: string; expression: string }[]
-  joins: GroupJoin[]
+  computed: ComputedColumn[]
+  joins: GroupTableJoin[]
   /** Скоуп рядка ТЧ: береться з нового рядка власника під час запису. */
   ownerScope?: OwnerScope
+}
+
+export interface ComputedColumn {
+  column: string
+  type: string
+  expression: string
+  /** Номер рядка ТЧ: значення залежить від інших рядків таблиці. */
+  overRows?: true
+  /** Немає — приведення до типу реквізиту нічого втратити не може. */
+  own?: OwnType
+}
+
+/**
+ * Власний тип виразу (спека промоції §8.2, «Втрата»): базовий, без домену й
+ * довжини, бо домен чи `character` без довжини самі обрізали б значення.
+ */
+export interface OwnType {
+  type: string
+  /**
+   * Чим порівняти значення, приведене до типу реквізиту, з виразом: `value` —
+   * рівністю власного типу; `text` — текстом, коли рівності тип не має;
+   * `cast` — текстом без повернення у власний тип, коли такого приведення немає.
+   */
+  compare: "value" | "text" | "cast"
+}
+
+/** З'єднання й реквізити, чий вираз читає його прямо чи через наступне. */
+export interface GroupTableJoin extends GroupJoin {
+  readers: string[]
 }
 
 export interface OwnerScope {
@@ -187,13 +217,13 @@ export type GroupMoveResult =
 const byCodeUnit = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0
 
-const qualified = (schema: string, name: string): string =>
+export const qualified = (schema: string, name: string): string =>
   `${quoteIdent(schema)}.${quoteIdent(name)}`
 
 /** Перевод рядка, щоб коментар `--` у виразі не ковтнув решти оператора. */
-const wrapped = (expression: string): string => `(\n${expression}\n)`
+export const wrapped = (expression: string): string => `(\n${expression}\n)`
 
-const sameList = (a: readonly string[], b: readonly string[]): boolean =>
+export const sameList = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i])
 
 const NAME_BYTES = 63
@@ -225,12 +255,16 @@ interface ExpressionReads {
   bare?: string
   /** Колонки своєї таблиці, які вираз читає. */
   columns: Set<string>
+  /** Псевдоніми з'єднань, які вираз читає прямо. */
+  aliases: Set<string>
 }
 
-/** Що вираз бере зі своєї таблиці: голу колонку чи читання всередині. */
+/** Що вираз бере зі своєї таблиці й зі з'єднань. */
 function expressionReads(
   expression: string,
   table: { name: string; columns: ReadonlySet<string> },
+  /** Псевдонім → колонки його таблиці. */
+  joined: ReadonlyMap<string, ReadonlySet<string>>,
   parse: SqlParser
 ): ExpressionReads {
   const parsed = parse(`SELECT ${expression}\n`)
@@ -252,12 +286,24 @@ function expressionReads(
       ? [...table.columns]
       : []
   }
+  /** Псевдонім за посиланням; голе чуже ім'я — колонка або рядок джерела. */
+  const aliasOf = (fields: readonly Node[]): string | undefined => {
+    const names = fields.map((f) => ("String" in f ? f.String.sval : undefined))
+    const last = names.at(-1)
+    if (names.length > 1)
+      return [...joined.keys()].find((a) => a === names.at(-2))
+    if (last === undefined || table.columns.has(last)) return undefined
+    return [...joined].find(([a, own]) => a === last || own.has(last))?.[0]
+  }
   const columns = new Set<string>()
+  const aliases = new Set<string>()
   const walk = (node: unknown): void => {
     if (typeof node !== "object" || node === null) return
     if ("ColumnRef" in node) {
       const { fields } = node.ColumnRef as { fields?: Node[] }
       for (const c of referenced(fields ?? [])) columns.add(c)
+      const alias = aliasOf(fields ?? [])
+      if (alias !== undefined) aliases.add(alias)
       return
     }
     for (const value of Object.values(node)) walk(value)
@@ -273,7 +319,7 @@ function expressionReads(
     fields.length <= 2 && last !== undefined && "String" in last
       ? referenced(fields).find((c) => c === last.String.sval)
       : undefined
-  return { ...(bare === undefined ? {} : { bare }), columns }
+  return { ...(bare === undefined ? {} : { bare }), columns, aliases }
 }
 
 const found = <T>(value: T | undefined, what: string): T => {
@@ -505,6 +551,7 @@ export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
         section,
         known: new Set(was.columns.map((c) => c.name)),
         columns: p.columns,
+        sources: p.catalog.tables,
         parse: p.parse,
       }),
     })
@@ -568,6 +615,8 @@ function groupTable(p: {
   /** Колонки моделі до переходу; решту каталогу вже відкладено раніше. */
   known: ReadonlySet<string>
   columns: LiveColumns
+  /** Таблиці вихідного стану: колонки джерел з'єднань. */
+  sources: readonly CatalogTable[]
   parse: SqlParser
 }): GroupTable {
   const { given, live, now, section } = p
@@ -577,8 +626,18 @@ function groupTable(p: {
     name: live.name,
     columns: new Set(live.columns.map((c) => c.name)),
   }
+  const joined = new Map(
+    joins.map((j) => [
+      j.alias,
+      new Set(
+        tableNamed(p.sources, { schema: j.schema, name: j.table })?.columns.map(
+          (c) => c.name
+        )
+      ),
+    ])
+  )
   const reads = (expression: string) =>
-    expressionReads(expression, own, p.parse)
+    expressionReads(expression, own, joined, p.parse)
   const ownColumn = (column: string) =>
     `${quoteIdent(live.name)}.${quoteIdent(column)}`
 
@@ -688,6 +747,7 @@ function groupTable(p: {
           {
             column: section.lineNumber.name,
             type: section.lineNumber.type,
+            overRows: true as const,
             expression: lineNumberSql(
               found(
                 values.find((v) => v.column === section.parent.name),
@@ -706,7 +766,23 @@ function groupTable(p: {
   ]
     .filter((v) => !stays.has(v.column))
     .sort((a, b) => position.get(a.column)! - position.get(b.column)!)
-    .map(({ column, type, expression }) => ({ column, type, expression }))
+    .map(({ column, type, expression, ...rest }): ComputedColumn => ({
+      column,
+      type,
+      expression,
+      ...("overRows" in rest ? { overRows: true } : {}),
+    }))
+  // Наступне з'єднання читає рядок попереднього, тож обхід — з кінця
+  const aliasesOf = new Map(
+    values.map((v) => {
+      const aliases = new Set(v.aliases)
+      for (const j of [...joins].reverse())
+        if (aliases.has(j.alias))
+          for (const o of j.on)
+            for (const a of reads(o.expression).aliases) aliases.add(a)
+      return [v.column, aliases]
+    })
+  )
 
   const keyNow = oldKey.columns.map(
     (c) => kept.find((k) => k.from === c)?.to ?? ""
@@ -727,7 +803,12 @@ function groupTable(p: {
     kept,
     deferred,
     computed,
-    joins,
+    joins: joins.map((j) => ({
+      ...j,
+      readers: computed.flatMap((c) =>
+        aliasesOf.get(c.column)?.has(j.alias) === true ? [c.column] : []
+      ),
+    })),
     ...(section?.scope === undefined ? {} : { ownerScope: section.scope }),
   }
 }
@@ -768,12 +849,19 @@ const lockOf = (t: Pick<GroupTable, "schema" | "from">): LockedTable => ({
   name: t.from,
 })
 
-const fillTable = (n: number): string => quoteIdent(`simetra_fill_${n + 1}`)
+export const fillTable = (n: number): string =>
+  quoteIdent(`simetra_fill_${n + 1}`)
 
-/** Значення таблиці — у старих назвах: ключ `k<n>`, вираз `v<n>`. */
-function computeSql(t: GroupTable, n: number): string {
-  const own = quoteIdent(t.from)
-  const joins = t.joins.map((j) => {
+/** Таблиці групи, значення яких обчислює крок; номер — номер `fillTable`. */
+export const writtenTables = (move: GroupMove): GroupTable[] =>
+  move.tables.filter((t) => t.computed.length > 0)
+
+/** Стара таблиця з рядками з'єднань, у старих назвах. */
+export function rowsWithJoins(
+  t: GroupTable,
+  joined: readonly GroupJoin[]
+): string {
+  const joins = joined.map((j) => {
     const alias = quoteIdent(j.alias)
     const on = j.on.map(
       (o) =>
@@ -783,11 +871,41 @@ function computeSql(t: GroupTable, n: number): string {
     // з'єднання
     return ` LEFT JOIN ${qualified(j.schema, j.table)} AS ${alias} ON ${on.join(" AND ")}`
   })
-  return `CREATE TEMP TABLE ${fillTable(n)} ON COMMIT DROP AS SELECT ${[
-    ...t.key.map((c, i) => `${own}.${quoteIdent(c)} AS k${i + 1}`),
-    ...t.computed.map((c, i) => `${castExpression(c)} AS v${i + 1}`),
-  ].join(", ")} FROM ${qualified(t.schema, t.from)} AS ${own}${joins.join("")}`
+  return `${qualified(t.schema, t.from)} AS ${quoteIdent(t.from)}${joins.join("")}`
 }
+
+/** Ключ з'єднання, якому не знайшлось рядка; решта рядків — `NULL`. */
+export function missingJoin(j: GroupJoin): string {
+  const values = j.on.map((o) => wrapped(o.expression))
+  return `CASE WHEN ${[
+    `${quoteIdent(j.alias)}.${quoteIdent(j.on[0]!.column)} IS NULL`,
+    ...values.map((v) => `${v} IS NOT NULL`),
+  ].join(" AND ")} THEN pg_catalog.jsonb_build_object(${j.on
+    .map((o, i) => `${sqlLiteral(o.column)}, ${values[i]!}`)
+    .join(", ")}) END`
+}
+
+/**
+ * Значення таблиці — у старих назвах: ключ `k<n>`, приведене `v<n>`, а для
+ * звірки рядків (спека промоції §8.2) ще вираз у власному типі `r<n>`, ключ
+ * з'єднання без рядка `j<n>` і `u` — значення, що не вміщаються: їх називає
+ * лише обчислення по одному рядку, бо тут вираз падає.
+ */
+export const valuesSql = (t: GroupTable): string =>
+  `SELECT ${[
+    ...t.key.map(
+      (c, i) => `${quoteIdent(t.from)}.${quoteIdent(c)} AS k${i + 1}`
+    ),
+    ...t.computed.map((c, i) => `${castExpression(c)} AS v${i + 1}`),
+    ...t.computed.flatMap((c, i) =>
+      c.own === undefined ? [] : [`${wrapped(c.expression)} AS r${i + 1}`]
+    ),
+    ...t.joins.map((j, i) => `${missingJoin(j)} AS j${i + 1}`),
+    "NULL::pg_catalog.jsonb AS u",
+  ].join(", ")} FROM ${rowsWithJoins(t, t.joins)}`
+
+export const computeSql = (t: GroupTable, n: number): string =>
+  `CREATE TEMP TABLE ${fillTable(n)} ON COMMIT DROP AS ${valuesSql(t)}`
 
 /** Запис готових значень у нових назвах; рядок знаходить старий ключ. */
 function writeSql(t: GroupTable, n: number): string {
@@ -1077,7 +1195,7 @@ export async function groupMoveSteps(
 ): Promise<Omit<PlanStep, "id">[]> {
   const { tables } = move
   const inGroup = new Set(tables.map((t) => tableKey(t.schema, t.from)))
-  const written = tables.filter((t) => t.computed.length > 0)
+  const written = writtenTables(move)
   const rules = await tx.query<Rule>(RULES_SQL, [
     JSON.stringify(tables.map(lockOf)),
   ])

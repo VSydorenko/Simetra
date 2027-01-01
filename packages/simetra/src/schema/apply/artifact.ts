@@ -28,6 +28,7 @@ import { DRIFT_REASONS, type DriftReport } from "./drift"
 import { FINGERPRINT_SECTIONS, type CatalogFingerprint } from "./fingerprint"
 import { PLPGSQL_CHECK_MODES, type PlpgsqlCheckMode } from "./function-checks"
 import type { GroupMove } from "./group-move"
+import { ROW_CHECK_KINDS, type GroupRows } from "./group-rows"
 import {
   TABLE_LOCK_MODES,
   type ImplicitLock,
@@ -57,12 +58,12 @@ import {
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
  * з тим, що рахує сторож (`count`), кроки переходу групи (`origin: "group"`,
- * ознака `data`) і секцію `group`, хеш змісту `contentHash`, перевірки правила групи `folders` і ключа запису регістра `registers`:
+ * ознака `data`) і секцію `group` зі звіркою її рядків `groupRows`, хеш змісту `contentHash`, перевірки правила групи `folders` і ключа запису регістра `registers`:
  * раннер старішого формату не знав би
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 16
+export const PLAN_FORMAT = 17
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -265,6 +266,11 @@ export interface PlanArtifact {
    */
   group: GroupMove | null
   /**
+   * Звірка рядків групи (спека промоції §8.2); `null` — групи немає. Виведена
+   * з `group` і бажаного каталогу, кількостей не несе, тож поза `contentHash`.
+   */
+  groupRows: GroupRows | null
+  /**
    * Сумісність хостів попереднього застосування з цим планом. Під хешем:
    * оператор погоджує план, бачачи саме цей звіт. Лише показ — план за ним
    * нічого не відмовляє.
@@ -417,6 +423,13 @@ const groupMoveSchema: z.ZodType<GroupMove> = z.strictObject({
           column: z.string(),
           type: z.string(),
           expression: z.string(),
+          overRows: z.literal(true).optional(),
+          own: z
+            .strictObject({
+              type: z.string(),
+              compare: z.enum(["value", "text", "cast"]),
+            })
+            .optional(),
         })
       ),
       joins: z.array(
@@ -427,6 +440,7 @@ const groupMoveSchema: z.ZodType<GroupMove> = z.strictObject({
           on: z.array(
             z.strictObject({ column: z.string(), expression: z.string() })
           ),
+          readers: z.array(z.string()),
         })
       ),
       ownerScope: z
@@ -444,6 +458,25 @@ const groupMoveSchema: z.ZodType<GroupMove> = z.strictObject({
         .optional(),
     })
   ),
+})
+
+const groupRowsSchema: z.ZodType<GroupRows> = z.strictObject({
+  checks: z.array(
+    z.strictObject({
+      kind: z.enum(ROW_CHECK_KINDS),
+      table: z.strictObject({ schema: z.string(), name: z.string() }),
+      columns: z.array(z.string()),
+      rule: z.string().optional(),
+      period: z
+        .strictObject({ periodicity: z.string(), timezone: z.string() })
+        .optional(),
+      length: z.number().int().optional(),
+      data: z.enum(["compute", "write"]),
+      sql: z.string(),
+      rest: z.string().nullable(),
+    })
+  ),
+  byRow: z.array(z.string()),
 })
 
 const fingerprintSchema = z.strictObject({
@@ -674,6 +707,7 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   desiredInvalid: z.array(z.string()),
   promotion: promotionSectionSchema.nullable(),
   group: groupMoveSchema.nullable(),
+  groupRows: groupRowsSchema.nullable(),
   hostCompatibility: z.discriminatedUnion("status", [
     z.strictObject({ status: z.literal("compatible") }),
     z.strictObject({

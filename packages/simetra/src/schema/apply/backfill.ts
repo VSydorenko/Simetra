@@ -1003,7 +1003,7 @@ function columnRefs(node: unknown, out: string[] = []): string[] {
  * Колонки, які читає вираз (`undefined` — не розбирається): з дерева
  * розбору, а не з тексту.
  */
-function expressionColumns(
+export function expressionColumns(
   expression: string,
   parse: SqlParser
 ): string[] | undefined {
