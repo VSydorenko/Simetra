@@ -49,16 +49,27 @@ describe("ширина колонки", () => {
   it("редактор дати ширший за її показ; числа — ні, а вибрану ширину не міняє", () => {
     const moment = column("moment", "a7", { type: "DateTime" })
     const edited = new Set(["day", "moment", "sum"])
-    expect(columnVariables([day, moment, sum], {}, undefined, edited)).toEqual({
+    expect(
+      columnVariables([day, moment, sum], {}, undefined, { edited })
+    ).toEqual({
       "--column-width-day":
         "calc(var(--spacing-column-date) + var(--spacing-column-editor))",
       "--column-width-moment":
         "calc(var(--spacing-column-moment) + var(--spacing-column-editor))",
       "--column-width-sum": "var(--spacing-column-number)",
     })
-    expect(columnVariables([day], { a5: 90 }, undefined, edited)).toEqual({
+    expect(columnVariables([day], { a5: 90 }, undefined, { edited })).toEqual({
       "--column-width-day": "90px",
     })
+  })
+
+  it("ширину головної колонки може дати таблиця, але не числу", () => {
+    const variables = (lead: typeof title) =>
+      Object.values(
+        columnVariables([lead], {}, lead, { leadWidth: "var(--own)" })
+      )
+    expect(variables(title)).toEqual(["var(--own)"])
+    expect(variables(sum)).toEqual(["var(--spacing-column-number)"])
   })
 
   it("посилання не в головній колонці лишається звичайним", () => {

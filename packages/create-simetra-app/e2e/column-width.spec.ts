@@ -384,6 +384,8 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
       app,
       contextWithCookie(browser, app, app.users.b.cookie),
       async (page) => {
+        // Колонки частини вужчі за колонки списку, тож і вікно вужче, але ще з шапкою
+        await page.setViewportSize({ width: 940, height: 800 })
         const url = `${app.origin}/goods-issues/${issue}`
         await open(page, url)
         const save = page.getByRole("button", { name: "Save", exact: true })

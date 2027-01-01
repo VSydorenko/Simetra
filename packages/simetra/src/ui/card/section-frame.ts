@@ -331,12 +331,10 @@ export function SectionTable(props: {
         "colgroup",
         {
           ref: holder,
-          style: columnVariables(
-            shown,
-            widths,
-            lead,
-            editable
-          ) as CSSProperties,
+          style: columnVariables(shown, widths, lead, {
+            edited: editable,
+            leadWidth: "var(--spacing-column-lead-section)",
+          }) as CSSProperties,
         },
         entry === true
           ? fixedColumn(

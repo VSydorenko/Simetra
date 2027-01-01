@@ -233,6 +233,12 @@ describe("колонки табличної частини", () => {
     expect(o.server.sent()).toMatchObject([[{ good: "a", qty: 7 }]])
   })
 
+  it("головна колонка частини вужча за головну колонку списку", async () => {
+    const o = await open()
+    await fill([{ good: "g" }])
+    expect(o.variable("good")).toBe("var(--spacing-column-lead-section)")
+  })
+
   it("картка без введення показує ті самі колонки", async () => {
     const o = await open(chosen(["price", "good"]), {
       stored: [{ ref: key(11), lineNumber: 1, good: "a", qty: 1, price: 2 }],
