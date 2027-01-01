@@ -1,4 +1,4 @@
-import type { SqlParser } from "simetra/compiler"
+import { reparsedPrint, type SqlParser } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
 import type { LockedTable } from "../../engine"
 import type { ApplyTransaction } from "../port"
@@ -145,7 +145,11 @@ export async function readEquivalenceObjects(
       schema,
       table,
       name,
-      key: JSON.stringify(parts),
+      // Копія й тінь — різні бази: друк приведення над масивом зводиться
+      // до однієї форми в обох (`reparsedPrint`)
+      key: JSON.stringify(parts, (_, part: unknown) =>
+        typeof part === "string" ? reparsedPrint(part) : part
+      ),
       valid,
     }
   })

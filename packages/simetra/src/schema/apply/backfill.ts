@@ -1,5 +1,6 @@
 import type { Node } from "libpg-query"
 import {
+  reparsedPrint,
   folderCheckName,
   platformTriggers,
   unitIdentity,
@@ -2094,7 +2095,8 @@ where n.nspname = $1 and c.relname = $2 and not t.tgisinternal
  * функція тригера кваліфікована схемою, як у бажаній моделі, з якою
  * `isPlatformTrigger` порівнює дерево. Під шляхом сесії функція зі схеми
  * шляху друкувалася б без схеми, і платформний тригер став би тригером
- * користувача.
+ * користувача. Приведення над масивом — у формі бажаної моделі
+ * (`reparsedPrint`): на цілі `WHEN` міг лишитися в першому друку.
  */
 export async function readLiveTriggers(
   tx: ApplyTransaction,
@@ -2109,7 +2111,9 @@ export async function readLiveTriggers(
         [table.schema, table.name]
       )
   )
-  return rows.map((r) => ({ ...r })).sort((a, b) => byCodeUnit(a.name, b.name))
+  return rows
+    .map((r) => ({ ...r, definition: reparsedPrint(r.definition) }))
+    .sort((a, b) => byCodeUnit(a.name, b.name))
 }
 
 const firing = (t: LiveTrigger): t is LiveTrigger & { enabled: "O" | "A" } =>

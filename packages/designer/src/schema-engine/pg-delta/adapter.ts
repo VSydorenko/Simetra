@@ -61,6 +61,7 @@ import {
 } from "./template-shadow"
 import { closeSavepoint, savepointPool } from "../savepoint-pool"
 import { readRoutineVolatility } from "../routine-volatility"
+import { withReparsedPrints } from "./reparsed-prints"
 import { withColumnOrder } from "./column-order"
 import { mapModel } from "./map-model"
 import type { MappingIssue } from "./map-tables"
@@ -464,15 +465,16 @@ async function extractFrom(
     redactSecrets: REDACT_SECRETS,
   })
   const result = await profile.extract(pool, { redactSecrets: REDACT_SECRETS })
-  const planOptions = planOptionsOf(profile.planOptions, result.factBase)
+  const factBase = withReparsedPrints(result.factBase)
+  const planOptions = planOptionsOf(profile.planOptions, factBase)
   const view = resolveView(
-    result.factBase,
+    factBase,
     planOptions.policy,
     planOptions.capability,
     planOptions.baseline
   )
   const { model, issues } = mapModel(view, {
-    produced: producedBy(result.factBase, view, planOptions),
+    produced: producedBy(factBase, view, planOptions),
     parse: await loadSqlParser(),
     defaults: aclDefaultsOf(view, await currentRole(pool)),
     extensionComments: await readExtensionComments(pool),
@@ -483,11 +485,7 @@ async function extractFrom(
   )
   return {
     model,
-    catalog: new PgDeltaCatalog(
-      result.factBase,
-      planOptions,
-      scopeKeyOf(scope)
-    ),
+    catalog: new PgDeltaCatalog(factBase, planOptions, scopeKeyOf(scope)),
     diagnostics: [
       ...toEngineDiagnostics(
         result.diagnostics,

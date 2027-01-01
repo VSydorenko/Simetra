@@ -645,11 +645,14 @@ function fakeDb(script: Script = {}) {
                                             : []
                                           : sql.includes("encode(sha256")
                                             ? [
-                                                stepsRan
-                                                  ? (script.resultSections ??
-                                                    DESIRED.sections)
-                                                  : (script.targetSections ??
-                                                    TARGET.sections),
+                                                {
+                                                  ...(stepsRan
+                                                    ? (script.resultSections ??
+                                                      DESIRED.sections)
+                                                    : (script.targetSections ??
+                                                      TARGET.sections)),
+                                                  prints: "{}",
+                                                },
                                               ]
                                             : []
           return rows as R[]
