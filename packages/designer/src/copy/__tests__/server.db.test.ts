@@ -262,6 +262,9 @@ describe("a running copy server", () => {
       )
       expect(passage.stalled()).toBe(false)
       const { code } = await server.exec([
+        // Власна межа, щоб без закриття тест упав, а не завис
+        "timeout",
+        "5",
         "pg_dump",
         "-d",
         `host=127.0.0.1 port=${passage.port} user=postgres sslmode=disable`,
