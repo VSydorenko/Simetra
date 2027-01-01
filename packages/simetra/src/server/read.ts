@@ -1073,8 +1073,9 @@ function pagePasses(
   known: KnownVersions | undefined,
   includes: readonly string[]
 ): PagePasses | undefined {
-  const [field, key, ...others] = query.orderBy ?? []
-  if (field === undefined || key === undefined || others.length > 0) return
+  // Ключ не останнім уже відхилено, тож ключ другим — це рівно одне поле перед ним.
+  const [field, key] = query.orderBy ?? []
+  if (field === undefined || key === undefined) return
   if (query.offset !== undefined) return
   if (key.attribute !== object.keyName || key.direction !== field.direction)
     return
