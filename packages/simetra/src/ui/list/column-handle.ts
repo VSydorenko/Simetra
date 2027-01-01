@@ -26,6 +26,8 @@ export interface ColumnHandleProps {
   holder: RefObject<HTMLElement | null>
   /** The width in px the person set; `undefined` — the usual one. */
   width: number | undefined
+  /** A drag starts; what it gives is called when the drag ends, however it does. */
+  onDrag?(): () => void
   /** A drag ended with another width: to be saved at once. */
   onRelease(width: number): void
   /** An arrow key changed the width: to be saved after a pause. */
@@ -129,6 +131,7 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
     window.addEventListener("keydown", onEscape, true)
     document.body.classList.add(DRAGGING_CLASS)
     handle.setAttribute("data-dragging", "")
+    const after = props.onDrag?.()
     drag.current = {
       pointer: event.pointerId,
       startX: event.clientX,
@@ -142,6 +145,7 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
         window.removeEventListener("keydown", onEscape, true)
         document.body.classList.remove(DRAGGING_CLASS)
         handle.removeAttribute("data-dragging")
+        after?.()
       },
     }
   }

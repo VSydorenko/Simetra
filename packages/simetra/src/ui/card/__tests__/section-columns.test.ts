@@ -199,6 +199,19 @@ const refusal = (...paths: readonly string[]) => ({
 })
 const focused = () => document.activeElement as HTMLElement
 
+/** Події миші на ручці: `PointerEvent` у jsdom немає. */
+const pointerOn =
+  (handle: () => HTMLElement) => (kind: string, clientX: number) => {
+    const event = new MouseEvent(kind, {
+      ...{ bubbles: true, cancelable: true, clientX },
+    })
+    Object.defineProperties(event, {
+      pointerId: { value: 1 },
+      isPrimary: { value: true },
+    })
+    act(() => void handle().dispatchEvent(event))
+  }
+
 describe("колонки табличної частини", () => {
   it("склад, порядок і ширину дає вибір; схована колонка тримає своє й пишеться", async () => {
     const o = await open(chosen(["due", "good"], { [idOf("good")]: 90 }))
@@ -236,16 +249,7 @@ describe("колонки табличної частини", () => {
       frames.push(run)
     )
     vi.stubGlobal("cancelAnimationFrame", () => {})
-    const pointer = (kind: string, clientX: number) => {
-      const event = new MouseEvent(kind, {
-        ...{ bubbles: true, cancelable: true, clientX },
-      })
-      Object.defineProperties(event, {
-        pointerId: { value: 1 },
-        isPrimary: { value: true },
-      })
-      act(() => void o.handle("qty").dispatchEvent(event))
-    }
+    const pointer = pointerOn(() => o.handle("qty"))
     drawn.length = 0
     commits.mockClear()
     pointer("pointerdown", 100)
@@ -270,6 +274,37 @@ describe("колонки табличної частини", () => {
     expect(new Set(drawn.map((name) => name.split(".")[1]))).toEqual(
       new Set([o.rows()[7]!.dataset.lineKey])
     )
+  })
+
+  it("на час руху далекі рядки не займають кадру, а їхнє місце лишається", async () => {
+    const o = await open()
+    await fill(Array.from({ length: 50 }, () => ({ good: "g" })))
+    vi.stubGlobal("innerHeight", 500)
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const at = o.rows().indexOf(this)
+        return at === -1
+          ? new DOMRect(0, 0, 800, 2000)
+          : new DOMRect(0, at * 40)
+      }
+    )
+    const hidden = () =>
+      o.rows().filter((row) => row.style.display === "none").length
+    const pointer = pointerOn(() => o.handle("qty"))
+    for (const leave of [
+      () => pointer("pointerup", 140),
+      () => pointer("pointercancel", 140),
+    ]) {
+      pointer("pointerdown", 100)
+      // Два екрани — 1000 px: рядки 0–25 лишаються
+      expect(hidden()).toBe(24)
+      expect(o.rows()[25]!.style.display).toBe("")
+      expect(o.table()!.style.marginBlockEnd).toBe("960px")
+      leave()
+      expect(hidden()).toBe(0)
+      expect(o.table()!.style.marginBlockEnd).toBe("")
+    }
+    await flush()
   })
 
   it("обов'язкову колонку не сховати: перемикач каже чому, а старий вибір її не ховає", async () => {

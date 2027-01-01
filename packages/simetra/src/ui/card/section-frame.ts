@@ -38,6 +38,7 @@ import { Skeleton } from "../primitives/skeleton"
 import { useDocumentFields } from "../settings/settings-documents"
 import { MarkText, type LineMark } from "./line-marks"
 import type { SectionColumns } from "./section-columns"
+import { holdFarLines } from "./section-drag"
 import { fitSectionColumn } from "./section-fit"
 
 /*
@@ -404,6 +405,7 @@ export function SectionTable(props: {
                     name,
                     holder,
                     width: widths[id],
+                    onDrag: () => holdFarLines(table.current!),
                     onRelease: (width) => setWidths({ [id]: width }, "now"),
                     onStep: (width) =>
                       setWidths({ [id]: width }, "after-pause"),
