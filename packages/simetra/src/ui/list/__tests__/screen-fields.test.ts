@@ -417,16 +417,27 @@ describe("a press of the mouse is no other than `Tab`", () => {
     await o.pause()
     expect(o.replaced).toEqual([false, false, false])
   })
+
+  it("so is «Reset filter» over the table beside the open window", async () => {
+    const o = await start({ fields: [NAME] })
+    await o.open()
+    await o.type("name", "bolt")
+    await o.pause()
+    await o.press(o.table().querySelector('[data-action="reset-filter"]')!)
+    await o.type("name", "nut")
+    await o.pause()
+    expect(o.replaced).toEqual([false, false, false])
+  })
 })
 
 describe("a list of marks", () => {
   it("the marked ones first; a mark acts at once, and the list stays with its rows in place", async () => {
     const o = await start({
       fields: [STATUS],
-      filter: { status: { in: ["Closed"] } },
+      filter: { status: { in: ["Open"] } },
     })
     await o.press(o.value("status"))
-    expect(options(o)).toEqual(["*Closed", "Open"])
+    expect(options(o)).toEqual(["*Open", "Closed"])
     expect(inputsIn(o.popup()!)).toEqual([])
     // Пошуку немає: фокус і стрілки — у самому переліку.
     expect(focused().getAttribute("role")).toBe("listbox")
@@ -436,18 +447,18 @@ describe("a list of marks", () => {
       document.getElementById(
         focused().getAttribute("aria-activedescendant") ?? ""
       )?.textContent
-    expect(active()).toBe("Open")
+    expect(active()).toBe("Closed")
     await key(" ")
-    expect(o.latest()).toEqual({ status: { in: ["Closed", "Open"] } })
-    await o.press(option(o, "Closed"))
-    expect(o.latest()).toEqual({ status: { in: ["Open"] } })
-    expect(options(o)).toEqual(["Closed", "*Open"])
+    expect(o.latest()).toEqual({ status: { in: ["Open", "Closed"] } })
+    await o.press(option(o, "Open"))
+    expect(o.latest()).toEqual({ status: { in: ["Closed"] } })
+    expect(options(o)).toEqual(["Open", "*Closed"])
     await esc()
     expect(o.popup()).toBeUndefined()
     expect(focused()).toBe(o.value("status"))
     await o.press(o.value("status"))
-    expect(options(o)).toEqual(["*Open", "Closed"])
-    await o.press(option(o, "Open"))
+    expect(options(o)).toEqual(["*Closed", "Open"])
+    await o.press(option(o, "Closed"))
     expect(o.latest()).toEqual({})
   })
 
