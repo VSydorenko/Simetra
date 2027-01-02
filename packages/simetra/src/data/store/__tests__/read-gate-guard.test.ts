@@ -952,10 +952,7 @@ const PLACES: readonly Group[] = [
     inventory: true,
     reason:
       "(i) Продовження польоту: черга запитів перечитування вікна в порядку через посилання судить між запитами токен польоту разом із вікном, з яким почала; нового читання вона не починає",
-    sites: [
-      "writer.ts::readWindowAgain token",
-      "writer.ts::readWindowAgain child-token",
-    ],
+    sites: ["writer.ts::readWindowAgain token"],
   },
   {
     inventory: true,
