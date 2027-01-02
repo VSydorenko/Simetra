@@ -498,6 +498,7 @@ const ruleRefShape = {
 const ruleRefSchema = z.strictObject(ruleRefShape)
 const keyAction = z.enum(["a", "r", "c", "n", "d"])
 const count = z.number().int().nonnegative()
+const overColumns = z.array(z.string()).optional()
 
 const lostRuleSchema: z.ZodType<LostRule> = z.discriminatedUnion(
   "consequence",
@@ -520,17 +521,31 @@ const lostRuleSchema: z.ZodType<LostRule> = z.discriminatedUnion(
       consequence: z.enum(["rowsMayRepeat", "valuesMayRepeat"]),
       exit: z.union([
         z.strictObject({
+          over: overColumns,
           form: z.enum(["unique", "withinOwner"]),
           column: z.string(),
           ignoreCase: z.literal(true).optional(),
           stricter: z.literal(true).optional(),
         }),
         z.strictObject({
+          over: overColumns,
           form: z.enum(["scope", "withinParent"]),
           column: z.string(),
           ignoreCase: z.literal(true).optional(),
         }),
-        z.strictObject({ form: z.literal("none") }),
+        z.strictObject({
+          over: overColumns,
+          form: z.literal("none"),
+          cause: z
+            .union([
+              z.strictObject({
+                reason: z.enum(["untaken", "computed", "otherType"]),
+                column: z.string(),
+              }),
+              z.strictObject({ reason: z.enum(["function", "columns"]) }),
+            ])
+            .optional(),
+        }),
       ]),
     }),
     z.strictObject({

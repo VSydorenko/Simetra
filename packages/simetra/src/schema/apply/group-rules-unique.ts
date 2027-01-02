@@ -184,17 +184,30 @@ function sameEquality(
  * (спека промоції §8.1). Виведено з правила й метаданих, тож на копії й на цілі
  * воно те саме: поле входить до `contentHash`.
  */
-export type UniqueExit =
+export type UniqueExit = {
+  /**
+   * Колонки старого ключа в старих назвах; поля немає, коли це рівно `column`.
+   * Рядок переліку називає їх усі.
+   */
+  over?: string[]
+} &
   /** Рядок зникає; `stricter` — нове правило відхиляє й те, що старе пускало. */
-  | {
-      form: "unique" | "withinOwner"
-      column: string
-      ignoreCase?: true
-      stricter?: true
-    }
-  /** Рядок лишається: ключ має ще носій скоупу чи умову батька. */
-  | { form: "scope" | "withinParent"; column: string; ignoreCase?: true }
-  | { form: "none" }
+  (
+    | {
+        form: "unique" | "withinOwner"
+        column: string
+        ignoreCase?: true
+        stricter?: true
+      }
+    /** Рядок лишається: ключ має ще носій скоупу чи умову батька. */
+    | { form: "scope" | "withinParent"; column: string; ignoreCase?: true }
+    | { form: "none"; cause?: UniqueCause }
+  )
+
+/** Чому жодне `unique` виду не тримає старий ключ, коли план це знає. */
+export type UniqueCause =
+  | { reason: "untaken" | "computed" | "otherType"; column: string }
+  | { reason: "function" | "columns" }
 
 /**
  * Кожну форму компілятора (`addField`) тут судить той самий суд, що й справжнє
@@ -210,8 +223,29 @@ export function uniqueExit(
     schema: s.table.schema,
     table: s.table.to,
   })
-  if (table === undefined || !isObjectTable(table)) return { form: "none" }
   const trees = indexTrees(was.definition, c.parse)
+  const keyColumns = [
+    ...new Set(
+      was.keys.flatMap((k, i) => {
+        const tree = trees.keys[i]
+        return k.column ?? (tree === undefined ? [] : (columnsOf(tree) ?? []))
+      })
+    ),
+  ]
+  const over = (column?: string): Pick<UniqueExit, "over"> =>
+    keyColumns.length === 0 ||
+    (keyColumns.length === 1 && keyColumns[0] === column)
+      ? {}
+      : { over: keyColumns }
+  const none = (): UniqueExit => {
+    const cause = noExitCause(c, s, was, trees)
+    return {
+      form: "none",
+      ...over(),
+      ...(cause === undefined ? {} : { cause }),
+    }
+  }
+  if (table === undefined || !isObjectTable(table)) return none()
   const standard = (name: string): string[] =>
     table.origin.tabularSectionId !== undefined
       ? []
@@ -294,7 +328,33 @@ export function uniqueExit(
     "stricter" in e
       ? 4
       : ["unique", "withinOwner", "scope", "withinParent"].indexOf(e.form)
-  return exits.sort((a, b) => rank(a) - rank(b))[0] ?? { form: "none" }
+  const best = exits.sort((a, b) => rank(a) - rank(b))[0]
+  return best === undefined || best.form === "none"
+    ? none()
+    : { ...best, ...over(best.column) }
+}
+
+/** Перша колонка ключа, яка сама не дає форми; без неї — чи колонок кілька. */
+function noExitCause(
+  c: Court,
+  s: Sides,
+  was: KeyFacts,
+  trees: ReturnType<typeof indexTrees>
+): UniqueCause | undefined {
+  for (const [i, key] of was.keys.entries()) {
+    const column = key.column ?? loweredColumn(trees.keys[i])
+    if (column === undefined) return { reason: "function" }
+    const images = bareOf(c, s, column)
+    if (images.length === 0) {
+      const read = s.table.deferred.some(
+        (d) => d.from === column && d.use === "read"
+      )
+      return { reason: read ? "computed" : "untaken", column }
+    }
+    if (images.every((to) => typeChange(c, s, column, to).type === "other"))
+      return { reason: "otherType", column }
+  }
+  return was.keys.length > 1 ? { reason: "columns" } : undefined
 }
 
 const isText = (column: CatalogColumn): boolean =>

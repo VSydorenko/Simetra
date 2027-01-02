@@ -880,8 +880,18 @@ it("judges old rules of every kind against the desired state", async () => {
         f.lost.flatMap((l) => ("exit" in l ? [[l.name, l.exit]] : []))
       ).toEqual([
         ["tariffs_pkey", { form: "unique", column: "code" }],
-        ["goods_lot_key", { form: "none" }],
-        ["k_upper", { form: "none" }],
+        [
+          "goods_lot_key",
+          {
+            form: "none",
+            over: ["lot"],
+            cause: { reason: "otherType", column: "lot" },
+          },
+        ],
+        [
+          "k_upper",
+          { form: "none", over: ["code"], cause: { reason: "function" } },
+        ],
       ])
       expect(
         f.lost.flatMap((l) => ("reaction" in l ? [l.reaction] : []))
