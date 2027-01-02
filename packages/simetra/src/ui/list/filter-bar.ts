@@ -108,7 +108,11 @@ export function FilterBar(props: FilterBarProps): ReactElement {
               "span",
               { className: "simetra-chip__text" },
               `${title}: `,
-              createElement(ConditionText, { column, condition, rowScope })
+              createElement(
+                "span",
+                { className: "simetra-chip__value" },
+                createElement(ConditionText, { column, condition, rowScope })
+              )
             )
           ),
           createElement(

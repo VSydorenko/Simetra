@@ -159,7 +159,8 @@ function RefPicker({
     disabled,
     value: key,
     text: typed ?? label,
-    placeholder: typed === null && words !== "" ? words : hint,
+    placeholder: typed === null && words !== "" ? words : undefined,
+    hint,
     open,
     onOpenChange: (next, by) => {
       // Фокус пішов у вікно цього ж поля: набране чекає на його відповідь.

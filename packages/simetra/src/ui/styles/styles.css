@@ -178,7 +178,7 @@
   }
 
   /* Слова замість назви обраного: поле заповнене й порожнім не виглядає. */
-  .simetra-combobox > .simetra-input::placeholder {
+  .simetra-combobox > .simetra-input[data-filled]::placeholder {
     color: var(--color-text);
   }
 
@@ -1091,11 +1091,17 @@
     align-items: center;
     box-sizing: border-box;
     max-width: 100%;
-    height: calc(var(--spacing) * 5);
+    height: calc(var(--spacing) * 7);
+    padding-inline: var(--spacing);
     border: 1px solid var(--color-line);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-sunken);
     color: var(--color-text);
     font-size: var(--text-xs);
+  }
+
+  .simetra-chip__value {
+    font-weight: var(--font-weight-medium);
   }
 
   .simetra-popover__text,
@@ -1133,16 +1139,8 @@
   .simetra-chip__remove {
     flex: none;
     justify-content: center;
-    width: calc(var(--spacing) * 5);
+    width: calc(var(--spacing) * 6);
     color: var(--color-text-secondary);
-  }
-
-  /* Зона натиску 24 px (спека візуальної мови §5.10), а мітка — 20 */
-  .simetra-popover__text::before,
-  .simetra-chip__remove::before {
-    position: absolute;
-    inset: calc(var(--spacing) * -0.75) 0;
-    content: "";
   }
 
   .simetra-popover__text:hover,
@@ -4964,15 +4962,9 @@
   }
 
   /* Назву поля вже каже картка, «від» і «до» — підказка в полі */
+  .simetra-filter-card__value > .simetra-field > .simetra-field__label,
   .simetra-filter-card__value
-    > :is(
-      .simetra-field,
-      .simetra-condition__items > .simetra-field,
-      .simetra-condition__range > .simetra-field
-    )
-    > .simetra-field__label,
-  .simetra-filter-card__value
-    > .simetra-period
+    > :is(.simetra-condition__items, .simetra-condition__range, .simetra-period)
     > .simetra-field
     > .simetra-field__label {
     position: absolute;
@@ -4990,6 +4982,15 @@
   /* Порожній регіон стоїть для диктора, а місця не займає */
   .simetra-filter-card > .simetra-field__error:empty {
     margin-top: calc(var(--spacing) * -2);
+  }
+
+  .simetra-filter-card__value .simetra-field > .simetra-field__error:empty {
+    margin-top: calc(var(--spacing) * -1.25);
+  }
+
+  /* Межа в картці — слово умови, а не стовпець чисел */
+  .simetra-filter-card__value .simetra-input[data-numeric] {
+    text-align: start;
   }
 
   /* На телефоні поля й кнопки — цілі дотику, як усюди */

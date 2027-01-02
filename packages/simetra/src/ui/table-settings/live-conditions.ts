@@ -252,8 +252,9 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
   useLayoutEffect(() => {
     latest.current = send
   })
-  // Вікна вже немає, а пауза не минула: придатне діє.
-  useEffect(() => () => latest.current(), [])
+  // Придатне вже віддало закриття вікна (`beforeSettingsClose`), зокрема й тоді,
+  // коли зникла сама таблиця.
+  useEffect(() => () => clearTimeout(timer.current), [])
 
   return {
     lines: shown,
