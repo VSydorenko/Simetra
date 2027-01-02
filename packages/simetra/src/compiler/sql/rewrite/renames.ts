@@ -97,6 +97,8 @@ export interface RewriteProblem {
     | "rewrite.label-literal"
   offset: number
   detail: string
+  /** Лише `sourceOnly`: таблиця, чию колонку названо. */
+  tables?: readonly TableRename[]
 }
 
 /** Зміна форми результату, яку переписувач не правив, а лише називає. */
@@ -105,6 +107,8 @@ export interface ContractChange {
   reason: "wholeRow" | "star" | "signature"
   /** Пояснення для повідомлення `rewrite.contract-change` (англійською). */
   detail?: string
+  /** Лише `sourceOnly`: таблиці, чий рядок узято. */
+  tables?: readonly TableRename[]
 }
 
 /**

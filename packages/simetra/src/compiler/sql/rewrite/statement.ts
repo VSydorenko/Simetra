@@ -178,9 +178,15 @@ class StatementRewriter {
     if (stmt.op !== undefined && stmt.op !== "SETOP_NONE") {
       // Імена виводу операції над множинами — імена лівої гілки; праву ніхто
       // не читає за іменами, але кількість її колонок важить.
-      const left = this.select(stmt.larg ?? {}, env, mode)
+      // Крім `UNION ALL`, операція порівнює рядки цілими: зірку читають навіть
+      // там, де самого виводу ніхто не бачить (`EXISTS`, `PERFORM`).
+      const compared: OutputMode =
+        stmt.op === "SETOP_UNION" && stmt.all === true
+          ? mode
+          : { ...mode, stars: true }
+      const left = this.select(stmt.larg ?? {}, env, compared)
       const right = this.select(stmt.rarg ?? {}, env, {
-        ...mode,
+        ...compared,
         names: false,
         top: false,
       })
@@ -296,6 +302,7 @@ class StatementRewriter {
         this.ctx.change(
           "star",
           this.ctx.at(stmt.relation?.location),
+          [target.table],
           "an INSERT without a column list is positional, and the promotion adds or removes columns of the table"
         )
       }
@@ -842,6 +849,7 @@ class StatementRewriter {
         this.ctx.change(
           "star",
           offset,
+          [],
           `a star expands ${why.source}: its columns are not proven, so the promotion may add, remove or rename them`
         )
       }

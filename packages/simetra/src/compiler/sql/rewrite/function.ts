@@ -48,6 +48,7 @@ export interface FunctionRewriteProblem {
   line: number
   column: number
   detail: string
+  tables?: readonly TableRename[]
 }
 
 export interface FunctionContractChange {
@@ -56,6 +57,7 @@ export interface FunctionContractChange {
   reason: ContractChange["reason"]
   /** Пояснення для повідомлення `rewrite.contract-change` (англійською). */
   detail: string
+  tables?: readonly TableRename[]
 }
 
 /** Знахідки над текстом одиниці; `verify` звіряє переписаний текст. */
@@ -102,11 +104,13 @@ export function rewriteFunction(
       code: p.code,
       ...position(p.offset),
       detail: p.detail,
+      ...(p.tables === undefined ? {} : { tables: p.tables }),
     })),
     contractChanges: found.changes.sort(byOffset).map((c) => ({
       ...position(c.offset),
       reason: c.reason,
       detail: c.detail ?? "",
+      ...(c.tables === undefined ? {} : { tables: c.tables }),
     })),
   }
 }
@@ -206,6 +210,9 @@ function rewriteUnit(unitSql: string, o: FunctionRewriteContext): UnitRewrite {
       offset: tokens[0]!.start,
       reason: "signature",
       detail: SIGNATURE_DETAIL,
+      ...(o.map.sourceOnly === true
+        ? { tables: [(r.rowOf ?? r.arrayOf)!] }
+        : {}),
     })
     return r.rowOf
   }

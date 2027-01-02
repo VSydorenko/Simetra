@@ -42,6 +42,18 @@ export function resolveTableName(
     known: map.knownTables.get(`${s}.${relname}`),
   })
   if (schema !== undefined) return lookup(schema)
+  // Окремий `ALTER FUNCTION … SET search_path` переважає шлях із `CREATE`, а
+  // переписувач бачить лише останній: чуже однойменне тут не доведене.
+  const unproven = (path: TableResolution): TableResolution =>
+    map.sourceOnly === true &&
+    promoted &&
+    !(path.failed === false && path.table !== undefined)
+      ? {
+          failed: true,
+          code: "rewrite.unqualified-table",
+          detail: `table "${relname}" is not schema-qualified`,
+        }
+      : path
   if (searchPath === undefined) {
     if (!promoted) return { failed: false }
     return {
@@ -57,7 +69,8 @@ export function resolveTableName(
   ])
   for (const s of searchPath) {
     const found = lookup(s)
-    if (found.table !== undefined || found.known !== undefined) return found
+    if (found.table !== undefined || found.known !== undefined)
+      return unproven(found)
     // Схема поза моделлю раніше за схему таблиці: відношення з тим самим
     // ім'ям там статично не виключити (спека промоції §6).
     if (!modelSchemas.has(s) && promoted) {
@@ -68,5 +81,5 @@ export function resolveTableName(
       }
     }
   }
-  return { failed: false }
+  return unproven({ failed: false })
 }

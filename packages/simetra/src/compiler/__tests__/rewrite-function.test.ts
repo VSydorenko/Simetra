@@ -73,6 +73,29 @@ const codes = (r: ReturnType<typeof rewriteFunction>) =>
   r.problems.map((p) => p.code)
 
 describe("rewriteFunction", () => {
+  it.each([
+    ["an alias", "SELECT to_jsonb(c)::text FROM app.counterparties c"],
+    [
+      "the table name",
+      "SELECT to_jsonb(counterparties)::text FROM app.counterparties",
+    ],
+  ])(
+    "reports a whole row value by %s next to a source with unknown columns",
+    (_name, query) => {
+      const sql = (text: string) =>
+        plpgsql(
+          `BEGIN RETURN (${text}, jsonb_each('{}'::jsonb) e); END`,
+          "app.f() RETURNS text LANGUAGE plpgsql STABLE"
+        )
+      const r = rewriteFunction(sql(query), ctx)
+      expect(r.problems).toEqual([])
+      expect(r.contractChanges.map((c) => c.reason)).toEqual(["wholeRow"])
+      expect(r.sql).toBe(
+        sql(query.replaceAll(/\bcounterparties\b/g, COUNTERPARTIES.to))
+      )
+    }
+  )
+
   it("rewrites a trigger function bound to the promoted table", () => {
     const r = rewriteFunction(TRIGGER, {
       ...ctx,

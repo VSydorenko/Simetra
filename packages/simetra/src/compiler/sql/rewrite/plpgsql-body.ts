@@ -25,6 +25,7 @@ export interface BodyFinding {
   code: RuleCode
   offset: number
   detail: string
+  tables?: readonly TableRename[]
 }
 
 export interface PlpgsqlBodyContext {
@@ -71,7 +72,7 @@ interface Item {
   /** Позиція `q` у `text` лежить у тілі на `збіг + q + delta`. */
   delta: number
   edits: TextEdit[]
-  problems: { code: RuleCode; offset: number; detail: string }[]
+  problems: BodyFinding[]
   changes: ContractChange[]
   key: { expression: PlpgsqlExpression } | { variable: PlpgsqlVariable }
 }

@@ -7,6 +7,7 @@ import {
   survivesPromotion,
   type ContractChange,
   type RecordBinding,
+  type TableRename,
 } from "./renames"
 import {
   columnsAfter,
@@ -27,6 +28,9 @@ import {
   type Shape,
   type StarExpansion,
 } from "./sources"
+
+const tablesOf = (leaves: readonly Leaf[]): TableRename[] =>
+  leaves.flatMap((l) => (l.table === undefined ? [] : [l.table]))
 
 /**
  * Резолв посилань на колонки й записи (спека промоції §6): ім'я резолвиться за
@@ -133,14 +137,15 @@ export class ColumnResolver {
       const promoted = leaves.filter((l) => l.table !== undefined)
       if (promoted.length === 0) return
       if (output === undefined) {
-        this.ctx.change("wholeRow", offset)
+        this.ctx.change("wholeRow", offset, tablesOf(promoted))
         return
       }
       const exempt =
         output.mode.top &&
         leaves.length === 1 &&
         sameTable(promoted[0]!.table!, this.ctx.scope.intoRowtypeOf)
-      if (output.mode.stars && !exempt) this.ctx.change("star", offset)
+      if (output.mode.stars && !exempt)
+        this.ctx.change("star", offset, tablesOf(promoted))
     }
     if (names.length === 0) {
       if (output === undefined) {
@@ -214,6 +219,7 @@ export class ColumnResolver {
     this.ctx.change(
       "wholeRow",
       offset,
+      [],
       `a whole row of ${why.source}: its columns are not proven, so the promotion may change its fields`
     )
   }
@@ -515,9 +521,8 @@ export class ColumnResolver {
     const item = this.source(name, env, ref)
     if (item === null) return undefined
     if (item !== undefined) {
-      if (leavesOf(item).some((l) => l.table !== undefined)) {
-        this.ctx.change("wholeRow", offset)
-      }
+      const tables = tablesOf(leavesOf(item))
+      if (tables.length > 0) this.ctx.change("wholeRow", offset, tables)
       const table =
         "leaf" in item && !item.leaf.aliased ? item.leaf.table : undefined
       if (table !== undefined && table.from !== table.to) {
@@ -587,8 +592,15 @@ export class ColumnResolver {
         before.hits.length === 0 &&
         names.length === 1
       ) {
-        // Ім'я джерела з недоведеними колонками — ціле значення його рядка.
+        // Ім'я джерела — ціле значення його рядка, хоч би сусіднє джерело й мало
+        // таку колонку: рядок промотованої таблиці судить викликач.
         const item = findByRefname(env.levels, name, false)
+        if (
+          item === undefined
+            ? this.ctx.scope.records.has(name)
+            : tablesOf(leavesOf(item)).length > 0
+        )
+          return undefined
         const whole = item === undefined ? undefined : leavesOf(item)[0]
         if (whole !== undefined) this.unprovenWholeRow(whole, offset)
       }
@@ -738,7 +750,8 @@ export class ColumnResolver {
     reason: ContractChange["reason"]
   ): void {
     if ("table" in record) {
-      if (this.ctx.isPromoted(record.table)) this.ctx.change(reason, offset)
+      if (this.ctx.isPromoted(record.table))
+        this.ctx.change(reason, offset, [record.table])
       return
     }
     if (record.trigger.length === 0) {
@@ -749,8 +762,7 @@ export class ColumnResolver {
       )
       return
     }
-    if (record.trigger.some((t) => this.ctx.isPromoted(t))) {
-      this.ctx.change(reason, offset)
-    }
+    const tables = record.trigger.filter((t) => this.ctx.isPromoted(t))
+    if (tables.length > 0) this.ctx.change(reason, offset, tables)
   }
 }
