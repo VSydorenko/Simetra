@@ -63,6 +63,7 @@ import {
   requireUnreadKeys,
   settleTarget,
   viewDueAt,
+  waitsForPerson,
   type Subset,
   type SubsetRegistry,
   resultViews,
@@ -1424,7 +1425,8 @@ const dueOf = (ctx: WriterContext, s: Subset, ageMs?: number) =>
       )
 
 /** Whether the system may re-read the view at all, whoever asks for it. */
-const isRereadable = (s: Subset): boolean => s.alive && !s.purged && s.loaded
+const isRereadable = (s: Subset): boolean =>
+  s.alive && !s.purged && s.loaded && !waitsForPerson(s)
 
 function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
   const { minAgeMs } = options
@@ -1459,6 +1461,7 @@ const failedFirstLoad = (s: Subset) =>
   !s.purged &&
   !s.loaded &&
   s.status === "error" &&
+  !waitsForPerson(s) &&
   s.targetState.failures > 0 &&
   s.targetState.flight === undefined
 

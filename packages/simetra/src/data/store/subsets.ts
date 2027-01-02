@@ -1,6 +1,7 @@
 import { failureOf, skipOf, type Attempts, type SettleDetail } from "./attempts"
 import {
   CommandFailure,
+  LIMIT_REASONS,
   type CatalogIndex,
   type CommandError,
   type FilterCollator,
@@ -524,8 +525,22 @@ export function requirementHold(
   if (!isResult(s) && s.paging.size > 0) return "page-in-flight"
   // Збій і відкинуту відповідь повторює кінець паузи (планувальник), не негайне коло.
   // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
-  return inPause(state) ? "paused" : undefined
+  return inPause(state) || waitsForPerson(s) ? "paused" : undefined
 }
+
+/**
+ * The view waits for a person (`docs/architecture/client-data.md` «Стан цілі»,
+ * «Межа часу порядку через посилання»): a read of it did not fit the time of the
+ * database, and the same read would not fit again. The state is the error the
+ * host shows, so what replaces the error lifts the wait: `refresh()`, and for a
+ * page its next read. Nothing of the system reads such a view.
+ */
+export const waitsForPerson = (s: HeldTarget): boolean =>
+  s.status === "error" && s.error !== undefined && isNarrowFilter(s.error)
+
+const isNarrowFilter = (error: NonNullable<HeldTarget["error"]>): boolean =>
+  error.code === "command.timeout" &&
+  error.reason === LIMIT_REASONS.narrowFilter
 
 /** The view waits for the end of its pause: after failures or a discarded answer. */
 export const inPause = (state: TargetState): boolean =>
@@ -614,6 +629,12 @@ export function settleTarget(
 ): boolean {
   if (context.unconfirmedSince !== undefined && !("part" in s)) {
     requireConfirmation(s, context.unconfirmedSince)
+    // Повне перечитування, яким ця вимога лікує збій, довше за нього: межу часу
+    // бази бачить людина, а не наступна спроба.
+    if (failure !== undefined) {
+      const error = errorOf(failure.error)
+      if (isNarrowFilter(error)) failView(s, error, "view")
+    }
     s.targetState = derivedInputChanged(s.targetState, "registry-flag")
     return false
   }

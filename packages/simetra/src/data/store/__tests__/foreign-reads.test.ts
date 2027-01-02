@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { OrderBy, ReadQuery } from "simetra/model"
 import { coreInternals } from "../core"
-import type { ViewHandle, ViewSpec } from "../types"
+import { requireConfirmation } from "../readers"
+import type { CoreSnapshot, ViewHandle, ViewSpec } from "../types"
 import { S, isKeys, isPage, key, keysIn, settle, watch } from "./core-support"
 import {
   DEAL,
@@ -9,6 +10,7 @@ import {
   addDeal,
   byClient,
   dealSetup,
+  isCellsRead,
   roadSetup,
 } from "./foreign-support"
 import { T, grant, readRow, snapshotOf } from "./rights-support"
@@ -313,5 +315,175 @@ describe("the action of a person", () => {
       "client.name": "c0011",
     })
     expect(state(handle)).toEqual({ ...CALM, needsRefresh: true })
+  })
+})
+
+describe("a read over the time of the database", () => {
+  const NARROW = { code: "command.timeout", reason: "narrow-filter" } as const
+  const PLAIN = { code: "command.timeout" } as const
+  const INTERVAL = 100_000
+  const isList = (read: { query: ReadQuery | undefined }) =>
+    isPage(read) || isCellsRead(read)
+
+  const stand = async () => {
+    const h = dealSetup({ limits: { revalidateIntervalMs: INTERVAL } })
+    seed(h, 6)
+    const opened = await shown(h, 2, 2)
+    return { h, ...opened, s: subsetOf(h, 2) }
+  }
+  type Ready = Awaited<ReturnType<typeof stand>>
+  const failOn = async (
+    h: Stand,
+    start: () => void,
+    error: typeof NARROW | typeof PLAIN
+  ) => {
+    h.fake.hold = isList
+    start()
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    h.fake.take().fail(error)
+    h.fake.hold = undefined
+    await settle()
+  }
+  /** A foreign change of a deal reaches the store past the list. */
+  const touch = ({ h }: Ready) => {
+    h.fake.edit(DEAL, key(1), { title: "new" })
+    const other = h.core.view({ kind: "keys", object: DEAL, keys: [key(1)] })
+    other.subscribe(() => {})
+  }
+  const starts: [string, (r: Ready) => void][] = [
+    [
+      "a whole re-read",
+      ({ h }) => void h.core.revalidate(DEAL, { visibleOnly: true }),
+    ],
+    ["a page", ({ handle }) => handle.loadAfter()],
+    ["a read of the cells", touch],
+  ]
+
+  /** Everything the system has to read a view by. */
+  const pushAll = async ({ h, handle, s, unsubscribe }: Ready) => {
+    h.core.commit(() => {
+      requireConfirmation(s, coreInternals(h.core).epochs.next())
+    }, h.core.token())
+    await settle()
+    h.fake.edit(DEAL, key(2), { title: "newer" })
+    await h.core.revalidate(DEAL, { visibleOnly: true })
+    h.core.commit((w) => w.hide(DEAL, [key(3)]), h.core.token())
+    await settle()
+    h.core.suspend()
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    h.core.resume()
+    await settle()
+    unsubscribe()
+    watch(handle)
+    await vi.advanceTimersByTimeAsync(3 * INTERVAL)
+  }
+
+  it.each(starts)(
+    "%s: the rows stay, the error is on the view, and only a person reads again",
+    async (_, start) => {
+      const r = await stand()
+      const { h, handle } = r
+      await failOn(h, () => start(r), NARROW)
+      expect(keysIn(handle.getSnapshot())).toEqual(range(1, 4))
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: NARROW,
+      })
+      const before = h.fake.log.filter(isList).length
+      await pushAll(r)
+      expect(h.fake.log.filter(isList)).toHaveLength(before)
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: NARROW,
+      })
+      handle.refresh()
+      await settle()
+      expect(h.fake.log.filter(isList)).toHaveLength(before + 1)
+      expect(state(handle)).toEqual(CALM)
+      expect(handle.getSnapshot().error).toBeUndefined()
+      // Далі список живе, як завжди.
+      await vi.advanceTimersByTimeAsync(1.1 * INTERVAL)
+      expect(h.fake.log.filter(isList)).toHaveLength(before + 2)
+    }
+  )
+
+  it.each(starts)(
+    "%s: without the reason the system repeats it as before",
+    async (_, start) => {
+      const r = await stand()
+      const { h, handle } = r
+      await failOn(h, () => start(r), PLAIN)
+      await vi.advanceTimersByTimeAsync(1.1 * INTERVAL)
+      expect(state(handle).status).toBe("ready")
+    }
+  )
+
+  it.each([
+    ["narrow-filter: waits for the person", NARROW, 1],
+    ["a plain timeout: the pause repeats it", PLAIN, 2],
+  ])("the first load, %s", async (_, error, reads) => {
+    const h = dealSetup({ limits: { revalidateIntervalMs: INTERVAL } })
+    seed(h, 2)
+    const handle = h.core.view(spec(2))
+    await failOn(h, () => void watch(handle), error)
+    await vi.advanceTimersByTimeAsync(INTERVAL / 5)
+    h.core.suspend()
+    h.core.resume()
+    await settle()
+    expect(h.fake.log.filter(isList)).toHaveLength(reads)
+    handle.refresh()
+    await settle()
+    expect(state(handle)).toEqual(CALM)
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 2))
+  })
+
+  it("the page asked for again lifts it", async () => {
+    const r = await stand()
+    await failOn(r.h, () => r.handle.loadAfter(), NARROW)
+    r.handle.loadAfter()
+    await settle()
+    expect(keysIn(r.handle.getSnapshot())).toEqual(range(1, 6))
+    expect(state(r.handle)).toEqual(CALM)
+  })
+
+  it("a re-read dropped by a purge is not repeated over it", async () => {
+    const r = await stand()
+    const { h, handle } = r
+    h.fake.hold = isList
+    void h.core.revalidate(DEAL, { visibleOnly: true })
+    await settle()
+    handle.loadAfter()
+    await settle()
+    h.fake.take(1).fail(NARROW)
+    await settle()
+    h.core.commit((w) => w.purge(DEAL, { keys: [key(4)] }), h.core.token())
+    const before = h.fake.log.filter(isList).length
+    h.fake.hold = undefined
+    h.fake.take().answer()
+    await settle()
+    expect(h.fake.log.filter(isList)).toHaveLength(before)
+    expect(handle.getSnapshot()).toMatchObject({ error: NARROW })
+  })
+
+  it("the page of the server is not read over it either, when it is shown again", async () => {
+    const server = dealSetup()
+    seed(server, 2)
+    await shown(server, 2, 1)
+    const html = JSON.parse(
+      JSON.stringify(server.core.dehydrate())
+    ) as CoreSnapshot
+    const h = dealSetup()
+    seed(h, 2)
+    h.core.hydrate(html)
+    const handle = h.core.view(spec(2))
+    const { unsubscribe } = watch(handle)
+    await failOn(h, () => void h.core.endHydration(), NARROW)
+    expect(handle.getSnapshot()).toMatchObject({ error: NARROW })
+    const before = h.fake.log.length
+    unsubscribe()
+    watch(handle)
+    await settle()
+    expect(h.fake.log).toHaveLength(before)
   })
 })
