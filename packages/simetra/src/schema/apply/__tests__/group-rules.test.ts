@@ -1772,6 +1772,19 @@ describe("a foreign key", () => {
     ["org_id", "org_id"],
     ["owner_id", "id"],
   ]
+  /** Два бажані ключі тих самих колонок на ту саму таблицю. */
+  const beside = (
+    was: FkCase,
+    first: FkCase,
+    second: FkCase,
+    columns: World["now"] = org
+  ): World => {
+    const one = (wanted: FkCase) => w(was, wanted, { now: columns })
+    return {
+      ...one(first),
+      desired: [...one(first).desired!, ...one(second).desired!],
+    }
+  }
   /** Самопосилання: назви обох боків веде перехід. */
   const self = (was: FkCase, pairs: [string, string][]) =>
     w({ to: "goods", ...was }, { to: "good", pairs })
@@ -1823,6 +1836,40 @@ describe("a foreign key", () => {
     ["the same cascade", "replaced", w({ onDelete: "c" }, { onDelete: "c" })],
     ["a cascade that goes", ACTION, w({ onDelete: "c" }, {})],
     ["a cascade that comes", ACTION, w({}, { onDelete: "c" })],
+    // Діють усі бажані ключі разом, а не найближчий до старого
+    ["a cascade of a second key", ACTION, beside({}, {}, { onDelete: "c" })],
+    [
+      "a cascade of a second key whose scope is optional",
+      ACTION,
+      beside({}, {}, { onDelete: "c", pairs: SCOPED }, now),
+    ],
+    ["SET NULL of a second key", ACTION, beside({}, {}, { onDelete: "n" })],
+    ["SET DEFAULT of a second key", ACTION, beside({}, {}, { onDelete: "d" })],
+    [
+      "an update cascade of a second key",
+      ACTION,
+      beside({}, {}, { onUpdate: "c" }),
+    ],
+    [
+      "a cascade beside a key without an action",
+      "replaced",
+      beside({ onDelete: "c" }, { onDelete: "c" }, {}),
+    ],
+    [
+      "SET NULL beside a key without an action",
+      ACTION,
+      beside({ onDelete: "n" }, { onDelete: "n" }, {}),
+    ],
+    [
+      "a cascade beside RESTRICT",
+      ACTION,
+      beside({ onDelete: "c" }, { onDelete: "c" }, { onDelete: "r" }),
+    ],
+    [
+      "a cascade beside SET NULL",
+      "replaced",
+      beside({ onDelete: "c" }, { onDelete: "c" }, { onDelete: "n" }),
+    ],
     ["a cascade without a key", LINK, w({ onDelete: "c" })],
     ["a cascade of an update", ACTION, w({ onUpdate: "c" }, {})],
     ["the same SET NULL", "replaced", w({ onDelete: "n" }, { onDelete: "n" })],

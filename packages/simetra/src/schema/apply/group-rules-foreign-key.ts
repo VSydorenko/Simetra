@@ -2,7 +2,11 @@ import { isObjectTable } from "simetra/model"
 import { keyColumnOf } from "simetra/compiler"
 import { tableKey } from "./table-key"
 import type { ActionChange } from "./group-rules"
-import type { ForeignKeyFacts, GroupRule } from "./group-rules-facts"
+import type {
+  ForeignKeyAction,
+  ForeignKeyFacts,
+  GroupRule,
+} from "./group-rules-facts"
 import {
   bareOf,
   lost,
@@ -69,7 +73,8 @@ export function judgeForeignKey(
       ? now?.columns.find((x) => x.name === column)?.notNull === true
       : required(c, from, column)
 
-  const changes = c.desiredRules.rules.flatMap((d) => {
+  /** Бажані ключі, що покривають усі старі пари. */
+  const keys = c.desiredRules.rules.flatMap((d): CoveringKey[] => {
     if (
       d.kind !== "foreignKey" ||
       d.schema !== at.schema ||
@@ -89,53 +94,90 @@ export function judgeForeignKey(
     const covered = pairs.filter((p) => p !== undefined)
     if (covered.length !== was.pairs.length) return []
     const added = facts.pairs.filter((n) => !covered.includes(n))
-    // Порожня додана колонка вимикає `MATCH SIMPLE` цілком
-    if (!added.every((n) => mandatory(n.from))) return []
-    if (
-      was.match !== "s" &&
-      was.pairs.length > 1 &&
-      facts.match === "s" &&
-      !facts.pairs.every((n) => mandatory(n.from))
-    )
-      return []
-    return [actionChanges(c, was, facts, covered, target)]
+    return [
+      {
+        facts,
+        covered,
+        holds:
+          // Порожня додана колонка вимикає `MATCH SIMPLE` цілком
+          added.every((n) => mandatory(n.from)) &&
+          (was.match === "s" ||
+            was.pairs.length === 1 ||
+            facts.match !== "s" ||
+            facts.pairs.every((n) => mandatory(n.from))),
+      },
+    ]
   })
-  // Каталог порядку ключів не обіцяє, а рядок переліку входить у хеш плану
-  const [closest] = changes.sort(
-    (a, b) =>
-      a.length - b.length || (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)
-  )
   const link = {
     columns: was.pairs.map((p) => p.from),
     to: { schema: r.toSchema!, table: r.toTable! },
   }
-  if (closest === undefined) return lost({ consequence: "linkLost", link })
-  return closest.length === 0
+  if (!keys.some((k) => k.holds)) return lost({ consequence: "linkLost", link })
+  const changes = actionChanges(c, was, keys, target)
+  return changes.length === 0
     ? REPLACED
-    : lost({ consequence: "actionChanged", link, changes: closest })
+    : lost({ consequence: "actionChanged", link, changes })
 }
 
-/** Дії, що стали іншими; `covered[i]` — нова пара старої `i`. */
+interface CoveringKey {
+  facts: ForeignKeyFacts
+  /** `covered[i]` — нова пара старої `i`. */
+  covered: readonly ForeignKeyFacts["pairs"][number][]
+  /** Тримає зв'язок сам; дію свою має й той, що не тримає. */
+  holds: boolean
+}
+
+/** Дії, що стали іншими: над рядком діють усі ключі разом. */
 function actionChanges(
   c: Court,
   was: ForeignKeyFacts,
-  now: ForeignKeyFacts,
-  covered: readonly ForeignKeyFacts["pairs"][number][],
+  keys: readonly CoveringKey[],
   target: { schema: string; table: string }
 ): ActionChange[] {
-  const out: ActionChange[] = []
-  if (
-    !sameAction(was.onDelete, now.onDelete) ||
-    !sameClearing(c, was, now, covered)
-  )
-    out.push({ on: "delete", was: was.onDelete, now: now.onDelete })
-  // Зміну ключа виду забороняє його тригер, тож дія вже не спрацює
-  if (
-    !sameAction(was.onUpdate, now.onUpdate) &&
-    !covered.every((p) => isKindKey(c, target, p.to))
-  )
-    out.push({ on: "update", was: was.onUpdate, now: now.onUpdate })
-  return out
+  const change = (
+    on: ActionChange["on"],
+    old: ForeignKeyAction,
+    acts: readonly { now: ForeignKeyAction; same: boolean }[]
+  ): ActionChange[] => {
+    const held =
+      old === "c"
+        ? // Каскад сам забирає рядок, якого інші ключі не відпустили б;
+          // `RESTRICT` його випередить
+          acts.some((a) => a.same) && acts.every((a) => a.now !== "r")
+        : acts.every((a) => a.same)
+    if (held) return []
+    // Каталог порядку ключів не обіцяє, а рядок переліку входить у хеш плану.
+    // Каскад — перший: він один забирає рядки
+    const rank = ({ now }: { now: ForeignKeyAction }) =>
+      now === "c" ? "" : now
+    const [worst] = acts
+      .filter((a) => !a.same)
+      .sort((a, b) => (rank(a) < rank(b) ? -1 : 1))
+    return [{ on, was: old, now: worst!.now }]
+  }
+  return [
+    ...change(
+      "delete",
+      was.onDelete,
+      keys.map(({ facts, covered }) => ({
+        now: facts.onDelete,
+        same:
+          sameAction(was.onDelete, facts.onDelete) &&
+          sameClearing(c, was, facts, covered),
+      }))
+    ),
+    ...change(
+      "update",
+      was.onUpdate,
+      keys.map(({ facts, covered }) => ({
+        now: facts.onUpdate,
+        same:
+          sameAction(was.onUpdate, facts.onUpdate) ||
+          // Зміну ключа виду забороняє його тригер, тож дія вже не спрацює
+          covered.every((p) => isKindKey(c, target, p.to)),
+      }))
+    ),
+  ]
 }
 
 /** `SET NULL` і `SET DEFAULT` скидають ті самі колонки ключа. */
