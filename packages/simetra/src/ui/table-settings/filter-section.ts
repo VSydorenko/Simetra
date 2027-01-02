@@ -166,6 +166,39 @@ export function FilterSection(
     })
   }
 
+  /** «Порожнє» значення не має, тож порожнє поле вмикають позначкою. */
+  const emptyMark = ({ name, usual, at }: ConditionLine, title: string) =>
+    usual === undefined && at !== ""
+      ? null
+      : createElement(
+          "div",
+          { className: "simetra-filter-card__value" },
+          createElement(
+            "label",
+            { className: "simetra-settings__check" },
+            createElement("input", {
+              ...{ type: "checkbox", "data-part": "empty" },
+              checked: at !== "",
+              onChange() {
+                // Без поля умова діє, доки картка стоїть: позначка вже зайва.
+                if (usual !== "empty") keepFocus(name, '[data-part="remove"]')
+                if (at === "") live.setKind(name, "empty")
+                else live.remove(name)
+              },
+            }),
+            createElement(
+              "span",
+              null,
+              message("filter.empty"),
+              createElement(
+                "span",
+                { className: "simetra-hidden-text" },
+                `: ${title}`
+              )
+            )
+          )
+        )
+
   const card = (line: ConditionLine, column: FieldColumn) => {
     const { name, kind, refusal } = line
     const title = titleOf(column)
@@ -237,7 +270,7 @@ export function FilterSection(
         )
       ),
       kind === "empty"
-        ? null
+        ? emptyMark(line, title)
         : createElement(
             "div",
             {

@@ -36,7 +36,7 @@ async function start(
   return o
 }
 
-type Part = "on-screen" | "left" | "right" | "title" | "remove"
+type Part = "on-screen" | "left" | "right" | "title" | "empty" | "remove"
 const part = (o: Opened, name: string, which: Part) =>
   o.card(name)?.querySelector<HTMLInputElement>(`[data-part="${which}"]`) ??
   null
@@ -185,6 +185,27 @@ describe("the kind", () => {
     await o.typeOver("name", "bo")
     await o.pause()
     expect(o.latest()).toEqual({ name: { starts: "bo" } })
+  })
+
+  it("«is empty» without a value is turned on and off in the card", async () => {
+    const o = await start({ fields: ["due"], kinds: { due: "empty" } })
+    await o.press(part(o, "due", "empty")!)
+    expect(o.latest()).toEqual({ due: { empty: true } })
+    expect(part(o, "due", "empty")!.checked).toBe(true)
+    await o.press(part(o, "due", "empty")!)
+    expect(o.latest()).toEqual({})
+    expect(part(o, "due", "empty")!.checked).toBe(false)
+    expect(over(o)).toEqual(["due"])
+    expect(o.written).toEqual([])
+  })
+
+  it("«is empty» of a card whose field is taken off is turned on there", async () => {
+    const o = await start({ fields: ["due"], kinds: { due: "empty" } })
+    await o.press(part(o, "due", "on-screen")!)
+    await o.press(part(o, "due", "empty")!)
+    expect(o.latest()).toEqual({ due: { empty: true } })
+    expect(part(o, "due", "empty")).toBeNull()
+    expect(focused()).toBe(part(o, "due", "remove"))
   })
 })
 
