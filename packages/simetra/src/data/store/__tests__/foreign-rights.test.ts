@@ -402,8 +402,12 @@ describe("the first snapshot of the rights", () => {
     const h = stand()
     seed(h, 2)
     h.fake.rightsError = { code: "command.unavailable" }
-    await open(h)
+    const { handle } = await open(h)
     expect(h.fake.log.filter(isPage)).toHaveLength(1)
+    // І далі: кожна сторінка не чекає нового читання прав.
+    h.fake.holdRights = true
+    await scroll(handle)
+    expect(h.fake.log.filter(isPage)).toHaveLength(2)
     expect(h.fake.rightsReads).toHaveLength(1)
   })
 

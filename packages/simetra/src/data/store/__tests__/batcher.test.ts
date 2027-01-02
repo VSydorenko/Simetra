@@ -207,11 +207,13 @@ describe("createBatcher: reads through references", () => {
     })
     const batcher = createBatcher(r.source, { sleep: SLEEP })
     const mixed = batcher.read([query(TASK_REF, 1), byCondition])
-    await batcher.read([query(ORG_REF, 2)])
+    const plain = batcher.read([query(ORG_REF, 2)])
+    await settle()
     expect(r.calls).toEqual([
       [query(TASK_REF, 1), query(ORG_REF, 2)],
       [byCondition],
     ])
+    await plain
     free()
     expect((await mixed).items).toEqual([rowsItem(0), rowsItem(0)])
   })

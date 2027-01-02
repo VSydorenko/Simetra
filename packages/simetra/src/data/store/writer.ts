@@ -982,7 +982,6 @@ async function readWindowAgain(
           // поле: без клітинок він лишився б «на місці» за старим значенням.
           ...(isOwnOrder ? {} : { order: cellsOrder(s, cells) }),
         })
-  if (!going.valid) return stopped
   const found = new Map(reread.map((row) => [row.key, row] as const))
   // Останню сторінку, коли край порядку ще не прочитано, читають із запасом
   // до розміру сторінки: рядки відповіді після краю лежать за завантаженим

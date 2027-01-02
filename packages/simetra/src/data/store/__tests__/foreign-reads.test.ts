@@ -126,10 +126,10 @@ describe("the re-read of a list ordered through references", () => {
     [
       "rows deleted in both groups: what lies past the edge is not new",
       ({ fake }) => {
-        for (let n = 101; n <= 250; n++) fake.remove(DEAL, key(n))
+        for (let n = 51; n <= 250; n++) fake.remove(DEAL, key(n))
       },
       {},
-      [101, 250],
+      [51, 250],
     ],
     [
       "a row that came into the first group is new",
@@ -227,6 +227,23 @@ describe("what is left of a re-read nobody waits for", () => {
     expect(reads()).toBe(1)
   })
 
+  it("is not sent once the view is released, though nobody looked at it from the start", async () => {
+    const h = dealSetup()
+    seed(h, 400)
+    const { unsubscribe } = await shown(h, 100, 3)
+    unsubscribe()
+    const before = h.fake.log.length
+    h.fake.hold = () => true
+    h.core.commit((w) => w.hide(DEAL, [key(3)]), h.core.token())
+    await settle()
+    const lists = () => h.fake.log.slice(before).filter(isPage).length
+    expect(lists()).toBe(1)
+    await vi.advanceTimersByTimeAsync(1_100)
+    h.fake.take(isPage).answer()
+    await settle()
+    expect(lists()).toBe(1)
+  })
+
   it("is not sent once the person asked for the list anew", async () => {
     const { h, handle, reads } = await halfway()
     handle.refresh()
@@ -262,11 +279,11 @@ describe("what is left of a re-read nobody waits for", () => {
     const clients = readRow(T, { object: "client" })
     grant(h.fake, snapshotOf([deals, clients]))
     h.fake.setVisibleScopes([S, T, null])
-    for (let n = 1; n <= 400; n++) {
+    for (let n = 1; n <= 500; n++) {
       addClient(h.fake, n, { org: T, name: `c${padded(n * 10)}` })
       addDeal(h.fake, n, n)
     }
-    const { handle } = await shown(h, 100, 3)
+    const { handle } = await shown(h, 100, 4)
     h.road.stops = () => true
     const before = h.fake.log.length
     void h.core.revalidate(DEAL, { visibleOnly: true })
@@ -287,7 +304,7 @@ describe("what is left of a re-read nobody waits for", () => {
     h.road.stops = undefined
     for (const go of h.road.waiting) go()
     await settle()
-    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 300))
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 400))
     expect(JSON.stringify([...subsetOf(h, 100).cells])).not.toContain('"c0')
   })
 })
