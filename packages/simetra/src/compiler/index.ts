@@ -60,6 +60,7 @@ export {
   unquoteIdent,
 } from "./sql/identity"
 export { loadSqlParser, relationNameText, type SqlParser } from "./sql/parse"
+export { IDENTITIES_TABLE } from "./platform/identities"
 export {
   IDENTITY_TRIGGERS,
   INVALIDATE_TRIGGER,

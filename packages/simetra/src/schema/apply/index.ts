@@ -168,6 +168,7 @@ export {
   type OwnerScope,
   type OwnType,
 } from "./group-move"
+export type { AccessSubject, RowAccess } from "./group-access"
 export {
   futureRows,
   groupRows,

@@ -110,6 +110,7 @@ import {
   type RegisterCheck,
 } from "./register-keys"
 import { groupStepSettings } from "./group-move"
+import { readRowAccess, type RowAccess } from "./group-access"
 import { keptRows, type KeptRows } from "./group-preservation"
 import type { RowCount, RowFindings } from "./group-rows"
 import {
@@ -305,6 +306,8 @@ export type ExecuteOutcome =
       evidence: RehearsalEvidence
       /** Звірка рядків групи; без групи її немає. */
       rows?: RowFindings
+      /** Хто побачить більше чи менше рядків групи; без групи немає. */
+      access?: RowAccess
     }
   | {
       status: "refused" | "failed"
@@ -502,11 +505,10 @@ export async function executePlan(
   const end = o.mode === "rehearse" ? "rollback" : "commit"
   for (let attempt = 1; ; attempt++) {
     try {
-      const { warnings, evidence, backfills, judged } = await db.transaction(
-        target,
-        end,
-        (tx) => runAttempt(tx, plan, o, timeouts, applyId, parse, report)
-      )
+      const { warnings, evidence, backfills, judged, access } =
+        await db.transaction(target, end, (tx) =>
+          runAttempt(tx, plan, o, timeouts, applyId, parse, report)
+        )
       if (end === "commit")
         return {
           status: "committed",
@@ -528,6 +530,7 @@ export async function executePlan(
         diagnostics: warnings,
         evidence,
         ...(judged === undefined ? {} : { rows: judged }),
+        ...(access === undefined ? {} : { access }),
       }
     } catch (error) {
       if (error instanceof AttemptStop)
@@ -812,12 +815,11 @@ async function runAttempt(
   evidence?: RehearsalEvidence
   backfills: BackfillResult[]
   judged?: RowFindings
+  access?: RowAccess
 }> {
   // Докази лише в репетиції: застосування й копія доказу йдуть повз обгортку
-  const timed =
-    o.mode === "rehearse"
-      ? timedTransaction(raw, o.clock ?? (() => globalThis.performance.now()))
-      : undefined
+  const clock = o.clock ?? (() => globalThis.performance.now())
+  const timed = o.mode === "rehearse" ? timedTransaction(raw, clock) : undefined
   const tx: ApplyTransaction = timed ?? raw
   const phase: Mark = (name, step) => timed?.setPhase(name, step)
 
@@ -1094,6 +1096,15 @@ async function runAttempt(
       o,
       phase
     )
+  // Повз вимірювач: застосування цього не робить, і зупинка за звітом вийшла б
+  // завелика (спека промоції §8.4)
+  const accessAfter =
+    plan.group !== null && o.mode === "rehearse"
+      ? await readRowAccess(raw, plan.group, {
+          searchPath: plan.revalidationSearchPath,
+          clock,
+        })
+      : undefined
   const moving = isJudged ? group.filter((s) => s.data !== "compute") : group
   if (moving.length > 0) {
     phase("group")
@@ -1205,6 +1216,9 @@ async function runAttempt(
   // замірів «після», бо відкладений тригер користувача може змінити рядки
   phase("deferred", "constraints-deferred")
   await constraintsNow(tx, "steps")
+  // 13а. Носії й версії вже записано, відкладені тригери спрацювали: людина
+  // бачить те, що побачить після застосування
+  const access = await accessAfter?.()
 
   // 14. Заміри «після» — у нових іменах, після кроків, під тими самими
   // закріпленими налаштуваннями даних, що й «до»: текст значень порівнюваний
@@ -1319,6 +1333,7 @@ async function runAttempt(
   return {
     backfills,
     ...(judged === undefined ? {} : { judged }),
+    ...(access === undefined ? {} : { access }),
     warnings: [
       ...warnings,
       ...blindWarning(after.blind),
