@@ -131,17 +131,15 @@ test("the settings beside a list: the last column comes out from under them, a p
     await expect(settings.getByRole("searchbox")).toBeFocused()
     expect(await widths()).toEqual(usual)
     // Нова колонка стає в кінець, а він під вікном: таблиця їде до неї сама.
-    // Між закріпленою колонкою й вікном вона вся не стає, тож видно її початок
+    // Поруч із вікном видно менше, ніж треба закріпленій, тож місце — усе її
     await settings.getByRole("checkbox", { name: "Created at" }).click()
     const added = page.locator("[role=columnheader][data-column=createdAt]")
-    const pinnedEnd = await page
-      .locator("[role=columnheader][data-column]")
-      .first()
-      .evaluate((cell) => cell.getBoundingClientRect().right + 10)
-    expect(pinnedEnd).toBeLessThan(720)
     await expect
-      .poll(async () => Math.round((await added.boundingBox())!.x))
-      .toBe(pinnedEnd)
+      .poll(async () => {
+        const { x, width } = (await added.boundingBox())!
+        return Math.round(x + width)
+      })
+      .toBe(720)
     // Прокрутка до неї плавна: рівняють місце, коли вона стала
     let last = -1
     await expect
@@ -178,6 +176,105 @@ test("the settings beside a list: the last column comes out from under them, a p
       [first, second],
     ])
     await app.query("DELETE FROM app.client WHERE id = $1", [owner])
+    await app.query(
+      "DELETE FROM app.personal_variants WHERE document_kind = 'listVariant'"
+    )
+  }
+})
+
+test("the look: a switch acts at once and stays after a reload; the pinned column waits for the room", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10_000)
+    const grid = page.getByRole("grid")
+    const area = page.locator("[data-scroll], .simetra-list__still")
+    const settings = page.getByRole("dialog", { name: "Settings: Clients" })
+    const box = (name: string) => settings.getByRole("checkbox", { name })
+    const pin = "Pin the first column"
+    const words = "Takes effect when you close the settings."
+    const openLook = async () => {
+      await page.getByRole("button", { name: "Settings…" }).click()
+      await settings.getByRole("tab", { name: "Look" }).click()
+    }
+    /** Місце першої колонки й зсув таблиці. */
+    const first = () =>
+      area.evaluate((node) => ({
+        x: node.querySelector("[data-column]")!.getBoundingClientRect().left,
+        left: node.scrollLeft,
+      }))
+    await page.setViewportSize({ width: 1440, height: 800 })
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    // Ширше за екран і без вікна
+    const grip = page.locator("[data-column=description] [role=separator]")
+    for (let step = 0; step < 12; step++) await grip.press("Shift+ArrowRight")
+    const { x } = await first()
+    await area.evaluate((node) => (node.scrollLeft = 150))
+    expect(await first()).toEqual({ x, left: 150 })
+
+    await openLook()
+    await expect(box(pin)).toBeChecked()
+    await expect(box(pin)).toHaveAccessibleDescription(words)
+    expect(await first()).toEqual({ x: x - 150, left: 150 })
+    await box("Stripe the rows").check()
+    await box("Lines between columns").check()
+    await expect(grid).toHaveAttribute("data-stripes", "")
+    await page.keyboard.press("Escape")
+    await expect(settings).toHaveCount(0)
+    expect(await first()).toEqual({ x, left: 150 })
+
+    // 1920: місця вистачає й поруч із вікном
+    await page.setViewportSize({ width: 1920, height: 800 })
+    await openLook()
+    await expect(box(pin)).toHaveAccessibleDescription("")
+    expect((await first()).x).toBe(x)
+    await expect(settings.getByText(words)).toHaveCount(0)
+    await page.setViewportSize({ width: 1440, height: 800 })
+    await expect(box(pin)).toHaveAccessibleDescription(words)
+    // Меню згортають і при відкритому вікні: видима частина ширшає сама
+    await page.getByRole("button", { name: "Collapse the menu" }).click()
+    await expect(box(pin)).toHaveAccessibleDescription("")
+    await page.getByRole("button", { name: "Expand the menu" }).click()
+    await expect(box(pin)).toHaveAccessibleDescription(words)
+    await settings.getByRole("button", { name: "Done" }).click()
+
+    // Перша розмітка — від сервера: скрипти ще не прийшли
+    await expect
+      .poll(() =>
+        app.query(
+          "SELECT body->'look' AS look FROM app.personal_variants WHERE document_kind = 'listVariant' AND NOT deletion_mark"
+        )
+      )
+      .toEqual([{ look: { stripes: true, lines: true } }])
+    await page.route("**/*.js", (route) => route.abort())
+    await page.goto(`${app.origin}/clients`)
+    await expect(grid).toHaveAttribute("data-stripes", "")
+    await expect(grid).toHaveAttribute("data-lines", "")
+    expect(
+      await page
+        .locator("[data-column=description]")
+        .evaluate((cell) => getComputedStyle(cell).position)
+    ).toBe("sticky")
+    await page.setViewportSize({ width: 800, height: 800 })
+    expect(
+      await page
+        .locator("[data-column=description]")
+        .evaluate((cell) => getComputedStyle(cell).position)
+    ).not.toBe("sticky")
+    await page.unroute("**/*.js")
+
+    await page.setViewportSize({ width: 390, height: 800 })
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    await openLook()
+    await expect(settings.getByRole("checkbox")).toHaveCount(1)
+    await expect(box("Stripe the rows")).toBeChecked()
+  } finally {
+    await context.close()
     await app.query(
       "DELETE FROM app.personal_variants WHERE document_kind = 'listVariant'"
     )

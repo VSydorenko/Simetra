@@ -163,6 +163,17 @@ const visit = async (
   }
 }
 
+/** Вмикає перемикачі вигляду у вікні «Налаштування» й закриває його. */
+const look = async (page: Page, ...names: string[]) => {
+  await page.getByRole("button", { name: "Settings…" }).click()
+  const settings = page.getByRole("dialog", { name: /^Settings: / })
+  await settings.getByRole("tab", { name: "Look" }).click()
+  for (const name of names)
+    await settings.getByRole("checkbox", { name }).check()
+  await settings.getByRole("button", { name: "Done" }).click()
+  await expect(settings).toHaveCount(0)
+}
+
 /** Ширина, яку намалював сервер, і та сама після гідратації. */
 const reloaded = async (page: Page, url: string, name: string) => {
   const width = () =>
@@ -224,9 +235,8 @@ test("a dragged border moves the column with its rows and stays after a reload",
       expect(page.url()).toBe(url)
 
       const width = lead![1]! + by
-      await app.query(
-        `UPDATE app.personal_variants SET body = body || '{"look":{"stripes":true,"lines":true}}' WHERE document_kind = 'listVariant'`
-      )
+      await look(page, "Stripe the rows", "Lines between columns")
+      // Вигляд лишається після перезавантаження, і ширини він не зачіпає
       expect(await reloaded(page, url, "description")).toEqual([width, width])
 
       // Закріплену накриває все, що під неї заїжджає: смуга, наведення, текст
@@ -287,15 +297,14 @@ test("a dragged border moves the column with its rows and stays after a reload",
             Math.round(seen.getBoundingClientRect().top - top),
           ]
         })
-      const rowHeight = async () => (await row.boundingBox())!.height
+      // Прокрутка міняє рядки в розмітці: того, який міряють, на мить немає
+      const rowHeight = async () => (await row.boundingBox())?.height
       await area.evaluate((node) => {
         node.scrollTop = 20 * 40
       })
       await expect.poll(rowHeight).toBe(40)
       const was = await firstRow()
-      await page
-        .getByRole("grid")
-        .evaluate((grid) => grid.setAttribute("data-density", "compact"))
+      await look(page, "Compact rows")
       await expect.poll(rowHeight).toBe(34)
       await expect.poll(firstRow).toEqual(was)
     }
@@ -573,9 +582,8 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         const moreAt = (await more.boundingBox())!
         await more.focus()
         expect.soft(await scrolled(box)).toBe(0)
-        await box.evaluate((node) =>
-          node.querySelector("table")!.setAttribute("data-pinned", "")
-        )
+        await look(page, "Pin the first column")
+        expect(await scrolled(box)).toBe(0)
         const mark = await middle(handle(page, "product"))
         const lineY = (await middle(row)).y
         const around = [-1, 0, 1].map((by) => [mark.x + by, lineY])
@@ -607,7 +615,10 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         expect.soft(new Set(border).size).toBe(1)
         // У закріпленому полі пишуть, дивлячись на дальні колонки
         const pinnedField = row.locator('input[data-field="product"]')
-        await pinnedField.click()
+        // Мишею, а не `click()`: той спершу сам підводить поле під край смуги
+        const at = await middle(pinnedField)
+        await page.mouse.click(at.x, at.y)
+        await expect(pinnedField).toBeFocused()
         await page.keyboard.type("W")
         expect.soft(await scrolled(box)).toBe(shift)
         await page.keyboard.press("Escape")
