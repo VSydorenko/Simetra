@@ -377,19 +377,18 @@ function spansOf(pages: readonly PageToRead[], pageSize: number): Span[] {
 }
 
 /**
- * The pages a re-read walks by the order. A page whose bound a lost right took is
- * one of them only after another: with nothing before it its rows are read by key.
+ * The pages a re-read walks by the order. One whose bound a lost right took joins
+ * the page before it ({@link spansOf}); with nothing before it, it joins no read,
+ * and its rows are read by key.
  */
 export const pagesToRead = (
   pages: readonly Pick<WindowPage, "keys" | "lower">[]
-): PageToRead[] => {
-  const first = pages.findIndex(({ lower }) => lower.kind !== "unread")
-  return pages.flatMap(({ keys, lower }, at) =>
-    first < 0 || at < first
-      ? []
-      : [{ keys, lower: lower.kind === "unread" ? undefined : lower, at }]
-  )
-}
+): PageToRead[] =>
+  pages.map(({ keys, lower }, at) => ({
+    keys,
+    lower: lower.kind === "unread" ? undefined : lower,
+    at,
+  }))
 
 /**
  * How many heavy statements one re-read of the list costs the database, by its

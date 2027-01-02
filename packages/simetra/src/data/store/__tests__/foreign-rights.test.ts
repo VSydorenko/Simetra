@@ -396,6 +396,19 @@ describe("the right to an object on the path is lost", () => {
       for (let i = 0; i < 3; i++) await scroll(handle)
       expect([...keysIn(handle.getSnapshot())].sort()).toEqual(range(7))
     })
+
+    it("the right comes back: the end proved without it is no end any more", async () => {
+      const { h, handle } = await lastHidden()
+      await lose(h)
+      await scroll(handle)
+      expect(handle.getSnapshot().atEnd).toBe(true)
+      await change(h, ALL, S, T)
+      expect(handle.getSnapshot().atEnd).toBe(false)
+      await scroll(handle)
+      await scroll(handle)
+      expect(keysIn(handle.getSnapshot())).toEqual(range(7))
+      expect(handle.getSnapshot().atEnd).toBe(true)
+    })
   })
 
   it("rights to the deals narrow with them: the page in flight is still asked for again", async () => {
