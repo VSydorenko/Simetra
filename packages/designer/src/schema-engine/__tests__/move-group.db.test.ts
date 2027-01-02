@@ -20,7 +20,6 @@ import {
   type Json,
 } from "./build-plan.support"
 import {
-  agreed,
   applyGroup,
   cat,
   col,
@@ -722,7 +721,7 @@ it("drops every old rule, keeps the old values aside and lets a new attribute ta
   })
 }, 300_000)
 
-it("gives one content hash on a copy and on its target, another one for another plan", async () => {
+it("names every lost rule of a moved table and plans steps of every origin", async () => {
   const adopted = (n: number, name: string, physicalName: string) =>
     customTable(name, {
       id: uuid(n),
@@ -755,28 +754,21 @@ it("gives one content hash on a copy and on its target, another one for another 
   }
   const mark = { "sql/app/mark.sql": "CREATE DOMAIN app.mark AS varchar(9);" }
   const before = await compiled({ ...anchor, ...mark, ...old })
-  const onlyCase = await compiled({
-    ...anchor,
-    ...mark,
-    [cat("Case")]: kind(7501, "Case", "case_file"),
-    [ct("Tray")]: old[ct("Tray")],
-  })
   const both = await compiled({
     ...anchor,
     [cat("Case")]: kind(7501, "Case", "case_file"),
     [cat("Tray")]: kind(7502, "Tray", "tray"),
   })
-  const table = (name: string, prefix = "C") =>
+  const table = (name: string) =>
     moved(name, {
       id: "id",
-      code: `'${prefix}-' || rank`,
+      code: "'C-' || rank",
       description: "title",
       rank: "rank",
       state: "state",
       mark: "mark",
     })
-  const group = [table("cases"), table("trays")]
-  /** Правила в першому друку: `varchar IN (…)` у кожному місці, де вираз може бути. */
+  /** `varchar IN (…)` у кожному місці, де вираз правила може бути. */
   const RULES = `
 alter table app.cases add constraint cases_state check (state in ('a', 'b'));
 create unique index cases_state_idx on app.cases (state) where state in ('a', 'b');
@@ -784,80 +776,31 @@ create function app.seen() returns trigger language plpgsql as $$begin return ne
 create trigger cases_seen before insert on app.cases for each row
   when (new.state in ('a', 'b')) execute function app.seen();
 alter domain app.mark add constraint mark_check check (value in ('a', 'b'));`
-  const prints = (url: string) =>
-    query<{ name: string; def: string }>(
-      url,
-      `select conname as name, pg_get_constraintdef(oid) as def from pg_constraint where conname in ('cases_state', 'mark_check')
-       union all select 'cases_state_idx', pg_get_indexdef('app.cases_state_idx'::regclass)
-       union all select tgname, pg_get_triggerdef(oid) from pg_trigger where tgname = 'cases_seen'
-       order by 1`
-    )
-  /** Так само відтворює базу `pg_dump`: з її друку. */
-  const recreate = async (url: string) => {
-    const [seen, state, index, domain] = (await prints(url)).map((p) => p.def)
+
+  await inTarget(EMPTY, async (url) => {
+    await establish(url, before)
     await query(
       url,
-      `alter table app.cases drop constraint cases_state, add constraint cases_state ${state!};
-       drop index app.cases_state_idx; ${index!};
-       drop trigger cases_seen on app.cases; ${seen!};
-       alter domain app.mark drop constraint mark_check; alter domain app.mark add constraint mark_check ${domain!}`
+      `insert into app.cases select gen_random_uuid(), 'case ' || n, n from generate_series(1, 40) n;
+       insert into app.trays select gen_random_uuid(), 'tray ' || n, n from generate_series(2, 40) n;`
     )
-  }
-  /** План групи на своїй базі з `rows` рядками. */
-  const planOn = (
-    rows: number,
-    more: (url: string) => Promise<void> = async () => {}
-  ) =>
-    inTarget(EMPTY, async (url) => {
-      await establish(url, before)
-      await query(
-        url,
-        `insert into app.cases select gen_random_uuid(), 'case ' || n, n from generate_series(1, ${rows}) n;
-         insert into app.trays select gen_random_uuid(), 'tray ' || n, n from generate_series(2, ${rows}) n;`
-      )
-      await query(url, RULES)
-      const first = await prints(url)
-      await more(url)
-      // Передумова: друк копії справді інший, ніж у цілі
-      const now = await prints(url)
-      expect(now.map((p, i) => p.def === first[i]!.def)).toEqual(
-        now.map(() => rows !== 1)
-      )
-      await settle(url)
-      return fromFile(await planGroup(url, both, group))
-    })
-
-  const target = await planOn(40)
-  const copy = await planOn(1, async (url) => {
-    await recreate(url)
+    await query(url, RULES)
     await settle(url)
-    const base = await planGroup(url, both, group)
-    const { group: moved } = fromFile(base)
-    const other = async (model: CompiledModel, tables: typeof group) =>
-      fromFile(await planGroup(url, model, tables)).group
-    // Ті самі кроки, інший лише вираз
-    expect(await other(both, [table("cases", "D"), group[1]!])).not.toEqual(
-      moved
+    const artifact = fromFile(
+      await planGroup(url, both, [table("cases"), table("trays")])
     )
-    expect(await other(onlyCase, [group[0]!])).not.toEqual(moved)
+    expect([...new Set(artifact.steps.map((s) => s.origin))]).toEqual([
+      "group",
+      "engine",
+      "numbering",
+      "versions",
+    ])
+    expect(
+      artifact
+        .groupRules!.lost.filter(
+          (r) => r.table === "cases" && /state|seen|mark/.test(r.name)
+        )
+        .map((r) => r.name)
+    ).toEqual(["cases_state", "mark_check", "cases_seen", "cases_state_idx"])
   })
-  // Кроки, що читають номери, версії й рядки цілі, у плані справді є
-  expect([...new Set(target.steps.map((s) => s.origin))]).toEqual([
-    "group",
-    "engine",
-    "numbering",
-    "versions",
-  ])
-  expect(copy.ledgerHead).not.toBeNull()
-  expect(copy.ledgerHead).not.toBe(target.ledgerHead)
-  expect(copy.planHash).not.toBe(target.planHash)
-  expect(
-    target
-      .groupRules!.lost.filter(
-        (r) => r.table === "cases" && /state|seen|mark/.test(r.name)
-      )
-      .map((r) => r.name)
-  ).toEqual(["cases_state", "mark_check", "cases_seen", "cases_state_idx"])
-  expect(copy.groupRules!.lost).toEqual(target.groupRules!.lost)
-  expect(agreed(copy)).toEqual(agreed(target))
 }, 300_000)

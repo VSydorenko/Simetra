@@ -369,7 +369,7 @@ const GROUP_ROWS: NonNullable<PlanArtifact["groupRows"]> = {
   byRow: ["DO 'BEGIN END'"],
 }
 
-const OUTSIDE_CONTENT: Omit<PlanDraft, "group" | "steps"> = {
+const ANOTHER_FIELD: Omit<PlanDraft, "group" | "steps"> = {
   format: 1 as unknown as PlanDraft["format"],
   platformVersion: "0.0.0-other",
   engine: { name: "pg-delta", version: "0.0.0-other" },
@@ -1350,13 +1350,13 @@ describe("plan hash of a group plan", () => {
     }
   }
 
-  it.each(Object.keys(OUTSIDE_CONTENT) as (keyof typeof OUTSIDE_CONTENT)[])(
+  it.each(Object.keys(ANOTHER_FIELD) as (keyof typeof ANOTHER_FIELD)[])(
     "changes with another %s",
     async (field) => {
       const base = await stampPlan(withGroup())
       const other = await stampPlan({
         ...withGroup(),
-        [field]: OUTSIDE_CONTENT[field],
+        [field]: ANOTHER_FIELD[field],
       })
       expect(other.planHash).not.toBe(base.planHash)
     }
