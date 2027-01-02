@@ -1008,6 +1008,8 @@ create publication goods_pub for table app.goods;
 alter table app.goods replica identity full;
 create sequence app.goods_legacy_seq owned by app.goods.legacy;
 alter table app.goods alter legacy set default nextval('app.goods_legacy_seq');
+create sequence app.goods_shared_seq owned by app.goods.title;
+create table app.tickets (no integer default nextval('app.goods_shared_seq'));
 create policy goods_policy on app.goods using (legacy > 0);
 grant select, insert on app.goods to ${READER}, ${USER};
 grant update (title) on app.goods to ${WRITER};
@@ -1026,21 +1028,24 @@ it("asks for every old rule that goes, once, and applies only with that consent"
     const outcome = await planGroup(url, after, consentGroup)
     const artifact = fromFile(outcome)
 
-    // Кожне правило — один пункт: `DROP NOT NULL`, `DROP IDENTITY` і новий ключ
-    // `logs` за id уже не питають, а `NO FORCE`, якого перелік не називає, питає
+    // Кожне правило — один пункт: `DROP NOT NULL`, `DROP IDENTITY`, новий ключ
+    // `logs` і власна послідовність за id уже не питають
     const allow = [
       "remove:app.goods",
       "remove:app.logs",
-      'DROP SEQUENCE "app"."goods_legacy_seq"',
+      'DROP TABLE "app"."tickets"',
+      // Типове значення `tickets` бере з неї номери
+      'DROP SEQUENCE "app"."goods_shared_seq"',
       'ALTER TABLE "app"."good" NO FORCE ROW LEVEL SECURITY',
     ]
     expect(permissionsOf(artifact)).toEqual(allow)
     const judged = artifact.steps.filter((s) =>
-      /"code" DROP NOT NULL|DROP CONSTRAINT "logs_good_fk"|"no" DROP IDENTITY/.test(
+      /"code" DROP NOT NULL|DROP CONSTRAINT "logs_good_fk"|"no" DROP IDENTITY|goods_legacy_seq/.test(
         s.sql
       )
     )
     expect(judged.map((s) => s.class)).toEqual([
+      "catalogOnly",
       "catalogOnly",
       "catalogOnly",
       "catalogOnly",

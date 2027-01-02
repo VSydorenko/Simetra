@@ -71,8 +71,15 @@ const part = (
   kind: TablePart["kind"],
   column: string | null,
   name: string | null = null,
-  value: string | null = null
-): TablePart => ({ schema: "app", table, kind, column, name, value })
+  value: string | null = null,
+  sequence: TablePart["sequence"] = null
+): TablePart => ({ schema: "app", table, kind, column, name, value, sequence })
+const sequence = (column: string, shared: boolean) =>
+  part("goods", "sequence", column, null, null, {
+    schema: "app",
+    name: `${column}_seq`,
+    shared,
+  })
 const rule = (
   table: string,
   kind: "policy" | "replicaIdentity" | "index",
@@ -145,7 +152,9 @@ it("counts the parts that the desired state does not have in the same place", ()
         part("goods", "comment", null, "goods_pkey", "the key"),
         part("goods", "publication", null, "kept_pub"),
         part("goods", "publication", null, "old_pub"),
-        part("goods", "sequence", "code"),
+        sequence("code", false),
+        // Спільна просить згоди за своїм кроком
+        sequence("legacy", true),
         part("other", "sequence", "id"),
       ],
       rules: [

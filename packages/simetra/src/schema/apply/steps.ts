@@ -1,5 +1,5 @@
 import type { RegisterCheck } from "./register-keys"
-import type { AlterTableCmd, Node } from "libpg-query"
+import type { AlterTableCmd, DropStmt, Node } from "libpg-query"
 import {
   accessPolicyNames,
   unitIdentity,
@@ -636,6 +636,8 @@ export interface JudgedRules {
   identity: readonly KeptColumn[]
   /** Ключі таблиць поза групою. */
   foreignKeys: readonly { schema: string; table: string; name: string }[]
+  /** Послідовності колонок групи, якими поза нею ніхто не користується. */
+  sequences: readonly { schema: string; name: string }[]
 }
 
 /**
@@ -648,6 +650,7 @@ function judgedClass(
   judged: JudgedRules
 ): "destructive" | "relaxation" | undefined {
   const commands = stmts.flatMap((stmt) => {
+    if ("DropStmt" in stmt) return [judgedDrop(stmt.DropStmt, judged)]
     if (!("AlterTableStmt" in stmt)) return [undefined]
     const { relation, cmds = [], objtype } = stmt.AlterTableStmt
     return objtype !== "OBJECT_TABLE" || cmds.length === 0
@@ -669,6 +672,24 @@ function judgedClass(
   return commands.every((c) => c === "destructive")
     ? "destructive"
     : "relaxation"
+}
+
+/** `DROP SEQUENCE`, кожну послідовність якого підсумок рахує знятою. */
+function judgedDrop(
+  { removeType, objects = [] }: DropStmt,
+  judged: JudgedRules
+): "destructive" | undefined {
+  return removeType === "OBJECT_SEQUENCE" &&
+    objects.length > 0 &&
+    objects.every((object) => {
+      const names = "List" in object ? stringsOf(object.List.items) : []
+      return judged.sequences.some(
+        (s) =>
+          names.length === 2 && s.schema === names[0] && s.name === names[1]
+      )
+    })
+    ? "destructive"
+    : undefined
 }
 
 /** `undefined` — підкоманди план не називав. */

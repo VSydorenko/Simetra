@@ -105,7 +105,12 @@ import {
 import { groupRows, type GroupRows } from "./group-rows"
 import { judgeGroupRules } from "./group-rules"
 import { removalItems } from "./group-rules-text"
-import { groupSummary, readTableParts, type GroupRules } from "./group-summary"
+import {
+  groupSummary,
+  ownSequences,
+  readTableParts,
+  type GroupRules,
+} from "./group-summary"
 import {
   readDesiredRules,
   replayGroupRules,
@@ -1532,7 +1537,14 @@ export async function buildPlan(
   )
   const classified = classifySteps(engineActions, source.model, parse, offset, {
     foreign,
-    ...(findings === undefined ? {} : { judged: findings.judged }),
+    ...(started === undefined || findings === undefined
+      ? {}
+      : {
+          judged: {
+            ...findings.judged,
+            sequences: ownSequences(started.parts),
+          },
+        }),
     conditionalToPlain: conditionalToPlain(
       engineActions,
       applied,

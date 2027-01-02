@@ -518,7 +518,13 @@ describe("classifySteps of rules the group already lists", () => {
     notNull: [{ schema: "app", to: { table: "t", column: "c" } }],
     identity: [{ schema: "app", to: { table: "t", column: "x" } }],
     foreignKeys: [{ schema: "app", table: "t", name: "k" }],
+    sequences: [
+      { schema: "app", name: "s" },
+      { schema: "app", name: "s2" },
+    ],
   }
+  const drop = (sql: string) =>
+    one(sql, { verb: "drop", destroys: ["sequence:app.s"] })
   const IDENTITY = "ALTER TABLE app.t ALTER COLUMN x DROP IDENTITY"
   /** Двигун каже, що з identity гине її послідовність. */
   const SEQUENCE = { destroys: ["sequence:app.t_x_seq"] }
@@ -585,6 +591,30 @@ describe("classifySteps of rules the group already lists", () => {
       "relaxation",
     ],
     ["lost data", one(NOT_NULL, { dataLoss: true }), "destructive"],
+    ["a listed sequence", drop("DROP SEQUENCE app.s"), "catalogOnly"],
+    [
+      "two listed sequences",
+      drop("DROP SEQUENCE app.s, app.s2"),
+      "catalogOnly",
+    ],
+    ["another sequence", drop("DROP SEQUENCE app.ss"), "destructive"],
+    [
+      "the sequence of another schema",
+      drop("DROP SEQUENCE crm.s"),
+      "destructive",
+    ],
+    ["a sequence without a schema", drop("DROP SEQUENCE s"), "destructive"],
+    [
+      "a listed sequence and another one",
+      drop("DROP SEQUENCE app.s, app.ss"),
+      "destructive",
+    ],
+    [
+      "a listed sequence and a table",
+      drop("DROP SEQUENCE app.s; DROP TABLE app.t"),
+      "destructive",
+    ],
+    ["a table named as the sequence", drop("DROP TABLE app.s"), "destructive"],
     ["identity of a listed column", one(IDENTITY, SEQUENCE), "catalogOnly"],
     [
       "identity of another column",

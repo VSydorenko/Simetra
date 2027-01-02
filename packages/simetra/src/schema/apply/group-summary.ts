@@ -91,6 +91,18 @@ export type TablePart = {
   name: string | null
   /** Вираз типового значення або текст коментаря. */
   value: string | null
+  /** Лише послідовність, що належить колонці. */
+  sequence: OwnedSequence | null
+}
+
+export interface OwnedSequence {
+  schema: string
+  name: string
+  /**
+   * Нею користується ще хтось: типове значення іншої таблиці, функція, подання.
+   * Це каже `pg_depend`, тож тіла функції з текстом назви тут не видно.
+   */
+  shared: boolean
 }
 
 /** Членство через `FOR ALL TABLES` чи схему перехід не чіпає: його тут немає. */
@@ -118,28 +130,36 @@ WITH g AS (
   WHERE i.indrelid IN (SELECT oid FROM g)
 )
 SELECT 'default' AS kind, g.schema, g."table", a.attname::text AS "column",
-  NULL::text AS name, pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS value
+  NULL::text AS name, pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS value,
+  NULL::pg_catalog.json AS sequence
 FROM g JOIN pg_catalog.pg_attrdef d ON d.adrelid = g.oid
 JOIN pg_catalog.pg_attribute a ON a.attrelid = g.oid AND a.attnum = d.adnum AND a.attgenerated = ''
 UNION ALL
-SELECT 'comment', g.schema, g."table", a.attname::text, NULL, d.description
+SELECT 'comment', g.schema, g."table", a.attname::text, NULL, d.description, NULL
 FROM g JOIN pg_catalog.pg_description d
   ON d.classoid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objoid = g.oid
 LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = g.oid AND a.attnum = d.objsubid
 UNION ALL
-SELECT 'comment', g.schema, g."table", NULL, o.name, d.description
+SELECT 'comment', g.schema, g."table", NULL, o.name, d.description, NULL
 FROM g JOIN objects o ON o.rel = g.oid
 JOIN pg_catalog.pg_description d ON d.classoid = o.classoid AND d.objoid = o.oid AND d.objsubid = 0
 UNION ALL
-SELECT 'publication', g.schema, g."table", NULL, p.pubname::text, NULL
+SELECT 'publication', g.schema, g."table", NULL, p.pubname::text, NULL, NULL
 FROM g JOIN pg_catalog.pg_publication_rel r ON r.prrelid = g.oid
 JOIN pg_catalog.pg_publication p ON p.oid = r.prpubid
 UNION ALL
-SELECT 'sequence', g.schema, g."table", a.attname::text, NULL, NULL
+SELECT 'sequence', g.schema, g."table", a.attname::text, NULL, NULL,
+  pg_catalog.json_build_object('schema', sn.nspname, 'name', c.relname, 'shared', EXISTS (
+    SELECT FROM pg_catalog.pg_depend u
+    LEFT JOIN pg_catalog.pg_attrdef ad
+      ON u.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass AND ad.oid = u.objid
+    WHERE u.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND u.refobjid = c.oid
+      AND u.deptype <> 'i' AND (ad.oid IS NULL OR ad.adrelid NOT IN (SELECT oid FROM g))))
 FROM g JOIN pg_catalog.pg_depend d
   ON d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid = g.oid
   AND d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.deptype IN ('a', 'i')
 JOIN pg_catalog.pg_class c ON c.oid = d.objid AND c.relkind = 'S'
+JOIN pg_catalog.pg_namespace sn ON sn.oid = c.relnamespace
 JOIN pg_catalog.pg_attribute a ON a.attrelid = g.oid AND a.attnum = d.refobjsubid
 `
 
@@ -171,6 +191,19 @@ interface SummarySide {
   parts: readonly TablePart[]
   rights: ObjectRights
 }
+
+/**
+ * Послідовності, які зникають разом зі своїми колонками; спільна просить згоди за
+ * кроком, тож підсумок її не рахує.
+ */
+export const ownSequences = (
+  parts: readonly TablePart[]
+): { schema: string; name: string }[] =>
+  parts.flatMap(({ sequence }) =>
+    sequence === null || sequence.shared
+      ? []
+      : [{ schema: sequence.schema, name: sequence.name }]
+  )
 
 /** Права, якими роль міняє рядки. */
 export const WRITE_ACTIONS = ["INSERT", "UPDATE", "DELETE", "TRUNCATE"] as const
@@ -257,7 +290,10 @@ function removedParts(
       const column =
         part.column === null ? null : (columns.get(part.column) ?? null)
       const name = part.name === t.primaryKey.from ? t.primaryKey.to : part.name
-      if (!wanted.has(partKey(part, t.to, column, name)))
+      if (
+        part.sequence?.shared !== true &&
+        !wanted.has(partKey(part, t.to, column, name))
+      )
         count[COUNTED[part.kind]]++
     }
     for (const r of live.rules.filter(own)) {
