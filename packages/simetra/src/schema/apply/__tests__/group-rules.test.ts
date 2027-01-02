@@ -824,6 +824,29 @@ describe("a unique rule", () => {
       expect(verdict(judge(w), "unique")).toBe(expected)
     })
 
+    it("does not take a partial index whose condition reads the other taker", () => {
+      const on = (column: string) =>
+        indexStood([column], `(${column} <> ''::text)`)
+      const f = (condition: string) =>
+        verdict(
+          judge({
+            old: { code: { bare: ["sku", "alt"] } },
+            now: { sku: {}, alt: {} },
+            rules: old(["code"], {
+              type: "i",
+              definition: indexOn("code", " WHERE (code <> ''::text)"),
+              predicate: "(code <> ''::text)",
+            }),
+            replay: [replayed("index", on("sku"), on("alt"))],
+            desired: wanted(["alt"], { type: "i", predicate: condition }),
+            objects: [index(["alt"], condition)],
+          }),
+          "unique"
+        )
+      expect(f("(alt <> ''::text)")).toBe(HELD)
+      expect(f("(sku <> ''::text)")).toBe(LOST)
+    })
+
     it("does not take a partial index for a full one", () => {
       const w = partial({ was: "(sum > 0)", where: POSITIVE })
       expect(
@@ -1536,6 +1559,14 @@ describe("a CHECK", () => {
       number(
         "((sum IS NULL) OR ((sum > 0) AND (NOT (sum = '-5'::integer))))",
         "((amount IS NULL) OR ((amount > (0)::numeric) AND (amount <> '-5'::integer)))"
+      ),
+    ],
+    [
+      "arithmetic beside a comparison over a wider number",
+      LOST,
+      number(
+        "((sum > 0) AND ((sum / 2) > 0))",
+        "((amount > (0)::numeric) AND ((amount / (2)::numeric) > (0)::numeric))"
       ),
     ],
     [
@@ -2381,6 +2412,21 @@ describe("a trigger", () => {
       "the same condition over citext",
       LOST,
       w({ was: FILLED, now: FILLED, code: { type: "public.citext" } }),
+    ],
+    [
+      "the same change of a wider number",
+      "replaced",
+      w({ was: CHANGED, now: CHANGED, code: INT, sku: NUM }),
+    ],
+    [
+      "the same change of a narrower number",
+      LOST,
+      w({ was: CHANGED, now: CHANGED, code: NUM, sku: INT }),
+    ],
+    [
+      "the same change of citext",
+      LOST,
+      w({ was: CHANGED, now: CHANGED, code: { type: "public.citext" } }),
     ],
     [
       "the same change of an enum",
