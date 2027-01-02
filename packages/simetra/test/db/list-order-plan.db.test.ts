@@ -647,6 +647,170 @@ describe("list order plans under RLS", () => {
     }
   )
 
+  // Порожні не там, де їх дає індекс: сторінка йде проходами, і кожен її оператор
+  // читає той самий індекс `n` без сортування скоупу. 70 % рядків скоупу мають
+  // `n`, по `N_GROUP` на значення; решта порожні.
+  const N_GROUP = 100
+  const VALUES = SCOPE_ROWS * 0.7
+  const PASS_PAGES: {
+    page: string
+    /** Зсув рядка-курсора в порядку списку; без нього — перша сторінка. */
+    at?: number
+    direction: "after" | "before"
+    /** Рядки кожного виконаного оператора. */
+    statements: number[]
+  }[] = [
+    { page: "first", direction: "after", statements: [PAGE] },
+    {
+      page: "middle of the values",
+      at: VALUES / 2,
+      direction: "after",
+      statements: [PAGE],
+    },
+    {
+      page: "border of values and empty",
+      at: VALUES - 41,
+      direction: "after",
+      statements: [40, 60],
+    },
+    {
+      page: "middle of the empty",
+      at: VALUES + 15_000,
+      direction: "after",
+      statements: [PAGE],
+    },
+    {
+      page: "last",
+      at: SCOPE_ROWS - 41,
+      direction: "after",
+      statements: [40],
+    },
+    { page: "first from the end", direction: "before", statements: [PAGE] },
+    {
+      page: "middle of the empty",
+      at: VALUES + 15_000,
+      direction: "before",
+      statements: [PAGE],
+    },
+    {
+      page: "border of values and empty",
+      at: VALUES + 40,
+      direction: "before",
+      statements: [40, 60],
+    },
+    {
+      page: "middle of the values",
+      at: VALUES / 2,
+      direction: "before",
+      statements: [PAGE],
+    },
+    { page: "last", at: 40, direction: "before", statements: [40] },
+  ]
+
+  it.each(
+    PASS_PAGES.flatMap((c) => [false, true].map((known) => ({ ...c, known })))
+  )(
+    "order n with empty last, $direction, $page page, known $known: every pass reads the index without a sort",
+    async ({ page, at, direction, statements, known }) => {
+      const forward: OrderBy = [
+        { attribute: "n", direction: "desc", nulls: "last" },
+        { attribute: keyName, direction: "desc" },
+      ]
+      const backward: OrderBy = [
+        { attribute: "n", direction: "asc", nulls: "first" },
+        { attribute: keyName, direction: "asc" },
+      ]
+      const scopeEquals: Filter = {
+        attribute: scopeAttribute,
+        op: "eq",
+        value: scope,
+      }
+      let where: Filter = scopeEquals
+      if (at !== undefined) {
+        const { rows } = await tx
+          .client()
+          .query<{ n: number | null; key: string }>(
+            `SELECT n, ${keyColumn} AS key FROM public.${TABLE} WHERE org_id = $1
+             ORDER BY n DESC NULLS LAST, ${keyColumn} DESC OFFSET $2 LIMIT 1`,
+            [scope, at]
+          )
+        const { n, key } = rows[0]!
+        where = {
+          and: [
+            scopeEquals,
+            keysetFilter(
+              forward,
+              { values: { n }, key, direction },
+              keyName,
+              nullable
+            ),
+          ],
+        }
+      }
+      // Клієнт тримає рядки саме цієї сторінки.
+      const start =
+        direction === "after"
+          ? (at ?? -1) + 1
+          : Math.max((at ?? SCOPE_ROWS) - PAGE, 0)
+      const { rows: shownRows } = await tx
+        .client()
+        .query<{ key: string; version: string }>(
+          `SELECT ${keyColumn} AS key, ${versionColumn}::text AS version
+           FROM public.${TABLE} WHERE org_id = $1
+           ORDER BY n DESC NULLS LAST, ${keyColumn} DESC OFFSET $2 LIMIT $3`,
+          [scope, start, PAGE]
+        )
+      const held: KnownVersions | undefined = known
+        ? {
+            epoch: EPOCH,
+            keys: shownRows.map((r) => r.key),
+            versions: shownRows.map((r) => r.version),
+          }
+        : undefined
+      const prepared = prepareRead(
+        catalog,
+        {
+          object: { kind: "Catalog", name: "Listing" },
+          limit: PAGE,
+          orderBy: direction === "after" ? forward : backward,
+          where,
+        },
+        held
+      )
+      if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
+      const { passes } = prepared.plan
+      const returned: number[] = []
+      for (const pass of passes!.plans) {
+        const rest = PAGE - returned.reduce((sum, n) => sum + n, 0)
+        if (rest === 0) break
+        const plan = await explain(
+          reader,
+          renderKnown(pass(rest), known ? EPOCH : null)
+        )
+        const scans = scansOf(plan, TABLE)
+        const sorts = sortsOver(plan, TABLE)
+        console.info(
+          `list-order-plan passes ${direction} ${page} known ${known}: sorts ${JSON.stringify(sorts)}, ${JSON.stringify(describe_(scans))}`
+        )
+        const shown = JSON.stringify(plan)
+        returned.push(planNodes(plan)[0]!.rows ?? 0)
+        expect(scans, shown).toHaveLength(1)
+        const [scan] = scans
+        expect(scan!.arms.map((a) => indexes.get(a.index)?.keys)).toEqual([
+          "org_id, n, id",
+        ])
+        expect(scan!.arms[0]!.condition).toMatch(SCOPE_EQUALITY)
+        expect(sorts, shown).toEqual([])
+        // Оператор читає сторінку й щонайбільше групу рівних значень курсора.
+        expect(
+          (scan!.rows ?? 0) + (scan!.rowsRemovedByFilter ?? 0),
+          shown
+        ).toBeLessThanOrEqual(PAGE + N_GROUP)
+      }
+      expect(returned).toEqual(statements)
+    }
+  )
+
   it("a foreign scope reads no rows: RLS applies, no Seq Scan, scope equality in Index Cond", async () => {
     const c = CASES[0]!
     const { scans, returned } = await pageOf(reader, c, "middle", {

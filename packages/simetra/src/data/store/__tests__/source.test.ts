@@ -34,6 +34,7 @@ import {
   createReadLimiter,
   readKeys,
   readOne,
+  readRows,
   ReadLimiterClosed,
   rowFromMarker,
   BATCH_RETRY_PAUSE_MS,
@@ -2177,5 +2178,78 @@ describe("queries of the core", () => {
   it("RegisterPageQuery has no groups form", () => {
     expectTypeOf<Extract<RegisterPageQuery, { groupBy: unknown }>>().toBeNever()
     expectTypeOf<RegisterPageQuery>().not.toBeNever()
+  })
+})
+
+describe("CoreSource on the cells of a list", () => {
+  const STEP = "00000000-0000-4000-8000-0000000000c1"
+  const ref = catalogEntryAttribute({
+    ...{ id: STEP, name: "owner", column: "owner_id", type: "Ref" },
+    ref: { object: org.id, constraint: "task_owner_id_fkey" },
+  })
+  const owned = catalogEntry({ attributes: [...task.attributes, ref] })
+  const title = catalogEntryAttribute({
+    id: "00000000-0000-4000-8000-0000000000c2",
+  })
+  const owner = { ...org, attributes: [title] }
+  const PATH = `${STEP}/${title.id!}`
+  const query: RowsQuery = {
+    object: TASK,
+    limit: 5,
+    orderBy: [{ attribute: "owner.title", direction: "asc" }],
+  }
+  const known = { epoch: EPOCH_A, keys: [key(1)], versions: ["1"] }
+
+  it("gives them to the caller as the answer has them, markers too", async () => {
+    // Крізь схему адаптера: строга форма частини інакше відмовила б клітинкам.
+    const adapter = serverFunctionAdapter(() =>
+      Promise.resolve({
+        epoch: EPOCH_A,
+        items: [
+          {
+            ok: true,
+            value: {
+              rows: [0, { id: key(2), version: "1", title: "b" }],
+              cells: [
+                { values: { [PATH]: "Acme" } },
+                { values: { [PATH]: null }, hidden: [PATH] },
+              ],
+            },
+          },
+        ],
+      })
+    )
+    const source = boundSource(
+      () => adapter,
+      catalogIndex([owned, owner]),
+      createReadLimiter(4),
+      READS_ONLY
+    )
+    const { items } = await source.read([{ ...part(query), known }])
+    expect(items[0]).toMatchObject({ ok: true })
+    const rows = items[0]!.ok && "rows" in items[0]! ? items[0].rows : undefined
+    expect(rows?.cells).toStrictEqual([
+      { values: { "owner.title": "Acme" } },
+      { values: { "owner.title": null }, hidden: ["owner.title"] },
+    ])
+  })
+
+  it("hands them on with the rows of readRows", async () => {
+    const row = { id: key(2), version: "1", org_id: S, title: "b" }
+    const cells = [{ values: { [PATH]: "Acme" } }]
+    const { adapter } = scripted([
+      () => ({
+        epoch: EPOCH_A,
+        items: [{ ok: true, value: { rows: [row], cells } }],
+      }),
+    ])
+    const source = boundSource(
+      () => adapter,
+      catalogIndex([owned, owner]),
+      createReadLimiter(4),
+      READS_ONLY
+    )
+    const answer = await readRows(source, owned, query)
+    expect(answer.cells).toStrictEqual([{ values: { "owner.title": "Acme" } }])
   })
 })

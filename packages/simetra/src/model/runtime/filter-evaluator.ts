@@ -13,6 +13,7 @@ import {
   filterSchema,
   type Filter,
   type FilterCondition,
+  type ObjectFilter,
   type OrderBy,
 } from "./read"
 import { canonical, compareForms, kindOf, type Kind } from "./same-field-value"
@@ -320,20 +321,21 @@ function compileNode(
  * semantics of the server read builder: SQL three-valued logic, the collator
  * for string order with UTF-8 bytes on a tie. Every refusal comes here, before
  * any row, as `CommandFailure` `command.invalid` with the `path` (rooted at
- * `where`) and `reason` the server would give. Not memoized: the caller keeps
- * the compiled test.
+ * `where`) and `reason` the server would give. A field through references and
+ * `isHidden` are refused: a row alone does not carry what they ask. Not memoized:
+ * the caller keeps the compiled test.
  */
 export function compileFilter(
-  filter: Filter,
+  filter: ObjectFilter,
   info: FieldInfo,
   collator: FilterCollator
 ): (row: Readonly<Record<string, unknown>>) => boolean {
   const parsed = filterSchema.safeParse(filter)
   if (!parsed.success) {
     const [issue] = parsed.error.issues
-    refuse(["where", ...(issue?.path ?? [])].map(String).join("."))
+    return refuse(["where", ...(issue?.path ?? [])].map(String).join("."))
   }
-  const predicate = compileNode(filter, info, collator, "where")
+  const predicate = compileNode(parsed.data, info, collator, "where")
   // NULL-результат — ні, як у `WHERE`.
   return (row) => predicate(row) === true
 }

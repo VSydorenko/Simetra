@@ -10,7 +10,14 @@ import {
 } from "./catalog-attribute"
 import { CommandFailure } from "./errors"
 import { compileFilter, filterCollator } from "./filter-evaluator"
-import { attributeGroupable } from "./filter-operators"
+import {
+  pathEndAllowed,
+  pathTarget,
+  throughColumn,
+  walkPath,
+  type FieldPath,
+  type FieldPathRefusal,
+} from "./field-path"
 import { reportCellAttribute } from "./report-cell"
 import {
   FILTER_OPERATORS,
@@ -366,62 +373,17 @@ export function reportStandardColumns<A extends CatalogEntryAttribute>(
   return { period: column("period"), recorder: column("recorder") }
 }
 
-/**
- * Реквізит цілі як колонка поля: зветься `id` поля, пара теж. Поля пошуку в
- * ній немає: нормалізована колонка лежить у таблиці цілі.
- */
-function throughColumn<A extends CatalogEntryAttribute>(
-  id: string,
-  attribute: A
-): A {
-  const { pair } = attribute
-  const column: A & { search?: unknown } = {
-    ...attribute,
-    name: id,
-    column: id,
-    ...(pair === undefined
-      ? {}
-      : { pair: { ...pair, typeColumn: `${id}_type` } }),
-  }
-  delete column.search
-  // Порожнім поле буває завжди: порожнім буває посилання.
-  delete column.notNull
-  return column
-}
-
-/** One step of a path after its dimension. */
-export interface ReportPathStep<A> {
-  /** The `id` of the object the step before it refers to. */
-  object: string
-  /** The attribute of that object, as the catalog has it. */
-  attribute: A
-}
-
-/** What a field of a report takes, step by step. */
-export interface ReportPath<A> {
-  /** The column of the register the path starts from. */
-  root: A
-  /** Empty for a field that takes the column itself. */
-  steps: readonly ReportPathStep<A>[]
-}
-
 /** What a field computed by the code of the application belongs to. */
 export interface ReportComputedPath<A> {
   /** The path to the object whose `id` the code gets; it ends with a reference. */
-  of: ReportPath<A>
+  of: FieldPath<A>
 }
 
 /**
- * Why a reference names no field:
- * - `length` — more names than {@link REPORT_PATH_MAX};
- * - `unknown` — the catalog has no such dimension, object or attribute;
- * - `root` — it starts from a column that is no dimension: `period`, `recorder`
- *   or a resource;
- * - `step` — a step before the last refers to no object or to several kinds;
- * - `type` — nothing can be grouped by the last attribute, or it refers to an
- *   object outside the catalog, which has neither rights nor a name to show.
+ * Why a reference names no field of a report: what refuses any path, or `root` —
+ * it starts from a column that is no dimension: `period`, `recorder` or a resource.
  */
-export type ReportPathRefusal = "length" | "unknown" | "root" | "step" | "type"
+export type ReportPathRefusal = FieldPathRefusal | "root"
 
 /** The fields of a report: every declared one and any path through references. */
 export interface ReportFields<A> {
@@ -443,7 +405,7 @@ export interface ReportFields<A> {
    */
   path(
     ref: string
-  ): ReportPath<A> | ReportComputedPath<A> | { refused: ReportPathRefusal }
+  ): FieldPath<A> | ReportComputedPath<A> | { refused: ReportPathRefusal }
 }
 
 /** What the settings, the judge and the sheet ask of the fields of a report. */
@@ -510,33 +472,18 @@ export function reportFields<A extends CatalogEntryAttribute>(
     attributes: readonly A[]
   })[]
 ): ReportFields<A> {
-  type Walked = ReportPath<A> | { refused: ReportPathRefusal }
+  type Walked = FieldPath<A> | { refused: ReportPathRefusal }
   type Found = Walked | ReportComputedPath<A>
   const columns = periodColumnsOf(register)
-  /** Далі йде лише посилання з одним видом цілі на об'єкт каталогу. */
-  const walk = (root: A, names: readonly string[]): Walked => {
-    const steps: ReportPathStep<A>[] = []
-    let from = root
-    for (const name of names) {
-      if (from.ref === undefined) return { refused: "step" }
-      const { object } = from.ref
-      const attribute = objects
-        .find(({ id }) => id === object)
-        ?.attributes.find(({ id }) => id === name)
-      if (attribute === undefined) return { refused: "unknown" }
-      steps.push({ object, attribute })
-      from = attribute
-    }
-    return { root, steps }
-  }
   const declaredPath = (field: TakenField): Walked => {
     const { attribute, through = [] } = fromOf(report, field) ?? {}
     const root = columns.find(({ name }) => name === attribute)
     return root === undefined
       ? { refused: "unknown" }
-      : walk(
+      : walkPath(
           root,
-          through.map((step) => step.attribute)
+          through.map((step) => step.attribute),
+          objects
         )
   }
   /** Вимір і кроки за ним; чи можна групувати за останнім, судить викликач. */
@@ -549,29 +496,22 @@ export function reportFields<A extends CatalogEntryAttribute>(
       ({ id, role }) => id === dimension && role === "dimension"
     )
     if (!isDimension) return { refused: "root" }
-    return walk(root, names)
+    return walkPath(root, names, objects)
   }
   const freePath = (ref: string): Walked => {
     const found = fromDimension(ref)
-    if ("refused" in found) return found
-    const last = lastOf(found)
-    return attributeGroupable(last) && isTargetKnown(last)
+    return "refused" in found || pathEndAllowed(found, objects)
       ? found
       : { refused: "type" }
   }
-  const isTargetKnown = ({ ref, pair }: A) =>
-    (ref === undefined || objects.some(({ id }) => id === ref.object)) &&
-    (pair?.targets ?? []).every(({ object }) =>
-      objects.some((o) => o.kind === object.kind && o.name === object.name)
-    )
-  const lastOf = ({ root, steps }: ReportPath<A>) =>
+  const lastOf = ({ root, steps }: FieldPath<A>) =>
     steps.at(-1)?.attribute ?? root
   const columnOf = (ref: string, found: Walked): A | undefined =>
     "refused" in found
       ? undefined
       : found.steps.length === 0
         ? found.root
-        : throughColumn(ref, lastOf(found))
+        : throughColumn(lastOf(found), ref)
 
   // Аркуш питає поле на кожну клітинку, тож кожне розв'язується раз.
   const known = new Map<string, { path: Found; column: A | undefined }>()
@@ -598,13 +538,14 @@ export function reportFields<A extends CatalogEntryAttribute>(
     const path = fromDimension(of)
     if ("refused" in path) keep(id, path)
     // Без об'єкта питати нема про кого.
-    else if (lastOf(path).ref === undefined) keep(id, { refused: "step" })
+    else if (pathTarget(lastOf(path)) === undefined)
+      keep(id, { refused: "step" })
     else
       declare(
         id,
         keepAs(id, {
           path: { of: path },
-          column: throughColumn(id, attribute),
+          column: throughColumn(attribute, id),
         })
       )
   }

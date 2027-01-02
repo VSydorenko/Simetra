@@ -32,6 +32,7 @@ import {
   linkCatalog,
   rootCatalog,
   taskCatalog,
+  sample,
 } from "./fixtures"
 import {
   EPOCH,
@@ -768,6 +769,67 @@ describe("CommandRuntime.readParts", () => {
     ])
   })
 
+  // Сторінка з порожніми наприкінці: два оператори, коли є місце в межі пакета.
+  const passed: ReadQueryPart = {
+    type: "query",
+    query: {
+      object: RIGHTS,
+      orderBy: [
+        { attribute: "code", direction: "desc", nulls: "last" },
+        { attribute: "ref", direction: "desc" },
+      ],
+      limit: 5,
+    },
+  }
+
+  it("reads a page with the empty values last in two statements of the transaction", async () => {
+    const { db, runtime } = await setup((text, params) =>
+      text.includes("NOT (")
+        ? { rows: [rowOf(OTHER, 1)] }
+        : isRead(text)
+          ? { rows: [rowOf(params[0] === "4" ? R2 : R3, 1)] }
+          : undefined
+    )
+    expect(await runtime.readParts(session, [passed])).toEqual({
+      epoch: HARNESS_EPOCH,
+      items: [ok({ rows: [OTHER, R2].flatMap((id) => valueOf(id).rows) })],
+    })
+    const order = `ORDER BY t."code" DESC, t."id" DESC LIMIT $1`
+    expect(db.calls).toEqual([
+      ...opened(),
+      { text: `${LIST} WHERE NOT (t."code" IS NULL) ${order}`, params: ["5"] },
+      { text: `${LIST} WHERE t."code" IS NULL ${order}`, params: ["4"] },
+      COMMIT,
+      { release: false },
+    ])
+  })
+
+  it("leaves one statement to a page whose second would pass the bound of the batch", async () => {
+    const { db, runtime } = await setup(undefined, { catalog: wideCatalog })
+    // 9 × 3 + 3 сторінки = 30 з 32: другий оператор дістають лише дві перші.
+    const wide: ReadQueryPart = {
+      type: "query",
+      query: { object: LINK, id: ID, include: ["region", "backup"] },
+    }
+    const { items } = await runtime.readParts(session, [
+      ...Array.from({ length: 9 }, () => wide),
+      passed,
+      passed,
+      passed,
+    ])
+    expect(items.every((item) => item.ok)).toBe(true)
+    const pages = db.calls.flatMap((c) =>
+      "text" in c && isRead(String(c.text)) ? [String(c.text)] : []
+    )
+    expect(pages.map((text) => text.includes("NULLS LAST"))).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+    ])
+  })
+
   it("sets up the transaction in one statement: claims, the pinned settings, limits, the role last", async () => {
     const { db, runtime } = await setup(cards)
     await runtime.readParts(session, [card(OTHER)])
@@ -1109,6 +1171,179 @@ describe("CommandRuntime.readParts", () => {
     expect(batchesOf(log)).toEqual([
       [databaseError(new Error("row version epoch is not 64 hex"))],
     ])
+  })
+
+  describe("fields through references", () => {
+    // Крок шляху називають за `id`, а реквізити фікстури його не мають.
+    const foreignCatalog = runtimeCatalogSchema.parse({
+      ...linkCatalog,
+      objects: [...linkCatalog.objects, sample].map((o) => ({
+        ...o,
+        attributes: o.attributes.map((a) => ({
+          ...a,
+          id: `${o.id}#${a.name}`,
+        })),
+      })),
+    })
+    const where = { attribute: "region.code", op: "isNull" as const }
+    const page: ReadPart = {
+      type: "query",
+      query: {
+        object: LINK,
+        limit: 5,
+        orderBy: [{ attribute: "region.code", direction: "asc" }],
+      },
+    }
+    const count: ReadPart = {
+      type: "query",
+      query: { object: LINK, count: true, where },
+    }
+    const NARROW = { ...TIMEOUT, reason: "narrow-filter" }
+    const answers: Override = (text, params) =>
+      text.includes("count(*)")
+        ? { rows: [{ n: "3" }] }
+        : text.includes('"public"."link"')
+          ? { rows: [] }
+          : cards(text, params)
+
+    it("refuses only the third read with them, before its statement", async () => {
+      const { db, runtime } = await setup(answers, { catalog: foreignCatalog })
+      const { items } = await runtime.readParts(session, [
+        page,
+        card(OTHER),
+        count,
+        count,
+      ])
+      expect(items).toEqual([
+        ok({ rows: [], cells: [] }),
+        ok(valueOf(OTHER)),
+        ok({ count: 3 }),
+        fail({
+          code: "command.invalid",
+          path: "where.attribute",
+          pathKind: "structural",
+          reason: "foreign-reads-too-many",
+          object: LINK,
+        }),
+      ])
+      const counts = db.calls.filter(
+        (c) => "text" in c && c.text.includes("count(*)")
+      )
+      expect(counts).toHaveLength(1)
+    })
+
+    it("refuses a path that it may not take without any database call", async () => {
+      const { db, runtime } = await setup(answers, { catalog: foreignCatalog })
+      const query = (rest: object) =>
+        ({ type: "query", query: { object: LINK, ...rest } }) as ReadPart
+      const { items } = await runtime.readParts(session, [
+        query({ count: true, where: { ...where, attribute: "region.nope" } }),
+        query({ groupBy: [{ attribute: "code" }], where }),
+        query({ groupBy: [{ attribute: "region.code" }] }),
+        query({
+          limit: 5,
+          orderBy: [{ attribute: "region", direction: "asc" }],
+        }),
+        {
+          type: "query",
+          query: {
+            ...{ object: { kind: "Catalog", name: "Sample" }, limit: 5 },
+            ...{ tabularSection: "lines", where },
+          },
+        },
+      ])
+      expect(
+        items.map((item) => ("error" in item ? item.error.path : "accepted"))
+      ).toEqual([
+        "where.attribute",
+        "where.attribute",
+        "groupBy.0.attribute",
+        "orderBy.0.attribute",
+        "where.attribute",
+      ])
+      expect(db.calls).toEqual([])
+    })
+
+    it("a timeout of the database says to narrow the condition, of them alone", async () => {
+      const slow = { error: { code: "57014", message: "canceling statement" } }
+      const { runtime } = await setup(
+        (text, params) =>
+          text.includes("region") ? slow : answers(text, params),
+        { catalog: foreignCatalog }
+      )
+      const { items } = await runtime.readParts(session, [card(OTHER), page])
+      expect(items).toEqual([ok(valueOf(OTHER)), fail(NARROW)])
+    })
+
+    it("a budget spent before their statements says nothing about the condition", async () => {
+      vi.useFakeTimers()
+      try {
+        const { runtime } = await setup(
+          (text, params) => {
+            if (text.includes("row_version_epoch"))
+              vi.advanceTimersByTime(20_000)
+            return answers(text, params)
+          },
+          { catalog: foreignCatalog }
+        )
+        const { items } = await runtime.readParts(session, [page, card(OTHER)])
+        expect(items).toEqual([fail(TIMEOUT), fail(TIMEOUT)])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    // Власний оператор сторінки пішов і з'їв час: `include` уже не встиг.
+    it("a budget spent by the page itself, over on its include, says to narrow", async () => {
+      vi.useFakeTimers()
+      try {
+        const { db, runtime } = await setup(
+          (text, params) => {
+            if (!text.includes('"public"."link"')) return answers(text, params)
+            vi.advanceTimersByTime(20_000)
+            return {
+              rows: [
+                {
+                  row: JSON.stringify({ id: ID, version: 1, region_id: R1 }),
+                  cells: JSON.stringify({
+                    values: { "region.code": "N" },
+                    hidden: { "region.code": false },
+                  }),
+                },
+              ],
+            }
+          },
+          { catalog: foreignCatalog }
+        )
+        const { items } = await runtime.readParts(session, [
+          { ...page, query: { ...page.query, include: ["region"] } },
+          card(OTHER),
+        ] as ReadPart[])
+        expect(items).toEqual([fail(NARROW), fail(TIMEOUT)])
+        // Таблицю називає лише приєднання сторінки: `include` не пішов.
+        expect(
+          db.calls.filter(
+            (c) => "text" in c && c.text.includes('"public"."region"')
+          )
+        ).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("the table a guest does not read stays out of the statement", async () => {
+      const textOf = async (claims: typeof session) => {
+        const { db, runtime } = await setup(answers, {
+          catalog: foreignCatalog,
+        })
+        await runtime.readParts(claims, [page])
+        return db.calls.flatMap((c) => ("text" in c ? [c.text] : [])).join()
+      }
+      expect(await textOf(session)).toContain('"public"."region"')
+      const guest = await textOf({ ...session, is_anonymous: true })
+      expect(guest).toContain("f0_hidden")
+      expect(guest).not.toContain('"public"."region"')
+    })
   })
 
   const linkPart = (include: string[]): ReadPart => ({

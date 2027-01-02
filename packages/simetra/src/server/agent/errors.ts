@@ -11,6 +11,7 @@ import {
   REPORT_COMPUTED_OBJECTS_MAX,
   SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
+  READ_FOREIGN_FIELDS_MAX,
   READ_LIMITS,
   RETRYABLE_CODES,
   type CommandError,
@@ -187,6 +188,24 @@ const EXACT_HINTS: readonly {
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.tooManyGroups },
     hint: `The answer would have too many rows (too-many-groups); it is refused whole, never cut. A read with groupBy gives up to ${READ_LIMITS.groups} groups. Narrow the call: a shorter period, a stricter filter, or fewer grouping fields; in a report a filter by a field, because one by a measure works after this limit. In a report \`path\` names what is too large: \`rows\` or \`cols\` of a part — remove a field there, or take a longer \`step\`; the part itself — the rows by columns of the parts up to it give too many cells: remove measures or a group.`,
+  },
+  {
+    where: { code: "command.invalid", reason: LIMIT_REASONS.fieldPath },
+    hint: "The path at the place named in `path` leads to no field (field-path). It is names joined by `.`, like `client.country`: each attribute belongs to the object the name before it refers to, every name but the last refers to one object, and the last is not lazy, can be compared for equality and does not refer to several kinds. Build it again with describe of each object on the way, or use an attribute of the read object itself. `isHidden` applies only to a field through references: remove it from a condition on an attribute of the object itself.",
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.foreignFieldsTooMany,
+    },
+    hint: `One read orders and filters by up to ${READ_FOREIGN_FIELDS_MAX} different fields through references (foreign-fields-too-many); the one at the place named in \`path\` is over the limit. Remove it, or read in two calls.`,
+  },
+  {
+    where: {
+      code: "command.timeout",
+      reason: LIMIT_REASONS.narrowFilter,
+    },
+    hint: "The read orders or filters by a field through references, and it did not fit the time of one read (narrow-filter): such a read joins every row under the condition. Do not send the same call again. Add a stricter condition on attributes of the object itself, or order by one of them.",
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.reportPath },
@@ -430,24 +449,29 @@ const appliedHint = (code: string): string =>
 
 /**
  * The next step of an error: a write that stands or may stand (`applied`,
- * `unknown`) is always `verify`, whatever the code; otherwise the outcome of
- * the code, where `retry` is a code of the T0 table of retryable codes.
+ * `unknown`) is always `verify`, whatever the code; a `command.timeout` of the
+ * reason `narrow-filter` is `fix_input`, because the same read would not fit
+ * the time again; otherwise the outcome of the code, where `retry` is a code of
+ * the T0 table of retryable codes.
  *
  * On a write the producers guarantee `fate`, so a write error gets `retry`
  * exactly when T0 `isRetryable` holds; a read error has no `fate` and takes
- * the outcome of its code. The guarantee is held by the describes "every
+ * the outcome of its code, the reason above aside. The guarantee is held by the describes "every
  * write-tool error carries fate" in `server/__tests__/agent-tools.test.ts`
  * and "every write-tool error carries fate through callCatalog" in
  * `shell/mcp/__tests__/entry.test.ts`.
  */
 export function outcomeOf(
   code: AgentErrorCode,
-  fate: WriteFate | undefined
+  fate: WriteFate | undefined,
+  reason?: string
 ): AgentOutcome {
   // `verify` старший за `refresh` і `retry`: повтор після запису, що стоїть,
   // дав би дубль, а не оновлений виклик.
-  return fate === "applied" || fate === "unknown"
-    ? "verify"
+  if (fate === "applied" || fate === "unknown") return "verify"
+  // `retry` суперечив би підказці «не шли той самий виклик».
+  return code === "command.timeout" && reason === LIMIT_REASONS.narrowFilter
+    ? "fix_input"
     : AGENT_OUTCOMES[code]
 }
 
@@ -487,7 +511,7 @@ export function agentError(
         : fate === "unknown"
           ? unknownHint(code)
           : hintOf(code, extra.error),
-    outcome: outcomeOf(code, fate),
+    outcome: outcomeOf(code, fate, extra.error?.reason),
     ...(fate === undefined ? {} : { fate }),
     ...(extra.path === undefined ? {} : { path: extra.path }),
     ...(extra.error === undefined ? {} : { error: extra.error }),

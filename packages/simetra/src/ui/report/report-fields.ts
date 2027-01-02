@@ -16,7 +16,7 @@ import {
   type MetadataRef,
   type ReportDrillGroup,
   type ReportFields,
-  type ReportPath,
+  type FieldPath,
 } from "simetra/model"
 import {
   resolveText,
@@ -94,7 +94,7 @@ export const attributeTitle = (
 function openPath(
   { report, catalog, isReadable = () => true }: ReportOf,
   field: string
-): ReportPath<CatalogEntryAttribute> | undefined {
+): FieldPath<CatalogEntryAttribute> | undefined {
   const columns = reportColumns({ report, catalog })
   const path = columns.path(field)
   if ("refused" in path) return undefined

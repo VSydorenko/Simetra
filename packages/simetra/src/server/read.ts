@@ -17,6 +17,7 @@ import {
   knownFormAllowed,
   knownSchema,
   metadataRefSchema,
+  nullsFirstOf,
   readQuerySchema,
   readQuerySchemaOf,
   registerSource,
@@ -32,7 +33,9 @@ import {
   type FilterCondition,
   type KnownMarker,
   type KnownVersions,
+  type ObjectFilter,
   type OrderBy,
+  type ReadCells,
   type ReadGroup,
   type ReadGroups,
   type ReadLimits,
@@ -75,12 +78,20 @@ import {
   type LevelsThrough,
 } from "./read-balance"
 import {
+  filterWhereNull,
   renderFilter,
   topLevelParentEq,
   orderExpression,
   type Bind,
   type FilterColumn,
 } from "./read-filter"
+
+import {
+  foreignColumns,
+  type ForeignColumns,
+  type ForeignPlan,
+  type ReadRole,
+} from "./read-foreign"
 
 const KEY_CAST: BaseCastType = "uuid"
 const VERSION_CAST: BaseCastType = "bigint"
@@ -116,7 +127,9 @@ export interface KnownStatement {
   /** Projection of a full row and of a marker of a row the client holds. */
   row: string
   marker: string
-  /** The read table with its alias `t`, and its key and version columns. */
+  /** Cells of a row, beside either projection; only with fields through references. */
+  cells?: string
+  /** The read table with its alias `t` and its joins, its key and version columns. */
   from: string
   key: string
   version: string
@@ -138,7 +151,8 @@ export type ReadPlan = ReadPlanResult &
 
 interface ReadPlanResult {
   /**
-   * `rows` — a `row` text column per row, a card also `tabular`; `lines` — at
+   * `rows` — a `row` text column per row, a card also `tabular`, a list with
+   * fields through references also `cells`; `lines` — at
    * most one row with `tabular` and `owner_version`; `count` — one row with `n`;
    * `groups` — a row per group: `key` and `sum` text columns and `n`.
    */
@@ -156,6 +170,22 @@ interface ReadPlanResult {
    * by the decoder of an object row.
    */
   columns?: readonly RuntimeAttribute[]
+  /** The fields through references that the order or the condition names. */
+  foreign?: ForeignPlan
+  /** The same page in passes; only for a caller with one snapshot. */
+  passes?: PagePasses
+}
+
+/**
+ * A list page with NULL on the side the index does not give, as passes over the
+ * ordinary index (`docs/architecture/data-read.md` «Запит читання»): the rows
+ * with a value and the rows without one, in the order of the page. A pass that
+ * can hold no row is absent.
+ */
+export interface PagePasses {
+  /** The limit of the page; a later pass reads what the earlier left of it. */
+  limit: number
+  plans: readonly ((limit: number) => ReadPlan)[]
 }
 
 /** One `include` target: the attributes whose ids its statement reads. */
@@ -186,7 +216,7 @@ const textCast = (attribute: RuntimeAttribute) =>
  * Пари колонок реквізитів: пара — дві колонки; ліниві — лише з `withLazy`
  * (картка їх віддає, список — ні).
  */
-function attributePairs(
+export function attributePairs(
   attributes: readonly RuntimeAttribute[],
   alias: string,
   withLazy = false
@@ -405,6 +435,18 @@ const invalid = (
   },
 })
 
+/** Один вираз `ORDER BY`. */
+interface OrderTerm {
+  sql: string
+  /** Напрям і місце порожніх. */
+  suffix: string
+  /** Колонка, яку вираз бере як є; немає — вираз рахують (місце перерахування). */
+  column?: string
+}
+
+const orderText = (terms: readonly OrderTerm[]) =>
+  terms.map(({ sql, suffix }) => sql + suffix).join(", ")
+
 /** Ключ цілі сортування: останній і обов'язковий терм (В4). */
 interface OrderKey {
   name: string
@@ -426,7 +468,7 @@ function orderClause(
   orderBy: OrderBy | undefined,
   bind: Bind,
   defaults: readonly string[] = []
-): { sql: string } | { error: CommandError } {
+): { terms: OrderTerm[] } | { error: CommandError } {
   const entries = orderBy ?? []
   const keyAt = entries.findIndex((e) => e.attribute === key.name)
   if (keyAt !== -1 && keyAt !== entries.length - 1) {
@@ -435,27 +477,31 @@ function orderClause(
   if (entries.length - (keyAt === -1 ? 0 : 1) > ORDER_BY_MAX) {
     return invalid("orderBy", "structural")
   }
-  const terms: string[] =
-    orderBy === undefined ? defaults.map((column) => `t.${ident(column)}`) : []
+  const own = (column: string): OrderTerm => ({
+    ...{ sql: `t.${ident(column)}`, suffix: "", column },
+  })
+  const terms = orderBy === undefined ? defaults.map(own) : []
   for (const [i, entry] of entries.entries()) {
     const term = orderTerm(columns, entry, i, bind)
     if ("error" in term) return term
-    terms.push(term.sql)
+    terms.push(...term.terms)
   }
-  if (keyAt === -1) terms.push(`t.${ident(key.column)}`)
-  return { sql: terms.join(", ") }
+  if (keyAt === -1) terms.push(own(key.column))
+  return { terms }
 }
 
 /**
  * Один член `orderBy`: колонка цілі, що сортується, з напрямом і `NULLS`.
  * Спільний для порядку об'єкта й джерела регістра — правила колонки одні.
+ * «Немає доступу» чужого поля стоїть за порожніми, далі від значень: так само
+ * його ставить курсор (`keysetFilter` T0).
  */
 function orderTerm(
   columns: ReadonlyMap<string, FilterColumn>,
   entry: OrderBy[number],
   i: number,
   bind: Bind
-): { column: FilterColumn; sql: string } | { error: CommandError } {
+): { column: FilterColumn; terms: OrderTerm[] } | { error: CommandError } {
   const column = columns.get(entry.attribute)
   const path = `orderBy.${i}.attribute`
   if (column === undefined) return invalid(path, "structural")
@@ -466,9 +512,29 @@ function orderTerm(
   const refusal = fieldOrderRefusal(column.attribute ?? column)
   if (refusal !== undefined) return invalid(path, "structural", refusal)
   const direction = entry.direction === "desc" ? " DESC" : ""
+  const sql = orderExpression(column, bind)
+  const taken =
+    column.attribute?.enumValues === undefined ? { column: column.column } : {}
+  if (column.hidden !== undefined) {
+    const isFirst = nullsFirstOf(entry)
+    const flag = `${column.from ?? "t"}.${ident(column.hidden)}`
+    return {
+      column,
+      terms: [
+        { sql: flag, suffix: isFirst ? " DESC" : "", column: column.hidden },
+        {
+          ...{ sql, ...taken },
+          suffix: `${direction} NULLS ${isFirst ? "FIRST" : "LAST"}`,
+        },
+      ],
+    }
+  }
   const nulls =
     entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
-  return { column, sql: `${orderExpression(column, bind)}${direction}${nulls}` }
+  return {
+    column,
+    terms: [{ ...{ sql, ...taken }, suffix: `${direction}${nulls}` }],
+  }
 }
 
 /**
@@ -491,7 +557,7 @@ function sourceOrder(
   for (const [i, entry] of (orderBy ?? []).entries()) {
     const term = orderTerm(columns, entry, i, bind)
     if ("error" in term) return term
-    terms.push(term.sql)
+    terms.push(orderText(term.terms))
     // Невідомі каталогу мітки стоять на одному місці: порядок між ними дає лише
     // сама колонка ключа.
     if (term.column.attribute?.enumValues === undefined)
@@ -544,7 +610,8 @@ function buildReadPlan(
   object: RuntimeObject,
   query: ReadQuery,
   known: KnownVersions | undefined,
-  limits: ReadLimits
+  limits: ReadLimits,
+  role: ReadRole
 ): ReadPlan | { error: CommandError } {
   // Форму з `known` уже перевірив `prepareRead`: ТЧ його не мають. Імена
   // `include` для маркера беруться без перевірки: хибне ім'я відхилить
@@ -553,11 +620,13 @@ function buildReadPlan(
     "tabularSection" in query
       ? buildSectionPlan(object, query)
       : buildObjectPlan(
+          catalog,
           object,
           query,
           known,
           "include" in query ? (query.include ?? []) : [],
-          limits
+          limits,
+          role
         )
   if ("error" in plan || !("include" in query) || query.include === undefined) {
     return plan
@@ -1002,8 +1071,61 @@ function cardSections(
 /** Межа рядків однієї ТЧ: зайвий рядок каже, що межу перейдено. */
 const LINES_LIMIT = String(TABULAR_LINES_MAX + 1)
 
-const rowsText = (row: string, from: string, tail: string) =>
-  `SELECT ${row} AS row FROM ${from}${tail}`
+const rowsText = (
+  row: string,
+  from: string,
+  tail: string,
+  cells: string | undefined
+) =>
+  `SELECT ${row} AS row${cells === undefined ? "" : `, ${cells} AS cells`} FROM ${from}${tail}`
+
+/** Сторінка списку з чужими полями, вже вибрана: проєкція стоїть над нею. */
+interface ForeignPage extends Pick<ForeignColumns, "cells" | "plan"> {
+  /** Сторінка як `t`: колонки рядка, чужі поля й обчислені члени порядку. */
+  from: string
+  /** Той самий порядок над сторінкою. */
+  tail: string
+}
+
+/**
+ * Спершу сторінка, тоді JSON: в одному операторі база будувала б `row` і
+ * `cells` кожному рядку відбору ще до сортування й `LIMIT`. Зовнішній порядок —
+ * над щонайбільше сторінкою; віконна функція замість нього сортувала б увесь
+ * відбір. Колонки названо: гість має право не на кожну.
+ */
+function foreignPage(
+  object: RuntimeObject,
+  { from, columns, prefix, cells, plan }: ForeignColumns,
+  terms: readonly OrderTerm[],
+  tail: string
+): ForeignPage {
+  const own = [
+    object.key,
+    object.versionColumn,
+    ...object.attributes
+      .filter(({ load }) => load !== "lazy")
+      .flatMap(columnsOf),
+  ]
+  const computed: string[] = []
+  const outer = terms.map(({ sql, suffix, column }, i): OrderTerm => {
+    const name = column ?? `${prefix}_order${i}`
+    if (column === undefined) computed.push(`${sql} AS ${ident(name)}`)
+    return { sql: `t.${ident(name)}`, suffix }
+  })
+  const list = [
+    ...new Set(own.map((column) => `t.${ident(column)}`)),
+    ...columns.flatMap((one) =>
+      [one.column, one.hidden!].map((name) => `${one.from!}.${ident(name)}`)
+    ),
+    ...computed,
+  ]
+  return {
+    from: `(SELECT ${list.join(", ")} FROM ${tableOf(object)} t${from}${tail}) t`,
+    tail: ` ORDER BY ${orderText(outer)}`,
+    cells,
+    plan,
+  }
+}
 
 /**
  * План рядків списку чи картки без ТЧ: з `known` — частинами для
@@ -1016,21 +1138,27 @@ function rowsPlan(
   params: (string | null)[],
   known: KnownVersions | undefined,
   card: boolean,
-  includes: readonly string[]
+  includes: readonly string[],
+  page?: ForeignPage
 ): ReadPlan {
-  const from = `${tableOf(object)} t`
+  const from = page?.from ?? `${tableOf(object)} t`
+  const result = {
+    result: "rows" as const,
+    ...(page === undefined ? {} : { foreign: page.plan }),
+  }
   const marker =
     known === undefined ? undefined : markerProjection(object, card, includes)
   if (known === undefined || marker === undefined) {
     return {
-      statement: { text: rowsText(row, from, tail), params },
-      result: "rows",
+      statement: { text: rowsText(row, from, tail, page?.cells), params },
+      ...result,
     }
   }
   return {
     statement: {
       row,
       marker,
+      ...(page === undefined ? {} : { cells: page.cells }),
       from,
       key: object.key,
       version: object.versionColumn,
@@ -1038,16 +1166,82 @@ function rowsPlan(
       params,
     },
     known,
-    result: "rows",
+    ...result,
   }
 }
 
+/**
+ * Проходи сторінки за одним власним порожнім полем, чиє місце порожніх не те, що
+ * дає індекс: `ORDER BY … DESC NULLS LAST` сортував би весь скоуп. Ключ запит
+ * називає останнім у напрямку поля: інакше обхід індексу порядку не дає.
+ * Перерахування сортує вираз, індексу він не має. `where` і `orderBy` уже
+ * перевірено цілими.
+ */
+function pagePasses(
+  object: RuntimeObject,
+  query: Extract<ObjectQuery, { limit: number }>,
+  columns: ReadonlyMap<string, FilterColumn>,
+  known: KnownVersions | undefined,
+  includes: readonly string[]
+): PagePasses | undefined {
+  // Ключ не останнім уже відхилено, тож ключ другим — це рівно одне поле перед ним.
+  const [field, key] = query.orderBy ?? []
+  if (field === undefined || key === undefined) return
+  if (query.offset !== undefined) return
+  if (key.attribute !== object.keyName || key.direction !== field.direction)
+    return
+  const column = columns.get(field.attribute)
+  const attribute = column?.attribute
+  if (column === undefined || attribute === undefined) return
+  if (attribute.notNull === true || attribute.enumValues !== undefined) return
+  const { direction } = field
+  const nullsFirst = nullsFirstOf(field)
+  if (nullsFirst === nullsFirstOf({ attribute: field.attribute, direction }))
+    return
+  // Без `NULLS`, і поле лишається в порядку навіть там, де воно все порожнє:
+  // інакше база не бачить порядку індексу.
+  const down = direction === "desc" ? " DESC" : ""
+  const order = `t.${ident(column.column)}${down}, t.${ident(object.key)}${down}`
+  const plans: PagePasses["plans"][number][] = []
+  for (const isNull of [nullsFirst, !nullsFirst]) {
+    const rest =
+      query.where === undefined ||
+      filterWhereNull(query.where, field.attribute, isNull)
+    if (rest === false) continue
+    const empty: ObjectFilter = { attribute: field.attribute, op: "isNull" }
+    const state = isNull ? empty : { not: empty }
+    const { params, bind } = binder()
+    const where = renderFilter(
+      rest === true ? state : { and: [rest, state] },
+      columns,
+      bind,
+      "where"
+    )
+    if ("error" in where) throw new Error("a checked filter was refused")
+    const tail = ` WHERE ${where.sql} ORDER BY ${order} LIMIT $${params.length + 1}`
+    plans.push((limit) =>
+      rowsPlan(
+        object,
+        listProjection(object),
+        tail,
+        [...params, String(limit)],
+        known,
+        false,
+        includes
+      )
+    )
+  }
+  return { limit: query.limit, plans }
+}
+
 function buildObjectPlan(
+  catalog: RuntimeCatalog,
   object: RuntimeObject,
   query: ObjectQuery,
   known: KnownVersions | undefined,
   includes: readonly string[],
-  limits: ReadLimits
+  limits: ReadLimits,
+  role: ReadRole
 ): ReadPlan | { error: CommandError } {
   const binding = binder()
   const { params, bind } = binding
@@ -1074,6 +1268,13 @@ function buildObjectPlan(
     return { statement: { text, params }, result: "rows", sections }
   }
   const columns = objectColumns(object)
+  // Шлях через посилання мають лише список і лічильник: групам він невідомий.
+  const foreign =
+    "groupBy" in query
+      ? undefined
+      : foreignColumns(catalog, object, query, columns, role)
+  if (foreign !== undefined && "error" in foreign) return foreign
+  for (const column of foreign?.columns ?? []) columns.set(column.name, column)
   let where = ""
   if (query.where !== undefined) {
     const rendered = renderFilter(query.where, columns, bind, "where")
@@ -1087,8 +1288,12 @@ function buildObjectPlan(
     // Межа `READ_COUNT_CAP + 1` усередині: лічильник не сканує понад неї, а
     // зайвий рядок каже, що межу перейдено.
     const limit = bind(String(READ_COUNT_CAP + 1))
-    const text = `SELECT count(*) AS n FROM (SELECT 1 FROM ${table} t${where} LIMIT ${limit}) c`
-    return { statement: { text, params }, result: "count" }
+    const text = `SELECT count(*) AS n FROM (SELECT 1 FROM ${table} t${foreign?.from ?? ""}${where} LIMIT ${limit}) c`
+    return {
+      statement: { text, params },
+      result: "count",
+      ...(foreign === undefined ? {} : { foreign: foreign.plan }),
+    }
   }
   const order = orderClause(
     { name: object.keyName, column: object.key },
@@ -1097,19 +1302,28 @@ function buildObjectPlan(
     bind
   )
   if ("error" in order) return order
-  let tail = `${where} ORDER BY ${order.sql} LIMIT ${bind(String(query.limit))}`
+  let tail = `${where} ORDER BY ${orderText(order.terms)} LIMIT ${bind(String(query.limit))}`
   if (query.offset !== undefined) {
     tail += ` OFFSET ${bind(String(query.offset))}`
   }
-  return rowsPlan(
+  const page =
+    foreign === undefined
+      ? undefined
+      : foreignPage(object, foreign, order.terms, tail)
+  const plan = rowsPlan(
     object,
     listProjection(object),
-    tail,
+    page?.tail ?? tail,
     params,
     known,
     false,
-    includes
+    includes,
+    page
   )
+  // Чуже поле індексу списку не має: проходи його сторінки не пришвидшать.
+  if (foreign !== undefined) return plan
+  const passes = pagePasses(object, query, columns, known, includes)
+  return passes === undefined ? plan : { ...plan, passes }
 }
 
 /** `known` плану, коли епоха бази транзакції — його епоха й не `NULL`. */
@@ -1134,9 +1348,11 @@ export function renderKnown(
   dbEpoch: string | null
 ): ReadStatement {
   if (plan.known === undefined) return plan.statement
-  const { row, marker, from, key, version, tail, params } = plan.statement
+  const { row, marker, cells, from, key, version, tail, params } =
+    plan.statement
   const known = knownIn(plan, dbEpoch)
-  if (known === undefined) return { text: rowsText(row, from, tail), params }
+  if (known === undefined)
+    return { text: rowsText(row, from, tail, cells), params }
   // Масиви — текстом масиву Postgres: порт приймає лише `string | null`.
   // Ключі — UUID, версії — цілі (перевірено `knownSchema`), тож лапки не
   // потрібні. Ключі без повторів: рядок має щонайбільше один збіг, і `JOIN`
@@ -1145,7 +1361,9 @@ export function renderKnown(
   const versions = `$${params.length + 2}::${VERSION_CAST}[]`
   const text =
     `SELECT CASE WHEN t.${ident(version)} = simetra_known.simetra_known_version` +
-    ` THEN ${marker} ELSE ${row} END AS row FROM ${from}` +
+    ` THEN ${marker} ELSE ${row} END AS row` +
+    // Чуже значення міняється без версії рядка, тож іде й поруч із маркером.
+    `${cells === undefined ? "" : `, ${cells} AS cells`} FROM ${from}` +
     ` LEFT JOIN unnest(${keys}, ${versions}) WITH ORDINALITY` +
     ` AS simetra_known(simetra_known_key, simetra_known_version, simetra_known_position)` +
     ` ON simetra_known.simetra_known_key = t.${ident(key)}${tail}`
@@ -1225,6 +1443,7 @@ function buildSectionPlan(
     [section.lineNumber]
   )
   if ("error" in order) return order
+  const orderSql = orderText(order.terms)
   // Версія власника — тим самим оператором, тобто з того самого знімка.
   const ownerVersion =
     typeof parent !== "string"
@@ -1232,8 +1451,8 @@ function buildSectionPlan(
       : `(SELECT o.${ident(object.versionColumn)}::text FROM ${owner} o` +
         ` WHERE o.${ident(object.key)} = ${ownerId()}) AS owner_version, `
   let inner =
-    `SELECT ${lineProjection(section, "t")} AS r, row_number() OVER (ORDER BY ${order.sql}) AS n` +
-    ` FROM ${table} t${where} ORDER BY ${order.sql} LIMIT ${bind(String(query.limit))}`
+    `SELECT ${lineProjection(section, "t")} AS r, row_number() OVER (ORDER BY ${orderSql}) AS n` +
+    ` FROM ${table} t${where} ORDER BY ${orderSql} LIMIT ${bind(String(query.limit))}`
   if (query.offset !== undefined) {
     inner += ` OFFSET ${bind(String(query.offset))}`
   }
@@ -1588,6 +1807,22 @@ export type ReadStatementRunner = (
   object: ReadTarget
 ) => Promise<readonly Record<string, unknown>[]>
 
+/** Рядки проходів: наступний іде, лише коли сторінка ще не повна. */
+async function passRows(
+  target: ReadTarget,
+  { limit, plans }: PagePasses,
+  run: ReadStatementRunner,
+  dbEpoch: string | null
+): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = []
+  for (const plan of plans) {
+    if (rows.length >= limit) break
+    const pass = plan(limit - rows.length)
+    rows.push(...(await run(renderKnown(pass, dbEpoch), target)))
+  }
+  return rows
+}
+
 /**
  * Executes a plan through `run` — the first statement, rendered for the
  * transaction's database epoch `dbEpoch` ({@link renderKnown}), then one
@@ -1597,21 +1832,32 @@ export type ReadStatementRunner = (
  * statement, its rows decoded strictly by the source columns. Throws what `run` throws, and on a row of
  * the wrong shape (a marker the statement could not answer among them, a
  * register value outside the catalog); the caller maps the latter to
- * `command.internal`.
+ * `command.internal`. `inPasses` reads a page by `plan.passes` when it has them:
+ * only for a transaction with one snapshot, where a row cannot move between the
+ * statements.
  */
 export async function executeRead(
   target: ReadTarget,
   plan: ReadPlan,
   run: ReadStatementRunner,
-  dbEpoch: string | null
+  dbEpoch: string | null,
+  inPasses = false
 ): Promise<ReadPartValue | { error: CommandError }> {
-  const rows = await run(renderKnown(plan, dbEpoch), target)
+  const rows =
+    inPasses && plan.passes !== undefined
+      ? await passRows(target, plan.passes, run, dbEpoch)
+      : await run(renderKnown(plan, dbEpoch), target)
   if (plan.groups !== undefined) return groupsResult(target, plan.groups, rows)
   if (isRegister(target)) return sourceResult(plan, rows)
   const object = target
   // Маркер — лише від умовного оператора: інакше позицій нема.
   const known = knownIn(plan, dbEpoch)?.keys.length ?? 0
-  const result = readResult(object, plan, rows, known)
+  const answer = readResult(object, plan, rows, known)
+  const { foreign } = plan
+  const result =
+    foreign === undefined || !("rows" in answer)
+      ? answer
+      : { ...answer, cells: rows.map((row) => decodeCells(foreign, row.cells)) }
   if (plan.include === undefined || !("rows" in result)) return result
   // Маркерний рядок несе колонки посилань у `copies`: id цілей беруться і з
   // повних рядків, і з маркерів.
@@ -1634,12 +1880,26 @@ export async function executeRead(
   return { ...result, included }
 }
 
-/** Ключі рівня, чиїх рядків не видно; у згорнутого ключа ознаки немає. */
+/**
+ * Клітинки рядка з колонки `cells`: значення — тим самим кодеком, що власний
+ * реквізит. Схована клітинка порожня вже з бази.
+ */
+function decodeCells({ attributes }: ForeignPlan, value: unknown): ReadCells {
+  const raw = parse(textOf(value, "cells"))
+  if (!isPlainObject(raw) || !isPlainObject(raw.values))
+    throw new Error("read cells are not an object")
+  const hidden = hiddenKeys(raw.hidden, attributes)
+  return {
+    values: decodeValues(attributes, raw.values, { strict: true }),
+    ...(hidden.length === 0 ? {} : { hidden }),
+  }
+}
+
+/** Ключі, чиїх рядків не видно; у згорнутого ключа рівня ознаки немає. */
 function hiddenKeys(
-  value: unknown,
+  flags: unknown,
   keys: readonly RuntimeAttribute[]
 ): string[] {
-  const flags = parse(textOf(value, "hidden"))
   if (!isPlainObject(flags)) throw new Error("read hidden is not an object")
   return keys.flatMap(({ name }) => {
     if (!Object.hasOwn(flags, name) || flags[name] === false) return []
@@ -1701,7 +1961,9 @@ function decodeGroups(
       ...(row.place === undefined ? {} : { place: textOf(row.place, "place") }),
       ...(row.hidden === undefined
         ? {}
-        : { hidden: hiddenKeys(row.hidden, level.keys) }),
+        : {
+            hidden: hiddenKeys(parse(textOf(row.hidden, "hidden")), level.keys),
+          }),
     }
   })
 }
@@ -1999,13 +2261,16 @@ function schemaOf(limits: ReadLimits): typeof readQuerySchema {
  * `knownFormAllowed` allows it, else `reason: "known-form"`. `object` — the
  * read target: a catalog object or, for a register form, the register.
  * `limits` are the bounds of the entrance: a hook reads longer lists and more
- * groups than a request over the network.
+ * groups than a request over the network. `role` — who reads: a field through
+ * references that the role has no right to read is hidden, and its table stays
+ * out of the statement.
  */
 export function prepareRead(
   catalog: RuntimeCatalog,
   query: unknown,
   known?: unknown,
-  limits: ReadLimits = READ_LIMITS
+  limits: ReadLimits = READ_LIMITS,
+  role: ReadRole = "user"
 ): { object: ReadTarget; plan: ReadPlan } | { error: CommandError } {
   let parsed: ReturnType<typeof readQuerySchema.safeParse>
   try {
@@ -2034,7 +2299,14 @@ export function prepareRead(
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, object) }
   }
-  const plan = buildReadPlan(catalog, object, parsed.data, versions, limits)
+  const plan = buildReadPlan(
+    catalog,
+    object,
+    parsed.data,
+    versions,
+    limits,
+    role
+  )
   // Шляхи будівника й фільтра — відносно об'єкта запиту.
   return "error" in plan
     ? { error: withObject(plan.error, object) }

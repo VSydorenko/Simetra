@@ -930,6 +930,19 @@ export const runtimeObjectSchema = catalogEntrySchema
   })
 
 /**
+ * Whether a guest has `SELECT` on the whole table of the object: `publicRead`
+ * opens it to everyone, also when only its published rows are open — the policy
+ * hides the drafts.
+ */
+export const isTableOpenToGuest = ({
+  publicRead,
+  publicReadPublished,
+}: Pick<
+  z.infer<typeof runtimeObjectSchema>,
+  "publicRead" | "publicReadPublished"
+>): boolean => publicRead === "anon" || publicReadPublished === "anon"
+
+/**
  * Rights facts that come from adopted tables (реалтайм «Сигнали прав»): the
  * platform puts no trigger on an adopted table, so these facts send no rights
  * signal and refresh on the interval. `membershipKinds` — scope kinds with an

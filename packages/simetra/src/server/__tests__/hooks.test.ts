@@ -1670,6 +1670,34 @@ describe("depth and queue", () => {
     expect(rows).toEqual([{ ref: OTHER, version: 2, code: "R" }])
   })
 
+  // `READ COMMITTED`: між двома операторами рядок міг би перейти з одного в інший.
+  it("reads a ctx.read page with the empty values last in one statement", async () => {
+    const { db, runtime } = await withModules(
+      {
+        "Catalog.Client": {
+          async beforeWrite({ ctx, draft }) {
+            await ctx.read({
+              object: RIGHTS,
+              orderBy: [
+                { attribute: "code", direction: "desc", nulls: "last" },
+                { attribute: "ref", direction: "desc" },
+              ],
+              limit: 5,
+            })
+            return draft
+          },
+        },
+      },
+      (text) => (text.includes(" AS row ") ? { rows: [] } : undefined)
+    )
+    await runtime.run(session, create)
+    const reads = db.calls.flatMap((c) =>
+      "text" in c && String(c.text).includes(" AS row ") ? [String(c.text)] : []
+    )
+    expect(reads).toHaveLength(1)
+    expect(reads[0]).toContain("NULLS LAST")
+  })
+
   it("runs ctx.read with include as two statements of the command transaction", async () => {
     const results: unknown[] = []
     const { db, runtime } = await setup(

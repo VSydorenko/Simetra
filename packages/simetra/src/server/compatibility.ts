@@ -1,5 +1,6 @@
 import {
   columnsOf,
+  listField,
   objectColumns,
   registerSource,
   reportFields,
@@ -7,7 +8,7 @@ import {
   reportPathNames,
   type CatalogEntryAttribute,
   type DataRequest,
-  type Filter,
+  type ObjectFilter,
   type CatalogEntry,
   type CatalogIndex,
   type ObjectColumns,
@@ -82,7 +83,9 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
  * the same as for the operation its content belongs to, an unknown place in
  * `changed` and an unknown source; for a query
  * part of `read` — a filter, sort, group, sum or `include` column outside the
- * regular and lazy read lists (pair type columns excluded: a read never names them),
+ * regular and lazy read lists (pair type columns excluded: a read never names them)
+ * that is also no path through references of a list or a count (a path refused for
+ * another reason than an unknown step is left to the read),
  * an unknown section id; for a register read part — an unknown register
  * UUID, virtual table or recorder document UUID, a filter, sort, group or sum column
  * outside the columns of its source; for `report` — a path to a field with a step
@@ -250,7 +253,7 @@ type QueryShape = Partial<{
   object: string
   tabularSection: string
   tabularSections: true | string[]
-  where: Filter
+  where: ObjectFilter
   orderBy: { attribute: string }[]
   groupBy: { attribute: string }[]
   sum: string[]
@@ -272,7 +275,7 @@ const addressable = (
   )
 }
 
-function filterColumns(filter: Filter, out: string[]): string[] {
+function filterColumns(filter: ObjectFilter, out: string[]): string[] {
   if ("not" in filter) return filterColumns(filter.not, out)
   if ("and" in filter) {
     for (const f of filter.and) filterColumns(f, out)
@@ -324,9 +327,17 @@ function checkRead(
   ) {
     return stale(object)
   }
-  if (!namedColumns(query).every((column) => target.has(column))) {
-    return stale(object)
+  // Шлях через посилання мають лише список і лічильник. Застарілий клієнт — той,
+  // чийого кроку каталог не знає; решту відмов каже саме читання.
+  const mayPath =
+    query.tabularSection === undefined && query.groupBy === undefined
+  const isKnown = (column: string) => {
+    if (target.has(column)) return true
+    if (!mayPath || reportPathNames(column).length === 1) return false
+    const field = listField(entry, column, "wire", [...index.byId.values()])
+    return !("refused" in field) || field.refused !== "unknown"
   }
+  if (!namedColumns(query).every(isKnown)) return stale(object)
   // `include` є лише в картці й списку об'єкта: ціль — шапка.
   if (!(query.include ?? []).every((column) => header.has(column))) {
     return stale(object)

@@ -9,7 +9,7 @@ import {
   nullableOf,
 } from "../filter-evaluator"
 import { keysetFilter } from "../keyset"
-import type { Filter, OrderBy } from "../read"
+import type { Filter, ObjectFilter, OrderBy } from "../read"
 import {
   FILTER_CASES,
   FILTER_REFUSALS,
@@ -94,6 +94,22 @@ describe("compileFilter", () => {
       path: "where.attribute",
       pathKind: "structural",
     })
+  })
+})
+
+// Стан «немає доступу» й поле за посиланням у самому рядку не лежать.
+describe("a field through references in a filter of rows", () => {
+  it.each<[string, ObjectFilter, string]>([
+    ["isHidden of an own field", { attribute: "count", op: "isHidden" }, "op"],
+    ["a path", { attribute: "owner.name", op: "isNull" }, "attribute"],
+  ])("refuses %s", (_, leaf, at) => {
+    expect(refusal(() => compileFilter({ not: leaf }, info, collator))).toEqual(
+      {
+        code: "command.invalid",
+        path: `where.not.${at}`,
+        pathKind: "structural",
+      }
+    )
   })
 })
 
