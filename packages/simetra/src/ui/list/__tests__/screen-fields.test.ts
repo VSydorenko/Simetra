@@ -435,12 +435,13 @@ describe("the kind of condition", () => {
   })
 })
 
-it("«Back» empties the card of a field and does not move it", async () => {
+it("the cards keep their places: the window opens, and «Back» empties one of a field", async () => {
   const o = await start({
     fields: [NAME, DONE],
     filter: { name: { contains: "bolt" }, done: { eq: true } },
   })
   await o.open()
+  expect(o.lines()).toEqual(["name", "done"])
   await o.visit({ done: { eq: true } })
   expect(o.lines()).toEqual(["name", "done"])
   expect(o.input("name").value).toBe("")

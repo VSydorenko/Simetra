@@ -241,6 +241,22 @@ function followed(
     : [...next, ...added]
 }
 
+/** Ті самі рядки на тих самих місцях, але лише з чинним: без набраного. */
+const settled = (
+  lines: readonly ConditionLine[],
+  filter: Conditions,
+  fields: KindByName
+): readonly ConditionLine[] =>
+  followed(
+    lines.flatMap(({ name, usual }) => {
+      const condition = filter.get(name)
+      if (condition !== undefined) return [lineOf(name, condition, usual)]
+      return usual === undefined ? [] : [blankLine(name, usual, usual)]
+    }),
+    filter,
+    fields
+  )
+
 /** Without a table to filter the hook holds nothing. */
 const NO_FILTER: FilterOfTable = {
   ...{ columns: [], known: [], rowScope: null, filter: new Map() },
@@ -380,7 +396,7 @@ export function useLiveConditions(
     wasOpen.current = isOpen
     latest.current()
     enter()
-    write(followed([], filterOf(asked.last()), fields))
+    write(settled(now.current, filterOf(asked.last()), fields))
   })
   // Придатне вже віддало закриття вікна (`beforeSettingsClose`), зокрема й тоді,
   // коли зникла сама таблиця.
