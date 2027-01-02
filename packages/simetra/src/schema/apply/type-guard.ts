@@ -418,6 +418,12 @@ export interface TypeChangeDependent {
  * і `ALTER … TYPE` падає. Залежність колонки — `pg_depend` з `refobjsubid` =
  * `attnum`; колонки нащадків і партицій — теж, бо `ALTER TABLE` без `ONLY`
  * рекурсує в них.
+ *
+ * Другий запит про те саме — `DOMAIN_READERS_SQL` (`group-plan.ts`), і питання
+ * в них різні: цей питає копію, чого двигун не перебудує сам; той питає живу
+ * ціль, що зупинить зміну типу після того, як крок 2 групи зняв її власні
+ * тригери, правила й політики. Новий клас Postgres, що зупиняє зміну типу,
+ * перевіряється в обох.
  */
 export async function readTypeChangeDependents(
   tx: ApplyTransaction,
