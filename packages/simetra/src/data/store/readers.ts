@@ -1,7 +1,6 @@
 import {
   CommandFailure,
   type CatalogEntrySection,
-  type ReadCells,
   frozenValues,
 } from "simetra/model"
 import { DataError, count, ident, what } from "../errors"
