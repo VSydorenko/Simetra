@@ -47,9 +47,10 @@ it(
     restore = pinRandomness(innerSeed(params, true))
     await fc.assert(property(), { ...params, ...interruptWithin(BUDGET_MS) })
     if (searching) return
-    // Виняток оракула має власний випадок нижче: закріплений сид його не зачіпає.
+    // Ці стани мають власні випадки нижче: закріплений сид їх може не зачепити.
+    const own = ["pastFullEnd", "queuedOwnEdit"]
     for (const [state, times] of Object.entries(foreignCounters))
-      if (state !== "pastFullEnd") expect(times, state).toBeGreaterThan(0)
+      if (!own.includes(state)) expect(times, state).toBeGreaterThan(0)
   },
   BUDGET_MS
 )
@@ -99,4 +100,18 @@ it("a shown row that moved away and came back is no end: the rows after it are n
     { t: "move", deal: 6, client: 3 },
   ])
   expect(foreignCounters.pastFullEnd).toBe(0)
+})
+
+it("a second own edit that waited for the key: the cell is the one of the row the server has", async () => {
+  await runForeign([
+    { t: "overtake", to: 0 },
+    { t: "stop", isOn: true },
+    { t: "own", deal: 1, client: 1, isLate: true },
+    { t: "overtake", to: 11 },
+    { t: "page" },
+    { t: "overtake", to: 0 },
+    { t: "rename", client: 1, to: 0 },
+    { t: "own", deal: 1, client: 1, isLate: false },
+  ])
+  expect(foreignCounters.queuedOwnEdit).toBe(1)
 })

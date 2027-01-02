@@ -112,6 +112,7 @@ export const emptyForeignCounters = () => ({
   overtaken: 0,
   lossAtEnd: 0,
   pastFullEnd: 0,
+  queuedOwnEdit: 0,
 })
 export const foreignCounters = emptyForeignCounters()
 
@@ -366,9 +367,7 @@ export async function runForeign(
         if (handle.getSnapshot().rows.some(({ state }) => state === "conflict"))
           foreignCounters.refusedOwnEdit++
         // Що записано, каже сервер: стара база — відмова.
-        const now = fake.row(DEAL, key(s.deal))!.values.client
-        const of = [...names.keys()].find((n) => clientKey(n) === now)
-        clientOf.set(s.deal, of ?? null)
+        takeClient(s.deal)
         break
       }
       case "rights": {
@@ -411,6 +410,15 @@ export async function runForeign(
     unsubscribe()
   }
 
+  /** The client of a deal as the row of the server has it now. */
+  function takeClient(n: number) {
+    const now = fake.row(DEAL, key(n))!.values.client
+    const of = [...names.keys()].find((one) => clientKey(one) === now) ?? null
+    const isNew = clientOf.get(n) !== of
+    clientOf.set(n, of)
+    return isNew
+  }
+
   async function openRoad() {
     road.stops = undefined
     for (let i = 0; i < 20 && road.waiting.length > 0; i++) {
@@ -422,6 +430,10 @@ export async function runForeign(
   async function finish() {
     await openRoad()
     await settle()
+    // Друга власна правка чекала, доки ключ тримала відповідь у дорозі, і дійшла
+    // до сервера лише тепер: її крок бачив ще старий рядок.
+    for (const n of [...clientOf.keys()])
+      if (takeClient(n)) foreignCounters.queuedOwnEdit++
     check("the road is open")
     // Ніхто не просив перечитати: клітинки ядро дочитало саме.
     if (unread().length > 0) fail("unread", unread().join())
