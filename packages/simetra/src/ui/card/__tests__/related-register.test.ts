@@ -12,6 +12,7 @@ import {
 } from "simetra/model"
 import { en } from "simetra/ui/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
+import { settleFocus } from "../../__tests__/dialog.support"
 import {
   POSTING_OBJECTS,
   S,
@@ -480,6 +481,28 @@ it("відбір і дата переживають перехід на іншу
   await o.go("Rates")
   await o.go("Prices")
   expect(o.rows()).toHaveLength(1)
+})
+
+it("полів над таблицею вкладка не має, а чинна умова має мітку", async () => {
+  const o = await opened(pricesOf)
+  await o.go("Prices")
+  const press = async (element: Element | null) => {
+    await act(async () => void fireEvent.click(element!))
+    await settleFocus()
+  }
+  await press(o.panel().querySelector('[data-action="filter"]'))
+  await press(
+    document.querySelector(
+      '[data-region="filter-fields"] [data-column="price"] input'
+    )
+  )
+  const from = document.querySelector(
+    '[data-condition="price"] .simetra-filter-card__value input'
+  )!
+  fireEvent.change(from, { target: { value: "1" } })
+  await act(async () => void fireEvent.keyDown(from, { key: "Enter" }))
+  expect(o.panel().querySelector('[data-filter="price"]')).not.toBeNull()
+  expect(o.panel().querySelector("[data-screen-field]")).toBeNull()
 })
 
 it("ширина колонки діє без кнопки «Налаштування…»", async () => {

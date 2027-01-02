@@ -102,7 +102,7 @@ export function ScreenFieldView(
   })
   const isTyped = isTypedIn(column, kind) && onCard === undefined
   /** Контрол самого поля: відкрите ним стоїть деінде. */
-  const control = () => root.current?.querySelector<HTMLElement>(CONTROL)
+  const control = () => root.current?.querySelector<HTMLElement>(FIELD_CONTROL)
   return createElement(
     "div",
     {
@@ -160,7 +160,8 @@ export function ScreenFieldView(
   )
 }
 
-const CONTROL = "input:not([aria-hidden=true]), button"
+/** What takes the focus in a field. */
+export const FIELD_CONTROL = "input:not([aria-hidden=true]), button"
 
 /** Чому набране не діє; недописаний період каже це сам, доки його видно. */
 export const reasonOf = ({ refusal, isReady, unready }: ConditionLine) =>
@@ -171,6 +172,7 @@ function FieldWords(
   props: Pick<FieldProps, "column" | "title" | "line" | "rowScope">
 ): ReactElement {
   const { column, title, line, rowScope } = props
+  const { kind } = line
   const { message } = useTexts()
   const condition = conditionAt(line)
   return createElement(
@@ -185,7 +187,14 @@ function FieldWords(
         "data-empty": condition === undefined ? "" : undefined,
       },
       condition === undefined
-        ? message(isDay(column) ? "filter.anyTime" : "filter.any")
+        ? // «Усі» тут обманює: позначене прибере рядки, а не залишить.
+          message(
+            kind === "except"
+              ? "filter.except"
+              : isDay(column)
+                ? "filter.anyTime"
+                : "filter.any"
+          )
         : createElement(ConditionText, { column, condition, rowScope })
     ),
     isFilled(line)

@@ -268,6 +268,52 @@ describe("what is not finished", () => {
     expect(o.field("name").querySelector(".simetra-chip__remove")).toBeNull()
   })
 
+  // Своє поле питає «містить», а в адресі інший вид: після очищення це вже інші
+  // редактори, і фокус мав би зникнути разом зі старими.
+  it.each<[string, object, (o: Opened) => HTMLElement]>([
+    [
+      "«×», when it has the focus",
+      { starts: "bo" },
+      (o) => o.field("name").querySelector(".simetra-chip__remove")!,
+    ],
+    [
+      "«×» of «is empty»",
+      { empty: true },
+      (o) => o.field("name").querySelector(".simetra-chip__remove")!,
+    ],
+    ["the press of «is empty»", { empty: true }, (o) => o.value("name")],
+  ])(
+    "%s clears a condition of another kind: the focus stays in the field",
+    async (_, condition, control) => {
+      const o = await start({
+        fields: [NAME, DUE],
+        filter: { name: condition },
+      })
+      await act(async () => control(o).focus())
+      await o.press(control(o))
+      const input = o.field("name").querySelector("input")!
+      expect(input.placeholder).toBe(en["filter.contains"])
+      expect(focused()).toBe(input)
+      expect(o.latest()).toEqual({})
+    }
+  )
+
+  it("«×» that the browser gives no focus to leads into the field all the same", async () => {
+    const o = await start({
+      fields: [NAME],
+      filter: { name: { contains: "bo" } },
+    })
+    await o.press(o.field("name").querySelector(".simetra-chip__remove")!)
+    expect(focused()).toBe(o.field("name").querySelector("input"))
+  })
+
+  it("an empty field of the excluded says so: «all» would promise the opposite", async () => {
+    const o = await start({ fields: [field("status", "except"), OWNERS] })
+    expect(o.value("status").textContent).toContain(en["filter.except"])
+    expect(o.value("status").textContent).not.toContain(en["filter.any"])
+    expect(o.value("owner").textContent).toContain(en["filter.any"])
+  })
+
   it("the content is mounted by the first opening", async () => {
     const o = await start({ fields: [DUE, STATUS, DONE, OWNERS] })
     expect(document.querySelectorAll(".simetra-popover")).toHaveLength(0)

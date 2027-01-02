@@ -22,7 +22,7 @@ import { ConditionText } from "./condition-text"
 import type { ListCondition } from "./list-address"
 import { NoteOver } from "./note-over"
 import type { ScreenField } from "./screen-choice"
-import { reasonOf, ScreenFieldView } from "./screen-fields"
+import { FIELD_CONTROL, reasonOf, ScreenFieldView } from "./screen-fields"
 
 type Conditions = ReadonlyMap<string, ListCondition>
 
@@ -70,8 +70,11 @@ export function FilterBar(props: FilterBarProps): ReactElement {
   const { message } = useTexts()
   const options = useTextOptions()
   const bar = useRef<HTMLDivElement | null>(null)
-  // Мітка зникла: наступна, далі «Відбір».
+  // Мітка зникла: наступна, далі «Відбір». Поле з іншим видом умови має інші
+  // редактори, а людина лишається в ньому.
   const onFocus = useReturnFocus((focused) => {
+    const field = focused.closest<HTMLElement>("[data-screen-field]")?.dataset
+      .screenField
     const chips = () => [
       ...(bar.current?.querySelectorAll<HTMLElement>("[data-filter]") ?? []),
     ]
@@ -81,6 +84,12 @@ export function FilterBar(props: FilterBarProps): ReactElement {
     )
     const next = at === -1 ? [] : names.slice(at + 1)
     return () => [
+      [
+        ...(bar.current?.querySelectorAll<HTMLElement>("[data-screen-field]") ??
+          []),
+      ]
+        .find((one) => one.dataset.screenField === field)
+        ?.querySelector<HTMLElement>(FIELD_CONTROL),
       ...next.map((name) =>
         chips()
           .find((chip) => chip.dataset.filter === name)

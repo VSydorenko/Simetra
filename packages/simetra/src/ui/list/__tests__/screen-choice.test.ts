@@ -86,6 +86,17 @@ describe("the fields over a list", () => {
     expect(screen).toEqual({ fields: ["B", "A", "gone", "C"] })
   })
 
+  it("a body changed since the press: a new unknown one is placed, a gone one does not come back", () => {
+    const change = showingFields(
+      offered,
+      { screen: { fields: ["A", "x", "B"] } },
+      of(["B", "A"])
+    )
+    const once = change({ screen: { fields: ["A", "y", "B"] } })
+    expect(once.screen?.fields).toEqual(["B", "A", "y"])
+    expect(change(once)).toEqual(once)
+  })
+
   it.each([
     ["spaces and line breaks", "  Our\r\ncode ", "Our code"],
     ["the limit", "a".repeat(201), "a".repeat(200)],
