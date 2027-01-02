@@ -73,8 +73,8 @@ export function judgeForeignKey(
       ? now?.columns.find((x) => x.name === column)?.notNull === true
       : required(c, from, column)
 
-  /** Бажані ключі, що покривають усі старі пари. */
-  const keys = c.desiredRules.rules.flatMap((d): CoveringKey[] => {
+  /** Бажані ключі на ту саму таблицю, що беруть хоч одну стару пару. */
+  const keys = c.desiredRules.rules.flatMap((d): ActingKey[] => {
     if (
       d.kind !== "foreignKey" ||
       d.schema !== at.schema ||
@@ -91,14 +91,14 @@ export function judgeForeignKey(
           images(to, p.to).includes(n.to)
       )
     )
-    const covered = pairs.filter((p) => p !== undefined)
-    if (covered.length !== was.pairs.length) return []
-    const added = facts.pairs.filter((n) => !covered.includes(n))
+    if (pairs.every((p) => p === undefined)) return []
+    const added = facts.pairs.filter((n) => !pairs.includes(n))
     return [
       {
         facts,
-        covered,
+        pairs,
         holds:
+          pairs.every((p) => p !== undefined) &&
           // Порожня додана колонка вимикає `MATCH SIMPLE` цілком
           added.every((n) => mandatory(n.from)) &&
           (was.match === "s" ||
@@ -119,63 +119,66 @@ export function judgeForeignKey(
     : lost({ consequence: "actionChanged", link, changes })
 }
 
-interface CoveringKey {
+interface ActingKey {
   facts: ForeignKeyFacts
-  /** `covered[i]` — нова пара старої `i`. */
-  covered: readonly ForeignKeyFacts["pairs"][number][]
+  /** `pairs[i]` — нова пара старої `i`; частини пар ключ може не брати. */
+  pairs: readonly (ForeignKeyFacts["pairs"][number] | undefined)[]
   /** Тримає зв'язок сам; дію свою має й той, що не тримає. */
   holds: boolean
 }
 
-/** Дії, що стали іншими: над рядком діють усі ключі разом. */
+/**
+ * Дії, що стали іншими. Над рядком діють усі ключі, а котрий спрацює першим,
+ * каже порядок їх створення, якого факти не несуть: `NO ACTION`, створений
+ * раніше, каскаду не пустить. Тож дію тримають лише всі разом.
+ */
 function actionChanges(
   c: Court,
   was: ForeignKeyFacts,
-  keys: readonly CoveringKey[],
+  keys: readonly ActingKey[],
   target: { schema: string; table: string }
 ): ActionChange[] {
+  // Каталог порядку ключів не обіцяє, а рядок переліку входить у хеш плану.
+  // Каскад — перший: він один забирає рядки
+  const rank = (action: ForeignKeyAction) => (action === "c" ? "" : action)
   const change = (
     on: ActionChange["on"],
     old: ForeignKeyAction,
-    acts: readonly { now: ForeignKeyAction; same: boolean }[]
-  ): ActionChange[] => {
-    const held =
-      old === "c"
-        ? // Каскад сам забирає рядок, якого інші ключі не відпустили б;
-          // `RESTRICT` його випередить
-          acts.some((a) => a.same) && acts.every((a) => a.now !== "r")
-        : acts.every((a) => a.same)
-    if (held) return []
-    // Каталог порядку ключів не обіцяє, а рядок переліку входить у хеш плану.
-    // Каскад — перший: він один забирає рядки
-    const rank = ({ now }: { now: ForeignKeyAction }) =>
-      now === "c" ? "" : now
-    const [worst] = acts
-      .filter((a) => !a.same)
+    others: readonly ForeignKeyAction[]
+  ): ActionChange[] =>
+    [...others]
       .sort((a, b) => (rank(a) < rank(b) ? -1 : 1))
-    return [{ on, was: old, now: worst!.now }]
-  }
+      .slice(0, 1)
+      .map((now) => ({ on, was: old, now }))
+  // Зміну ключа виду забороняє його тригер, тож дія над ним не спрацює
+  const still = (columns: readonly (string | undefined)[]): boolean =>
+    columns.every(
+      (column) => column !== undefined && isKindKey(c, target, column)
+    )
   return [
     ...change(
       "delete",
       was.onDelete,
-      keys.map(({ facts, covered }) => ({
-        now: facts.onDelete,
-        same:
-          sameAction(was.onDelete, facts.onDelete) &&
-          sameClearing(c, was, facts, covered),
-      }))
+      keys
+        .filter(
+          ({ facts, pairs }) =>
+            !sameAction(was.onDelete, facts.onDelete) ||
+            !sameClearing(c, was, facts, pairs)
+        )
+        .map((k) => k.facts.onDelete)
     ),
     ...change(
       "update",
       was.onUpdate,
-      keys.map(({ facts, covered }) => ({
-        now: facts.onUpdate,
-        same:
-          sameAction(was.onUpdate, facts.onUpdate) ||
-          // Зміну ключа виду забороняє його тригер, тож дія вже не спрацює
-          covered.every((p) => isKindKey(c, target, p.to)),
-      }))
+      keys
+        .filter(
+          ({ facts, pairs }) =>
+            !sameAction(was.onUpdate, facts.onUpdate) &&
+            !still(facts.pairs.map((p) => p.to)) &&
+            // Стара дія була над самим ключем виду, а нова не діє взагалі
+            !(sameAction(facts.onUpdate, "a") && still(pairs.map((p) => p?.to)))
+        )
+        .map((k) => k.facts.onUpdate)
     ),
   ]
 }
@@ -185,7 +188,7 @@ function sameClearing(
   c: Court,
   was: ForeignKeyFacts,
   now: ForeignKeyFacts,
-  covered: readonly ForeignKeyFacts["pairs"][number][]
+  pairs: ActingKey["pairs"]
 ): boolean {
   if (was.onDelete !== "n" && was.onDelete !== "d") return true
   const cleared = (f: ForeignKeyFacts) => {
@@ -193,8 +196,8 @@ function sameClearing(
     return own.length > 0 ? own : f.pairs.map((p) => p.from)
   }
   const old = cleared(was)
-  const expected = covered.flatMap((p, i) =>
-    old.includes(was.pairs[i]!.from) ? [p.from] : []
+  const expected = pairs.flatMap((p, i) =>
+    p !== undefined && old.includes(was.pairs[i]!.from) ? [p.from] : []
   )
   const actual = cleared(now)
   return (

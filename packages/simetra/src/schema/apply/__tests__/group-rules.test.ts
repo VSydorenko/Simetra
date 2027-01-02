@@ -1882,8 +1882,9 @@ describe("a foreign key", () => {
       beside({}, {}, { onUpdate: "c" }),
     ],
     [
+      // Котрий спрацює першим, каже порядок створення, а його факти не несуть
       "a cascade beside a key without an action",
-      "replaced",
+      ACTION,
       beside({ onDelete: "c" }, { onDelete: "c" }, {}),
     ],
     [
@@ -1898,8 +1899,33 @@ describe("a foreign key", () => {
     ],
     [
       "a cascade beside SET NULL",
-      "replaced",
+      ACTION,
       beside({ onDelete: "c" }, { onDelete: "c" }, { onDelete: "n" }),
+    ],
+    [
+      "a cascade of every key",
+      "replaced",
+      beside({ onDelete: "c" }, { onDelete: "c" }, { onDelete: "c" }),
+    ],
+    [
+      "a cascade only in the key whose scope is optional",
+      ACTION,
+      beside({ onDelete: "c" }, {}, { onDelete: "c", pairs: SCOPED }, now),
+    ],
+    [
+      "a cascade of a key over a part of the columns",
+      ACTION,
+      beside({ pairs: PAIR }, { pairs: SCOPED }, { onDelete: "c" }, both),
+    ],
+    [
+      "a key over a part of the columns without an action",
+      "replaced",
+      beside({ pairs: PAIR }, { pairs: SCOPED }, {}, both),
+    ],
+    [
+      "only a key over a part of the columns",
+      LINK,
+      w({ pairs: PAIR, onDelete: "c" }, { onDelete: "c" }, { now: both }),
     ],
     ["a cascade without a key", LINK, w({ onDelete: "c" })],
     ["a cascade of an update", ACTION, w({ onUpdate: "c" }, {})],
@@ -1923,6 +1949,38 @@ describe("a foreign key", () => {
       self({}, [["owner", "id"]]),
     ],
     // Зміну `id` виду забороняє його тригер
+    [
+      "an update cascade that comes to the id of a kind",
+      "replaced",
+      w(
+        { to: "goods" },
+        { to: "good", pairs: [["owner", "id"]], onUpdate: "c" }
+      ),
+    ],
+    [
+      "an update cascade to the id of a kind that becomes RESTRICT",
+      "replaced",
+      w(
+        { to: "goods", onUpdate: "c" },
+        { to: "good", pairs: [["owner", "id"]], onUpdate: "r" }
+      ),
+    ],
+    [
+      "an update cascade that comes over another column beside the id of a kind",
+      ACTION,
+      w(
+        { to: "goods" },
+        {
+          to: "good",
+          pairs: [
+            ["owner", "id"],
+            ["org", "code"],
+          ],
+          onUpdate: "c",
+        },
+        { now: org }
+      ),
+    ],
     [
       "an update cascade to the id of a kind",
       "replaced",
