@@ -177,6 +177,7 @@
     --outline-focus: 2px solid var(--color-accent);
     --outline-focus-offset: 1px;
     --shadow-focus-field: 0 0 0 3px var(--color-accent-soft);
+    --shadow-focus-field-inside: inset 0 0 0 3px var(--color-accent-soft);
 
     /* Радіуси */
     --radius-xs: 4px;

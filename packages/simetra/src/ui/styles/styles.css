@@ -3132,10 +3132,6 @@
   }
 
   .simetra-card__table-box:not(:last-child) {
-    /* Місце для кільця фокуса останнього рядка: прокрутна рамка його обрізає */
-    padding-bottom: calc(var(--spacing) * 0.75);
-    /* Кільце лягає на низ рамки, а рядки кінчаються на його лінії */
-    margin-bottom: calc(var(--spacing) * -0.75);
     border-end-start-radius: 0;
     border-end-end-radius: 0;
   }
@@ -3317,9 +3313,6 @@
 
   /* Без рядків межу з низом уже дає шапка: друга лінія стояла б поруч */
   .simetra-card__table-box:has(> .simetra-card__table > tbody:empty) {
-    margin-bottom: 0;
-    padding-bottom: 0;
-
     + .simetra-card__table-foot {
       border-top: 0;
     }
@@ -3941,6 +3934,19 @@
         [aria-invalid="true"]
       ) {
       border-color: transparent;
+    }
+
+    /* Зовнішнє кільце обрізала б прокрутна рамка, а місце під нього стало б
+       смужкою між рядками й низом таблиці */
+    .simetra-card__table--entry
+      > tbody
+      > tr:last-child
+      .simetra-card__value
+      :is(.simetra-input, .simetra-select):is(
+        :focus-visible,
+        [data-popup-open]
+      ) {
+      box-shadow: var(--shadow-focus-field-inside);
     }
 
     /* Висота — за вмістом: другий рядок тексту видно й у спокої */
