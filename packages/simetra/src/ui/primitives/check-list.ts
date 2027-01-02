@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react"
 import { TextInput } from "./input"
 
@@ -40,6 +41,8 @@ export function CheckList(props: {
         readonly text: string
         readonly hint: string
         onType(this: void, text: string): void
+        /** The input itself. */
+        readonly input?: RefObject<HTMLInputElement | null>
       }
     | undefined
   /** The id of the words why the choice does not act. */
@@ -85,6 +88,7 @@ export function CheckList(props: {
       ? null
       : createElement(TextInput, {
           ...keyboard,
+          ref: search.input,
           type: "text",
           role: "combobox",
           "aria-label": `${search.hint}: ${label}`,

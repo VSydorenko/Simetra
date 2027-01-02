@@ -491,6 +491,25 @@ describe("a list of marks", () => {
     expect(focused()).toBe(o.value("owner"))
   })
 
+  it("the rows are not read: «Retry» leaves the keys to the search line", async () => {
+    const o = await start({ fields: [OWNERS] })
+    o.fake.mode = "manual"
+    await o.press(o.value("owner"))
+    await o.pause()
+    await act(async () => o.fake.take().fail("command.internal"))
+    const retry = [...o.popup()!.querySelectorAll("button")].find(
+      (one) => one.textContent === en["action.retry"]
+    )!
+    o.fake.mode = "auto"
+    retry.focus()
+    await o.press(retry)
+    await o.pause()
+    expect(options(o)).toEqual(["Acme", "Bolt & Co"])
+    await key("ArrowDown")
+    await key("Enter")
+    expect(o.latest()).toEqual({ owner: { in: [OWNER] } })
+  })
+
   it("the card of the window keeps its labels and «Add a value»", async () => {
     const o = await start({
       fields: [STATUS],

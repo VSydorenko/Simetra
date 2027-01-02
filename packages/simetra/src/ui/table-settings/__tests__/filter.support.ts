@@ -234,7 +234,7 @@ export async function opened(
       `[data-region="filter-fields"] [data-column="${name}"] input`
     )
   return {
-    ...{ runtime, replaced, press, settings, card, mark, table },
+    ...{ runtime, fake, replaced, press, settings, card, mark, table },
     ...{ field, popup },
     /** The choice of the person gives other fields. */
     setFields: (next: readonly ScreenField[]) =>

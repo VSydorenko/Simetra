@@ -1,6 +1,7 @@
 import {
   createElement,
   Fragment,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -129,6 +130,7 @@ function MarkedList(
   const { column, title, rowScope, items, change, offered, top } = props
   const { text, said, retry, isSearched = false } = props
   const { message } = useTexts()
+  const input = useRef<HTMLInputElement | null>(null)
   const byValue = new Map(offered.map((line) => [line.value, line]))
   const lineOf = (value: unknown): CheckLine =>
     byValue.get(String(value)) ?? {
@@ -168,7 +170,7 @@ function MarkedList(
           isMarked ? [...items, value] : items.filter((one) => one !== value)
         ),
       search: isSearched
-        ? { text, hint: message("filter.find"), onType: props.onType }
+        ? { text, hint: message("filter.find"), onType: props.onType, input }
         : undefined,
       "aria-describedby": props.reasonId,
     }),
@@ -176,7 +178,15 @@ function MarkedList(
       "div",
       { role: "status", className: "simetra-check-list__status" },
       status,
-      retry === undefined ? null : createElement(Retry, { retry })
+      retry === undefined
+        ? null
+        : createElement(Retry, {
+            retry() {
+              // Кнопка зникає разом зі збоєм, і фокус упав би на `body`.
+              input.current?.focus()
+              retry()
+            },
+          })
     )
   )
 }
