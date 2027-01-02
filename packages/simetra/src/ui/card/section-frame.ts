@@ -31,7 +31,7 @@ import { ColumnHandle } from "../list/column-handle"
 import { columnVariable, columnVariables } from "../list/column-width"
 import { PART_ROWS_EMPTY } from "../list/geometry"
 import type { ColumnWidths, SaveTime } from "../list/list-choice"
-import { MARKS_MOVED, PINNED, lookAttributes } from "../list/table-look"
+import { MARKS_MOVED, lookAttributes, pinnedStyle } from "../list/table-look"
 import { useTextOptions, useTexts } from "../messages"
 import { RequiredMark } from "../primitives/field"
 import { Skeleton } from "../primitives/skeleton"
@@ -333,7 +333,10 @@ export function SectionTable(props: {
       // Скільки закриває закріплене: рамка колонок не знає, їхні змінні стоять
       // на `colgroup`. Тут — ширина з вибору, і рух межі рамки не чіпає.
       style: {
-        [PINNED]: shown[0] && variables[columnVariable(shown[0].name)],
+        ...pinnedStyle(shown[0] && variables[columnVariable(shown[0].name)], {
+          before: "var(--spacing-table-number)",
+          after: entry === true ? "var(--spacing-column-actions)" : undefined,
+        }),
         "--spacing-table-number":
           entry === true ? `var(${numbers})` : undefined,
       } as CSSProperties,

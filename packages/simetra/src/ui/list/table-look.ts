@@ -57,8 +57,21 @@ export const shownLook = (
 // `table-look.test.ts`.
 export const PINNED_FROM = 620
 
-/** The CSS variable with the width of the first column: as much is always covered. */
-export const PINNED = "--spacing-table-pinned"
+/**
+ * The variables of the pinned column: its width and how much of it, with what
+ * stands `before` it, is held in sight. A wider one is held by its right edge:
+ * an ordinary column always has room beside it. `before` and `after`, what is
+ * pinned at the other edge, are CSS lengths.
+ */
+// Тут, а не в стилях: вираз у змінній — значення, а їх у стилях дає лише тема.
+// `cqi` у ньому рахує той, хто читає, тож накрите вікном місцем не вважається.
+export const pinnedStyle = (
+  width: string | undefined,
+  { before, after }: { before: string; after?: string | undefined }
+): Record<string, string | undefined> => ({
+  "--spacing-table-pinned": width,
+  "--spacing-table-held": `min(${before} + var(--spacing-table-pinned), var(--spacing-table-room)${after === undefined ? "" : ` - ${after}`})`,
+})
 
 /** The attributes of the table `styles.css` draws the look by. */
 // На таблиці, а не на рядках: зміна вигляду не чіпає ні рядка, ні поля в ньому.

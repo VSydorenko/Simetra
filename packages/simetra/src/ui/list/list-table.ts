@@ -35,7 +35,7 @@ import {
 } from "./list-choice"
 import {
   LIST_LOOK,
-  PINNED,
+  pinnedStyle,
   lookAttributes,
   markMoved,
   type TableLook,
@@ -403,7 +403,10 @@ export function ListTable<Row extends VirtualListRow>(
       style: {
         ...columnVariables(columns ?? [], widths, lead),
         // За місцем, а не за ознакою головної: першою людина ставить будь-яку.
-        [PINNED]: columns?.[0] && columnWidth(columns[0], columns[0] === lead),
+        ...pinnedStyle(
+          columns?.[0] && columnWidth(columns[0], columns[0] === lead),
+          { before: "var(--spacing-page-x)" }
+        ),
       } as CSSProperties,
       ...lookAttributes(look),
       "data-density":

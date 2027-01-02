@@ -193,6 +193,31 @@ const visit = async (
   }
 }
 
+/** Чия клітинка шапки видна на самій ручці колонки, а чия — посередині `name`. */
+const seenInHead = (page: Page, first: string, last: string) =>
+  page.evaluate(
+    ([pinned, other]) => {
+      const head = (name: string) =>
+        document.querySelector(`[role=columnheader][data-column="${name}"]`)!
+      const at = (node: Element) => {
+        const { left, right, top, height } = node.getBoundingClientRect()
+        return document
+          .elementFromPoint((left + right) / 2, top + height / 2)
+          ?.closest("[data-column]")
+          ?.getAttribute("data-column")
+      }
+      const edge = head(pinned!).getBoundingClientRect().right
+      const { left, right } = head(other!).getBoundingClientRect()
+      return {
+        handle: at(head(pinned!).querySelector("[role=separator]")!),
+        last: at(head(other!)),
+        // Уся, від закріпленої до краю
+        isWhole: left >= edge && right > left,
+      }
+    },
+    [first, last] as const
+  )
+
 /** Вмикає перемикачі вигляду у вікні «Налаштування» й закриває його. */
 const look = async (page: Page, ...names: string[]) => {
   await page.getByRole("button", { name: "Settings…" }).click()
@@ -337,6 +362,38 @@ test("a dragged border moves the column with its rows and stays after a reload",
       await look(page, "Compact rows")
       await expect.poll(rowHeight).toBe(34)
       await expect.poll(firstRow).toEqual(was)
+
+      // Закріплена, ширша за екран, лишає місце сусідній, а ручка — під рукою
+      const grip = handle(page, "description")
+      const scrollToEnd = () =>
+        area.evaluate((node) => {
+          node.scrollLeft = node.scrollWidth
+          return node.getBoundingClientRect().right
+        })
+      for (let step = 0; step < 15; step++) await grip.press("Shift+ArrowRight")
+      const right = await scrollToEnd()
+      const names = await page
+        .locator("[role=columnheader][data-column]")
+        .evaluateAll((all) =>
+          all.map((one) => one.getAttribute("data-column")!)
+        )
+      expect((await header(page, "description").boundingBox())!.width).toBe(
+        width + 600
+      )
+      const edge = (await middle(grip)).x
+      expect(right - edge).toBeGreaterThanOrEqual(200)
+      // За останньою колонкою ще стоїть стан рядка: до неї вертаються трохи
+      await area.evaluate((node) => {
+        const state = node.querySelector(".simetra-list__head > :last-child")!
+        node.scrollLeft -= state.getBoundingClientRect().width
+      })
+      expect(await seenInHead(page, "description", names.at(-1)!)).toEqual({
+        ...{ handle: "description", last: names.at(-1), isWhole: true },
+      })
+      expect((await middle(grip)).x).toBe(edge)
+      const beside = header(page, "status").locator("button")
+      await beside.focus()
+      expect((await beside.boundingBox())!.x).toBeGreaterThan(edge)
     }
   )
 })
@@ -693,8 +750,34 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
           Math.floor(mark.x)
         )
         expect((await row.boundingBox())!.height).toBe(36)
-        // Найдовше звичне число стоїть цілим
         const price = row.locator('input[data-field="price"]')
+        // Ширша за картку: номер іде разом із нею, а далі видно й «Суму», і «…»
+        const grip = handle(page, "product")
+        for (let step = 0; step < 15; step++)
+          await grip.press("Shift+ArrowRight")
+        await expect
+          .poll(async () => (await keptSections(app))[0]?.[0])
+          .toEqual([width - 40 + 600])
+        await box.evaluate((node) => (node.scrollLeft = node.scrollWidth))
+        expect(await seenInHead(page, "product", "amount")).toEqual({
+          ...{ handle: "product", last: "amount", isWhole: true },
+        })
+        const place = async (target: Locator) => (await target.boundingBox())!
+        const [pinned, numberAt, moreNow] = [
+          await place(row.locator("td").first()),
+          await place(row.locator("th")),
+          await place(more),
+        ]
+        expect(numberAt.x + numberAt.width).toBe(pinned.x)
+        expect(moreNow.x - (pinned.x + pinned.width)).toBeGreaterThanOrEqual(
+          200
+        )
+        await price.focus()
+        expect((await place(price)).x).toBeGreaterThanOrEqual(
+          Math.floor(pinned.x + pinned.width)
+        )
+
+        // Найдовше звичне число стоїть цілим
         await price.fill("999999999.99")
         await price.blur()
         expect(
