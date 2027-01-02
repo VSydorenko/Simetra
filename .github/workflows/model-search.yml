@@ -47,6 +47,9 @@ jobs:
           - name: rights lift
             file: src/data/store/__tests__/rights-lift-model.test.ts
             runs: 20000
+          - name: foreign order model
+            file: src/data/store/__tests__/foreign-model.test.ts
+            runs: 20000
           - name: ui draft
             file: src/ui/model/__tests__/draft.test.ts
             runs: 20000
