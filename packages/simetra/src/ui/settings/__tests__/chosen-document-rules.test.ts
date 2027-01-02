@@ -162,6 +162,14 @@ describe("a document that appeared since the person looked", () => {
     expect(o.wrote).toEqual([])
   })
 
+  // Побачений знімають до переліку: скидання має пережити вихід зі сторінки.
+  it("a newer format beside the one the person saw: that one is gone, the newer stays", async () => {
+    const o = over({ theirs: READY, newer: unreadable("format-unknown") })
+    const seen = { id: "theirs", base: { version: 2, bodySeen: true } as const }
+    expect(await o.choice.clear(seen)).toEqual(STALE)
+    expect(o.wrote).toEqual(["remove theirs"])
+  })
+
   it("damaged: a new document takes its place, and clearing takes it out", async () => {
     const o = over({ theirs: unreadable("damaged"), older: READY })
     expect(await o.choice.set(BODY, SEEN)).toEqual({ ok: true })

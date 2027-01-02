@@ -221,8 +221,9 @@ export function chosenActions<K extends DocumentKind>(
   }
 
   /** Why these documents may not be taken out; `undefined` — they may. */
-  // Тіл перелік не має, тож кожен відкриваємо — до першого зняття, щоб відмова
-  // нічого не змінила. Без відповіді теж не знімаємо: це міг бути новіший.
+  // Тіл перелік не має, тож кожен відкриваємо — раніше, ніж знімемо хоч один із
+  // переліку. Побачений документ `clear` на цю мить уже міг зняти: відмова його
+  // не вертає. Без відповіді теж не знімаємо: це міг бути новіший.
   async function keptFromClearing(
     items: readonly DocumentItem[]
   ): Promise<ChosenAnswer | undefined> {
