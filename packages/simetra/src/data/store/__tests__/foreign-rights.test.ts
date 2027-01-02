@@ -64,8 +64,9 @@ function stand(options?: Parameters<typeof roadSetup>[0]) {
 }
 
 /** Deals 1…n, each with a client and a country of its own, in the order of the names. */
-const seed = ({ fake }: Pick<Stand, "fake">, n: number) => {
-  for (let i = 1; i <= n; i++) {
+const seed = (h: Pick<Stand, "fake">, n: number) => seedMore(h, 1, n)
+const seedMore = ({ fake }: Pick<Stand, "fake">, from: number, to: number) => {
+  for (let i = from; i <= to; i++) {
     fake.insert(COUNTRY, { ref: key(900 + i), org: T, name: `land${i}` })
     addClient(fake, i, { country: key(900 + i) })
     addDeal(fake, i, i)
@@ -128,6 +129,11 @@ const cellsOf = (handle: ViewHandle) =>
         ? "no access"
         : cells.values[NAME]
   })
+/** Every read of the list: its pages and its rows by key. */
+const isListRead = (read: Parameters<typeof isPage>[0]) =>
+  isPage(read) || isCellsRead(read)
+const listReads = ({ fake }: Pick<Stand, "fake">) =>
+  fake.log.filter(isListRead).length
 const cellReads = ({ fake }: Pick<Stand, "fake">) =>
   fake.log.filter(isCellsRead).length
 const range = (n: number) => Array.from({ length: n }, (_, i) => key(i + 1))
@@ -159,7 +165,8 @@ describe("the right to an object on the path is lost", () => {
     "%s: no name is left in the view, the rows stay, and the cells are read again",
     async (_, rights, visible) => {
       const { h, handle } = await shown()
-      h.fake.hold = isCellsRead
+      h.fake.hold = isListRead
+      const before = listReads(h)
       // Видимість фейка — за скоупами: угоди лишаються видимими в обох випадках.
       await change(h, rights, ...new Set([S, ...visible]))
       expect(held(h)).toEqual(NOTHING)
@@ -169,14 +176,16 @@ describe("the right to an object on the path is lost", () => {
         status: "ready",
         needsRefresh: false,
       })
-      expect(cellReads(h)).toBe(1)
+      // Одне повне перечитування, окремого читання клітинок поруч немає.
+      expect([listReads(h) - before, cellReads(h)]).toEqual([1, 0])
     }
   )
 
-  it("after the loss: one read of the cells, the list pages on and shows every row once", async () => {
+  it("after the loss of every name: one re-read, the list pages on and shows every row once", async () => {
     const { h, handle } = await shown()
+    const before = listReads(h)
     await lose(h)
-    expect(cellReads(h)).toBe(1)
+    expect([listReads(h) - before, cellReads(h)]).toEqual([1, 0])
     expect(cellsOf(handle)).toEqual(Array(4).fill("no access"))
     expect(subsetOf(h).window!.pages.map(({ lower }) => lower.kind)).toEqual([
       "start",
@@ -200,12 +209,15 @@ describe("the right to an object on the path is lost", () => {
   it("a view nobody looks at loses them too, and reads only when shown", async () => {
     const { h, unsubscribe } = await shown()
     unsubscribe()
+    const before = listReads(h)
     await lose(h)
     expect(held(h)).toEqual(NOTHING)
-    expect(cellReads(h)).toBe(0)
-    watch(h.core.view(spec))
+    expect(listReads(h)).toBe(before)
+    const again = h.core.view(spec)
+    watch(again)
     await settle()
-    expect(cellReads(h)).toBe(1)
+    expect([listReads(h) - before, cellReads(h)]).toEqual([1, 0])
+    expect(cellsOf(again)).toEqual(Array(4).fill("no access"))
   })
 
   const starts: [string, (h: Stand, handle: ViewHandle) => void][] = [
@@ -233,7 +245,6 @@ describe("the right to an object on the path is lost", () => {
       await settle()
       expect(h.road.waiting).toHaveLength(1)
       const [answer] = h.road.waiting
-      h.road.stops = isCellsPart
       // Запит у польоті тримає й частину прав: знімок іде сам.
       await lose(h)
       expect(held(h)).toEqual(NOTHING)
@@ -253,6 +264,7 @@ describe("the right to an object on the path is lost", () => {
     h.road.stops = isCellsPart
     await touch(h, 1)
     expect(h.road.waiting).toHaveLength(1)
+    h.road.stops = () => true
     await lose(h)
     expect(h.road.waiting).toHaveLength(2)
     h.road.waiting[0]!()
@@ -278,7 +290,7 @@ describe("the right to an object on the path is lost", () => {
     const h = stand({ signals: transport })
     seed(h, 2)
     const { handle } = await open(h)
-    h.fake.hold = isCellsRead
+    h.fake.hold = isListRead
     h.fake.holdRights = true
     const rights = channelTopic({
       ...{ kind: "rights", scopeKindId: SCOPE_KIND_ID, scope: T },
@@ -316,7 +328,7 @@ describe("the right to an object on the path is lost", () => {
     h.fake.setVisibleScopes([S, T, root, null])
     const { handle } = await open(h)
     expect(cellsOf(handle)).toEqual(["land1"])
-    h.fake.hold = isCellsRead
+    h.fake.hold = isListRead
     h.fake.setVisibleScopes([S, T, null])
     const version = h.core.rights()!.rightsVersion
     h.fake.releaseRights()
@@ -347,6 +359,72 @@ describe("the right to an object on the path is lost", () => {
     expect(cellsOf(handle)).toEqual(["no access", "land2"])
     expect(keysIn(handle.getSnapshot())).toEqual(range(2))
     expect(handle.getSnapshot().needsRefresh).toBe(true)
+  })
+
+  describe("only the last shown name goes out of sight", () => {
+    /** Seven deals, four shown; only the country of the fourth is in the scope that goes. */
+    const lastHidden = async () => {
+      const h = stand()
+      seed(h, 7)
+      for (const n of [1, 2, 3, 5, 6, 7])
+        h.fake.edit(COUNTRY, key(900 + n), { org: S })
+      const { handle } = await open(h)
+      await scroll(handle)
+      return { h, handle }
+    }
+
+    it("the rows that now stand before it are told of at once, without a scroll or the interval", async () => {
+      const { h, handle } = await lastHidden()
+      await lose(h)
+      expect(cellsOf(handle)).toEqual(["land1", "land2", "land3", "no access"])
+      expect(keysIn(handle.getSnapshot())).toEqual(range(4))
+      expect(handle.getSnapshot().hasNewRows).toBe(true)
+    })
+
+    it("a page asked for at once does not end the list in silence", async () => {
+      const { h, handle } = await lastHidden()
+      const loss = lose(h)
+      handle.loadAfter()
+      await loss
+      await scroll(handle)
+      const snapshot = handle.getSnapshot()
+      // Далі «немає доступу» рядків справді немає, а пропущені названо.
+      expect(keysIn(snapshot)).toEqual(range(4))
+      expect(snapshot).toMatchObject({ atEnd: true, hasNewRows: true })
+      handle.showNew()
+      await settle()
+      for (let i = 0; i < 3; i++) await scroll(handle)
+      expect([...keysIn(handle.getSnapshot())].sort()).toEqual(range(7))
+    })
+  })
+
+  it("rights to the deals narrow with them: the page in flight is still asked for again", async () => {
+    const { h, handle } = await shown()
+    h.road.stops = () => true
+    handle.loadAfter()
+    await settle()
+    h.road.stops = undefined
+    // Той самий знімок міняє й факти прав самих угод.
+    const own = readRow(T, { object: "deal" })
+    await change(h, snapshotOf([...NO_COUNTRY.rights, own]), S)
+    expect(keysIn(handle.getSnapshot())).toEqual(range(6))
+    expect(held(h)).toEqual(NOTHING)
+  })
+
+  it("a purge of the pair while the list is loading anew: the old answer brings no name", async () => {
+    const { h, handle } = await shown()
+    h.road.stops = () => true
+    handle.refresh()
+    await settle()
+    expect(h.road.waiting).toHaveLength(1)
+    h.core.commit((w) => w.purge(COUNTRY, { scope: T }), h.core.token())
+    h.road.waiting[0]!()
+    await settle()
+    expect(held(h)).toEqual(NOTHING)
+    expect(keysIn(handle.getSnapshot())).toEqual(range(4))
+    h.road.stops = undefined
+    for (const go of h.road.waiting) go()
+    await settle()
   })
 
   it("the own target of a reference field is an object of the path", () => {
@@ -562,6 +640,30 @@ describe("the cells of a changed row are read again", () => {
     expect(cellsOf(handle)[0]).toBe("land3")
   })
 
+  it("the key is free again though its row is the same: the cell is shown at once", async () => {
+    const { h, handle } = await ready()
+    const { version } = h.fake.row(DEAL, key(1))!
+    moveDeal(h, 1, 3)
+    h.road.stops = () => true
+    h.core.update(
+      DEAL,
+      key(1),
+      { client: clientKey(4) },
+      { expectedVersion: version }
+    )
+    await settle()
+    // У дорозі стоїть перечитування ключа після відмови; рядок і клітинку
+    // приносять інші читання.
+    expect(h.road.waiting).toHaveLength(1)
+    h.road.stops = undefined
+    await touch(h, 1)
+    await reread(h)
+    expect(cellsOf(handle)[0]).toBe("not read")
+    h.road.waiting[0]!()
+    await settle()
+    expect(cellsOf(handle)[0]).toBe("land3")
+  })
+
   it("rows from another view: one read for all of them", async () => {
     const { h, handle } = await ready()
     for (const n of [1, 2, 3]) moveDeal(h, n, 4)
@@ -689,6 +791,18 @@ describe("the cells of a changed row are read again", () => {
     expect(cellsOf(handle)[0]).toBe("land4")
   })
 
+  it("the last row moved to the end of the order: the next page goes on from a row in its place", async () => {
+    const { h, handle } = await ready()
+    seedMore(h, 5, 7)
+    // Угоду 4 перевели на останню країну: за її новим місцем рядків уже немає.
+    moveDeal(h, 4, 7)
+    await touch(h, 4)
+    subsetOf(h).atEnd = false
+    await scroll(handle)
+    expect(keysIn(handle.getSnapshot())).toEqual(range(6))
+    expect(handle.getSnapshot().needsRefresh).toBe(true)
+  })
+
   it("a hidden tab reads nothing until it is shown", async () => {
     const { h, handle } = await ready()
     h.core.suspend()
@@ -713,19 +827,45 @@ describe("the cells of a changed row are read again", () => {
     expect(keysIn(handle.getSnapshot())).toEqual(range(4))
   })
 
-  it("the bounds are gone and the cells did not come: the whole re-read reads the rows by key, none is lost", async () => {
-    const { h, handle } = await ready()
-    h.fake.hold = isCellsRead
+  it("the whole re-read after the loss fails: the next one reads the list without its bounds, none is lost", async () => {
+    const { h, handle } = await ready({
+      limits: { revalidateIntervalMs: 100_000 },
+    })
+    h.fake.hold = isListRead
     await lose(h)
     expect(subsetOf(h).window!.pages[1]!.lower).toEqual({ kind: "unread" })
+    h.fake.take().fail("command.unavailable")
     h.fake.hold = undefined
-    await reread(h)
+    await settle()
+    expect(cellsOf(handle)).toEqual(Array(4).fill("not read"))
+    await vi.advanceTimersByTimeAsync(10_500)
+    await settle()
     expect(keysIn(handle.getSnapshot())).toEqual(range(4))
     expect(cellsOf(handle)).toEqual(Array(4).fill("no access"))
     expect(subsetOf(h).window!.pages[1]!.lower.kind).toBe("after")
     expect(handle.getSnapshot()).toMatchObject({
-      needsRefresh: false,
-      hasNewRows: false,
+      ...{ status: "ready", needsRefresh: false, hasNewRows: false },
     })
+  })
+
+  it("no page before the one without a bound: its rows are read by key", async () => {
+    const { h, handle } = await ready()
+    const s = subsetOf(h)
+    s.window = {
+      ...s.window!,
+      atStart: false,
+      pages: s.window!.pages.map((page) => ({
+        ...page,
+        lower: { kind: "unread" },
+      })),
+    }
+    const before = listReads(h)
+    await reread(h)
+    expect([listReads(h) - before, cellReads(h)]).toEqual([1, 1])
+    expect(keysIn(handle.getSnapshot())).toEqual(range(4))
+    expect(subsetOf(h).window!.pages.map(({ lower }) => lower.kind)).toEqual([
+      "from",
+      "after",
+    ])
   })
 })

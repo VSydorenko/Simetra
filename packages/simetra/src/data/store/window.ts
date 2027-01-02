@@ -50,7 +50,7 @@ export interface WindowCursor extends ReadCells {
  * moment of the read; `from` — from the page's own first row inclusive, while
  * the previous page is unknown (a page read by `loadBefore`); `unread` — the
  * bound went with a lost right: until `restorePlaces` (`cells-loss.ts`) names a
- * new one, the rows of the page are read by key.
+ * new one, the page is read on from the one before it.
  */
 export type WindowLower = KnownLower | { readonly kind: "unread" }
 /** A bound a page can be read from. */
@@ -336,7 +336,8 @@ export async function fetchPage(
 
 /** A page to re-read: `at` — its place in the window. */
 export interface PageToRead {
-  readonly lower: KnownLower
+  /** `undefined` — a lost right took it: the page goes on from the one before. */
+  readonly lower: KnownLower | undefined
   readonly keys: readonly Key[]
   readonly at: number
 }
@@ -352,8 +353,8 @@ interface Span {
 /**
  * The spans of a list ordered through references: every read sorts the whole
  * list, whatever its `limit`, so neighbouring pages go by one statement up to
- * `READ_LIMIT_MAX` rows. A page without a bound is not read by the order at all,
- * so it parts its neighbours.
+ * `READ_LIMIT_MAX` rows. A page without a bound has nowhere else to start, so it
+ * joins the one before it whatever their size; the read goes on by rounds.
  */
 function spansOf(pages: readonly PageToRead[], pageSize: number): Span[] {
   const spans: Span[] = []
@@ -363,28 +364,32 @@ function spansOf(pages: readonly PageToRead[], pageSize: number): Span[] {
     if (
       last !== undefined &&
       pages[i - 1]!.at === at - 1 &&
-      last.size + size <= READ_LIMIT_MAX
+      (lower === undefined || last.size + size <= READ_LIMIT_MAX)
     )
       spans[spans.length - 1] = {
         ...last,
         keys: [...last.keys, ...keys],
         size: last.size + size,
       }
-    else spans.push({ lower, keys, size })
+    else if (lower !== undefined) spans.push({ lower, keys, size })
   })
   return spans
 }
 
 /**
- * The pages a re-read walks by the order. A page without a bound (a lost right
- * took it) is not one of them: its rows are read by key.
+ * The pages a re-read walks by the order. A page whose bound a lost right took is
+ * one of them only after another: with nothing before it its rows are read by key.
  */
 export const pagesToRead = (
   pages: readonly Pick<WindowPage, "keys" | "lower">[]
-): PageToRead[] =>
-  pages.flatMap(({ keys, lower }, at) =>
-    lower.kind === "unread" ? [] : [{ keys, lower, at }]
+): PageToRead[] => {
+  const first = pages.findIndex(({ lower }) => lower.kind !== "unread")
+  return pages.flatMap(({ keys, lower }, at) =>
+    first < 0 || at < first
+      ? []
+      : [{ keys, lower: lower.kind === "unread" ? undefined : lower, at }]
   )
+}
 
 /**
  * How many heavy statements one re-read of the list costs the database, by its
@@ -438,11 +443,12 @@ export async function rereadPages(
   const isInTurn = form.foreign.size > 0
   const spans: readonly Span[] = isInTurn
     ? spansOf(pages, pageSize)
-    : pages.map(({ lower, keys }) => ({
-        lower,
-        keys,
-        size: Math.max(pageSize, keys.length),
-      }))
+    : pages.flatMap(({ lower, keys }) =>
+        // Меж без значення власний порядок не має.
+        lower === undefined
+          ? []
+          : [{ lower, keys, size: Math.max(pageSize, keys.length) }]
+      )
   const rows: ServerRow[][] = spans.map(() => [])
   const cells = new Map<ServerRow, ReadCells>()
   const cursors: (WindowCursor | undefined)[] = spans.map(({ lower }) =>

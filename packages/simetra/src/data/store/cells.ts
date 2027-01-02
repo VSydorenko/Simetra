@@ -4,6 +4,7 @@ import {
   frozenValues,
   type ReadCells,
 } from "simetra/model"
+import type { Defects } from "./defects"
 import { heldEpoch } from "./epoch"
 import type { Form } from "./forms"
 import { visibleRow, type PutResult, type RowEntry } from "./object-store"
@@ -155,7 +156,8 @@ export function takeCells(
   row: ServerRow,
   put: PutResult,
   cells: ReadCells | undefined,
-  read: number
+  read: number,
+  defects: Defects
 ): void {
   if (cells === undefined) return
   // `lower-version` рядок пише, `null-epoch-mark` — ні.
@@ -165,7 +167,11 @@ export function takeCells(
   if (!isWritten || s.form.object.rows.get(row.key)?.version !== row.version)
     return
   // За читанням, не за версією: нова назва цілі версії рядка не міняє.
-  if ((s.cells.get(row.key)?.read ?? 0) > read) return
+  if (
+    (s.cells.get(row.key)?.read ?? 0) > read &&
+    !defects.has("older-read-wins")
+  )
+    return
   holdCells(s, row.key, cells, read)
 }
 

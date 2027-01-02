@@ -930,7 +930,7 @@ function writePage(
   seatPage(ctx, scope, s, page)
   for (const [i, row] of page.rows.entries())
     if (s.layoutSet.has(row.key))
-      takeCells(s, row, puts[i]!, page.cells.get(row), page.read)
+      takeCells(s, row, puts[i]!, page.cells.get(row), page.read, ctx.defects)
   // Новий ланцюжок міг відпустити ключі старого.
   for (const key of [...s.cells.keys(), ...s.cellsAsked.keys()])
     if (!s.layoutSet.has(key)) forgetRow(s, key)

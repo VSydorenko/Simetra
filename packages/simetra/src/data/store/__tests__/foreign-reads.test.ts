@@ -298,7 +298,8 @@ describe("what is left of a re-read nobody waits for", () => {
     await settle()
     // Старий ряд запитів скінчився: далі йде перший запит нового.
     expect(h.fake.log.slice(before, lost).filter(isPage)).toHaveLength(1)
-    expect(h.fake.log.slice(lost).map(limitOf)).toEqual([100])
+    // Меж сторінок уже немає, тож усі читаються підряд, скільки дає один запит.
+    expect(h.fake.log.slice(lost).map(limitOf)).toEqual([200])
     const cells = JSON.stringify([...subsetOf(h, 100).cells])
     expect(cells).not.toContain('"c0')
     h.road.stops = undefined

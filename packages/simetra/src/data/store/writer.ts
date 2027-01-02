@@ -217,8 +217,13 @@ const mayBringRows = (ctx: WriterContext, { targetState: state }: HeldTarget) =>
  * are cancelled here; a whole re-read finds other page generations and repeats;
  * a load is the caller's to restart. A page the person asked for is asked for
  * again once the cells are read.
+ *
+ * The cells alone would not do: a shown row may now stand after rows nobody has
+ * shown, and the next page, read from it, would pass them in silence. So the
+ * whole list is read at once; that read brings the cells too.
  */
-export function loseCells(s: Subset, defects: Defects) {
+export function loseCells(ctx: WriterContext, s: Subset) {
+  const { defects } = ctx
   if (!defects.has("path-loss-keeps-reads")) {
     s.cellsFlight = undefined
     for (const direction of s.paging.keys()) s.pagesWaiting.add(direction)
@@ -228,6 +233,11 @@ export function loseCells(s: Subset, defects: Defects) {
   dropForeignValues(s)
   // Невидимому вигляду знімка ніхто не перебудує, а старий тримав би назви.
   s.snapshot = undefined
+  // Кінець списку доведено в порядку, якого вже може не бути: за останнім рядком
+  // тепер можуть стояти ті, яких ніхто не показував.
+  s.atEnd = false
+  // Відповідь, що вже летить, вимоги не зніме: покоління сторінок інші.
+  requireConfirmation(s, ctx.session.epochs.now())
   s.targetState = derivedInputChanged(s.targetState, "affected")
 }
 
@@ -275,7 +285,7 @@ function forget(
     const path = s.form.pathObjects.has(o.name)
     if (!own && !target && !path && !s.included.has(o.name)) continue
     // `purge` забирає право на пару, а не рядки: сховище може їх і не мати.
-    if (path) loseCells(s, ctx.defects)
+    if (path) loseCells(ctx, s)
     if (own) {
       if (!ctx.defects.has("purge-keeps-views")) {
         const any = ctx.defects.has("purge-marks-unrelated-views")
@@ -957,8 +967,9 @@ async function readWindowAgain(
       (isOwnOrder || (hasPages(s, start) && (!wasVisible || isVisible(s))))
   )
   const stopped: Write = () => void pageDropped.add(s)
-  // Сторінку без межі (її забрала втрата права) за порядком не прочитати: її
-  // рядки йдуть за ключем нижче, разом з тими, що вийшли зі своїх сторінок.
+  // Сторінка без межі (її забрала втрата права) читається слідом за попередньою;
+  // попередньої немає — її рядки йдуть за ключем нижче, разом з тими, що вийшли зі
+  // своїх сторінок.
   const bounded = pagesToRead(pages)
   const [answered, held] = await Promise.all([
     rereadPages(ctx.source, form, bounded, listKnown(s), going, form.pageSize),
@@ -1076,7 +1087,8 @@ function putWithCells(
   read: number
 ) {
   const put = ctx.ops.put(scope, s.form.object, row, readEpoch, false)
-  if (s.layoutSet.has(row.key)) takeCells(s, row, put, cells.get(row), read)
+  if (s.layoutSet.has(row.key))
+    takeCells(s, row, put, cells.get(row), read, ctx.defects)
 }
 
 /**

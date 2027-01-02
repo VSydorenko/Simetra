@@ -1235,7 +1235,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    * The cursor of a window edge: the visible value of the edge row, or of
    * the nearest row inward when the edge row shows no value (removed,
    * hidden) or its order cells are not read: taken for NULL or for «no access»,
-   * they would end the list there. `undefined` — no row shows a value, so there is nothing to
+   * they would end the list there. In an order through references a row that left
+   * its place is the last to choose. `undefined` — no row shows a value, so there is nothing to
    * continue from.
    */
   function edgeCursor(
@@ -1268,7 +1269,16 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         ? { cursor: undefined }
         : undefined
     if (direction === "after") keys.reverse()
-    for (const key of keys) {
+    // Рядок, що переїхав, краєм не є: за його новим місцем список міг би скінчитись,
+    // а непоказані рядки перед ним лишились би без слова. Порядок через посилання
+    // читає далі крізь уже показані рядки, тож край може бути й глибше; немає
+    // жодного рядка на своєму місці — край той, що є.
+    const moved =
+      s.form.foreign.size === 0 ? [] : keys.filter((key) => misplaced(s, key))
+    for (const key of [
+      ...keys.filter((key) => !moved.includes(key)),
+      ...moved,
+    ]) {
       const place = placeIn(s, key)
       if (place !== undefined)
         return { cursor: cursorOf(orderBy, keyName, place) }
@@ -1939,6 +1949,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       ? undefined
       : heldCells(s, key)
 
+  // Не «вже не чекає клітинок»: рядки могло ще й сховати звуження прав на них, і
+  // тоді курсора теж немає звідки взяти.
+  const pagesToAsk = (s: Subset) =>
+    [...s.pagesWaiting].filter((way) => edgeCursor(s, way) !== undefined)
+
   const missingCells = (s: Subset): Key[] => {
     const { foreign, object } = s.form
     if (foreign.size === 0 || s.cellsFlight !== undefined) return []
@@ -2563,11 +2578,12 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     cellsOf,
     waitsForCells,
     missingCells,
-    hasPageToAsk: (s) => s.pagesWaiting.size > 0 && !waitsForCells(s),
+    hasPageToAsk: (s) => pagesToAsk(s).length > 0,
     askWaitingPages(s) {
-      const directions = [...s.pagesWaiting]
-      s.pagesWaiting.clear()
-      for (const direction of directions) loadMore(s, direction)
+      for (const direction of pagesToAsk(s)) {
+        s.pagesWaiting.delete(direction)
+        loadMore(s, direction)
+      }
     },
     find: (spec) => heldOf(formOf(ctx, spec)),
     formOf: (spec) => formOf(ctx, spec),

@@ -1375,8 +1375,8 @@ export function createCore(options: {
       (scope) => {
         buryNarrowed(narrowed, at)
         loads.push(
-          ...hideNarrowed(createWriter(writerContext, scope), narrowed, at),
-          ...losePaths(narrowed.map(({ o }) => o.name))
+          ...losePaths(narrowed.map(({ o }) => o.name)),
+          ...hideNarrowed(createWriter(writerContext, scope), narrowed, at)
         )
       },
       session.token(),
@@ -1687,15 +1687,17 @@ export function createCore(options: {
           try {
             if (results) registry.loseResults(scope, loss, prev === undefined)
             const writer = createWriter(writerContext, scope)
+            // Першими: `purge` і звуження скасовують сторінки, а просити їх
+            // знову пам'ятає лише втрата права на шлях.
+            loads.push(...losePaths(lostPaths))
+            // Завантажень тут не чіпаємо: що стартувало до знімка іншим
+            // запитом, звузить `noteAnswered`, а відповідь його ж запиту чинна.
+            losePaths(unproved)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
             // Прохід звуження — після purge: рядки заборонених пар
             // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
             loads.push(...hideNarrowed(writer, narrowed, at, reopened))
-            loads.push(...losePaths(lostPaths))
-            // Завантажень тут не чіпаємо: що стартувало до знімка іншим
-            // запитом, звузить `noteAnswered`, а відповідь його ж запиту чинна.
-            losePaths(unproved)
             for (const { o, owner } of headerless) {
               ops.clearOwner(scope, o, owner)
               // Позначка `hide` власника — той самий шлях, що й `hide` прав:
@@ -1856,7 +1858,7 @@ export function createCore(options: {
       [...names].flatMap((name) => pathViewsOf(registry, name))
     )
     // До першої відповіді втрачати нічого.
-    for (const s of views) if (s.loaded) loseCells(s, defects)
+    for (const s of views) if (s.loaded) loseCells(writerContext, s)
     return [...views]
   }
 
