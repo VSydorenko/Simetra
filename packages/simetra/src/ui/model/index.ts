@@ -49,7 +49,6 @@ export {
   type DateReading,
 } from "./date-input"
 export {
-  fieldKind,
   momentPeriodText,
   numberText,
   parseNumber,
@@ -58,7 +57,6 @@ export {
   valueText,
   withoutGroups,
   zonedTimeOf,
-  type FieldKind,
   type PeriodStep,
   type RegisterStep,
   type ValueAttribute,

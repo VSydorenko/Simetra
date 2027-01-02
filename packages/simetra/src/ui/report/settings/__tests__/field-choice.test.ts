@@ -5,6 +5,7 @@ import {
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
+  conditionKinds,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
@@ -13,7 +14,6 @@ import {
   searchFields,
   type FieldChoiceOptions,
 } from "../field-choice"
-import { conditionKinds } from "../../../list/list-address"
 
 const REPORT = "00000000-0000-4000-8000-000000000001"
 const REGISTER = "00000000-0000-4000-8000-000000000002"

@@ -6,12 +6,12 @@ import {
   useMemo,
   type ReactElement,
 } from "react"
-import type { CatalogEntryReport } from "simetra/model"
+import { type CatalogEntryReport, conditionKinds } from "simetra/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import { useEditableKinds } from "../list/condition-draft"
 import { ConditionForm } from "../list/condition-form"
 import { ConditionText } from "../list/condition-text"
-import { conditionKinds, type ListCondition } from "../list/list-address"
+import type { ListCondition } from "../list/list-address"
 import { useTextOptions, useTexts } from "../messages"
 import { Popover } from "../primitives/popover"
 import { filterAttribute } from "./record-names"

@@ -6,7 +6,6 @@ import {
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
-  ORGANIZATION_ID,
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
@@ -15,7 +14,6 @@ import { searchConditions } from "../search-conditions"
 import {
   foundBy,
   newTargetValues,
-  pickableTarget,
   recordSearch,
   refQuery,
   refRowTest,
@@ -682,35 +680,6 @@ describe("rowScopeOf", () => {
 
 describe("pickableTarget", () => {
   const index = (entry: CatalogEntry) => catalogIndex([entry])
-  const presenting = (overrides: Partial<CatalogEntryAttribute>) =>
-    target({
-      attributes: [
-        catalogEntryAttribute({ name: "label", column: "label", ...overrides }),
-      ],
-    })
-
-  it("ціль посилання з текстовим представленням", () => {
-    expect(pickableTarget(plain, index(same))).toBe(same)
-  })
-
-  it.each<[string, CatalogEntryAttribute, CatalogEntry]>([
-    [
-      "не посилання на об'єкт (перерахування, масив, пара)",
-      { ...plain, ref: undefined },
-      same,
-    ],
-    ["ціль поза каталогом", plain, target({ id: ORGANIZATION_ID })],
-    ["ціль без представлення", plain, target({ presentation: undefined })],
-    ["представлення без реквізиту", plain, target({ attributes: [] })],
-    [
-      "числове представлення",
-      plain,
-      presenting({ type: "Integer", maxLength: undefined }),
-    ],
-    ["ліниве представлення", plain, presenting({ load: "lazy" })],
-  ])("не вибирають: %s", (_, attribute, entry) => {
-    expect(pickableTarget(attribute, index(entry))).toBeUndefined()
-  })
 
   // Одна відповідь «чи є редактор»: її бере картка й клітинка табличної частини.
   it("редактор посилання — лише коли його ціль вибирають", () => {

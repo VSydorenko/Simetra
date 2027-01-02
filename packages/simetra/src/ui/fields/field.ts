@@ -13,13 +13,14 @@ import {
   type CatalogEntryAttribute,
   type CatalogIndex,
   type CommandError,
+  fieldKind,
+  type FieldKind,
+  pickableTarget,
 } from "simetra/model"
 import {
-  fieldKind,
   numberText,
   resolveText,
   valueText,
-  type FieldKind,
   type MessageKey,
   type TextOptions,
 } from "simetra/ui/model"
@@ -37,7 +38,7 @@ import { NumberInput } from "./number"
 import { RefField, useRefLabel } from "./ref-field"
 import { neverEmpty } from "../folder"
 import { givenTarget, useTargetTitle, type HostTarget } from "./ref-label"
-import { pickableTarget, type EditedRecord, type RowScope } from "./ref-search"
+import type { EditedRecord, RowScope } from "./ref-search"
 import { TextEditor } from "./text"
 
 /** Число стоїть праворуч: у полі вводу й у колонці списку. */

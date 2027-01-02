@@ -4,8 +4,12 @@ import {
   periodDates,
   type CommandError,
   type PeriodSelection,
+  fieldKind,
+  pickableTarget,
+  conditionKinds,
+  type ConditionKind,
 } from "simetra/model"
-import { fieldKind, type MessageKey } from "simetra/ui/model"
+import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import {
   HostFieldEditor,
@@ -15,7 +19,7 @@ import {
 } from "../fields"
 import { inputRefusalText } from "../fields/input-refusal"
 import { RecordWords } from "../fields/record-words"
-import { pickableTarget, type RowScope } from "../fields/ref-search"
+import type { RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
 import { Field, labelIdOf, type FieldControl } from "../primitives/field"
 import { TextInput } from "../primitives/input"
@@ -23,9 +27,7 @@ import { Select } from "../primitives/select"
 import { PeriodPicker } from "../result/period-picker"
 import {
   conditionKind,
-  conditionKinds,
   readListAddress,
-  type ConditionKind,
   type ListCondition,
 } from "./list-address"
 

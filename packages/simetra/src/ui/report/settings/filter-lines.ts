@@ -13,16 +13,13 @@ import {
   reportCellAttribute,
   type Filter,
   type ReportSettings,
+  type ConditionKind,
 } from "simetra/model"
 import { useTimeZone } from "../../catalog"
 import { KIND_LABELS, useEditableKinds } from "../../list/condition-draft"
 import { ConditionForm } from "../../list/condition-form"
 import { ConditionText } from "../../list/condition-text"
-import {
-  conditionKind,
-  type ConditionKind,
-  type ListCondition,
-} from "../../list/list-address"
+import { conditionKind, type ListCondition } from "../../list/list-address"
 import { useTextOptions, useTexts } from "../../messages"
 import { Button } from "../../primitives/button"
 import { Popover } from "../../primitives/popover"

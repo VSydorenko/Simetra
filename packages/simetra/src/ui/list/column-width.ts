@@ -1,4 +1,4 @@
-import { fieldKind } from "simetra/ui/model"
+import { fieldKind } from "simetra/model"
 import type { FieldColumn } from "../fields"
 import type { ColumnWidths } from "./list-choice"
 import { LIST_EDGE, firstWidth } from "./table-look"

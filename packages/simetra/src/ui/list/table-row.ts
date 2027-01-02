@@ -6,8 +6,7 @@ import {
 } from "react"
 import type { RowView } from "simetra/data/react"
 import { isUnknownValue } from "simetra/data"
-import type { CatalogIndex } from "simetra/model"
-import { fieldKind } from "simetra/ui/model"
+import { type CatalogIndex, fieldKind } from "simetra/model"
 import {
   HostFieldView,
   includedTarget,

@@ -7,8 +7,8 @@ import {
   type CatalogInterfaceObject,
   type OrderBy,
   type TableChoice,
+  fieldKind,
 } from "simetra/model"
-import { fieldKind } from "simetra/ui/model"
 import { headerColumns, type FieldColumn } from "../fields/columns"
 import { folderFlag } from "../folder"
 

@@ -16,7 +16,11 @@ import {
   type CanAnswer,
   type UseRowsInput,
 } from "simetra/data/react"
-import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
+import {
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+  pickableTarget,
+} from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
@@ -45,7 +49,6 @@ import {
   type OpenedWindows,
 } from "./ref-windows"
 import {
-  pickableTarget,
   refQuery,
   refRowTest,
   sharedScope,

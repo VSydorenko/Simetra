@@ -7,10 +7,11 @@ import {
   type Filter,
   type FilterOperator,
   type ReportSettings,
+  conditionKinds,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
-import { conditionKinds, type ListCondition } from "../../list/list-address"
+import type { ListCondition } from "../../list/list-address"
 import {
   conditionOf,
   enteredFilter,

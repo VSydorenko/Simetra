@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import type { CommandError } from "simetra/model"
-import { fieldKind, type MessageKey } from "simetra/ui/model"
+import { type CommandError, fieldKind, type ConditionKind } from "simetra/model"
+import type { MessageKey } from "simetra/ui/model"
 import { useTimeZone } from "../catalog"
 import type { FieldColumn } from "../fields"
 import { inputRefusalText } from "../fields/input-refusal"
@@ -16,11 +16,7 @@ import {
   withRefusal,
   type ConditionDraft,
 } from "../list/condition-draft"
-import {
-  conditionKind,
-  type ConditionKind,
-  type ListCondition,
-} from "../list/list-address"
+import { conditionKind, type ListCondition } from "../list/list-address"
 
 export type Conditions = ReadonlyMap<string, ListCondition>
 
