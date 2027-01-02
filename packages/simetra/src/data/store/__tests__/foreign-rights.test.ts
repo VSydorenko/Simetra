@@ -403,11 +403,47 @@ describe("the right to an object on the path is lost", () => {
       await scroll(handle)
       expect(handle.getSnapshot().atEnd).toBe(true)
       await change(h, ALL, S, T)
+      // Сторінку за колишнім кінцем ядро просить саме; далі гортає людина.
+      expect(keysIn(handle.getSnapshot())).toEqual(range(6))
       expect(handle.getSnapshot().atEnd).toBe(false)
-      await scroll(handle)
       await scroll(handle)
       expect(keysIn(handle.getSnapshot())).toEqual(range(7))
       expect(handle.getSnapshot().atEnd).toBe(true)
+    })
+  })
+
+  describe("the end of a list that fits the screen is proved again without the host", () => {
+    const MORE = snapshotOf([...ALL.rights, readRow(S, { object: "country" })])
+    it.each<[string, number, RightsSnapshot, string[]]>([
+      ["lost, an empty list", 0, NO_COUNTRY, [S]],
+      ["lost, three rows", 3, NO_COUNTRY, [S]],
+      ["only added, an empty list", 0, MORE, [S, T]],
+      ["only added, three rows", 3, MORE, [S, T]],
+    ])("%s", async (_, rows, rights, visible) => {
+      const h = stand()
+      seed(h, rows)
+      const { handle } = await open(h)
+      for (let i = 0; i < 2 && handle.getSnapshot().atEnd === false; i++)
+        await scroll(handle)
+      expect(handle.getSnapshot().atEnd).toBe(true)
+      const before = listReads(h)
+      h.fake.hold = isListRead
+      await change(h, rights, ...visible)
+      // Доказ справді зник, а не пережив зміну.
+      expect(handle.getSnapshot().atEnd).toBe(false)
+      h.fake.hold = undefined
+      while (h.fake.pending.length > 0) h.fake.take().answer()
+      await settle()
+      expect(handle.getSnapshot()).toMatchObject({
+        ...{ status: "ready", atEnd: true },
+        ...{ hasNewRows: false, needsRefresh: false },
+      })
+      expect(keysIn(handle.getSnapshot())).toEqual(range(rows))
+      // Перечитування й сторінка, що доводить кінець, — і більше нічого.
+      expect(listReads(h) - before).toBe(2)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await settle()
+      expect(listReads(h) - before).toBe(2)
     })
   })
 

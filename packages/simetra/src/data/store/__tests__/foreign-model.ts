@@ -110,6 +110,7 @@ export const emptyForeignCounters = () => ({
   calmEnd: 0,
   rightsOnlyEnd: 0,
   overtaken: 0,
+  lossAtEnd: 0,
 })
 export const foreignCounters = emptyForeignCounters()
 
@@ -204,6 +205,8 @@ export async function runForeign(
       seen.set(row, now)
     }
   }
+  /** Every row is shown and the end proved: only a new chain takes that away. */
+  let isWholeShown = false
   const check = (at: string) => {
     const memory = held()
     if (memory.includes("secret") || (!isGiven && memory.includes("-nm")))
@@ -216,8 +219,10 @@ export async function runForeign(
     } else {
       // Новий ланцюжок дає лише «оновити» людини.
       if (chain !== undefined && !isRefreshing) fail("moved", at)
+      isWholeShown = false
     }
     if (snapshot.status !== "refreshing") isRefreshing = false
+    isWholeShown ||= snapshot.atEnd === true && now.length === DEALS
     chain = snapshot.chain
     shown = now
     checkNames(at)
@@ -301,6 +306,7 @@ export async function runForeign(
         isCalm = false
         if (s.isGiven) foreignCounters.rightReturned++
         else {
+          if (isWholeShown) foreignCounters.lossAtEnd++
           if (held().includes("-nm")) foreignCounters.lossWithValues++
           if (road.waiting.length > 0) foreignCounters.lossWithAnswerOnTheRoad++
         }
@@ -349,6 +355,9 @@ export async function runForeign(
     check("the road is open")
     // Ніхто не просив перечитати: клітинки ядро дочитало саме.
     if (unread().length > 0) fail("unread", unread().join())
+    // І кінця списку: хост сторінки за ним не попросить.
+    if (isWholeShown && handle.getSnapshot().atEnd !== true)
+      fail("rows", "the whole list is shown, and it waits for more")
     for (let i = 0; i < DEALS && handle.getSnapshot().atEnd === false; i++) {
       handle.loadAfter()
       await settle()
