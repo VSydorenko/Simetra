@@ -677,7 +677,7 @@ export function levelRows(
       ]),
     ]
     const list = [...dimensionColumns(source, "d"), ...rest]
-    const joins = referenceJoins()
+    const joins = referenceJoins("whole")
     /** Місце колонки після з'єднання: за іменем, яким її зве запит. */
     const places = new Map(source.map((name, i) => [name, `d${i}`]))
     const values = used.flatMap(({ attribute, dimension, steps }, i) => {

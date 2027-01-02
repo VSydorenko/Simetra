@@ -12,6 +12,8 @@ import {
   SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
   LIST_VALUES_MAX,
+  READ_BATCH_FOREIGN_MAX,
+  READ_BATCH_VALUES_MAX,
   READ_FOREIGN_FIELDS_MAX,
   READ_LIMITS,
   RETRYABLE_CODES,
@@ -204,6 +206,13 @@ const EXACT_HINTS: readonly {
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.listValuesTooMany },
     hint: `One read by keys takes \`values\` of weight up to ${LIST_VALUES_MAX} (list-values-too-many): a field weighs one, and a reference to several kinds as many as its kinds. Send the field at the place named in \`path\` and those after it in another read with the same \`keys\`.`,
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.foreignReadsTooMany,
+    },
+    hint: `One request takes up to ${READ_BATCH_FOREIGN_MAX} reads that order or filter by a field through references, and ${READ_BATCH_VALUES_MAX} read of \`values\` by \`keys\` (foreign-reads-too-many). \`path\` is \`values\` for the second, and the place of the field for the first. Send this read in a call of its own.`,
   },
   {
     where: {

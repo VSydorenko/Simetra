@@ -674,11 +674,14 @@ export function encodeCells(
 /**
  * Decodes the cells of one list row. Strict as a group: the values are exactly
  * those of `fields`, a field with `kinds` is a {@link ReferenceCell} and never a
- * bare key, and a hidden field is one of them holding `null`.
+ * bare key, and a hidden field is one of them holding `null`. With
+ * `options.strict` it also throws on a label the catalog does not know, as
+ * {@link decodeRow}.
  */
 export function decodeCells(
   fields: readonly CellColumn[],
-  cells: WireReadCells
+  cells: WireReadCells,
+  options: { strict?: boolean } = {}
 ): ReadCells {
   const columns = fields.map(({ attribute }) => attribute.column)
   const raw = exactColumns(cells.values, columns, "cells")
@@ -690,12 +693,14 @@ export function decodeCells(
   })
   const values = fields.flatMap(({ attribute, kinds }): [string, unknown][] => {
     if (kinds === undefined)
-      return Object.entries(decodeValues([attribute], raw))
+      return Object.entries(decodeValues([attribute], raw, options))
     const value = decodeReference(
       kinds,
       raw[attribute.column],
       attribute.column
     )
+    if (value === UNKNOWN && options.strict === true)
+      throw new WireDecodeError(attribute.column)
     return [[attribute.name, value === UNKNOWN ? undefined : value]]
   })
   return {

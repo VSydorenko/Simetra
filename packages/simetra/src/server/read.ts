@@ -24,6 +24,7 @@ import {
   registerSource,
   reportGroupKey,
   SOURCE_PARAMETER_UNKNOWN,
+  decodeCells,
   decodeGroup,
   decodeValues,
   fieldOrderRefusal,
@@ -88,6 +89,7 @@ import {
 } from "./read-filter"
 
 import {
+  FOREIGN_FIELDS,
   foreignColumns,
   type ForeignColumns,
   type ForeignPlan,
@@ -171,8 +173,10 @@ interface ReadPlanResult {
    * by the decoder of an object row.
    */
   columns?: readonly RuntimeAttribute[]
-  /** The fields through references that the order or the condition names. */
+  /** The fields through references whose cells stand beside the rows. */
   foreign?: ForeignPlan
+  /** A read of `values` by `keys`: neither an order nor a condition. */
+  isByKeys?: true
   /** The same page in passes; only for a caller with one snapshot. */
   passes?: PagePasses
 }
@@ -605,9 +609,6 @@ function includeSteps(
   return steps
 }
 
-/** Object forms that have a plan: a read of values by keys has none yet. */
-type PlannedQuery = Exclude<ReadQuery, { values: unknown }>
-
 /**
  * Builds the plan of a read form (`docs/architecture/data-read.md`
  * «Запит читання») from the catalog and bound parameters only; every refusal is
@@ -616,7 +617,7 @@ type PlannedQuery = Exclude<ReadQuery, { values: unknown }>
 function buildReadPlan(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
-  query: PlannedQuery,
+  query: ReadQuery,
   known: KnownVersions | undefined,
   limits: ReadLimits,
   role: ReadRole
@@ -624,6 +625,7 @@ function buildReadPlan(
   // Форму з `known` уже перевірив `prepareRead`: ТЧ його не мають. Імена
   // `include` для маркера беруться без перевірки: хибне ім'я відхилить
   // `includeSteps` нижче, а порядок відмов лишається за планом рядків.
+  if ("values" in query) return buildValuesPlan(catalog, object, query, role)
   const plan =
     "tabularSection" in query
       ? buildSectionPlan(object, query)
@@ -1056,7 +1058,8 @@ function requestGroups(
   return "error" in plan ? plan : { ...plan, result: "groups" }
 }
 
-type ObjectQuery = Exclude<PlannedQuery, { tabularSection: string }>
+type ValuesQuery = Extract<ReadQuery, { values: unknown }>
+type ObjectQuery = Exclude<ReadQuery, { tabularSection: string } | ValuesQuery>
 type SectionQuery = Extract<ReadQuery, { tabularSection: string }>
 
 /** ТЧ картки: `true` — усі, інакше названі. */
@@ -1088,7 +1091,9 @@ const rowsText = (
   `SELECT ${row} AS row${cells === undefined ? "" : `, ${cells} AS cells`} FROM ${from}${tail}`
 
 /** Сторінка списку з чужими полями, вже вибрана: проєкція стоїть над нею. */
-interface ForeignPage extends Pick<ForeignColumns, "cells" | "plan"> {
+interface ForeignPage extends Pick<ForeignColumns, "plan"> {
+  /** The cells of a row as text. */
+  cells: string
   /** Сторінка як `t`: колонки рядка, чужі поля й обчислені члени порядку. */
   from: string
   /** Той самий порядок над сторінкою. */
@@ -1103,7 +1108,7 @@ interface ForeignPage extends Pick<ForeignColumns, "cells" | "plan"> {
  */
 function foreignPage(
   object: RuntimeObject,
-  { from, columns, prefix, cells, plan }: ForeignColumns,
+  { from, taken, prefix, cells, plan }: ForeignColumns,
   terms: readonly OrderTerm[],
   tail: string
 ): ForeignPage {
@@ -1122,15 +1127,13 @@ function foreignPage(
   })
   const list = [
     ...new Set(own.map((column) => `t.${ident(column)}`)),
-    ...columns.flatMap((one) =>
-      [one.column, one.hidden!].map((name) => `${one.from!}.${ident(name)}`)
-    ),
+    ...taken.map((name) => `${FOREIGN_FIELDS}.${ident(name)}`),
     ...computed,
   ]
   return {
     from: `(SELECT ${list.join(", ")} FROM ${tableOf(object)} t${from}${tail}) t`,
     tail: ` ORDER BY ${orderText(outer)}`,
-    cells,
+    cells: cells("t"),
     plan,
   }
 }
@@ -1278,7 +1281,7 @@ function buildObjectPlan(
   const foreign =
     "groupBy" in query
       ? undefined
-      : foreignColumns(catalog, object, query, columns, role)
+      : foreignColumns(catalog, object, query, role)
   if (foreign !== undefined && "error" in foreign) return foreign
   for (const column of foreign?.columns ?? []) columns.set(column.name, column)
   let where = ""
@@ -1330,6 +1333,43 @@ function buildObjectPlan(
   if (foreign !== undefined) return plan
   const passes = pagePasses(object, query, columns, known, includes)
   return passes === undefined ? plan : { ...plan, passes }
+}
+
+/**
+ * Клітинки рядків за ключами (спека динамічних списків §5.2): версія — з того
+ * самого оператора, бо посилання рядка могло змінитися. Кожен рядок дістають за
+ * ключем: ні `ключ = ANY(…)`, ні звичайний `JOIN` під RLS не втримують базу від
+ * обходу скоупу. Ключа, чийого рядка читач не бачить, у відповіді просто немає.
+ */
+function buildValuesPlan(
+  catalog: RuntimeCatalog,
+  object: RuntimeObject,
+  { keys, values }: ValuesQuery,
+  role: ReadRole
+): ReadPlan | { error: CommandError } {
+  const foreign = foreignColumns(catalog, object, { values }, role)
+  // Кожне ім'я `values` — шлях: інше вже відхилено.
+  if (foreign === undefined) throw new Error("a read by keys has no fields")
+  if ("error" in foreign) return foreign
+  const row = `${jsonbBuildObject([pairOf(object.key), pairOf(object.versionColumn)])}::text`
+  // Колонки названо: гість має право не на кожну.
+  const own = [
+    ...new Set([object.key, object.versionColumn, ...foreign.roots]),
+  ].map((column) => `s.${ident(column)}`)
+  const from =
+    `unnest($1::${KEY_CAST}[]) AS k(id) CROSS JOIN LATERAL` +
+    ` (SELECT ${own.join(", ")} FROM ${tableOf(object)} s` +
+    ` WHERE s.${ident(object.key)} = k.id LIMIT 1) t${foreign.from}`
+  return {
+    statement: {
+      text: rowsText(row, from, "", foreign.cells(FOREIGN_FIELDS)),
+      // Ключі — UUID (перевірено схемою), тож лапки не потрібні.
+      params: [`{${keys.join(",")}}`],
+    },
+    result: "rows",
+    foreign: foreign.plan,
+    isByKeys: true,
+  }
 }
 
 /** `known` плану, коли епоха бази транзакції — його епоха й не `NULL`. */
@@ -1863,7 +1903,7 @@ export async function executeRead(
   const result =
     foreign === undefined || !("rows" in answer)
       ? answer
-      : { ...answer, cells: rows.map((row) => decodeCells(foreign, row.cells)) }
+      : { ...answer, cells: rows.map((row) => rowCells(foreign, row.cells)) }
   if (plan.include === undefined || !("rows" in result)) return result
   // Маркерний рядок несе колонки посилань у `copies`: id цілей беруться і з
   // повних рядків, і з маркерів.
@@ -1887,18 +1927,30 @@ export async function executeRead(
 }
 
 /**
- * Клітинки рядка з колонки `cells`: значення — тим самим кодеком, що власний
- * реквізит. Схована клітинка порожня вже з бази.
+ * Клітинки рядка з колонки `cells` кодеком клітинок T0: у базі вони мають
+ * короткі імена, у формі передачі — шляхи. Схована клітинка порожня вже з бази.
  */
-function decodeCells({ attributes }: ForeignPlan, value: unknown): ReadCells {
+function rowCells({ fields }: ForeignPlan, value: unknown): ReadCells {
   const raw = parse(textOf(value, "cells"))
   if (!isPlainObject(raw) || !isPlainObject(raw.values))
     throw new Error("read cells are not an object")
-  const hidden = hiddenKeys(raw.hidden, attributes)
-  return {
-    values: decodeValues(attributes, raw.values, { strict: true }),
-    ...(hidden.length === 0 ? {} : { hidden }),
-  }
+  const { values } = raw
+  const hidden = hiddenKeys(
+    raw.hidden,
+    fields.map(({ attribute }) => attribute)
+  )
+  return decodeCells(
+    fields,
+    {
+      values: Object.fromEntries(
+        fields.map(({ attribute, short }) => [attribute.column, values[short]])
+      ),
+      hidden: fields.flatMap(({ attribute: { name, column } }) =>
+        hidden.includes(name) ? [column] : []
+      ),
+    },
+    { strict: true }
+  )
 }
 
 /** Ключі, чиїх рядків не видно; у згорнутого ключа рівня ознаки немає. */
@@ -2305,10 +2357,6 @@ export function prepareRead(
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, object) }
   }
-  // Плану читання за ключами ще немає (#1785): без відмови його прочитали б як
-  // сторінку без межі.
-  if ("values" in parsed.data)
-    return { error: withObject(invalid("values", "structural").error, object) }
   const plan = buildReadPlan(
     catalog,
     object,

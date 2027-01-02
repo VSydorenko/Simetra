@@ -182,7 +182,8 @@ export const LIMIT_REASONS = {
   listValuesTooMany: "list-values-too-many",
   /**
    * More than `READ_BATCH_FOREIGN_MAX` reads of one request order or filter by a
-   * field through references. Send this read in a request of its own.
+   * field through references, or more than `READ_BATCH_VALUES_MAX` of them read
+   * `values` by `keys`. Send this read in a request of its own.
    */
   foreignReadsTooMany: "foreign-reads-too-many",
   /** The session changed between the client's request and the server. */
