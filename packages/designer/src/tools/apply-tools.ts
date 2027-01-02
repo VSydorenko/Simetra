@@ -115,6 +115,10 @@ export interface PlanDeferredColumn {
   table: string
   column: string
   type: string
+  /** Стара назва: лише колонки цього переходу, і лише коли назва міняється. */
+  was?: string
+  /** Колонку не бере жоден реквізит чи вираз: лише колонки цього переходу. */
+  unused?: true
 }
 
 /** Те з артефакту, що людина чи агент переглядає перед `apply`. */
@@ -341,9 +345,8 @@ function planPromotion(
 const planDeferred = (
   columns: readonly DeferredTableColumn[]
 ): PlanDeferredColumn[] =>
-  columns.map(({ schema, table, column }) => ({
-    schema,
-    table,
+  columns.map(({ column, ...rest }) => ({
+    ...rest,
     column: column.name,
     type: column.type,
   }))

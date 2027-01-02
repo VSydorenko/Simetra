@@ -331,9 +331,6 @@ const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
       replicaIdentities: 5,
       sequences: 6,
     },
-    deferred: [
-      { schema: "app", table: "goods", column: "a", to: "b", use: "unused" },
-    ],
     filled: [{ schema: "app", table: "goods", column: "a", default: "now()" }],
     rights: [
       {
@@ -349,7 +346,7 @@ const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
 }
 
 /**
- * Інше значення кожного поля артефакту, якого хеш змісту не бере. Повноту
+ * Інше значення кожного поля артефакту, щоб `planHash` його бачив. Повноту
  * тримає тип: нове поле без рядка тут не збереться.
  */
 const GROUP_ROWS: NonNullable<PlanArtifact["groupRows"]> = {
@@ -379,7 +376,7 @@ const GROUP_ROWS: NonNullable<PlanArtifact["groupRows"]> = {
   byRow: ["DO 'BEGIN END'"],
 }
 
-const OUTSIDE_CONTENT: Omit<PlanDraft, "group" | "steps"> = {
+const ANOTHER_FIELD: Omit<PlanDraft, "group" | "steps"> = {
   format: 1 as unknown as PlanDraft["format"],
   platformVersion: "0.0.0-other",
   engine: { name: "pg-delta", version: "0.0.0-other" },
@@ -693,7 +690,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(19)
+    expect(PLAN_FORMAT).toBe(20)
   })
 
   it("asks to rebuild a plan of the second format", async () => {
@@ -1349,7 +1346,7 @@ describe("plan artifact", () => {
   })
 })
 
-describe("content hash", () => {
+describe("plan hash of a group plan", () => {
   const withGroup = (): PlanDraft => {
     const base = draft()
     return {
@@ -1360,22 +1357,20 @@ describe("content hash", () => {
     }
   }
 
-  it.each(Object.keys(OUTSIDE_CONTENT) as (keyof typeof OUTSIDE_CONTENT)[])(
-    "leaves %s out: it differs between a copy and its target",
+  it.each(Object.keys(ANOTHER_FIELD) as (keyof typeof ANOTHER_FIELD)[])(
+    "changes with another %s",
     async (field) => {
       const base = await stampPlan(withGroup())
       const other = await stampPlan({
         ...withGroup(),
-        [field]: OUTSIDE_CONTENT[field],
+        [field]: ANOTHER_FIELD[field],
       })
       expect(other.planHash).not.toBe(base.planHash)
-      expect(base.contentHash).toMatch(/^[0-9a-f]{64}$/)
-      expect(other.contentHash).toBe(base.contentHash)
     }
   )
 
   it.each(Object.keys(OUTSIDE_STEP) as (keyof typeof OUTSIDE_STEP)[])(
-    "leaves %s of a step out",
+    "changes with another %s of a step",
     async (field) => {
       const base = withGroup()
       const other = await stampPlan({
@@ -1384,8 +1379,6 @@ describe("content hash", () => {
       })
       const stamped = await stampPlan(base)
       expect(other.planHash).not.toBe(stamped.planHash)
-      expect(stamped.contentHash).toMatch(/^[0-9a-f]{64}$/)
-      expect(other.contentHash).toBe(stamped.contentHash)
     }
   )
 
@@ -1435,30 +1428,13 @@ describe("content hash", () => {
   ])("changes with %s", async (_, over) => {
     const base = await stampPlan(withGroup())
     const other = await stampPlan({ ...withGroup(), ...over })
-    expect(other.contentHash).not.toBe(base.contentHash)
+    expect(other.planHash).not.toBe(base.planHash)
   })
 
   it("follows the order of the steps", async () => {
     const [a, b] = [step({ sql: "SELECT 1" }), step({ sql: "SELECT 2" })]
     const forward = await stampPlan({ ...withGroup(), steps: [a, b] })
     const back = await stampPlan({ ...withGroup(), steps: [b, a] })
-    expect(back.contentHash).not.toBe(forward.contentHash)
-  })
-
-  it("is in every plan and under the plan hash", async () => {
-    const plain = await stampPlan(draft())
-    expect(plain.contentHash).toMatch(/^[0-9a-f]{64}$/)
-    const { contentHash, ...without } = plain
-    expect(parsePlan(JSON.stringify(without))).toMatchObject({
-      ok: false,
-      reason: "invalid",
-    })
-    // Підмінене поле файл читає, а хеш плану — ні
-    const forged = parsePlan(
-      serializePlan({ ...plain, contentHash: "0".repeat(64) })
-    )
-    if (!forged.ok) throw new Error(forged.message)
-    expect(contentHash).not.toBe(forged.artifact.contentHash)
-    expect(await verifyPlanHash(forged.artifact)).toBe(false)
+    expect(back.planHash).not.toBe(forward.planHash)
   })
 })

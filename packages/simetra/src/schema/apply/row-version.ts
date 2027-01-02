@@ -10,8 +10,7 @@ import {
   type CompiledModel,
   type SqlParser,
 } from "simetra/compiler"
-import type { DataTable } from "./promotion/data"
-import { stepId, type PlanStep } from "./steps"
+import { stepId, type PlanStep, type DataTable } from "./steps"
 import { tableKey } from "./table-key"
 
 const SEQUENCE = `${quoteIdent(ROW_VERSION_SEQUENCE.schema)}.${quoteIdent(ROW_VERSION_SEQUENCE.name)}`

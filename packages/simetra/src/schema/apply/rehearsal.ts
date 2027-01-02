@@ -15,10 +15,9 @@ import {
   type FunctionError,
   type PlpgsqlCheckMode,
 } from "./function-checks"
-import { DATA_TRIGGER_MODES } from "./promotion/data"
 import { LOSS_KINDS, type RowCount } from "./group-rows"
 import type { ServerFacts } from "./server"
-import type { PermissionItem } from "./steps"
+import { type PermissionItem, DATA_TRIGGER_MODES } from "./steps"
 
 /**
  * Форма файлу звіту (спека промоції §8). Інший формат — «звіт

@@ -50,6 +50,7 @@ export {
   type VerbatimUnit,
 } from "./sql/units"
 export {
+  catalogSignatureKey,
   functionKey,
   identityKey,
   identityParts,
@@ -174,6 +175,13 @@ export { callsNextval } from "./sql/expression-calls"
 export { reparsedPrint } from "./sql/reparsed-print"
 export { closedShellProblem, extensionSchema } from "./sql/closed-forms"
 export { isSecurityDefiner, isTriggerFunction } from "./sql/definer-reads"
+export {
+  deferredExposure,
+  type DeferredDependent,
+  type DeferredExposure,
+  type DeferredObject,
+  type DeferredReader,
+} from "./deferred-exposure"
 export { FUNCTIONS_SCHEMA_FILE } from "./json-schema"
 export { loadPlpgsqlParser, type PlpgsqlParser } from "./sql/plpgsql"
 export {

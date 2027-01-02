@@ -1743,6 +1743,23 @@ describe("messages catalog", () => {
     expect(`${message} ${hint}`).not.toContain("undefined")
   })
 
+  it("names the reader of a domain column and the way out", () => {
+    const { message, hint } = renderMessage(
+      diagnostic("plan.promotion-unsupported", "", "", {
+        reason: "domainReader",
+        object: "view app.v",
+        columns: "app.goods.code",
+        sql: "DROP VIEW app.v;",
+      })
+    )
+    expect(message).toContain(
+      "view app.v reads app.goods.code of the moved group"
+    )
+    expect(hint).toContain("with a separate apply")
+    expect(hint).toContain("DROP VIEW app.v;")
+    expect(`${message} ${hint}`).not.toContain("undefined")
+  })
+
   it("plan.rename-not-realized speaks of the record only without a group", () => {
     const text = (group?: string) => {
       const { message, hint } = renderMessage(
@@ -2238,6 +2255,20 @@ describe("messages catalog", () => {
     [
       "plan.rights-orphans",
       { customRoles: "r1, d1", assignments: "a1", more: 3 },
+    ],
+    [
+      "plan.deferred-exposed",
+      {
+        object: "app.f()",
+        file: "sql/app/f.sql",
+        line: 3,
+        roles: "PUBLIC, reader",
+        places: "app.f() -> app.g(): sql/app/f.sql:9 whole row",
+      },
+    ],
+    [
+      "plan.deferred-read",
+      { count: 2, places: "app.g(): sql/app/f.sql:9 whole row" },
     ],
   ] as const)("%s names its parameters", (code, params) => {
     const d = diagnostic(code, "", "", params)

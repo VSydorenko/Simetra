@@ -19,8 +19,8 @@ import {
   type Court,
   type Sides,
   type TypeChange,
+  strings,
 } from "./group-rules-expressions"
-import { strings } from "./promotion/replacements"
 
 /** Суд унікальності групи (спека промоції §8.1). */
 
@@ -182,7 +182,7 @@ function sameEquality(
 /**
  * Що робить із рядком `unique` реквізиту, який бере стару колонку `column`
  * (спека промоції §8.1). Виведено з правила й метаданих, тож на копії й на цілі
- * воно те саме: поле входить до `contentHash`.
+ * воно те саме.
  */
 export type UniqueExit = {
   /**

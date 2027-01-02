@@ -19,7 +19,6 @@ const EMPTY: GroupSummary = {
     replicaIdentities: 0,
     sequences: 0,
   },
-  deferred: [],
   filled: [],
   rights: [],
   unforced: [],
@@ -119,27 +118,6 @@ it("counts the widened columns and the removed parts without zeros", () => {
     })
   ).toEqual([
     "removed from the old tables: default values: 1, comments: 2, publication memberships: 3, REPLICA IDENTITY settings: 4",
-  ])
-})
-
-it("names only the deferred columns that nothing takes", () => {
-  const deferred = (column: string, to: string, use: "taken" | "unused") => ({
-    ...goods,
-    column,
-    to,
-    use,
-  })
-  expect(
-    text({
-      deferred: [
-        deferred("title", "title", "taken"),
-        deferred("legacy", "simetra_old_legacy", "unused"),
-        deferred("note", "note", "unused"),
-      ],
-    })
-  ).toEqual([
-    "old columns that no attribute or expression takes, they stay as deferred columns:",
-    "  app.goods: legacy (now simetra_old_legacy), note",
   ])
 })
 

@@ -18,8 +18,10 @@ import {
   type Court,
   type Fate,
   type Sides,
+  constraintNode,
+  sameAction,
+  strings,
 } from "./group-rules-expressions"
-import { constraintNode, sameAction, strings } from "./promotion/replacements"
 
 /** Суд зовнішнього ключа групи: зв'язок і його дії (спека промоції §8.1, §9.5). */
 

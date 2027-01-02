@@ -111,7 +111,10 @@ export function rewriteStatementText(
     )
   } else {
     for (const statement of parsed.statements) {
-      rewriter.statement(statement.stmt, statement.start)
+      rewriter.statement(
+        map.sourceOnly === true ? definedQuery(statement.stmt) : statement.stmt,
+        statement.start
+      )
     }
   }
   return ctx.result()
@@ -175,9 +178,15 @@ class StatementRewriter {
     if (stmt.op !== undefined && stmt.op !== "SETOP_NONE") {
       // Імена виводу операції над множинами — імена лівої гілки; праву ніхто
       // не читає за іменами, але кількість її колонок важить.
-      const left = this.select(stmt.larg ?? {}, env, mode)
+      // Крім `UNION ALL`, операція порівнює рядки цілими: зірку читають навіть
+      // там, де самого виводу ніхто не бачить (`EXISTS`, `PERFORM`).
+      const compared: OutputMode =
+        stmt.op === "SETOP_UNION" && stmt.all === true
+          ? mode
+          : { ...mode, stars: true }
+      const left = this.select(stmt.larg ?? {}, env, compared)
       const right = this.select(stmt.rarg ?? {}, env, {
-        ...mode,
+        ...compared,
         names: false,
         top: false,
       })
@@ -293,6 +302,7 @@ class StatementRewriter {
         this.ctx.change(
           "star",
           this.ctx.at(stmt.relation?.location),
+          [target.table],
           "an INSERT without a column list is positional, and the promotion adds or removes columns of the table"
         )
       }
@@ -830,10 +840,16 @@ class StatementRewriter {
     const unprovenStar = (offset: number, expansion: Shape) => {
       shape ??= expansion
       const why = expansion.unproven
-      if (mode.stars && why !== undefined && why.reported !== true) {
+      if (
+        mode.stars &&
+        this.ctx.map.sourceOnly !== true &&
+        why !== undefined &&
+        why.reported !== true
+      ) {
         this.ctx.change(
           "star",
           offset,
+          [],
           `a star expands ${why.source}: its columns are not proven, so the promotion may add, remove or rename them`
         )
       }
@@ -1079,6 +1095,17 @@ class StatementRewriter {
 }
 
 // --- Допоміжне ---------------------------------------------------------------
+
+/** Запит, яким визначено подання; інший оператор — він сам. */
+function definedQuery(stmt: Node): Node {
+  const query =
+    "ViewStmt" in stmt
+      ? stmt.ViewStmt.query
+      : "CreateTableAsStmt" in stmt
+        ? stmt.CreateTableAsStmt.query
+        : undefined
+  return query ?? stmt
+}
 
 function definedNames(names: (string | undefined)[]): Set<string> {
   return new Set(names.filter((n): n is string => n !== undefined))

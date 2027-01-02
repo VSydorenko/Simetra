@@ -8,6 +8,7 @@ import {
   type FolderContract,
   type RegisterKeyContract,
   type SqlParser,
+  fillCalls,
 } from "simetra/compiler"
 import {
   KIND_REGISTRY,
@@ -24,12 +25,6 @@ import type { EngineAction, EngineDiagnostic, EngineObjectRef } from "../engine"
 import { createdByPlan } from "./carrier-backfill"
 import { applyDiagnostic } from "./diagnostic"
 import { ApplyDbError, type ApplyTransaction } from "./port"
-import {
-  functionChangeRefusals,
-  type DataTable,
-  type WriteTable,
-} from "./promotion/data"
-import { withoutRowTextCasts } from "./promotion/replacements"
 import { addsRegisterPeriod } from "./register-keys"
 import { BACKFILL_SETTINGS, withLocalSettings } from "./settings"
 import {
@@ -49,9 +44,19 @@ import {
   type NotNullCount,
   type PlanAction,
   type PlanStep,
+  type DataTable,
 } from "./steps"
 import { tableKey } from "./table-key"
 import { stringsOf } from "./type-guard"
+import {
+  type WriteTable,
+  error,
+  type DataWriter,
+  isCatalog,
+  functionName,
+} from "./write-facts"
+import { planChange } from "./step-subject"
+import { withoutRowOperandCasts } from "./group-rules-trigger"
 
 /**
  * Що план рахує на цілі перед кроком, що робить колонку `NOT NULL`
@@ -2177,4 +2182,55 @@ export function backfillTriggers(p: {
   if (missing.length > 0)
     return { ok: false, reason: "platform", triggers: missing }
   return { ok: true, disable }
+}
+
+/**
+ * Функції моделі виразу запису, які змінює крок плану (спека промоції §4):
+ * запис порахував би старе тіло. Спільне для кроку даних і заповнення.
+ */
+export function functionChangeRefusals(
+  step: string,
+  expression: string,
+  steps: readonly PlanStep[],
+  parse: SqlParser,
+  writer: DataWriter
+): EngineDiagnostic[] {
+  return fillCalls(expression, parse).flatMap((f) => {
+    if (f.schema === undefined || isCatalog(f.schema)) return []
+    const change = planChange(
+      steps,
+      { kind: "routine", schema: f.schema, name: f.name },
+      parse
+    )
+    return change === undefined
+      ? []
+      : [
+          error("plan.data-step-function-changed", {
+            step,
+            function: functionName(f),
+            detail: change.verdict,
+            by: change.step,
+            ...(writer === "backfill" ? { write: "backfill" } : {}),
+          }),
+        ]
+  })
+}
+
+/**
+ * Дерево оператора тригера без `::text` над `old.c`/`new.c` в умові `WHEN`:
+ * так `pg_get_triggerdef` друкує умову над `varchar`, а генератор — без
+ * приведення. Решта дерева — як є.
+ */
+export function withoutRowTextCasts(stmt: Node): Node {
+  if (
+    !("CreateTrigStmt" in stmt) ||
+    stmt.CreateTrigStmt.whenClause === undefined
+  )
+    return stmt
+  return {
+    CreateTrigStmt: {
+      ...stmt.CreateTrigStmt,
+      whenClause: withoutRowOperandCasts(stmt.CreateTrigStmt.whenClause),
+    },
+  }
 }

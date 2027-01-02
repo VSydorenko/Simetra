@@ -552,6 +552,8 @@ export const COMPILER_RULES = [
   "plan.rights-orphans",
   "plan.rights-catalog-entry",
   "plan.kind-label-reused",
+  "plan.deferred-exposed",
+  "plan.deferred-read",
   "database.failed",
   "data.scope-unspecified",
   "roles.create-role-denied",

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { loadSqlParser, type SqlParser } from "simetra/compiler"
-import { sameCheck } from "../promotion/replacements"
+import { sameCheck } from "../group-rules-expressions"
 
 /**
  * Суд «та сама гарантія» для `CHECK` переліку (#1568). Тексти — форми

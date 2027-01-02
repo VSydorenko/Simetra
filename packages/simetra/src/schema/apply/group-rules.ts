@@ -58,6 +58,10 @@ import {
   desiredChecks,
   required,
   keyOf,
+  constraintNode,
+  labelCheck,
+  strings,
+  type LabelCheck,
 } from "./group-rules-expressions"
 import { judgeForeignKey } from "./group-rules-foreign-key"
 import { heldUnique, uniqueExit, type UniqueExit } from "./group-rules-unique"
@@ -67,17 +71,13 @@ import type {
   ReplayOutcome,
   RuleReplay,
 } from "./group-rules-replay"
+import { tableKey } from "./table-key"
 import {
   changedColumns,
-  constraintNode,
   contentConditions,
-  labelCheck,
   replacedTrigger,
-  strings,
   triggerShape,
-  type LabelCheck,
-} from "./promotion/replacements"
-import { tableKey } from "./table-key"
+} from "./group-rules-trigger"
 
 /**
  * Суд старих правил групи (спека промоції §8.1): кожне правило цілі — замінене

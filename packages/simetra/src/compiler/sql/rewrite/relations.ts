@@ -44,7 +44,15 @@ export function resolveTable(
     relname
   )
   if (resolved.failed) {
-    ctx.problem(resolved.code, ctx.at(location), resolved.detail)
+    ctx.problem(
+      resolved.code,
+      ctx.at(location),
+      resolved.detail,
+      ctx.map.tables.filter(
+        (t) =>
+          t.from === relname && (schema === undefined || t.schema === schema)
+      )
+    )
   }
   return resolved
 }
@@ -139,5 +147,5 @@ export function typeName(ctx: RewriteContext, tn: TypeName): void {
     ctx.edit(colToken.start, colToken.end, quoteIdent(renamed))
   }
   // Значення типу рядка промотованої таблиці отримує поля виду.
-  if (column === undefined) ctx.change("wholeRow", ctx.at(tn.location))
+  if (column === undefined) ctx.change("wholeRow", ctx.at(tn.location), [table])
 }

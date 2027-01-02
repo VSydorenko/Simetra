@@ -78,15 +78,7 @@ import {
   type ApplyDatabase,
   type ApplyTransaction,
 } from "./port"
-import {
-  castExpression,
-  dataComputeSql,
-  dataCountSql,
-  dataWriteSql,
-  readUserTriggers,
-  triggerSql,
-  type DataTable,
-} from "./promotion/data"
+import { dataComputeSql, dataCountSql, dataWriteSql } from "./promotion/data"
 import {
   castProbeQuery,
   dataMeasure,
@@ -109,7 +101,7 @@ import {
   registerCheckParams,
   type RegisterCheck,
 } from "./register-keys"
-import { groupStepSettings } from "./group-move"
+import { groupStepSettings, castExpression } from "./group-move"
 import { readRowAccess, type RowAccess } from "./group-access"
 import { keptRows, type KeptRows } from "./group-preservation"
 import type { RowCount, RowFindings } from "./group-rows"
@@ -159,9 +151,11 @@ import {
   lintSteps,
   notNullViolation,
   type PlanStep,
+  type DataTable,
 } from "./steps"
 import { tableKey } from "./table-key"
 import { guardTarget } from "./type-guard"
+import { readUserTriggers, triggerSql } from "./write-facts"
 
 /** Тайм-аути й повтори однієї спроби застосування (спека промоції §7.2). */
 export interface ApplyTimeouts {

@@ -23,8 +23,8 @@ import {
 
 /**
  * Опубліковані таблиці й доменні колонки групи (спека промоції §5, «Публікації»
- * і «Доменні колонки»). Рівень DB: приймати `UPDATE` без `REPLICA IDENTITY` чи
- * зміну типу під поданням вирішує Postgres.
+ * і «Доменні колонки»). Рівень DB: чи прийме база `UPDATE` без `REPLICA IDENTITY`
+ * і хто читає колонку домену, знає лише Postgres.
  */
 useBuildPlanRoles()
 
@@ -80,13 +80,13 @@ const STOPPED = [
   {
     key: "kept",
     setup: "create view app.watch as select nn from T",
-    error: "used by a view or rule",
+    reader: "view app.watch",
   },
   {
     key: "kept",
     setup:
       "create table app.other (id integer); alter table app.other enable row level security; create policy watch on app.other using (exists (select from T where nn = 'x'))",
-    error: "used in a policy definition",
+    reader: "policy watch on app.other",
   },
 ] as const
 
@@ -216,13 +216,18 @@ it("stops before anything is written where Postgres cannot take the move", async
         outcome.status,
         outcome.diagnostics
           .filter((d) => d.severity === "error")
-          .map((d) => [d.code, d.params?.error]),
+          .map((d) => [d.code, d.params?.error ?? d.params?.object]),
       ])
     }
+    // Читача доменної колонки план називає до кроків, решту зупиняє база
     expect(seen).toEqual(
-      all.map(({ error }) => [
+      all.map((c) => [
         "refused",
-        [["apply.step-failed", expect.stringContaining(error)]],
+        [
+          "reader" in c
+            ? ["plan.promotion-unsupported", c.reader]
+            : ["apply.step-failed", expect.stringContaining(c.error)],
+        ],
       ])
     )
   })

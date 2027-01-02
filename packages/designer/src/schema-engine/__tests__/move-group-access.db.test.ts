@@ -7,6 +7,7 @@ import {
   type ApplyDatabase,
   type RowAccess,
 } from "simetra/schema"
+import { PLATFORM_ROLES } from "simetra/model"
 import {
   acceptDebt,
   customTable,
@@ -157,6 +158,17 @@ ${policy(
 GRANT EXECUTE ON FUNCTION public.leave_role() TO ${USER};`,
 }
 
+const broken = "FROM public.broken b"
+/** `broken.note` нового реквізиту не має: після переходу це відкладена колонка. */
+const READS = {
+  "sql/public/reads.sql": `CREATE VIEW public.broken_open AS SELECT DISTINCT pg_catalog.to_jsonb(b) AS x ${broken};
+GRANT SELECT ON public.broken_open TO ${USER};
+CREATE VIEW public.broken_caller WITH (security_invoker = true) AS SELECT DISTINCT pg_catalog.to_jsonb(b) AS x ${broken};
+GRANT SELECT ON public.broken_caller TO ${USER};
+CREATE VIEW public.broken_command AS SELECT DISTINCT pg_catalog.to_jsonb(b) AS x ${broken};
+GRANT SELECT ON public.broken_command TO ${PLATFORM_ROLES.command};`,
+}
+
 async function modelOf(
   kinds: Layer,
   sql: Record<string, string> = {}
@@ -196,25 +208,41 @@ it("counts by key who gains and who loses rows, and never takes an unread table 
        insert into old_rate values ('${u(3)}', '${one.org}', null, 1), ('${u(4)}', '${one.org}', 1, 2);
        insert into old_broken values ('${u(8)}', 'x'); insert into old_escape values ('${u(9)}')`
     )
-    const artifact = fromFile(
-      await planGroup(url, after, [
-        moved(
-          "old_notice",
-          { id: "id", org_id: "org_id", title: "title" },
-          {},
-          "public"
-        ),
-        moved("old_paper", { id: "id" }, {}, "app"),
-        moved(
-          "old_rate",
-          { org_id: "org_id", zone: "zone", value: "value" },
-          {},
-          "public"
-        ),
-        moved("old_broken", { id: "id" }, {}, "public"),
-        moved("old_escape", { id: "id" }, {}, "public"),
-      ])
-    )
+    const group = [
+      moved(
+        "old_notice",
+        { id: "id", org_id: "org_id", title: "title" },
+        {},
+        "public"
+      ),
+      moved("old_paper", { id: "id" }, {}, "app"),
+      moved(
+        "old_rate",
+        { org_id: "org_id", zone: "zone", value: "value" },
+        {},
+        "public"
+      ),
+      moved("old_broken", { id: "id" }, {}, "public"),
+      moved("old_escape", { id: "id" }, {}, "public"),
+    ]
+    // Сам перехід відкрив би старе значення — відмова ще до нього
+    const exposing = await planGroup(url, await modelOf(NEW, READS), group)
+    expect(
+      exposing.diagnostics.flatMap(({ code, params }) =>
+        code.startsWith("plan.deferred") ? [[code, params!.places]] : []
+      )
+    ).toEqual([
+      [
+        "plan.deferred-exposed",
+        "public.broken_open: sql/public/reads.sql:1 whole row",
+      ],
+      [
+        "plan.deferred-read",
+        "public.broken_caller: sql/public/reads.sql:3 whole row\npublic.broken_command: sql/public/reads.sql:5 whole row",
+      ],
+    ])
+    expect(exposing.status).toBe("refused")
+    const artifact = fromFile(await planGroup(url, after, group))
     const accessOf = async (
       db?: ApplyDatabase,
       clock?: () => number

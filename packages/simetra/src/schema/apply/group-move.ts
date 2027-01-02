@@ -26,11 +26,10 @@ import type { EngineDiagnostic, EngineSetting, LockedTable } from "../engine"
 import { applyDiagnostic } from "./diagnostic"
 import type { ApplyTransaction } from "./port"
 import type { GroupRule } from "./group-rules-facts"
-import { isTableOf, ordered, temporaryNames } from "./promotion"
-import { castExpression } from "./promotion/data"
 import { DATA_SETTINGS, GROUP_WRITE_SETTINGS } from "./settings"
-import { intentStep, type PlanStep } from "./steps"
+import { intentStep, type PlanStep, type DataColumn } from "./steps"
 import { tableKey } from "./table-key"
+import { isTableOf, ordered, temporaryNames } from "./group-names"
 
 /**
  * Перехід групи прийнятих таблиць у види (спека промоції §5): доля кожної
@@ -1465,3 +1464,10 @@ export function groupMoveSteps(
     ...replicaIdentity("DEFAULT"),
   ]
 }
+
+export const multiline = (expression: string): string => `(\n${expression}\n)`
+
+/** Вираз кроку, приведений до типу запису, — та сама форма в CTAS і замірі. */
+export const castExpression = (
+  c: Pick<DataColumn, "expression" | "type">
+): string => `(${multiline(c.expression)}::${c.type})`

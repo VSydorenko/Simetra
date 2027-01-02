@@ -174,6 +174,72 @@ it("refuses a target the move cannot stand on, and only that", async () => {
     )
     await settle(url)
 
+    // Доменна колонка, яку перехід відкладає: тип такої колонки Postgres не
+    // міняє, доки її читає об'єкт, якого кроки 2 не знімають. Політика й
+    // правило самої таблиці групи серед читачів не названі: їх вони знімають
+    const readers = (column: string) =>
+      `create view app.codes as select ${column} from app.goods;
+       create materialized view app.codes_copy as select ${column} from app.goods;
+       create function app.codes_count() returns bigint language sql
+         begin atomic select count(${column}) from app.goods; end;
+       create policy by_code on crm.orders using
+         (exists (select from app.goods g where g.${column} = good));
+       create publication codes for table app.goods (id, ${column});
+       create rule "Watch" as on delete to crm.orders
+         do also select g.${column} from app.goods g`
+    const unread = `drop view app.codes; drop materialized view app.codes_copy;
+       drop function app.codes_count(); drop policy by_code on crm.orders;
+       drop publication codes; drop rule "Watch" on crm.orders`
+    await query(
+      url,
+      `create domain app.code as varchar(9);
+       alter table app.goods add code app.code, add plain varchar(9);
+       create policy own on app.goods using (code is not null);
+       create rule own_rule as on delete to app.goods do also select old.code;
+       ${readers("code")}`
+    )
+    await settle(url)
+    const read = await planGroup(url, after, good)
+    expect(errors(read)).toEqual(Array(6).fill("plan.promotion-unsupported"))
+    const reader = (object: string, sql: string) => ({
+      reason: "domainReader",
+      object,
+      columns: "app.goods.code",
+      sql,
+    })
+    expect(params(read, "plan.promotion-unsupported")).toEqual([
+      reader("function app.codes_count()", "DROP FUNCTION app.codes_count();"),
+      reader(
+        "materialized view app.codes_copy",
+        "DROP MATERIALIZED VIEW app.codes_copy;"
+      ),
+      reader(
+        "policy by_code on crm.orders",
+        "DROP POLICY by_code ON crm.orders;"
+      ),
+      reader(
+        "publication codes",
+        "ALTER PUBLICATION codes DROP TABLE app.goods;"
+      ),
+      reader('rule "Watch" on crm.orders', 'DROP RULE "Watch" ON crm.orders;'),
+      reader("view app.codes", "DROP VIEW app.codes;"),
+    ])
+    // Ті самі об'єкти на колонці без домену планові не заважають
+    await query(url, `${unread}; ${readers("plain")}`)
+    await settle(url)
+    expect(
+      fromFile(await planGroup(url, after, good)).group!.tables[0]!.deferred
+    ).toEqual(
+      expect.arrayContaining([expect.objectContaining({ from: "plain" })])
+    )
+    await query(
+      url,
+      `${unread}; drop policy own on app.goods; drop rule own_rule on app.goods;
+       alter table app.goods drop column code, drop column plain;
+       drop domain app.code`
+    )
+    await settle(url)
+
     // Дрейф поза групою — звичайний дозвіл, дрейф її таблиці — відмова
     await query(url, "alter table app.plains add column extra text")
     const outside = planned(await planGroup(url, after, good))

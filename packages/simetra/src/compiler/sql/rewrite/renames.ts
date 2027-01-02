@@ -38,6 +38,14 @@ export const survivesPromotion = (table: TableRename, name: string): boolean =>
 export interface RenameMap {
   tables: readonly TableRename[]
   knownTables: ReadonlyMap<string, readonly string[]>
+  /**
+   * Мапа без перейменувань: судиться лише джерело рядка (сторож відкладених
+   * колонок, спека промоції §6). Тоді зірка в `%ROWTYPE` — теж рядок цілим,
+   * назви відношень у рядках не застаріють, а текстом може бути й подання.
+   * Зірка над джерелом, якого мапа не знає, рядка її таблиці не бере: функцію
+   * й подання моделі викликач судить самі, коли до них доходить.
+   */
+  sourceOnly?: true
 }
 
 /** Правка тексту в індексах UTF-16, `[start, end)`; вставка — `start === end`. */
@@ -89,6 +97,8 @@ export interface RewriteProblem {
     | "rewrite.label-literal"
   offset: number
   detail: string
+  /** Лише `sourceOnly`: таблиця, чию колонку названо. */
+  tables?: readonly TableRename[]
 }
 
 /** Зміна форми результату, яку переписувач не правив, а лише називає. */
@@ -97,6 +107,8 @@ export interface ContractChange {
   reason: "wholeRow" | "star" | "signature"
   /** Пояснення для повідомлення `rewrite.contract-change` (англійською). */
   detail?: string
+  /** Лише `sourceOnly`: таблиці, чий рядок узято. */
+  tables?: readonly TableRename[]
 }
 
 /**

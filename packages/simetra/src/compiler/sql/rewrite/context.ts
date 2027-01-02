@@ -85,10 +85,20 @@ export class RewriteContext {
     }
   }
 
-  problem(code: RewriteProblem["code"], offset: number, detail: string): void {
+  problem(
+    code: RewriteProblem["code"],
+    offset: number,
+    detail: string,
+    tables?: readonly TableRename[]
+  ): void {
     // Той самий вузол буває досяжним двома шляхами (джерело `(a, b) = …`
     // спільне для обох цілей) — одна проблема на місце.
-    this.problems.set(`${code}@${offset}@${detail}`, { code, offset, detail })
+    this.problems.set(`${code}@${offset}@${detail}`, {
+      code,
+      offset,
+      detail,
+      ...(tables === undefined ? {} : this.found(tables)),
+    })
   }
 
   /** На цьому місці вже є відмова — будь-якого коду. */
@@ -99,9 +109,22 @@ export class RewriteContext {
   change(
     reason: ContractChange["reason"],
     offset: number,
+    tables: readonly TableRename[],
     detail: string = CHANGE_DETAILS[reason]
   ): void {
-    this.changes.set(`${reason}@${offset}`, { offset, reason, detail })
+    this.changes.set(`${reason}@${offset}`, {
+      offset,
+      reason,
+      detail,
+      ...this.found(tables),
+    })
+  }
+
+  /** Таблиці знахідки: суду джерела рядка, а не переписуванню. */
+  private found(tables: readonly TableRename[]): {
+    tables?: readonly TableRename[]
+  } {
+    return this.map.sourceOnly === true ? { tables } : {}
   }
 
   edit(start: number, end: number, text: string): void {
@@ -117,7 +140,8 @@ export class RewriteContext {
     this.problem(
       "rewrite.unsupported",
       this.at(location),
-      `column "${column}" of promoted table "${table.from}" is removed by the promotion`
+      `column "${column}" of promoted table "${table.from}" is removed by the promotion`,
+      [table]
     )
   }
 

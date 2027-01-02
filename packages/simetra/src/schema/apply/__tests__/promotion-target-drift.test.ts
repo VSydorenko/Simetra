@@ -1,7 +1,8 @@
 import { loadSqlParser } from "simetra/compiler"
 import type { CatalogDifference, CatalogModel } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { groupDriftRefusal, promotionDriftRefusal } from "../promotion"
+import { promotionDriftRefusal } from "../promotion"
+import { groupDriftRefusal } from "../group-plan"
 
 const parse = await loadSqlParser()
 

@@ -1,20 +1,18 @@
 import type { Node } from "libpg-query"
-import type { SqlParser } from "simetra/compiler"
-import type { CatalogColumn, CatalogTable } from "simetra/model"
+import { type SqlParser, withoutLocations } from "simetra/compiler"
+import {
+  type CatalogColumn,
+  type CatalogTable,
+  quoteIdent,
+} from "simetra/model"
 import {
   columnFactKey,
   type ColumnTakers,
   type GroupTable,
   type LiveColumn,
 } from "./group-move"
-import type { ReplayOutcome } from "./group-rules-replay"
+import type { ReplayOutcome, EquivalenceObject } from "./group-rules-replay"
 import type { RuleFindings, RuleJudgeInput, RuleLoss } from "./group-rules"
-import type { EquivalenceObject } from "./promotion"
-import {
-  constraintNode,
-  strings,
-  type TriggerTarget,
-} from "./promotion/replacements"
 
 /**
  * Відповідність колонок і сенс виразу після переходу — спільне для суду кожного
@@ -48,11 +46,24 @@ export interface Sides {
   now: CatalogTable
 }
 
+/**
+ * Дерево `contentChangeCondition` бажаної таблиці (нове ім'я) з копіями
+ * носіїв; таблиця без копій умови не має. `author` — з колонками
+ * авторства в `watched`, як у тригерів механіки й авторства
+ * (`docs/architecture/write-core.md` «Авторство й порядок
+ * `BEFORE`-тригерів»); без нього — як у підписок.
+ */
+export type ContentCondition = (
+  schema: string,
+  table: string,
+  watched: "author" | "none"
+) => Node | undefined
+
 export interface Court extends RuleJudgeInput {
   sides: ReadonlyMap<string, Sides>
   outcomes: ReadonlyMap<string, readonly ReplayOutcome[]>
   enums: ReadonlySet<string>
-  content: TriggerTarget["content"]
+  content: ContentCondition
 }
 
 // Відповідність колонок
@@ -344,3 +355,213 @@ export const required = (c: Court, s: Sides, column: string): boolean =>
 /** Форма, у якій правило стало в повторі; `undefined` — не стало. */
 export const keyOf = (o: ReplayOutcome | undefined): string | undefined =>
   o?.status === "object" ? o.object.key : undefined
+
+export type ConstraintNode = Extract<
+  Node,
+  { Constraint: unknown }
+>["Constraint"]
+
+/**
+ * Дерево визначення обмеження: `pg_get_constraintdef` дає хвіст
+ * `ALTER TABLE … ADD CONSTRAINT`, тож розбирається саме така інструкція.
+ * Нерозбірне визначення — без дерева: тоді форма не розпізнається, і гейт
+ * відмовляє чи бере ключ еквівалентності.
+ */
+export function constraintNode(
+  def: string,
+  parse: SqlParser
+): ConstraintNode | undefined {
+  const parsed = parse(`ALTER TABLE t ADD CONSTRAINT c ${def}`)
+  if (!parsed.ok || parsed.statements.length !== 1) return undefined
+  const stmt = parsed.statements[0]!.stmt
+  if (!("AlterTableStmt" in stmt)) return undefined
+  const cmd = stmt.AlterTableStmt.cmds?.[0]
+  if (cmd === undefined || !("AlterTableCmd" in cmd)) return undefined
+  const node = cmd.AlterTableCmd.def
+  return node !== undefined && "Constraint" in node
+    ? node.Constraint
+    : undefined
+}
+
+export const strings = (nodes: readonly Node[] | undefined): string[] =>
+  (nodes ?? []).map((n) => ("String" in n ? (n.String.sval ?? "") : "\0"))
+
+/** `NO ACTION` (`a`) і `RESTRICT` (`r`) спека §9.2 вважає неістотною зміною. */
+const NO_ACTION_PAIR: ReadonlySet<string> = new Set(["a", "r"])
+
+export const sameAction = (a = "a", b = "a"): boolean =>
+  a === b || (NO_ACTION_PAIR.has(a) && NO_ACTION_PAIR.has(b))
+
+/**
+ * `CHECK` переліку міток: колонка й множина міток. Порядок міток у тексті
+ * обмеження значення не має (платформа ставить їх за абеткою, прийнята
+ * таблиця — як записав автор), тож зміна лише порядку гарантії не послаблює.
+ */
+export interface LabelCheck {
+  /** `IN` чи `= ANY` — скаляр; `<@` — масив. */
+  form: "scalar" | "array"
+  /** Колонка; у пари — колонка типу, мітки якої й перелічено. */
+  column: string
+  /** Константи дерева без місць у тексті: рівні — та сама константа. */
+  labels: ReadonlySet<string>
+  /** Решта обмеження, крім виразу (`NOT VALID`, `NO INHERIT`). */
+  rest: string
+}
+
+/**
+ * Перелік міток із `pg_get_constraintdef` — лише вузькі форми (спека промоції
+ * §9.2): `col IN (…)`, `col = ANY (ARRAY[…])` і `col <@ ARRAY[…]` з
+ * літералами. Знімаються тільки приведення, що значення мітки не міняють (до
+ * `text` і `varchar` без довжини, а з масиву — до `text[]` і `varchar[]`):
+ * `'abc'::varchar(2)` допускає `ab`, а не `abc`. Приведення колонки
+ * `(col)::text` Postgres сам дописує для `varchar`. Інша форма — `undefined`.
+ *
+ * `enums` — енам-типи бази (`pgEnumTypeName`), приведення до яких теж мітки не
+ * міняє: лише каталог каже, що тип — енам, а не домен із власним правилом.
+ */
+export function labelCheck(
+  def: string,
+  parse: SqlParser,
+  enums: ReadonlySet<string> = new Set()
+): LabelCheck | undefined {
+  const node = constraintNode(def, parse)
+  if (node?.contype !== "CONSTR_CHECK") return undefined
+  const { raw_expr: expr, ...rest } = node
+  if (expr === undefined || !("A_Expr" in expr)) return undefined
+  const { kind, name, lexpr, rexpr } = expr.A_Expr
+  if (lexpr === undefined || rexpr === undefined) return undefined
+  const column = columnOf(lexpr, enums)
+  if (column === undefined) return undefined
+  const operator = strings(name).join(".")
+  let form: LabelCheck["form"]
+  let items: readonly Node[] | undefined
+  if (operator === "=" && kind === "AEXPR_IN") {
+    form = "scalar"
+    items = "List" in rexpr ? rexpr.List.items : undefined
+  } else if (
+    (operator === "=" && kind === "AEXPR_OP_ANY") ||
+    (operator === "<@" && kind === "AEXPR_OP")
+  ) {
+    form = operator === "=" ? "scalar" : "array"
+    const array = unlabelled(rexpr, 1, enums)
+    items = "A_ArrayExpr" in array ? array.A_ArrayExpr.elements : undefined
+  } else return undefined
+  const labels = constants(items, enums)
+  return labels === undefined
+    ? undefined
+    : {
+        form,
+        column,
+        labels,
+        rest: JSON.stringify(withoutLocations(rest)),
+      }
+}
+
+/**
+ * Чи два визначення `CHECK` — та сама гарантія: той самий текст або перелік
+ * тієї самої множини міток тієї самої колонки в тій самій формі.
+ */
+export function sameCheck(a: string, b: string, parse: SqlParser): boolean {
+  if (a === b) return true
+  const x = labelCheck(a, parse)
+  const y = labelCheck(b, parse)
+  return (
+    x !== undefined &&
+    y !== undefined &&
+    x.form === y.form &&
+    x.column === y.column &&
+    x.rest === y.rest &&
+    x.labels.size === y.labels.size &&
+    [...x.labels].every((label) => y.labels.has(label))
+  )
+}
+
+/**
+ * `sameCheck` лише для переліку міток: інша форма з тим самим текстом — не
+ * «ті самі мітки», і суд про неї лишається тому, хто питає.
+ */
+export const sameLabelList = (a: string, b: string, parse: SqlParser) =>
+  labelCheck(a, parse) !== undefined && sameCheck(a, b, parse)
+
+/**
+ * Колонка лівої частини. Знімається лише приведення до `text` — те, що
+ * Postgres сам дописує для `varchar`, — і до енаму; приведення до іншого типу —
+ * вираз над колонкою, а не сама колонка, тож переліком значень він не є.
+ */
+export function columnOf(
+  node: Node,
+  enums: ReadonlySet<string>
+): string | undefined {
+  const bare =
+    ("TypeCast" in node &&
+    (textCast(node.TypeCast) || enumCast(node.TypeCast, 0, enums))
+      ? node.TypeCast.arg
+      : undefined) ?? node
+  if (!("ColumnRef" in bare)) return undefined
+  const fields = bare.ColumnRef.fields ?? []
+  return fields.length === 1 && "String" in fields[0]!
+    ? fields[0].String.sval
+    : undefined
+}
+
+export type TypeCastNode = Extract<Node, { TypeCast: unknown }>["TypeCast"]
+
+/** Приведення до одного з типів `types` без модифікаторів, `bounds`-вимірне. */
+export function plainCast(
+  cast: TypeCastNode,
+  types: readonly string[],
+  bounds: number
+): boolean {
+  const type = cast.typeName
+  const name = strings(type?.names)
+    .join(".")
+    .replace(/^pg_catalog\./, "")
+  return (
+    cast.arg !== undefined &&
+    (type?.typmods ?? []).length === 0 &&
+    (type?.arrayBounds ?? []).length === bounds &&
+    types.includes(name)
+  )
+}
+
+/** `(…)::text` чи `(…)::pg_catalog.text` без модифікаторів і масиву. */
+export const textCast = (cast: TypeCastNode): boolean =>
+  plainCast(cast, ["text"], 0)
+
+/** Приведення до одного з енам-типів `enums`. */
+const enumCast = (
+  cast: TypeCastNode,
+  bounds: number,
+  enums: ReadonlySet<string>
+): boolean =>
+  cast.arg !== undefined &&
+  (cast.typeName?.arrayBounds ?? []).length === bounds &&
+  enums.has(strings(cast.typeName?.names).map(quoteIdent).join("."))
+
+/** Вузол без усіх приведень, що не міняють міток (`bounds` 1 — масив). */
+function unlabelled(
+  node: Node,
+  bounds: number,
+  enums: ReadonlySet<string>
+): Node {
+  return "TypeCast" in node &&
+    (plainCast(node.TypeCast, ["text", "varchar"], bounds) ||
+      enumCast(node.TypeCast, bounds, enums))
+    ? unlabelled(node.TypeCast.arg!, bounds, enums)
+    : node
+}
+
+/** Непорожній перелік не-`NULL` констант; інше — `undefined`. */
+function constants(
+  nodes: readonly Node[] | undefined,
+  enums: ReadonlySet<string>
+): ReadonlySet<string> | undefined {
+  if (nodes === undefined || nodes.length === 0) return undefined
+  const out = new Set<string>()
+  for (const n of nodes) {
+    const bare = unlabelled(n, 0, enums)
+    if (!("A_Const" in bare) || bare.A_Const.isnull === true) return undefined
+    out.add(JSON.stringify(withoutLocations(bare.A_Const)))
+  }
+  return out
+}

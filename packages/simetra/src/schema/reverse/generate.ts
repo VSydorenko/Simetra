@@ -78,10 +78,10 @@ import {
 } from "./tables"
 import { layoutUnits } from "./units"
 import {
+  type MarkerRecord,
   markerSnapshot,
   type MarkerSnapshot,
-} from "../apply/promotion/transition"
-import type { MarkerRecord } from "../apply/state"
+} from "../apply/state"
 
 export interface ReverseOptions {
   /** Проєкт нової теки; наявний `project.meta.json` не переписується. */

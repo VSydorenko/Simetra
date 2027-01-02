@@ -466,7 +466,11 @@ it("names every row the desired state would refuse, and the query for a person g
     expect(codes(outcome)).toEqual(["plan.schema-only-proof"])
     const artifact = fromFile(outcome)
     const rows = artifact.groupRows!
-    expect(artifact.contentHash).toBe(empty.contentHash)
+    expect(artifact.group).toEqual(empty.group)
+    expect(artifact.groupRules!.lost).toEqual(empty.groupRules!.lost)
+    const sql = (p: typeof artifact) =>
+      p.steps.map((s) => ({ origin: s.origin, sql: s.sql }))
+    expect(sql(artifact)).toEqual(sql(empty))
     expect(rows).toEqual(empty.groupRows)
     // Негодящий запит мусить упасти на плані: копія доказу виконала кожен
     const queries = [

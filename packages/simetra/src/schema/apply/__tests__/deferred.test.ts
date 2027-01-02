@@ -188,11 +188,13 @@ describe("deferredColumns", () => {
         {
           schema: "app",
           table: "client",
+          unused: true,
           column: column("simetra_old_tax", "text", { comment: "Tax number" }),
         },
         {
           schema: "app",
           table: "client",
+          was: "title",
           column: column("simetra_old_title", "character varying(40)", {
             collation: { name: "C" },
           }),

@@ -321,9 +321,9 @@ function targetsOf(unit: FileUnit, parse: SqlParser): UnitTarget[] {
  * (некваліфіковані імена — у схемі одиниці, як `unitTargets`) і джерела
  * підписок `EventSubscription` за їхнім обробником.
  */
-function bindings(
-  model: CompiledModel,
-  units: readonly FileUnit[],
+export function bindings(
+  model: Pick<CompiledModel, "objects" | "physical" | "project">,
+  units: readonly Pick<FileUnit, "class" | "schema" | "sql" | "tree">[],
   parse: SqlParser
 ): Map<string, QualifiedTable[]> {
   const found = new Map<string, QualifiedTable[]>()
@@ -372,7 +372,7 @@ function bindings(
 }
 
 function mainTable(
-  model: CompiledModel,
+  model: Pick<CompiledModel, "objects" | "physical">,
   ref: MetadataRef
 ): QualifiedTable | undefined {
   const object = model.objects.find(
@@ -448,10 +448,32 @@ export interface CandidateRewrite {
 }
 
 /**
- * Переписує кандидатів (спека промоції §6). Прив'язана таблиця, яку промоція
- * не зачіпає, іде тотожним перейменуванням: тоді `NEW.x` зі змішаною
- * прив'язкою відмовляє, а не переписується за однією з таблиць. Проблема —
- * діагностика у файлі одиниці з абсолютним рядком.
+ * Прив'язані таблиці функції. Таблиця, якої немає в мапі, іде тотожним
+ * перейменуванням: тоді `NEW.x` зі змішаною прив'язкою відмовляє, а не
+ * переписується за однією з таблиць.
+ */
+export const triggerTablesOf = (
+  bound: readonly QualifiedTable[] | undefined,
+  map: RenameMap
+): TableRename[] | undefined =>
+  bound?.map(
+    (table) =>
+      map.tables.find(
+        (t) => t.schema === table.schema && t.from === table.name
+      ) ?? {
+        schema: table.schema,
+        from: table.name,
+        to: table.name,
+        columns: new Map(),
+        columnsAfter: new Set(
+          map.knownTables.get(key(table.schema, table.name)) ?? []
+        ),
+      }
+  )
+
+/**
+ * Переписує кандидатів (спека промоції §6). Проблема — діагностика у файлі
+ * одиниці з абсолютним рядком.
  */
 export function rewriteCandidates(
   plan: UnitPlan,
@@ -467,25 +489,11 @@ export function rewriteCandidates(
   }
   for (const unit of plan.candidates) {
     const bound = plan.bindings.get(unit.identity)
-    const triggerTables = bound?.map(
-      (table): TableRename =>
-        map.tables.find(
-          (t) => t.schema === table.schema && t.from === table.name
-        ) ?? {
-          schema: table.schema,
-          from: table.name,
-          to: table.name,
-          columns: new Map(),
-          columnsAfter: new Set(
-            map.knownTables.get(key(table.schema, table.name)) ?? []
-          ),
-        }
-    )
     const rewritten = rewriteFunction(unit.sql, {
       parse,
       plpgsql,
       map,
-      triggerTables,
+      triggerTables: triggerTablesOf(bound, map),
       labels,
     })
     for (const p of rewritten.problems) {

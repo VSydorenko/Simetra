@@ -15,8 +15,10 @@ import {
   type SessionClaims,
 } from "simetra/model"
 import {
+  buildPlan,
   planFileName,
   serializePlan,
+  type ApplyDatabase,
   type GroupTableDescription,
 } from "simetra/schema"
 import {
@@ -50,13 +52,18 @@ import {
 import type { PlanData } from "../../tools/apply-tools"
 import {
   ANON,
+  codes,
+  dbs,
+  engine,
   errors,
   establish,
+  plan,
   planned,
   USER,
   type Json,
 } from "./build-plan.support"
 import {
+  applyGroup,
   cat,
   col,
   ct,
@@ -243,6 +250,80 @@ const SECOND = [
     "public"
   ),
 ]
+
+const DEFINER = "LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''"
+/** Кожен об'єкт віддає старе значення повз гранти: ціле значення, зірка, закрита функція. */
+const LEAKS = `CREATE FUNCTION public.notice_rows() RETURNS SETOF text ${DEFINER}
+AS $$ SELECT pg_catalog.to_jsonb(n)::text FROM public.notice n $$;
+REVOKE EXECUTE ON FUNCTION public.notice_rows() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.notice_rows() TO ${EXTERNAL};
+CREATE VIEW public.notice_json AS SELECT DISTINCT pg_catalog.to_jsonb(n)::text AS x FROM public.notice n;
+GRANT SELECT ON public.notice_json TO ${USER};
+CREATE VIEW public.notice_star AS SELECT DISTINCT * FROM public.notice;
+GRANT SELECT (simetra_old_secret) ON public.notice_star TO ${ANON};
+CREATE FUNCTION public.notice_closed() RETURNS SETOF text ${DEFINER}
+AS $$ SELECT pg_catalog.to_jsonb(n)::text FROM public.notice n $$;
+REVOKE EXECUTE ON FUNCTION public.notice_closed() FROM PUBLIC;
+CREATE MATERIALIZED VIEW public.notice_kept AS SELECT x FROM public.notice_closed() AS x;
+GRANT SELECT ON public.notice_kept TO ${EXTERNAL};
+CREATE FUNCTION public.notice_atomic() RETURNS SETOF text ${DEFINER}
+BEGIN ATOMIC SELECT simetra_old_secret FROM public.notice; END;
+REVOKE EXECUTE ON FUNCTION public.notice_atomic() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.notice_atomic() TO ${EXTERNAL};`
+/** Без жодного гранту функцію кличе `PUBLIC`; закрите перевантаження її не закриває. */
+const BARE = `CREATE FUNCTION public.notice_bare(x uuid) RETURNS SETOF text ${DEFINER}
+AS $$ SELECT pg_catalog.to_jsonb(n)::text FROM public.notice n, pg_catalog.jsonb_each('{}'::jsonb) e $$;
+CREATE FUNCTION public.notice_bare(x text) RETURNS SETOF text ${DEFINER}
+AS $$ SELECT pg_catalog.to_jsonb(n)::text FROM public.notice n $$;
+REVOKE EXECUTE ON FUNCTION public.notice_bare(text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.notice_bare(uuid) FROM PUBLIC;`
+/** Те саме право й форма, а старого значення немає; остання — без грантів. */
+const HONEST = `CREATE FUNCTION public.notice_count() RETURNS bigint ${DEFINER}
+AS $$ SELECT count(*) FROM public.notice WHERE EXISTS (SELECT * FROM public.notice_lines) $$;
+REVOKE EXECUTE ON FUNCTION public.notice_count() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.notice_count() TO ${EXTERNAL};
+CREATE VIEW public.notice_titles AS SELECT DISTINCT id, title FROM public.notice;
+GRANT SELECT ON public.notice_titles TO ${USER}, ${ANON}, ${EXTERNAL};
+CREATE VIEW public.notice_private AS SELECT DISTINCT pg_catalog.to_jsonb(n) AS x FROM public.notice n;`
+
+/**
+ * План без сторожа: права бажаної тіні на об'єкти `LEAKS` він бачить порожніми.
+ * У `dependents` — що тінь каже про залежності від відкладених колонок.
+ */
+const unguarded = (target: string, dependents: unknown[]): ApplyDatabase => ({
+  statement: (t, sql) => dbs.reader.statement(t, sql),
+  transaction: (t, end, fn) =>
+    dbs.reader.transaction(t, end, (tx) =>
+      fn({
+        extract: (...args) => tx.extract(...args),
+        async query(sql, values) {
+          const rows = await tx.query(sql, values)
+          if (t.url === target) return rows as never
+          dependents.push(
+            ...rows.filter((r) => (r as { space?: unknown }).space)
+          )
+          return rows.map((row) => {
+            const { rights } = row as { rights?: unknown }
+            if (typeof rights !== "string") return row
+            const all = JSON.parse(rights) as {
+              rights: { ident: string; grantee: string }[]
+            }
+            return {
+              ...row,
+              rights: JSON.stringify({
+                ...all,
+                rights: all.rights.filter(
+                  (r) =>
+                    r.grantee === "=owner" ||
+                    !/notice_(rows|json|star|kept|atomic)/.test(r.ident)
+                ),
+              }),
+            }
+          }) as never
+        },
+      })
+    ),
+})
 
 /** Рядки, які віддає база оператором, — сирими: декодер зайве мовчки відкинув би. */
 const recording = (
@@ -477,16 +558,14 @@ it("old values stay closed after a real move, a second group and an ordinary cha
       ).toEqual([{ n: 0 }])
 
       // Звичайна зміна моделі: відкладеного не чіпає
-      await write(
-        dir,
-        layers({
-          ...NEW,
-          [cat("Notice")]: {
-            ...(NEW[cat("Notice")] as Json),
-            attributes: [text(7612, "title"), text(7615, "body")],
-          },
-        })
-      )
+      const latest = layers({
+        ...NEW,
+        [cat("Notice")]: {
+          ...(NEW[cat("Notice")] as Json),
+          attributes: [text(7612, "title"), text(7615, "body")],
+        },
+      })
+      await write(dir, latest)
       const third = await call("plan", dir, url)
       expect(third.ok, JSON.stringify(third.diagnostics)).toBe(true)
       const { file, planHash, steps, requiredPermissions } =
@@ -505,6 +584,135 @@ it("old values stay closed after a real move, a second group and an ordinary cha
       expect(await reads(url, USER, "notice", "simetra_old_secret")).toEqual(
         CLOSED
       )
+
+      // Чесне читання правами власника проходить і стоїть далі поруч із витоками
+      const honest = { "sql/public/honest.sql": HONEST }
+      const open = await modelOf(await acceptDebt(withSql(latest, honest)))
+      const passed = await plan(url, open)
+      expect(codes(passed)).toEqual([
+        "plan.deferred-read",
+        "plan.schema-only-proof",
+      ])
+      expect(passed.diagnostics[0]!.params).toMatchObject({
+        count: 1,
+        places: "public.notice_private: sql/public/honest.sql:7 whole row",
+      })
+
+      // Компілятор не пускає відкритої `PUBLIC` definer-функції без декларації, а
+      // база її мати може: тут відкликання прибрано вже з моделі
+      const shut = await modelOf(
+        await acceptDebt(withSql(latest, { "sql/public/bare.sql": BARE }))
+      )
+      const revoke =
+        "grant:revoke:function:public.notice_bare(uuid):public:execute"
+      const bare = {
+        ...shut,
+        sqlUnits: shut.sqlUnits.filter((x) => x.identity !== revoke),
+        creationOrder: shut.creationOrder.filter(
+          (x) => x.type !== "unit" || x.identity !== revoke
+        ),
+      }
+      expect(bare.sqlUnits).toHaveLength(shut.sqlUnits.length - 1)
+      expect(
+        (await plan(url, bare)).diagnostics
+          .filter((d) => d.code.startsWith("plan.deferred"))
+          .map(({ code, params }) => [
+            code,
+            params!.object ?? params!.places,
+            params!.roles,
+          ])
+      ).toEqual([
+        ["plan.deferred-exposed", "public.notice_bare(uuid)", "PUBLIC"],
+        [
+          "plan.deferred-read",
+          "public.notice_bare(text): sql/public/bare.sql:4 whole row",
+          undefined,
+        ],
+      ])
+
+      // Без сторожа витік справжній: кожна роль читає старе значення
+      const leaking = await modelOf(
+        await acceptDebt(
+          withSql(latest, { ...honest, "sql/public/leaks.sql": LEAKS })
+        )
+      )
+      const dependents: unknown[] = []
+      const blind = planned(
+        await buildPlan(
+          engine,
+          { ...dbs, reader: unguarded(url, dependents) },
+          leaking,
+          { target: { url } },
+          []
+        )
+      )
+      // Ціле значення рядка залежності не дає, а зірка й назва колонки дають
+      const secret = { table: "notice", column: "simetra_old_secret" }
+      const on = { schema: "public", ...secret }
+      expect(dependents).toHaveLength(2)
+      expect(dependents).toEqual(
+        expect.arrayContaining([
+          { space: "relation", name: "notice_star", signature: null, ...on },
+          {
+            space: "function",
+            name: "notice_atomic",
+            signature: "public.notice_atomic()",
+            ...on,
+          },
+        ])
+      )
+      expect((await applyGroup(url, blind, leaking)).status).toBe("committed")
+      for (const [role, sql] of [
+        [EXTERNAL, "select notice_rows()"],
+        [USER, "select x from notice_json"],
+        [ANON, "select simetra_old_secret from notice_star"],
+        [EXTERNAL, "select x from notice_kept"],
+        [EXTERNAL, "select notice_atomic()"],
+      ] as const)
+        await withRuntimeLogin(
+          url,
+          [role],
+          async (login) =>
+            expect(JSON.stringify(await query(login, sql)), sql).toContain(
+              MARK
+            ),
+          "move_leak",
+          { inherit: true }
+        )
+
+      // Зі сторожем той самий стан — відмова, хоч кроків у плані вже немає
+      const stopped = await plan(url, leaking)
+      expect(stopped.status).toBe("refused")
+      const found = stopped.diagnostics.filter(
+        (d) => d.code === "plan.deferred-exposed"
+      )
+      const at = (line: number) => `sql/public/leaks.sql:${line} whole row`
+      const columns = "public.notice: id, org_id"
+      expect(
+        found.map(({ params }) => [
+          params!.object,
+          params!.roles,
+          params!.places,
+        ])
+      ).toEqual([
+        [
+          "public.notice_atomic()",
+          EXTERNAL,
+          "public.notice_atomic(): sql/public/leaks.sql:15 old column",
+        ],
+        ["public.notice_rows()", EXTERNAL, `public.notice_rows(): ${at(2)}`],
+        [
+          "public.notice_kept",
+          EXTERNAL,
+          `public.notice_kept -> public.notice_closed(): ${at(10)}`,
+        ],
+        ["public.notice_json", USER, `public.notice_json: ${at(5)}`],
+        ["public.notice_star", ANON, `public.notice_star: ${at(7)}`],
+      ])
+      for (const { params } of found) {
+        expect(params!.columns).toContain(columns)
+        expect(params!.columns).not.toContain("simetra_old")
+      }
     })
   })
 }, 600_000)
