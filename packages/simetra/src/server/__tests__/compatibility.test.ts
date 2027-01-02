@@ -500,6 +500,7 @@ describe("checkCompatibility: a path through references", () => {
     ],
     ["a list filtered by it", query({ limit: 1, ...where(good, "isHidden") })],
     ["a count", query({ count: true, ...where(good) })],
+    ["values by keys", query({ keys: [UNKNOWN], values: [good] })],
     // Відмову з іншої причини каже саме читання: оновлення клієнта її не зніме.
     [
       "a step after a value",
@@ -517,6 +518,10 @@ describe("checkCompatibility: a path through references", () => {
     [
       "a start it does not know",
       query({ count: true, ...where(`${UNKNOWN}/${CODE_STEP}`) }),
+    ],
+    [
+      "a value by keys it does not know",
+      query({ keys: [UNKNOWN], values: [good, `${REGION_STEP}/${UNKNOWN}`] }),
     ],
     ["one step by id", query({ count: true, ...where(REGION_STEP) })],
     [

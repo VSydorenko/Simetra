@@ -14,6 +14,7 @@ import {
 import type { ObjectFilter, ReadQuery, ReadQueryValue } from "../read"
 import { WireDecodeError, WireEncodeError } from "../wire"
 import { catalogEntry, catalogEntryAttribute } from "./entries"
+import { standardElementId } from "../../schemas"
 
 // Поля через посилання в мережі (спека динамічних списків §5.1): порядок і
 // відбір списку й лічильника називають шлях id, клітинки йдуть поруч із
@@ -36,7 +37,21 @@ const refTo = (n: number, name: string, object: string) =>
 const country = catalogEntry({
   id: id(1),
   name: "Country",
+  presentation: { attribute: "name" },
   attributes: [attr(11, "name")],
+})
+const contractOf = (logicalName: string, type: "String" | "DateTime") =>
+  attr(0, logicalName, {
+    id: standardElementId(id(4), { logicalName }),
+    type,
+    maxLength: undefined,
+  })
+const contract = catalogEntry({
+  id: id(4),
+  kind: "Document",
+  name: "Contract",
+  presentation: { attribute: "number" },
+  attributes: [contractOf("number", "String"), contractOf("date", "DateTime")],
 })
 const client = catalogEntry({
   id: id(2),
@@ -50,6 +65,18 @@ const client = catalogEntry({
       enumValues: [{ name: "High", label: "high" }],
     }),
     refTo(24, "country", country.id),
+    refTo(25, "contract", contract.id),
+    attr(26, "owner", {
+      type: "Ref",
+      maxLength: undefined,
+      pair: {
+        typeColumn: "owner_type",
+        targets: [
+          { object: { kind: "Catalog", name: "Client" }, label: "client" },
+          { object: { kind: "Document", name: "Contract" }, label: "contract" },
+        ],
+      },
+    }),
   ],
 })
 const deal = catalogEntry({
@@ -61,7 +88,7 @@ const deal = catalogEntry({
     attr(32, "odd", { column: `${id(31)}/${id(21)}` }),
   ],
 })
-const index = catalogIndex([deal, client, country])
+const index = catalogIndex([deal, client, country, contract])
 const DEAL = { kind: "Catalog" as const, name: "Deal" }
 const KEY = id(9)
 
@@ -69,6 +96,9 @@ const TITLE = `${id(31)}/${id(21)}`
 const BIG = `${id(31)}/${id(22)}`
 const GRADE = `${id(31)}/${id(23)}`
 const COUNTRY = `${id(31)}/${id(24)}/${id(11)}`
+const COUNTRY_REF = `${id(31)}/${id(24)}`
+const CONTRACT = `${id(31)}/${id(25)}`
+const OWNER = `${id(31)}/${id(26)}`
 
 const toWire = (query: ReadQuery) => {
   const mapped = readQueryToWire(index, query)
@@ -290,6 +320,219 @@ describe("cells of a list on the wire", () => {
   ])("refuses %s", (_, answer) => {
     expect(() =>
       readResultFromWire(index, query, answer as WireReadResult)
+    ).toThrow(WireDecodeError)
+  })
+})
+
+describe("values by keys on the wire", () => {
+  const logical = (...values: string[]): ReadQuery => ({
+    object: DEAL,
+    keys: [KEY],
+    values,
+  })
+  const wire = (...values: string[]) => ({
+    object: deal.id,
+    keys: [KEY],
+    values,
+  })
+
+  it("name paths, a reference to several kinds too", () => {
+    const query = logical("client.title", "client.owner", "client.country")
+    const sent = wire(`${id(31)}/${id(21)}`, OWNER, COUNTRY_REF)
+    expect(toWire(query)).toStrictEqual(sent)
+    expect(readQueryFromWire(index, wire(OWNER, BIG))).toStrictEqual({
+      ok: true,
+      value: logical("client.owner", "client.big"),
+    })
+  })
+
+  it("refuse an own field, and a path unknown to the catalog", () => {
+    const refusal = {
+      ...{ code: "command.invalid", path: "values.1" },
+      pathKind: "structural",
+    }
+    const own = {
+      ok: false,
+      invalid: { ...refusal, reason: "field-path" },
+    }
+    expect(
+      readQueryToWire(index, logical("client.big", "client"))
+    ).toStrictEqual(own)
+    expect(readQueryFromWire(index, wire(BIG, "client_col"))).toStrictEqual(own)
+    expect(readQueryToWire(index, logical("client.big", "no"))).toStrictEqual({
+      ok: false,
+      invalid: refusal,
+    })
+    const column = `${id(31)}/${id(99)}`
+    expect(readQueryFromWire(index, wire(column))).toStrictEqual({
+      ok: false,
+      unknown: { object: deal.id, column },
+    })
+  })
+
+  it("are the only place of a reference to several kinds", () => {
+    const where = { attribute: OWNER, op: "isNull" as const }
+    expect(
+      readQueryFromWire(index, { object: deal.id, limit: 1, where })
+    ).toMatchObject({ ok: false, invalid: { reason: "field-path" } })
+  })
+
+  const names = ["client.country", "client.contract", "client.owner"]
+  const query = logical(...names)
+  const answer = (values: unknown[], hidden?: string[]) =>
+    ({
+      rows: [{ ref: KEY, version: 1 }],
+      cells: [
+        {
+          values: Object.fromEntries(names.map((name, i) => [name, values[i]])),
+          ...(hidden === undefined ? {} : { hidden }),
+        },
+      ],
+    }) as unknown as ReadQueryValue
+  const wired = (values: unknown[], hidden?: string[]) =>
+    ({
+      rows: [{ id: KEY, version: "1" }],
+      cells: [
+        {
+          values: {
+            [COUNTRY_REF]: values[0],
+            [CONTRACT]: values[1],
+            [OWNER]: values[2],
+          },
+          ...(hidden === undefined ? {} : { hidden }),
+        },
+      ],
+    }) as WireReadResult
+  const utc = "2027-01-02T10:00:00.000000Z"
+  const land = { id: id(91), name: "Країна" }
+  const paper = { id: id(92), name: "0001", date: utc }
+
+  it.each<[string, ReadQueryValue, WireReadResult]>([
+    [
+      "the key and the name, the date of a document, the kind of several",
+      answer([land, paper, { type: "Document.Contract", ...paper }]),
+      wired([land, paper, { type: "contract", ...paper }]),
+    ],
+    [
+      "a row without a name, an empty reference, a kind without a date",
+      answer([
+        { id: id(91), name: null },
+        null,
+        { type: "Catalog.Client", id: id(93), name: null },
+      ]),
+      wired([
+        { id: id(91), name: null },
+        null,
+        { type: "client", id: id(93), name: null },
+      ]),
+    ],
+    [
+      "a hidden reference has neither key nor kind",
+      answer([land, null, null], ["client.owner"]),
+      wired([land, null, null], [OWNER]),
+    ],
+  ])("carry %s", (_, value, sent) => {
+    expect(readResultToWire(index, query, value)).toStrictEqual(sent)
+    expect(wireReadResultSchema.parse(sent)).toStrictEqual(sent)
+    expect(readResultFromWire(index, query, sent)).toStrictEqual(value)
+  })
+
+  it("bring the moment of the database to UTC", () => {
+    const date = "2027-01-02T12:00:00+02:00"
+    expect(
+      readResultToWire(index, query, answer([null, { ...paper, date }, null]))
+    ).toStrictEqual(wired([null, paper, null]))
+  })
+
+  it("keep a kind newer than the catalog unknown", () => {
+    const newer = { type: "future", id: id(93), name: "x" }
+    const { cells } = readResultFromWire(
+      index,
+      query,
+      wired([null, null, newer])
+    ) as { cells: { values: object }[] }
+    expect(cells[0]!.values).toStrictEqual({
+      "client.country": null,
+      "client.contract": null,
+      "client.owner": undefined,
+    })
+  })
+
+  // Форма одна для обох боків: хибну клітинку не випускає сервер і не бере клієнт.
+  it.each<[string, unknown[], true?]>([
+    ["a bare key", [id(91), null, null]],
+    ["a key that is no uuid", [{ ...land, id: "1" }, null, null]],
+    ["no name", [{ id: id(91) }, null, null]],
+    ["a name that is no text", [{ ...land, name: 1 }, null, null]],
+    ["a kind in a reference to one", [{ type: "client", ...land }, null, null]],
+    ["a date the kind has not", [{ ...land, date: utc }, null, null]],
+    ["a document without its date", [null, { ...land }, null]],
+    ["a date that is no moment", [null, { ...paper, date: "x" }, null]],
+    ["several kinds without the kind", [null, null, paper]],
+    [
+      "a name of a kind that has none",
+      [null, null, { type: "client", ...land }],
+    ],
+    ["a hidden reference with its key", [land, null, null], true],
+  ])("refuse %s", (_, values, isHidden) => {
+    const logicalValues = values.map((value) =>
+      (value as { type?: string } | null)?.type === "client"
+        ? { ...(value as object), type: "Catalog.Client" }
+        : value
+    )
+    expect(() =>
+      readResultToWire(
+        index,
+        query,
+        answer(logicalValues, isHidden && ["client.country"])
+      )
+    ).toThrow(WireEncodeError)
+    expect(() =>
+      readResultFromWire(index, query, wired(values, isHidden && [COUNTRY_REF]))
+    ).toThrow(WireDecodeError)
+  })
+
+  it("refuse an answer without a field", () => {
+    expect(() =>
+      readResultToWire(index, logical("client.big"), {
+        rows: [{ ref: KEY, version: 1 }],
+        cells: [{ values: {} }],
+      })
+    ).toThrow(WireEncodeError)
+  })
+})
+
+describe("a list ordered by the name of a reference on the path", () => {
+  const query: ReadQuery = {
+    object: DEAL,
+    limit: 5,
+    orderBy: [{ attribute: "client.country.name", direction: "asc" }],
+  }
+  const land = { id: id(91), name: "Країна" }
+  const rows = [{ id: KEY, version: "1" }]
+
+  it("carries the cell of that reference", () => {
+    const wire = {
+      rows,
+      cells: [{ values: { [COUNTRY]: "Країна", [COUNTRY_REF]: land } }],
+    }
+    const value = readResultFromWire(index, query, wire)
+    expect(value).toMatchObject({
+      cells: [
+        {
+          values: { "client.country.name": "Країна", "client.country": land },
+        },
+      ],
+    })
+    expect(readResultToWire(index, query, value)).toStrictEqual(wire)
+  })
+
+  it("refuses an answer without it", () => {
+    expect(() =>
+      readResultFromWire(index, query, {
+        rows,
+        cells: [{ values: { [COUNTRY]: "Країна" } }],
+      })
     ).toThrow(WireDecodeError)
   })
 })

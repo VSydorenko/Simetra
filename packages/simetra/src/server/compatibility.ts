@@ -258,6 +258,7 @@ type QueryShape = Partial<{
   groupBy: { attribute: string }[]
   sum: string[]
   include: string[]
+  values: string[]
 }>
 
 // Колонка мітки пари є в переліку читання (рядок її несе), але запит її не
@@ -291,13 +292,14 @@ function filterColumns(filter: ObjectFilter, out: string[]): string[] {
 
 /** Колонки, які запит називає за ціллю: спільні для об'єкта й регістра. */
 function namedColumns(
-  query: Pick<QueryShape, "where" | "orderBy" | "groupBy" | "sum">
+  query: Pick<QueryShape, "where" | "orderBy" | "groupBy" | "sum" | "values">
 ): string[] {
   return [
     ...(query.where === undefined ? [] : filterColumns(query.where, [])),
     ...(query.orderBy ?? []).map((item) => item.attribute),
     ...(query.groupBy ?? []).map((item) => item.attribute),
     ...(query.sum ?? []),
+    ...(query.values ?? []),
   ]
 }
 
@@ -327,7 +329,7 @@ function checkRead(
   ) {
     return stale(object)
   }
-  // Шлях через посилання мають лише список і лічильник. Застарілий клієнт — той,
+  // Шлях через посилання мають лише список, лічильник і значення за ключами. Застарілий клієнт — той,
   // чийого кроку каталог не знає; решту відмов каже саме читання.
   const mayPath =
     query.tabularSection === undefined && query.groupBy === undefined

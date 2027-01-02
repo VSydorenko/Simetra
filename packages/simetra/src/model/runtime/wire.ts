@@ -5,8 +5,9 @@ import type {
 } from "./catalog"
 import { columnsOf } from "./columns"
 import type { WireReadCells, WireReadResult } from "./envelope"
-import type { ReadCells, ReadGroups } from "./read"
-import { isWithinType, normalDateTime } from "../schemas/value-type"
+import type { CellField, ReferenceKind } from "./field-path"
+import type { ReadCells, ReadGroups, ReferenceCell } from "./read"
+import { UUID_TEXT, isWithinType, normalDateTime } from "../schemas/value-type"
 import {
   INTEGER_TEXT,
   encodeItemValue,
@@ -561,17 +562,107 @@ export function decodeGroup(
   return out
 }
 
-/** Encodes the cells of one list row: `fields` are the fields through references. */
+// ----------------------------------------------------------------- cells
+
+/** What the codec reads of a field: see {@link cellFields}. */
+type CellColumn = Pick<CellField<CatalogEntryAttribute>, "attribute" | "kinds">
+
+const kindRef = ({ object }: ReferenceKind<CatalogEntryAttribute>) =>
+  `${object.kind}.${object.name}`
+
+/**
+ * Частини клітинки-посилання, однакові в обох формах: вид у них різний, тож його
+ * судить викликач. Назву й дату має той вид, у якого вони є.
+ */
+function referenceParts(
+  { label, main, date }: ReferenceKind<CatalogEntryAttribute>,
+  cell: Record<string, unknown>,
+  fail: () => never
+): Omit<ReferenceCell, "type"> {
+  const { id, name } = cell
+  const names = [
+    ...(label === undefined ? [] : ["type"]),
+    ...["id", "name"],
+    ...(date === undefined ? [] : ["date"]),
+  ]
+  if (
+    Object.keys(cell).length !== names.length ||
+    !names.every((one) => own(cell, one)) ||
+    typeof id !== "string" ||
+    !UUID_TEXT.test(id) ||
+    !(name === null || (typeof name === "string" && main !== undefined))
+  )
+    return fail()
+  if (date === undefined) return { id, name }
+  const moment =
+    typeof cell.date === "string" ? normalDateTime(cell.date) : undefined
+  return moment === undefined ? fail() : { id, name, date: moment }
+}
+
+function encodeReference(
+  kinds: readonly ReferenceKind<CatalogEntryAttribute>[],
+  value: unknown,
+  path: string
+): unknown {
+  const fail = (): never => {
+    throw new WireEncodeError(path)
+  }
+  if (value === null) return null
+  if (!isPlainObject(value)) return fail()
+  const kind = kinds.find(
+    (one) => one.label === undefined || kindRef(one) === value.type
+  )
+  if (kind === undefined) return fail()
+  const parts = referenceParts(kind, value, fail)
+  return kind.label === undefined ? parts : { type: kind.label, ...parts }
+}
+
+function decodeReference(
+  kinds: readonly ReferenceKind<CatalogEntryAttribute>[],
+  value: unknown,
+  column: string
+): ReferenceCell | null | typeof UNKNOWN {
+  const fail = (): never => {
+    throw new WireDecodeError(column)
+  }
+  if (value === null) return null
+  if (!isPlainObject(value)) return fail()
+  const kind = kinds.find(
+    ({ label }) => label === undefined || label === value.type
+  )
+  // Мітка поза каталогом клієнта — новіша модель, як у пари рядка.
+  if (kind === undefined)
+    return typeof value.type === "string" ? UNKNOWN : fail()
+  const parts = referenceParts(kind, value, fail)
+  return kind.label === undefined ? parts : { type: kindRef(kind), ...parts }
+}
+
+/**
+ * Encodes the cells of one list row: `fields` are the fields through references,
+ * each of them has its value, and a hidden one holds `null`.
+ */
 export function encodeCells(
-  fields: readonly CatalogEntryAttribute[],
+  fields: readonly CellColumn[],
   { values, hidden }: ReadCells
 ): WireReadCells {
-  const out: WireReadCells = { values: encodeColumns(fields, values) }
+  const out: WireReadCells = {
+    values: Object.fromEntries(
+      fields.flatMap(({ attribute, kinds }): [string, unknown][] => {
+        const { name, column } = attribute
+        if (!own(values, name)) throw new WireEncodeError(name)
+        return kinds === undefined
+          ? Object.entries(encodeColumns([attribute], values))
+          : [[column, encodeReference(kinds, values[name], name)]]
+      })
+    ),
+  }
   if (hidden !== undefined) {
     out.hidden = hidden.map((name) => {
-      const field = fields.find((one) => one.name === name)
-      if (field === undefined) throw new WireEncodeError("cells.hidden")
-      return field.column
+      const field = fields.find(({ attribute }) => attribute.name === name)
+      // Значення схованого поля видало б те, чого людині не видно.
+      if (field === undefined || values[name] !== null)
+        throw new WireEncodeError("cells.hidden")
+      return field.attribute.column
     })
   }
   return out
@@ -579,23 +670,33 @@ export function encodeCells(
 
 /**
  * Decodes the cells of one list row. Strict as a group: the values are exactly
- * those of `fields`, and a hidden field is one of them holding `null`.
+ * those of `fields`, a field with `kinds` is a {@link ReferenceCell} and never a
+ * bare key, and a hidden field is one of them holding `null`.
  */
 export function decodeCells(
-  fields: readonly CatalogEntryAttribute[],
+  fields: readonly CellColumn[],
   cells: WireReadCells
 ): ReadCells {
-  const columns = fields.map(({ column }) => column)
-  const values = exactColumns(cells.values, columns, "cells")
+  const columns = fields.map(({ attribute }) => attribute.column)
+  const raw = exactColumns(cells.values, columns, "cells")
   const hidden = (cells.hidden ?? []).map((column) => {
-    const field = fields.find((one) => one.column === column)
-    // Значення схованого поля видало б те, чого людині не видно.
-    if (field === undefined || values[column] !== null)
+    const field = fields.find(({ attribute }) => attribute.column === column)
+    if (field === undefined || raw[column] !== null)
       throw new WireDecodeError("cells.hidden")
-    return field.name
+    return field.attribute.name
+  })
+  const values = fields.flatMap(({ attribute, kinds }): [string, unknown][] => {
+    if (kinds === undefined)
+      return Object.entries(decodeValues([attribute], raw))
+    const value = decodeReference(
+      kinds,
+      raw[attribute.column],
+      attribute.column
+    )
+    return [[attribute.name, value === UNKNOWN ? undefined : value]]
   })
   return {
-    values: decodeValues(fields, values),
+    values: Object.fromEntries(values),
     ...(hidden.length === 0 ? {} : { hidden }),
   }
 }

@@ -21,6 +21,8 @@ import {
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
   type CatalogIndex,
+  type CellField,
+  type FieldPlaces,
   type ForeignField,
   type CommandError,
   type CommandErrorCode,
@@ -43,17 +45,15 @@ import {
   type WireReadParts,
   type WireReadResult,
   type WireRowsQuery,
+  cellFields,
   compareRows,
   compileFilter,
   fieldInfoOf,
   fieldInfoOfColumns,
   fieldOrderable,
   filterCollator,
-  foreignFields,
-  isPathName,
   HIDDEN_VALUE,
   keyColumnAttribute,
-  listField,
   READ_BATCH_FOREIGN_MAX,
   registerSource,
   type RegisterTableSource,
@@ -757,44 +757,36 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   }
 
   /**
-   * Поля через посилання, які називає список, за іменем; шлях, якого каталог
-   * не має, — відмова, як у сервера.
+   * Поля через посилання, клітинки яких несе список, за іменем; шлях, якого
+   * каталог не має, — відмова, як у сервера.
    */
   const foreignOf = (
     entry: CatalogEntry,
-    query: { orderBy?: OrderBy | undefined; where?: ObjectFilter | undefined }
-  ): ReadonlyMap<string, ForeignField<CatalogEntryAttribute>> => {
-    const fields = new Map<string, ForeignField<CatalogEntryAttribute>>()
-    const { orderBy, where } = query
-    const named = foreignFields(
-      {
-        ...(orderBy === undefined ? {} : { orderBy }),
-        ...(where === undefined ? {} : { where }),
-      },
-      isPathName
-    )
-    for (const [name, path] of named) {
-      const field = listField(entry, name, "logical", [...index.byId.values()])
-      if (!("steps" in field))
-        throw new CommandFailure({
-          code: "command.invalid",
-          path,
-          pathKind: "structural",
-          reason: LIMIT_REASONS.fieldPath,
-        })
-      fields.set(name, field)
-    }
+    query: FieldPlaces
+  ): ReadonlyMap<string, CellField<CatalogEntryAttribute>> => {
+    const fields = cellFields(entry, query, [...index.byId.values()])
+    if ("refused" in fields)
+      throw new CommandFailure({
+        code: "command.invalid",
+        path: fields.at,
+        pathKind: "structural",
+        reason: LIMIT_REASONS.fieldPath,
+      })
     return fields
   }
 
   /**
    * Значення полів через посилання на мить `at`: рядок цілі, якого читач не
-   * бачить, — «немає доступу», порожнє посилання — порожньо.
+   * бачить, — «немає доступу», порожнє посилання — порожньо. `read` дає їх для
+   * відбору й порядку, `cells` — для відповіді: там посилання несе назву цілі.
    */
   const foreignReader = (
-    fields: ReadonlyMap<string, ForeignField<CatalogEntryAttribute>>,
+    fields: ReadonlyMap<string, CellField<CatalogEntryAttribute>>,
     at: number
-  ): ((row: Values) => Values) => {
+  ): {
+    read: (row: Values) => Values
+    cells: (foreign: Values) => ReadCells
+  } => {
     const targets = new Map(
       [...fields.values()]
         .flatMap(({ targets: ids }) => ids)
@@ -818,24 +810,38 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       }
       return value
     }
-    return (row) =>
-      Object.fromEntries(
-        [...fields].map(([name, field]) => [name, valueOf(field, row)])
-      )
-  }
-
-  const cellsOf = (foreign: Values): ReadCells => {
-    const hidden = Object.keys(foreign).filter(
-      (name) => foreign[name] === HIDDEN_VALUE
-    )
+    const cellOf = (
+      { kinds: [kind] = [] }: CellField<CatalogEntryAttribute>,
+      value: unknown
+    ): unknown => {
+      if (value === HIDDEN_VALUE || value === null) return null
+      if (kind === undefined) return value
+      const { object, main, date } = kind
+      const target = targets.get(object.id)!.get(value)!
+      return {
+        ...{ id: value, name: main === undefined ? null : target[main.name] },
+        ...(date === undefined ? {} : { date: target[date.name] }),
+      }
+    }
     return {
-      values: Object.fromEntries(
-        Object.entries(foreign).map(([name, value]) => [
-          name,
-          value === HIDDEN_VALUE ? null : value,
-        ])
-      ),
-      ...(hidden.length === 0 ? {} : { hidden }),
+      read: (row) =>
+        Object.fromEntries(
+          [...fields].map(([name, field]) => [name, valueOf(field, row)])
+        ),
+      cells: (foreign) => {
+        const hidden = Object.keys(foreign).filter(
+          (name) => foreign[name] === HIDDEN_VALUE
+        )
+        return {
+          values: Object.fromEntries(
+            [...fields].map(([name, field]) => [
+              name,
+              cellOf(field, foreign[name]),
+            ])
+          ),
+          ...(hidden.length === 0 ? {} : { hidden }),
+        }
+      },
     }
   }
 
@@ -948,6 +954,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         ? { rows: [card] }
         : { rows: [card], included: extra }
     }
+    if ("values" in query)
+      throw new Error("fake: values by keys are not served")
     const where = query.where
     const fields = foreignOf(entry, query)
     const reader = foreignReader(fields, at)
@@ -966,7 +974,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           ])
     let rows = rowsAt(entry, at, false)
     for (const row of fields.size === 0 ? [] : rows)
-      foreign.set(row, reader(row))
+      foreign.set(row, reader.read(row))
     if (where !== undefined) {
       const test = listFilter(where, allFields, collator)
       rows = rows.filter((row) => test(placed(row)))
@@ -1002,7 +1010,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       // Після межі бюджету: клітинки йдуть місце в місце з рядками.
       ...(fields.size === 0
         ? {}
-        : { cells: rows.map((row) => cellsOf(foreign.get(row)!)) }),
+        : { cells: rows.map((row) => reader.cells(foreign.get(row)!)) }),
       ...(extra === undefined ? {} : { included: extra }),
       ...(more ? { more: true as const } : {}),
     }

@@ -605,6 +605,9 @@ function includeSteps(
   return steps
 }
 
+/** Object forms that have a plan: a read of values by keys has none yet. */
+type PlannedQuery = Exclude<ReadQuery, { values: unknown }>
+
 /**
  * Builds the plan of a read form (`docs/architecture/data-read.md`
  * «Запит читання») from the catalog and bound parameters only; every refusal is
@@ -613,7 +616,7 @@ function includeSteps(
 function buildReadPlan(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
-  query: ReadQuery,
+  query: PlannedQuery,
   known: KnownVersions | undefined,
   limits: ReadLimits,
   role: ReadRole
@@ -1053,7 +1056,7 @@ function requestGroups(
   return "error" in plan ? plan : { ...plan, result: "groups" }
 }
 
-type ObjectQuery = Exclude<ReadQuery, { tabularSection: string }>
+type ObjectQuery = Exclude<PlannedQuery, { tabularSection: string }>
 type SectionQuery = Extract<ReadQuery, { tabularSection: string }>
 
 /** ТЧ картки: `true` — усі, інакше названі. */
@@ -2302,6 +2305,10 @@ export function prepareRead(
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, object) }
   }
+  // Плану читання за ключами ще немає (#1785): без відмови його прочитали б як
+  // сторінку без межі.
+  if ("values" in parsed.data)
+    return { error: withObject(invalid("values", "structural").error, object) }
   const plan = buildReadPlan(
     catalog,
     object,

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
 import type { CatalogEntryAttribute } from "../catalog"
 import { reportFields } from "../catalog-report"
-import { foreignFields, listField } from "../field-path"
+import {
+  cellFields,
+  fieldWeight,
+  foreignFields,
+  listField,
+  type FieldUse,
+} from "../field-path"
 import { catalogEntryAttribute } from "./entries"
 
 // Шлях поля через посилання: один суд списку й звіту (спека динамічних списків §5.1).
@@ -149,8 +155,8 @@ describe("a field of a list", () => {
   // Той самий об'єкт без пасток імен: шлях до назви в ньому є.
   const plain = { ...order, attributes: order.attributes.slice(0, 3) }
   const all = [plain, ...objects]
-  const wire = (ref: string, entry = plain) =>
-    listField(entry, ref, "wire", all)
+  const wire = (ref: string, entry = plain, use?: FieldUse) =>
+    listField(entry, ref, "wire", all, use)
   const logical = (ref: string, entry = plain) =>
     listField(entry, ref, "logical", all)
   const passport = [ID.client, ID.passport]
@@ -266,6 +272,169 @@ describe("a field of a list", () => {
       expect(logical(ref)).toEqual({ refused: "unknown" })
     }
   )
+
+  it("is only shown when it is a reference to several kinds", () => {
+    const owner = way(ID.client, ID.owner)
+    for (const use of [undefined, "arrange"] as const)
+      expect(wire(owner, plain, use)).toEqual({ refused: "type" })
+    const field = wire(owner, plain, "show")
+    expect(field).toMatchObject({
+      attribute: {
+        name: "client.owner",
+        pair: { typeColumn: `${owner}_type` },
+      },
+      // Рядок посилається на один із видів: ланцюга видимих рядків вони не дають.
+      targets: [PARTY],
+    })
+    expect(logical("client.owner")).toEqual({ refused: "type" })
+    expect(listField(plain, "client.owner", "logical", all, "show")).toEqual(
+      field
+    )
+  })
+
+  it.each([
+    ["one kind of two out of the catalog", way(ID.client, ID.stranger), "type"],
+    ["a step after several kinds", way(ID.client, ID.owner, ID.title), "step"],
+    ["a lazy attribute at the end", way(ID.client, ID.photo), "type"],
+  ])("is not even shown: %s", (_, ref, refused) => {
+    expect(wire(ref, plain, "show")).toEqual({ refused })
+  })
+
+  describe("the cells of an answer", () => {
+    type Query = Parameters<typeof cellFields>[1]
+    const fieldsOf = (query: Query) => cellFields(plain, query, all)
+    const cellsOf = (query: Query) => {
+      const fields = fieldsOf(query)
+      if ("refused" in fields) throw new Error(fields.at)
+      return [...fields].map(([name, { at, isAdded, kinds }]) => ({
+        ...{ name, at },
+        ...(isAdded === undefined ? {} : { isAdded }),
+        ...(kinds === undefined
+          ? {}
+          : {
+              kinds: kinds.map(({ object, main }) => [object.name, main?.name]),
+            }),
+      }))
+    }
+    const by = (...names: string[]) => ({
+      orderBy: names.map((attribute) => ({
+        attribute,
+        direction: "asc" as const,
+      })),
+    })
+
+    it.each<[string, Query, object[]]>([
+      ["own fields have none", by("total", "client"), []],
+      [
+        "the name of an own reference adds none",
+        by("total", "client.title"),
+        [{ name: "client.title", at: "orderBy.1.attribute" }],
+      ],
+      [
+        "the name of a reference on the path adds that reference",
+        by("client.country.name"),
+        [
+          { name: "client.country.name", at: "orderBy.0.attribute" },
+          {
+            ...{ name: "client.country", at: "orderBy.0.attribute" },
+            ...{ isAdded: true, kinds: [["Country", "name"]] },
+          },
+        ],
+      ],
+      [
+        "a reference the condition names is not added again",
+        {
+          ...by("client.country.name"),
+          where: { attribute: "client.country", op: "isNull" },
+        },
+        [
+          { name: "client.country.name", at: "orderBy.0.attribute" },
+          {
+            ...{ name: "client.country", at: "where.attribute" },
+            kinds: [["Country", "name"]],
+          },
+        ],
+      ],
+      [
+        "the condition alone adds none",
+        { where: { attribute: "client.country.name", op: "isNull" } },
+        [{ name: "client.country.name", at: "where.attribute" }],
+      ],
+      [
+        "another attribute of the target adds none",
+        by("client.parent.country.name", "client.parent.country"),
+        [
+          { name: "client.parent.country.name", at: "orderBy.0.attribute" },
+          {
+            ...{ name: "client.parent.country", at: "orderBy.1.attribute" },
+            kinds: [["Country", "name"]],
+          },
+        ],
+      ],
+      [
+        "a lazy reference goes on a path and has no cell",
+        by("client.passport.name"),
+        [{ name: "client.passport.name", at: "orderBy.0.attribute" }],
+      ],
+      [
+        "fields by keys, every kind of a reference to several",
+        { values: ["client.title", "client.owner"] },
+        [
+          { name: "client.title", at: "values.0" },
+          {
+            ...{ name: "client.owner", at: "values.1" },
+            kinds: [
+              ["Party", "title"],
+              ["Country", "name"],
+            ],
+          },
+        ],
+      ],
+    ])("%s", (_, query, cells) => {
+      expect(cellsOf(query)).toEqual(cells)
+    })
+
+    it.each<[string, Query, object]>([
+      [
+        "a path that leads nowhere",
+        by("total", "client.no"),
+        { at: "orderBy.1.attribute", refused: "unknown" },
+      ],
+      [
+        "an order by a reference to several kinds",
+        by("client.owner"),
+        { at: "orderBy.0.attribute", refused: "type" },
+      ],
+      [
+        "a condition on it",
+        { where: { not: { attribute: "client.owner", op: "isNull" } } },
+        { at: "where.not.attribute", refused: "type" },
+      ],
+      [
+        "an own field among the values",
+        { values: ["client.title", "total"] },
+        { at: "values.1", refused: "unknown" },
+      ],
+      [
+        "a name the object does not have among the values",
+        { values: ["no"] },
+        { at: "values.0", refused: "unknown" },
+      ],
+    ])("refuses %s", (_, query, refusal) => {
+      expect(fieldsOf(query)).toEqual(refusal)
+    })
+  })
+
+  it("weighs one, and a reference to several kinds as many as they are", () => {
+    const weight = (...names: string[]) => {
+      const field = wire(way(...names), plain, "show")
+      if (!("steps" in field)) throw new Error("no path")
+      return fieldWeight(field.attribute)
+    }
+    expect(weight(ID.client, ID.country, ID.region)).toBe(1)
+    expect(weight(ID.client, ID.country)).toBe(1)
+    expect(weight(ID.client, ID.owner)).toBe(2)
+  })
 
   it("one form is not the other", () => {
     expect(wire("client.title")).toEqual({ refused: "unknown" })

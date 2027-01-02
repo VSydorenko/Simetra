@@ -4,6 +4,7 @@ import type { CatalogEntryAttribute } from "./catalog-attribute"
 import { attributeGroupable } from "./filter-operators"
 import type { ObjectFilter, OrderBy } from "./read"
 import { REPORT_PATH_MAX, reportPathNames } from "./report"
+import { dateAttributeOf, mainAttributeOf } from "./standard-attribute"
 
 /*
  * Шлях поля через посилання (спека динамічних списків §5.1): один суд кроків для
@@ -34,7 +35,8 @@ export interface FieldPath<A> {
  * - `step` — a step before the last refers to no object, to several kinds, or is
  *   an array;
  * - `type` — nothing can be grouped by the last attribute, or it refers to an
- *   object outside the catalog, which has neither rights nor a name to show.
+ *   object outside the catalog, which has neither rights nor a name to show; in a
+ *   list also an order or a condition by a reference to several kinds.
  */
 export type FieldPathRefusal = "length" | "unknown" | "step" | "type"
 
@@ -153,10 +155,18 @@ export interface ForeignField<A> extends FieldPath<A> {
   /**
    * The ids of the objects whose rows the person must see, in the order of the
    * steps; one unseen row hides the field. A field that is itself a reference to
-   * one object has its own target last, one more than `steps`.
+   * one object has its own target last, one more than `steps`. The kinds of a
+   * reference to several are not here: a row refers to one of them, and
+   * {@link CellField.kinds} names them all.
    */
   targets: readonly string[]
 }
+
+/**
+ * What a list wants of a field: only to show it, or to order and filter the rows
+ * by it.
+ */
+export type FieldUse = "show" | "arrange"
 
 /** What a list reads of its own object to judge a name. */
 type ListObject<A> = PathObject<A> & {
@@ -177,14 +187,16 @@ type ListObject<A> = PathObject<A> & {
  *
  * A path has at most {@link REPORT_PATH_MAX} steps, and one more only when it is
  * the presentation attribute of the target: the order by a reference adds it.
- * A path does not end with a reference to several kinds (`type`), unlike in a
- * report.
+ * A path ends with a reference to several kinds only for the use `show`; an
+ * order and a condition refuse it (`type`).
  */
 export function listField<A extends CatalogEntryAttribute>(
   entry: ListObject<A>,
   ref: string,
   form: "logical" | "wire",
-  objects: readonly PathObject<A>[]
+  objects: readonly PathObject<A>[],
+  // Без мети — суворіше правило: забута мета відмовляє, а не віддає зайве.
+  use: FieldUse = "arrange"
 ): { own: string } | ForeignField<A> | { refused: FieldPathRefusal } {
   const isWire = form === "wire"
   const own = [
@@ -208,9 +220,12 @@ export function listField<A extends CatalogEntryAttribute>(
     if (target?.presentation?.attribute !== last.name)
       return { refused: "length" }
   }
-  // Посилання на кілька видів на кінці шляху — лише у звіті. Список віддав би
-  // ключ рядка, якого людина не бачить: своєї цілі такого поля `targets` ще не має.
-  if (last.pair !== undefined || !pathEndAllowed(path, objects))
+  // Порядок і відбір за посиланням на кілька видів судили б ключ рядка, якого
+  // людина може не бачити.
+  if (
+    (last.pair !== undefined && use !== "show") ||
+    !pathEndAllowed(path, objects)
+  )
     return { refused: "type" }
   const chain = [root, ...path.steps.map(({ attribute }) => attribute)]
   return {
@@ -224,27 +239,162 @@ export function listField<A extends CatalogEntryAttribute>(
   }
 }
 
+/** What names fields through references in one read of a list. */
+export interface FieldPlaces {
+  orderBy?: OrderBy | undefined
+  where?: ObjectFilter | undefined
+  /** The fields of a read by keys. */
+  values?: readonly string[] | undefined
+}
+
 /**
- * The different fields through references that the order and the condition of one
- * read name, each with the path of its first place in the query: `orderBy.0.attribute`,
- * `where.and.1.attribute`. A field named several times counts once. `isForeign`
- * tells such a field from a column of the object. The bound is
- * `READ_FOREIGN_FIELDS_MAX`.
+ * The different fields through references that one read names, each with the path
+ * of its first place in the query: `orderBy.0.attribute`,
+ * `where.and.1.attribute`, `values.0`. A field named several times counts once. `isForeign`
+ * tells such a field from a column of the object. The order and the condition
+ * are bounded by `READ_FOREIGN_FIELDS_MAX`, the fields of a read by keys by
+ * {@link fieldWeight}.
  */
 export function foreignFields(
-  { orderBy = [], where }: { orderBy?: OrderBy; where?: ObjectFilter },
+  { orderBy = [], where, values = [] }: FieldPlaces,
   isForeign: (attribute: string) => boolean
 ): ReadonlyMap<string, string> {
   const places = [
-    ...orderBy.map(({ attribute }, i) => [attribute, `orderBy.${i}`] as const),
+    ...orderBy.map(
+      ({ attribute }, i) => [attribute, `orderBy.${i}.attribute`] as const
+    ),
     ...(where === undefined ? [] : conditionLeaves(where, "where")).map(
       ({ leaf, pointer }) =>
-        [leaf.attribute, pointer.replaceAll("/", ".")] as const
+        [leaf.attribute, `${pointer.replaceAll("/", ".")}.attribute`] as const
     ),
+    ...values.map((name, i) => [name, `values.${i}`] as const),
   ]
   const found = new Map<string, string>()
   for (const [attribute, at] of places)
-    if (!found.has(attribute) && isForeign(attribute))
-      found.set(attribute, `${at}.attribute`)
+    if (!found.has(attribute) && isForeign(attribute)) found.set(attribute, at)
   return found
 }
+
+/** One kind of rows a reference may name, with the attributes its name is made of. */
+export interface ReferenceKind<A> {
+  object: PathObject<A>
+  /** The label of the kind in the database; only in a reference to several kinds. */
+  label?: string
+  /** See {@link mainAttributeOf}; absent — rows of the kind have no name. */
+  main?: A
+  /** See {@link dateAttributeOf}. */
+  date?: A
+}
+
+/** A field through references whose cell stands beside a row of the answer. */
+export interface CellField<A> extends ForeignField<A> {
+  /** The path of the place in the query that asks for the cell. */
+  at: string
+  /**
+   * The query does not name the field: its order is by the name of this
+   * reference, and the cell shows it. `READ_FOREIGN_FIELDS_MAX` does not count
+   * such a field.
+   */
+  isAdded?: true
+  /**
+   * The kinds of rows the field refers to; absent — the field is a value. With
+   * them the cell is a `ReferenceCell`, never a bare key.
+   */
+  kinds?: readonly ReferenceKind<A>[]
+}
+
+function referenceKinds<A extends CatalogEntryAttribute>(
+  { ref, pair }: A,
+  objects: readonly PathObject<A>[]
+): readonly ReferenceKind<A>[] | undefined {
+  const kindOf = (object: PathObject<A>, label?: string): ReferenceKind<A> => {
+    const main = mainAttributeOf(object)
+    const date = dateAttributeOf(object)
+    return {
+      object,
+      ...(label === undefined ? {} : { label }),
+      ...(main === undefined ? {} : { main }),
+      ...(date === undefined ? {} : { date }),
+    }
+  }
+  // Кожна ціль є в каталозі: це вже судив `pathEndAllowed`.
+  if (pair !== undefined)
+    return pair.targets.map(({ object: { kind, name }, label }) =>
+      kindOf(
+        objects.find((o) => o.kind === kind && o.name === name)!,
+        label
+      )
+    )
+  return ref === undefined
+    ? undefined
+    : [kindOf(objects.find(({ id }) => id === ref.object)!)]
+}
+
+/** The reference before the last step, when that step is the name of its target. */
+function namedReference<A extends CatalogEntryAttribute>(
+  { attribute, steps }: ForeignField<A>,
+  objects: readonly PathObject<A>[]
+): string | undefined {
+  // З одного кроку посилання — власне: його колонка вже в рядку.
+  if (steps.length < 2) return undefined
+  const { object, attribute: last } = steps.at(-1)!
+  const target = objects.find(({ id }) => id === object)
+  return target?.presentation?.attribute === last.name
+    ? attribute.name.slice(0, attribute.name.lastIndexOf("."))
+    : undefined
+}
+
+/**
+ * The fields whose cells an answer to a read of `entry` carries, by logical name:
+ * those the order, the condition or `values` name, and every reference the order
+ * takes by the name of its target. The one list for both sides of the wire, since
+ * the cells are decoded strictly. Refuses the first name that leads to no field,
+ * with its place in the query; a name in `values` without a path is one too.
+ */
+export function cellFields<A extends CatalogEntryAttribute>(
+  entry: ListObject<A>,
+  query: FieldPlaces,
+  objects: readonly PathObject<A>[]
+):
+  | ReadonlyMap<string, CellField<A>>
+  | { at: string; refused: FieldPathRefusal } {
+  const use: FieldUse = query.values === undefined ? "arrange" : "show"
+  const fields = new Map<string, CellField<A>>()
+  const add = (field: ForeignField<A>, at: string, isAdded?: true) => {
+    const kinds = referenceKinds(field.attribute, objects)
+    fields.set(field.attribute.name, {
+      ...field,
+      at,
+      ...(isAdded === undefined ? {} : { isAdded }),
+      ...(kinds === undefined ? {} : { kinds }),
+    })
+  }
+  // Ім'я без крапки в порядку й відборі — реквізит самого об'єкта.
+  const named = foreignFields(
+    query,
+    (name) => use === "show" || isPathName(name)
+  )
+  for (const [name, at] of named) {
+    const field = listField(entry, name, "logical", objects, use)
+    if ("refused" in field) return { at, refused: field.refused }
+    if (!("own" in field)) add(field, at)
+    else if (use === "show") return { at, refused: "unknown" }
+  }
+  for (const { attribute } of query.orderBy ?? []) {
+    const ordered = fields.get(attribute)
+    const name = ordered && namedReference(ordered, objects)
+    if (name === undefined || fields.has(name)) continue
+    const field = listField(entry, name, "logical", objects, "show")
+    // Ліниве посилання шлях лише продовжує: своєї клітинки воно не має.
+    if ("steps" in field) add(field, ordered!.at, true)
+  }
+  return fields
+}
+
+/**
+ * How much a field takes of `LIST_VALUES_MAX`: one, and a reference to several
+ * kinds as many as its kinds, each of which is a join of its own.
+ */
+export const fieldWeight = ({
+  pair,
+}: Pick<CatalogEntryAttribute, "pair">): number => pair?.targets.length ?? 1

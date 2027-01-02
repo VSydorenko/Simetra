@@ -24,12 +24,18 @@ export {
 export * from "./filter-operators"
 export * from "./filter-evaluator"
 export {
+  cellFields,
+  fieldWeight,
   foreignFields,
   isPathName,
   listField,
+  type CellField,
   type FieldPath,
   type FieldPathRefusal,
+  type FieldPlaces,
+  type FieldUse,
   type ForeignField,
+  type ReferenceKind,
 } from "./field-path"
 export { sameFieldValue } from "./same-field-value"
 export * from "./rights-snapshot"

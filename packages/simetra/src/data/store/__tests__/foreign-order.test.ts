@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { filterFitsPages, type OrderBy } from "simetra/model"
 import { coreInternals } from "../core"
+import { isForeignRead } from "../source"
 import { derivedInputChanged } from "../sync/target-state"
 import type { CoreSnapshot, ViewHandle, ViewSpec } from "../types"
 import { S, isKeys, isPage, key, keysIn, settle, watch } from "./core-support"
 import {
   CLIENT,
+  COUNTRY,
   DEAL,
   EPOCH,
   HIDDEN_ORG,
@@ -340,6 +342,38 @@ describe("which answer the cells are taken from", () => {
     const before = handle.getSnapshot()
     await reread(h)
     expect(handle.getSnapshot()).toBe(before)
+  })
+
+  it("the name of a reference on the path comes with the cell of that reference", async () => {
+    const h = dealSetup()
+    h.fake.insert(COUNTRY, { ref: key(901), name: "Country" })
+    addClient(h.fake, 1, { country: key(901) })
+    addClient(h.fake, 2, { country: null })
+    addClient(h.fake, 3, { country: key(901), org: HIDDEN_ORG })
+    for (const n of range(1, 3)) addDeal(h.fake, n, n)
+    const view = spec(3, byClient("asc", "client.country.name"))
+    const { handle } = await open(h, view)
+    const before = handle.getSnapshot()
+    const names = ["client.country.name", "client.country"]
+    const cell = (...values: unknown[]) => ({
+      values: Object.fromEntries(names.map((name, i) => [name, values[i]])),
+    })
+    expect([...before.cells!.values()]).toEqual([
+      cell("Country", { id: key(901), name: "Country" }),
+      cell(null, null),
+      { ...cell(null, null), hidden: names },
+    ])
+    // Клітинка-посилання — об'єкт, новий у кожній відповіді: знімок той самий.
+    await reread(h)
+    expect(handle.getSnapshot()).toBe(before)
+  })
+
+  it("values by keys count as a read through references", () => {
+    const query = {
+      object: { kind: "Catalog" as const, name: "Deal" },
+      ...{ keys: [key(1)], values: ["client.name"] },
+    }
+    expect(isForeignRead({ type: "query", query })).toBe(true)
   })
 })
 

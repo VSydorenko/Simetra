@@ -11,6 +11,7 @@ import {
   REPORT_COMPUTED_OBJECTS_MAX,
   SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
+  LIST_VALUES_MAX,
   READ_FOREIGN_FIELDS_MAX,
   READ_LIMITS,
   RETRYABLE_CODES,
@@ -199,6 +200,10 @@ const EXACT_HINTS: readonly {
       reason: LIMIT_REASONS.foreignFieldsTooMany,
     },
     hint: `One read orders and filters by up to ${READ_FOREIGN_FIELDS_MAX} different fields through references (foreign-fields-too-many); the one at the place named in \`path\` is over the limit. Remove it, or read in two calls.`,
+  },
+  {
+    where: { code: "command.invalid", reason: LIMIT_REASONS.listValuesTooMany },
+    hint: `One read by keys takes \`values\` of weight up to ${LIST_VALUES_MAX} (list-values-too-many): a field weighs one, and a reference to several kinds as many as its kinds. Send the field at the place named in \`path\` and those after it in another read with the same \`keys\`.`,
   },
   {
     where: {

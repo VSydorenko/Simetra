@@ -231,6 +231,53 @@ describe("knownSchema", () => {
   })
 })
 
+describe("values by keys", () => {
+  const key = (n: number) =>
+    `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`
+  const paths = (n: number) => values(n).map((i) => `client.a${i}`)
+  const parse = (query: object) =>
+    readQuerySchema.safeParse({
+      object: { kind: "Catalog", name: "Deal" },
+      ...query,
+    })
+
+  it("takes 200 keys and 32 fields", () => {
+    const query = { keys: values(200).map(key), values: paths(32) }
+    expect(parse(query).success).toBe(true)
+  })
+
+  it.each<[string, object, string]>([
+    ["no keys", { values: ["a.b"] }, "keys"],
+    ["no values", { keys: [key(1)] }, "values"],
+    ["an empty list of keys", { keys: [], values: ["a.b"] }, "keys"],
+    ["an empty list of values", { keys: [key(1)], values: [] }, "values"],
+    ["201 keys", { keys: values(201).map(key), values: ["a.b"] }, "keys"],
+    ["a key that is no uuid", { keys: ["1"], values: ["a.b"] }, "keys.0"],
+    [
+      "a key repeated in another case",
+      { keys: [key(1), key(1).toUpperCase()], values: ["a.b"] },
+      "keys.1",
+    ],
+    [
+      "a repeated field",
+      { keys: [key(1)], values: ["a.b", "a.c", "a.b"] },
+      "values.2",
+    ],
+    ["a limit", { keys: [key(1)], values: ["a.b"], limit: 1 }, ""],
+    ["a card", { id: key(1), keys: [key(1)], values: ["a.b"] }, ""],
+  ])("refuses %s", (_, query, path) => {
+    const issues = parse(query).error?.issues
+    expect(issues?.map((issue) => issue.path.join("."))).toEqual([path])
+  })
+
+  it("names the reason of a field over the limit, at its place", () => {
+    const { error } = parse({ keys: [key(1)], values: paths(33) })
+    expect(error?.issues).toMatchObject([
+      { path: ["values", 32], params: { reason: "list-values-too-many" } },
+    ])
+  })
+})
+
 describe("knownFormAllowed", () => {
   const ID = "11111111-1111-4111-8111-111111111111"
   it.each<[string, boolean, Record<string, unknown>]>([
@@ -253,6 +300,9 @@ describe("knownFormAllowed", () => {
       { register: { kind: "AccumulationRegister", name: "R" }, count: true },
     ],
     ["the groups of an object", false, { groupBy: [] }],
+    ["values by keys", false, { keys: [ID], values: ["a.b"] }],
+    ["keys without values", false, { keys: [ID] }],
+    ["values without keys", false, { values: ["a.b"] }],
     [
       "the groups of a register",
       false,

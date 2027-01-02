@@ -10,7 +10,13 @@ import {
 } from "./catalog"
 import { reportRef, type CatalogEntryReport } from "./catalog-report"
 import { LIMIT_REASONS } from "./errors"
-import { foreignFields, listField } from "./field-path"
+import {
+  cellFields,
+  listField,
+  type CellField,
+  type FieldPlaces,
+  type FieldUse,
+} from "./field-path"
 import type {
   WireChange,
   WireCommandError,
@@ -969,17 +975,22 @@ interface ReadTarget {
   columns: readonly ReadColumn[]
   where: { object: string; section?: string }
   /**
-   * Лише список і лічильник об'єкта: поза своїми колонками умова й порядок
+   * Лише список, лічильник і значення за ключами: поза своїми колонками вони
    * називають поле через посилання.
    */
-  paths?: { entry: CatalogEntry; objects: readonly CatalogEntry[] }
+  paths?: {
+    entry: CatalogEntry
+    objects: readonly CatalogEntry[]
+    use: FieldUse
+  }
 }
 
 /**
  * Поле через посилання за ключем своєї форми: `logical` — імена через «.»,
  * `wire` — id через «/». `undefined` — цілі шляхи не дозволені чи такого поля
  * каталог не знає: це відмовляється як невідома колонка. Решту відмов шляху
- * (крок, тип, довжина) клієнт дістає такими, якими їх каже саме читання.
+ * (крок, тип, довжина) клієнт дістає такими, якими їх каже саме читання; власне
+ * поле серед `values` — теж: воно є в самому рядку.
  */
 function pathColumn(
   target: ReadTarget,
@@ -988,13 +999,13 @@ function pathColumn(
   path: string
 ): ReadColumn | undefined {
   if (target.paths === undefined) return undefined
-  const { entry, objects } = target.paths
-  const field = listField(entry, key, form, objects)
+  const { entry, objects, use } = target.paths
+  const field = listField(entry, key, form, objects, use)
   if ("attribute" in field) {
     const { name, column } = field.attribute
     return { name, column, attribute: field.attribute }
   }
-  if ("refused" in field && field.refused !== "unknown")
+  if ("own" in field || field.refused !== "unknown")
     refuseInvalid(path, "structural", LIMIT_REASONS.fieldPath)
   return undefined
 }
@@ -1200,6 +1211,7 @@ type QueryShape = Partial<{
   groupBy: { attribute: string }[]
   sum: string[]
   include: string[]
+  values: string[]
 }>
 
 /** The `source` of a register read, as far as the mapping reads it. */
@@ -1301,15 +1313,25 @@ function readQueryMap(
 ): Row {
   if ("register" in query) return registerQueryMap(index, query, way)
   const entry = way.entry(index, query.object, "object")
-  // Поля без імен (`id`, `owner`, `limit`, `offset`, `count`) — як є.
+  // Поля без імен (`id`, `keys`, `owner`, `limit`, `offset`, `count`) — як є.
   const out: Row = { ...query, object: way.object(entry) }
+  const objects = [...index.byId.values()]
   let target = objectTarget(entry)
   if (query.tabularSection !== undefined) {
     const section = way.section(entry, query.tabularSection, "tabularSection")
     out.tabularSection = way.sectionOut(section)
     target = sectionTarget(entry, section)
   } else if (!("groupBy" in query)) {
-    target.paths = { entry, objects: [...index.byId.values()] }
+    target.paths = { entry, objects, use: "arrange" }
+  }
+  if (query.values !== undefined) {
+    const shown: ReadTarget = {
+      ...{ columns: [], where: target.where },
+      paths: { entry, objects, use: "show" },
+    }
+    out.values = query.values.map((key, i) =>
+      way.columnOut(way.column(shown, key, `values.${i}`))
+    )
   }
   if (Array.isArray(query.tabularSections)) {
     out.tabularSections = query.tabularSections.map((key, i) =>
@@ -1330,7 +1352,8 @@ function readQueryMap(
 /**
  * Maps a logical read query to its wire form (T4): the object becomes its
  * UUID, names in `where`, `orderBy`, `include`, `groupBy` and `sum` physical
- * columns, sections their ids. Condition values: a version becomes integer
+ * columns, paths of `values` ids joined by "/", sections their ids. Condition
+ * values: a version becomes integer
  * text, an enumeration its label, a pair `{ type: <target label>, id }`, a
  * `bigint` integer text; the rest stays as is. A register read maps its
  * register and `source.recorder.object` to UUIDs and its attribute names to
@@ -1598,25 +1621,18 @@ function decodeRowOrMarker(
     : { known, copies: decodeRow(entry, copies) }
 }
 
-/**
- * Поля через посилання, клітинки яких несе відповідь на запит: їх називають
- * порядок і відбір списку об'єкта, кожне раз.
- */
-function cellFields(
+/** Поля, клітинки яких несе відповідь; запит уже пройшов мапінг, тож хибне — дефект. */
+function answeredFields(
   index: CatalogIndex,
   query: ReadQuery,
-  entry: CatalogEntry
-): readonly CatalogEntryAttribute[] {
+  entry: CatalogEntry,
+  fail: (path: string) => Error
+): readonly CellField<CatalogEntryAttribute>[] {
   if ("tabularSection" in query) return []
-  const objects = [...index.byId.values()]
-  const fields = new Map<string, CatalogEntryAttribute>()
-  const isForeign = (name: string) => {
-    const field = listField(entry, name, "logical", objects)
-    if (!("attribute" in field)) return false
-    fields.set(name, field.attribute)
-    return true
-  }
-  foreignFields(query as Parameters<typeof foreignFields>[0], isForeign)
+  const fields = cellFields(entry, query as FieldPlaces, [
+    ...index.byId.values(),
+  ])
+  if ("refused" in fields) throw fail(fields.at)
   return [...fields.values()]
 }
 
@@ -1680,7 +1696,12 @@ export function readResultToWire(
   }
   // Клітинки є рівно тоді, коли запит називає чужі поля: інше — дефект того,
   // хто відповів.
-  const fields = cellFields(index, query, entry)
+  const fields = answeredFields(
+    index,
+    query,
+    entry,
+    (path) => new WireEncodeError(path)
+  )
   const { cells } = result
   if (
     fields.length === 0
@@ -1786,7 +1807,12 @@ export function readResultFromWire(
         ? wire.rows.map((row) => decodeRowOrMarker(entry, row))
         : decodeLines(entry, section, wire.rows as WireRow[]),
   }
-  const fields = cellFields(index, query, entry)
+  const fields = answeredFields(
+    index,
+    query,
+    entry,
+    (path) => new WireDecodeError(path)
+  )
   const { cells } = wire
   if (
     fields.length === 0
