@@ -4729,8 +4729,14 @@
   }
 
   .simetra-table-settings .simetra-tabs__tab {
-    height: calc(var(--spacing) * 9.75);
     font-size: var(--text-base);
+  }
+
+  /* На телефоні вкладка — ціль дотику, як усюди */
+  @media (min-width: 760.02px) {
+    .simetra-table-settings .simetra-tabs__tab {
+      height: calc(var(--spacing) * 9.75);
+    }
   }
 
   .simetra-table-settings > .simetra-list__problem {
