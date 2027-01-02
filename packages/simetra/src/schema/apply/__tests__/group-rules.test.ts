@@ -2012,6 +2012,75 @@ describe("a foreign key", () => {
     expect(verdict(judge(world), "foreignKey")).toBe(expected)
   })
 
+  it.each<[string, string, ForeignKeyFacts["onDelete"]]>([
+    ["keeps its cascade", "replaced", "c"],
+    ["loses its cascade", ACTION, "a"],
+  ])(
+    "judges a key apart from another reference in the same scope: the first %s → %s",
+    (_, expected, onDelete) => {
+      // Спільна в них лише колонка скоупу
+      const pair = (org: string, column: string): FkCase => ({
+        pairs: [
+          [org, "org_id"],
+          [column, "id"],
+        ],
+      })
+      const wanted = { from: "good" }
+      const f = judge({
+        old: {
+          org_id: { bare: ["org"] },
+          parent_id: { bare: ["parent"] },
+          analog_id: { bare: ["analog"] },
+        },
+        now: { org: { notNull: true }, parent: {}, analog: {} },
+        rules: [
+          foreignKey({ ...pair("org_id", "parent_id"), onDelete: "c" }),
+          { ...foreignKey(pair("org_id", "analog_id")), name: "analog" },
+        ],
+        desired: [
+          foreignKey({ ...pair("org", "parent"), ...wanted, onDelete }),
+          foreignKey({ ...pair("org", "analog"), ...wanted }),
+        ],
+      })
+      expect(verdict(f, "foreignKey")).toBe(expected)
+      expect(verdict(f, "foreignKey", "analog")).toBe("replaced")
+    }
+  )
+
+  it("judges a key that shares the id of a kind and adds a column of its own", () => {
+    const pairs: [string, string][] = [
+      ["org", "org"],
+      ["owner", "id"],
+    ]
+    const world = w(
+      {
+        to: "goods",
+        pairs: [
+          ["org_id", "org_id"],
+          ["owner_id", "id"],
+        ],
+      },
+      { to: "good", pairs },
+      { now: both }
+    )
+    const other = foreignKey({
+      from: "good",
+      to: "good",
+      pairs: [
+        ["owner", "id"],
+        ["code", "code"],
+      ],
+      onDelete: "c",
+    })
+    expect(verdict(judge(world), "foreignKey")).toBe("replaced")
+    expect(
+      verdict(
+        judge({ ...world, desired: [...world.desired!, other] }),
+        "foreignKey"
+      )
+    ).toBe(ACTION)
+  })
+
   it("names each action that changed once, whatever the order of the desired keys", () => {
     const world = w({ onDelete: "c", onUpdate: "c" }, {})
     const other = foreignKey({

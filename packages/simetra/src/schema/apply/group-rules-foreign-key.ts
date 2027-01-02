@@ -73,7 +73,7 @@ export function judgeForeignKey(
       ? now?.columns.find((x) => x.name === column)?.notNull === true
       : required(c, from, column)
 
-  /** Бажані ключі на ту саму таблицю, що беруть хоч одну стару пару. */
+  /** Бажані ключі того самого зв'язку. */
   const keys = c.desiredRules.rules.flatMap((d): ActingKey[] => {
     if (
       d.kind !== "foreignKey" ||
@@ -91,7 +91,7 @@ export function judgeForeignKey(
           images(to, p.to).includes(n.to)
       )
     )
-    if (pairs.every((p) => p === undefined)) return []
+    if (!sameLink(c, facts, pairs, target)) return []
     const added = facts.pairs.filter((n) => !pairs.includes(n))
     return [
       {
@@ -126,6 +126,21 @@ interface ActingKey {
   /** Тримає зв'язок сам; дію свою має й той, що не тримає. */
   holds: boolean
 }
+
+/**
+ * Чи бажаний ключ на ту саму таблицю — той самий зв'язок. Спільної пари замало:
+ * у складених ключах це буває сама колонка скоупу, а власник і аналог рядка ТЧ —
+ * два різні посилання на один довідник, кожне зі своєю дією.
+ */
+const sameLink = (
+  c: Court,
+  facts: ForeignKeyFacts,
+  pairs: ActingKey["pairs"],
+  target: { schema: string; table: string }
+): boolean =>
+  pairs.every((p) => p !== undefined) ||
+  facts.pairs.every((n) => pairs.includes(n)) ||
+  pairs.some((p) => p !== undefined && isKindKey(c, target, p.to))
 
 /**
  * Дії, що стали іншими. Над рядком діють усі ключі, а котрий спрацює першим,
