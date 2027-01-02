@@ -721,7 +721,7 @@ it("drops every old rule, keeps the old values aside and lets a new attribute ta
   })
 }, 300_000)
 
-it("names every lost rule of a moved table and plans steps of every origin", async () => {
+it("names every lost rule of a moved table, and another description gives another group", async () => {
   const adopted = (n: number, name: string, physicalName: string) =>
     customTable(name, {
       id: uuid(n),
@@ -754,20 +754,27 @@ it("names every lost rule of a moved table and plans steps of every origin", asy
   }
   const mark = { "sql/app/mark.sql": "CREATE DOMAIN app.mark AS varchar(9);" }
   const before = await compiled({ ...anchor, ...mark, ...old })
+  const onlyCase = await compiled({
+    ...anchor,
+    ...mark,
+    [cat("Case")]: kind(7501, "Case", "case_file"),
+    [ct("Tray")]: old[ct("Tray")],
+  })
   const both = await compiled({
     ...anchor,
     [cat("Case")]: kind(7501, "Case", "case_file"),
     [cat("Tray")]: kind(7502, "Tray", "tray"),
   })
-  const table = (name: string) =>
+  const table = (name: string, prefix = "C") =>
     moved(name, {
       id: "id",
-      code: "'C-' || rank",
+      code: `'${prefix}-' || rank`,
       description: "title",
       rank: "rank",
       state: "state",
       mark: "mark",
     })
+  const group = [table("cases"), table("trays")]
   /** `varchar IN (…)` у кожному місці, де вираз правила може бути. */
   const RULES = `
 alter table app.cases add constraint cases_state check (state in ('a', 'b'));
@@ -786,9 +793,14 @@ alter domain app.mark add constraint mark_check check (value in ('a', 'b'));`
     )
     await query(url, RULES)
     await settle(url)
-    const artifact = fromFile(
-      await planGroup(url, both, [table("cases"), table("trays")])
+    const artifact = fromFile(await planGroup(url, both, group))
+    const other = async (model: CompiledModel, tables: typeof group) =>
+      fromFile(await planGroup(url, model, tables)).group
+    // Ті самі кроки, інший лише вираз
+    expect(await other(both, [table("cases", "D"), group[1]!])).not.toEqual(
+      artifact.group
     )
+    expect(await other(onlyCase, [group[0]!])).not.toEqual(artifact.group)
     expect([...new Set(artifact.steps.map((s) => s.origin))]).toEqual([
       "group",
       "engine",
