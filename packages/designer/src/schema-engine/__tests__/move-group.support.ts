@@ -153,6 +153,19 @@ export function fromFile(outcome: PlanOutcome): PlanArtifact {
   return parsed.artifact
 }
 
+/**
+ * Те, що людина погоджує в плані групи: перехід, правила, що зникають, і
+ * кроки. З кроку — лише походження й SQL: решта полів несе факти бази, а вони
+ * на копії й на цілі різні.
+ */
+export function agreed({ group, groupRules, steps }: PlanArtifact) {
+  return {
+    group,
+    lost: groupRules?.lost,
+    steps: steps.map(({ origin, sql }) => ({ origin, sql })),
+  }
+}
+
 /** Перелік дозволів плану; крок — його SQL, бо номер кроку нічого не каже. */
 export const permissionsOf = (artifact: PlanArtifact): string[] =>
   artifact.requiredPermissions.map(

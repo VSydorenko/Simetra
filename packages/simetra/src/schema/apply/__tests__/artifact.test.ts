@@ -15,7 +15,6 @@ import {
   type FingerprintSection,
   type PlanArtifact,
   type PlanDraft,
-  type PlanStep,
 } from "simetra/schema"
 
 const fingerprint = (digit: string): CatalogFingerprint => ({
@@ -348,103 +347,6 @@ const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
   },
 }
 
-/**
- * Інше значення кожного поля артефакту, якого хеш змісту не бере. Повноту
- * тримає тип: нове поле без рядка тут не збереться.
- */
-const GROUP_ROWS: NonNullable<PlanArtifact["groupRows"]> = {
-  checks: [
-    {
-      kind: "violation",
-      table: { schema: "app", name: "goods" },
-      columns: ["period"],
-      rule: "good_period_truncated",
-      period: { periodicity: "Month", timezone: "UTC" },
-      length: 9,
-      data: "write",
-      sql: "SELECT 1",
-      rest: null,
-    },
-  ],
-  byRow: ["DO 'BEGIN END'"],
-}
-
-const OUTSIDE_CONTENT: Omit<PlanDraft, "group" | "steps"> = {
-  format: 1 as unknown as PlanDraft["format"],
-  platformVersion: "0.0.0-other",
-  engine: { name: "pg-delta", version: "0.0.0-other" },
-  fingerprintVersion: FINGERPRINT_VERSION + 1,
-  fromHash: "1".repeat(64),
-  toHash: "2".repeat(64),
-  scope: { schemas: ["other"] },
-  targetFingerprint: fingerprint("c"),
-  desiredFingerprint: fingerprint("d"),
-  requiredPermissions: [],
-  permissionItems: [{ token: "access:app.t", summary: ["select"] }],
-  drift: { ...DRIFT, sections: [...DRIFT.sections], paths: [...DRIFT.paths] },
-  role: "other_owner",
-  server: { ...SERVER, major: 18 },
-  ledgerHead: "00000000-0000-4000-8000-000000000009",
-  locks: [],
-  implicitLocks: [],
-  foreignKeys: { subjects: [{ schema: "app", name: "t" }], live: [] },
-  preamble: [],
-  revalidationSearchPath: "app",
-  plpgsqlCheck: "installed",
-  platformFunctions: ["simetra.f()"],
-  desiredInvalid: ["index app.i"],
-  promotion: PROMOTION(),
-  groupRows: GROUP_ROWS,
-  // Той самий перелік, інший підсумок: його кількості — факти середовища
-  groupRules: {
-    ...GROUP_RULES,
-    summary: {
-      ...GROUP_RULES.summary,
-      removed: { ...GROUP_RULES.summary.removed, comments: 0 },
-      rights: [],
-    },
-  },
-  hostCompatibility: { status: "compatible" },
-  resultCatalog: {
-    tables: [],
-    enumTypes: [{ schema: "app", name: "mood", values: ["ok"] }],
-    units: [],
-  },
-}
-
-/** Так само для полів кроку. */
-const OUTSIDE_STEP: Required<Omit<PlanStep, "origin" | "sql">> = {
-  id: "s9",
-  verb: "create",
-  class: "tableRewrite",
-  lockClass: "share",
-  transactionality: "nonTransactional",
-  newSegmentBefore: true,
-  lockedTables: [],
-  produces: ["table:app.x"],
-  consumes: [],
-  destroys: [],
-  produced: [{ kind: "table", schema: "app", name: "x" }],
-  destroyed: [],
-  consumed: [],
-  dataLoss: false,
-  rewriteRisk: true,
-  guards: ["SELECT 1"],
-  data: "write",
-  triggers: [{ name: "live", enabled: "O" }],
-  backfill: {
-    table: { schema: "app", name: "t" },
-    column: "c",
-    rowsAtPlan: 7,
-    permission: false,
-    default: "0",
-    triggers: [],
-  },
-  notNull: [],
-  folders: [],
-  registers: [],
-}
-
 describe("plan artifact", () => {
   it("hashes the same content to the same planHash", async () => {
     const a = await stampPlan(draft())
@@ -683,7 +585,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(18)
+    expect(PLAN_FORMAT).toBe(19)
   })
 
   it("asks to rebuild a plan of the second format", async () => {
@@ -1336,119 +1238,5 @@ describe("plan artifact", () => {
     if (!parsed.ok) throw new Error(parsed.message)
     expect(parsed.artifact).toEqual(artifact)
     expect(await verifyPlanHash(parsed.artifact)).toBe(true)
-  })
-})
-
-describe("content hash", () => {
-  const withGroup = (): PlanDraft => {
-    const base = draft()
-    return {
-      ...base,
-      group: GROUP(),
-      groupRules: GROUP_RULES,
-      steps: [{ ...base.steps[0]!, origin: "group", data: "compute" }],
-    }
-  }
-
-  it.each(Object.keys(OUTSIDE_CONTENT) as (keyof typeof OUTSIDE_CONTENT)[])(
-    "leaves %s out: it differs between a copy and its target",
-    async (field) => {
-      const base = await stampPlan(withGroup())
-      const other = await stampPlan({
-        ...withGroup(),
-        [field]: OUTSIDE_CONTENT[field],
-      })
-      expect(other.planHash).not.toBe(base.planHash)
-      expect(base.contentHash).toMatch(/^[0-9a-f]{64}$/)
-      expect(other.contentHash).toBe(base.contentHash)
-    }
-  )
-
-  it.each(Object.keys(OUTSIDE_STEP) as (keyof typeof OUTSIDE_STEP)[])(
-    "leaves %s of a step out",
-    async (field) => {
-      const base = withGroup()
-      const other = await stampPlan({
-        ...base,
-        steps: [{ ...base.steps[0]!, [field]: OUTSIDE_STEP[field] }],
-      })
-      const stamped = await stampPlan(base)
-      expect(other.planHash).not.toBe(stamped.planHash)
-      expect(stamped.contentHash).toMatch(/^[0-9a-f]{64}$/)
-      expect(other.contentHash).toBe(stamped.contentHash)
-    }
-  )
-
-  const step = (over: Partial<PlanStep>): PlanStep => ({
-    ...withGroup().steps[0]!,
-    ...over,
-  })
-  const table = GROUP().tables[0]!
-  it.each<[string, Partial<PlanDraft>]>([
-    ["the SQL of a step", { steps: [step({ sql: "SELECT 2" })] }],
-    ["the origin of a step", { steps: [step({ origin: "engine" })] }],
-    ["one step more", { steps: [step({}), step({ id: "s2" })] }],
-    ["no group", { group: null }],
-    [
-      "one lost rule less",
-      { groupRules: { ...GROUP_RULES, lost: GROUP_RULES.lost.slice(1) } },
-    ],
-    [
-      "another definition of a lost rule",
-      {
-        groupRules: {
-          ...GROUP_RULES,
-          lost: [
-            { ...GROUP_RULES.lost[0]!, definition: "CHECK (VALUE <> 'x')" },
-            ...GROUP_RULES.lost.slice(1),
-          ],
-        },
-      },
-    ],
-    [
-      "another expression in the group",
-      {
-        group: {
-          tables: [
-            {
-              ...table,
-              computed: [{ column: "a", type: "text", expression: "'x'" }],
-            },
-          ],
-        },
-      },
-    ],
-    [
-      "one table more in the group",
-      { group: { tables: [table, { ...table, id: "t2", from: "b" }] } },
-    ],
-  ])("changes with %s", async (_, over) => {
-    const base = await stampPlan(withGroup())
-    const other = await stampPlan({ ...withGroup(), ...over })
-    expect(other.contentHash).not.toBe(base.contentHash)
-  })
-
-  it("follows the order of the steps", async () => {
-    const [a, b] = [step({ sql: "SELECT 1" }), step({ sql: "SELECT 2" })]
-    const forward = await stampPlan({ ...withGroup(), steps: [a, b] })
-    const back = await stampPlan({ ...withGroup(), steps: [b, a] })
-    expect(back.contentHash).not.toBe(forward.contentHash)
-  })
-
-  it("is in every plan and under the plan hash", async () => {
-    const plain = await stampPlan(draft())
-    expect(plain.contentHash).toMatch(/^[0-9a-f]{64}$/)
-    const { contentHash, ...without } = plain
-    expect(parsePlan(JSON.stringify(without))).toMatchObject({
-      ok: false,
-      reason: "invalid",
-    })
-    // Підмінене поле файл читає, а хеш плану — ні
-    const forged = parsePlan(
-      serializePlan({ ...plain, contentHash: "0".repeat(64) })
-    )
-    if (!forged.ok) throw new Error(forged.message)
-    expect(contentHash).not.toBe(forged.artifact.contentHash)
-    expect(await verifyPlanHash(forged.artifact)).toBe(false)
   })
 })

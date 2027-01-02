@@ -20,6 +20,7 @@ import {
   type Json,
 } from "./build-plan.support"
 import {
+  agreed,
   applyGroup,
   cat,
   col,
@@ -831,15 +832,14 @@ alter domain app.mark add constraint mark_check check (value in ('a', 'b'));`
     await recreate(url)
     await settle(url)
     const base = await planGroup(url, both, group)
-    const hash = fromFile(base).contentHash
-    const other = async (
-      model: CompiledModel,
-      tables: typeof group
-    ): Promise<string> =>
-      fromFile(await planGroup(url, model, tables)).contentHash
+    const { group: moved } = fromFile(base)
+    const other = async (model: CompiledModel, tables: typeof group) =>
+      fromFile(await planGroup(url, model, tables)).group
     // Ті самі кроки, інший лише вираз
-    expect(await other(both, [table("cases", "D"), group[1]!])).not.toBe(hash)
-    expect(await other(onlyCase, [group[0]!])).not.toBe(hash)
+    expect(await other(both, [table("cases", "D"), group[1]!])).not.toEqual(
+      moved
+    )
+    expect(await other(onlyCase, [group[0]!])).not.toEqual(moved)
   })
   // Кроки, що читають номери, версії й рядки цілі, у плані справді є
   expect([...new Set(target.steps.map((s) => s.origin))]).toEqual([
@@ -859,5 +859,5 @@ alter domain app.mark add constraint mark_check check (value in ('a', 'b'));`
       .map((r) => r.name)
   ).toEqual(["cases_state", "mark_check", "cases_seen", "cases_state_idx"])
   expect(copy.groupRules!.lost).toEqual(target.groupRules!.lost)
-  expect(copy.contentHash).toBe(target.contentHash)
+  expect(agreed(copy)).toEqual(agreed(target))
 }, 300_000)

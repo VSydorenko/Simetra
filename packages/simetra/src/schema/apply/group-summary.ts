@@ -27,7 +27,7 @@ import { tableKey } from "./table-key"
 
 /** Секція артефакту: перелік правил, що просить згоди, і підсумок. */
 export interface GroupRules {
-  /** Просить `remove:<стара таблиця>`; входить до `contentHash`. */
+  /** Просить `remove:<стара таблиця>`. */
   lost: LostRule[]
   summary: GroupSummary
 }

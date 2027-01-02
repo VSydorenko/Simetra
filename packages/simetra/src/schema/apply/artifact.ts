@@ -61,12 +61,12 @@ import {
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
  * з тим, що рахує сторож (`count`), кроки переходу групи (`origin: "group"`,
- * ознака `data`) і секцію `group` зі звіркою її рядків `groupRows` та переліком її старих правил `groupRules`, хеш змісту `contentHash`, перевірки правила групи `folders` і ключа запису регістра `registers`:
+ * ознака `data`) і секцію `group` зі звіркою її рядків `groupRows` та переліком її старих правил `groupRules`, перевірки правила групи `folders` і ключа запису регістра `registers`:
  * раннер старішого формату не знав би
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 18
+export const PLAN_FORMAT = 19
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -270,13 +270,13 @@ export interface PlanArtifact {
   group: GroupMove | null
   /**
    * Звірка рядків групи (спека промоції §8.2); `null` — групи немає. Виведена
-   * з `group` і бажаного каталогу, кількостей не несе, тож поза `contentHash`.
+   * з `group` і бажаного каталогу, кількостей не несе.
    */
   groupRows: GroupRows | null
   /**
    * Старі правила групи (спека промоції §8.1): перелік, що просить
-   * `remove:<таблиця>`, і підсумок; `null` — групи немає. Перелік входить до
-   * `contentHash`, підсумок — ні: його кількості — факти середовища.
+   * `remove:<таблиця>`, і підсумок; `null` — групи немає. Кількості підсумку —
+   * факти середовища.
    */
   groupRules: GroupRules | null
   /**
@@ -286,12 +286,6 @@ export interface PlanArtifact {
    */
   hostCompatibility: HostCompatibility
   resultCatalog: CatalogModel
-  /**
-   * Хеш змісту плану (`planContentHash`): до нього прив'язана згода, дана на
-   * копії бази (спека промоції §8.3). Під `planHash`, що далі охороняє
-   * застосування саме до цієї цілі.
-   */
-  contentHash: string
   planHash: string
 }
 
@@ -904,7 +898,6 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   resultCatalog: z
     .record(z.string(), z.unknown())
     .transform((catalog) => catalog as unknown as CatalogModel),
-  contentHash: hashSchema,
   planHash: hashSchema,
 })
 
@@ -916,37 +909,12 @@ export function isAllowedSetting(s: EngineSetting): boolean {
   )
 }
 
-/** Артефакт без хешів: обидва рахує `stampPlan`. */
-export type PlanDraft = Omit<PlanArtifact, "contentHash" | "planHash">
-
-/**
- * Хеш змісту (спека промоції §8.3) — hex SHA-256 канонічної форми складників,
- * які людина погоджує: перехід групи, перелік її старих правил, що зникають, і
- * кроки. З кроку — лише походження й SQL: решта полів несе факти бази
- * (кількість `NULL`, живі тригери), а вони на копії й на цілі різні.
- */
-function planContentHash({
-  group,
-  groupRules,
-  steps,
-}: {
-  group: GroupMove | null
-  groupRules: GroupRules | null
-  steps: readonly Pick<PlanStep, "origin" | "sql">[]
-}): Promise<string> {
-  return sha256Hex(
-    canonicalize({
-      group,
-      lostRules: groupRules?.lost ?? null,
-      steps: steps.map(({ origin, sql }) => ({ origin, sql })),
-    })
-  )
-}
+/** Артефакт без хешу: його рахує `stampPlan`. */
+export type PlanDraft = Omit<PlanArtifact, "planHash">
 
 /** `planHash` — hex SHA-256 канонічної форми артефакту без самого хешу. */
 export async function stampPlan(draft: PlanDraft): Promise<PlanArtifact> {
-  const content = { ...draft, contentHash: await planContentHash(draft) }
-  return { ...content, planHash: await sha256Hex(canonicalize(content)) }
+  return { ...draft, planHash: await sha256Hex(canonicalize(draft)) }
 }
 
 export async function verifyPlanHash(artifact: PlanArtifact): Promise<boolean> {

@@ -1132,12 +1132,12 @@ it("asks for every old rule that goes, once, and applies only with that consent"
       },
     ])
 
-    // Правило оголошено у виді: рядок зник, а зі змістом змінився й хеш
+    // Правило оголошено у виді: рядок зник, а згода на перший план не чинна
     const kept = fromFile(await planGroup(url, declared, consentGroup))
     expect(names(kept.groupRules!.lost)).toEqual(
       names(lost).filter((n) => !/code/.test(n))
     )
-    expect(kept.contentHash).not.toBe(artifact.contentHash)
+    expect(kept.planHash).not.toBe(artifact.planHash)
 
     const report = reportOf(artifact, await rehearseGroup(url, artifact, after))
     const given = artifact.requiredPermissions
