@@ -69,15 +69,22 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
   const drag = useRef<Drag | undefined>(undefined)
   const variable = columnVariable(name)
 
-  /** Ширина клітинки шапки: токен і розтягування в px знає лише розмітка. */
+  /** Показана ширина: токен і межу закріпленої колонки в px знає лише розмітка. */
   const measured = () => node.current?.parentElement?.offsetWidth ?? 0
   const say = (value: number | string | null) => {
     if (value === null) node.current?.removeAttribute("aria-valuenow")
     else node.current?.setAttribute("aria-valuenow", String(value))
   }
-  const write = (target: HTMLElement, next: number) => {
+  /** Пише змінну й каже, що з неї показано: закріплена колонка має межу. */
+  const write = (target: HTMLElement, next: number): number => {
     target.style.setProperty(variable, `${next}px`)
-    say(next)
+    const shown = measured()
+    say(shown)
+    return shown
+  }
+  const put = (target: HTMLElement, previous: string) => {
+    if (previous === "") target.style.removeProperty(variable)
+    else target.style.setProperty(variable, previous)
   }
   const finish = (): Drag | undefined => {
     const current = drag.current
@@ -88,8 +95,7 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
     return current
   }
   const restore = ({ holder: target, previous, previousNow }: Drag) => {
-    if (previous === "") target.style.removeProperty(variable)
-    else target.style.setProperty(variable, previous)
+    put(target, previous)
     say(previousNow)
   }
   const abort = () => {
@@ -100,7 +106,7 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
     clamp(startWidth + x - startX)
 
   // Схована шапка вузького вигляду ширини не має, і нуль був би неправдою.
-  useLayoutEffect(() => say(width ?? (measured() || null)), [width])
+  useLayoutEffect(() => say(measured() || (width ?? null)), [width])
 
   // Зникнення посеред руху — теж обрив: слухач вікна, кадр і клас body пережили б ручку.
   const leave = useRef(abort)
@@ -169,11 +175,12 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
   const onPointerUp = (event: PointerEvent) => {
     if (drag.current?.pointer !== event.pointerId) return
     const current = finish()!
-    const next = widthAt(current, event.clientX)
-    // Нічого не зрушило: токен лишається токеном, і писати нема чого.
-    if (next === current.startWidth) return restore(current)
-    write(current.holder, next)
-    props.onRelease(next)
+    const shown = write(current.holder, widthAt(current, event.clientX))
+    // Нічого не зрушило: токен лишається токеном, а ширина, більша за межу, —
+    // собою. Писати нема чого.
+    if (shown === current.startWidth) return restore(current)
+    write(current.holder, shown)
+    props.onRelease(shown)
   }
 
   const onAbort = (event: PointerEvent) => {
@@ -202,16 +209,18 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
     event.preventDefault()
     const target = holder.current
     if (target === null || drag.current !== undefined) return
-    // Зі змінної, а не з пропса: натиски бувають швидші за перемальовування.
-    const written = /^([\d.]+)px$/.exec(
-      target.style.getPropertyValue(variable)
-    )?.[1]
-    const current = written === undefined ? measured() : Number(written)
+    // З розмітки, а не з пропса: натиски бувають швидші за перемальовування. Не
+    // зі змінної: за межею закріпленої колонки перші натиски були б порожні.
+    const current = measured()
     const step = event.shiftKey ? BIG_STEP : STEP
     const next = clamp(current + (key === "ArrowLeft" ? -step : step))
     if (next === current) return
-    write(target, next)
-    props.onStep(next)
+    const previous = target.style.getPropertyValue(variable)
+    const shown = write(target, next)
+    // Не зрушило — ширина для більшого екрана лишається.
+    if (shown === current) return put(target, previous)
+    write(target, shown)
+    props.onStep(shown)
   }
 
   return createElement("div", {
@@ -230,6 +239,8 @@ export function ColumnHandle(props: ColumnHandleProps): ReactElement {
     onPointerCancel: onAbort,
     onLostPointerCapture: onAbort,
     onKeyDown,
+    // Межу міняють і без ручки: вікно, меню, перемикач закріплення.
+    onFocus: () => say(measured() || (width ?? null)),
     onClick: stop,
     onDoubleClick(event: SyntheticEvent) {
       event.stopPropagation()

@@ -23,6 +23,7 @@ import { useCatalogEntry } from "../../catalog"
 import { namedColumns } from "../../fields"
 import type { ListChoice } from "../../list/list-choice"
 import type { OfferedColumns } from "../../list/list-columns"
+import type { LookChoice } from "../../list/table-look"
 import { OBJECT } from "../../settings/__tests__/documents.support"
 import { drivenChoice } from "../../settings/__tests__/driven-choice.support"
 import { fillColumns } from "../../settings/__tests__/port.support"
@@ -334,6 +335,33 @@ describe("the choice of a card", () => {
     expect(o.stored()).toStrictEqual([
       kept({ [LINES.id]: { look }, [PARTS.id]: parts }),
     ])
+  })
+
+  it("the look of a section: no empty one in the body, and its defaults leave all the rest", async () => {
+    const mine = { columns: [A], widths: { [A]: 300 } }
+    const parts = { widths: { [B]: 200 }, look: { lines: true } }
+    const o = await mount(kept({ [LINES.id]: mine, [PARTS.id]: parts }))
+    const unset = { stripes: undefined } as unknown as LookChoice
+    await o.doing(() => o.lines().edit!.setLook(unset))
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({ [LINES.id]: mine, [PARTS.id]: parts }),
+    ])
+    expect(o.lines().look.stripes).toBe(true)
+    await o.doing(() => o.lines().edit!.setLook({ stripes: false }))
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({
+        [LINES.id]: { ...mine, look: { stripes: false } },
+        [PARTS.id]: parts,
+      }),
+    ])
+    await o.doing(() => o.lines().edit!.resetLook())
+    await flush()
+    expect(o.stored()).toStrictEqual([
+      kept({ [LINES.id]: mine, [PARTS.id]: parts }),
+    ])
+    expect(o.parts().look.lines).toBe(true)
   })
 
   it("the columns are the same object after a width is written and read again", async () => {

@@ -19,7 +19,7 @@ import { Skeleton } from "../primitives/skeleton"
 import { useReturnFocus } from "../return-focus"
 import { fitColumnWidths, textMeasure } from "./column-fit"
 import { ColumnHandle } from "./column-handle"
-import { columnVariables, rowWidth } from "./column-width"
+import { columnVariables, columnWidth, rowWidth } from "./column-width"
 import {
   areaHeight,
   LIST_HEIGHT,
@@ -33,6 +33,15 @@ import {
   type ListChoice,
   type SaveTime,
 } from "./list-choice"
+import {
+  LIST_LOOK,
+  LIST_EDGE,
+  PINNED,
+  firstWidth,
+  lookAttributes,
+  markMoved,
+  type TableLook,
+} from "./table-look"
 import { SortButton, ariaSort, directionOf } from "./sort-button"
 import { cellProps } from "./table-row"
 import {
@@ -150,6 +159,8 @@ export interface ListTableProps<Row extends VirtualListRow> extends Pick<
    */
   widths?: ColumnWidths | undefined
   setWidths?: ListChoice["setWidths"] | undefined
+  /** The look of the table; without it — the usual one of a list. */
+  look?: TableLook | undefined
   /** What a cell shows, as text; `""` — nothing, or the row shows no values. */
   textOf(this: void, row: Row, column: FieldColumn): string
   /** What stands before the text in the cells of a column, px. */
@@ -189,7 +200,7 @@ export function ListTable<Row extends VirtualListRow>(
   props: ListTableProps<Row>
 ): ReactElement {
   const { grid, columns, lead, titleOf, order, rows, status, size } = props
-  const { onSort } = props
+  const { onSort, look = LIST_LOOK } = props
   const own = useScreenWidths()
   const { widths = own.widths, setWidths = own.setWidths } = props
 
@@ -201,7 +212,9 @@ export function ListTable<Row extends VirtualListRow>(
       grid.current?.querySelector("[data-scroll], .simetra-list__still") ?? null
     if (now === scroller.current) return
     scroller.current = now
-    if (now !== null) now.scrollLeft = left.current
+    if (now === null) return
+    now.scrollLeft = left.current
+    markMoved(now)
   })
 
   const fitted = (column: FieldColumn): ColumnWidths | undefined => {
@@ -257,7 +270,7 @@ export function ListTable<Row extends VirtualListRow>(
                 key: column.name,
                 role: "columnheader",
                 "data-column": column.name,
-                ...cellProps(column, column === lead),
+                ...cellProps(column, column === lead, column === columns[0]),
                 "aria-sort": ariaSort(direction),
                 // Інакше назва клітинки зібрала б і підпис ручки.
                 "aria-label": title,
@@ -372,8 +385,9 @@ export function ListTable<Row extends VirtualListRow>(
       role: "grid",
       // Прокрутка не спливає, тож ловимо її на шляху вниз.
       onScrollCapture: (event: UIEvent) => {
-        if (event.target === scroller.current)
-          left.current = scroller.current.scrollLeft
+        if (event.target !== scroller.current) return
+        left.current = scroller.current.scrollLeft
+        markMoved(scroller.current)
       },
       "aria-labelledby": props.labelledBy,
       // У DOM лише вікно рядків, тож число каже сітка: `-1`, доки край не
@@ -388,7 +402,24 @@ export function ListTable<Row extends VirtualListRow>(
       // Остання ціль фокусу, коли рядків не лишилось.
       tabIndex: -1,
       className: "simetra-list__grid",
-      style: columnVariables(columns ?? [], widths, lead) as CSSProperties,
+      style: {
+        ...columnVariables(columns ?? [], widths, lead),
+        // За місцем, а не за ознакою головної: першою людина ставить будь-яку.
+        [PINNED]:
+          columns?.[0] &&
+          firstWidth(
+            columnWidth(columns[0], columns[0] === lead),
+            LIST_EDGE,
+            "always"
+          ),
+      } as CSSProperties,
+      ...lookAttributes(look),
+      "data-density":
+        look.dense === undefined
+          ? undefined
+          : look.dense
+            ? "compact"
+            : "comfortable",
       "data-wide": props.hasLines === false ? "" : undefined,
     },
     body

@@ -88,6 +88,17 @@ describe("a saved body", () => {
     })
   })
 
+  it("keeps the stripes a person took off; an older body has no word of them", () => {
+    const view = { ...BODY.look.view, stripes: false }
+    const body = { ...sample, look: { ...BODY.look, view } }
+    expect(BODY.look.view).not.toHaveProperty("stripes")
+    expect(judgeDocumentBody(body)).toEqual({ ok: true })
+    expect(
+      read(undefined, undefined, { ...BODY, look: { ...BODY.look, view } }).look
+        ?.view
+    ).toEqual(view)
+  })
+
   it("of a newer format is told from a damaged one", () => {
     expect(judgeDocumentBody({ ...sample, format: 2 })).toMatchObject({
       reason: "format-unknown",

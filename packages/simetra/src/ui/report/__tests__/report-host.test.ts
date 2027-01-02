@@ -2520,6 +2520,25 @@ describe("the settings window", () => {
     expect(o.variant("Changed").getAttribute("aria-pressed")).toBe("true")
   })
 
+  it("offers the stripes only without colour, while a table of the report has no groups", async () => {
+    const o = await formed()
+    await settle(o)
+    const stripes = () => inWindow().queryByLabelText(en["tableLook.stripes"])
+    await choose("Whole report")
+    await tab("Look")
+    fireEvent.click(inWindow().getByLabelText(/^Without colour/))
+    await later()
+    // Клієнт, а в ньому товар: смуг така таблиця не має
+    expect(stripes()).toBeNull()
+    await removeField("Product")
+    await choose("Whole report")
+    await tab("Look")
+    expect(stripes()).not.toBeNull()
+    fireEvent.click(inWindow().getByLabelText(/^Green/))
+    await later()
+    expect(stripes()).toBeNull()
+  })
+
   it("left with a change it asks; «Leave» changes nothing, «Stay» keeps the copy", async () => {
     const o = await formed()
     await settle(o)

@@ -21,6 +21,7 @@ import { ListBar, ListBars, useListAddress } from "../list/list-bar"
 import type { ListSearch } from "../list/list-address"
 import { useListChoice, type ListChoice } from "../list/list-choice"
 import { NothingFound, useTableFocus } from "../list/list-table"
+import { LIST_LOOK } from "../list/table-look"
 import { useTexts } from "../messages"
 import {
   ChosenDocument,
@@ -164,13 +165,13 @@ function ChosenRegister({
 }): ReactElement {
   const known = useRegisterColumns(props.entry)
   const offered = useMemo(() => ({ available: known, usual: known }), [known])
-  const { columns, edit, problem, widths, setWidths } = useListChoice(
+  const { columns, edit, problem, widths, setWidths, look } = useListChoice(
     offered,
     choice
   )
   return createElement(RegisterScreen, {
     ...props,
-    ...{ known, columns, widths, setWidths },
+    ...{ known, columns, widths, setWidths, look },
     choice: choice.available
       ? { store: choice.object, edit, problem }
       : undefined,
@@ -226,6 +227,8 @@ function RegisterScreen(
     /** The widths by the choice; without them the table keeps its own. */
     widths?: ListChoice["widths"]
     setWidths?: ListChoice["setWidths"]
+    /** The look by the choice; without it the table has the usual one. */
+    look?: ListChoice["look"]
     /** What keeps the choice of columns; without it there is nothing to choose. */
     choice:
       (Pick<ListChoice, "edit" | "problem"> & { store: string }) | undefined
@@ -325,6 +328,7 @@ function RegisterScreen(
     columns: props.columns,
     widths: props.widths,
     setWidths: props.setWidths,
+    look: props.look,
     fit,
     grid,
     labelledBy: titleId,
@@ -392,11 +396,14 @@ function RegisterScreen(
         rowScope: scope ? { kind: scope.kind, value: scope.value } : null,
         store: choice?.store,
         edit: choice?.edit,
+        look: props.look ?? LIST_LOOK,
         problem: choice?.problem,
         name,
         reasonId,
         onFitColumns: () => fit.current?.(),
         grid,
+        // Зміна дати — власний запис історії: відбір вікна його не замінює.
+        entry: date,
         search: hasSlice(entry)
           ? createElement(SliceSwitch, { date, onChange: onSlice })
           : undefined,

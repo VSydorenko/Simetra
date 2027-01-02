@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { ROW_HEIGHT, TABLE_HEAD_HEIGHT } from "../list/geometry"
+import { contrast, themeColors } from "./theme-colors"
 
 /*
  * Межа гарантії: `var(--…)` читається з тексту джерел `src/ui`, тож ловить
@@ -67,10 +68,54 @@ describe("тема", () => {
 
   // Число потрібне серверу й jsdom, де висоти слота ще не прочитати.
   it("оцінка висоти рядка й шапки — висоти з теми", () => {
-    expect(/--spacing-row:\s*(\d+)px/.exec(theme)?.[1]).toBe(String(ROW_HEIGHT))
+    // Звичайна щільність — одна з двох, які має й окрема таблиця.
+    expect(/--spacing-row:\s*([^;]+);/.exec(theme)?.[1]).toBe(
+      "var(--spacing-row-comfortable)"
+    )
+    expect(/--spacing-row-comfortable:\s*(\d+)px/.exec(theme)?.[1]).toBe(
+      String(ROW_HEIGHT)
+    )
     expect(/--spacing-table-head:\s*(\d+)px/.exec(theme)?.[1]).toBe(
       String(TABLE_HEAD_HEIGHT)
     )
+  })
+
+  describe.each(["light", "dark"] as const)("рядок таблиці, %s", (scheme) => {
+    const color = themeColors(theme, scheme)
+    const token = (name: string) => color(`var(--color-${name})`)
+
+    it.each(["row", "row-stripe", "row-hover", "row-selected"])(
+      "текст на тлі «%s» читається",
+      (row) => {
+        for (const text of [
+          ...["text", "text-secondary", "text-tertiary"],
+          ...["tone-red", "tone-amber", "accent"],
+        ])
+          expect(
+            contrast(token(text), token(row)),
+            `${text} on ${row}`
+          ).toBeGreaterThanOrEqual(4.5)
+      }
+    )
+
+    // Між тлом наведення всього застосунку й смугою було 1,01: рядок під
+    // курсором зникав.
+    it("наведення на смузі видно не гірше, ніж саму смугу", () => {
+      const seen = contrast(token("row-stripe"), token("row"))
+      expect(seen).toBeGreaterThan(1.05)
+      expect(contrast(token("row-hover"), token("row-stripe"))).toBeGreaterThan(
+        1.07
+      )
+    })
+
+    it("тло рядка завжди непрозоре: під закріпленою колонкою їде решта", () => {
+      const set = [
+        ...read("styles/styles.css").matchAll(/--color-row:\s*([^;]+);/g),
+      ].map((one) => one[1]!)
+      expect(set).toContain("var(--color-row-selected)")
+      for (const value of ["var(--color-row)", ...set])
+        expect(color(value)[3], value).toBe(1)
+    })
   })
 
   // «Менше руху» має два входи, а CSS не дає одного правила на медіазапит і

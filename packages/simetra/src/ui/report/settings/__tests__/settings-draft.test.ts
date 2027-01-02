@@ -17,9 +17,11 @@ import {
   setPartFilters,
   setPartOrder,
   setParts,
+  setStripes,
   setScreen,
   setStructure,
   setTitle,
+  setView,
   withRule,
   type LookRule,
   type SettingsDraft,
@@ -330,4 +332,13 @@ it("a place is the same only in the same table", () => {
   ).toBe(false)
   expect(hasSamePlace(of(client), of(client), ["parts", 1])).toBe(false)
   expect(hasSamePlace(of(client), of(product), [])).toBe(true)
+})
+
+it("stripes off and on again are the same look, and another palette keeps the choice", () => {
+  const off = setStripes(draft, false)
+  expect(off.look.view).toEqual({ ...draft.look.view, stripes: false })
+  expect(setView(off, { palette: "green" }).look.view.stripes).toBe(false)
+  // Текстом: вигляди рівняють текстом
+  expect(JSON.stringify(setStripes(off, true))).toBe(JSON.stringify(draft))
+  expect(setStripes(off, true).look.view).not.toHaveProperty("stripes")
 })

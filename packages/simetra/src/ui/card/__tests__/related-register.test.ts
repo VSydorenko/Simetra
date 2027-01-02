@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement } from "react"
-import { afterEach, beforeAll, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, expect, it, vi, onTestFinished } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import {
@@ -52,6 +52,7 @@ import { RegisterHost } from "../../register/register-host"
 import { SelectedScopeProvider } from "../../selected-scope"
 import { DeviceSettingsProvider } from "../../settings/device-settings"
 import { CardHost } from "../card-host"
+import { mockShownWidths } from "../../list/__tests__/shown-width.support"
 import { personalDocuments } from "./card-choice.support"
 
 /*
@@ -490,10 +491,11 @@ it("ширина колонки діє без кнопки «Налаштува�
       .panel()
       .querySelector<HTMLElement>('[role="grid"]')!
       .style.getPropertyValue(`--column-width-${head.dataset.column}`)
+  const shown = mockShownWidths()
+  onTestFinished(() => shown.mockRestore())
   fireEvent.keyDown(head.querySelector('[role="separator"]')!, {
     key: "ArrowRight",
     shiftKey: true,
   })
-  // Ширини jsdom не рахує, тож крок — від найменшої.
-  expect(width()).toBe("60px")
+  expect(width()).toBe("240px")
 })

@@ -892,3 +892,36 @@ describe("the menu of a cell", () => {
     expect(marked(bare)).toEqual([])
   })
 })
+
+describe("the stripes", () => {
+  const PLAIN: SheetView = { ...STEPS, palette: "none" }
+  const striped = (o: ReturnType<typeof mount>, key = "0") =>
+    [...o.table(key).querySelectorAll("[data-row-key]")].map((row) =>
+      row.hasAttribute("data-stripe")
+    )
+  const flat = (view: SheetView) => made("0", part([[CLIENT]]), view)
+
+  it("go by the place among the rows; the total has none, also on the top", () => {
+    const o = mount({ parts: [flat(PLAIN)], view: PLAIN })
+    const rows = striped(o).slice(0, -1)
+    expect(rows.length).toBeGreaterThan(1)
+    expect(rows).toEqual(rows.map((_, at) => at % 2 === 1))
+    expect(striped(o).at(-1)).toBe(false)
+    cleanup()
+    const top: SheetView = { ...PLAIN, total: "top" }
+    const other = mount({ parts: [flat(top)], view: top })
+    expect(striped(other)).toEqual([false, ...rows])
+  })
+
+  it("stand only without colour, without groups and until a person takes them off", () => {
+    for (const [one, view] of [
+      [flat(STEPS), STEPS],
+      [flat(PLAIN), { ...PLAIN, stripes: false }],
+      [LIST, PLAIN],
+    ] as const) {
+      const o = mount({ parts: [one], view })
+      expect(striped(o)).not.toContain(true)
+      cleanup()
+    }
+  })
+})

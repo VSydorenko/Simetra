@@ -95,6 +95,7 @@ export interface RegisterTableProps extends Pick<
   | "titleOf"
   | "widths"
   | "setWidths"
+  | "look"
   | "fit"
   | "order"
   | "onSort"
@@ -257,6 +258,7 @@ export function RegisterTable(props: RegisterTableProps): ReactElement {
     titleOf: props.titleOf,
     widths: props.widths,
     setWidths: props.setWidths,
+    look: props.look,
     textOf: (row, column) => cellText(row, column, cellOf(row)(column)),
     fit: props.fit,
     order: props.order,

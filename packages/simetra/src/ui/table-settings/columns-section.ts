@@ -131,6 +131,7 @@ export function ColumnsSection(
     "div",
     { ref: root, className: "simetra-table-settings__columns" },
     createElement(FieldList, {
+      region: "all-fields",
       fields: available.map((column) => {
         const on = isShown(column.name)
         return {

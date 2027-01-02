@@ -77,6 +77,16 @@ describe("ширина колонки", () => {
     expect(variables(sum)).toEqual(["var(--spacing-column-number)"])
   })
 
+  it("ширину чисел теж може дати таблиця, решти вона не міняє", () => {
+    const own = { numberWidth: "var(--own)" }
+    expect(Object.values(columnVariables([sum], {}, undefined, own))).toEqual([
+      "var(--own)",
+    ])
+    expect(Object.values(columnVariables([title], {}, undefined, own))).toEqual(
+      ["var(--spacing-column-text)"]
+    )
+  })
+
   it("посилання не в головній колонці лишається звичайним", () => {
     expect(columnWidth(good)).toBe(
       "var(--column-width-good, var(--spacing-column-text))"
@@ -119,9 +129,9 @@ describe("ширина колонки", () => {
     expect(columnVariable("/a")).not.toBe(columnVariable("\u02fa"))
   })
 
-  it("рядок — сума тих самих змінних", () => {
+  it("рядок — сума тих самих ширин: перша має межу й тут", () => {
     expect(rowWidth([title, sum], false, title)).toBe(
-      "calc(var(--column-width-title, var(--spacing-column-lead)) + var(--column-width-sum, var(--spacing-column-number)) + 1 * var(--spacing-column-gap) + 2 * var(--spacing-page-x))"
+      "calc(min(var(--column-width-title, var(--spacing-column-lead)), var(--spacing-table-cap) - var(--spacing-page-x)) + var(--column-width-sum, var(--spacing-column-number)) + 1 * var(--spacing-column-gap) + 2 * var(--spacing-page-x))"
     )
   })
 })

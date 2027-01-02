@@ -35,6 +35,8 @@ import { LIST_HEIGHT, ROW_HEIGHT } from "../../list/geometry"
 import { NavigationProvider } from "../../navigation"
 import type { RegisterSearch } from "../register-address"
 import { RegisterHost } from "../register-host"
+import { OBJECT } from "../../settings/__tests__/documents.support"
+import { at } from "../../settings/__tests__/port.support"
 import { stubLayout } from "./record.support"
 import { DOC_PRICES, PRICES, SALES, STOCK } from "./registers.support"
 
@@ -91,8 +93,13 @@ async function opened(
   const holder = createRuntimeHolder(runtime)
   /** Адреса, новіша за показану: її дістає кожна зміна. */
   let latest: RegisterSearch = {}
-  const onSearch = (change: (latest: RegisterSearch) => RegisterSearch) => {
+  const replaced: boolean[] = []
+  const onSearch = (
+    change: (latest: RegisterSearch) => RegisterSearch,
+    { replace }: { replace: boolean }
+  ) => {
     latest = change(latest)
+    replaced.push(replace)
   }
   const ui = (search?: RegisterSearch) =>
     createElement(
@@ -116,6 +123,7 @@ async function opened(
   return {
     ...{ fake, runtime, container, openCard },
     latest: () => latest,
+    replaced,
     show: async (search: RegisterSearch) => {
       latest = search
       rerender(ui(search))
@@ -402,6 +410,36 @@ it("вузька таблиця лишає шапку, коли двох лін�
   expect(await wide(PRICES_NAME)).toBe(false)
 })
 
+it("вигляд регістра — вибір людини поверх типового: закріплено першу колонку", async () => {
+  const look = async (chosen?: object) => {
+    const { container } = await opened(
+      STOCK_NAME,
+      (fake) => {
+        if (chosen === undefined) return
+        fake.insert(OBJECT, {
+          ...{ ref: key(500), description: "look", sharing: "personal" },
+          ...{ documentKind: "listVariant", target: STOCK.id },
+          ...{ createdAt: at(1), updatedAt: at(1) },
+          deletionMark: false,
+          body: { kind: "listVariant", format: 3, look: chosen },
+        })
+      },
+      [await personalDocuments()]
+    )
+    const grid = container.querySelector("[role=grid]")!
+    return ["stripes", "lines", "pinned", "density"].map((name) =>
+      grid.getAttribute(`data-${name}`)
+    )
+  }
+  expect(await look()).toEqual([null, null, "", null])
+  expect(await look({ stripes: true, pinned: false, dense: true })).toEqual([
+    "",
+    null,
+    null,
+    "compact",
+  ])
+})
+
 it("ширину регістра тягнуть за ручку, а підбір міряє й назву документа", async () => {
   const measured: string[] = []
   const canvas = vi
@@ -437,4 +475,32 @@ it("ширину регістра тягнуть за ручку, а підбі�
   })
   expect(heads.length).toBeGreaterThan(3)
   canvas.mockRestore()
+})
+
+it("відбір регістра у вікні: перша зміна — запис історії, далі заміна, а після іншої дати — знову запис", async () => {
+  const screen = await opened(PRICES_NAME, () => {})
+  await screen.show({ at: "2026-12-01", filter: { price: { from: "1" } } })
+  fireEvent.click(
+    screen.container.querySelector('[data-filter="price"] button')!
+  )
+  await settleFocus()
+  const type = async (value: string) => {
+    const from = document.querySelector(
+      '[data-condition="price"] .simetra-filter-card__value input'
+    )!
+    fireEvent.change(from, { target: { value } })
+    fireEvent.keyDown(from, { key: "Enter" })
+    await screen.show(screen.latest())
+  }
+  await type("2")
+  await type("3")
+  expect(screen.latest()).toEqual({
+    at: "2026-12-01",
+    filter: { price: { from: "3" } },
+  })
+  expect(screen.replaced).toEqual([false, true])
+  await screen.show({ ...screen.latest(), at: "2026-12-05" })
+  await type("4")
+  expect(screen.replaced).toEqual([false, true, false])
+  expect(screen.latest().at).toBe("2026-12-05")
 })
