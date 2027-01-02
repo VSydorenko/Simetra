@@ -6,9 +6,9 @@ import { formOf } from "./sql/definer-reads"
 import { identityKey, unquoteIdent } from "./sql/identity"
 import type { SqlParser } from "./sql/parse"
 import type { PlpgsqlParser } from "./sql/plpgsql"
-import { reachedPaths } from "./sql/reads"
+import { reachedPaths, relationReads } from "./sql/reads"
 import { rewriteFunction } from "./sql/rewrite/function"
-import type { RenameMap } from "./sql/rewrite/renames"
+import type { RenameMap, TableRename } from "./sql/rewrite/renames"
 import { rewriteStatementText } from "./sql/rewrite/statement"
 import type { SqlUnit, VerbatimUnit } from "./sql/units"
 
@@ -24,8 +24,18 @@ export interface DeferredDependent {
   space: "function" | "relation"
   schema: string
   name: string
+  /** Лише функція: ключ підпису (`catalogSignatureKey`). */
+  key?: string
   table: string
   column: string
+}
+
+/** Об'єкт, право на який питають: `key` — ключ ідентичності одиниці. */
+export interface DeferredObject {
+  space: DeferredDependent["space"]
+  schema: string
+  name: string
+  key: string
 }
 
 /** Місце, де текст застосунку торкається відкладеного. */
@@ -77,11 +87,7 @@ export function deferredExposure(p: {
   model: Pick<CompiledModel, "sqlUnits" | "objects" | "physical" | "project">
   deferred: readonly DeferredColumnsOfTable[]
   /** Отримувачі права на об'єкт бажаної тіні, крім власника й ролей платформи. */
-  readers: (
-    space: DeferredDependent["space"],
-    schema: string,
-    name: string
-  ) => readonly string[]
+  readers: (object: DeferredObject) => readonly string[]
   dependents: readonly DeferredDependent[]
   parse: SqlParser
   plpgsql: PlpgsqlParser
@@ -93,12 +99,12 @@ export function deferredExposure(p: {
     line: u.line ?? 0,
   }))
   const own = units.filter((u) => u.file !== "")
-  const direct = directReaders({ ...p, own })
+  const direct = directReaders({ ...p, own, units })
   const exposed: DeferredExposure[] = []
   const named = new Set<string>()
   for (const unit of own) {
     if (formOf(unit, units, new Set()) === undefined) continue
-    const roles = p.readers(spaceOf(unit), unit.schema, unit.name)
+    const roles = p.readers(objectOf(unit))
     if (roles.length === 0) continue
     const reached = [
       { unit, path: [unit] },
@@ -129,10 +135,18 @@ export function deferredExposure(p: {
 const spaceOf = (unit: Pick<SqlUnit, "class">): DeferredDependent["space"] =>
   VIEWS.has(unit.class) ? "relation" : "function"
 
+const objectOf = (unit: VerbatimUnit): DeferredObject => ({
+  space: spaceOf(unit),
+  schema: unit.schema,
+  name: unit.name,
+  key: identityKey(unit.identity),
+})
+
 /** Одиниці, що торкаються відкладеного самі: за текстом чи за `pg_depend`. */
 function directReaders(p: {
   model: Pick<CompiledModel, "objects" | "physical" | "project">
   own: readonly VerbatimUnit[]
+  units: readonly VerbatimUnit[]
   deferred: readonly DeferredColumnsOfTable[]
   dependents: readonly DeferredDependent[]
   parse: SqlParser
@@ -168,6 +182,9 @@ function directReaders(p: {
   }
   const names = new Set(p.deferred.flatMap((d) => d.columns))
   const bound = bindings(p.model, p.own, parse)
+  // Підпис, якого серед одиниць немає (тип розширення пишеться інакше), до
+  // одного перевантаження не зводиться: тоді залежність — кожного з цим ім'ям
+  const keys = new Set(p.units.map((u) => identityKey(u.identity)))
   const found = new Map<string, DeferredReader>()
   for (const unit of p.own) {
     const body = BODIES.has(unit.class)
@@ -193,18 +210,18 @@ function directReaders(p: {
       (d) =>
         d.space === spaceOf(unit) &&
         d.schema === unit.schema &&
-        d.name === unit.name
+        d.name === unit.name &&
+        (d.key === undefined ||
+          !keys.has(d.key) ||
+          d.key === identityKey(unit.identity))
     )
     if (places.length === 0 && depends.length > 0)
       places.push({ file: unit.file, line: unit.line, what: "column" })
     if (places.length === 0) continue
-    const touched = p.deferred.filter(
-      (d) =>
-        unit.sql.includes(d.table) ||
-        depends.some((x) => x.schema === d.schema && x.table === d.table) ||
-        tables?.some((t) => t.schema === d.schema && t.name === d.table) ===
-          true
-    )
+    const touched = touchedTables([...rows, ...problems], depends, {
+      ...p,
+      unit,
+    })
     found.set(unit.identity, {
       object: identityKey(unit.identity),
       places: [
@@ -221,9 +238,44 @@ function directReaders(p: {
   return found
 }
 
+/**
+ * Таблиці, чий перелік колонок дати до місць: з самих знахідок і залежностей, а
+ * для місця, де розбір таблиці не назвав, — з відношень одиниці. Не назвало
+ * нічого — усі: без переліку порада не мала б що вставити.
+ */
+function touchedTables(
+  found: readonly At[],
+  depends: readonly DeferredDependent[],
+  p: {
+    unit: VerbatimUnit
+    units: readonly VerbatimUnit[]
+    deferred: readonly DeferredColumnsOfTable[]
+    parse: SqlParser
+    plpgsql: PlpgsqlParser
+  }
+): readonly DeferredColumnsOfTable[] {
+  const reads = found.some((x) => (x.tables ?? []).length === 0)
+    ? relationReads(p.unit, p.units, p.parse, p.plpgsql)
+    : []
+  const touched = p.deferred.filter(
+    (d) =>
+      found.some((x) =>
+        x.tables?.some((t) => t.schema === d.schema && t.from === d.table)
+      ) ||
+      depends.some((x) => x.schema === d.schema && x.table === d.table) ||
+      reads.some(
+        (r) =>
+          r.name === d.table &&
+          (r.schema === undefined || r.schema === d.schema)
+      )
+  )
+  return touched.length > 0 ? touched : p.deferred
+}
+
 interface At {
   line: number
   column: number
+  tables?: readonly TableRename[]
 }
 
 function functionFindings(
@@ -254,9 +306,13 @@ function viewFindings(
     records: new Map(),
     labels: [],
   })
-  const at = ({ offset }: { offset: number }): At => {
-    const before = unit.sql.slice(0, offset).split("\n")
-    return { line: before.length, column: before.at(-1)!.length + 1 }
+  const at = (x: { offset: number; tables?: At["tables"] }): At => {
+    const before = unit.sql.slice(0, x.offset).split("\n")
+    return {
+      line: before.length,
+      column: before.at(-1)!.length + 1,
+      ...(x.tables === undefined ? {} : { tables: x.tables }),
+    }
   }
   return { problems: r.problems.map(at), rows: r.contractChanges.map(at) }
 }

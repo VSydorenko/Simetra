@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import type { PhysicalTable } from "simetra/model"
 import { deferredExposure, type DeferredDependent } from "../deferred-exposure"
+import { catalogSignatureKey, identityKey } from "../sql/identity"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { readSqlUnits } from "../sql/units"
@@ -24,7 +25,11 @@ const table = (name: string, columns: string[]) =>
     name,
     columns: columns.map((c) => ({ name: c, type: "text", notNull: false })),
   }) as unknown as PhysicalTable
-const TABLES = [table("notice", ["id", "Title"]), table("plain", ["id"])]
+const TABLES = [
+  table("notice", ["id", "Title"]),
+  table("plain", ["id"]),
+  table("lines", ["id"]),
+]
 const DEFERRED = [
   { schema: "app", table: "notice", columns: ["simetra_old_secret"] },
 ]
@@ -34,6 +39,7 @@ function judge(
   o: {
     /** Кому відкрито об'єкт за ім'ям; решта закрита. */
     open?: Record<string, string[]>
+    readers?: Parameters<typeof deferredExposure>[0]["readers"]
     dependents?: DeferredDependent[]
     deferred?: typeof DEFERRED
     /** Одиниці платформи: без файлу. */
@@ -62,7 +68,7 @@ function judge(
       project: project() as never,
     },
     deferred: o.deferred ?? DEFERRED,
-    readers: (_space, _schema, name) => open[name] ?? [],
+    readers: o.readers ?? (({ name }) => open[name] ?? []),
     dependents: o.dependents ?? [],
     parse,
     plpgsql,
@@ -96,6 +102,100 @@ describe("deferredExposure: what touches a deferred column", () => {
       ),
       "row",
     ],
+    ...[
+      "app.notice n, jsonb_each('{}'::jsonb) e",
+      "app.notice n CROSS JOIN LATERAL jsonb_array_elements('[]'::jsonb) e",
+      "app.notice n, app.other() e",
+      "app.notice n, app.low e",
+      "app.notice n, auth.users e",
+      "app.plain p, auth.users e, app.notice n",
+    ].map(
+      (from) =>
+        [
+          `a whole row value from ${from}`,
+          sqlFn(`SELECT to_jsonb(n)::text FROM ${from}`),
+          "row",
+        ] as const
+    ),
+    [
+      "a whole row value next to a CTE with unknown columns",
+      sqlFn(
+        "WITH e AS (SELECT * FROM jsonb_each('{}'::jsonb) e) SELECT to_jsonb(n)::text FROM app.notice n, e"
+      ),
+      "row",
+    ],
+    [
+      "a whole row value under an unknown outer source",
+      sqlFn(
+        "SELECT (SELECT to_jsonb(n)::text FROM app.notice n LIMIT 1) FROM jsonb_each('{}'::jsonb) e"
+      ),
+      "row",
+    ],
+    [
+      "a whole row value of the outer query",
+      sqlFn(
+        "SELECT (SELECT to_jsonb(n)::text FROM jsonb_each('{}'::jsonb) e) FROM app.notice n"
+      ),
+      "row",
+    ],
+    [
+      "a whole row value by the table name",
+      sqlFn(
+        "SELECT to_jsonb(notice)::text FROM app.notice, jsonb_each('{}'::jsonb) e"
+      ),
+      "row",
+    ],
+    [
+      "a whole row value of a join alias",
+      sqlFn(
+        "SELECT to_jsonb(j)::text FROM (jsonb_each('{}'::jsonb) e CROSS JOIN app.notice n) j"
+      ),
+      "row",
+    ],
+    [
+      "a whole row value in RETURN",
+      plFn(
+        "RETURN (SELECT to_jsonb(n)::text FROM app.notice n, jsonb_each('{}'::jsonb) e);"
+      ),
+      "row",
+    ],
+    [
+      "a record of the table next to an unknown source",
+      plFn(
+        "RETURN (SELECT to_jsonb(r)::text FROM jsonb_each('{}'::jsonb) e);",
+        "r app.notice%ROWTYPE;"
+      ),
+      "row",
+    ],
+    [
+      "a view with a whole row value next to an unknown source",
+      view(
+        "SELECT to_jsonb(n) AS n FROM app.notice n, jsonb_each('{}'::jsonb) e"
+      ),
+      "row",
+    ],
+    ...["INTERSECT", "EXCEPT", "UNION"].map(
+      (op) =>
+        [
+          `a star that ${op} compares under EXISTS`,
+          sqlFn(
+            `SELECT 'x' WHERE EXISTS (SELECT * FROM app.notice ${op} SELECT '1', '2', '3')`
+          ),
+          "row",
+        ] as const
+    ),
+    [
+      "a star that INTERSECT compares under PERFORM",
+      plFn(
+        "PERFORM * FROM app.notice INTERSECT SELECT '1', '2', '3'; RETURN FOUND::text;"
+      ),
+      "row",
+    ],
+    [
+      "a table whose path a separate ALTER FUNCTION sets",
+      `${sqlFn("SELECT to_jsonb(n)::text FROM notice n")} ALTER FUNCTION app.f() SET search_path = app;`,
+      "unproven",
+    ],
     [
       "a whole row value",
       sqlFn("SELECT to_jsonb(n)::text FROM app.notice n"),
@@ -103,7 +203,7 @@ describe("deferredExposure: what touches a deferred column", () => {
     ],
     [
       "the row type in RETURNS",
-      sqlFn("SELECT * FROM app.notice", "SETOF app.notice"),
+      `CREATE FUNCTION app.f() RETURNS SETOF app.notice LANGUAGE plpgsql ${DEFINER} AS $$ BEGIN RETURN; END $$;`,
       "row",
     ],
     [
@@ -211,6 +311,12 @@ describe("deferredExposure: what touches a deferred column", () => {
       view("WITH n AS (SELECT id FROM app.notice) SELECT id FROM n"),
     ],
     [
+      "EXISTS over UNION ALL",
+      sqlFn(
+        "SELECT 'x' WHERE EXISTS (SELECT * FROM app.notice UNION ALL SELECT '1', '2', '3')"
+      ),
+    ],
+    [
       "a star over another table",
       sqlFn("SELECT p::text FROM (SELECT * FROM app.plain) p"),
     ],
@@ -254,10 +360,93 @@ describe("deferredExposure: what touches a deferred column", () => {
     expect(whats(r)).toEqual(["column"])
   })
 
+  it("ties a dependency to the overload, or to every one when none matches", () => {
+    const two = `CREATE FUNCTION app.f(x uuid) RETURNS text LANGUAGE sql ${DEFINER} AS $$ SELECT 'a' $$;
+      CREATE FUNCTION app.f(x text) RETURNS text LANGUAGE sql ${DEFINER} AS $$ SELECT 'b' $$;`
+    const on = (key: string) =>
+      refused(
+        judge(two, {
+          dependents: [
+            {
+              space: "function",
+              schema: "app",
+              name: "f",
+              key,
+              table: "notice",
+              column: "simetra_old_secret",
+            },
+          ],
+        })
+      ).sort()
+    expect(on("app.f(text)")).toEqual(["app.f(text)"])
+    expect(on("app.f(extensions.citext)")).toEqual([
+      "app.f(text)",
+      "app.f(uuid)",
+    ])
+  })
+
+  it("reads a signature of the catalog as the key of its unit", () => {
+    const sql = `CREATE FUNCTION app."F"(x varchar(10), y int[], z timestamptz, s app."State", n numeric(5, 2)) RETURNS text LANGUAGE sql ${DEFINER} AS $$ SELECT 'a' $$;`
+    const r = readSqlUnits(
+      [{ file: FILE, text: sql, schema: "app" }],
+      parse,
+      []
+    )
+    expect(
+      catalogSignatureKey(
+        'app."F"(character varying,integer[],timestamp with time zone,app."State",numeric)',
+        parse
+      )
+    ).toBe(identityKey(r.units[0]!.identity))
+  })
+
+  it.each([
+    ["app.f(uuid)", "app.f(text)"],
+    ["app.f(text)", "app.f(uuid)"],
+  ])("open %s does not open %s", (open, closed) => {
+    const body = `RETURNS text LANGUAGE sql ${DEFINER} AS $$ SELECT to_jsonb(n)::text FROM app.notice n $$;`
+    const r = judge(
+      `CREATE FUNCTION app.f(x uuid) ${body} CREATE FUNCTION app.f(x text) ${body}`,
+      { readers: ({ key }) => (key === open ? ["PUBLIC"] : []) }
+    )
+    expect([refused(r), r.others.map((o) => o.object)]).toEqual([
+      [open],
+      [closed],
+    ])
+  })
+
+  it.each([
+    ["an upper-case name", "SELECT N::text FROM APP.NOTICE N"],
+    ["a name with escapes", 'SELECT n::text FROM app.U&"n\\006ftice" n'],
+    [
+      "another table in a comment",
+      "SELECT n::text FROM app.notice n -- lines\n",
+    ],
+    ["a table without a schema", "SELECT id FROM notice"],
+  ])("gives only the columns of the table for %s", (_name, body) => {
+    const r = judge(sqlFn(body), {
+      deferred: [
+        ...DEFERRED,
+        { schema: "app", table: "lines", columns: ["simetra_old_x"] },
+      ],
+    })
+    expect(r.exposed[0]!.reached[0]!.tables).toEqual([
+      { table: "app.notice", columns: 'id, "Title"' },
+    ])
+  })
+
+  it("gives the columns of every table where the place names none", () => {
+    const r = judge(plFn("EXECUTE 'SELECT 1' || ''; RETURN '';"))
+    expect(r.exposed[0]!.reached[0]!.tables).toHaveLength(1)
+  })
+
   it("asks nothing without deferred columns", () => {
     expect(
       judge(sqlFn("SELECT to_jsonb(n)::text FROM app.notice n"), {
         deferred: [],
+        readers: () => {
+          throw new Error("asked")
+        },
       })
     ).toEqual({ exposed: [], others: [] })
   })

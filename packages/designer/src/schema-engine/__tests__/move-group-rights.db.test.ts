@@ -270,6 +270,13 @@ CREATE FUNCTION public.notice_atomic() RETURNS SETOF text ${DEFINER}
 BEGIN ATOMIC SELECT simetra_old_secret FROM public.notice; END;
 REVOKE EXECUTE ON FUNCTION public.notice_atomic() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.notice_atomic() TO ${EXTERNAL};`
+/** Без жодного гранту функцію кличе `PUBLIC`; закрите перевантаження її не закриває. */
+const BARE = `CREATE FUNCTION public.notice_bare(x uuid) RETURNS SETOF text ${DEFINER}
+AS $$ SELECT pg_catalog.to_jsonb(n)::text FROM public.notice n, pg_catalog.jsonb_each('{}'::jsonb) e $$;
+CREATE FUNCTION public.notice_bare(x text) RETURNS SETOF text ${DEFINER}
+AS $$ SELECT pg_catalog.to_jsonb(n)::text FROM public.notice n $$;
+REVOKE EXECUTE ON FUNCTION public.notice_bare(text) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.notice_bare(uuid) FROM PUBLIC;`
 /** Те саме право й форма, а старого значення немає; остання — без грантів. */
 const HONEST = `CREATE FUNCTION public.notice_count() RETURNS bigint ${DEFINER}
 AS $$ SELECT count(*) FROM public.notice WHERE EXISTS (SELECT * FROM public.notice_lines) $$;
@@ -591,6 +598,38 @@ it("old values stay closed after a real move, a second group and an ordinary cha
         places: "public.notice_private: sql/public/honest.sql:7 whole row",
       })
 
+      // Компілятор не пускає відкритої `PUBLIC` definer-функції без декларації, а
+      // база її мати може: тут відкликання прибрано вже з моделі
+      const shut = await modelOf(
+        await acceptDebt(withSql(latest, { "sql/public/bare.sql": BARE }))
+      )
+      const revoke =
+        "grant:revoke:function:public.notice_bare(uuid):public:execute"
+      const bare = {
+        ...shut,
+        sqlUnits: shut.sqlUnits.filter((x) => x.identity !== revoke),
+        creationOrder: shut.creationOrder.filter(
+          (x) => x.type !== "unit" || x.identity !== revoke
+        ),
+      }
+      expect(bare.sqlUnits).toHaveLength(shut.sqlUnits.length - 1)
+      expect(
+        (await plan(url, bare)).diagnostics
+          .filter((d) => d.code.startsWith("plan.deferred"))
+          .map(({ code, params }) => [
+            code,
+            params!.object ?? params!.places,
+            params!.roles,
+          ])
+      ).toEqual([
+        ["plan.deferred-exposed", "public.notice_bare(uuid)", "PUBLIC"],
+        [
+          "plan.deferred-read",
+          "public.notice_bare(text): sql/public/bare.sql:4 whole row",
+          undefined,
+        ],
+      ])
+
       // Без сторожа витік справжній: кожна роль читає старе значення
       const leaking = await modelOf(
         await acceptDebt(
@@ -613,8 +652,13 @@ it("old values stay closed after a real move, a second group and an ordinary cha
       expect(dependents).toHaveLength(2)
       expect(dependents).toEqual(
         expect.arrayContaining([
-          { space: "relation", name: "notice_star", ...on },
-          { space: "function", name: "notice_atomic", ...on },
+          { space: "relation", name: "notice_star", signature: null, ...on },
+          {
+            space: "function",
+            name: "notice_atomic",
+            signature: "public.notice_atomic()",
+            ...on,
+          },
         ])
       )
       expect((await applyGroup(url, blind, leaking)).status).toBe("committed")

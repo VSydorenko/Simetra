@@ -1,8 +1,10 @@
 import {
+  catalogSignatureKey,
   deferredExposure,
   loadPlpgsqlParser,
   type CompiledModel,
   type DeferredDependent,
+  type DeferredObject,
   type DeferredReader,
   type SqlParser,
 } from "simetra/compiler"
@@ -19,27 +21,32 @@ import type { ApplyTransaction } from "./port"
  * колонку не дає, тож тексти судить компілятор.
  */
 const DEPENDENTS_SQL = `
-  select distinct x.space, x.schema, x.name, t.relname::text as "table", a.attname::text as "column"
+  select distinct x.space, x.schema, x.name, x.signature, t.relname::text as "table", a.attname::text as "column"
   from json_to_recordset($1::json) as held(schema text, name text, col text)
   join pg_namespace s on s.nspname = held.schema
   join pg_class t on t.relnamespace = s.oid and t.relname = held.name
   join pg_attribute a on a.attrelid = t.oid and a.attname = held.col
   join pg_depend d on d.refclassid = 'pg_class'::regclass and d.refobjid = t.oid and d.refobjsubid = a.attnum
   join lateral (
-    select 'relation' as space, vn.nspname::text as schema, v.relname::text as name
+    select 'relation' as space, vn.nspname::text as schema, v.relname::text as name, null::text as signature
     from pg_rewrite r join pg_class v on v.oid = r.ev_class join pg_namespace vn on vn.oid = v.relnamespace
     where d.classid = 'pg_rewrite'::regclass and r.oid = d.objid
     union all
-    select 'function', fn.nspname::text, f.proname::text
+    select 'function', fn.nspname::text, f.proname::text, f.oid::regprocedure::text
     from pg_proc f join pg_namespace fn on fn.oid = f.pronamespace
     where d.classid = 'pg_proc'::regclass and f.oid = d.objid
   ) x on true`
+
+/** Рядок каталогу: підпис — `regprocedure`, у подання його немає. */
+export type DeferredDependentRow = Omit<DeferredDependent, "key"> & {
+  signature: string | null
+}
 
 /** Хто в бажаній тіні прив'язаний до відкладених колонок; без них — без запиту. */
 export async function readDeferredDependents(
   tx: ApplyTransaction,
   deferred: readonly DeferredTableColumn[]
-): Promise<DeferredDependent[]> {
+): Promise<DeferredDependentRow[]> {
   if (deferred.length === 0) return []
   const rows = await inCatalogPath(tx, DEPENDENTS_SQL, [
     JSON.stringify(
@@ -50,7 +57,7 @@ export async function readDeferredDependents(
       }))
     ),
   ])
-  return rows as unknown as DeferredDependent[]
+  return rows as unknown as DeferredDependentRow[]
 }
 
 const CLOSED_ROLES: ReadonlySet<string> = new Set([
@@ -60,19 +67,17 @@ const CLOSED_ROLES: ReadonlySet<string> = new Set([
 
 /**
  * Отримувачі `EXECUTE` чи `SELECT`, зокрема на колонку подання, крім власника й
- * ролей платформи; членства в ролях не рахуємо. Право зіставляється за іменем, з
- * усіма перевантаженнями, а об'єкт, якого серед прав немає, — відкритий: зайва
- * відмова безпечна, пропуск — ні.
+ * ролей платформи; членства в ролях не рахуємо. Право функції — за її підписом.
+ * Підпис, якого серед прав немає (тип розширення база пише зі схемою, а файл може
+ * й без неї), до одного перевантаження не зводиться: тоді — отримувачі всіх із
+ * цим ім'ям, а коли немає й імені, об'єкт відкритий. Зайва відмова безпечна,
+ * пропуск — ні.
  */
-export function readersOf({
-  objects,
-  rights,
-}: ObjectRights): (
-  space: DeferredDependent["space"],
-  schema: string,
-  name: string
-) => string[] {
-  const key = (...parts: (string | null)[]) => JSON.stringify(parts)
+export function readersOf(
+  { objects, rights }: ObjectRights,
+  parse: SqlParser
+): (object: DeferredObject) => string[] {
+  const key = (...parts: (string | null | undefined)[]) => JSON.stringify(parts)
   const granted = new Map<string, string[]>()
   for (const r of rights)
     if (r.privilege === "EXECUTE" || r.privilege === "SELECT")
@@ -80,23 +85,31 @@ export function readersOf({
         ...(granted.get(key(r.kind, r.ident)) ?? []),
         r.grantee,
       ])
-  const found = new Map<string, Set<string>>()
+  const bySignature = new Map<string, Set<string>>()
+  const byName = new Map<string, Set<string>>()
   for (const o of objects) {
     if (o.kind !== "function" && o.kind !== "relation" && o.kind !== "column")
       continue
-    const at = key(
-      o.kind === "function" ? "function" : "relation",
-      o.schema,
-      o.name
+    const roles = (granted.get(key(o.kind, o.ident)) ?? [])
+      .filter((role) => !CLOSED_ROLES.has(role))
+      .map((role) => (role === "public" ? "PUBLIC" : role))
+    const add = (to: Map<string, Set<string>>, at: string) =>
+      to.set(at, new Set([...(to.get(at) ?? []), ...roles]))
+    add(
+      byName,
+      key(o.kind === "function" ? "function" : "relation", o.schema, o.name)
     )
-    const roles = found.get(at) ?? new Set()
-    for (const role of granted.get(key(o.kind, o.ident)) ?? [])
-      if (!CLOSED_ROLES.has(role))
-        roles.add(role === "public" ? "PUBLIC" : role)
-    found.set(at, roles)
+    const signature =
+      o.kind === "function" ? catalogSignatureKey(o.ident, parse) : undefined
+    if (signature !== undefined) add(bySignature, signature)
   }
-  return (space, schema, name) => [
-    ...(found.get(key(space, schema, name)) ?? ["an unknown role"]),
+  return (object) => [
+    ...((object.space === "function"
+      ? bySignature.get(object.key)
+      : undefined) ??
+      byName.get(key(object.space, object.schema, object.name)) ?? [
+        "an unknown role",
+      ]),
   ]
 }
 
@@ -123,7 +136,7 @@ export async function deferredExposureDiagnostics(p: {
   model: CompiledModel
   deferred: readonly DeferredTableColumn[]
   rights: ObjectRights
-  dependents: readonly DeferredDependent[]
+  dependents: readonly DeferredDependentRow[]
   parse: SqlParser
 }): Promise<EngineDiagnostic[]> {
   if (p.deferred.length === 0) return []
@@ -140,8 +153,12 @@ export async function deferredExposureDiagnostics(p: {
   const { exposed, others } = deferredExposure({
     model: p.model,
     deferred: [...tables.values()],
-    readers: readersOf(p.rights),
-    dependents: p.dependents,
+    readers: readersOf(p.rights, p.parse),
+    dependents: p.dependents.map(({ signature, ...d }) => {
+      const key =
+        signature === null ? undefined : catalogSignatureKey(signature, p.parse)
+      return { ...d, ...(key === undefined ? {} : { key }) }
+    }),
     parse: p.parse,
     plpgsql: await loadPlpgsqlParser(),
   })

@@ -1,6 +1,7 @@
 import type { Node, TypeName } from "libpg-query"
 import { compareStrings } from "../diagnostics"
 import { quoteIdent, type SqlUnitClass } from "simetra/model"
+import type { SqlParser } from "./parse"
 import { PG_CATALOG_TYPES } from "./pg-catalog-types"
 
 /**
@@ -146,6 +147,32 @@ export function functionIdentity(
   return keyIdentity(
     "function",
     signatureKey(name, argTypes, { schema, types: new Map() })
+  )
+}
+
+/**
+ * Ключ функції з підпису каталогу (`regprocedure::text` зі шляхом лише
+ * `pg_catalog`) — у тій самій формі, що `identityKey` її одиниці. `undefined` —
+ * підпис не читається.
+ */
+export function catalogSignatureKey(
+  signature: string,
+  parse: SqlParser
+): string | undefined {
+  const parsed = parse(`DROP FUNCTION ${signature}`)
+  const stmt = parsed.ok ? parsed.statements[0]?.stmt : undefined
+  const object =
+    stmt !== undefined && "DropStmt" in stmt
+      ? stmt.DropStmt.objects?.[0]
+      : undefined
+  if (object === undefined || !("ObjectWithArgs" in object)) return undefined
+  const { objname, objargs } = object.ObjectWithArgs
+  const [schema, name] = nameParts(objname)
+  if (schema === undefined || name === undefined) return undefined
+  return signatureKey(
+    name,
+    (objargs ?? []).map((t) => ("TypeName" in t ? t.TypeName : undefined)),
+    { schema, types: new Map() }
   )
 }
 

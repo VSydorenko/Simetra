@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
+import { loadSqlParser } from "simetra/compiler"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
 import { readDeferredDependents, readersOf } from "../deferred-exposure"
 import type { ObjectRights } from "../fingerprint"
@@ -23,12 +24,14 @@ const right = (
   privilege: string
 ) => ({ kind, ident, grantee, privilege, grantable: false })
 
-const readers = readersOf({
+const RIGHTS: ObjectRights = {
   objects: [
     object("function", "app.open()", "open"),
-    object("function", "app.many(text)", "many"),
+    object("function", "app.many(character varying,integer[])", "many"),
     object("function", "app.many(uuid)", "many"),
     object("function", "app.closed()", "closed"),
+    object("function", "app.ext(extensions.citext)", "ext"),
+    object("function", "app.ext(text)", "ext"),
     object("relation", "app.v", "v"),
     object("column", "app.v.id", "v"),
     object("relation", "app.bare", "bare"),
@@ -38,6 +41,7 @@ const readers = readersOf({
     right("function", "app.open()", "=owner", "EXECUTE"),
     right("function", "app.open()", "public", "EXECUTE"),
     right("function", "app.many(uuid)", "reader", "EXECUTE"),
+    right("function", "app.ext(extensions.citext)", "reader", "EXECUTE"),
     ...Object.values(PLATFORM_ROLES).map((r) =>
       right("function", "app.closed()", r, "EXECUTE")
     ),
@@ -46,24 +50,56 @@ const readers = readersOf({
     right("relation", "app.bare", "=owner", "SELECT"),
     right("relation", "app.written", "reader", "INSERT"),
   ],
+}
+let readers: ReturnType<typeof readersOf>
+beforeAll(async () => {
+  readers = readersOf(RIGHTS, await loadSqlParser())
 })
 
 describe("readersOf", () => {
   it.each([
-    ["PUBLIC of a function without an ACL", "function", "open", ["PUBLIC"]],
-    ["a grant on any overload", "function", "many", ["reader"]],
-    ["no role of the platform", "function", "closed", []],
+    [
+      "PUBLIC of a function without an ACL",
+      "function",
+      "open",
+      "()",
+      ["PUBLIC"],
+    ],
+    ["a grant on this overload", "function", "many", "(uuid)", ["reader"]],
+    [
+      "nobody of a closed overload",
+      "function",
+      "many",
+      '("varchar",int4[])',
+      [],
+    ],
+    [
+      "every reader of the name when the signature is unknown",
+      "function",
+      "ext",
+      "(citext)",
+      ["reader"],
+    ],
+    ["no role of the platform", "function", "closed", "()", []],
     [
       "the user of the relation and the guest of its column",
       "relation",
       "v",
+      "",
       [PROVIDER_API_ROLES.user, PROVIDER_API_ROLES.anonymous],
     ],
-    ["nobody of a view without grants", "relation", "bare", []],
-    ["nobody who only writes", "relation", "written", []],
-    ["an object without rights data", "function", "lost", ["an unknown role"]],
-  ] as const)("finds %s", (_name, space, name, expected) => {
-    expect(readers(space, "app", name)).toEqual(expected)
+    ["nobody of a view without grants", "relation", "bare", "", []],
+    ["nobody who only writes", "relation", "written", "", []],
+    [
+      "an object without rights data",
+      "function",
+      "lost",
+      "()",
+      ["an unknown role"],
+    ],
+  ] as const)("finds %s", (_name, space, name, args, expected) => {
+    const key = `app.${name}${args}`
+    expect(readers({ space, schema: "app", name, key })).toEqual(expected)
   })
 })
 

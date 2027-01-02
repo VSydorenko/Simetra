@@ -50,6 +50,7 @@ export {
   type VerbatimUnit,
 } from "./sql/units"
 export {
+  catalogSignatureKey,
   functionKey,
   identityKey,
   identityParts,
@@ -178,6 +179,7 @@ export {
   deferredExposure,
   type DeferredDependent,
   type DeferredExposure,
+  type DeferredObject,
   type DeferredReader,
 } from "./deferred-exposure"
 export { FUNCTIONS_SCHEMA_FILE } from "./json-schema"
