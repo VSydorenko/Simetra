@@ -2,6 +2,7 @@ import {
   CommandFailure,
   HIDDEN_VALUE,
   frozenValues,
+  sameValue,
   type ReadCells,
 } from "simetra/model"
 import type { Defects } from "./defects"
@@ -122,7 +123,7 @@ const sameCells = (a: ReadCells, b: ReadCells): boolean => {
   const names = Object.keys(b.values)
   return (
     Object.keys(a.values).length === names.length &&
-    names.every((name) => Object.is(a.values[name], b.values[name])) &&
+    names.every((name) => sameValue(a.values[name], b.values[name])) &&
     (a.hidden ?? []).join() === (b.hidden ?? []).join()
   )
 }

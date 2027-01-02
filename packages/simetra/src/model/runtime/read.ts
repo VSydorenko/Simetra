@@ -4,6 +4,7 @@ import {
   type VirtualTableKind,
 } from "../kinds/standard"
 import { metadataRefSchema } from "../schemas/metadata-ref"
+import { LIMIT_REASONS } from "./errors"
 import { strictMoment } from "./moment"
 import type { rightsValueSchema } from "./rights-snapshot"
 
@@ -325,20 +326,41 @@ export const SUM_MAX = 16
  */
 export const READ_GROUPS_MAX = 1_000
 
+/**
+ * Upper bound of the fields in `values` of one read by keys, by their weight: see
+ * {@link fieldWeight}.
+ */
+export const LIST_VALUES_MAX = 32
+
 /** Кожне ім'я — один раз: відмова на кожному дублі, за шляхом `at(i)`. */
 const refineUnique = (
   names: readonly string[],
   ctx: z.RefinementCtx,
-  at: (index: number) => (number | string)[]
+  at: (index: number) => (number | string)[],
+  message = "repeated name"
 ): void => {
   const seen = new Set<string>()
   names.forEach((name, i) => {
     if (seen.has(name)) {
-      ctx.addIssue({ code: "custom", path: at(i), message: "repeated name" })
+      ctx.addIssue({ code: "custom", path: at(i), message })
     }
     seen.add(name)
   })
 }
+
+// Postgres рівняє UUID без регістру: повтор в іншому регістрі дав би два збіги
+// одного рядка в `unnest` і дубль рядка у відповіді.
+const refineUniqueKeys = (
+  keys: readonly string[],
+  ctx: z.RefinementCtx,
+  at: (index: number) => (number | string)[]
+): void =>
+  refineUnique(
+    keys.map((key) => key.toLowerCase()),
+    ctx,
+    at,
+    "repeated key"
+  )
 
 /** Непорожній перелік імен, кожне — один раз. */
 const uniqueNames = (max?: number) => {
@@ -366,9 +388,16 @@ const groupBySchema = z
     )
   )
 
+// Одне визначення на всі форми, як у джерела регістра: з `id` схема входу
+// інструмента несе посилання раз, у `$defs`.
+const readRefSchema = metadataRefSchema.meta({
+  id: "ReadRef",
+  description: "An object or a register by kind and logical name.",
+})
+
 const cardQuerySchema = z
   .strictObject({
-    object: metadataRefSchema,
+    object: readRefSchema,
     id: z.guid(),
     /** `true` — every section; otherwise the named ones. */
     tabularSections: z.union([z.literal(true), uniqueNames()]).optional(),
@@ -381,13 +410,43 @@ const cardQuerySchema = z
 
 const ownerLinesQuerySchema = z
   .strictObject({
-    object: metadataRefSchema,
+    object: readRefSchema,
     tabularSection: z.string(),
     owner: z.guid(),
   })
   .meta({
     description:
       "All lines of the tabular section of one owner (`owner` is its id), with `ownerVersion`.",
+  })
+
+const valuesQuerySchema = z
+  .strictObject({
+    object: readRefSchema,
+    keys: z
+      .array(z.guid())
+      .min(1)
+      .max(READ_LIMIT_MAX)
+      .superRefine((keys, ctx) => refineUniqueKeys(keys, ctx, (i) => [i])),
+    // Кожне поле важить щонайменше одиницю, тож зайве видно й без каталогу;
+    // вагу посилань на кілька видів судить читання.
+    values: z
+      .array(z.string())
+      .min(1)
+      .superRefine((names, ctx) => {
+        if (names.length > LIST_VALUES_MAX) {
+          ctx.addIssue({
+            code: "custom",
+            path: [LIST_VALUES_MAX],
+            message: `${LIMIT_REASONS.listValuesTooMany}: values take up to ${LIST_VALUES_MAX} fields; send the rest in another read.`,
+            params: { reason: LIMIT_REASONS.listValuesTooMany },
+          })
+          return
+        }
+        refineUnique(names, ctx, (i) => [i])
+      }),
+  })
+  .meta({
+    description: `\`cells\` of rows by \`keys\`: fields through references in \`values\`, up to ${LIST_VALUES_MAX}.`,
   })
 
 // Момент параметра — той самий строгий розбирач, що й `ctx.balances`
@@ -552,7 +611,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
 
 // Одне визначення на три форми: з `id` схема входу інструмента несе джерело раз,
 // у `$defs`, а не в кожній формі регістра.
-const logicalSourceSchema = registerSourceSchema(metadataRefSchema).meta({
+const logicalSourceSchema = registerSourceSchema(readRefSchema).meta({
   id: "RegisterSource",
 })
 
@@ -568,19 +627,20 @@ export type QueryForms = readonly [
   registerCount: z.ZodType,
   groups: z.ZodType,
   registerGroups: z.ZodType,
+  values: z.ZodType,
 ]
 
 /**
  * Форму обирає наявний ключ: `register` — форми регістра (`groupBy` — групи,
  * `count` — лічильник, інакше сторінка); `groupBy` — групи об'єкта;
  * `tabularSection` — форми ТЧ (`owner` — «ТЧ власника», `count` — лічильник,
- * інакше сторінка); `id` — картка, `count` —
- * лічильник, інакше список. `register` перевіряється першим: `{ register, id }`
+ * інакше сторінка); `id` — картка, `keys` чи `values` — значення за ключами,
+ * `count` — лічильник, інакше список. `register` перевіряється першим: `{ register, id }`
  * не картка, а форма регістра з зайвим ключем. `groupBy` перемагає решту
  * ключів: відмова тоді називає зайвим чужий ключ, а не відсутній
  * `limit`. Індекс — у порядку {@link QueryForms}.
  */
-function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 {
+function formIndex(value: unknown): number {
   const query = objectAt(value) ?? {}
   if ("register" in query) {
     if ("groupBy" in query) return 9
@@ -592,6 +652,7 @@ function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 {
     return "count" in query ? 5 : 4
   }
   if ("id" in query) return 0
+  if ("keys" in query || "values" in query) return 10
   return "count" in query ? 2 : 1
 }
 
@@ -604,7 +665,7 @@ function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 {
 // корені), тож union лишається лише для типу й JSON-схеми входу MCP.
 export function queryFormSchema<const F extends QueryForms>(forms: F) {
   return z.preprocess((value, ctx) => {
-    const parsed = forms[formIndex(value)].safeParse(value)
+    const parsed = forms[formIndex(value)]!.safeParse(value)
     if (!parsed.success) {
       const [issue] = parsed.error.issues
       if (issue !== undefined) {
@@ -612,6 +673,10 @@ export function queryFormSchema<const F extends QueryForms>(forms: F) {
           code: "custom",
           path: issue.path,
           message: issue.message,
+          // Причина відмови форми — теж: за нею клієнт знає, що робити далі.
+          ...(issue.code === "custom" && issue.params !== undefined
+            ? { params: issue.params }
+            : {}),
         })
       }
     }
@@ -659,7 +724,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
   const { plain: filter, object: objectFilter } = filterSchemasOf(limits.in)
   const listQuerySchema = z
     .strictObject({
-      object: metadataRefSchema,
+      object: readRefSchema,
       where: objectFilter.optional(),
       orderBy: orderBySchema.optional(),
       offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
@@ -672,7 +737,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const countQuerySchema = z
     .strictObject({
-      object: metadataRefSchema,
+      object: readRefSchema,
       where: objectFilter.optional(),
       count: z.literal(true),
     })
@@ -681,7 +746,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const groupsQuerySchema = z
     .strictObject({
-      object: metadataRefSchema,
+      object: readRefSchema,
       where: filter.optional(),
       groupBy: groupBySchema,
       sum: uniqueNames(SUM_MAX).optional(),
@@ -692,7 +757,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const sectionListQuerySchema = z
     .strictObject({
-      object: metadataRefSchema,
+      object: readRefSchema,
       tabularSection: z.string(),
       where: filter.optional(),
       orderBy: orderBySchema.optional(),
@@ -705,7 +770,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const sectionCountQuerySchema = z
     .strictObject({
-      object: metadataRefSchema,
+      object: readRefSchema,
       tabularSection: z.string(),
       where: filter.optional(),
       count: z.literal(true),
@@ -716,7 +781,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const registerPageQuerySchema = z
     .strictObject({
-      register: metadataRefSchema,
+      register: readRefSchema,
       source: logicalSourceSchema,
       where: filter.optional(),
       orderBy: orderBySchema.optional(),
@@ -726,7 +791,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     .meta({ description: "A page of a register `source`." })
   const registerCountQuerySchema = z
     .strictObject({
-      register: metadataRefSchema,
+      register: readRefSchema,
       source: logicalSourceSchema,
       where: filter.optional(),
       count: z.literal(true),
@@ -736,7 +801,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const registerGroupsQuerySchema = z
     .strictObject({
-      register: metadataRefSchema,
+      register: readRefSchema,
       source: logicalSourceSchema,
       where: filter.optional(),
       groupBy: groupBySchema,
@@ -757,6 +822,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     registerCountQuerySchema,
     groupsQuerySchema,
     registerGroupsQuerySchema,
+    valuesQuerySchema,
   ])
 }
 
@@ -764,7 +830,8 @@ export function readQuerySchemaOf(limits: ReadLimits) {
  * A server read (`docs/architecture/data-read.md` «Запит читання»): a card by
  * id (with its tabular sections), a page by filter tree, a capped count, or
  * groups with exact counts and sums; a card and a page may include the rows of
- * `Ref` targets. A tabular section is read as the lines of one owner, a page or
+ * `Ref` targets. Fields through references come beside the rows of a page, or
+ * alone for rows named by keys. A tabular section is read as the lines of one owner, a page or
  * a count. Groups cover every row the user may see, in all their tenants: for
  * one tenant `where` names the scope attribute, for a total per tenant
  * `groupBy` does. Sums over register `movements` add the columns as they are,
@@ -786,8 +853,23 @@ export type RegisterReadQuery = Extract<ServerReadQuery, { register: unknown }>
 export type ReadQuery = Exclude<ServerReadQuery, { register: unknown }>
 
 /**
+ * The cell of a field through references that is itself a reference: the key of
+ * the row and the parts of its name. An empty reference is `null`.
+ */
+export interface ReferenceCell {
+  /** `"<Kind>.<Name>"`; only in a field that refers to several kinds. */
+  type?: string
+  id: string
+  /** `null` — the row has no name. */
+  name: string | null
+  /** The date of a document named by its number: UTC, as a `DateTime` in a row. */
+  date?: string
+}
+
+/**
  * The values of fields beside a row, by field name: a field through references
- * is not in the row itself. `hidden` names the fields the person has no access
+ * is not in the row itself. A field that is a reference to an object holds a
+ * {@link ReferenceCell}. `hidden` names the fields the person has no access
  * to; `values` holds `null` for them, and never the key of the hidden row.
  */
 export interface ReadCells {
@@ -799,8 +881,9 @@ export interface ReadCells {
 export interface ReadRows {
   rows: Record<string, unknown>[]
   /**
-   * The fields through references that the order and the condition of a list
-   * name: one entry per row, in the order of `rows`. Absent when they name none.
+   * The fields through references that a list or a read by keys names
+   * ({@link cellFields}): one entry per row, in the order of `rows`. Absent when
+   * it names none.
    */
   cells?: ReadCells[]
   /** Rows of included targets keyed `"<kind>.<name>"`. */
@@ -868,6 +951,8 @@ export const READ_FOREIGN_FIELDS_MAX = 16
  * field through references: a list and its count.
  */
 export const READ_BATCH_FOREIGN_MAX = 2
+/** Upper bound of reads by `keys` in one `read` request. */
+export const READ_BATCH_VALUES_MAX = 1
 
 /** The row version epoch of a database: 64 lowercase hex (a hash). */
 export const versionEpochSchema = z.string().regex(/^[0-9a-f]{64}$/)
@@ -901,32 +986,19 @@ export const knownSchema = z
         message: "versions must match keys one to one",
       })
     }
-    // Postgres рівняє UUID без регістру: повтор в іншому регістрі дав би два
-    // збіги одного рядка в `unnest` і дубль рядка у відповіді.
-    const seen = new Set<string>()
-    known.keys.forEach((key, i) => {
-      const folded = key.toLowerCase()
-      if (seen.has(folded)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["keys", i],
-          message: "repeated key",
-        })
-      }
-      seen.add(folded)
-    })
+    refineUniqueKeys(known.keys, ctx, (i) => ["keys", i])
   })
 
 export type KnownVersions = z.infer<typeof knownSchema>
 
 /**
  * Whether a read query form may carry `known`: a list or a card, without
- * `tabularSections`; `include` is allowed. A register form and a groups form
- * never carry it. Any other form is refused with
+ * `tabularSections`; `include` is allowed. A register form, a groups form and a
+ * read of values by keys never carry it. Any other form is refused with
  * `reason: "known-form"`.
  */
 // Маркер заміняє рядок шапки за ключем; ТЧ, лічильник і групи ключа рядка не
-// мають.
+// мають, а частина значень рядка не несе.
 // З `include` маркер несе колонки посилань, тож id цілей відомі. Форму
 // визначають ключі, як і `formIndex`.
 export function knownFormAllowed(query: object): boolean {
@@ -936,6 +1008,8 @@ export function knownFormAllowed(query: object): boolean {
     "tabularSections",
     "register",
     "groupBy",
+    "keys",
+    "values",
   ].some((key) => Object.hasOwn(query, key))
 }
 

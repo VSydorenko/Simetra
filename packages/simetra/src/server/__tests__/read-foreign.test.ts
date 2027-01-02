@@ -1,6 +1,8 @@
 import {
   LIMIT_REASONS,
+  WireDecodeError,
   runtimeCatalogSchema,
+  standardElementId,
   type RuntimeAttribute,
   type RuntimeObject,
 } from "simetra/model"
@@ -187,7 +189,7 @@ describe("the statement of a list with fields through references", () => {
       `${JOIN} LEFT JOIN "public"."country" r1 ON r1."id" = r0."country_id"` +
         ` CROSS JOIN LATERAL (SELECT r1."name_col" AS f0, ((${CLIENT} OR ${COUNTRY})) AS f0_hidden,` +
         // Значення — ключ рядка цілі, а не посилання на неї.
-        ` r1."id" AS f1, ((${CLIENT} OR ${COUNTRY})) AS f1_hidden) f` +
+        ` r1."id" AS f1, NULL::text AS f1_name, ((${CLIENT} OR ${COUNTRY})) AS f1_hidden) f` +
         ` WHERE (CASE WHEN NOT f."f1_hidden" THEN f."f1" = $1::uuid ELSE NULL END)` +
         ` ORDER BY f."f0_hidden", f."f0" NULLS LAST, t."id" LIMIT $2`
     )
@@ -365,6 +367,160 @@ describe("refusals before the database", () => {
         reason: LIMIT_REASONS.foreignFieldsTooMany,
       },
     })
+  })
+})
+
+describe("the statement of values by keys", () => {
+  const firm = object("Firm", [text("name")], {
+    ...{ presentation: { attribute: "name" }, publicRead: "anon" },
+  })
+  const PAPER = "00000000-0000-4000-8000-00000000f001"
+  const standard = (logicalName: string) => ({
+    ...text(logicalName),
+    id: standardElementId(PAPER, { logicalName }),
+  })
+  const paper = object("Paper", [standard("number"), standard("date")], {
+    ...{ id: PAPER, kind: "Document", publicRead: "anon" },
+    presentation: { attribute: "number" },
+  })
+  const kindOf = ({ kind, name, kindLabel }: RuntimeObject) => ({
+    ...{ object: { kind, name }, label: kindLabel },
+  })
+  const severalOf = (name: string, ...kinds: RuntimeObject[]) => ({
+    ...text(name),
+    ...{ column: `${name}_id`, type: "Ref" as const },
+    ...{ pgType: "uuid", castType: "uuid" },
+    pair: {
+      ...{ typeColumn: `${name}_type` },
+      targets: kinds.map(kindOf),
+    },
+  })
+  const closed = object("Closed", [text("name")])
+  const tag = object(
+    "Tag",
+    [
+      ...[refTo("firm", firm.id), refTo("paper", paper.id), text("title")],
+      severalOf("payer", firm, paper, closed),
+    ],
+    { publicRead: "anon" }
+  )
+  const board = object("Board", [refTo("tag", tag.id)], { publicRead: "anon" })
+  const model = { ...catalog, objects: [firm, paper, closed, tag, board] }
+  const BOARD = { kind: "Catalog", name: "Board" }
+  const read = (values: string[], role?: ReadRole, from: object = model) => {
+    const prepared = prepareRead(
+      from as typeof model,
+      { object: BOARD, keys: [ID, OTHER], values },
+      undefined,
+      undefined,
+      role
+    )
+    if ("error" in prepared) return prepared.error
+    return renderKnown(prepared.plan, null)
+  }
+  const textOf = (...args: Parameters<typeof read>) => {
+    const statement = read(...args)
+    if (!("text" in statement)) throw new Error(JSON.stringify(statement))
+    return statement.text
+  }
+
+  it("takes every row by its key and names its columns", () => {
+    const statement = read(["tag.title", "tag.paper"])
+    expect(statement).toMatchObject({ params: [`{${ID},${OTHER}}`] })
+    expect((statement as { text: string }).text).toBe(
+      `SELECT jsonb_build_object('id', t."id", 'version', t."version")::text AS row,` +
+        ` jsonb_build_object('values', jsonb_build_object('f0', f."f0",` +
+        ` 'f1', CASE WHEN f."f1" IS NOT NULL THEN jsonb_build_object('id', f."f1", 'name', f."f1_name", 'date', f."f1_date") END),` +
+        ` 'hidden', jsonb_build_object('tag.title', f."f0_hidden", 'tag.paper', f."f1_hidden"))::text AS cells` +
+        ` FROM unnest($1::uuid[]) AS k(id)` +
+        ` CROSS JOIN LATERAL (SELECT s."id", s."version", s."tag_id" FROM "public"."board" s WHERE s."id" = k.id LIMIT 1) t` +
+        // Спільний крок бере колонки обох шляхів.
+        ` LEFT JOIN LATERAL (SELECT s."id", s."title_col", s."paper_id" FROM "public"."tag" s WHERE s."id" = t."tag_id" LIMIT 1) r0 ON true` +
+        ` LEFT JOIN LATERAL (SELECT s."id", s."number_col", s."date_col" FROM "public"."paper" s WHERE s."id" = r0."paper_id" LIMIT 1) r1 ON true` +
+        ` CROSS JOIN LATERAL (SELECT r0."title_col" AS f0, ((t."tag_id" IS NOT NULL AND r0."id" IS NULL)) AS f0_hidden,` +
+        ` r1."id" AS f1, r1."number_col"::text AS f1_name, r1."date_col" AS f1_date,` +
+        ` (((t."tag_id" IS NOT NULL AND r0."id" IS NULL) OR (r0."paper_id" IS NOT NULL AND r1."id" IS NULL))) AS f1_hidden) f`
+    )
+  })
+
+  it("joins a kind by its label and its key, and hides all the others alike", () => {
+    const all = textOf(["tag.payer"])
+    expect(all).toContain(
+      `"public"."firm" s WHERE r0."payer_type" = 'firm' AND s."id" = r0."payer_id" LIMIT 1) r1`
+    )
+    const guest = textOf(["tag.payer"], "guest")
+    expect(guest).not.toContain('"public"."closed"')
+    expect(guest).toContain(
+      `(r0."payer_id" IS NOT NULL AND r1."id" IS NULL AND r2."id" IS NULL)) AS f0_hidden`
+    )
+  })
+
+  // Роль `languages` відкриває гостеві колонки за іменем: такий номер без дати
+  // згенеровані гранти не дають, тож каталог складено вручну.
+  it.each([
+    ["the name", "closedNumber", "code"],
+    ["the date", "code", "closedDate"],
+  ])("hides a document when the role does not read %s", (_, number, date) => {
+    const partial = object(
+      "Paper",
+      [
+        { ...standard("number"), name: number },
+        { ...standard("date"), name: date },
+      ],
+      { id: PAPER, role: "languages", presentation: { attribute: number } }
+    )
+    const from = { ...model, objects: [firm, partial, closed, tag, board] }
+    expect(textOf(["tag.paper"], "user", from)).toContain(`'date', f."f0_date"`)
+    const guest = textOf(["tag.paper"], "guest", from)
+    expect(guest).not.toContain('"public"."paper"')
+    expect(guest).toContain(`NULL::uuid AS f0, NULL::text AS f0_name,`)
+    expect(guest).toContain(`r0."paper_id" IS NOT NULL) AS f0_hidden`)
+  })
+
+  it.each<[string, unknown]>([
+    ["a kind", { type: "new", id: ID, name: null }],
+    ["a label", "new"],
+  ])("%s the catalog does not know is a defect of the answer", (what, cell) => {
+    const field = what === "a kind" ? "tag.payer" : "client.grade"
+    const prepared = prepareRead(what === "a kind" ? model : catalog, {
+      ...{ object: what === "a kind" ? BOARD : DEAL, keys: [ID] },
+      values: [field],
+    })
+    if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
+    const cells = { values: { f0: cell }, hidden: { [field]: false } }
+    const row = JSON.stringify({ id: ID, version: 1 })
+    return expect(
+      executeRead(
+        prepared.object,
+        prepared.plan,
+        () => Promise.resolve([{ row, cells: JSON.stringify(cells) }]),
+        null
+      )
+    ).rejects.toThrow(WireDecodeError)
+  })
+
+  it("refuses an own field and fields over the weight, at their place", () => {
+    const refusal = (path: string, reason: string) => ({
+      ...{ code: "command.invalid", path, pathKind: "structural" },
+      ...{ object: BOARD, reason },
+    })
+    expect(read(["tag.title", "tag"])).toEqual(
+      refusal("values.1", LIMIT_REASONS.fieldPath)
+    )
+    const kinds = Array.from({ length: 16 }, (_, i) => object(`K${i}`, []))
+    const wide = object("Tag", [
+      severalOf("one", ...kinds),
+      severalOf("two", ...kinds),
+      text("title"),
+    ])
+    const from = {
+      ...model,
+      objects: [...kinds, wide, object("Board", [refTo("tag", wide.id)])],
+    }
+    expect(read(["tag.one", "tag.two"], "user", from)).toHaveProperty("text")
+    expect(read(["tag.one", "tag.two", "tag.title"], "user", from)).toEqual(
+      refusal("values.2", LIMIT_REASONS.listValuesTooMany)
+    )
   })
 })
 

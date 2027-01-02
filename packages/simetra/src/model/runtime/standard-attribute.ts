@@ -9,12 +9,45 @@ import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
  * (`deletionMark`, `posted`); `undefined` — the object has none.
  */
 // За id, а не за іменем у каталозі: ім'я реквізиту залежить від стилю проєкту.
-export function standardAttribute(
-  entry: CatalogEntry,
+export function standardAttribute<
+  A extends Pick<CatalogEntryAttribute, "id"> = CatalogEntryAttribute,
+>(
+  entry: { id: string; attributes: readonly A[] },
   logicalName: string
-): CatalogEntryAttribute | undefined {
+): A | undefined {
   const id = standardElementId(entry.id, { logicalName })
   return entry.attributes.find((attribute) => attribute.id === id)
+}
+
+/** An object as far as its name is made of its attributes. */
+interface NamedObject<A> {
+  id: string
+  attributes: readonly A[]
+  presentation?: { attribute: string } | undefined
+}
+
+/** The attribute that names a row of the object; `undefined` — the kind has none. */
+export const mainAttributeOf = <
+  A extends Pick<CatalogEntryAttribute, "id" | "name">,
+>({
+  presentation,
+  attributes,
+}: NamedObject<A>): A | undefined =>
+  presentation === undefined
+    ? undefined
+    : attributes.find(({ name }) => name === presentation.attribute)
+
+/**
+ * The date of an object whose rows are named by a number: without it the name of
+ * a document is not complete.
+ */
+export function dateAttributeOf<
+  A extends Pick<CatalogEntryAttribute, "id" | "name">,
+>(object: NamedObject<A>): A | undefined {
+  const number = standardAttribute(object, "number")
+  return number !== undefined && number === mainAttributeOf(object)
+    ? standardAttribute(object, "date")
+    : undefined
 }
 
 /**

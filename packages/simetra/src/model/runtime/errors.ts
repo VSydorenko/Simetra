@@ -162,6 +162,8 @@ export const LIMIT_REASONS = {
    * after an attribute that does not refer to one object, more than
    * `REPORT_PATH_MAX` names, or an end that cannot be compared for equality or
    * refers to several kinds. Build the path from the attributes of each object.
+   * In `values` of a read by keys: a name without a path, too; there an end may
+   * refer to several kinds.
    * Also `isHidden` on a field of the read object itself: only a field through
    * references can be without access.
    */
@@ -173,8 +175,15 @@ export const LIMIT_REASONS = {
    */
   foreignFieldsTooMany: "foreign-fields-too-many",
   /**
+   * The fields in `values` of a read by keys weigh more than `LIST_VALUES_MAX`: a
+   * field weighs one, and a reference to several kinds as many as its kinds.
+   * Split `values` into several reads, starting a new one at the path.
+   */
+  listValuesTooMany: "list-values-too-many",
+  /**
    * More than `READ_BATCH_FOREIGN_MAX` reads of one request order or filter by a
-   * field through references. Send this read in a request of its own.
+   * field through references, or more than `READ_BATCH_VALUES_MAX` of them read
+   * `values` by `keys`. Send this read in a request of its own.
    */
   foreignReadsTooMany: "foreign-reads-too-many",
   /** The session changed between the client's request and the server. */

@@ -19,4 +19,8 @@ describe("LIMIT_REASONS", () => {
   it("names the refusal of a slow order by a reference with the wire string narrow-filter", () => {
     expect(LIMIT_REASONS.narrowFilter).toBe("narrow-filter")
   })
+
+  it("names the refusal of too heavy values by keys with the wire string list-values-too-many", () => {
+    expect(LIMIT_REASONS.listValuesTooMany).toBe("list-values-too-many")
+  })
 })

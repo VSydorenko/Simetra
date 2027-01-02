@@ -1275,6 +1275,41 @@ describe("CommandRuntime.readParts", () => {
       expect(items).toEqual([ok(valueOf(OTHER)), fail(NARROW)])
     })
 
+    const byKeys: ReadPart = {
+      type: "query",
+      query: { object: LINK, keys: [ID], values: ["region.code"] },
+    }
+
+    it("refuses only the second read by keys, which the other limit does not count", async () => {
+      const { runtime } = await setup(answers, { catalog: foreignCatalog })
+      const parts = [page, count, byKeys, byKeys, card(OTHER)]
+      const { items } = await runtime.readParts(session, parts)
+      expect(items).toEqual([
+        ok({ rows: [], cells: [] }),
+        ok({ count: 3 }),
+        ok({ rows: [], cells: [] }),
+        fail({
+          code: "command.invalid",
+          path: "values",
+          pathKind: "structural",
+          reason: "foreign-reads-too-many",
+          object: LINK,
+        }),
+        ok(valueOf(OTHER)),
+      ])
+    })
+
+    it("a timeout of a read by keys has no condition to narrow", async () => {
+      const slow = { error: { code: "57014", message: "canceling statement" } }
+      const { runtime } = await setup(
+        (text, params) =>
+          text.includes("region") ? slow : answers(text, params),
+        { catalog: foreignCatalog }
+      )
+      const { items } = await runtime.readParts(session, [byKeys])
+      expect(items).toEqual([fail(TIMEOUT)])
+    })
+
     it("a budget spent before their statements says nothing about the condition", async () => {
       vi.useFakeTimers()
       try {
@@ -1306,7 +1341,7 @@ describe("CommandRuntime.readParts", () => {
                 {
                   row: JSON.stringify({ id: ID, version: 1, region_id: R1 }),
                   cells: JSON.stringify({
-                    values: { "region.code": "N" },
+                    values: { f0: "N" },
                     hidden: { "region.code": false },
                   }),
                 },

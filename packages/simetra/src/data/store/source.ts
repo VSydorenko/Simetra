@@ -175,9 +175,8 @@ export const partTarget = (part: CorePart): MetadataRef | undefined => {
 }
 
 /**
- * Whether the order or the condition of a part names a field through references:
- * the database joins and sorts every row under the condition for it, and the
- * server takes at most `READ_BATCH_FOREIGN_MAX` of them in one request. Judged by
+ * Whether a part names a field through references in its order, its condition or
+ * its `values`: the database joins the rows for it, and the server takes at most `READ_BATCH_FOREIGN_MAX` of them in one request. Judged by
  * the query itself, whoever asks.
  */
 export const isForeignRead = (part: CorePart): boolean => {
@@ -192,6 +191,7 @@ export const isForeignRead = (part: CorePart): boolean => {
         ...("where" in query && query.where !== undefined
           ? { where: query.where }
           : {}),
+        ...("values" in query ? { values: query.values } : {}),
       },
       isPathName
     ).size > 0

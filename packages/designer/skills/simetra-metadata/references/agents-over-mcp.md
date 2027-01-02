@@ -214,6 +214,20 @@ Read a page of rows:
 }
 ```
 
+Read fields through references for rows whose keys you have. `cells[i]` belongs
+to `rows[i]`, and a field that is itself a reference comes as
+`{ id, name, date?, type? }`:
+
+```json simetra:data-read
+{
+  "query": {
+    "object": { "kind": "Document", "name": "Invoice" },
+    "keys": ["0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e"],
+    "values": ["customer.country", "customer.owner.code"]
+  }
+}
+```
+
 Count rows:
 
 ```json simetra:data-read

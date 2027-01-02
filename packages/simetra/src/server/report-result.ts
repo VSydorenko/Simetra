@@ -4,13 +4,14 @@ import {
   REPORT_COLUMNS_MAX,
   REPORT_ROWS_MAX,
   compareRows,
+  dateAttributeOf,
   fieldOrderable,
   filterCollator,
+  mainAttributeOf,
   reportCellAttribute,
   reportGroupKey,
   reportRef,
   reportStandardFieldOf,
-  standardElementId,
   type CommandError,
   type FieldDescriptor,
   type FilterCollator,
@@ -78,23 +79,6 @@ type Targets = ReadonlyMap<string, Target>
 
 const targetName = ({ kind, name }: { kind: string; name: string }) =>
   `${kind}.${name}`
-
-const mainAttributeOf = ({ presentation, attributes }: RuntimeObject) =>
-  presentation === undefined
-    ? undefined
-    : attributes.find(({ name }) => name === presentation.attribute)!
-
-/** Дата об'єкта, що зветься номером: без неї назва документа неповна. */
-function dateAttributeOf(object: RuntimeObject): RuntimeAttribute | undefined {
-  const standard = (logicalName: string) => {
-    const id = standardElementId(object.id, { logicalName })
-    return object.attributes.find((attribute) => attribute.id === id)
-  }
-  const number = standard("number")
-  return number !== undefined && number === mainAttributeOf(object)
-    ? standard("date")
-    : undefined
-}
 
 /**
  * Назви посилань ключів: оператор на вид цілі, під RLS читача. Рядок, якого

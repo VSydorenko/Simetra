@@ -1059,6 +1059,7 @@ describe("wire schemas", () => {
       { object: OBJECT_ID, id: ID, tabularSections: [SECTION_ID] },
     ],
     ["groups", { object: OBJECT_ID, groupBy: [] }],
+    ["values by keys", { object: OBJECT_ID, keys: [ID], values: ["a/b"] }],
   ])("wireReadQuerySchema: known on %s is known-form", (_, query) => {
     const parsed = wireReadQuerySchema.safeParse({ ...query, known: KNOWN })
     const [issue] = parsed.error?.issues ?? []

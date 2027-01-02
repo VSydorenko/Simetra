@@ -209,6 +209,7 @@ const [
   registerCount,
   groups,
   registerGroups,
+  values,
 ] = readQuerySchema.out.options
 
 // Повтор id тут не перевіряється: після мапінгу його відхиляє логічна схема
@@ -217,9 +218,9 @@ const wireSectionIdsSchema = z.array(elementIdSchema).min(1)
 
 /**
  * A read query in wire form: the logical forms with the object by UUID,
- * physical columns in `where`, `orderBy`, `include`, `groupBy` and `sum`, and
- * section ids in
- * `tabularSection` and `tabularSections`. A list and a card without
+ * physical columns in `where`, `orderBy`, `include`, `groupBy` and `sum`, paths
+ * of ids joined by `/` in `values`, and section ids in `tabularSection` and
+ * `tabularSections`. A list and a card without
  * `tabularSections` may carry `known` (a conditional read);
  * any other form with `known` is refused with `reason: "known-form"`.
  */
@@ -280,6 +281,7 @@ export const wireReadQuerySchema = z.preprocess(
       register: wireObjectSchema,
       source: registerSourceSchema(wireObjectSchema),
     }),
+    values.extend({ object: wireObjectSchema }),
   ])
 )
 

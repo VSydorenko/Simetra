@@ -18,6 +18,7 @@ import {
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
   READ_BATCH_FOREIGN_MAX,
+  READ_BATCH_VALUES_MAX,
   READ_BATCH_MAX,
   READ_BATCH_STATEMENTS_MAX,
   RIGHTS_MY_SCOPES_FUNCTION_NAME,
@@ -1816,11 +1817,15 @@ type PlannedPart =
   | { index: number; object: ReadTarget; plan: ReadPlan; inPasses: boolean }
 
 const TIMEOUT: CommandError = { code: "command.timeout" }
-/** Відмова частини: на межі часу читання з чужим полем каже, що звузити. */
+/**
+ * Відмова частини: на межі часу читання з чужим порядком чи відбором каже, що
+ * звузити. Читанню за ключами звузити нічого.
+ */
 const partFailure = (entry: PlannedPart, error: CommandError): CommandError =>
   error.code === TIMEOUT.code &&
   "plan" in entry &&
-  entry.plan.foreign !== undefined
+  entry.plan.foreign !== undefined &&
+  entry.plan.isByKeys !== true
     ? { ...error, reason: LIMIT_REASONS.narrowFilter }
     : error
 
@@ -1882,6 +1887,7 @@ async function readParts(
   const planned: PlannedPart[] = []
   let statements = 0
   let foreignReads = 0
+  let valueReads = 0
   parts.forEach((part, index) => {
     if (part.type === "rights") {
       // Без функцій прав у проєкті немає й функції знімка.
@@ -1906,15 +1912,20 @@ async function readParts(
       items[index] = { ok: false, error: prepared.error }
       return
     }
-    const { foreign } = prepared.plan
+    const { foreign, isByKeys } = prepared.plan
     // Понад межу відмовляє лише зайве читання: список і його лічильник лишаються.
-    if (foreign !== undefined && ++foreignReads > READ_BATCH_FOREIGN_MAX) {
+    const isExtra =
+      foreign !== undefined &&
+      (isByKeys === true
+        ? ++valueReads > READ_BATCH_VALUES_MAX
+        : ++foreignReads > READ_BATCH_FOREIGN_MAX)
+    if (isExtra) {
       items[index] = {
         ok: false,
         error: withObject(
           {
             code: "command.invalid",
-            path: foreign.at,
+            path: isByKeys === true ? "values" : foreign.at,
             pathKind: "structural",
             reason: LIMIT_REASONS.foreignReadsTooMany,
           },

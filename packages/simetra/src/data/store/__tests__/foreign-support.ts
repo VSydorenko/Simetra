@@ -37,6 +37,7 @@ export const country = catalogEntry({
   name: "Country",
   scopeColumn: undefined,
   scopeKindId: undefined,
+  presentation: { attribute: "name" },
   attributes: [attr(711, "name")],
   tabularSections: [],
 })
@@ -78,6 +79,7 @@ export const DEAL_OBJECTS_R = [
     id: COUNTRY_ID,
     name: "Country",
     kindLabel: "country",
+    presentation: { attribute: "name" },
     attributes: [scope, attr(711, "name")],
     tabularSections: [],
     rights,

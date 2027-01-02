@@ -1,4 +1,4 @@
-import { ident } from "./read"
+import { ident, literal } from "./read"
 
 /**
  * З'єднання рядків, до яких ведуть посилання, й ознака «рядка не видно» — спільні
@@ -12,10 +12,16 @@ export interface ReferenceStep {
   table: string
   key: string
   /**
-   * Columns of the attribute taken from it: of every step but the last it is the
-   * one column that refers to the object of the next step.
+   * Columns of the attribute taken from it: of every step but the last the first
+   * one refers to the object of the next step.
    */
   columns: readonly string[]
+  /**
+   * The object is one of several kinds the reference may name, and this is its
+   * label: a row is joined by the label and the key. The step before takes the
+   * key and, second, the label. Such a step is never the first.
+   */
+  label?: string
 }
 
 /** What one path gives after its joins: SQL expressions over their rows. */
@@ -26,9 +32,32 @@ export interface JoinedPath {
   hidden: string
 }
 
-/** The joins of several paths: a beginning that paths share is joined once. */
-export function referenceJoins() {
-  const joins = new Map<string, { alias: string; sql: string }>()
+interface Join {
+  alias: string
+  table: string
+  key: string
+  /** Колонки всіх шляхів через цей рядок. */
+  columns: Set<string>
+  /** Умова ключа й мітки; рядок цілі в ній — `row`. */
+  on: (row: string) => string
+}
+
+/**
+ * The joins of several paths: a beginning that paths share is joined once. `rows`
+ * is the shape of the data they start from: the `whole` selection of a read, or a
+ * short list of `keys`.
+ */
+// Спосіб обирає форма даних, а не те, хто кличе: під RLS база береться обходити
+// скоуп цілі заради сотні ключів, тож для переліку ключів кожен рядок дістають
+// окремо, а всю вибірку вона з'єднує, як вважає кращим.
+export function referenceJoins(rows: "whole" | "keys") {
+  const joins = new Map<string, Join>()
+  const render = ({ alias, table, key, columns, on }: Join): string => {
+    if (rows === "whole") return ` LEFT JOIN ${table} ${alias} ON ${on(alias)}`
+    // Колонки названо: роль може мати право не на кожну.
+    const list = [...new Set([key, ...columns])].map((one) => `s.${ident(one)}`)
+    return ` LEFT JOIN LATERAL (SELECT ${list.join(", ")} FROM ${table} s WHERE ${on("s")} LIMIT 1) ${alias} ON true`
+  }
   return {
     /**
      * Adds the path that starts at the reference `root`, whose value is the
@@ -41,17 +70,22 @@ export function referenceJoins() {
     ): JoinedPath {
       let taken: string[] = []
       const prefix = [root]
-      const hidden = steps.map(({ table, key, columns }) => {
-        const id = JSON.stringify(prefix)
-        let join = joins.get(id)
-        if (join === undefined) {
-          const alias = `r${joins.size}`
-          join = {
-            alias,
-            sql: ` LEFT JOIN ${table} ${alias} ON ${alias}.${ident(key)} = ${from}`,
-          }
-          joins.set(id, join)
+      const hidden = steps.map(({ table, key, columns, label }) => {
+        // Ключ рядка одного виду може збігтися з ключем іншого.
+        const [id, kind] =
+          label === undefined
+            ? [JSON.stringify(prefix), ""]
+            : [
+                JSON.stringify([...prefix, { label }]),
+                `${taken[1]!} = ${literal(label)} AND `,
+              ]
+        const reference = from
+        const join = joins.get(id) ?? {
+          ...{ alias: `r${joins.size}`, table, key, columns: new Set() },
+          on: (row) => `${kind}${row}.${ident(key)} = ${reference}`,
         }
+        joins.set(id, join)
+        for (const column of columns) join.columns.add(column)
         const { alias } = join
         // Порожнє посилання рядка не має теж, але ховати там нічого.
         const flag = `(${from} IS NOT NULL AND ${alias}.${ident(key)} IS NULL)`
@@ -68,6 +102,6 @@ export function referenceJoins() {
       }
     },
     /** The joins as the tail of a `FROM`. */
-    sql: () => [...joins.values()].map(({ sql }) => sql).join(""),
+    sql: () => [...joins.values()].map(render).join(""),
   }
 }

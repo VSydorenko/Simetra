@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { filterFitsPages, type OrderBy } from "simetra/model"
 import { coreInternals } from "../core"
+import { isForeignRead } from "../source"
 import { derivedInputChanged } from "../sync/target-state"
 import type { CoreSnapshot, ViewHandle, ViewSpec } from "../types"
 import { S, isKeys, isPage, key, keysIn, settle, watch } from "./core-support"
 import {
   CLIENT,
+  COUNTRY,
   DEAL,
   EPOCH,
   HIDDEN_ORG,
@@ -341,6 +343,38 @@ describe("which answer the cells are taken from", () => {
     await reread(h)
     expect(handle.getSnapshot()).toBe(before)
   })
+
+  it("the name of a reference on the path comes with the cell of that reference", async () => {
+    const h = dealSetup()
+    h.fake.insert(COUNTRY, { ref: key(901), name: "Country" })
+    addClient(h.fake, 1, { country: key(901) })
+    addClient(h.fake, 2, { country: null })
+    addClient(h.fake, 3, { country: key(901), org: HIDDEN_ORG })
+    for (const n of range(1, 3)) addDeal(h.fake, n, n)
+    const view = spec(3, byClient("asc", "client.country.name"))
+    const { handle } = await open(h, view)
+    const before = handle.getSnapshot()
+    const names = ["client.country.name", "client.country"]
+    const cell = (...values: unknown[]) => ({
+      values: Object.fromEntries(names.map((name, i) => [name, values[i]])),
+    })
+    expect([...before.cells!.values()]).toEqual([
+      cell("Country", { id: key(901), name: "Country" }),
+      cell(null, null),
+      { ...cell(null, null), hidden: names },
+    ])
+    // Клітинка-посилання — об'єкт, новий у кожній відповіді: знімок той самий.
+    await reread(h)
+    expect(handle.getSnapshot()).toBe(before)
+  })
+
+  it("values by keys count as a read through references", () => {
+    const query = {
+      object: { kind: "Catalog" as const, name: "Deal" },
+      ...{ keys: [key(1)], values: ["client.name"] },
+    }
+    expect(isForeignRead({ type: "query", query })).toBe(true)
+  })
 })
 
 describe("a shown row never moves (spec §5.1, the table of stability)", () => {
@@ -642,6 +676,39 @@ describe("the server snapshot", () => {
     expect(keysIn(view)).toEqual(keys(1, 2, 3, 4))
     expect(view).toMatchObject({ status: "ready", hasNewRows: false })
   })
+
+  it.each<[string, string, object]>([
+    [
+      "of a client the person sees",
+      S,
+      {
+        values: {
+          "client.country.name": "Country",
+          "client.country": { id: key(901), name: "Country" },
+        },
+      },
+    ],
+    [
+      "without access",
+      HIDDEN_ORG,
+      {
+        values: { "client.country.name": null, "client.country": null },
+        hidden: ["client.country.name", "client.country"],
+      },
+    ],
+  ])(
+    "carries the cell of a reference the order adds: %s",
+    async (_, org, cell) => {
+      const h = dealSetup()
+      h.fake.insert(COUNTRY, { ref: key(901), name: "Country" })
+      addClient(h.fake, 1, { country: key(901), org })
+      addDeal(h.fake, 1, 1)
+      const view = spec(2, byClient("asc", "client.country.name"))
+      await open(h, view)
+      const { cells } = through(h).core.view(view).getSnapshot()
+      expect([...cells!.values()]).toEqual([cell])
+    }
+  )
 
   it("a cell not read goes as such, without its old value", async () => {
     const h = dealSetup()

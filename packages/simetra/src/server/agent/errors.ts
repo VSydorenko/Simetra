@@ -11,6 +11,9 @@ import {
   REPORT_COMPUTED_OBJECTS_MAX,
   SOURCE_PARAMETER_UNKNOWN,
   REOPEN_WITHOUT_POST,
+  LIST_VALUES_MAX,
+  READ_BATCH_FOREIGN_MAX,
+  READ_BATCH_VALUES_MAX,
   READ_FOREIGN_FIELDS_MAX,
   READ_LIMITS,
   RETRYABLE_CODES,
@@ -191,7 +194,7 @@ const EXACT_HINTS: readonly {
   },
   {
     where: { code: "command.invalid", reason: LIMIT_REASONS.fieldPath },
-    hint: "The path at the place named in `path` leads to no field (field-path). It is names joined by `.`, like `client.country`: each attribute belongs to the object the name before it refers to, every name but the last refers to one object, and the last is not lazy, can be compared for equality and does not refer to several kinds. Build it again with describe of each object on the way, or use an attribute of the read object itself. `isHidden` applies only to a field through references: remove it from a condition on an attribute of the object itself.",
+    hint: "The path at the place named in `path` leads to no field (field-path). It is names joined by `.`, like `client.country`: each attribute belongs to the object the name before it refers to, every name but the last refers to one object, and the last is not lazy and can be compared for equality. In `orderBy` and `where` the last does not refer to several kinds: build the path again with describe of each object on the way, or use an attribute of the read object itself. In `values` the last may refer to several kinds, but a path is required: build it the same way, and read an attribute of the object itself in a list or a card. `isHidden` applies only to a field through references: remove it from a condition on an attribute of the object itself.",
   },
   {
     where: {
@@ -199,6 +202,17 @@ const EXACT_HINTS: readonly {
       reason: LIMIT_REASONS.foreignFieldsTooMany,
     },
     hint: `One read orders and filters by up to ${READ_FOREIGN_FIELDS_MAX} different fields through references (foreign-fields-too-many); the one at the place named in \`path\` is over the limit. Remove it, or read in two calls.`,
+  },
+  {
+    where: { code: "command.invalid", reason: LIMIT_REASONS.listValuesTooMany },
+    hint: `One read by keys takes \`values\` of weight up to ${LIST_VALUES_MAX} (list-values-too-many): a field weighs one, and a reference to several kinds as many as its kinds. Send the field at the place named in \`path\` and those after it in another read with the same \`keys\`.`,
+  },
+  {
+    where: {
+      code: "command.invalid",
+      reason: LIMIT_REASONS.foreignReadsTooMany,
+    },
+    hint: `One request takes up to ${READ_BATCH_FOREIGN_MAX} reads that order or filter by a field through references, and ${READ_BATCH_VALUES_MAX} read of \`values\` by \`keys\` (foreign-reads-too-many). \`path\` is \`values\` for the second, and the place of the field for the first. Send this read in a call of its own.`,
   },
   {
     where: {

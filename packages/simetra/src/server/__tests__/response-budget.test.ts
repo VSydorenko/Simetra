@@ -1164,6 +1164,15 @@ describe("fitParts: клітинки сторінки з полями через
     expect(responseSize(fitted)).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
   })
 
+  // Обрізана відповідь за ключами виглядала б так, наче рядків не видно.
+  it("значення за ключами не ріжуться: відмова", () => {
+    const byKeys = {
+      ...{ object: query.object, keys: [uuid(1)] },
+      values: ["region_id/code"],
+    } as WireReadQuery
+    expect(fitOne(byKeys, page(100, 1_000_000), HASH)).toStrictEqual(TOO_LARGE)
+  })
+
   it("найдовший префікс упритул до межі, і на байт понад неї — коротший", () => {
     const rows = [1, 2, 3].map((n) => linkRow(n, 10))
     const withCells = (last: number): WireReadResult => ({
