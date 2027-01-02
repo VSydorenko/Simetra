@@ -20,24 +20,17 @@ import {
   withoutLocations,
 } from "simetra/compiler"
 import type { Node, CreateTrigStmt } from "libpg-query"
-import { textCast, strings } from "./group-rules-expressions"
+import {
+  type ContentCondition,
+  textCast,
+  strings,
+} from "./group-rules-expressions"
 
 /** Бажаний бік суду тригера. */
 export interface TriggerTarget {
   desired: CatalogModel
   parse: SqlParser
-  /**
-   * Дерево `contentChangeCondition` бажаної таблиці (нове ім'я) з копіями
-   * носіїв; таблиця без копій умови не має. `author` — з колонками
-   * авторства в `watched`, як у тригерів механіки й авторства
-   * (`docs/architecture/write-core.md` «Авторство й порядок
-   * `BEFORE`-тригерів»); без нього — як у підписок.
-   */
-  content(
-    schema: string,
-    table: string,
-    watched: "author" | "none"
-  ): Node | undefined
+  content: ContentCondition
   /** Таблиця тригера в новому імені. */
   schema: string
   table: string
@@ -51,7 +44,7 @@ export const contentConditions =
     physical: Pick<PhysicalSnapshot, "tables">
     attributeCase: AttributeCase
     parse: SqlParser
-  }): TriggerTarget["content"] =>
+  }): ContentCondition =>
   (schema, table, watched) => {
     const found = p.physical.tables.find(
       (t) => t.schema === schema && t.name === table

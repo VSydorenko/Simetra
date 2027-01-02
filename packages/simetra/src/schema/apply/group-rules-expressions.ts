@@ -13,7 +13,6 @@ import {
 } from "./group-move"
 import type { ReplayOutcome, EquivalenceObject } from "./group-rules-replay"
 import type { RuleFindings, RuleJudgeInput, RuleLoss } from "./group-rules"
-import type { TriggerTarget } from "./group-rules-trigger"
 
 /**
  * Відповідність колонок і сенс виразу після переходу — спільне для суду кожного
@@ -47,11 +46,24 @@ export interface Sides {
   now: CatalogTable
 }
 
+/**
+ * Дерево `contentChangeCondition` бажаної таблиці (нове ім'я) з копіями
+ * носіїв; таблиця без копій умови не має. `author` — з колонками
+ * авторства в `watched`, як у тригерів механіки й авторства
+ * (`docs/architecture/write-core.md` «Авторство й порядок
+ * `BEFORE`-тригерів»); без нього — як у підписок.
+ */
+export type ContentCondition = (
+  schema: string,
+  table: string,
+  watched: "author" | "none"
+) => Node | undefined
+
 export interface Court extends RuleJudgeInput {
   sides: ReadonlyMap<string, Sides>
   outcomes: ReadonlyMap<string, readonly ReplayOutcome[]>
   enums: ReadonlySet<string>
-  content: TriggerTarget["content"]
+  content: ContentCondition
 }
 
 // Відповідність колонок
