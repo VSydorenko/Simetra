@@ -19,16 +19,16 @@ test("a filtered and sorted list survives a card and opens from its link", async
     await page.waitForSelector("html[data-hydrated]")
 
     await page.getByRole("button", { name: "Filter", exact: true }).click()
-    const form = page.getByRole("dialog", { name: "Filter" })
-    await form.getByRole("combobox", { name: "Field" }).click()
-    await page.getByRole("option", { name: "Description" }).click()
-    await form.getByRole("textbox", { name: "Description" }).fill("b-ONLY")
-    await form.getByRole("button", { name: "Apply" }).click()
+    const settings = page.getByRole("dialog", { name: "Settings: Clients" })
+    await settings.getByRole("checkbox", { name: "Description" }).check()
+    await settings.getByRole("textbox", { name: "Description" }).fill("b-ONLY")
     const chip = page.locator('[data-filter="description"]')
     await expect(chip).toContainText("contains «b-ONLY»")
     await expect
       .poll(async () => (await names(page)).every((n) => n.includes("B-only")))
       .toBe(true)
+    await settings.getByRole("button", { name: "Done" }).click()
+    await expect(settings).toHaveCount(0)
 
     // Типовий порядок — за назвою; натиск веде одразу до спадання.
     const header = page.getByRole("columnheader", { name: "Description" })
