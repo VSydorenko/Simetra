@@ -1,6 +1,6 @@
 // Список за назвою посилання (спека динамічних списків §5.1): натиск на «Client»
-// в обидва боки, порожні й «немає доступу» — наприкінці, посилання відтворює
-// список.
+// в обидва боки, порожні — наприкінці, посилання відтворює список; «Owner»,
+// чиїх назв B не бачить, теж сортується, а назв не видає.
 import { randomUUID } from "node:crypto"
 import { grantRole, revokeRole } from "../scripts/lib/seed.mts"
 import { contextWithCookie } from "./browser"
@@ -23,11 +23,7 @@ test("goods issues are sorted by the name of the client both ways", async ({
 }, testInfo) => {
   const tag = randomUUID().slice(0, 8)
   const { runtime, claims } = app.runtimeAdmin
-  const clients = {
-    alpha: randomUUID(),
-    beta: randomUUID(),
-    secret: randomUUID(),
-  }
+  const clients = { alpha: randomUUID(), beta: randomUUID() }
   for (const [name, id] of Object.entries(clients))
     await runtime.run(claims, {
       action: "create",
@@ -35,13 +31,14 @@ test("goods issues are sorted by the name of the client both ways", async ({
       id,
       values: {
         description: `${name} ${tag}`,
-        // Чужого контрагента B не бачить.
-        owner: name === "secret" ? app.users.a.id : app.users.b.id,
+        // Контрагентів кладовик бачить усіх, а користувачів — жодного.
+        owner: name === "beta" ? app.users.a.id : app.users.b.id,
       },
     })
-  const issues = [clients.beta, clients.secret, null, clients.alpha].map(
-    (client) => ({ id: randomUUID(), client })
-  )
+  const issues = [clients.beta, null, clients.alpha].map((client) => ({
+    id: randomUUID(),
+    client,
+  }))
   for (const { id, client } of issues) {
     await runtime.run(claims, {
       action: "create",
@@ -68,32 +65,50 @@ test("goods issues are sorted by the name of the client both ways", async ({
 
     await press()
     await expect(header).toHaveAttribute("aria-sort", "ascending")
-    await expect
-      .poll(shown)
-      .toEqual([`alpha ${tag}`, `beta ${tag}`, "", "no access"])
+    await expect.poll(shown).toEqual([`alpha ${tag}`, `beta ${tag}`, ""])
     await page.screenshot({ path: testInfo.outputPath("ascending.png") })
     await press()
     await expect(header).toHaveAttribute("aria-sort", "descending")
-    const descending = [`beta ${tag}`, `alpha ${tag}`, "", "no access"]
+    const descending = [`beta ${tag}`, `alpha ${tag}`, ""]
     await expect.poll(shown).toEqual(descending)
     await page.screenshot({ path: testInfo.outputPath("descending.png") })
     expect(new URL(page.url()).searchParams.get("sort")).toBe("-client")
-    // Ні в адресі, ні на сторінці схованого контрагента немає.
-    for (const text of [page.url(), await page.content()]) {
-      expect(text).not.toContain(clients.secret)
-      expect(text).not.toContain(`secret ${tag}`)
-    }
 
     const other = await context.newPage()
-    const html = await (await other.goto(page.url()))!.text()
-    expect(html).not.toContain(`secret ${tag}`)
+    await other.goto(page.url())
     await expect
       .poll(() =>
         other.locator('[data-row-key] [data-field="client"]').allTextContents()
       )
       .toEqual(descending)
+
+    const byOwner = encodeURIComponent(
+      JSON.stringify({ description: { contains: tag } })
+    )
+    const clientsUrl = `${app.origin}/clients?sort=-owner&filter=${byOwner}`
+    await page.goto(clientsUrl)
+    await page.waitForSelector("html[data-hydrated]")
+    await page.getByRole("button", { name: "Settings…" }).click()
+    await page.getByRole("checkbox", { name: "Owner", exact: true }).click()
+    const chosen =
+      "SELECT 1 FROM app.personal_variants WHERE document_kind = 'listVariant' AND jsonb_array_length(body->'columns') = 4"
+    await expect.poll(() => app.query(chosen)).toHaveLength(1)
+    const html = await (await page.goto(clientsUrl))!.text()
+    await page.waitForSelector("html[data-hydrated]")
+    await expect
+      .poll(() =>
+        page.locator('[data-row-key] [data-field="owner"]').allTextContents()
+      )
+      .toEqual(["no access", "no access"])
+    await page.screenshot({ path: testInfo.outputPath("no-access.png") })
+    // Назви схованого немає ні в HTML сервера, ні на сторінці.
+    for (const text of [html, await page.content()])
+      expect(text).not.toContain("User A")
   } finally {
     await context.close()
+    await app.query(
+      "DELETE FROM app.personal_variants WHERE document_kind = 'listVariant'"
+    )
     await app.query("DELETE FROM app.goods_issue WHERE comment = $1", [tag])
     await app.query("DELETE FROM app.client WHERE description LIKE $1", [
       `% ${tag}`,
