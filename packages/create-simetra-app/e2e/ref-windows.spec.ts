@@ -74,7 +74,7 @@ async function pass(
     await expect(page).toHaveURL(`${app.origin}/goods-issues/new`)
 
     // Поля документа — за розміткою: під модальним вікном ролей у них немає
-    const comment = page.locator('[data-field="comment"]')
+    const comment = page.locator('input[data-field="comment"]')
     const products = page.locator(
       '[data-section="lines"] input[data-field="product"]'
     )
