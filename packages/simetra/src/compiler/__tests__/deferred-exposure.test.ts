@@ -153,6 +153,27 @@ describe("deferredExposure: what touches a deferred column", () => {
       "row",
     ],
     [
+      "a function of a join alias next to an unknown source",
+      sqlFn(
+        "SELECT j.to_jsonb::text FROM (app.notice n CROSS JOIN auth.users u) j"
+      ),
+      "unproven",
+    ],
+    [
+      "a function of a join alias over known sources",
+      sqlFn(
+        "SELECT j.to_jsonb::text FROM (app.notice n CROSS JOIN app.lines l) j"
+      ),
+      "unproven",
+    ],
+    [
+      "the column by an alias of the same name",
+      sqlFn(
+        "SELECT to_jsonb(simetra_old_secret)::text FROM app.notice simetra_old_secret, jsonb_each('{}'::jsonb) e"
+      ),
+      "column",
+    ],
+    [
       "a whole row value in RETURN",
       plFn(
         "RETURN (SELECT to_jsonb(n)::text FROM app.notice n, jsonb_each('{}'::jsonb) e);"
@@ -309,6 +330,10 @@ describe("deferredExposure: what touches a deferred column", () => {
     [
       "a view under WITH",
       view("WITH n AS (SELECT id FROM app.notice) SELECT id FROM n"),
+    ],
+    [
+      "a named column of a join alias next to an unknown source",
+      sqlFn('SELECT j."Title" FROM (app.notice n CROSS JOIN auth.users u) j'),
     ],
     [
       "EXISTS over UNION ALL",

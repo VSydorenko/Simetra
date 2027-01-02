@@ -73,26 +73,46 @@ const codes = (r: ReturnType<typeof rewriteFunction>) =>
   r.problems.map((p) => p.code)
 
 describe("rewriteFunction", () => {
+  const nextToUnknown = (query: string, declare = "") =>
+    rewriteFunction(
+      plpgsql(
+        `${declare}BEGIN RETURN (${query}, jsonb_each('{}'::jsonb) e); END`,
+        "app.f() RETURNS text LANGUAGE plpgsql STABLE"
+      ),
+      ctx
+    )
+
+  it("reports a whole row value by an alias next to a source with unknown columns", () => {
+    const r = nextToUnknown(
+      "SELECT to_jsonb(c)::text FROM app.counterparties c"
+    )
+    expect(r.problems).toEqual([])
+    expect(r.contractChanges.map((c) => c.reason)).toEqual(["wholeRow"])
+    expect(r.sql).toContain(`to_jsonb(c)::text FROM app.${COUNTERPARTIES.to} c`)
+  })
+
   it.each([
-    ["an alias", "SELECT to_jsonb(c)::text FROM app.counterparties c"],
     [
       "the table name",
-      "SELECT to_jsonb(counterparties)::text FROM app.counterparties",
+      "SELECT counterparties::text FROM app.counterparties",
+      "",
+    ],
+    [
+      "an alias named like a changed column",
+      "SELECT tax_id::text FROM app.counterparties tax_id",
+      "",
+    ],
+    [
+      "a record named like a changed column",
+      "SELECT inn::text FROM app.invoice i",
+      "DECLARE inn app.counterparties%ROWTYPE; ",
     ],
   ])(
-    "reports a whole row value by %s next to a source with unknown columns",
-    (_name, query) => {
-      const sql = (text: string) =>
-        plpgsql(
-          `BEGIN RETURN (${text}, jsonb_each('{}'::jsonb) e); END`,
-          "app.f() RETURNS text LANGUAGE plpgsql STABLE"
-        )
-      const r = rewriteFunction(sql(query), ctx)
-      expect(r.problems).toEqual([])
-      expect(r.contractChanges.map((c) => c.reason)).toEqual(["wholeRow"])
-      expect(r.sql).toBe(
-        sql(query.replaceAll(/\bcounterparties\b/g, COUNTERPARTIES.to))
-      )
+    "refuses %s that may be a column of a source with unknown columns",
+    (_name, query, declare) => {
+      const r = nextToUnknown(query, declare)
+      expect(codes(r)).toEqual(["rewrite.ambiguous-name"])
+      expect(r.sql).toContain(query)
     }
   )
 
