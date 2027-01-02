@@ -14,6 +14,7 @@ import {
   readGroupRules,
   readLiveColumns,
   type GroupDescription,
+  type GroupJoin,
   type GroupMove,
   type GroupRule,
   type GroupTable,
@@ -275,15 +276,43 @@ describe("the fate of a column", () => {
     ])
   })
 
+  const join = (
+    alias: string,
+    table: string,
+    expression: string
+  ): GroupJoin => ({
+    alias,
+    schema: "app",
+    table,
+    on: [{ column: "name", expression }],
+  })
   it.each([
     ["a column", "z.phone", ["read", "read", "unused"]],
     ["a bare column of the source", "phone", ["read", "read", "unused"]],
     ["the whole row", "z::text", ["read", "read", "read"]],
     ["every column", "app.show(z.*)", ["read", "read", "read"]],
     ["nothing of it", "goods.zone", ["unused", "read", "unused"]],
-  ])(
+    // Голе ім'я — спершу колонка джерела, далі псевдонім
+    [
+      "a bare column named as an earlier alias",
+      "phone",
+      ["read", "read", "unused"],
+      { before: [join("phone", "anchors", "goods.zone")] },
+    ],
+    [
+      "a column that only the next join reads",
+      "goods.zone",
+      ["unused", "read", "read"],
+      { after: [join("y", "anchors", "z.spare")] },
+    ],
+  ] as [
+    string,
+    string,
+    string[],
+    { before?: GroupJoin[]; after?: GroupJoin[] }?,
+  ][])(
     "sees what another table of the group reads through a join: %s",
-    async (_, expression, uses) => {
+    async (_, expression, uses, { before = [], after = [] } = {}) => {
       const zone = [
         { ...TITLE, id: uuid(21) },
         col(22, "phone", "Text", { notNull: true }),
@@ -296,6 +325,9 @@ describe("the fate of a column", () => {
             columns: [idCol(10), TITLE, col(12, "zone", "Text")],
           }),
           old("Zone", "zones", 2, { columns: [idCol(20), ...zone] }),
+          old("Anchor", "anchors", 3, {
+            columns: [idCol(30), col(31, "name", "Text")],
+          }),
         ]),
         after: await compiled([
           kind("Good", "good", 1, { attributes: [col(17, "contact", "Text")] }),
@@ -306,14 +338,7 @@ describe("the fate of a column", () => {
         {
           table: at("goods"),
           values: [ID, DESCRIPTION, { column: "contact", expression }],
-          joins: [
-            {
-              alias: "z",
-              schema: "app",
-              table: "zones",
-              on: [{ column: "name", expression: "goods.zone" }],
-            },
-          ],
+          joins: [...before, join("z", "zones", "goods.zone"), ...after],
         },
         {
           table: at("zones"),

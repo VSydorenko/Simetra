@@ -338,14 +338,20 @@ function expressionReads(
       ? [...table.columns]
       : []
   }
-  /** Псевдонім за посиланням; голе чуже ім'я — колонка або рядок джерела. */
+  /**
+   * Псевдонім за посиланням; голе чуже ім'я, як у Postgres, — колонка джерела, і
+   * лише коли її ніде немає — рядок джерела цілим.
+   */
   const aliasOf = (fields: readonly Node[]): string | undefined => {
     const names = fields.map((f) => ("String" in f ? f.String.sval : undefined))
     const last = names.at(-1)
     if (names.length > 1)
       return [...joined.keys()].find((a) => a === names.at(-2))
     if (last === undefined || table.columns.has(last)) return undefined
-    return [...joined].find(([a, own]) => a === last || own.has(last))?.[0]
+    return (
+      [...joined].find(([, own]) => own.has(last))?.[0] ??
+      (joined.has(last) ? last : undefined)
+    )
   }
   const columns = new Set<string>()
   const aliases = new Set<string>()
