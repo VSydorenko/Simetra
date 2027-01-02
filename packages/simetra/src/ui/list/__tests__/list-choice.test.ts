@@ -2100,14 +2100,21 @@ describe("the fields over a list", () => {
     expect(done).toEqual(['{"filter":{"title":{"contains":"x"}}}', "card"])
   })
 
-  it("the place has narrowed the list by a field: it is not offered, its neighbour is", async () => {
+  it.each<[string, ListHostProps["where"], string[]]>([
+    [
+      "gives the value of a field: it is not offered",
+      { and: [{ attribute: "title", op: "eq", value: "Title 1" }] },
+      ["status"],
+    ],
+    [
+      "only narrows it: it stays",
+      { attribute: "title", op: "startsWith", value: "T" },
+      ["title", "status"],
+    ],
+  ])("the place %s", async (_, where, expected) => {
     const o = await mount(screen("title", "status"), {
-      list: {
-        where: {
-          and: [{ attribute: "title", op: "startsWith", value: "" }],
-        },
-      },
+      list: { where: where! },
     })
-    expect(fieldsIn(o.container)).toEqual(["status"])
+    expect(fieldsIn(o.container)).toEqual(expected)
   })
 })

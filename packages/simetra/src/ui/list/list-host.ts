@@ -244,12 +244,12 @@ export function resolveList(
   }
 }
 
-/** Чи кожен рядок списку вже пройшов умову місця на цей реквізит. */
+/** Чи місце вже визначило значення цього реквізиту в кожному рядку. */
 const isNarrowed = (where: Filter | undefined, name: string): boolean =>
   where !== undefined &&
   ("and" in where
     ? where.and.some((one) => isNarrowed(one, name))
-    : "attribute" in where && where.attribute === name)
+    : "attribute" in where && where.attribute === name && where.op === "eq")
 
 /** The one folder the conditions narrow the list to. */
 function folderOf(
