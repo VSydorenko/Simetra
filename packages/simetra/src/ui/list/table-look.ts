@@ -48,6 +48,15 @@ export const shownLook = (
   chosen: TableChoice["look"]
 ): TableLook => ({ ...usual, ...chosenLook(chosen) })
 
+/**
+ * The pinned column acts from this width of the part of the table a person
+ * sees, px.
+ */
+// Діє запит `@container simetra-table` у `styles.css`: він знає ширину вже в
+// першому кадрі сервера. CSS цього числа не прочитає; збіг тримає
+// `table-look.test.ts`.
+export const PINNED_FROM = 620
+
 /** The CSS variable with the width of the first column: as much is always covered. */
 export const PINNED = "--spacing-table-pinned"
 

@@ -666,15 +666,19 @@ describe("the settings window of a list", () => {
         rect.mockRestore()
         delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo
       })
-      /** Прокрутки вбік: угору-вниз список гортає сам. */
+      /** Прокрутки таблиці вбік: угору-вниз список гортає сам. */
       return () =>
-        scrollTo.mock.calls.flatMap(([to]) =>
-          (to as ScrollToOptions).left === undefined ? [] : [to as unknown]
+        scrollTo.mock.calls.flatMap(([to], i) =>
+          (to as ScrollToOptions).left === undefined ||
+          !(scrollTo.mock.contexts[i] as HTMLElement).matches("[data-scroll]")
+            ? []
+            : [to as unknown]
         )
     }
     const room = (c: Element) =>
       c
-        .querySelector<HTMLElement>("[data-scroll]")!
+        // Контейнер, чию ширину питає закріплення, а не сама область.
+        .querySelector<HTMLElement>('[role="grid"]')!
         .style.getPropertyValue("--spacing-table-cover")
 
     it("the table gets as much room after its columns; a new column comes into view", async () => {

@@ -786,6 +786,22 @@
     inset: 0 var(--spacing-table-cover) auto 0;
   }
 
+  /*
+   * Видима частина таблиці: її ширину питає закріплення. Накрите вікном
+   * налаштувань — відступ, тож у контейнер воно не входить, а вміст його
+   * повертає собі й лишається своєї ширини.
+   */
+  .simetra-list__grid,
+  .simetra-card__table-frame {
+    container: simetra-table / inline-size;
+    padding-inline-end: var(--spacing-table-cover);
+  }
+
+  .simetra-list__grid > *,
+  .simetra-card__table-frame > * {
+    margin-inline-end: calc(-1 * var(--spacing-table-cover));
+  }
+
   .simetra-virtual__header {
     position: sticky;
     top: 0;
@@ -1375,10 +1391,10 @@
   /*
    * Закріплена перша колонка, хоч яка вона. Клітинка лишається своєї ширини, а
    * тло під нею, відступ сторінки ліворуч і половину проміжку до лінії дає
-   * початок рядка: у потоці він місця не займає. Вузькому контейнеру воно
-   * забрало б увесь екран.
+   * початок рядка: у потоці він місця не займає. Видима частина вузька — не
+   * діє: забрала б її майже всю (`PINNED_FROM`).
    */
-  @container simetra-list (min-width: 620px) {
+  @container simetra-table (min-width: 620px) {
     .simetra-list__grid[data-pinned] > * {
       scroll-padding-inline-start: calc(
         var(--spacing-page-x) + var(--spacing-table-pinned) +
@@ -3690,31 +3706,27 @@
     }
   }
 
-  @container simetra-card (min-width: 620px) {
-    /* Закріплене: перша колонка, хоч яка вона, у введенні — разом із номером, і
-       завжди «…» праворуч. Фокус під нього не заходить */
+  /*
+   * Закріплене: перша колонка, хоч яка вона, у введенні — разом із номером. За
+   * тією самою шириною, що в списку
+   */
+  @container simetra-table (min-width: 620px) {
     .simetra-card__table-box:has(> .simetra-card__table[data-pinned]) {
       scroll-padding-inline-start: calc(
         var(--spacing-table-number) + var(--spacing-table-pinned)
       );
     }
 
-    .simetra-card__table-box:has(> .simetra-card__table--entry) {
-      scroll-padding-inline-end: var(--spacing-column-actions);
-    }
-
     /* Закріплене видно всюди: фокус і набір у ньому таблиці не гортають */
     .simetra-card__table-box:has(
       > .simetra-card__table[data-pinned] tr > :first-child :focus,
-      > .simetra-card__table--entry[data-pinned] tr > :nth-child(2) :focus,
-      > .simetra-card__table--entry tr > :last-child :focus
+      > .simetra-card__table--entry[data-pinned] tr > :nth-child(2) :focus
     ) {
       scroll-padding-inline: 0;
     }
 
     .simetra-card__table[data-pinned] tr > :first-child,
-    .simetra-card__table--entry[data-pinned] tr > :nth-child(2),
-    .simetra-card__table--entry tr > :last-child {
+    .simetra-card__table--entry[data-pinned] tr > :nth-child(2) {
       position: sticky;
       z-index: 2;
       background-color: var(--color-row);
@@ -3728,33 +3740,10 @@
       left: var(--spacing-table-number);
     }
 
-    .simetra-card__table--entry tr > :last-child {
-      right: 0;
-    }
-
     /* Над ручками сусідніх колонок */
     .simetra-card__table[data-pinned] > thead > tr > :first-child,
-    .simetra-card__table--entry[data-pinned] > thead > tr > :nth-child(2),
-    .simetra-card__table--entry > thead > tr > :last-child {
+    .simetra-card__table--entry[data-pinned] > thead > tr > :nth-child(2) {
       z-index: 6;
-    }
-
-    /* Ручка останньої колонки виходить за межу на стільки ж; лінія під шапкою
-       лишається цілою */
-    .simetra-card__table--entry > thead > tr > :last-child {
-      clip-path: polygon(
-        6px 0,
-        100% 0,
-        100% 100%,
-        0 100%,
-        0 calc(100% - 1px),
-        6px calc(100% - 1px)
-      );
-    }
-
-    /* «…» непрозора й накрила б лінію останньої колонки: малює її сама */
-    .simetra-card__table--entry[data-lines] > tbody > tr > :last-child {
-      box-shadow: inset 1px 0 0 var(--color-row-line);
     }
 
     .simetra-card__table-box[data-moved]
@@ -3781,6 +3770,46 @@
       box-shadow:
         1px 0 0 var(--color-row-line),
         var(--shadow-pinned);
+    }
+  }
+
+  @container simetra-card (min-width: 620px) {
+    /* «…» — завжди праворуч, і фокус під неї не заходить */
+    .simetra-card__table-box:has(> .simetra-card__table--entry) {
+      scroll-padding-inline-end: var(--spacing-column-actions);
+    }
+
+    /* Її саму видно всюди: фокус у ній таблиці не гортає */
+    .simetra-card__table-box:has(
+      > .simetra-card__table--entry tr > :last-child :focus
+    ) {
+      scroll-padding-inline: 0;
+    }
+
+    .simetra-card__table--entry tr > :last-child {
+      position: sticky;
+      right: 0;
+      z-index: 2;
+      background-color: var(--color-row);
+    }
+
+    /* Над ручками сусідніх колонок. Ручка останньої виходить за межу на стільки
+       ж; лінія під шапкою лишається цілою */
+    .simetra-card__table--entry > thead > tr > :last-child {
+      z-index: 6;
+      clip-path: polygon(
+        6px 0,
+        100% 0,
+        100% 100%,
+        0 100%,
+        0 calc(100% - 1px),
+        6px calc(100% - 1px)
+      );
+    }
+
+    /* «…» непрозора й накрила б лінію останньої колонки: малює її сама */
+    .simetra-card__table--entry[data-lines] > tbody > tr > :last-child {
+      box-shadow: inset 1px 0 0 var(--color-row-line);
     }
 
     /*
