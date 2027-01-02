@@ -225,16 +225,19 @@ export {
 export {
   futureRows,
   groupRows,
+  INFO_KINDS,
   LOSS_KINDS,
   ROW_CHECK_KINDS,
   withOwnTypes,
   type FutureRows,
   type GroupRows,
   type GroupRowsInput,
+  type InfoCheck,
   type RowCheck,
   type RowCount,
   type RowFinding,
   type RowFindings,
+  type RowInfo,
 } from "./group-rows"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"
 export {

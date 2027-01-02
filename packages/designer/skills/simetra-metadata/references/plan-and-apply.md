@@ -108,6 +108,11 @@ output, then apply.
 4. **Fix the row findings.** Each one names the table, the field, the count and
    the first rows with their old values. Findings of kind `loss` and
    `missingJoin` may be accepted instead; any other kind stops the rehearsal.
+   The block "for information" after them is not a defect and needs no consent:
+   `changed` — the expression gives another value than its old column;
+   `unnumbered` — rows without a number, each gets one at its first change;
+   `renumbered` — records whose lines get new numbers. Compare it with what the
+   description should do.
 5. **Read "who sees how many rows".** It compares by row key what each user and
    the guest read directly from each table before and after the move. Users who
    see new rows come first. It is information: nothing asks for consent, so check

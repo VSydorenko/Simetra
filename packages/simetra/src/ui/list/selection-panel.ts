@@ -5,6 +5,7 @@ import {
   type ReactNode,
 } from "react"
 import type { UseRowsResult } from "simetra/data/react"
+import { LIMIT_REASONS } from "simetra/model"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { HostStatus } from "../primitives/host-status"
@@ -23,6 +24,18 @@ export type SelectionPanelView = Pick<
 >
 
 /**
+ * The read did not fit the time of the database because of the order or the
+ * filter. The same read would not fit again: only a person repeats it.
+ */
+export const isTooWide = ({
+  status,
+  error,
+}: Pick<UseRowsResult, "status" | "error">): boolean =>
+  status === "error" &&
+  error?.code === "command.timeout" &&
+  error.reason === LIMIT_REASONS.narrowFilter
+
+/**
  * The selection panel over a list (P4-D spec §5.1): the read state of the host
  * in a slot of one height for every state, so the rows never move. In a narrow
  * container there is no slot: a band or an action takes a row of its own.
@@ -33,6 +46,8 @@ export function SelectionPanel(props: {
   problemRows: number
   /** The rows are those of a searched text. */
   isSearched?: boolean
+  /** Opens the conditions, when the read asks to narrow the filter. */
+  onNarrow(this: void): void
   /** What the list says of the last action, with its state. */
   note?: ReactNode
 }): ReactElement {
@@ -47,8 +62,9 @@ export function SelectionPanel(props: {
     createElement(HostStatus, {
       view,
       // Повтор того самого пошуку скінчиться так само: допомагає відбір.
-      readErrorText:
-        isSearched && view.error?.code === "command.timeout"
+      readErrorText: isTooWide(view)
+        ? "outcome.tooManyRows"
+        : isSearched && view.error?.code === "command.timeout"
           ? "outcome.searchTooLong"
           : undefined,
       dataRefresh: view.needsRefresh
@@ -71,6 +87,16 @@ export function SelectionPanel(props: {
       actions: createElement(
         Fragment,
         null,
+        isTooWide(view)
+          ? createElement(
+              Button,
+              {
+                "data-action": "narrow-filter",
+                onClick: props.onNarrow,
+              },
+              message("action.narrowFilter")
+            )
+          : null,
         view.hasNewRows
           ? createElement(
               Button,

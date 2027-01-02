@@ -6,6 +6,7 @@ import {
   filterFields,
   filterFitsPages,
   filterWithinLimits,
+  isPathName,
   listField,
   nullsAgainstIndex,
   READ_LIMIT_MAX,
@@ -184,8 +185,8 @@ function foreignOrder(
   entry: CatalogEntry,
   orderBy: OrderBy
 ): ForeignFields {
-  // Без крапки шляху не буває: каталог на кожну форму списку не обходимо.
-  const paths = orderBy.filter(({ attribute }) => attribute.includes("."))
+  // Каталог на кожну форму списку не обходимо: шляхів у ній здебільшого немає.
+  const paths = orderBy.filter(({ attribute }) => isPathName(attribute))
   if (paths.length === 0) return NO_FOREIGN
   const objects = [...index.byId.values()]
   const fields = new Map<string, ForeignField<CatalogEntryAttribute>>()

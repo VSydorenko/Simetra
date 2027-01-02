@@ -10,6 +10,7 @@ import {
   decodeRow,
   errorFromWire,
   foreignFields,
+  isPathName,
   operationToWire,
   readPartToWire,
   readResultFromWire,
@@ -192,8 +193,7 @@ export const isForeignRead = (part: CorePart): boolean => {
           ? { where: query.where }
           : {}),
       },
-      // Ім'я реквізиту крапки не має: крапка — завжди шлях.
-      (name) => name.includes(".")
+      isPathName
     ).size > 0
   )
 }

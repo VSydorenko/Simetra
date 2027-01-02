@@ -230,6 +230,11 @@ export function tableRow(props: TableRowOptions): ReactElement {
     },
     ...props.columns.map((column) => {
       const own = props.cell?.(column)
+      const shown = shownValue(row, column, props)
+      // Назви цілі немає: слова про це назвою бути не мають і на вигляд.
+      const isUntold =
+        shown.target !== undefined &&
+        !(shown.target.row !== null && "values" in shown.target.row)
       return createElement(
         "span",
         {
@@ -254,7 +259,13 @@ export function tableRow(props: TableRowOptions): ReactElement {
         },
         column === lines.bearer ? props.signs : null,
         own === undefined
-          ? createElement(HostFieldView, shownValue(row, column, props))
+          ? isUntold
+            ? createElement(
+                "span",
+                { className: "simetra-list__words" },
+                createElement(HostFieldView, shown)
+              )
+            : createElement(HostFieldView, shown)
           : own.content
       )
     }),

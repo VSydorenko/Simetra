@@ -13,6 +13,8 @@ import {
   type RowAccess,
   type RowCheck,
   type RowCount,
+  type RowFinding,
+  type RowInfo,
 } from "simetra/schema"
 import {
   groupSummaryText,
@@ -24,6 +26,7 @@ import type { ApplyCopy } from "../tools/rehearsal-copy"
 import { printableJson } from "./printable-json"
 import type {
   ApplyData,
+  ApplyRowFinding,
   ApplyRows,
   PlanData,
   PlanPromotion,
@@ -331,7 +334,7 @@ const ROW_CHECK_LABEL: Record<RowCheck["kind"], string> = {
 
 /** Перевірка, її таблиця й реквізити — спільно для плану й репетиції. */
 const checkTitle = (
-  kind: RowCheck["kind"],
+  kind: RowCheck["kind"] | RowInfo["kind"],
   table: { schema: string; name: string },
   columns: readonly string[],
   rule: string | undefined
@@ -390,8 +393,11 @@ function foundRowLines(
   rows: ApplyRows,
   channel: PresentationView["channel"]
 ): string[] {
-  const rest = rows.findings.some(
-    (f) => f.examples.length < f.rows && f.query !== null
+  const rest = [...rows.findings, ...rows.info].some(
+    (f) =>
+      typeof f.rows === "number" &&
+      f.examples.length < f.rows &&
+      f.query !== null
   )
   return [
     ...foundHeading(rows),
@@ -399,16 +405,58 @@ function foundRowLines(
     ...rows.findings.flatMap((f) => [
       `  ${checkTitle(f.kind, { schema: f.schema, name: f.table }, f.columns, f.rule)}: ${f.rows} row(s), ${checkReason(f)}`,
       ...periodLines(f.period),
-      ...f.examples.map(
-        (e) => `    key ${printableJson(e.key)} was ${printableJson(e.was)}`
-      ),
-      ...restLines(f),
+      ...exampleLines(f.examples),
+      ...restLines({ ...f, unit: "rows" }),
     ]),
     ...rows.notChecked.map(
       (t) =>
         `not checked: ${qualified(t.schema, t.table)} has no rows in this database`
     ),
+    ...infoLines(rows.info),
     ...consentLines(rows.allow, channel),
+  ]
+}
+
+const exampleLines = (examples: readonly RowFinding[]): string[] =>
+  examples.map(
+    (e) => `    key ${printableJson(e.key)} was ${printableJson(e.was)}`
+  )
+
+/** Кількість — в одиницях, які людина впізнає, і наслідок для неї. */
+const INFO_TEXT: Record<
+  RowInfo["kind"],
+  (rows: number, owner: string | undefined) => string
+> = {
+  changed: (rows) =>
+    `${rows} row(s), the expression gives another value than the old column`,
+  unnumbered: (rows) =>
+    `${rows} row(s) without a number, each gets one at its first change`,
+  renumbered: (rows, owner) =>
+    `in ${rows} record(s) of ${owner} the lines get new numbers`,
+}
+
+/** Після вад: це наслідки опису, і робити з ними нічого не треба. */
+function infoLines(info: ApplyRows["info"]): string[] {
+  if (info.length === 0) return []
+  return [
+    `for information (${info.length}): the description causes this, no consent is needed`,
+    ...info.flatMap((f) => {
+      const { rows, owner } = f
+      const title = `  ${checkTitle(f.kind, { schema: f.schema, name: f.table }, f.columns, undefined)}`
+      if (typeof rows !== "number")
+        return [
+          `${title}: not counted, the query failed with SQLSTATE ${rows.failed}; the move itself is not affected`,
+        ]
+      return [
+        `${title}: ${INFO_TEXT[f.kind](rows, owner)}`,
+        ...exampleLines(f.examples),
+        ...restLines({
+          ...f,
+          rows,
+          unit: owner === undefined ? "rows" : "records",
+        }),
+      ]
+    }),
   ]
 }
 
@@ -422,9 +470,11 @@ function foundHeading({ findings, notChecked, checked }: ApplyRows): string[] {
   return checked === 0 ? [] : ["row findings: none in the checked tables"]
 }
 
-function restLines(f: ApplyRows["findings"][number]): string[] {
+function restLines(
+  f: Pick<ApplyRowFinding, "examples" | "query" | "rows"> & { unit: string }
+): string[] {
   if (f.examples.length >= f.rows) return []
-  const shown = `    ${f.examples.length} of ${f.rows} rows shown;`
+  const shown = `    ${f.examples.length} of ${f.rows} ${f.unit} shown;`
   return f.query === null
     ? [
         `${shown} there is no query for the rest: it would fail on the first such row`,

@@ -174,6 +174,15 @@ const CASES: Case[] = [
     bound: "a",
     group: A_GROUP,
   },
+  // Так шле список: обов'язкове поле лишається за своїм індексом.
+  {
+    name: "a desc, empty last",
+    orderBy: [{ attribute: "a", direction: "desc", nulls: "last" }],
+    index: "org_id, a, id",
+    sort: "incremental",
+    bound: "a",
+    group: A_GROUP,
+  },
   {
     name: "a, b desc",
     orderBy: [

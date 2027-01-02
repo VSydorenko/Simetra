@@ -207,4 +207,24 @@ describe("list address", () => {
     expect(address.conditions).toHaveLength(1)
     expect(address.dropped).toEqual(["code"])
   })
+
+  // Умова сторінки за полем через посилання більша: у нього є ще «немає доступу».
+  it("conditions past the limit of a read fall out: an order through a reference", () => {
+    const judged = (attribute: string) =>
+      readListAddress(
+        COLUMNS,
+        { filter: { active: { eq: true } } },
+        {
+          timezone: "UTC",
+          fixed: Array.from({ length: 50 }, () => ({
+            attribute: "title",
+            op: "isNull" as const,
+          })),
+          asRead: () => [{ attribute, direction: "asc", nulls: "last" }],
+          keyName: "id",
+        }
+      ).dropped
+    expect(judged("title")).toEqual([])
+    expect(judged("client.title")).toEqual(["active"])
+  })
 })
