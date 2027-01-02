@@ -59,6 +59,7 @@ import {
   type RowCount,
   type RowAccess,
   type RowFindings,
+  type RowInfo,
   type TableLock,
   readApplyState,
   readShadowEnvironment,
@@ -199,6 +200,9 @@ export type ApplyRowFinding = RowFindings["findings"][number] & {
   query: string | null
 }
 
+/** «До відома» разом із запитом решти в назвах цілі. */
+export type ApplyRowInfo = RowInfo & { query: string | null }
+
 /**
  * Список звірки репетиції групи (спека промоції §8.2). Єдине місце виводу, де
  * є значення й ключі рядків.
@@ -206,6 +210,8 @@ export type ApplyRowFinding = RowFindings["findings"][number] & {
 export interface ApplyRows {
   notChecked: RowFindings["notChecked"]
   findings: ApplyRowFinding[]
+  /** Що перехід міняє з волі розробника: ні згоди, ні виправлення не просить. */
+  info: ApplyRowInfo[]
   /** Скільки таблиць групи мали рядки, тобто були перевірені. */
   checked: number
   /** Налаштування, під якими запити дають той самий список, що й звірка. */
@@ -255,14 +261,29 @@ function shortened(value: unknown): unknown {
 }
 
 function applyRows(artifact: PlanArtifact, rows: RowFindings): ApplyRows {
-  const identity = (c: Omit<RowCount, "rows">): string =>
+  const identity = (
+    c: Omit<RowCount, "rows" | "kind"> & { kind: string }
+  ): string =>
     JSON.stringify([c.kind, c.schema, c.table, c.columns, c.rule ?? null])
+  const { checks, info } = artifact.groupRows!
   const queries = new Map(
-    artifact.groupRows?.checks.map((c) => [
+    [...checks, ...info].map((c) => [
       identity({ ...c, schema: c.table.schema, table: c.table.name }),
       c.rest,
     ])
   )
+  const printed = <T extends RowFindings["findings"][number] | RowInfo>(
+    f: T
+  ) => ({
+    ...f,
+    examples: f.examples.map(({ key, was }) => ({
+      key,
+      was: Object.fromEntries(
+        Object.entries(was).map(([name, value]) => [name, shortened(value)])
+      ),
+    })),
+    query: queries.get(identity(f)) ?? null,
+  })
   const losses = rows.findings.filter((f) =>
     (LOSS_KINDS as readonly string[]).includes(f.kind)
   )
@@ -270,16 +291,8 @@ function applyRows(artifact: PlanArtifact, rows: RowFindings): ApplyRows {
     notChecked: rows.notChecked,
     // Звірка рядків буває лише в плану з групою
     checked: artifact.group!.tables.length - rows.notChecked.length,
-    findings: rows.findings.map((f) => ({
-      ...f,
-      examples: f.examples.map(({ key, was }) => ({
-        key,
-        was: Object.fromEntries(
-          Object.entries(was).map(([name, value]) => [name, shortened(value)])
-        ),
-      })),
-      query: queries.get(identity(f)) ?? null,
-    })),
+    findings: rows.findings.map(printed),
+    info: rows.info.map(printed),
     settings: DATA_SETTINGS,
     allow: [
       ...artifact.requiredPermissions,
