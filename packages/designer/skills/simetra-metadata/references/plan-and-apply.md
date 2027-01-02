@@ -1,5 +1,13 @@
 # The database: plan and apply
 
+## Contents
+
+- [Plan, apply and rehearse](#plan-apply-and-rehearse)
+- [Rehearse a plan that moves a table group](#rehearse-a-plan-that-moves-a-table-group)
+- [Which connection to use](#which-connection-to-use)
+
+## Plan, apply and rehearse
+
 `plan` compares the live database with the metadata and writes
 `plans/<from>-<to>.plan.json` next to the metadata directory (the directory
 that holds `metadata/`); the database is only read. Its output shows drift
@@ -63,7 +71,8 @@ A promotion plan's `allow` also takes its listed `access:<schema>.<relation>`,
 `remove:<schema>.<table>`, `repair:<schema>.<table>` (rewrites existing values
 with the fill expression shown), `delete:<schema>.<table>.<constraint>` and
 `update:<schema>.<table>.<constraint>` items.
-A promotion is applied only with a valid rehearsal report: rehearse the plan on
+A promotion is applied only with a valid rehearsal report (for a plan that moves
+a table group, see the next section instead): rehearse the plan on
 a copy of the target with data first. Point the rehearsal at the copy through
 the connection variable: `simetra apply --rehearse --database-url-env <VAR>`
 on the command line, or an MCP server launched with
@@ -81,7 +90,93 @@ promoted table), and when a table has rows on the target but none on the copy
 (`apply.rehearsal-fewer-rows`) or when the statement timeout computed from the
 report exceeds what Postgres accepts (`apply.rehearsal-timeout-unbounded`).
 
-Which connection to use:
+## Rehearse a plan that moves a table group
+
+`simetra apply <plan> --plan-hash <hash> --rehearse --yes` makes a temporary copy of
+the target with its rows on this machine (docker needed), runs the whole plan on
+it, rolls back and removes the copy. The target is only read. Rehearse, read the
+output, then apply.
+
+1. **Use a direct or session-mode connection** to the target: `pg_dump` sets
+   session settings, and a transaction-mode pooler would leave them to other clients.
+2. **Do not change the schema of the target while it is being copied.** The
+   copy holds `ACCESS SHARE` on the tables: an `ALTER TABLE` waits for it, and
+   ordinary queries wait behind that `ALTER TABLE`.
+3. **Run a large database from the command line, not over MCP.** An MCP client
+   cuts a call at its own limit, often 60 s. The copy is then removed and there
+   is no report.
+4. **Fix the row findings.** Each one names the table, the field, the count and
+   the first rows with their old values. Findings of kind `loss` and
+   `missingJoin` may be accepted instead; any other kind stops the rehearsal.
+5. **Read "who sees how many rows".** It compares by row key what each user and
+   the guest read directly from each table before and after the move. Users who
+   see new rows come first. It is information: nothing asks for consent, so check
+   the access rules yourself. "Not checked" and "not counted" are not zero.
+6. **Apply** with the printed `--allow` list. Each accepted loss needs its item
+   `loss:<schema>.<table>.<column>`; the rehearsal itself does not ask for it.
+
+The temporary copy does not hold the passwords, sessions and tokens of the
+sign-in provider. It does hold your own tables with passwords or sessions when
+the plan's boundary covers them. It never leaves this machine, and its server has
+no network.
+
+If docker or the machine stops in the middle, the data of the copy can stay in an
+unnamed volume. Find it by its time of creation and remove it:
+
+```bash
+docker volume ls --quiet --filter dangling=true | xargs -r docker volume inspect --format '{{.CreatedAt}} {{.Name}}'
+docker volume rm <volume>
+```
+
+### Your own copy
+
+If the database is too large for this machine or docker is not available, make
+the copy yourself **after** the plan, on a server with the same Postgres major
+version and system image:
+
+```bash
+pg_dumpall --roles-only --no-role-passwords -d "$TARGET" | psql -d "$COPY_SERVER"
+psql -d "$COPY_SERVER" -c 'CREATE DATABASE <copy> TEMPLATE template0 OWNER <role of the plan>'
+umask 077
+pg_dump -Fc -d "$TARGET" -f copy.dump --no-subscriptions --no-large-objects \
+  --exclude-table-data='better_auth.[^u]*' \
+  --exclude-table-data='agent_oauth.*' \
+  --exclude-table-data='simetra.(invitations|principal_keys)'
+pg_restore -l copy.dump | grep -vE '^[0-9]+; [0-9]+ [0-9]+ USER MAPPING ' > copy.list
+pg_restore --exit-on-error -L copy.list -d "$COPY_ADMIN" copy.dump
+rm copy.dump copy.list
+simetra roles --yes --database-url-env COPY_ADMIN
+simetra apply <plan> --plan-hash <hash> --rehearse --yes --copy-url-env COPY
+```
+
+`COPY_ADMIN` is the address of the copy for a superuser of its server; run
+every command before `simetra apply` as a superuser. `simetra roles` adds the template the rehearsal
+builds its shadow database from; without it the rehearsal refuses. "role already
+exists" in the first command is expected. In `CREATE DATABASE`, repeat the
+encoding, the locale and its provider of the target. `COPY` in the last command is
+the name of a variable with an address that acts as the role of the plan. One
+answer names every mismatch of the copy, each with the command that fixes it;
+repeat the last command after the fixes. Dump the whole database in one
+`pg_dump`: a copy with fewer rows proves less.
+
+What stays out of the copy, because it must not leave the target and the rehearsal
+does not need it:
+
+- Rows with passwords, sessions, tokens and hashes of login keys. Of the sign-in
+  provider's schema only the table `user` keeps its rows; if a plugin added another
+  table whose name starts with `u`, exclude it too.
+- Replication subscriptions: their connection string holds a password, and
+  `DROP SUBSCRIPTION` on the copy could drop the slot the target uses.
+- `USER MAPPING`: the password of a foreign server. `pg_dump` has no switch for it,
+  so the list leaves it out of the restore, but `copy.dump` still holds it: remove
+  the file as shown.
+
+What the copy does get, and may hold keys: the `OPTIONS` of foreign servers and
+foreign tables, and the settings of `ALTER ROLE … SET`. Check them yourself and
+clear the secret ones on the copy. The copy also holds names and emails, so protect
+its server as the target and drop the copy after the rehearsal.
+
+## Which connection to use
 
 - Reads of the target (`introspect`, `diff`, `plan`) run in short read-only
   transactions and work through a transaction-mode pooler.
