@@ -492,6 +492,15 @@ describe("values by keys on the wire", () => {
     ).toThrow(WireDecodeError)
   })
 
+  it("refuse an answer with a field the query does not name", () => {
+    expect(() =>
+      readResultToWire(index, logical("client.big"), {
+        rows: [{ ref: KEY, version: 1 }],
+        cells: [{ values: { "client.big": 1n, "client.title": "x" } }],
+      })
+    ).toThrow(WireEncodeError)
+  })
+
   it("refuse an answer without a field", () => {
     expect(() =>
       readResultToWire(index, logical("client.big"), {

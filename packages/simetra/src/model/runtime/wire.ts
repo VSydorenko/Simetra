@@ -639,12 +639,15 @@ function decodeReference(
 
 /**
  * Encodes the cells of one list row: `fields` are the fields through references,
- * each of them has its value, and a hidden one holds `null`.
+ * the values are exactly those of `fields`, and a hidden one holds `null`.
  */
 export function encodeCells(
   fields: readonly CellColumn[],
   { values, hidden }: ReadCells
 ): WireReadCells {
+  // Зайве поле: сервер порахував клітинок більше, ніж просить запит.
+  if (Object.keys(values).length > fields.length)
+    throw new WireEncodeError("cells")
   const out: WireReadCells = {
     values: Object.fromEntries(
       fields.flatMap(({ attribute, kinds }): [string, unknown][] => {

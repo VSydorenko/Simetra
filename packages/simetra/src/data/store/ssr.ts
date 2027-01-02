@@ -403,14 +403,14 @@ const isInt = (x: unknown): x is number =>
 
 /** «Немає доступу» буває лише в полів через посилання й значення не несе. */
 function parseHidden(
-  foreign: ForeignFields,
+  allowed: ForeignFields,
   values: Record<string, unknown>,
   hidden: unknown,
   part: What
 ): Pick<ReadCells, "hidden"> {
   if (hidden === undefined) return {}
   const names: unknown[] = Array.isArray(hidden) ? hidden : bad(part)
-  if (!names.every((n) => typeof n === "string" && foreign.has(n)))
+  if (!names.every((n) => typeof n === "string" && allowed.has(n)))
     return bad(part)
   if (names.some((n) => values[n as string] !== null)) return bad(part)
   return { hidden: names as string[] }
@@ -429,14 +429,18 @@ function parseCursor(raw: unknown, { foreign }: Form): WindowCursor {
 
 function parseCells(
   raw: unknown,
-  { foreign }: Form,
+  { cellFields }: Form,
   layout: readonly Key[]
 ): ReadonlyMap<Key, ReadCells> {
   const part = what`the cells of a view`
-  if (raw === undefined && foreign.size === 0) return new Map()
-  if (foreign.size === 0 || !Array.isArray(raw) || raw.length !== layout.length)
+  if (raw === undefined && cellFields.size === 0) return new Map()
+  if (
+    cellFields.size === 0 ||
+    !Array.isArray(raw) ||
+    raw.length !== layout.length
+  )
     return bad(part)
-  const fields = [...foreign.values()].map(({ attribute }) => attribute)
+  const fields = [...cellFields.values()].map(({ attribute }) => attribute)
   const out = new Map<Key, ReadCells>()
   for (const [i, one] of (raw as unknown[]).entries()) {
     if (one === null) continue
@@ -452,7 +456,7 @@ function parseCells(
       layout[i]!,
       Object.freeze({
         values,
-        ...parseHidden(foreign, values, one.hidden, part),
+        ...parseHidden(cellFields, values, one.hidden, part),
       })
     )
   }

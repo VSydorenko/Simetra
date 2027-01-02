@@ -1,4 +1,5 @@
 import {
+  cellFields,
   CommandFailure,
   compareRows,
   compileFilter,
@@ -49,7 +50,7 @@ export interface ObjectState {
   keyQueue: KeyQueue | undefined
 }
 
-/** The order fields of a list that stand beside its rows, by name. */
+/** Fields of a list that stand beside its rows, by name. */
 export type ForeignFields = ReadonlyMap<
   string,
   ForeignField<CatalogEntryAttribute>
@@ -74,6 +75,11 @@ export interface Form {
    * see `cells.ts`. Only a `window` has them.
    */
   readonly foreign: ForeignFields
+  /**
+   * The fields whose cells stand beside the rows: {@link Form.foreign} and the
+   * references the order adds (`cellFields`). An added one decides no place.
+   */
+  readonly cellFields: ForeignFields
   /**
    * Every object on the paths of {@link Form.foreign}, the intermediate ones and
    * the own target of a reference field too: the view holds values the person
@@ -197,6 +203,20 @@ function foreignOrder(
   return fields
 }
 
+/** Поля клітинок порядку, який уже прийняв компаратор: той самий перелік, що в кодека. */
+function orderCells(
+  index: CatalogIndex,
+  entry: CatalogEntry,
+  orderBy: OrderBy,
+  foreign: ForeignFields
+): ForeignFields {
+  if (foreign.size === 0) return NO_FOREIGN
+  const fields = cellFields(entry, { orderBy }, [...index.byId.values()])
+  if ("refused" in fields)
+    throw new CommandFailure({ code: "command.internal" })
+  return fields
+}
+
 /** The objects the paths of an order of `entry` go through: {@link Form.pathObjects}. */
 export function orderPathObjects(
   index: CatalogIndex,
@@ -263,6 +283,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
   const pageSize = pageSizeOf(ctx, spec)
   const ownOrder = {
     foreign: NO_FOREIGN,
+    cellFields: NO_FOREIGN,
     pathObjects: NO_PATHS,
     orderInfo: object.info,
   }
@@ -402,6 +423,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
           ]),
         ],
         foreign,
+        cellFields: orderCells(ctx.index, entry, orderBy, foreign),
         pathObjects: orderPathObjects(ctx.index, entry, orderBy),
         orderInfo,
         include,

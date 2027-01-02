@@ -677,6 +677,39 @@ describe("the server snapshot", () => {
     expect(view).toMatchObject({ status: "ready", hasNewRows: false })
   })
 
+  it.each<[string, string, object]>([
+    [
+      "of a client the person sees",
+      S,
+      {
+        values: {
+          "client.country.name": "Country",
+          "client.country": { id: key(901), name: "Country" },
+        },
+      },
+    ],
+    [
+      "without access",
+      HIDDEN_ORG,
+      {
+        values: { "client.country.name": null, "client.country": null },
+        hidden: ["client.country.name", "client.country"],
+      },
+    ],
+  ])(
+    "carries the cell of a reference the order adds: %s",
+    async (_, org, cell) => {
+      const h = dealSetup()
+      h.fake.insert(COUNTRY, { ref: key(901), name: "Country" })
+      addClient(h.fake, 1, { country: key(901), org })
+      addDeal(h.fake, 1, 1)
+      const view = spec(2, byClient("asc", "client.country.name"))
+      await open(h, view)
+      const { cells } = through(h).core.view(view).getSnapshot()
+      expect([...cells!.values()]).toEqual([cell])
+    }
+  )
+
   it("a cell not read goes as such, without its old value", async () => {
     const h = dealSetup()
     seed(h.fake, 2)
