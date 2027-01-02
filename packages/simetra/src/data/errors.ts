@@ -148,6 +148,11 @@ export const DATA_ERROR_TEXT = {
     rule: "pageSize is an integer from 1 to READ_LIMIT_MAX of simetra/model, and only a window view takes it.",
     fix: 'Give such an integer together with kind: "window" of a view spec or residency: "window" of useRows and useRowsEach, or leave pageSize out.',
   },
+  "data.full-foreign-order": {
+    channel: "caller",
+    rule: "A list ordered by a field through references is read by pages: its rows cannot be placed by their own values, so only a window view has such an order.",
+    fix: 'Open it with kind: "window"; residencyOf(object, orderBy) of the runtime, and useRows without residency, choose the kind by the order.',
+  },
   "data.unknown-attribute": {
     channel: "caller",
     rule: "A field in values is an attribute the object declares; a line of tabularSections carries only its key and the attributes of its section that the write takes; filter, records and expected of writeRecords carry only the attributes of the register.",

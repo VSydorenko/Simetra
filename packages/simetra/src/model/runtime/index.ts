@@ -27,6 +27,7 @@ export * from "./condition-kinds"
 export * from "./filter-evaluator"
 export {
   foreignFields,
+  isPathName,
   listField,
   type FieldPath,
   type FieldPathRefusal,

@@ -9,11 +9,14 @@ import {
 import { catalogFromSnapshot, type CatalogTable } from "simetra/model"
 import {
   buildGroupMove,
+  columnTakers,
   groupMoveSteps,
+  readGroupRules,
   readLiveColumns,
-  type ApplyTransaction,
   type GroupDescription,
+  type GroupJoin,
   type GroupMove,
+  type GroupRule,
   type GroupTable,
   type IdentityOptions,
   type LiveColumn,
@@ -161,15 +164,10 @@ const key = (
   onPrimaryKey,
 })
 
-const target = (rules: Rule[]): ApplyTransaction => ({
-  query: <R extends Record<string, unknown>>() =>
-    Promise.resolve(rules as unknown as R[]),
-  extract: () => Promise.reject(new Error("not used")),
-})
 const steps = (move: GroupMove, rules: Rule[] = []) =>
-  groupMoveSteps(target(rules), move)
-const sql = async (move: GroupMove, rules?: Rule[]) =>
-  (await steps(move, rules)).map((s) => s.sql)
+  groupMoveSteps(rules as unknown as GroupRule[], move)
+const sql = (move: GroupMove, rules?: Rule[]) =>
+  steps(move, rules).map((s) => s.sql)
 const at = (name: string) => ({ schema: "app", name })
 
 /** Прийнята `goods` стає довідником `good`. */
@@ -277,6 +275,85 @@ describe("the fate of a column", () => {
       ["code", "unused"],
     ])
   })
+
+  const join = (
+    alias: string,
+    table: string,
+    expression: string
+  ): GroupJoin => ({
+    alias,
+    schema: "app",
+    table,
+    on: [{ column: "name", expression }],
+  })
+  it.each([
+    ["a column", "z.phone", ["read", "read", "unused"]],
+    ["a bare column of the source", "phone", ["read", "read", "unused"]],
+    ["the whole row", "z::text", ["read", "read", "read"]],
+    ["every column", "app.show(z.*)", ["read", "read", "read"]],
+    ["nothing of it", "goods.zone", ["unused", "read", "unused"]],
+    // Голе ім'я — спершу колонка джерела, далі псевдонім
+    [
+      "a bare column named as an earlier alias",
+      "phone",
+      ["read", "read", "unused"],
+      { before: [join("phone", "anchors", "goods.zone")] },
+    ],
+    [
+      "a column that only the next join reads",
+      "goods.zone",
+      ["unused", "read", "read"],
+      { after: [join("y", "anchors", "z.spare")] },
+    ],
+  ] as [
+    string,
+    string,
+    string[],
+    { before?: GroupJoin[]; after?: GroupJoin[] }?,
+  ][])(
+    "sees what another table of the group reads through a join: %s",
+    async (_, expression, uses, { before = [], after = [] } = {}) => {
+      const zone = [
+        { ...TITLE, id: uuid(21) },
+        col(22, "phone", "Text", { notNull: true }),
+        col(23, "name", "Text"),
+        col(24, "spare", "Text"),
+      ]
+      const models: Models = {
+        before: await compiled([
+          old("Good", "goods", 1, {
+            columns: [idCol(10), TITLE, col(12, "zone", "Text")],
+          }),
+          old("Zone", "zones", 2, { columns: [idCol(20), ...zone] }),
+          old("Anchor", "anchors", 3, {
+            columns: [idCol(30), col(31, "name", "Text")],
+          }),
+        ]),
+        after: await compiled([
+          kind("Good", "good", 1, { attributes: [col(17, "contact", "Text")] }),
+          kind("Zone", "zone", 2, {}),
+        ]),
+      }
+      const move = moved(models, [
+        {
+          table: at("goods"),
+          values: [ID, DESCRIPTION, { column: "contact", expression }],
+          joins: [...before, join("z", "zones", "goods.zone"), ...after],
+        },
+        {
+          table: at("zones"),
+          values: [ID, { column: "description", expression: "zones.title" }],
+        },
+      ])
+      const zones = move.tables.find((t) => t.from === "zones")!
+      expect(zones.deferred.map((c) => [c.from, c.use])).toEqual([
+        ["title", "taken"],
+        ["phone", uses[0]],
+        ["name", uses[1]],
+        ["spare", uses[2]],
+      ])
+    }
+  )
 
   it("names the attributes that read a join, also through a later join", async () => {
     const models = await goods(
@@ -407,9 +484,7 @@ describe("the fate of a column", () => {
         },
       ],
     ])
-    const released = (await steps(move)).filter((s) =>
-      s.sql.includes("ALTER COLUMN")
-    )
+    const released = steps(move).filter((s) => s.sql.includes("ALTER COLUMN"))
     expect(released.map((s) => s.sql)).toEqual([
       // `base` читає обчислювана `total`: спершу зникає вираз, далі міняється тип
       "ALTER TABLE app.good ALTER COLUMN simetra_old_total DROP EXPRESSION",
@@ -446,6 +521,7 @@ describe("the fate of a column", () => {
       schema: "app",
       table: "goods",
       domainBase: null,
+      domains: null,
       start: null,
       increment: null,
       min: null,
@@ -635,7 +711,7 @@ describe("a tabular section", () => {
         owner: { schema: "app", table: "item", key: "id", column: "org_id" },
       },
     })
-    const all = await steps(move, [
+    const all = steps(move, [
       rule("policy", "items", "p"),
       key("a_rows", "item_rows_item_fk", "items"),
     ])
@@ -679,30 +755,28 @@ describe("a tabular section", () => {
 
   it("the order of tables does not change the steps", async () => {
     const models = await items()
-    expect(await steps(moved(models, [ITEMS, ROWS]))).toEqual(
-      await steps(moved(models, [ROWS, ITEMS]))
+    expect(steps(moved(models, [ITEMS, ROWS]))).toEqual(
+      steps(moved(models, [ROWS, ITEMS]))
     )
   })
 
   it("reads a source of the group in its old name and does not lock it twice", async () => {
-    const [items_, rows] = (
-      await steps(
-        moved(await items(), [
-          ITEMS,
-          {
-            ...ROWS,
-            values: [ID, { column: "note", expression: "i.title" }],
-            joins: [
-              {
-                alias: "i",
-                schema: "app",
-                table: "items",
-                on: [{ column: "id", expression: "item_id" }],
-              },
-            ],
-          },
-        ])
-      )
+    const [items_, rows] = steps(
+      moved(await items(), [
+        ITEMS,
+        {
+          ...ROWS,
+          values: [ID, { column: "note", expression: "i.title" }],
+          joins: [
+            {
+              alias: "i",
+              schema: "app",
+              table: "items",
+              on: [{ column: "id", expression: "item_id" }],
+            },
+          ],
+        },
+      ])
     ).filter((s) => s.data === "compute")
     expect(items_!.lockedTables).toEqual([at("folders")])
     expect(rows!.sql).toContain(
@@ -723,9 +797,7 @@ describe("a tabular section", () => {
         ],
       },
     ])
-    const write = (await sql(move)).find((s) =>
-      s.startsWith("UPDATE app.item_lines")
-    )
+    const write = sql(move).find((s) => s.startsWith("UPDATE app.item_lines"))
     expect(write).toBe(
       "UPDATE app.item_lines AS t SET parent_id = d.v1, line_number = d.v2, org_id = (SELECT o.org_id FROM app.item AS o WHERE o.id OPERATOR(pg_catalog.=) d.v1) FROM pg_temp.simetra_fill_2 AS d WHERE t.id OPERATOR(pg_catalog.=) d.k1"
     )
@@ -894,7 +966,7 @@ describe("names", () => {
         ],
       },
     ])
-    const all = (await steps(move)).filter((s) => s.sql.includes("RENAME"))
+    const all = steps(move).filter((s) => s.sql.includes("RENAME"))
     expect(all.map((s) => s.sql)).toEqual([
       "ALTER TABLE app.a RENAME TO simetra_tmp_1",
       "ALTER TABLE app.b RENAME TO a",
@@ -920,7 +992,7 @@ describe("names", () => {
       [TITLE, col(12, "code", "Text"), col(13, "note", "Text"), taken],
       [col(12, "note", "Text"), col(13, "code", "Text"), taken]
     )
-    const all = await sql(
+    const all = sql(
       moved(models, [
         {
           table: at("goods"),
@@ -984,7 +1056,7 @@ describe("old rules", () => {
   it("a changed key goes, and the old composite key still finds the row", async () => {
     const move = await register()
     expect(only(move).primaryKey).toEqual({ from: "rates_pkey", to: null })
-    const all = await sql(move, [key("audits", "audits_rate_fk", "rates")])
+    const all = sql(move, [key("audits", "audits_rate_fk", "rates")])
     expect(all[0]).toContain("SELECT rates.id AS k1, rates.zone AS k2, ")
     expect(all.slice(1, 4)).toEqual([
       // Ключ ззовні стоїть на знятому первинному
@@ -1015,7 +1087,7 @@ describe("old rules", () => {
   it("leaves a chosen replica identity and a table it does not write", async () => {
     const move = await register()
     const identity = async (m: GroupMove, rules: Rule[] = []) =>
-      (await sql(m, rules)).filter((s) => s.includes("REPLICA IDENTITY"))
+      sql(m, rules).filter((s) => s.includes("REPLICA IDENTITY"))
     expect(await identity(move)).toHaveLength(2)
     // `FULL` і `NOTHING` — вибір застосунку, хоч ключ і знято
     for (const mode of ["f", "n"])
@@ -1026,7 +1098,7 @@ describe("old rules", () => {
 
   it("an identity on a dropped index becomes the default one with the drop", async () => {
     const kept = moved(await items(), [ITEMS, ROWS])
-    const all = await steps(kept, [
+    const all = steps(kept, [
       rule("index", "items", "items_code"),
       replica("items", "i", false),
       // Індекс первинного ключа лишається
@@ -1040,7 +1112,7 @@ describe("old rules", () => {
     expect(all.filter((s) => s.sql.includes("REPLICA"))).toHaveLength(1)
     // Знятий первинний ключ теж був індексом форми
     expect(
-      (await sql(await register(), [replica("rates", "i", true)])).filter((s) =>
+      sql(await register(), [replica("rates", "i", true)]).filter((s) =>
         s.includes("REPLICA")
       )
     ).toEqual([
@@ -1052,7 +1124,7 @@ describe("old rules", () => {
 
   it("drops every rule; foreign keys of the group go before what they stand on", async () => {
     const models = await items()
-    const all = await steps(moved(models, [ITEMS, ROWS]), [
+    const all = steps(moved(models, [ITEMS, ROWS]), [
       rule("index", "items", "i"),
       rule("constraint", "items", "u"),
       key("a_rows", "f_in", "items"),
@@ -1093,7 +1165,7 @@ describe("old rules", () => {
     const asked: unknown[] = []
     const texts: string[] = []
     const move = moved(await items(), [ITEMS, ROWS])
-    await groupMoveSteps(
+    await readGroupRules(
       {
         query: (text: string, params?: readonly unknown[]) => {
           texts.push(text)
@@ -1102,10 +1174,83 @@ describe("old rules", () => {
         },
         extract: () => Promise.reject(new Error("not used")),
       },
-      move
+      move.tables.map((t) => at(t.from))
     )
     expect(asked).toEqual([[at("items"), at("a_rows")]])
     // Ключ партиції ззовні Postgres знімає лише разом із ключем її таблиці
     expect(texts[0]).toMatch(/contype = 'f'[^U]*conparentid = 0/)
   })
 })
+
+it.each<[string, string, object]>([
+  ["one column", "items.rank DESC NULLS LAST, ", { lineNumber: "line" }],
+  // За двома колонками номер кожної з них не тримає
+  ["two columns", "items.rank ASC NULLS LAST, items.note ASC NULLS LAST, ", {}],
+  ["no column", "", {}],
+])(
+  "names the new columns that hold the rule of an old one; rows go by %s",
+  (_, order, rank) => {
+    const column = (name: string, expression: string, rest = {}) => ({
+      column: name,
+      type: "text",
+      expression,
+      ...rest,
+    })
+    const old = (from: string) => ({
+      from,
+      to: `simetra_old_${from}`,
+      type: "text",
+      use: "read" as const,
+      releases: {},
+    })
+    const takers = columnTakers(
+      {
+        tables: [
+          {
+            id: uuid(1),
+            schema: "app",
+            from: "items",
+            to: "item",
+            primaryKey: { from: "items_pkey", to: "item_pkey" },
+            key: ["id"],
+            kept: [{ from: "title", to: "name" }],
+            deferred: [old("note"), old("rank"), old("idle")],
+            computed: [
+              column("copy", "(items.title)"),
+              column("note", "note"),
+              column("upper", "upper(title) || title"),
+              // Дві колонки, чужий рядок, рядок цілим, нічого — жодна не тримає
+              column("both", "title || note"),
+              column("foreign", "rank || f.name"),
+              column("whole", "items::text"),
+              column("constant", "'x'"),
+              // Після порядку опису завжди йде старий ключ
+              column(
+                "line",
+                `row_number() OVER (PARTITION BY (note) ORDER BY ${order}items.id)`,
+                { overRows: true }
+              ),
+            ],
+            joins: [
+              {
+                alias: "f",
+                schema: "app",
+                table: "folders",
+                on: [{ column: "id", expression: "rank" }],
+                readers: ["foreign"],
+              },
+            ],
+          },
+        ],
+      },
+      [],
+      parse
+    )
+    expect(Object.fromEntries(takers)).toEqual({
+      '["app","items","title"]': { bare: ["name", "copy"], only: ["upper"] },
+      '["app","items","note"]': { bare: ["note"], only: [] },
+      '["app","items","rank"]': { bare: [], only: [], ...rank },
+      '["app","items","idle"]': { bare: [], only: [] },
+    })
+  }
+)

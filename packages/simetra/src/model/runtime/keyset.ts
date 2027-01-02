@@ -43,8 +43,12 @@ interface Term {
   readonly foreign: boolean
 }
 
-/** Стан «немає доступу» серед значень курсора. */
-const HIDDEN = Symbol("no access")
+/**
+ * The state «no access» in place of the value of a field through references,
+ * for {@link compareRows}: it stands past NULL, farther from the values. Only in
+ * memory; a cursor and a cell name such a field in `hidden`.
+ */
+export const HIDDEN_VALUE = Symbol("no access")
 
 const isNullish = (value: unknown) => value === null || value === undefined
 
@@ -67,6 +71,28 @@ const noForeign = () => false
 export function nullsFirstOf(entry: OrderBy[number]): boolean {
   return (
     (entry.nulls ?? (entry.direction === "asc" ? "last" : "first")) === "first"
+  )
+}
+
+/**
+ * Whether the index of the field does not give this order: the field may hold
+ * NULL, and `nulls` puts it on the other side than the default of the direction.
+ * The server then reads the page by the index in two passes, when the query
+ * names the key last in the direction of the field. An enumeration sorts by an
+ * expression and has no index to read by.
+ */
+export function nullsAgainstIndex(
+  entry: OrderBy[number],
+  attribute: {
+    readonly notNull?: boolean | undefined
+    readonly enumValues?: readonly unknown[] | undefined
+  }
+): boolean {
+  const { attribute: name, direction } = entry
+  return (
+    attribute.notNull !== true &&
+    attribute.enumValues === undefined &&
+    nullsFirstOf(entry) !== nullsFirstOf({ attribute: name, direction })
   )
 }
 
@@ -125,7 +151,8 @@ const emptyAfter = ({
 function strict(term: Term, v: unknown): ObjectFilter | undefined {
   const { attribute, nullsFirst, foreign } = term
   // Сховані на початку — після них решта; у кінці — нічого.
-  if (v === HIDDEN) return nullsFirst ? { not: isHidden(attribute) } : undefined
+  if (v === HIDDEN_VALUE)
+    return nullsFirst ? { not: isHidden(attribute) } : undefined
   if (isNullish(v)) {
     // NULL на початку — після нього всі непорожні: схованого рядка
     // `not isNull` на сервері не приймає. NULL у кінці — лише сховані.
@@ -142,7 +169,7 @@ function strict(term: Term, v: unknown): ObjectFilter | undefined {
  */
 function atOrAfter(term: Term, v: unknown): ObjectFilter | undefined {
   const { attribute, nullsFirst, foreign } = term
-  if (v === HIDDEN) return nullsFirst ? undefined : isHidden(attribute)
+  if (v === HIDDEN_VALUE) return nullsFirst ? undefined : isHidden(attribute)
   if (isNullish(v)) {
     if (nullsFirst) return foreign ? { not: isHidden(attribute) } : undefined
     return anyOf(isNull(attribute), ...(foreign ? [isHidden(attribute)] : []))
@@ -152,7 +179,7 @@ function atOrAfter(term: Term, v: unknown): ObjectFilter | undefined {
 }
 
 const equalTo = (attribute: string, v: unknown): ObjectFilter =>
-  v === HIDDEN
+  v === HIDDEN_VALUE
     ? isHidden(attribute)
     : isNullish(v)
       ? isNull(attribute)
@@ -228,7 +255,7 @@ export function keysetFilter(
       throw new TypeError(
         `keyset cursor hides ${attribute}, which is not a field through references`
       )
-    return HIDDEN
+    return HIDDEN_VALUE
   })
   return build(terms, values)
 }
@@ -263,7 +290,7 @@ export function keysetNodesMax(
         [
           0,
           ...(term.nullable ? [null] : []),
-          ...(term.foreign ? [HIDDEN] : []),
+          ...(term.foreign ? [HIDDEN_VALUE] : []),
         ].map((state) => [...head, state])
       ),
     [[]]

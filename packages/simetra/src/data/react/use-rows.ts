@@ -39,6 +39,8 @@ export interface UseRowsResult {
   readonly status: ViewSnapshot["status"]
   readonly error?: CommandError | DataError<DataStateCode>
   readonly reason?: CloseReason | "access-changed"
+  /** The values of the `orderBy` fields through references, by row key. */
+  readonly cells?: ViewSnapshot["cells"]
   readonly strategy?: "full" | "window"
   readonly truncated?: boolean
   readonly atStart?: boolean
@@ -105,7 +107,8 @@ const specOf = (
   // Розмір без явного вікна ядро відхиляє: інакше той самий виклик діяв би чи
   // ні залежно від стратегії, яку обрав застосунок.
   kind:
-    residency ?? (pageSize === undefined ? core.residencyOf(object) : "full"),
+    residency ??
+    (pageSize === undefined ? core.residencyOf(object, orderBy) : "full"),
   object,
   where,
   orderBy,

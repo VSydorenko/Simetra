@@ -45,6 +45,7 @@ import {
   type EngineIdentity,
   type EngineSetting,
   type ExecuteOutcome,
+  type GroupRules,
   type ImplicitLock,
   type PermissionItem,
   type PermissionKind,
@@ -158,6 +159,11 @@ export interface PlanData {
       query: string | null
     })[]
   }
+  /**
+   * Старі правила таблиць, які план переносить (спека промоції §8.1): перелік,
+   * що просить згоди, і підсумок; поле є лише з ними.
+   */
+  groupRules?: GroupRules
   /**
    * Чи стартують після застосування хости з каталогом попереднього
    * застосування (ADR-0159): оператор бачить це до `apply`.
@@ -329,7 +335,7 @@ const planDeferred = (
     type: column.type,
   }))
 
-function planData(
+export function planData(
   file: string,
   artifact: PlanArtifact,
   model: CompiledModel,
@@ -388,6 +394,9 @@ function planData(
             ),
           },
         }),
+    ...(artifact.groupRules === null
+      ? {}
+      : { groupRules: artifact.groupRules }),
     hostCompatibility: artifact.hostCompatibility,
   }
 }

@@ -1697,6 +1697,67 @@ describe("messages catalog", () => {
     expect(text(undefined).message).not.toMatch(/UPDATE/)
   })
 
+  // Ключ з-поза межі плану (спека промоції §8.1): причина, два виходи й готовий SQL
+  it.each([
+    { held: "unique", why: "the unique rule under it" },
+    { held: "primaryKey", why: "the primary key under it" },
+  ])("names the outside key that blocks the move: $held", ({ held, why }) => {
+    const sql = "ALTER TABLE crm.orders DROP CONSTRAINT k_order;"
+    const { message, hint } = renderMessage(
+      diagnostic("plan.promotion-unsupported", "", "", {
+        reason: "outsideKey",
+        table: "crm.orders",
+        key: "k_order",
+        references: "app.goods",
+        columns: "code",
+        held,
+        sql,
+      })
+    )
+    expect(message).toContain(
+      "Foreign key k_order of crm.orders stands on app.goods (code)"
+    )
+    expect(message).toContain(why)
+    expect(hint).toContain("Describe crm.orders in the metadata")
+    expect(hint).toContain(sql)
+    expect(`${message} ${hint}`).not.toContain("undefined")
+  })
+
+  it("names the array of a domain and the type that lets the move go", () => {
+    const sql = "ALTER TABLE app.goods ALTER COLUMN words TYPE text[];"
+    const { message, hint } = renderMessage(
+      diagnostic("plan.promotion-unsupported", "", "", {
+        reason: "domainArray",
+        table: "app.goods",
+        column: "words",
+        domain: "app.word",
+        type: "text[]",
+        sql,
+      })
+    )
+    expect(message).toContain(
+      "Column words of app.goods in the moved group is an array of the domain app.word"
+    )
+    expect(hint).toContain('set its pgType to "text[]" in the CustomTable')
+    expect(hint).toContain(sql)
+    expect(`${message} ${hint}`).not.toContain("undefined")
+  })
+
+  it("plan.rename-not-realized speaks of the record only without a group", () => {
+    const text = (group?: string) => {
+      const { message, hint } = renderMessage(
+        diagnostic("plan.rename-not-realized", "", "", {
+          objects: "app.good",
+          ...(group === undefined ? {} : { group }),
+        })
+      )
+      return `${message} ${hint}`
+    }
+    expect(text("yes")).toMatch(/moved group keeps: app\.good/)
+    expect(text("yes")).not.toMatch(/record/)
+    expect(text()).toMatch(/the record and the desired state disagree/)
+  })
+
   it("sql.generated-grant names the object and points to fix", () => {
     const d = diagnostic("sql.generated-grant", "sql/public/g.sql", "", {
       identity: "grant:grant:function:public.my_orgs():simetra_anon:execute",

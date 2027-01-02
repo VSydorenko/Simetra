@@ -1,5 +1,6 @@
 import {
   findStyleFreeColumn,
+  reparsedPrint,
   sqlLiteral,
   type Node,
   type SqlParser,
@@ -24,6 +25,7 @@ import {
 import type { EngineDiagnostic, EngineSetting, LockedTable } from "../engine"
 import { applyDiagnostic } from "./diagnostic"
 import type { ApplyTransaction } from "./port"
+import type { GroupRule } from "./group-rules-facts"
 import { isTableOf, ordered, temporaryNames } from "./promotion"
 import { castExpression } from "./promotion/data"
 import { DATA_SETTINGS, GROUP_WRITE_SETTINGS } from "./settings"
@@ -165,8 +167,9 @@ export interface DeferredColumn {
   type: string
   collation?: CatalogColumn["collation"]
   /**
-   * `taken` — реквізит бере її голою; `read` — її читає лише вираз; `unused` —
-   * ніхто не бере, і підсумок плану називає її.
+   * `taken` — реквізит бере її голою; `read` — її читає лише вираз чи з'єднання,
+   * зокрема іншої таблиці групи; `unused` — ніхто не бере, і підсумок плану
+   * називає її.
    */
   use: "taken" | "read" | "unused"
   releases: ColumnReleases
@@ -206,14 +209,41 @@ function releaseSql(
 export interface LiveColumn {
   /** Справжній базовий тип доменної колонки, з модифікатором. */
   domainBase?: string
+  /** Ланки ланцюжка доменів: від домену колонки до найглибшого. */
+  domains?: DomainLink[]
+  /** Мітки енаму, коли базовий тип — енам. */
+  enumLabels?: string[]
+  /** Базовий тип — масив енаму. */
+  arrayOf?: "enum"
+  /**
+   * Базовий тип — масив домену: сам домен і масив його справжнього базового типу.
+   * Такої колонки перехід не бере (`readGroup`).
+   */
+  domainArray?: { domain: string; base: string }
+  /**
+   * Порядок сортування колонки, коли він не типовий для базового типу. Модель
+   * каталогу порівнює його з типом домену, тож власного порядку домену не несе.
+   */
+  collation?: { schema: string; name: string }
   identity?: IdentityOptions
+}
+
+export interface DomainLink {
+  schema: string
+  name: string
+  notNull: boolean
+  /** `CHECK` самої ланки; колонку в них називає `VALUE`. */
+  checks: { name: string; definition: string }[]
 }
 
 /** Ключ — `columnFactKey`; рядок є для кожної колонки таблиць. */
 export type LiveColumns = ReadonlyMap<string, LiveColumn>
 
-const columnFactKey = (schema: string, table: string, column: string): string =>
-  JSON.stringify([schema, table, column])
+export const columnFactKey = (
+  schema: string,
+  table: string,
+  column: string
+): string => JSON.stringify([schema, table, column])
 
 export type GroupMoveResult =
   { ok: true; move: GroupMove } | { ok: false; diagnostics: EngineDiagnostic[] }
@@ -254,6 +284,22 @@ function deferredName(column: string, taken: Set<string>): string {
   return name
 }
 
+/** Псевдонім з'єднання → колонки його таблиці у вихідному стані. */
+const joinedColumns = (
+  joins: readonly GroupJoin[],
+  sources: readonly CatalogTable[]
+): Map<string, ReadonlySet<string>> =>
+  new Map(
+    joins.map((j) => [
+      j.alias,
+      new Set(
+        tableNamed(sources, { schema: j.schema, name: j.table })?.columns.map(
+          (c) => c.name
+        )
+      ),
+    ])
+  )
+
 interface ExpressionReads {
   /** Вираз — рівно ця колонка своєї таблиці. */
   bare?: string
@@ -261,6 +307,8 @@ interface ExpressionReads {
   columns: Set<string>
   /** Псевдоніми з'єднань, які вираз читає прямо. */
   aliases: Set<string>
+  /** Колонки джерел: псевдонім → те, що вираз бере з його рядка. */
+  sources: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 /** Що вираз бере зі своєї таблиці й зі з'єднань. */
@@ -290,24 +338,46 @@ function expressionReads(
       ? [...table.columns]
       : []
   }
-  /** Псевдонім за посиланням; голе чуже ім'я — колонка або рядок джерела. */
+  /**
+   * Псевдонім за посиланням; голе чуже ім'я, як у Postgres, — колонка джерела, і
+   * лише коли її ніде немає — рядок джерела цілим.
+   */
   const aliasOf = (fields: readonly Node[]): string | undefined => {
     const names = fields.map((f) => ("String" in f ? f.String.sval : undefined))
     const last = names.at(-1)
     if (names.length > 1)
       return [...joined.keys()].find((a) => a === names.at(-2))
     if (last === undefined || table.columns.has(last)) return undefined
-    return [...joined].find(([a, own]) => a === last || own.has(last))?.[0]
+    return (
+      [...joined].find(([, own]) => own.has(last))?.[0] ??
+      (joined.has(last) ? last : undefined)
+    )
   }
   const columns = new Set<string>()
   const aliases = new Set<string>()
+  const sources = new Map<string, Set<string>>()
+  const readSource = (alias: string, last: string | undefined): void => {
+    const own = joined.get(alias)!
+    const taken = sources.get(alias) ?? new Set<string>()
+    // Рядок цілим (`z`, `z.*`) читає всі
+    for (const c of last !== undefined && own.has(last) ? [last] : own)
+      taken.add(c)
+    sources.set(alias, taken)
+  }
   const walk = (node: unknown): void => {
     if (typeof node !== "object" || node === null) return
     if ("ColumnRef" in node) {
       const { fields } = node.ColumnRef as { fields?: Node[] }
       for (const c of referenced(fields ?? [])) columns.add(c)
       const alias = aliasOf(fields ?? [])
-      if (alias !== undefined) aliases.add(alias)
+      if (alias !== undefined) {
+        aliases.add(alias)
+        const last = fields?.at(-1)
+        readSource(
+          alias,
+          last !== undefined && "String" in last ? last.String.sval : undefined
+        )
+      }
       return
     }
     for (const value of Object.values(node)) walk(value)
@@ -323,7 +393,7 @@ function expressionReads(
     fields.length <= 2 && last !== undefined && "String" in last
       ? referenced(fields).find((c) => c === last.String.sval)
       : undefined
-  return { ...(bare === undefined ? {} : { bare }), columns, aliases }
+  return { ...(bare === undefined ? {} : { bare }), columns, aliases, sources }
 }
 
 const found = <T>(value: T | undefined, what: string): T => {
@@ -439,19 +509,51 @@ export interface GroupMoveInput {
 const LIVE_COLUMNS_SQL = `
 WITH RECURSIVE a AS (
   SELECT n.nspname::text AS schema, c.relname::text AS "table",
-    a.attname::text AS "column", a.attrelid, a.attnum, a.attidentity,
-    a.atttypid AS root, a.atttypid AS type, a.atttypmod AS typmod
+    a.attname::text AS "column", a.attrelid, a.attnum, a.attidentity, a.attcollation,
+    a.atttypid AS root, a.atttypid AS type, a.atttypmod AS typmod, 0 AS depth
   FROM pg_catalog.json_to_recordset($1::pg_catalog.json) AS x(schema text, name text)
   JOIN pg_catalog.pg_namespace n ON n.nspname = x.schema
   JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = x.name
   JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
   UNION ALL
-  SELECT a.schema, a."table", a."column", a.attrelid, a.attnum, a.attidentity,
-    a.root, t.typbasetype, t.typtypmod
+  SELECT a.schema, a."table", a."column", a.attrelid, a.attnum, a.attidentity, a.attcollation,
+    a.root, t.typbasetype, t.typtypmod, a.depth + 1
   FROM a JOIN pg_catalog.pg_type t ON t.oid = a.type AND t.typtype = 'd'
 )
 SELECT a.schema, a."table", a."column",
   CASE WHEN a.type <> a.root THEN pg_catalog.format_type(a.type, a.typmod) END AS "domainBase",
+  CASE WHEN a.type <> a.root THEN (
+    SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+      'schema', dn.nspname, 'name', dt.typname, 'notNull', dt.typnotnull,
+      'checks', (
+        SELECT coalesce(pg_catalog.json_agg(pg_catalog.json_build_object(
+          'name', k.conname, 'definition', pg_catalog.pg_get_constraintdef(k.oid)
+        ) ORDER BY k.conname), '[]'::pg_catalog.json)
+        FROM pg_catalog.pg_constraint k WHERE k.contypid = dt.oid AND k.contype = 'c')
+    ) ORDER BY l.depth)
+    FROM a l JOIN pg_catalog.pg_type dt ON dt.oid = l.type AND dt.typtype = 'd'
+    JOIN pg_catalog.pg_namespace dn ON dn.oid = dt.typnamespace
+    WHERE l.attrelid = a.attrelid AND l.attnum = a.attnum) END AS domains,
+  CASE WHEN t.typtype = 'e' THEN (
+    SELECT coalesce(pg_catalog.json_agg(e.enumlabel ORDER BY e.enumsortorder), '[]'::pg_catalog.json)
+    FROM pg_catalog.pg_enum e WHERE e.enumtypid = t.oid) END AS "enumLabels",
+  (SELECT 'enum' FROM pg_catalog.pg_type e
+    WHERE t.typcategory = 'A' AND e.oid = t.typelem AND e.typtype = 'e') AS "arrayOf",
+  (SELECT pg_catalog.json_build_object('domain', pg_catalog.format_type(e.oid, NULL), 'base', (
+      WITH RECURSIVE l AS (
+        SELECT e.typbasetype AS type, e.typtypmod AS typmod
+        UNION ALL
+        SELECT d.typbasetype, d.typtypmod
+        FROM l JOIN pg_catalog.pg_type d ON d.oid = l.type AND d.typtype = 'd'
+      )
+      SELECT pg_catalog.format_type(l.type, l.typmod) || '[]'
+      FROM l JOIN pg_catalog.pg_type b ON b.oid = l.type AND b.typtype <> 'd'))
+    FROM pg_catalog.pg_type e
+    WHERE t.typcategory = 'A' AND e.oid = t.typelem AND e.typtype = 'd') AS "domainArray",
+  CASE WHEN a.attcollation <> t.typcollation THEN (
+    SELECT pg_catalog.json_build_object('schema', cn.nspname, 'name', co.collname)
+    FROM pg_catalog.pg_collation co JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
+    WHERE co.oid = a.attcollation) END AS collation,
   s.seqstart::text AS start, s.seqincrement::text AS increment,
   s.seqmin::text AS min, s.seqmax::text AS max, s.seqcache::text AS cache,
   s.seqcycle AS cycle
@@ -483,6 +585,11 @@ export async function readLiveColumns(
       table: string
       column: string
       domainBase: string | null
+      domains: DomainLink[] | null
+      enumLabels: string[] | null
+      arrayOf: "enum" | null
+      domainArray: LiveColumn["domainArray"] | null
+      collation: { schema: string; name: string } | null
       start: string | null
     } & Omit<IdentityOptions, "start">
   >(LIVE_COLUMNS_SQL, [
@@ -495,6 +602,22 @@ export async function readLiveColumns(
       columnFactKey(r.schema, r.table, r.column),
       {
         ...(r.domainBase === null ? {} : { domainBase: r.domainBase }),
+        ...(r.domains === null
+          ? {}
+          : {
+              // Та сама форма друку, що й у правил таблиці (`readGroupRules`)
+              domains: r.domains.map((link) => ({
+                ...link,
+                checks: link.checks.map((k) => ({
+                  ...k,
+                  definition: reparsedPrint(k.definition),
+                })),
+              })),
+            }),
+        ...(r.enumLabels === null ? {} : { enumLabels: r.enumLabels }),
+        ...(r.arrayOf === null ? {} : { arrayOf: r.arrayOf }),
+        ...(r.domainArray === null ? {} : { domainArray: r.domainArray }),
+        ...(r.collation === null ? {} : { collation: r.collation }),
         ...(r.start === null
           ? {}
           : {
@@ -516,6 +639,7 @@ export async function readLiveColumns(
 export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
   const diagnostics: EngineDiagnostic[] = []
   const tables: { section: boolean; table: GroupTable }[] = []
+  const joinReads = readThroughJoins(p)
   for (const given of p.group.tables) {
     const { schema, name } = given.table
     const at = `${schema}.${name}`
@@ -556,6 +680,7 @@ export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
         known: new Set(was.columns.map((c) => c.name)),
         columns: p.columns,
         sources: p.catalog.tables,
+        joinReads,
         parse: p.parse,
       }),
     })
@@ -568,6 +693,42 @@ export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
       byCodeUnit(a.table.from, b.table.from)
   )
   return { ok: true, move: { tables: tables.map((t) => t.table) } }
+}
+
+/**
+ * Колонки джерел, які читають вирази й умови з'єднань групи (`columnFactKey`).
+ * Джерело саме може бути таблицею групи: його колонка тоді не нічия, хоч у
+ * своїй таблиці її ніхто не бере.
+ */
+function readThroughJoins(p: GroupMoveInput): Set<string> {
+  const out = new Set<string>()
+  for (const { table, values, joins = [] } of p.group.tables) {
+    const own = {
+      name: table.name,
+      columns: new Set(
+        tableNamed(p.catalog.tables, table)?.columns.map((c) => c.name)
+      ),
+    }
+    const joined = joinedColumns(joins, p.catalog.tables)
+    const at = new Map(joins.map((j) => [j.alias, j]))
+    const add = (alias: string, column: string) => {
+      const { schema, table: name } = at.get(alias)!
+      out.add(columnFactKey(schema, name, column))
+    }
+    for (const j of joins) for (const o of j.on) add(j.alias, o.column)
+    for (const expression of [
+      ...values.map((v) => v.expression),
+      ...joins.flatMap((j) => j.on.map((o) => o.expression)),
+    ])
+      for (const [alias, columns] of expressionReads(
+        expression,
+        own,
+        joined,
+        p.parse
+      ).sources)
+        for (const column of columns) add(alias, column)
+  }
+  return out
 }
 
 type DerivedValue = {
@@ -621,6 +782,8 @@ function groupTable(p: {
   columns: LiveColumns
   /** Таблиці вихідного стану: колонки джерел з'єднань. */
   sources: readonly CatalogTable[]
+  /** `readThroughJoins` усієї групи. */
+  joinReads: ReadonlySet<string>
   parse: SqlParser
 }): GroupTable {
   const { given, live, now, section } = p
@@ -630,16 +793,7 @@ function groupTable(p: {
     name: live.name,
     columns: new Set(live.columns.map((c) => c.name)),
   }
-  const joined = new Map(
-    joins.map((j) => [
-      j.alias,
-      new Set(
-        tableNamed(p.sources, { schema: j.schema, name: j.table })?.columns.map(
-          (c) => c.name
-        )
-      ),
-    ])
-  )
+  const joined = joinedColumns(joins, p.sources)
   const reads = (expression: string) =>
     expressionReads(expression, own, joined, p.parse)
   const ownColumn = (column: string) =>
@@ -697,7 +851,10 @@ function groupTable(p: {
         use:
           takers.length > 0
             ? "taken"
-            : read.has(column.name)
+            : read.has(column.name) ||
+                p.joinReads.has(
+                  columnFactKey(live.schema, live.name, column.name)
+                )
               ? "read"
               : "unused",
       })
@@ -815,6 +972,88 @@ function groupTable(p: {
     })),
     ...(section?.scope === undefined ? {} : { ownerScope: section.scope }),
   }
+}
+
+/** Нові колонки, що тримають правило старої (спека промоції §8.1). */
+export interface ColumnTakers {
+  /** Беруть стару голою; першою — та, що лишається на місці. */
+  bare: string[]
+  /** Їхній вираз читає тільки цю колонку й нічого більше. */
+  only: string[]
+  /** Номер рядка ТЧ, коли порядок опису — ця одна колонка. */
+  lineNumber?: string
+}
+
+/** Єдина колонка порядку з `lineNumberSql`; після порядку там ідуть `key`. */
+function soleOrder(
+  expression: string,
+  key: readonly string[],
+  parse: SqlParser
+): string | undefined {
+  const parsed = parse(`SELECT ${expression}`)
+  const stmt = parsed.ok ? parsed.statements[0]?.stmt : undefined
+  const target =
+    stmt !== undefined && "SelectStmt" in stmt
+      ? stmt.SelectStmt.targetList?.[0]
+      : undefined
+  const call =
+    target !== undefined && "ResTarget" in target
+      ? target.ResTarget.val
+      : undefined
+  const order =
+    call !== undefined && "FuncCall" in call
+      ? (call.FuncCall.over?.orderClause ?? [])
+      : []
+  const [first] = order
+  if (order.length !== key.length + 1 || first === undefined) return undefined
+  const node = "SortBy" in first ? first.SortBy.node : undefined
+  const last =
+    node !== undefined && "ColumnRef" in node
+      ? node.ColumnRef.fields?.at(-1)
+      : undefined
+  return last !== undefined && "String" in last ? last.String.sval : undefined
+}
+
+/** Відповідність кожної старої колонки групи; ключ — `columnFactKey`. */
+export function columnTakers(
+  move: GroupMove,
+  sources: readonly CatalogTable[],
+  parse: SqlParser
+): Map<string, ColumnTakers> {
+  const takers = new Map<string, ColumnTakers>()
+  for (const t of move.tables) {
+    const own = [...t.kept, ...t.deferred].map((c) => c.from)
+    const of = new Map(
+      own.map((c): [string, ColumnTakers] => [c, { bare: [], only: [] }])
+    )
+    for (const c of t.kept) of.get(c.from)!.bare.push(c.to)
+    const joined = joinedColumns(t.joins, sources)
+    for (const c of t.computed) {
+      // Номер рядка залежить від інших рядків, а не від значення колонки
+      if (c.overRows === true) {
+        const column = soleOrder(c.expression, t.key, parse)
+        if (column !== undefined) of.get(column)!.lineNumber = c.column
+        continue
+      }
+      const reads = expressionReads(
+        c.expression,
+        { name: t.from, columns: new Set(own) },
+        joined,
+        parse
+      )
+      const [single, ...rest] = reads.columns
+      if (reads.bare !== undefined) of.get(reads.bare)!.bare.push(c.column)
+      else if (
+        single !== undefined &&
+        rest.length === 0 &&
+        reads.aliases.size === 0
+      )
+        of.get(single)!.only.push(c.column)
+    }
+    for (const [column, found] of of)
+      takers.set(columnFactKey(t.schema, t.from, column), found)
+  }
+  return takers
 }
 
 /** Номер рахує платформа: порядок опису, `NULL` останній, далі ключ. */
@@ -946,82 +1185,14 @@ function writeSql(t: GroupTable, n: number): string {
   return `UPDATE ${qualified(t.schema, t.to)} AS t SET ${sets.join(", ")} FROM pg_temp.${fillTable(n)} AS d WHERE ${key.join(" AND ")}`
 }
 
-type RuleKind =
-  | "policy"
-  | "trigger"
-  | "rule"
-  | "foreignKey"
-  | "constraint"
-  | "index"
-  | "replicaIdentity"
-
-interface Rule extends Record<string, unknown> {
-  kind: RuleKind
-  schema: string
-  table: string
-  name: string
-  /** Лише зовнішній ключ: куди він веде. */
-  toSchema: string | null
-  toTable: string | null
-  /** Чи стоїть зовнішній ключ або `USING INDEX` на первинному ключі. */
-  onPrimaryKey: boolean | null
-}
-
-/**
- * Правила таблиць групи й ключі, що ведуть у неї. Індекс обмеження йде разом із
- * ним; первинний ключ і `NOT NULL` — не звідси: перший знає `GroupMove`, другий
- * лишається колонці.
- */
-const RULES_SQL = `
-WITH g AS (
-  SELECT c.oid, n.nspname::text AS schema, c.relname::text AS "table"
-  FROM pg_catalog.json_to_recordset($1::pg_catalog.json) AS x(schema text, name text)
-  JOIN pg_catalog.pg_namespace n ON n.nspname = x.schema
-  JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = x.name
-)
-SELECT 'policy' AS kind, g.schema, g."table", p.polname::text AS name,
-  NULL::text AS "toSchema", NULL::text AS "toTable", NULL::boolean AS "onPrimaryKey"
-FROM g JOIN pg_catalog.pg_policy p ON p.polrelid = g.oid
-UNION ALL
-SELECT 'trigger', g.schema, g."table", t.tgname::text, NULL, NULL, NULL
-FROM g JOIN pg_catalog.pg_trigger t ON t.tgrelid = g.oid AND NOT t.tgisinternal
-UNION ALL
-SELECT 'rule', g.schema, g."table", r.rulename::text, NULL, NULL, NULL
-FROM g JOIN pg_catalog.pg_rewrite r ON r.ev_class = g.oid
-UNION ALL
-SELECT 'constraint', g.schema, g."table", k.conname::text, NULL, NULL, NULL
-FROM g JOIN pg_catalog.pg_constraint k ON k.conrelid = g.oid AND k.contype IN ('u', 'c', 'x')
-UNION ALL
-SELECT 'index', g.schema, g."table", c.relname::text, NULL, NULL, NULL
-FROM g JOIN pg_catalog.pg_index i ON i.indrelid = g.oid
-JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
-WHERE NOT EXISTS (
-  SELECT 1 FROM pg_catalog.pg_constraint k
-  WHERE k.conindid = i.indexrelid AND k.contype IN ('p', 'u', 'x'))
-UNION ALL
-SELECT 'replicaIdentity', g.schema, g."table", c.relreplident::text, NULL, NULL, i.indisprimary
-FROM g JOIN pg_catalog.pg_class c ON c.oid = g.oid AND c.relreplident <> 'd'
-LEFT JOIN pg_catalog.pg_index i ON i.indrelid = g.oid AND i.indisreplident
-UNION ALL
-SELECT 'foreignKey', n.nspname::text, c.relname::text, k.conname::text,
-  rn.nspname::text, r.relname::text, i.indisprimary
-FROM pg_catalog.pg_constraint k
-JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_catalog.pg_class r ON r.oid = k.confrelid
-JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace
-JOIN pg_catalog.pg_index i ON i.indexrelid = k.conindid
-WHERE k.contype = 'f'
-  -- Ключ партиції знімається разом із ключем її таблиці, сам — ніколи
-  AND k.conparentid = 0
-  AND (k.conrelid IN (SELECT oid FROM g) OR k.confrelid IN (SELECT oid FROM g))
-`
-
 /**
  * Зовнішні ключі всієї групи йдуть раніше за унікальності, на яких вони
  * стоять: тому цикл посилань порядку таблиць не вимагає.
  */
-const DROP_ORDER: Record<Exclude<RuleKind, "replicaIdentity">, number> = {
+const DROP_ORDER: Record<
+  Exclude<GroupRule["kind"], "replicaIdentity" | "primaryKey">,
+  number
+> = {
   policy: 0,
   trigger: 0,
   rule: 0,
@@ -1031,12 +1202,28 @@ const DROP_ORDER: Record<Exclude<RuleKind, "replicaIdentity">, number> = {
 }
 const PRIMARY_KEY_ORDER = 3
 
+/**
+ * Чи зовнішній ключ перехід не чіпає: він веде ззовні групи на первинний ключ,
+ * який лишається.
+ */
+export const outsideKeyStays = (
+  r: Extract<GroupRule, { kind: "foreignKey" }>,
+  tables: readonly GroupTable[]
+): boolean => {
+  const at = (schema: string, name: string) =>
+    tables.find((t) => t.schema === schema && t.from === name)
+  return (
+    at(r.schema, r.table) === undefined &&
+    r.onPrimaryKey === true &&
+    at(r.toSchema!, r.toTable!)?.primaryKey.to !== null
+  )
+}
+
 /** Крок 2 (спека промоції §5): старі правила — з каталогу живої цілі. */
 function dropSteps(
-  rules: readonly Rule[],
+  rules: readonly GroupRule[],
   tables: readonly GroupTable[]
 ): GroupStep[] {
-  const inGroup = new Map(tables.map((t) => [tableKey(t.schema, t.from), t]))
   const drops: {
     order: number
     table: LockedTable
@@ -1045,7 +1232,8 @@ function dropSteps(
   }[] = []
   for (const r of rules) {
     const { kind } = r
-    if (kind === "replicaIdentity") continue
+    // Долю первинного ключа знає `GroupMove`
+    if (kind === "replicaIdentity" || kind === "primaryKey") continue
     const table = { schema: r.schema, name: r.table }
     const at = qualified(r.schema, r.table)
     const name = quoteIdent(r.name)
@@ -1056,7 +1244,7 @@ function dropSteps(
         name: r.name,
         step: step(sql, locked),
       })
-    switch (kind) {
+    switch (r.kind) {
       case "policy":
         add(`DROP POLICY ${name} ON ${at}`)
         break
@@ -1074,14 +1262,7 @@ function dropSteps(
         break
       case "foreignKey": {
         const to = { schema: r.toSchema!, name: r.toTable! }
-        const target = inGroup.get(tableKey(to.schema, to.name))
-        // Ключ ззовні на первинний ключ, який лишається, лишається й сам
-        if (
-          !inGroup.has(tableKey(r.schema, r.table)) &&
-          r.onPrimaryKey === true &&
-          target?.primaryKey.to !== null
-        )
-          break
+        if (outsideKeyStays(r, tables)) break
         // Зняття ключа займає обидві таблиці
         add(
           `ALTER TABLE ${at} DROP CONSTRAINT ${name}`,
@@ -1203,18 +1384,15 @@ const addedColumns = (t: GroupTable): { column: string; type: string }[] => [
 
 /**
  * Кроки групи (спека промоції §5, кроки 1–5) у порядку виконання. Усі таблиці —
- * у старих назвах замків. `tx` — жива ціль: правила читаються з її каталогу.
+ * у старих назвах замків. `rules` — `readGroupRules` живої цілі.
  */
-export async function groupMoveSteps(
-  tx: ApplyTransaction,
+export function groupMoveSteps(
+  rules: readonly GroupRule[],
   move: GroupMove
-): Promise<Omit<PlanStep, "id">[]> {
+): Omit<PlanStep, "id">[] {
   const { tables } = move
   const inGroup = new Set(tables.map((t) => tableKey(t.schema, t.from)))
   const written = writtenTables(move)
-  const rules = await tx.query<Rule>(RULES_SQL, [
-    JSON.stringify(tables.map(lockOf)),
-  ])
   // `d` — типова форма: у переліку правил її немає
   const identity = new Map(
     rules

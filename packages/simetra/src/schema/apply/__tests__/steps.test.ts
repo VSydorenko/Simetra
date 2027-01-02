@@ -511,6 +511,171 @@ describe("classifySteps", () => {
   })
 })
 
+// Перелік правил групи вже просить згоди (спека промоції §8.1): крок просить
+// свій дозвіл, щойно робить щось понад назване там
+describe("classifySteps of rules the group already lists", () => {
+  const judged = {
+    notNull: [{ schema: "app", to: { table: "t", column: "c" } }],
+    identity: [{ schema: "app", to: { table: "t", column: "x" } }],
+    foreignKeys: [{ schema: "app", table: "t", name: "k" }],
+    sequences: [
+      { schema: "app", name: "s" },
+      { schema: "app", name: "s2" },
+    ],
+    unforced: [{ schema: "app", to: "t" }],
+  }
+  const NO_FORCE = "ALTER TABLE app.t NO FORCE ROW LEVEL SECURITY"
+  const drop = (sql: string) =>
+    one(sql, { verb: "drop", destroys: ["sequence:app.s"] })
+  const IDENTITY = "ALTER TABLE app.t ALTER COLUMN x DROP IDENTITY"
+  /** Двигун каже, що з identity гине її послідовність. */
+  const SEQUENCE = { destroys: ["sequence:app.t_x_seq"] }
+  const one = (sql: string, over: Partial<EngineAction> = {}) =>
+    [action(sql, over)] as EngineAction[]
+  const NOT_NULL = "ALTER TABLE app.t ALTER COLUMN c DROP NOT NULL"
+  const KEY = "ALTER TABLE app.t DROP CONSTRAINT k"
+  it.each<[string, EngineAction[], StepClass]>([
+    ["NOT NULL of a listed column", one(NOT_NULL), "catalogOnly"],
+    [
+      "a listed key",
+      one(KEY, { destroys: ["constraint:app.t.k"] }),
+      "catalogOnly",
+    ],
+    [
+      "a listed key and another constraint",
+      one(`${KEY}, DROP CONSTRAINT k2`),
+      "relaxation",
+    ],
+    [
+      "a listed column and another one",
+      one(`${NOT_NULL}, ALTER COLUMN x DROP NOT NULL`),
+      "relaxation",
+    ],
+    [
+      "a listed column and row level security",
+      one(`${NOT_NULL}, DISABLE ROW LEVEL SECURITY`),
+      "relaxation",
+    ],
+    [
+      "two statements",
+      one(`${NOT_NULL}; DROP POLICY p ON app.t`),
+      "relaxation",
+    ],
+    [
+      "another column",
+      one("ALTER TABLE app.t ALTER COLUMN cc DROP NOT NULL"),
+      "relaxation",
+    ],
+    [
+      "the column of another table",
+      one("ALTER TABLE app.tt ALTER COLUMN c DROP NOT NULL"),
+      "relaxation",
+    ],
+    [
+      "the table of another schema",
+      one("ALTER TABLE crm.t ALTER COLUMN c DROP NOT NULL"),
+      "relaxation",
+    ],
+    [
+      "a name without a schema",
+      one("ALTER TABLE t ALTER COLUMN c DROP NOT NULL"),
+      "relaxation",
+    ],
+    ["another key", one("ALTER TABLE app.t DROP CONSTRAINT kk"), "relaxation"],
+    [
+      "the key of another table",
+      one("ALTER TABLE app.tt DROP CONSTRAINT k"),
+      "relaxation",
+    ],
+    [
+      "the key of another schema",
+      one("ALTER TABLE crm.t DROP CONSTRAINT k"),
+      "relaxation",
+    ],
+    ["lost data", one(NOT_NULL, { dataLoss: true }), "destructive"],
+    ["NO FORCE of a listed table", one(NO_FORCE), "catalogOnly"],
+    [
+      "NO FORCE of another table",
+      one("ALTER TABLE app.tt NO FORCE ROW LEVEL SECURITY"),
+      "relaxation",
+    ],
+    [
+      "NO FORCE of the table of another schema",
+      one("ALTER TABLE crm.t NO FORCE ROW LEVEL SECURITY"),
+      "relaxation",
+    ],
+    [
+      "DISABLE of a listed table",
+      one("ALTER TABLE app.t DISABLE ROW LEVEL SECURITY"),
+      "relaxation",
+    ],
+    [
+      "NO FORCE and DISABLE",
+      one(`${NO_FORCE}, DISABLE ROW LEVEL SECURITY`),
+      "relaxation",
+    ],
+    ["a listed sequence", drop("DROP SEQUENCE app.s"), "catalogOnly"],
+    [
+      "two listed sequences",
+      drop("DROP SEQUENCE app.s, app.s2"),
+      "catalogOnly",
+    ],
+    ["another sequence", drop("DROP SEQUENCE app.ss"), "destructive"],
+    [
+      "the sequence of another schema",
+      drop("DROP SEQUENCE crm.s"),
+      "destructive",
+    ],
+    ["a sequence without a schema", drop("DROP SEQUENCE s"), "destructive"],
+    [
+      "a listed sequence and another one",
+      drop("DROP SEQUENCE app.s, app.ss"),
+      "destructive",
+    ],
+    [
+      "a listed sequence and a table",
+      drop("DROP SEQUENCE app.s; DROP TABLE app.t"),
+      "destructive",
+    ],
+    ["a table named as the sequence", drop("DROP TABLE app.s"), "destructive"],
+    ["identity of a listed column", one(IDENTITY, SEQUENCE), "catalogOnly"],
+    [
+      "identity of another column",
+      one("ALTER TABLE app.t ALTER COLUMN c DROP IDENTITY", SEQUENCE),
+      "destructive",
+    ],
+    [
+      "identity of another table",
+      one("ALTER TABLE app.tt ALTER COLUMN x DROP IDENTITY", SEQUENCE),
+      "destructive",
+    ],
+    [
+      "identity and NOT NULL of listed columns",
+      one(`${IDENTITY}, ALTER COLUMN c DROP NOT NULL`, SEQUENCE),
+      "destructive",
+    ],
+    [
+      "identity and a column",
+      one(`${IDENTITY}, DROP COLUMN c`, SEQUENCE),
+      "destructive",
+    ],
+  ])("%s", (_name, actions, cls) => {
+    expect(
+      classifySteps(actions, UNIQUE, parse, 0, { judged }).map((s) => s.class)
+    ).toEqual([cls])
+  })
+
+  it("asks for a listed key that the platform did not create", () => {
+    const classes = (foreign: string[]) =>
+      classifySteps(one(KEY), UNIQUE, parse, 0, {
+        judged,
+        foreign: new Set(foreign),
+      }).map((s) => s.class)
+    expect(classes(["s1"])).toEqual(["relaxation"])
+    expect(classes([])).toEqual(["catalogOnly"])
+  })
+})
+
 // #1776: зняття, що доступу не відкриває, дозволу не просить
 describe("classifySteps of own policies and triggers", () => {
   const policy = (

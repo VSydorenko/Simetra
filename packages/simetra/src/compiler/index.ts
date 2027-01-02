@@ -59,7 +59,12 @@ export {
   unitIdentity,
   unquoteIdent,
 } from "./sql/identity"
-export { loadSqlParser, relationNameText, type SqlParser } from "./sql/parse"
+export {
+  byteOffsets,
+  loadSqlParser,
+  relationNameText,
+  type SqlParser,
+} from "./sql/parse"
 export { IDENTITIES_TABLE } from "./platform/identities"
 export {
   IDENTITY_TRIGGERS,
@@ -132,7 +137,7 @@ export {
   type AdoptionLayer,
   type FamilyFate,
 } from "./adoption-fate"
-export { KEY_FUNCTION, keyTriggerNames } from "./key-units"
+export { KEY_FUNCTION, keyColumnOf, keyTriggerNames } from "./key-units"
 export {
   MECHANICS_FUNCTION,
   ROW_VERSION_COLUMN,
@@ -164,6 +169,7 @@ export {
   ownsTarget,
   platformGrantTargets,
 } from "./function-execute"
+export { callsNextval } from "./sql/expression-calls"
 export { reparsedPrint } from "./sql/reparsed-print"
 export { closedShellProblem, extensionSchema } from "./sql/closed-forms"
 export { isSecurityDefiner, isTriggerFunction } from "./sql/definer-reads"

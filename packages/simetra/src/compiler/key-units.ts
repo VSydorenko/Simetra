@@ -49,7 +49,7 @@ export function keyTriggerNames(table: string): {
  * документів та рядки ТЧ. Регістри й константи ключа `ref` не мають, а
  * колонки `CustomTable` і службових таблиць `simetra` — не стандартні.
  */
-function keyColumnOf(
+export function keyColumnOf(
   table: Pick<PhysicalTable, "columns">,
   attributeCase: AttributeCase
 ): string | undefined {

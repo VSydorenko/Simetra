@@ -1,6 +1,16 @@
+import type { ReadCells } from "simetra/model"
 import { failureOf, type Attempts, type SettleDetail } from "./attempts"
 import type { Defects } from "./defects"
 import { effectiveEpoch, heldEpoch } from "./epoch"
+import {
+  askedRow,
+  forgetRow,
+  placeOf,
+  takeCells,
+  type AnsweredCells,
+  type RowCells,
+} from "./cells"
+import { dropForeignValues, isWholePlace, restorePlaces } from "./cells-loss"
 import type { ObjectState } from "./forms"
 import {
   completeIncluded,
@@ -27,7 +37,15 @@ import {
   type WithSource,
   type WriteReport,
 } from "./readers"
-import { dropKeys, keysOfPages, rereadPages, type WindowPage } from "./window"
+import {
+  dropKeys,
+  keysOfPages,
+  pagesToRead,
+  rereadCost,
+  rereadPages,
+  type WindowState,
+  type WindowPage,
+} from "./window"
 import { DISCARD_PAUSE_MS, type Scope, type Session } from "./session"
 import type { RowViews } from "./snapshot"
 import {
@@ -39,11 +57,14 @@ import {
 import {
   EPOCH_UNAVAILABLE,
   failView,
+  inPause,
   required,
   requirementHold,
   requirementPending,
+  requireUnreadKeys,
   settleTarget,
   viewDueAt,
+  waitsForPerson,
   type Subset,
   type SubsetRegistry,
   resultViews,
@@ -63,6 +84,7 @@ import {
   isPermit,
   rereadOutcomeOf,
   type Flight,
+  type LoadsAtStart,
   type Permit,
   type RereadOutcome,
 } from "./sync/flight"
@@ -188,6 +210,50 @@ const mayBringRows = (ctx: WriterContext, { targetState: state }: HeldTarget) =>
   !ctx.defects.has("purge-keeps-flights")
 
 /**
+ * The right to an object on the paths of the view may be lost
+ * (`docs/architecture/client-data.md` «Кеш прав клієнта», «Об'єкти на шляхах
+ * порядку»): inside a `commit`, every value the view holds by that right goes,
+ * and no answer in flight brings it back. Pages and the read of missing cells
+ * are cancelled here; a whole re-read finds other page generations and repeats;
+ * a load is the caller's to restart. A page the person asked for is asked for
+ * again once the cells are read.
+ *
+ * The cells alone would not do: a shown row may now stand after rows nobody has
+ * shown, and the next page, read from it, would pass them in silence. So the
+ * whole list is read at once; that read brings the cells too.
+ */
+export function loseCells(ctx: WriterContext, s: Subset) {
+  const { defects } = ctx
+  if (!defects.has("path-loss-keeps-reads")) {
+    s.cellsFlight = undefined
+    for (const direction of s.paging.keys()) s.pagesWaiting.add(direction)
+    cancelPages(s)
+  }
+  if (defects.has("path-loss-keeps-values")) return
+  dropForeignValues(s)
+  // Невидимому вигляду знімка ніхто не перебудує, а старий тримав би назви.
+  s.snapshot = undefined
+  // Кінець списку доведено в порядку, якого вже може не бути: за останнім рядком
+  // тепер можуть стояти ті, яких ніхто не показував. Доводить його знову сторінка, і
+  // просить її ядро: хост просить лише за зміни видимого діапазону, а рядки, що
+  // вміщаються на екран, його не міняють.
+  if (s.atEnd) s.pagesWaiting.add("after")
+  s.atEnd = false
+  // Відповідь, що вже летить, вимоги не зніме: покоління сторінок інші.
+  requireConfirmation(s, ctx.session.epochs.now())
+  s.targetState = derivedInputChanged(s.targetState, "affected")
+}
+
+/** The live views whose order goes through the object. */
+export const pathViewsOf = (
+  registry: Pick<SubsetRegistry, "subsets">,
+  object: ObjectName
+): Subset[] =>
+  [...registry.subsets()].filter(
+    (s) => s.alive && s.form.pathObjects.has(object)
+  )
+
+/**
  * Drops purged keys from every subset (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»): ownership, composition and
  * `include` targets (also those only the purged rows referred to); a card or
  * section of a purged key becomes `purged`. Loads in flight that may carry
@@ -219,7 +285,10 @@ function forget(
     const spec = s.form.spec
     const own = s.form.object === o
     const target = s.form.include.some((step) => step.target === o.name)
-    if (!own && !target && !s.included.has(o.name)) continue
+    const path = s.form.pathObjects.has(o.name)
+    if (!own && !target && !path && !s.included.has(o.name)) continue
+    // `purge` забирає право на пару, а не рядки: сховище може їх і не мати.
+    if (path) loseCells(ctx, s)
     if (own) {
       if (!ctx.defects.has("purge-keeps-views")) {
         const any = ctx.defects.has("purge-marks-unrelated-views")
@@ -236,7 +305,7 @@ function forget(
       ) {
         s.layout = s.layout.filter((key) => !dropped.has(key))
         s.layoutSet = new Set(s.layout)
-        for (const key of dropped) s.placement.delete(key)
+        for (const key of dropped) forgetRow(s, key)
         if (s.window !== undefined) s.window = dropKeys(s.window, dropped)
       }
     }
@@ -249,7 +318,7 @@ function forget(
     // `purge` у сховищі не було: їхню відповідь відкинуто, наступну
     // сторінку читає дія користувача чи край списку.
     if ((own || target) && s.window !== undefined) cancelPages(s)
-    if ((own || target) && mayBringRows(ctx, s)) {
+    if ((own || target || path) && mayBringRows(ctx, s)) {
       // Наступне завантаження після purge — `mount` (спека ядра §5.3).
       s.targetState = startFlight(s.targetState, {
         kind: "load",
@@ -510,7 +579,7 @@ function judgeOwnRow(
     s.layout = s.layout.filter((key) => key !== rowKey)
     s.layoutSet = new Set(s.layout)
     if (s.window !== undefined) s.window = dropKeys(s.window, gone)
-    s.placement.delete(rowKey)
+    forgetRow(s, rowKey)
     if (s.owned.has(rowKey)) {
       s.owned = without(s.owned, gone)
       ctx.ops.disown(scope, o, rowKey)
@@ -530,14 +599,17 @@ function placeFirst(
   ctx: WriterContext,
   scope: Scope,
   s: Subset,
-  { key, values }: ServerRow
+  row: ServerRow
 ) {
+  const { key } = row
   if (!s.owned.has(key)) {
     ctx.ops.own(scope, s.form.object, key)
     s.owned = new Set([...s.owned, key])
   }
   if (s.layoutSet.has(key)) return
-  recordPlacement(s, key, values)
+  // Відповідь запису клітинок не несе: за порядком через посилання місце
+  // невідоме, і прочитана клітинка попросить «оновити».
+  recordPlacement(s, key, row)
   const window = s.window
   if (window === undefined) {
     s.layout = [key, ...s.layout]
@@ -600,10 +672,14 @@ function rebuildLayout(ctx: WriterContext, s: Subset) {
   const live = s.layout.flatMap((key) => {
     const e = form.object.rows.get(key)
     const values = e === undefined ? undefined : visibleRow(e)
-    return values !== undefined && form.test(values) ? [{ key, values }] : []
+    const place =
+      values === undefined
+        ? undefined
+        : placeOf(form, values, ctx.registry.cellsOf(s, key))
+    return place !== undefined && form.test(place) ? [{ key, place }] : []
   })
   const compare = form.compare
-  if (compare !== undefined) live.sort((a, b) => compare(a.values, b.values))
+  if (compare !== undefined) live.sort((a, b) => compare(a.place, b.place))
   s.layout = live.map((r) => r.key)
   s.layoutSet = new Set(s.layout)
 }
@@ -731,18 +807,24 @@ function readHeldTargets(
 function loadedEdge(
   s: Subset,
   keys: readonly Key[],
-  rowOf: (key: Key) => ServerRow | undefined
+  rowOf: (key: Key) => ServerRow | undefined,
+  cells?: RowCells
 ): Key | undefined {
   // З кінця: власне створення й перший ключ сторінки `from` стоять на початку,
   // тож краєм стають, лише коли інших ключів немає.
   for (const key of [...keys].reverse()) {
     const by = s.placement.get(key)
     const row = rowOf(key)
+    const place =
+      row === undefined
+        ? undefined
+        : placeOf(s.form, row.values, cells?.get(row)?.cells)
     // Рядок сервера, не видимі значення: зміну могло вже принести інше читання.
     if (
       by !== undefined &&
-      row !== undefined &&
-      placeLeft(s.form, by, row.values) === undefined
+      isWholePlace(s, by) &&
+      place !== undefined &&
+      placeLeft(s.form, by, place) === undefined
     )
       return key
   }
@@ -838,6 +920,15 @@ async function readFullAgain(
   }
 }
 
+/** The window is still the one `start` was: the same chain and every its page. */
+function hasPages(s: Subset, start: WindowState): boolean {
+  const now = s.window
+  if (now === undefined || now.chain !== start.chain) return false
+  if (start.pages.length === 0) return now.pages.length === 0
+  const alive = new Set(now.pages.map((page) => page.generation))
+  return start.pages.every((page) => alive.has(page.generation))
+}
+
 /**
  * The system re-read of a window (`docs/architecture/client-data.md` «Швидкодія»): every
  * own page again by a keyset from its lower bound, all in one call of the
@@ -865,12 +956,32 @@ async function readWindowAgain(
     start.pages.length > 0
       ? start.pages
       : [{ keys: [], lower: { kind: "start" }, generation: 0 }]
-  const [answers, held] = await Promise.all([
-    rereadPages(ctx.source, form, pages, listKnown(s), token, form.pageSize),
+  // Читання через посилання йдуть один по одному й коштують базі повного
+  // сортування: решти не шлемо, щойно цю відповідь нікому писати — сторінки
+  // змінились чи людина вже дивиться інший список.
+  const isOwnOrder = form.foreign.size === 0
+  if (!isOwnOrder)
+    s.rereadRows = new Map(s.layout.map((key) => [key, rowNow(s, key)]))
+  const wasVisible = isVisible(s)
+  const going = ctx.session.childToken(
+    () =>
+      token.valid &&
+      (isOwnOrder || (hasPages(s, start) && (!wasVisible || isVisible(s))))
+  )
+  const stopped: Write = () => void pageDropped.add(s)
+  // Сторінка без межі (її забрала втрата права) читається слідом за попередньою;
+  // попередньої немає — її рядки йдуть за ключем нижче, разом з тими, що вийшли зі
+  // своїх сторінок.
+  const bounded = pagesToRead(pages)
+  const [answered, held] = await Promise.all([
+    rereadPages(ctx.source, form, bounded, listKnown(s), going, form.pageSize),
     readHeldTargets(ctx, s, keysOfPages(start.pages)),
   ])
-  if (answers === undefined) return () => {}
-  const got = new Map(answers.flat().map((row) => [row.key, row] as const))
+  if (answered === undefined) return stopped
+  const cells = new Map(answered.cells)
+  const got = new Map(
+    answered.rows.flat().map((row) => [row.key, row] as const)
+  )
   const composition = keysOfPages(start.pages)
   const missing = composition.filter((key) => !got.has(key))
   const reread =
@@ -879,6 +990,9 @@ async function readWindowAgain(
       : await readKeys(ctx.source, o.entry, missing, {
           keysPerRequest: ctx.limits.keysPerRequest,
           known: listKnown(s),
+          // Рядок, що вийшов зі своєї сторінки, найімовірніше й змінив чуже
+          // поле: без клітинок він лишився б «на місці» за старим значенням.
+          ...(isOwnOrder ? {} : { order: cellsOrder(s, cells) }),
         })
   const found = new Map(reread.map((row) => [row.key, row] as const))
   // Останню сторінку, коли край порядку ще не прочитано, читають із запасом
@@ -888,14 +1002,19 @@ async function readWindowAgain(
   const beyond = new Set<Key>()
   const lastPage = start.pages.at(-1)
   if (lastPage !== undefined && !s.atEnd) {
-    const answer = answers[start.pages.length - 1]!
     const edge = loadedEdge(
       s,
       lastPage.keys,
-      (key) => got.get(key) ?? found.get(key)
+      (key) => got.get(key) ?? found.get(key),
+      cells
     )
-    const at = answer.findIndex((row) => row.key === edge)
-    for (const row of at < 0 ? [] : answer.slice(at + 1)) beyond.add(row.key)
+    // Кілька сторінок одним оператором, коли рядків поменшало, заходять за край
+    // глибше, і не лише остання відповідь; власний порядок читає край одна.
+    const ends = isOwnOrder ? answered.rows.slice(-1) : answered.rows
+    for (const answer of ends) {
+      const at = answer.findIndex((row) => row.key === edge)
+      for (const row of at < 0 ? [] : answer.slice(at + 1)) beyond.add(row.key)
+    }
   }
   const wanted = includeKeys(
     form.include,
@@ -921,12 +1040,7 @@ async function readWindowAgain(
       // Токен читання: той самий ланцюжок і те саме покоління кожної
       // сторінки; інакше відповідь нічого не пише.
       if (now.chain !== chain) return
-      const alive = new Set(now.pages.map((page) => page.generation))
-      if (
-        start.pages.length === 0
-          ? now.pages.length > 0
-          : !pages.every((page) => alive.has(page.generation))
-      ) {
+      if (!hasPages(s, start)) {
         // Сторінку, що лишилась порожньою після purge, прибрано з тим самим
         // ланцюжком: прохід нічого не писав, тож його повторює `revalidateViews`.
         if (start.pages.length > 0) pageDropped.add(s)
@@ -934,8 +1048,10 @@ async function readWindowAgain(
       }
     }
     let fresh = false
+    const putShown = (row: ServerRow) =>
+      putWithCells(ctx, scope, s, row, startEpoch, cells)
     for (const row of got.values()) {
-      if (s.owned.has(row.key)) ctx.ops.put(scope, o, row, startEpoch, false)
+      if (s.owned.has(row.key)) putShown(row)
       else if (!beyond.has(row.key) && isNew(ctx, o, row, startEpoch))
         fresh = true
     }
@@ -946,12 +1062,160 @@ async function readWindowAgain(
         ctx.ops.remove(scope, o, key, startEpoch)
         continue
       }
-      ctx.ops.put(scope, o, row, startEpoch, false)
+      putShown(row)
     }
     if (included !== undefined)
       applyIncluded(ctx, scope, s, included, startEpoch, true)
+    restorePlaces(s)
     if (banners && fresh) s.hasNewRows = true
     rebuildLayout(ctx, s)
+  }
+}
+
+/** The order of a read by keys that brings the cells of the view into `cells`. */
+const cellsOrder = (s: Subset, cells: Map<ServerRow, AnsweredCells>) => ({
+  by: (s.form.spec as Extract<ViewSpec, { kind: "window" }>).orderBy!,
+  take: (row: ServerRow, one: ReadCells, request: number) =>
+    void cells.set(row, { cells: one, request }),
+})
+
+/** Writes a row of the composition and the cells that came beside it. */
+function putWithCells(
+  ctx: WriterContext,
+  scope: Scope,
+  s: Subset,
+  row: ServerRow,
+  readEpoch: number,
+  cells: RowCells
+) {
+  const put = ctx.ops.put(scope, s.form.object, row, readEpoch, false)
+  if (s.layoutSet.has(row.key))
+    takeCells(s, row, put, cells.get(row), ctx.defects)
+}
+
+/**
+ * The missing cells nobody else promised. A system re-read in flight brings the
+ * cells of the rows as they were at its start; a row that changed since waits
+ * for no such answer: a person who has just edited it would look at an empty cell
+ * for as long as the whole list is read.
+ */
+const cellsToRead = (ctx: WriterContext, s: Subset): readonly Key[] => {
+  const keys = ctx.registry.missingCells(s)
+  return inFlight(s)
+    ? keys.filter((key) => s.rereadRows.get(key) !== rowNow(s, key))
+    : keys
+}
+const rowNow = (s: Subset, key: Key): string | undefined => {
+  const e = s.form.object.rows.get(key)
+  return e === undefined ? undefined : askedRow(e)
+}
+
+/**
+ * The view has something to catch up with, and nobody else promised it: shown
+ * rows whose cells are to be read, or a page that waited for them. A load of the
+ * view in flight, a pause and the requirement «composition not confirmed» come
+ * first: the whole read brings the cells too.
+ */
+const catchesUp = (ctx: WriterContext, s: Subset): boolean =>
+  !ctx.defects.has("missing-cells-unread") &&
+  s.form.foreign.size > 0 &&
+  s.targetState.flight === undefined &&
+  !inPause(s.targetState) &&
+  (inFlight(s) || requirementHold(s) === "absent") &&
+  (ctx.registry.hasPageToAsk(s) || cellsToRead(ctx, s).length > 0)
+
+/** {@link catchesUp} of a view the tick may read. */
+export const cellsDue = (ctx: WriterContext, s: Subset): boolean =>
+  eligible(ctx, s, { visibleOnly: true }) &&
+  !unavailable(s) &&
+  catchesUp(ctx, s)
+
+/**
+ * Reads the missing cells of a view (`docs/architecture/client-data.md`
+ * «Порядок за полем через посилання») for all its rows at once, and asks for
+ * the pages that waited for a cursor. One flight per view. It proves rows, not
+ * the view: a failed or a discarded answer leaves the view the requirement
+ * «composition not confirmed», whose whole re-read has the pause.
+ */
+export function catchUp(ctx: WriterContext, s: Subset): void {
+  if (ctx.registry.hasPageToAsk(s)) ctx.registry.askWaitingPages(s)
+  const keys = cellsToRead(ctx, s)
+  if (keys.length === 0) return
+  const { session } = ctx
+  const o = s.form.object
+  const admitted = ctx.source.admit(
+    { reason: "requirement", requirement: "row-unfinished" },
+    { kind: "keys", object: o.name },
+    "K5"
+  )
+  if (!isPermit(admitted)) return
+  const mark = {}
+  s.cellsFlight = mark
+  for (const key of keys) s.cellsAsked.set(key, askedRow(o.rows.get(key)!))
+  const flight = admitted.flight({
+    kind: "keys",
+    token: session.childToken(() => s.alive && s.cellsFlight === mark),
+  })
+  const epoch = required(flight.epoch, "its start epoch")
+  const settle = (entry: { read: GatedRead } | { failure: Failure }) => {
+    settlePass<SettleEntry>(
+      session,
+      [{ flight, ...("failure" in entry ? { failure: entry.failure } : {}) }],
+      {
+        token: required(flight.token, "its token"),
+        what: `cells ${o.name}`,
+        refused: (error) => error instanceof ReadLimiterClosed,
+        gate: () =>
+          "read" in entry
+            ? session.acceptEpochs(entry.read.epochs, epoch)
+            : "apply",
+        apply: (_entry, scope) => {
+          if ("read" in entry) entry.read.write(scope)
+        },
+        applyFailed: (_entry, error) =>
+          ctx.log({ kind: "listener-failed", error }),
+        settleTarget: (settled, outcome, _evidence, failure) =>
+          requireUnreadKeys([s], settled, outcome, failure, epoch),
+        // Клітинка нова й тоді, коли рядок той самий.
+        finish: () => {
+          s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+        },
+      }
+    )
+    if (s.cellsFlight === mark) s.cellsFlight = undefined
+  }
+  void readGated(ctx, (c) => readCells(c, s, keys, epoch), flight).then(
+    (read) => settle({ read }),
+    (error: unknown) => settle({ failure: { error } })
+  )
+}
+
+interface Failure {
+  readonly error: unknown
+}
+
+async function readCells(
+  ctx: BoundWriter,
+  s: Subset,
+  keys: readonly Key[],
+  startEpoch: number
+): Promise<Write> {
+  const o = s.form.object
+  const cells = new Map<ServerRow, AnsweredCells>()
+  const rows = await readKeys(ctx.source, o.entry, keys, {
+    keysPerRequest: ctx.limits.keysPerRequest,
+    known: listKnown(s),
+    order: cellsOrder(s, cells),
+  })
+  return (scope) => {
+    const got = new Set(rows.map((row) => row.key))
+    for (const row of rows)
+      if (s.owned.has(row.key))
+        putWithCells(ctx, scope, s, row, startEpoch, cells)
+    for (const key of keys)
+      if (!got.has(key) && s.owned.has(key))
+        ctx.ops.remove(scope, o, key, startEpoch)
+    restorePlaces(s)
   }
 }
 
@@ -1065,7 +1329,7 @@ export async function revalidate(
     revalidateTargets(ctx, object, options),
     options.why
   )
-  if (options.minAgeMs !== undefined) {
+  if (options.minAgeMs !== undefined || options.aheadMs !== undefined) {
     // Такт і звірка вигляд у польоті не беруть (`client-data.md` «Життєвий цикл», «Single-flight»).
     await revalidateViews(
       ctx,
@@ -1137,6 +1401,11 @@ export function singleFlight(
 type Eligibility = {
   visibleOnly: boolean
   minAgeMs?: number
+  /**
+   * The interval tick: the views whose own deadline ({@link dueOf}) comes within
+   * this time. Not an age: the interval of a view may be longer than the usual.
+   */
+  aheadMs?: number
   /** Views the hydration brought: read although nobody is subscribed yet. */
   alsoViews?: ReadonlySet<Subset>
 }
@@ -1158,10 +1427,22 @@ const unavailable = (s: Subset) =>
 /** The own load or a system re-read of the view is in flight. */
 const inFlight = (s: Subset) => targetInFlight(s.targetState)
 
+/**
+ * Інтервал вигляду. Список у порядку через посилання чекає стільки звичайних,
+ * скільки важких операторів коштує його перечитування: тоді база платить за
+ * нього не більше одного на інтервал, хоч скільки сторінок прогорнуто.
+ */
+const intervalOf = (ctx: WriterContext, s: Subset): number =>
+  ctx.limits.revalidateIntervalMs * rereadCost(s.form, s.window)
+
 // Строк вигляду; дефект самотесту «без паузи» не бачить збоїв вигляду.
 // Вимога чекає сторінки, що летить, — чекає й інтервал: його читання теж зняло б
 // вимогу. Без вимоги сторінка інтервалу не тримає.
-const dueOf = (ctx: WriterContext, s: Subset, ageMs?: number) =>
+const dueOf = (
+  ctx: WriterContext,
+  s: Subset,
+  ageMs: number = intervalOf(ctx, s)
+) =>
   requirementHold(s) === "page-in-flight"
     ? Number.POSITIVE_INFINITY
     : viewDueAt(
@@ -1171,25 +1452,30 @@ const dueOf = (ctx: WriterContext, s: Subset, ageMs?: number) =>
         ctx.defects.has("scheduler-no-pause")
       )
 
+/** Whether the system may re-read the view at all, whoever asks for it. */
+const isRereadable = (s: Subset): boolean =>
+  s.alive && !s.purged && s.loaded && !waitsForPerson(s)
+
 function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
-  const { minAgeMs } = options
+  const ageMs =
+    options.aheadMs === undefined
+      ? options.minAgeMs
+      : intervalOf(ctx, s) - options.aheadMs
   return (
-    s.alive &&
-    !s.purged &&
-    s.loaded &&
+    isRereadable(s) &&
     (!options.visibleOnly ||
       isVisible(s) ||
       options.alsoViews?.has(s) === true) &&
     // Відмітка свіжості й пауза після збою: строк вигляду (`client-data.md` «Стан цілі», «Строк вигляду»); вигляд без
     // відмітки строку не має — його читає звірка гідратації.
-    (minAgeMs === undefined ||
+    (ageMs === undefined ||
       ctx.defects.has("min-age-ignored") ||
       (ctx.defects.has("min-age-ignored-sections") &&
         s.form.spec.kind === "section") ||
       (s.targetState.refreshedAt !== undefined &&
       ctx.defects.has("min-age-all-young")
         ? false
-        : ctx.now() >= dueOf(ctx, s, minAgeMs))) &&
+        : ctx.now() >= dueOf(ctx, s, ageMs))) &&
     (s.form.spec.kind !== "section" ||
       s.listeners.size > 0 ||
       options.alsoViews?.has(s) === true)
@@ -1206,6 +1492,7 @@ const failedFirstLoad = (s: Subset) =>
   !s.purged &&
   !s.loaded &&
   s.status === "error" &&
+  !waitsForPerson(s) &&
   s.targetState.failures > 0 &&
   s.targetState.flight === undefined
 
@@ -1229,7 +1516,7 @@ export function dueFirstLoads(
  * (`docs/architecture/client-data.md` «Стан цілі»): visible, loaded, not in flight, not out of the discard
  * limit. A due time of «now» is a standing requirement, which the tick reads by
  * itself ({@link requirementDue}, R13); a later one is the filter `revalidate`
- * applies with `minAgeMs`. So the timer never fires for a view the tick then skips.
+ * applies with `aheadMs`. So the timer never fires for a view the tick then skips.
  */
 export function nextViewDue(
   ctx: WriterContext,
@@ -1253,12 +1540,14 @@ export function viewDue(ctx: WriterContext, s: Subset): number | undefined {
     // паузи збоїв, що й перечитування; межа відкинутих пауз не знімає.
     return isVisible(s) && !unavailable(s) ? dueOf(ctx, s) : undefined
   }
-  if (!eligible(ctx, s, { visibleOnly: true })) return undefined
   if (
-    inFlight(s) ||
+    !eligible(ctx, s, { visibleOnly: true }) ||
     (unavailable(s) && !ctx.defects.has("scheduler-reads-unavailable"))
   )
     return undefined
+  // Клітинки — ще до суду польоту: вони не чекають кінця перечитування.
+  if (catchesUp(ctx, s)) return ctx.now()
+  if (inFlight(s)) return undefined
   // Вимога складу, якої ніхто не обіцяв прочитати, має строк «зараз».
   if (requirementPending(s)) return ctx.now()
   const at = dueOf(ctx, s)
@@ -1317,21 +1606,21 @@ function mergeOptions(
 
 /**
  * Whether the interval tick reads a view of the object: the same filter
- * `revalidate` applies with `minAgeMs`.
+ * `revalidate` applies with `aheadMs`.
  */
 export function hasDueViews(
   ctx: WriterContext,
   object: ObjectName,
-  minAgeMs?: number
+  aheadMs?: number
 ): boolean {
   return subsetsOf(ctx, ctx.objectOf(object)).some(
     (s) =>
       eligible(
         ctx,
         s,
-        minAgeMs === undefined
+        aheadMs === undefined
           ? { visibleOnly: true }
-          : { visibleOnly: true, minAgeMs }
+          : { visibleOnly: true, aheadMs }
       ) &&
       !inFlight(s) &&
       !unavailable(s)
@@ -1417,8 +1706,7 @@ export async function revalidateHydrated(
 ): Promise<void> {
   const reads = admitViews(ctx, [s], why)
   if (reads.length === 0) return
-  if (!s.alive || s.purged || !s.loaded || s.targetState.flight !== undefined)
-    return
+  if (!isRereadable(s) || s.targetState.flight !== undefined) return
   if (s.form.spec.kind === "section" && s.listeners.size === 0) return
   await revalidateViews(ctx, s.form.object, reads)
 }
@@ -1440,7 +1728,7 @@ export async function revalidateHolders(
 ): Promise<void> {
   const groups = new Map<ObjectState, Read[]>()
   for (const s of ctx.registry.subsets()) {
-    if (!s.alive || s.purged || !s.loaded) continue
+    if (!isRereadable(s)) continue
     // ТЧ, чию вимогу шапки вже читає перевірка вигляду (`check`), другим
     // читанням не перечитуємо (рядок 22: обмінів на `hide` стільки ж, як на `main`).
     if (s.form.spec.kind === "section" && ctx.registry.readsByCheck(s)) continue
@@ -1543,9 +1831,20 @@ export async function revalidateViews(
     numbers.set(s, ctx.attempts.start("reread", attemptTarget(s), why))
   }
   const token = session.token()
+  const purgedSince = (name: ObjectName) =>
+    (ctx.purges.get(name) ?? 0) !== (purgeBarrier.get(name) ?? 0)
+  const isPurged = (s: Subset) =>
+    purgedSince(o.name) ||
+    s.form.include.some((step) => purgedSince(step.target))
+  const isOutrun = (s: Subset, atStart: LoadsAtStart) =>
+    atStart.gen !== s.targetState.gen || atStart.flight !== s.targetState.flight
   const answers = await Promise.all(
     reads.map(([s, permit]) => {
       const number = numbers.get(s)!
+      const loadsAtStart = {
+        gen: s.targetState.gen,
+        flight: s.targetState.flight,
+      }
       // Завантаження, що стартувало чи завершилось після старту, свіжіше за це
       // перечитування: воно вже оновило склад і цілі `include` (так само, як
       // purge відкидає відповіді).
@@ -1553,9 +1852,14 @@ export async function revalidateViews(
         attempt: number,
         caller: s,
         kind: "reread",
-        token,
+        // Читання з кількох запитів судить його між ними: відповідь, яку прохід
+        // нижче все одно відкине, решти запитів не шле.
+        token: session.childToken(
+          () =>
+            s.alive && !s.purged && !isOutrun(s, loadsAtStart) && !isPurged(s)
+        ),
         purgeBarrier,
-        loadsAtStart: { gen: s.targetState.gen, flight: s.targetState.flight },
+        loadsAtStart,
       })
       return readAgain(ctx, s, flight).then(
         (read): RereadEntry => ({
@@ -1583,9 +1887,6 @@ export async function revalidateViews(
     })
   }
   const entryOf = new Map(answers.map((e) => [e.flight, e] as const))
-  const purgedSince = (flight: Flight, name: ObjectName) =>
-    (ctx.purges.get(name) ?? 0) !==
-    (required(flight.purgeBarrier, "its purge barrier").get(name) ?? 0)
   settlePass<RereadEntry, SettleDetail>(session, answers, {
     token,
     what: `revalidate ${o.name}`,
@@ -1597,11 +1898,7 @@ export async function revalidateViews(
     invalid: ({ s, flight }) => {
       if (!s.alive) return "evicted"
       if (s.purged) return "after-purge"
-      const atStart = required(flight.loadsAtStart, "its loads at start")
-      if (
-        atStart.gen !== s.targetState.gen ||
-        atStart.flight !== s.targetState.flight
-      )
+      if (isOutrun(s, required(flight.loadsAtStart, "its loads at start")))
         return "evicted"
       return undefined
     },
@@ -1611,11 +1908,7 @@ export async function revalidateViews(
     // сам purge (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»), а не перечитування.
     barrier: (entry) => {
       const { s, flight } = entry
-      if (
-        !purgedSince(flight, o.name) &&
-        !s.form.include.some((step) => purgedSince(flight, step.target))
-      )
-        return false
+      if (!isPurged(s)) return false
       entry.verdict.again = repeatOf(flight, "R16")
       return true
     },
@@ -1639,9 +1932,14 @@ export async function revalidateViews(
     applyFailed: (_e, error) => ctx.log({ kind: "listener-failed", error }),
     // Сторінку вікна скинув purge: прохід нічого не писав, тож повтор R17;
     // строк і доказ не рухаються, збої не скидаються, вимога не знімається.
+    // Список у порядку через посилання, на який уже не дивляться, дочитає
+    // вимога, коли його покажуть.
     dropped: (entry) => {
-      if (!pageDropped.delete(entry.s)) return false
-      entry.verdict.again = repeatOf(entry.flight, "R17")
+      const { s, flight } = entry
+      if (!pageDropped.delete(s)) return false
+      if (s.form.foreign.size > 0 && !isVisible(s))
+        requireConfirmation(s, required(flight.epoch, "its start epoch"))
+      else entry.verdict.again = repeatOf(flight, "R17")
       return true
     },
     settleTarget: (flight, outcome, _evidence, failure) => {
@@ -1740,8 +2038,7 @@ export async function revalidateViews(
       .filter(
         ({ s, verdict }) =>
           verdict.again !== undefined &&
-          s.alive &&
-          !s.purged &&
+          isRereadable(s) &&
           s.targetState.flight === undefined
       )
       .flatMap(({ s, verdict }) => admitViews(ctx, [s], verdict.again!))

@@ -17,6 +17,7 @@ import {
   knownFormAllowed,
   knownSchema,
   metadataRefSchema,
+  nullsAgainstIndex,
   nullsFirstOf,
   readQuerySchema,
   readQuerySchemaOf,
@@ -1193,11 +1194,9 @@ function pagePasses(
   const column = columns.get(field.attribute)
   const attribute = column?.attribute
   if (column === undefined || attribute === undefined) return
-  if (attribute.notNull === true || attribute.enumValues !== undefined) return
+  if (!nullsAgainstIndex(field, attribute)) return
   const { direction } = field
   const nullsFirst = nullsFirstOf(field)
-  if (nullsFirst === nullsFirstOf({ attribute: field.attribute, direction }))
-    return
   // Без `NULLS`, і поле лишається в порядку навіть там, де воно все порожнє:
   // інакше база не бачить порядку індексу.
   const down = direction === "desc" ? " DESC" : ""

@@ -9,6 +9,7 @@ import {
   changesFromWire,
   decodeRow,
   errorFromWire,
+  foreignFields,
   operationToWire,
   readPartToWire,
   readResultFromWire,
@@ -23,6 +24,8 @@ import {
   type KnownVersions,
   type MetadataRef,
   type ReadQuery,
+  type OrderBy,
+  type ReadCells,
   type ReadRows,
   type RegisterReadQuery,
   type RequestOptions,
@@ -168,6 +171,31 @@ export const partTarget = (part: CorePart): MetadataRef | undefined => {
     default:
       return undefined
   }
+}
+
+/**
+ * Whether the order or the condition of a part names a field through references:
+ * the database joins and sorts every row under the condition for it, and the
+ * server takes at most `READ_BATCH_FOREIGN_MAX` of them in one request. Judged by
+ * the query itself, whoever asks.
+ */
+export const isForeignRead = (part: CorePart): boolean => {
+  if (part.type !== "query") return false
+  const { query } = part
+  return (
+    foreignFields(
+      {
+        ...("orderBy" in query && query.orderBy !== undefined
+          ? { orderBy: query.orderBy }
+          : {}),
+        ...("where" in query && query.where !== undefined
+          ? { where: query.where }
+          : {}),
+      },
+      // Ім'я реквізиту крапки не має: крапка — завжди шлях.
+      (name) => name.includes(".")
+    ).size > 0
+  )
 }
 
 /** The outcome of one read part, in the order of the parts asked for. */
@@ -1086,6 +1114,14 @@ export type ReadKeysOptions = (
    * carries `known`.
    */
   readonly known?: (keys: readonly Key[]) => KnownSnapshot | undefined
+  /**
+   * List form only: the order whose fields through references the server gives
+   * as cells, and who takes them, a row after a row. The result keeps no order.
+   */
+  readonly order?: {
+    readonly by: OrderBy
+    readonly take: (row: ServerRow, cells: ReadCells, request: number) => void
+  }
 }
 
 const isTooLarge = (error: CommandError): boolean =>
@@ -1177,6 +1213,8 @@ export async function readRows(
   rows: ServerRow[]
   /** The `cells` of the answer, in the order of `rows`. */
   cells: ReadRows["cells"]
+  /** The number of its request ({@link requestOf}). */
+  request: number
   /** The raw `included` of the answer, keyed `"<kind>.<name>"`. */
   included: ReadRows["included"]
   more: boolean
@@ -1199,6 +1237,7 @@ export async function readRows(
   return {
     rows: rowsOf(entry, item.rows.rows, item.epoch, snapshot),
     cells: item.rows.cells,
+    request: requestOf(item) ?? 0,
     included: item.rows.included,
     more: item.rows.more === true,
     epoch: item.epoch,
@@ -1263,10 +1302,14 @@ export async function readKeys(
   // Об'єкт — із запису каталогу: окремий параметр міг би з ним розійтися.
   const object: MetadataRef = { kind: entry.kind, name: entry.name }
   const toRows = (
-    result: ReadRows,
-    epoch: string | null,
+    item: Extract<CoreRowsItem, { ok: true }>,
     snapshot: KnownSnapshot | undefined
-  ) => rowsOf(entry, result.rows, epoch, snapshot)
+  ) => {
+    const rows = rowsOf(entry, item.rows.rows, item.epoch, snapshot)
+    for (const [i, cells] of (item.rows.cells ?? []).entries())
+      options.order?.take(rows[i]!, cells, requestOf(item) ?? 0)
+    return rows
+  }
   // Усі частини — одним викликом: запити по `READ_BATCH_MAX` і слот на запит
   // вирішує джерело. Перша відмова за порядком частин — відмова читання.
   const readParts = async (
@@ -1310,9 +1353,7 @@ export async function readKeys(
       snapshots
     )
     return items.flatMap((item, at) =>
-      item.ok && "rows" in item
-        ? toRows(item.rows, item.epoch, snapshots[at])
-        : []
+      item.ok && "rows" in item ? toRows(item, snapshots[at]) : []
     )
   }
   const { keysPerRequest } = options
@@ -1326,6 +1367,7 @@ export async function readKeys(
   const queryOf = (chunk: readonly Key[]): RowsQuery => ({
     object,
     where: { attribute: entry.keyName, op: "in", value: [...chunk] },
+    ...(options.order === undefined ? {} : { orderBy: options.order.by }),
     limit: chunk.length,
   })
   // Частини, що не вмістились у бюджет відповіді, діляться навпіл і йдуть
@@ -1342,7 +1384,7 @@ export async function readKeys(
     for (const [at, item] of items.entries()) {
       const chunk = chunks[at]!
       if (item.ok && "rows" in item) {
-        rows[at] = toRows(item.rows, item.epoch, snapshots[at])
+        rows[at] = toRows(item, snapshots[at])
       } else if (isTooLarge(item.error) && chunk.length > 1) {
         const half = Math.ceil(chunk.length / 2)
         halved.push(at)
