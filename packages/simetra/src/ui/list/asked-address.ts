@@ -58,10 +58,13 @@ export function useAskedAddress(
       void send()?.then((settled) => {
         // Адреса стала інша, ніж просили: «Назад» чи меню випередили рядки. Самої
         // зміни `text` може й не бути, тож інакше поле чекало б без кінця.
-        if (settled === wanted || turn !== turns.current) return
+        if (turn !== turns.current) return
+        // Свій текст ще покаже рендер і сам зніме його з черги. Але той, що вже
+        // чинний (зміну взято назад до рядків), нового показу не має.
+        if (settled === wanted && settled !== now.current.text) return
         now.current = { ...now.current, asked: [] }
         setAsked([])
-        on.onOvertaken(wanted, settled)
+        if (settled !== wanted) on.onOvertaken(wanted, settled)
       })
     },
   }

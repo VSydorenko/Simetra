@@ -314,6 +314,22 @@ describe("the address has changed beside the window", () => {
     expect(o.lines()).toEqual([])
   })
 
+  it("a change taken back before its rows have come leaves nothing to wait for", async () => {
+    const o = await start({ isSlow: true })
+    await o.open()
+    await o.press(o.mark("name")!)
+    for (const typed of ["bolt", "", "bolt"]) {
+      await o.type("name", typed)
+      await o.pause()
+      if (typed === "") await o.arrive()
+    }
+    await o.arrive()
+    expect(o.address()).toEqual({ name: { contains: "bolt" } })
+    await o.unchip("name")
+    await o.arrive()
+    expect(o.lines()).toEqual([])
+  })
+
   it("a change names only its own column: what another link has brought stays", async () => {
     const o = await start({ isSlow: true })
     await o.open()
