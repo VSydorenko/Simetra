@@ -124,6 +124,12 @@ export interface ActionChange {
   now: ForeignKeyAction
 }
 
+/** Що тримав старий ключ: його колонки за порядком і таблиця, на яку він веде. */
+export interface KeyLink {
+  columns: string[]
+  to: { schema: string; table: string }
+}
+
 /** Що перестане діяти, коли правило зникне. */
 export type RuleLoss =
   /** Рядки можуть повторюватись: первинний ключ. */
@@ -133,9 +139,9 @@ export type RuleLoss =
   /** Правило зникає: `CHECK`, `EXCLUDE`, домен. */
   | { consequence: "ruleGone" }
   | { consequence: "mayBeEmpty" }
-  | { consequence: "linkLost" }
+  | { consequence: "linkLost"; link: KeyLink }
   /** Зв'язок лишається, а дія інша. */
-  | { consequence: "actionChanged"; changes: ActionChange[] }
+  | { consequence: "actionChanged"; link: KeyLink; changes: ActionChange[] }
   /** Значення більше не обчислюється: вираз, identity. */
   | { consequence: "notComputed" }
   /** Значення поза переліком енаму більше не відхиляються. */

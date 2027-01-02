@@ -1095,6 +1095,9 @@ it("asks for every old rule that goes, once, and applies only with that consent"
       "trigger goods.goods_audit",
       "unique goods.goods_code_key",
     ])
+    expect(lost.find((r) => r.kind === "foreignKey")).toMatchObject({
+      link: { columns: ["good_id"], to: { schema: "app", table: "goods" } },
+    })
     expect(lost.at(-1)).toMatchObject({
       exit: { form: "unique", column: "code" },
     })

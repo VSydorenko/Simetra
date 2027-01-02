@@ -193,6 +193,7 @@ export {
   judgeGroupRules,
   RULE_KINDS,
   type ActionChange,
+  type KeyLink,
   type LostRule,
   type OutsideKey,
   type ReplacedRule,

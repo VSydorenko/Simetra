@@ -105,10 +105,14 @@ export function judgeForeignKey(
     (a, b) =>
       a.length - b.length || (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)
   )
-  if (closest === undefined) return lost({ consequence: "linkLost" })
+  const link = {
+    columns: was.pairs.map((p) => p.from),
+    to: { schema: r.toSchema!, table: r.toTable! },
+  }
+  if (closest === undefined) return lost({ consequence: "linkLost", link })
   return closest.length === 0
     ? REPLACED
-    : lost({ consequence: "actionChanged", changes: closest })
+    : lost({ consequence: "actionChanged", link, changes: closest })
 }
 
 /** Дії, що стали іншими; `covered[i]` — нова пара старої `i`. */

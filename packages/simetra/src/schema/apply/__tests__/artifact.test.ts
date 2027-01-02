@@ -259,7 +259,15 @@ const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
       kind: "foreignKey",
       definition: "FOREIGN KEY (a) REFERENCES app.b(id) ON DELETE CASCADE",
       consequence: "actionChanged",
+      link: { columns: ["a"], to: { schema: "app", table: "b" } },
       changes: [{ on: "delete", was: "c", now: "a" }],
+    },
+    {
+      ...RULE,
+      kind: "foreignKey",
+      definition: "FOREIGN KEY (a) REFERENCES app.b(id)",
+      consequence: "linkLost",
+      link: { columns: ["a"], to: { schema: "app", table: "b" } },
     },
     {
       ...RULE,
@@ -1005,6 +1013,8 @@ describe("plan artifact", () => {
       // `actionChanged` без змін і `reactionLost` без реакції
       { ...GROUP_RULES, lost: [{ ...first, consequence: "actionChanged" }] },
       { ...GROUP_RULES, lost: [{ ...first, consequence: "reactionLost" }] },
+      // Ключ каже, що й куди він вів
+      { ...GROUP_RULES, lost: [{ ...first, consequence: "linkLost" }] },
       // Вихід унікальності — лише відомі форми
       ...[undefined, { form: "index" }, { form: "none", column: "code" }].map(
         (exit) => ({

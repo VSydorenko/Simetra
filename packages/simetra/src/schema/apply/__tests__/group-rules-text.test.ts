@@ -41,6 +41,7 @@ const key = (over: object): LostRule =>
     kind: "foreignKey",
     name: "k",
     definition: "FOREIGN KEY (a) REFERENCES app.b(id)",
+    link: { columns: ["a"], to: { schema: "app", table: "b" } },
     ...over,
   }) as LostRule
 
@@ -139,7 +140,7 @@ it.each<[string, LostRule, string]>([
   [
     "a foreign key",
     key({ consequence: "linkLost" }),
-    "a value may point to a row that does not exist: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] goes. To keep it, make the attribute that takes the column a Ref to the object; in a table that stays a CustomTable keep the key in its foreignKeys.",
+    '"a" may point to a row of app.b that does not exist: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] goes. To keep it, make the attribute that takes the column a Ref to the object; in a table that stays a CustomTable keep the key in its foreignKeys.',
   ],
   [
     "a lost action",
@@ -147,7 +148,19 @@ it.each<[string, LostRule, string]>([
       consequence: "actionChanged",
       changes: [{ on: "delete", was: "c", now: "a" }],
     }),
-    "on delete CASCADE becomes NO ACTION: deleting a referenced row is refused while rows of this table refer to it: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] changes. A kind has no action ON DELETE CASCADE, so this line stays: do it in a beforeDelete subscription.",
+    'on delete CASCADE becomes NO ACTION: deleting a row of app.b is refused while "a" of this table refers to it: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] changes. A kind has no action ON DELETE CASCADE, so this line stays: do it in a beforeDelete subscription.',
+  ],
+  [
+    "actions over two columns",
+    key({
+      consequence: "actionChanged",
+      link: { columns: ["a", "My c"], to: { schema: "app", table: "My b" } },
+      changes: [
+        { on: "delete", was: "c", now: "r" },
+        { on: "update", was: "c", now: "n" },
+      ],
+    }),
+    'on delete CASCADE becomes RESTRICT: deleting a row of app."My b" is refused while "a", "My c" of this table refer to it; on update CASCADE becomes SET NULL: changing the key of a row of app."My b" empties "a", "My c" of this table: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] changes. A kind has no action ON DELETE CASCADE, so this line stays: do it in a beforeDelete subscription. A kind has no action ON UPDATE CASCADE, so this line stays: the key of a kind never changes; change a key of another table in a command.',
   ],
   [
     // Кожна зміна має свій вихід
@@ -159,15 +172,16 @@ it.each<[string, LostRule, string]>([
         { on: "update", was: "n", now: "a" },
       ],
     }),
-    'on delete NO ACTION becomes CASCADE: deleting a referenced row also deletes the rows of this table that refer to it; on update SET NULL becomes NO ACTION: changing a referenced key is refused while rows of this table refer to it: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] changes. If the scope root gives the cascade, set onRootDelete of the scope kind to "restrict"; a tabular row always goes with its owner, and its line stays. A kind has no action ON UPDATE SET NULL, so this line stays: the key of a kind never changes; change a key of another table in a command.',
+    'on delete NO ACTION becomes CASCADE: deleting a row of app.b also deletes the rows of this table that refer to it by "a"; on update SET NULL becomes NO ACTION: changing the key of a row of app.b is refused while "a" of this table refers to it: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] changes. If the scope root gives the cascade, set onRootDelete of the scope kind to "restrict"; a tabular row always goes with its owner, and its line stays. A kind has no action ON UPDATE SET NULL, so this line stays: the key of a kind never changes; change a key of another table in a command.',
   ],
   [
     "an action over other columns",
     key({
       consequence: "actionChanged",
+      link: { columns: ["a", "c"], to: { schema: "app", table: "b" } },
       changes: [{ on: "delete", was: "n", now: "n" }],
     }),
-    "on delete SET NULL resets other columns than before: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] changes. A kind has no action ON DELETE SET NULL, so this line stays: do it in a beforeDelete subscription.",
+    'on delete SET NULL resets other columns of "a", "c" than before: foreign key k [FOREIGN KEY (a) REFERENCES app.b(id)] changes. A kind has no action ON DELETE SET NULL, so this line stays: do it in a beforeDelete subscription.',
   ],
   [
     "a computed column",

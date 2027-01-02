@@ -500,6 +500,11 @@ const keyAction = z.enum(["a", "r", "c", "n", "d"])
 const count = z.number().int().nonnegative()
 const overColumns = z.array(z.string()).optional()
 
+const keyLinkSchema = z.strictObject({
+  columns: z.array(z.string()),
+  to: z.strictObject({ schema: z.string(), table: z.string() }),
+})
+
 const lostRuleSchema: z.ZodType<LostRule> = z.discriminatedUnion(
   "consequence",
   [
@@ -509,7 +514,6 @@ const lostRuleSchema: z.ZodType<LostRule> = z.discriminatedUnion(
       consequence: z.enum([
         "ruleGone",
         "mayBeEmpty",
-        "linkLost",
         "notComputed",
         "anyValue",
         "elementsNotProven",
@@ -553,7 +557,14 @@ const lostRuleSchema: z.ZodType<LostRule> = z.discriminatedUnion(
     z.strictObject({
       ...ruleRefShape,
       definition: z.string(),
+      consequence: z.literal("linkLost"),
+      link: keyLinkSchema,
+    }),
+    z.strictObject({
+      ...ruleRefShape,
+      definition: z.string(),
       consequence: z.literal("actionChanged"),
+      link: keyLinkSchema,
       changes: z.array(
         z.strictObject({
           on: z.enum(["delete", "update"]),

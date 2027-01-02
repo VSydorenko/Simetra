@@ -1,6 +1,7 @@
 import { quoteIdent } from "simetra/model"
 import type {
   ActionChange,
+  KeyLink,
   LostRule,
   OutsideKey,
   ReplacedRule,
@@ -123,17 +124,23 @@ function uniqueAdvice(exit: UniqueExit): Advice {
   }
 }
 
-function actionEffect({ on, was, now }: ActionChange): string {
+function actionEffect(link: KeyLink, { on, was, now }: ActionChange): string {
+  const columns = allNamed(link.columns)
+  const row = `a row of ${tableOf(link.to)}`
   const change =
-    on === "delete" ? "deleting a referenced row" : "changing a referenced key"
+    on === "delete" ? `deleting ${row}` : `changing the key of ${row}`
   if (was === now)
-    return `on ${on} ${ACTIONS[was]} resets other columns than before`
+    return `on ${on} ${ACTIONS[was]} resets other columns of ${columns} than before`
+  const refused = `is refused while ${columns} of this table ${link.columns.length === 1 ? "refers" : "refer"} to it`
   const effect = {
-    a: "is refused while rows of this table refer to it",
-    r: "is refused while rows of this table refer to it",
-    c: `also ${on === "delete" ? "deletes" : "changes"} the rows of this table that refer to it`,
-    n: "empties the reference in the rows of this table",
-    d: "puts the default into the reference in the rows of this table",
+    a: refused,
+    r: refused,
+    c:
+      on === "delete"
+        ? `also deletes the rows of this table that refer to it by ${columns}`
+        : `also changes ${columns} of this table`,
+    n: `empties ${columns} of this table`,
+    d: `puts the default into ${columns} of this table`,
   }[now]
   return `on ${on} ${ACTIONS[was]} becomes ${ACTIONS[now]}: ${change} ${effect}`
 }
@@ -192,7 +199,7 @@ function lossOf(rule: LostRule): Advice & { effect: string } {
       return { effect: `${column} may be empty`, ...keep(REQUIRED) }
     case "linkLost":
       return {
-        effect: "a value may point to a row that does not exist",
+        effect: `${allNamed(rule.link.columns)} may point to a row of ${tableOf(rule.link.to)} that does not exist`,
         ...keep(
           "To keep it, make the attribute that takes the column a Ref to the object; in a table that stays a CustomTable keep the key in its foreignKeys."
         ),
@@ -200,7 +207,9 @@ function lossOf(rule: LostRule): Advice & { effect: string } {
     case "actionChanged": {
       const exits = rule.changes.map(actionExit)
       return {
-        effect: rule.changes.map(actionEffect).join("; "),
+        effect: rule.changes
+          .map((change) => actionEffect(rule.link, change))
+          .join("; "),
         way: exits.some((e) => e.way === "keep") ? "keep" : "stays",
         advice: exits.map((e) => e.advice).join(" "),
       }

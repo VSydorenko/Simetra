@@ -1897,6 +1897,7 @@ describe("a foreign key", () => {
         definition:
           "FOREIGN KEY (owner_id) REFERENCES app.owners(id) ON DELETE SET NULL",
         consequence: "actionChanged",
+        link: { columns: ["owner_id"], to: { schema: "app", table: "owners" } },
         changes: [
           { on: "delete", was: "c", now: "a" },
           { on: "update", was: "c", now: "a" },
@@ -1904,6 +1905,20 @@ describe("a foreign key", () => {
       },
     ])
     expect(lost[1]).toEqual(lost[0])
+  })
+
+  // Порядок колонок — ключа, назви — старі й тоді, коли ціль теж переїжджає
+  it("names the columns of the key and its target in old names", () => {
+    const world = self({ pairs: PAIR }, [["owner", "code"]])
+    expect(judge(world).lost).toEqual([
+      expect.objectContaining({
+        consequence: "linkLost",
+        link: {
+          columns: ["org_id", "owner_id"],
+          to: { schema: "app", table: "goods" },
+        },
+      }),
+    ])
   })
 
   describe("from a table outside the group", () => {
