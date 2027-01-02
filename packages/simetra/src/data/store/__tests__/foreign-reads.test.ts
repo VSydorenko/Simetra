@@ -504,3 +504,97 @@ describe("a read over the time of the database", () => {
     expect(h.fake.log).toHaveLength(before)
   })
 })
+
+describe("the interval of a long list ordered through references", () => {
+  const INTERVAL = 100_000
+  const stand = async (count: number) => {
+    const h = dealSetup({ limits: { revalidateIntervalMs: INTERVAL } })
+    for (let n = 1; n <= 1_010; n++) addAt(h, n, n)
+    const { handle } = await shown(h, 100, count)
+    let from = h.fake.log.length
+    /** The reads of the list since the last call. */
+    const reads = () => {
+      const { length } = h.fake.log.slice(from).filter(isPage)
+      from = h.fake.log.length
+      return length
+    }
+    return { h, handle, reads }
+  }
+
+  it.each([
+    [1, 1, 1],
+    [2, 1, 1],
+    [3, 2, 2],
+    [10, 5, 5],
+  ])(
+    "%i pages of 100 rows are read again after %i intervals, by %i statements",
+    async (count, intervals, statements) => {
+      const { reads } = await stand(count)
+      for (let i = 0; i < 2; i++) {
+        await vi.advanceTimersByTimeAsync(intervals * INTERVAL - 1)
+        expect(reads()).toBe(0)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(reads()).toBe(statements)
+      }
+    }
+  )
+
+  it("opened anew from the first page, it waits for one interval again", async () => {
+    const { handle, reads } = await stand(10)
+    handle.refresh()
+    await settle()
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 100))
+    expect(reads()).toBe(1)
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    expect(reads()).toBe(1)
+  })
+
+  it("is not taken along by the tick of another view", async () => {
+    const { h, reads } = await stand(10)
+    const cards = { kind: "keys", object: DEAL, keys: [key(1)] } as const
+    watch(h.core.view(cards))
+    await settle()
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    expect(h.fake.log.filter(isKeys)).toHaveLength(2)
+    expect(reads()).toBe(0)
+  })
+
+  it.each<[string, (h: Stand, handle: ViewHandle) => void, number]>([
+    [
+      "coming back to the tab",
+      ({ core }) => {
+        core.suspend()
+        core.resume()
+      },
+      5,
+    ],
+    [
+      "a requirement",
+      (h) =>
+        void h.core.commit(() => {
+          const { epochs } = coreInternals(h.core)
+          requireConfirmation(subsetOf(h, 100), epochs.next())
+        }, h.core.token()),
+      5,
+    ],
+    [
+      "a signal",
+      ({ core }) => void core.revalidate(DEAL, { visibleOnly: true }),
+      5,
+    ],
+    [
+      "a caller with an age of its own",
+      ({ core }) =>
+        void core.revalidate(DEAL, { visibleOnly: true, minAgeMs: 15_000 }),
+      5,
+    ],
+    ["the person", (_, handle) => handle.refresh(), 1],
+  ])("%s does not wait for it", async (_, ask, statements) => {
+    const { h, handle, reads } = await stand(10)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(reads()).toBe(0)
+    ask(h, handle)
+    await settle()
+    expect(reads()).toBe(statements)
+  })
+})

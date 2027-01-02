@@ -376,6 +376,33 @@ function spansOf(pages: readonly PageToRead[], pageSize: number): Span[] {
 }
 
 /**
+ * The pages a re-read walks by the order. A page without a bound (a lost right
+ * took it) is not one of them: its rows are read by key.
+ */
+export const pagesToRead = (
+  pages: readonly Pick<WindowPage, "keys" | "lower">[]
+): PageToRead[] =>
+  pages.flatMap(({ keys, lower }, at) =>
+    lower.kind === "unread" ? [] : [{ keys, lower, at }]
+  )
+
+/**
+ * How many heavy statements one re-read of the list costs the database, by its
+ * pages now: those of {@link spansOf} in an order through references, one in
+ * any other.
+ */
+export const rereadCost = (form: Form, window: WindowState | undefined) =>
+  form.foreign.size === 0 || window === undefined
+    ? 1
+    : Math.max(
+        1,
+        spansOf(pagesToRead(window.pages), form.pageSize).reduce(
+          (sum, { size }) => sum + Math.ceil(size / READ_LIMIT_MAX),
+          0
+        )
+      )
+
+/**
  * The system re-read of a window's pages (`client-data.md` «Швидкодія», «Системне перечитування вікна й `full`»): every page again from its
  * lower bound, all of them in one call of the source per round, `pageSize`
  * rows each. `known` gives the `known` of a page from its own keys (`client-data.md` «Швидкодія», «`known`»): a

@@ -2856,7 +2856,7 @@ export function createCore(options: {
     closed: () => gate.closed(),
     dueAt: schedulerDue,
     tick() {
-      const minAgeMs = 0.9 * limits.revalidateIntervalMs
+      const aheadMs = 0.1 * limits.revalidateIntervalMs
       // Такт без цілей `lastTickAt` не рухає (шов приймача).
       let read = false
       for (const o of objects.values()) {
@@ -2864,7 +2864,7 @@ export function createCore(options: {
         // Такт на прихованій вкладці (строк, допущений там) виглядів не бере:
         // їхній інтервал шлюз відкладає.
         if (!timerReads(INTERVAL, keysOf(o.name), "R2")) continue
-        if (hasDueViews(writerContext, o.name, minAgeMs)) read = true
+        if (hasDueViews(writerContext, o.name, aheadMs)) read = true
         // Рядок 18: збійне перше завантаження після паузи — те саме
         // завантаження (M7), без дії користувача.
         for (const s of dueFirstLoads(writerContext, o.name))
@@ -2876,7 +2876,7 @@ export function createCore(options: {
       // Вимоги — після хвилі, яка їх ставить: той самий хід, той самий пакет.
       for (const s of registry.subsets())
         if (requirementDue(writerContext, s) && readRequirement(s)) read = true
-      if (readDueResults(minAgeMs)) read = true
+      if (readDueResults(limits.revalidateIntervalMs - aheadMs)) read = true
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
       // Строк вимоги читає знімок з причиною вимоги, а не інтервалу.
@@ -2885,14 +2885,12 @@ export function createCore(options: {
       const rightsAt = rightsDueAt(true)
       reconcile(
         { reason: "interval", site: "R2" },
-        { minAgeMs },
+        { aheadMs },
         undefined,
         // Строк знімка бере те саме вікно `0,1 × I`, що й вигляди: інакше
         // `refreshedAt` виду трохи раніший за мить відправки знімка розколов би
         // такт.
-        required ||
-          (rightsAt !== undefined &&
-            rightsAt <= now() + 0.1 * limits.revalidateIntervalMs)
+        required || (rightsAt !== undefined && rightsAt <= now() + aheadMs)
           ? ["rights"]
           : [],
         required ? RIGHTS_UNCONFIRMED : { reason: "interval" }
@@ -3214,7 +3212,7 @@ export function createCore(options: {
   // читань зливає їх в один запит. Її кличуть `endHydration` і `resume`.
   function reconcile(
     why: ReadWhy,
-    reconcileOptions: { minAgeMs?: number } = {},
+    reconcileOptions: { minAgeMs?: number; aheadMs?: number } = {},
     snapshotViews?: ReadonlySet<Subset>,
     // Склад службових частин (`docs/architecture/client-data.md` «Кеш прав
     // клієнта», «Службові частини звірки»): `endHydration` і `resume()` шлють

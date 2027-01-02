@@ -40,8 +40,9 @@ import {
 import {
   dropKeys,
   keysOfPages,
+  pagesToRead,
+  rereadCost,
   rereadPages,
-  type KnownLower,
   type WindowState,
   type WindowPage,
 } from "./window"
@@ -958,9 +959,7 @@ async function readWindowAgain(
   const stopped: Write = () => void pageDropped.add(s)
   // Сторінку без межі (її забрала втрата права) за порядком не прочитати: її
   // рядки йдуть за ключем нижче, разом з тими, що вийшли зі своїх сторінок.
-  const bounded = pages.flatMap(({ keys, lower }, at) =>
-    lower.kind === "unread" ? [] : [{ keys, lower: lower as KnownLower, at }]
-  )
+  const bounded = pagesToRead(pages)
   const [answered, held] = await Promise.all([
     rereadPages(ctx.source, form, bounded, listKnown(s), going, form.pageSize),
     readHeldTargets(ctx, s, keysOfPages(start.pages)),
@@ -1317,7 +1316,7 @@ export async function revalidate(
     revalidateTargets(ctx, object, options),
     options.why
   )
-  if (options.minAgeMs !== undefined) {
+  if (options.minAgeMs !== undefined || options.aheadMs !== undefined) {
     // Такт і звірка вигляд у польоті не беруть (`client-data.md` «Життєвий цикл», «Single-flight»).
     await revalidateViews(
       ctx,
@@ -1389,6 +1388,11 @@ export function singleFlight(
 type Eligibility = {
   visibleOnly: boolean
   minAgeMs?: number
+  /**
+   * The interval tick: the views whose own deadline ({@link dueOf}) comes within
+   * this time. Not an age: the interval of a view may be longer than the usual.
+   */
+  aheadMs?: number
   /** Views the hydration brought: read although nobody is subscribed yet. */
   alsoViews?: ReadonlySet<Subset>
 }
@@ -1410,10 +1414,22 @@ const unavailable = (s: Subset) =>
 /** The own load or a system re-read of the view is in flight. */
 const inFlight = (s: Subset) => targetInFlight(s.targetState)
 
+/**
+ * Інтервал вигляду. Список у порядку через посилання чекає стільки звичайних,
+ * скільки важких операторів коштує його перечитування: тоді база платить за
+ * нього не більше одного на інтервал, хоч скільки сторінок прогорнуто.
+ */
+const intervalOf = (ctx: WriterContext, s: Subset): number =>
+  ctx.limits.revalidateIntervalMs * rereadCost(s.form, s.window)
+
 // Строк вигляду; дефект самотесту «без паузи» не бачить збоїв вигляду.
 // Вимога чекає сторінки, що летить, — чекає й інтервал: його читання теж зняло б
 // вимогу. Без вимоги сторінка інтервалу не тримає.
-const dueOf = (ctx: WriterContext, s: Subset, ageMs?: number) =>
+const dueOf = (
+  ctx: WriterContext,
+  s: Subset,
+  ageMs: number = intervalOf(ctx, s)
+) =>
   requirementHold(s) === "page-in-flight"
     ? Number.POSITIVE_INFINITY
     : viewDueAt(
@@ -1428,7 +1444,10 @@ const isRereadable = (s: Subset): boolean =>
   s.alive && !s.purged && s.loaded && !waitsForPerson(s)
 
 function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
-  const { minAgeMs } = options
+  const ageMs =
+    options.aheadMs === undefined
+      ? options.minAgeMs
+      : intervalOf(ctx, s) - options.aheadMs
   return (
     isRereadable(s) &&
     (!options.visibleOnly ||
@@ -1436,14 +1455,14 @@ function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
       options.alsoViews?.has(s) === true) &&
     // Відмітка свіжості й пауза після збою: строк вигляду (`client-data.md` «Стан цілі», «Строк вигляду»); вигляд без
     // відмітки строку не має — його читає звірка гідратації.
-    (minAgeMs === undefined ||
+    (ageMs === undefined ||
       ctx.defects.has("min-age-ignored") ||
       (ctx.defects.has("min-age-ignored-sections") &&
         s.form.spec.kind === "section") ||
       (s.targetState.refreshedAt !== undefined &&
       ctx.defects.has("min-age-all-young")
         ? false
-        : ctx.now() >= dueOf(ctx, s, minAgeMs))) &&
+        : ctx.now() >= dueOf(ctx, s, ageMs))) &&
     (s.form.spec.kind !== "section" ||
       s.listeners.size > 0 ||
       options.alsoViews?.has(s) === true)
@@ -1484,7 +1503,7 @@ export function dueFirstLoads(
  * (`docs/architecture/client-data.md` «Стан цілі»): visible, loaded, not in flight, not out of the discard
  * limit. A due time of «now» is a standing requirement, which the tick reads by
  * itself ({@link requirementDue}, R13); a later one is the filter `revalidate`
- * applies with `minAgeMs`. So the timer never fires for a view the tick then skips.
+ * applies with `aheadMs`. So the timer never fires for a view the tick then skips.
  */
 export function nextViewDue(
   ctx: WriterContext,
@@ -1574,21 +1593,21 @@ function mergeOptions(
 
 /**
  * Whether the interval tick reads a view of the object: the same filter
- * `revalidate` applies with `minAgeMs`.
+ * `revalidate` applies with `aheadMs`.
  */
 export function hasDueViews(
   ctx: WriterContext,
   object: ObjectName,
-  minAgeMs?: number
+  aheadMs?: number
 ): boolean {
   return subsetsOf(ctx, ctx.objectOf(object)).some(
     (s) =>
       eligible(
         ctx,
         s,
-        minAgeMs === undefined
+        aheadMs === undefined
           ? { visibleOnly: true }
-          : { visibleOnly: true, minAgeMs }
+          : { visibleOnly: true, aheadMs }
       ) &&
       !inFlight(s) &&
       !unavailable(s)
