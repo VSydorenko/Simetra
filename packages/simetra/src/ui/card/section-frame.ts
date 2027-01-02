@@ -145,7 +145,7 @@ function SectionSettings(props: {
   reasonId: string
 }): ReactElement {
   const { object, section, store, choice, name, reasonId } = props
-  const { offered, chosen, required, edit, problem, holder, fit } = choice
+  const { offered, chosen, required, edit, look, problem, holder, fit } = choice
   const { message } = useTexts()
   const titles = useColumnTitles(object, section, offered)
   return createElement(TableSettingsButton, {
@@ -165,6 +165,9 @@ function SectionSettings(props: {
         ? "columns.narrowLines"
         : undefined,
     onFit: () => fit.current?.(),
+    look,
+    // Рядок частини від щільності не залежить.
+    hasDensity: false,
   })
 }
 

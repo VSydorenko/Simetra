@@ -21,6 +21,7 @@ import { ListBar, ListBars, useListAddress } from "../list/list-bar"
 import type { ListSearch } from "../list/list-address"
 import { useListChoice, type ListChoice } from "../list/list-choice"
 import { NothingFound, useTableFocus } from "../list/list-table"
+import { LIST_LOOK } from "../list/table-look"
 import { useTexts } from "../messages"
 import {
   ChosenDocument,
@@ -395,6 +396,7 @@ function RegisterScreen(
         rowScope: scope ? { kind: scope.kind, value: scope.value } : null,
         store: choice?.store,
         edit: choice?.edit,
+        look: props.look ?? LIST_LOOK,
         problem: choice?.problem,
         name,
         reasonId,

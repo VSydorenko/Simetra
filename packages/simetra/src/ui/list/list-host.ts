@@ -887,6 +887,7 @@ function ListScreen(
         rowScope,
         store: choice.available ? choice.object : undefined,
         edit: chosen.edit,
+        look: chosen.look,
         problem: chosen.problem,
         name: objectTitle,
         reasonId,

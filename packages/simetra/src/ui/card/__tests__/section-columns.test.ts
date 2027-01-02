@@ -692,10 +692,70 @@ describe("«Налаштування…» в картці", () => {
     await act(async () => screen.getByText(en["columns.usual"]).click())
     expect(o.columns()).toEqual(["good", "qty", "price", "due"])
     stays()
+    await act(async () =>
+      settings()!.querySelector<HTMLElement>('[data-tab="look"]')!.click()
+    )
+    // Від 0 до 1200 px: закріплення має де діяти, тож перемикач його є.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.role === "dialog"
+          ? new DOMRect(1200, 0, 720, 800)
+          : new DOMRect(0, 0, 1200, 500)
+      })
+    act(() => void window.dispatchEvent(new Event("resize")))
+    const switches = [
+      ...settings()!.querySelectorAll<HTMLInputElement>("[data-look] input"),
+    ]
+    // Щільності рядок частини не має — ні позначкою, ні словом.
+    expect(
+      switches.map((one) => [
+        one.closest<HTMLElement>("[data-look]")!.dataset.look,
+        one.checked,
+      ])
+    ).toEqual([
+      ["stripes", true],
+      ["lines", true],
+      ["pinned", false],
+    ])
+    expect(settings()!.textContent).toContain(
+      en["tableLook.usualNoteNoDensity"]
+    )
+    for (const one of [...switches, ...switches]) {
+      const attribute = `data-${one.closest<HTMLElement>("[data-look]")!.dataset.look}`
+      const was = o.table()!.hasAttribute(attribute)
+      one.focus()
+      await act(async () => one.click())
+      expect(o.table()!.hasAttribute(attribute)).toBe(!was)
+      stays()
+      expect(focused()).toBe(one)
+      await flush()
+      stays()
+    }
+    await act(async () => switches[0]!.click())
+    expect(o.table()!.hasAttribute("data-stripes")).toBe(false)
+    await act(async () => screen.getByText(en["columns.usual"]).click())
+    expect(o.table()!.hasAttribute("data-stripes")).toBe(true)
+    stays()
+    rect.mockRestore()
     act(pressEscape)
     await settleFocus()
     expect(settings()).toBeNull()
     stays()
+  })
+
+  it("розмітка сервера вже має вигляд із вибору", async () => {
+    const o = await open(
+      cardBody({ [SECTION_ID]: { look: { stripes: false, pinned: true } } })
+    )
+    const page = document.createElement("div")
+    page.innerHTML = o.served()
+    const table = page.querySelector('table[data-section="lines"]')!
+    expect(
+      ["stripes", "lines", "pinned"].map((name) =>
+        table.hasAttribute(`data-${name}`)
+      )
+    ).toEqual([false, true, true])
   })
 
   it("частина зникла з вкладкою: вікно теж, а зміну записано одразу й раз", async () => {
