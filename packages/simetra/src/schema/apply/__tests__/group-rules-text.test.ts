@@ -192,7 +192,7 @@ it.each<[string, LostRule, string]>([
       definition: "GENERATED ALWAYS AS ((n * 2)) STORED",
       consequence: "notComputed",
     } as Partial<LostRule>),
-    '"twice" is no longer computed for new rows; existing values stay: expression [GENERATED ALWAYS AS ((n * 2)) STORED] goes. A kind has no computed columns, so this line stays: compute the value in a beforeWrite subscription or in the query that reads it.',
+    '"twice" is no longer computed for new rows; existing values do not change: expression [GENERATED ALWAYS AS ((n * 2)) STORED] goes. A kind has no computed columns, so this line stays: compute the value in a beforeWrite subscription or in the query that reads it.',
   ],
   [
     "an identity",
@@ -203,7 +203,7 @@ it.each<[string, LostRule, string]>([
       definition: "GENERATED ALWAYS AS IDENTITY",
       consequence: "notComputed",
     } as Partial<LostRule>),
-    '"no" is no longer computed for new rows; existing values stay: identity [GENERATED ALWAYS AS IDENTITY] goes. A kind has no identity columns, so this line stays: number the objects with numbering, or fill the value in a command.',
+    '"no" is no longer computed for new rows; existing values do not change: identity [GENERATED ALWAYS AS IDENTITY] goes. A kind has no identity columns, so this line stays: number the objects with numbering, or fill the value in a command.',
   ],
   [
     "an enum",

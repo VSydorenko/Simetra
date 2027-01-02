@@ -215,11 +215,10 @@ function lossOf(rule: LostRule): Advice & { effect: string } {
       }
     }
     case "notComputed":
-      // Значення лишаються: зняття виразу чи identity (`releaseAction`,
-      // `DROP IDENTITY`) записаних значень не чіпає, а колонка — на місці чи
-      // відкладена
+      // Правда завжди: записане лишається і в колонці на місці, і у відкладеній,
+      // хоч реквізит тоді бере інший вираз
       return {
-        effect: `${column} is no longer computed for new rows; existing values stay`,
+        effect: `${column} is no longer computed for new rows; existing values do not change`,
         ...(rule.kind === "identity"
           ? noForm(
               "identity columns",
