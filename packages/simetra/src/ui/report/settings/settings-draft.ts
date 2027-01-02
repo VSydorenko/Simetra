@@ -238,6 +238,24 @@ export const setView = (
   look: { ...draft.look, view: { ...draft.look.view, ...view } },
 })
 
+/**
+ * Stripes are usual, so «on» is no value: looks are compared as texts, and a
+ * look with the stripes off and on again is the same look.
+ */
+export const setStripes = (
+  draft: SettingsDraft,
+  isOn: boolean
+): SettingsDraft => {
+  const { stripes: _, ...view } = draft.look.view
+  return {
+    ...draft,
+    look: {
+      ...draft.look,
+      view: isOn ? view : { ...view, stripes: false },
+    },
+  }
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** `usual` — the order of the screen without a change: a field comes back to it. */

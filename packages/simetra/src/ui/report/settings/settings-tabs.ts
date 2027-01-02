@@ -1,4 +1,10 @@
-import { createElement, Fragment, useId, type ReactElement } from "react"
+import {
+  createElement,
+  Fragment,
+  useId,
+  type ChangeEvent,
+  type ReactElement,
+} from "react"
 import { REPORT_LAYOUTS, REPORT_PALETTES, REPORT_TOTALS } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useTexts } from "../../messages"
@@ -10,6 +16,7 @@ import {
   orderOf,
   setMeasures,
   setOrder,
+  setStripes,
   setView,
   type Order,
   type SettingsDraft,
@@ -234,6 +241,20 @@ export function LookTab(props: SettingsTabProps): ReactElement {
     choice(
       ...(["report.total", TOTALS, REPORT_TOTALS, view.total] as const),
       (total) => onChange(setView(draft, { total }))
-    )
+    ),
+    // Кольорові рядки смуг не мають, а вибір людини чекає на «Без кольору».
+    view.palette !== "none"
+      ? null
+      : createElement(
+          "label",
+          { className: "simetra-settings__check", "data-field": "stripes" },
+          createElement("input", {
+            type: "checkbox",
+            checked: view.stripes !== false,
+            onChange: (event: ChangeEvent<HTMLInputElement>) =>
+              onChange(setStripes(draft, event.target.checked)),
+          }),
+          createElement("span", null, message("tableLook.stripes"))
+        )
   )
 }

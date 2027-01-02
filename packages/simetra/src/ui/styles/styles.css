@@ -2523,6 +2523,10 @@
     background: var(--color-surface);
   }
 
+  .simetra-sheet__part tr[data-stripe] > * {
+    background: var(--color-row-stripe);
+  }
+
   .simetra-sheet__part tr[data-level="0"] {
     font-weight: var(--font-weight-semibold);
   }
@@ -5213,6 +5217,11 @@
   .simetra-settings__check > input {
     margin: 0;
     accent-color: var(--color-accent);
+  }
+
+  /* Позначка без назви ліворуч: стоїть під рештою значень */
+  .simetra-settings__grid > .simetra-settings__check {
+    grid-column: -2 / -1;
   }
 
   /* Зразки палітр стоять один під одним, хоч назви різної довжини */

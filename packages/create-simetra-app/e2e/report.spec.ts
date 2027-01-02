@@ -1104,6 +1104,8 @@ for (const width of [1280, 390])
       // Без колонок таблиці немає: вікно веде до них і каже, чого бракує.
       await structure.select("Увесь звіт")
       await window.getByRole("tab", { name: "Вигляд" }).click()
+      await window.getByRole("radio", { name: "Без кольору" }).check()
+      await window.getByRole("checkbox", { name: "Чергувати рядки" }).uncheck()
       await window.getByRole("button", { name: "Сформувати" }).click()
       await expect(
         window.getByRole("treeitem", { name: /^Колонки/, selected: true })
@@ -1136,6 +1138,9 @@ for (const width of [1280, 390])
       await page.waitForSelector("html[data-hydrated]")
       await form(page)
       await expect.poll(() => lines(page)).toEqual(LINES)
+      // Без кольору смуги є, доки людина їх не вимкне: вимкнені пережили сторінку
+      await expect(page.locator('[data-palette="none"]')).toHaveCount(1)
+      await expect(page.locator("[data-stripe]")).toHaveCount(0)
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth - innerWidth
