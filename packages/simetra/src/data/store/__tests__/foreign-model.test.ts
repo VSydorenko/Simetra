@@ -88,3 +88,15 @@ it.skipIf(searching).each(CAUGHT_BY)(
   },
   BUDGET_MS
 )
+
+it("a shown row that moved away and came back is no end: the rows after it are not let go", async () => {
+  await runForeign([
+    { t: "rights", isGiven: false },
+    { t: "refresh" },
+    { t: "move", deal: 6, client: 1 },
+    { t: "page" },
+    { t: "touch", deal: 1 },
+    { t: "move", deal: 6, client: 3 },
+  ])
+  expect(foreignCounters.pastFullEnd).toBe(0)
+})
