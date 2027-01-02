@@ -32,6 +32,8 @@ const DEALS = 7
 const NAME = "client.name"
 /** The client nobody sees. */
 const SECRET = 5
+/** The client whose name stays in sight when the right to the others goes. */
+const KEPT = 3
 const PAGE = 2
 const LOST_ORG = "00000000-0000-4000-8000-0000000000e7"
 
@@ -59,6 +61,10 @@ const CALM = fc.oneof(
     arbitrary: fc.record({ t: fc.constant("answer" as const), at: fc.nat(9) }),
   }
 )
+const RIGHTS = fc.record({
+  t: fc.constant("rights" as const),
+  isGiven: fc.boolean(),
+})
 const MOVING = fc.oneof(
   fc.record({ t: fc.constant("rename" as const), client, to: fc.nat(99) }),
   fc.record({ t: fc.constant("move" as const), deal, client }),
@@ -67,19 +73,20 @@ const MOVING = fc.oneof(
     // Хтось змінив угоду раніше: база людини стара.
     isLate: fc.boolean(),
   }),
-  {
-    weight: 2,
-    arbitrary: fc.record({
-      t: fc.constant("rights" as const),
-      isGiven: fc.boolean(),
-    }),
-  },
+  { weight: 2, arbitrary: RIGHTS },
+  // Читання клітинок стоїть у дорозі зі старою назвою, а сторінка, що почалась
+  // після перейменування, його переганяє.
+  fc.record({ t: fc.constant("overtake" as const), to: fc.nat(99) }),
   fc.record({ t: fc.constant("refresh" as const) })
 )
 const steps = <X>(arbitrary: fc.Arbitrary<X>) =>
   fc.array(arbitrary, { minLength: 4, maxLength: 24, size: "max" })
 export const FOREIGN_STEPS = fc.oneof(
   { weight: 1, arbitrary: steps(CALM) },
+  {
+    weight: 1,
+    arbitrary: steps(fc.oneof({ weight: 3, arbitrary: CALM }, RIGHTS)),
+  },
   {
     weight: 2,
     arbitrary: steps(fc.oneof({ weight: 2, arbitrary: CALM }, MOVING)),
@@ -101,6 +108,8 @@ export const emptyForeignCounters = () => ({
   refusedOwnEdit: 0,
   hiddenCell: 0,
   calmEnd: 0,
+  rightsOnlyEnd: 0,
+  overtaken: 0,
 })
 export const foreignCounters = emptyForeignCounters()
 
@@ -129,16 +138,24 @@ export async function runForeign(
   const clientOf = new Map<number, number | null>()
   let isGiven = true
   let isCalm = true
+  /** Nothing moved the rows but the rights: whatever they moved is told at once. */
+  let isOnlyRights = true
   let issued = 0
   const deals = readRow(S, { object: "deal" })
   const clients = readRow(T, { object: "client" })
+  const kept = readRow(S, { object: "client" })
 
   const fail = (oracle: keyof typeof FOREIGN_ORACLES, at: string): never => {
     throw new Error(`${FOREIGN_ORACLES[oracle]} (${at})`)
   }
   /** Each name is new, so a name met anywhere says which state it is from. */
-  const nextName = (sort: number) =>
-    `n${String(sort).padStart(2, "0")}-nm${++issued}`
+  const owners = new Map<string, { of: number; number: number }>()
+  const nextName = (of: number, sort: number) => {
+    const number = ++issued
+    const name = `n${String(sort).padStart(2, "0")}-${of === KEPT ? "kept" : "nm"}${number}`
+    owners.set(name, { of, number })
+    return name
+  }
   const show = () => fake.setVisibleScopes([S, ...(isGiven ? [T] : []), null])
 
   const handle = core.view(spec)
@@ -153,7 +170,9 @@ export async function runForeign(
   const expected = (n: number) => {
     const of = clientOf.get(n)!
     if (of === null) return null
-    return isGiven && of !== SECRET ? names.get(of)! : NO_ACCESS
+    return of === KEPT || (isGiven && of !== SECRET)
+      ? names.get(of)!
+      : NO_ACCESS
   }
   const unread = () =>
     keysIn(handle.getSnapshot()).filter((row) => cellOf(row) === NOT_READ)
@@ -172,6 +191,19 @@ export async function runForeign(
   let chain: number | undefined
   /** A load the person asked for is under way. */
   let isRefreshing = false
+  /** The name of each row as the list showed it last: its client and its number. */
+  const seen = new Map<Key, { of: number; number: number }>()
+  const checkNames = (at: string) => {
+    for (const row of shown) {
+      const name = cellOf(row)
+      const now = typeof name === "string" ? owners.get(name) : undefined
+      if (now === undefined) continue
+      const before = seen.get(row)
+      if (before?.of === now.of && now.number < before.number)
+        fail("truth", `${at}: an older name came back`)
+      seen.set(row, now)
+    }
+  }
   const check = (at: string) => {
     const memory = held()
     if (memory.includes("secret") || (!isGiven && memory.includes("-nm")))
@@ -188,6 +220,7 @@ export async function runForeign(
     if (snapshot.status !== "refreshing") isRefreshing = false
     chain = snapshot.chain
     shown = now
+    checkNames(at)
     if (now.some((row) => cellOf(row) === NO_ACCESS))
       foreignCounters.hiddenCell++
   }
@@ -203,7 +236,7 @@ export async function runForeign(
         break
       case "refresh":
         isRefreshing = true
-        isCalm = false
+        isCalm = isOnlyRights = false
         handle.refresh()
         break
       case "touch": {
@@ -212,23 +245,41 @@ export async function runForeign(
         break
       }
       case "move":
-        isCalm = false
+        isCalm = isOnlyRights = false
         clientOf.set(s.deal, s.client)
         fake.edit(DEAL, key(s.deal), { client: clientKey(s.client) })
         await arrive(s.deal)
         break
       case "rename": {
         if (s.client === SECRET) return
-        isCalm = false
-        const name = nextName(s.to)
+        isCalm = isOnlyRights = false
+        const name = nextName(s.client, s.to)
         names.set(s.client, name)
         fake.edit(CLIENT, clientKey(s.client), { name })
+        break
+      }
+      case "overtake": {
+        // Край списку: наступна сторінка несе його ще раз, бо клітинку старить `touch`.
+        const edge = [...clientOf.keys()].find((n) => key(n) === shown.at(-1))!
+        const of = clientOf.get(edge)!
+        if (of === null || of === SECRET) return
+        // Рядок доходить іншим виглядом, у дорозі стоїть лише список.
+        road.stops = (query) => "orderBy" in (query as object)
+        await step({ t: "touch", deal: edge })
+        await step({ t: "rename", client: of, to: s.to })
+        const before = road.waiting.length
+        await step({ t: "page" })
+        road.stops = undefined
+        if (road.waiting.length > before) {
+          foreignCounters.overtaken++
+          road.waiting.pop()!()
+        }
         break
       }
       case "own": {
         const row = coreInternals(core).objects.get(DEAL)!.rows.get(key(s.deal))
         if (row === undefined) return
-        isCalm = false
+        isCalm = isOnlyRights = false
         if (s.isLate) fake.edit(DEAL, key(s.deal), { title: `t${++issued}` })
         core.update(
           DEAL,
@@ -254,7 +305,10 @@ export async function runForeign(
           if (road.waiting.length > 0) foreignCounters.lossWithAnswerOnTheRoad++
         }
         isGiven = s.isGiven
-        grant(fake, snapshotOf(isGiven ? [deals, clients] : [deals]))
+        grant(
+          fake,
+          snapshotOf(isGiven ? [deals, kept, clients] : [deals, kept])
+        )
         show()
         core.requestRights()
         break
@@ -300,6 +354,12 @@ export async function runForeign(
       await settle()
       check("to the end")
     }
+    const told = handle.getSnapshot()
+    if (isOnlyRights && !(told.hasNewRows || told.needsRefresh)) {
+      const rows = keysIn(told)
+      if (rows.length < DEALS) fail("rows", "the end of the list hides some")
+      if (!isCalm) foreignCounters.rightsOnlyEnd++
+    }
     await core.revalidate(DEAL, { visibleOnly: true })
     await settle()
     check("the last re-read")
@@ -322,8 +382,8 @@ export async function runForeign(
   try {
     for (let n = 1; n < SECRET; n++) {
       // Назва четвертого клієнта порожня.
-      names.set(n, n === 4 ? null : nextName(n * 10))
-      addClient(fake, n, { org: T, name: names.get(n) })
+      names.set(n, n === 4 ? null : nextName(n, n * 10))
+      addClient(fake, n, { org: n === KEPT ? S : T, name: names.get(n) })
     }
     names.set(SECRET, "secret")
     addClient(fake, SECRET, { org: LOST_ORG, name: "secret" })
@@ -332,7 +392,7 @@ export async function runForeign(
       clientOf.set(n, of)
       addDeal(fake, n, of)
     }
-    grant(fake, snapshotOf([deals, clients]))
+    grant(fake, snapshotOf([deals, kept, clients]))
     show()
     watch(handle)
     await settle()

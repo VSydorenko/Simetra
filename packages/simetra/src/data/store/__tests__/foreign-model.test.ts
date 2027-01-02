@@ -60,6 +60,7 @@ const CAUGHT_BY: readonly [DefectFlag, keyof typeof FOREIGN_ORACLES][] = [
   ["unread-cell-as-empty", "rows"],
   ["reread-changes-layout", "moved"],
   ["missing-cells-unread", "unread"],
+  ["older-read-wins", "truth"],
 ]
 it.skipIf(searching).each(CAUGHT_BY)(
   "turns red with the defect %s",
