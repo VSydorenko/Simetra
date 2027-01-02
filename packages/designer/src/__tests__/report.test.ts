@@ -75,6 +75,7 @@ const groupRules = (rules: LostRule[], unclaimed = 0): GroupRules => ({
     deferred: [],
     filled: [],
     rights: [],
+    unforced: [],
   },
 })
 

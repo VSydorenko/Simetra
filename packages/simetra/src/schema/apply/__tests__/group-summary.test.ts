@@ -134,7 +134,7 @@ const summary = (
   return groupSummary({
     move: MOVE,
     findings: NONE,
-    live: { ...side, ...live },
+    live: { ...side, tables: [], ...live },
     desired: { ...side, tables: [], ...desired },
   })
 }
@@ -329,4 +329,24 @@ it.each<{
     }
   ).rights
   expect(table?.access).toEqual(access)
+})
+
+it("names the tables whose policies no longer hold for the owner", () => {
+  const table = (name: string, rowLevelSecurity: string) =>
+    ({
+      schema: "app",
+      name,
+      rowLevelSecurity,
+      columns: [],
+    }) as unknown as CatalogModel["tables"][number]
+  const unforced = (was: string, now: string) =>
+    summary(
+      { tables: [table("goods", was), table("quiet", "enabled")] },
+      { tables: [table("good", now), table("silent", "enabled")] }
+    ).unforced
+  expect(unforced("forced", "enabled")).toEqual([
+    { schema: "app", table: "goods", to: "good" },
+  ])
+  expect(unforced("enabled", "enabled")).toEqual([])
+  expect(unforced("forced", "forced")).toEqual([])
 })

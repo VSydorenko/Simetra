@@ -418,5 +418,9 @@ export function groupSummaryText(summary: GroupSummary): string[] {
       dates
     ),
     ...rightsRows(summary.rights),
+    ...titled(
+      "old tables whose policies also held for their owner (FORCE ROW LEVEL SECURITY); the table of a kind has no FORCE, so functions that run as the owner (SECURITY DEFINER) now see all rows:",
+      summary.unforced.map((t) => `  ${tableOf(t)}`)
+    ),
   ]
 }

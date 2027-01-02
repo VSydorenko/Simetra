@@ -30,6 +30,7 @@ const EMPTY: GroupSummary = {
   deferred: [],
   filled: [],
   rights: [],
+  unforced: [],
 }
 const text = (over: Partial<GroupSummary>) =>
   groupSummaryText({ ...EMPTY, ...over })
@@ -241,4 +242,11 @@ it("leaves the items of a single table as the plan asks for them", () => {
     shared: [],
     items: removalItems(lost),
   })
+})
+
+it("says who sees all rows once FORCE ROW LEVEL SECURITY goes", () => {
+  expect(text({ unforced: [{ ...goods, to: "good" }] })).toEqual([
+    "old tables whose policies also held for their owner (FORCE ROW LEVEL SECURITY); the table of a kind has no FORCE, so functions that run as the owner (SECURITY DEFINER) now see all rows:",
+    "  app.goods",
+  ])
 })

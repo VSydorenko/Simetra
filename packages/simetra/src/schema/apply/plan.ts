@@ -109,6 +109,7 @@ import {
   groupSummary,
   ownSequences,
   readTableParts,
+  unforcedTables,
   type GroupRules,
 } from "./group-summary"
 import {
@@ -1543,6 +1544,11 @@ export async function buildPlan(
           judged: {
             ...findings.judged,
             sequences: ownSequences(started.parts),
+            unforced: unforcedTables(
+              started.move,
+              live.extracted.model.tables,
+              target.extracted.model.tables
+            ),
           },
         }),
     conditionalToPlain: conditionalToPlain(
@@ -1732,6 +1738,7 @@ export async function buildPlan(
               rules: started.rules,
               parts: started.parts,
               rights: live.rights,
+              tables: live.extracted.model.tables,
             },
             desired: {
               rules: given(target.desiredRules, "desired rules").rules,

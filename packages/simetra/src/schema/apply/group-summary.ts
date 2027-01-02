@@ -52,6 +52,11 @@ export interface GroupSummary {
   filled: { schema: string; table: string; column: string; default: string }[]
   /** Лише таблиці, де щось знято. */
   rights: TableRights[]
+  /**
+   * Таблиці, чиї політики діяли й на власника (`FORCE ROW LEVEL SECURITY`), а
+   * політики виду — ні; `to` — нова назва.
+   */
+  unforced: { schema: string; table: string; to: string }[]
 }
 
 /** Знято з будови таблиць: кількості. */
@@ -182,7 +187,7 @@ export interface GroupSummaryInput {
   move: GroupMove
   findings: RuleFindings
   /** Факти цілі у старих назвах і бажаної тіні — у нових. */
-  live: SummarySide
+  live: SummarySide & { tables: CatalogModel["tables"] }
   desired: SummarySide & { tables: CatalogModel["tables"] }
 }
 
@@ -237,7 +242,32 @@ export function groupSummary(p: GroupSummaryInput): GroupSummary {
     ),
     filled: tables.flatMap((t) => filledDates(t, desired.tables)),
     rights: tables.flatMap((t) => tableRights(t, live, desired.rights)),
+    unforced: unforcedTables(move, live.tables, desired.tables),
   }
+}
+
+/** Один перелік на підсумок і на крок `NO FORCE`, який за ним не питає згоди. */
+export function unforcedTables(
+  move: GroupMove,
+  live: CatalogModel["tables"],
+  desired: CatalogModel["tables"]
+): GroupSummary["unforced"] {
+  const forced = (
+    tables: CatalogModel["tables"],
+    schema: string,
+    name: string
+  ): boolean =>
+    tables.some(
+      (t) =>
+        t.schema === schema &&
+        t.name === name &&
+        t.rowLevelSecurity === "forced"
+    )
+  return move.tables.flatMap(({ schema, from, to }) =>
+    forced(live, schema, from) && !forced(desired, schema, to)
+      ? [{ schema, table: from, to }]
+      : []
+  )
 }
 
 /**

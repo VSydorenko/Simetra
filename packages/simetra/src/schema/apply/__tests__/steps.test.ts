@@ -522,7 +522,9 @@ describe("classifySteps of rules the group already lists", () => {
       { schema: "app", name: "s" },
       { schema: "app", name: "s2" },
     ],
+    unforced: [{ schema: "app", to: "t" }],
   }
+  const NO_FORCE = "ALTER TABLE app.t NO FORCE ROW LEVEL SECURITY"
   const drop = (sql: string) =>
     one(sql, { verb: "drop", destroys: ["sequence:app.s"] })
   const IDENTITY = "ALTER TABLE app.t ALTER COLUMN x DROP IDENTITY"
@@ -591,6 +593,27 @@ describe("classifySteps of rules the group already lists", () => {
       "relaxation",
     ],
     ["lost data", one(NOT_NULL, { dataLoss: true }), "destructive"],
+    ["NO FORCE of a listed table", one(NO_FORCE), "catalogOnly"],
+    [
+      "NO FORCE of another table",
+      one("ALTER TABLE app.tt NO FORCE ROW LEVEL SECURITY"),
+      "relaxation",
+    ],
+    [
+      "NO FORCE of the table of another schema",
+      one("ALTER TABLE crm.t NO FORCE ROW LEVEL SECURITY"),
+      "relaxation",
+    ],
+    [
+      "DISABLE of a listed table",
+      one("ALTER TABLE app.t DISABLE ROW LEVEL SECURITY"),
+      "relaxation",
+    ],
+    [
+      "NO FORCE and DISABLE",
+      one(`${NO_FORCE}, DISABLE ROW LEVEL SECURITY`),
+      "relaxation",
+    ],
     ["a listed sequence", drop("DROP SEQUENCE app.s"), "catalogOnly"],
     [
       "two listed sequences",

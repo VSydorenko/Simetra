@@ -624,6 +624,9 @@ const groupRulesSchema: z.ZodType<GroupRules> = z.strictObject({
         ),
       })
     ),
+    unforced: z.array(
+      z.strictObject({ schema: z.string(), table: z.string(), to: z.string() })
+    ),
   }),
 })
 

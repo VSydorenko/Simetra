@@ -638,6 +638,8 @@ export interface JudgedRules {
   foreignKeys: readonly { schema: string; table: string; name: string }[]
   /** Послідовності колонок групи, якими поза нею ніхто не користується. */
   sequences: readonly { schema: string; name: string }[]
+  /** Таблиці групи, політики яких більше не діють на власника. */
+  unforced: readonly { schema: string; to: string }[]
 }
 
 /**
@@ -714,6 +716,12 @@ function judgedCommand(
       return judged.foreignKeys.some(
         (k) =>
           k.schema === at.schema && k.table === at.table && k.name === cmd.name
+      )
+        ? "relaxation"
+        : undefined
+    case "AT_NoForceRowSecurity":
+      return judged.unforced.some(
+        (t) => t.schema === at.schema && t.to === at.table
       )
         ? "relaxation"
         : undefined

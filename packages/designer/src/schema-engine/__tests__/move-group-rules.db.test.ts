@@ -1029,18 +1029,17 @@ it("asks for every old rule that goes, once, and applies only with that consent"
     const artifact = fromFile(outcome)
 
     // Кожне правило — один пункт: `DROP NOT NULL`, `DROP IDENTITY`, новий ключ
-    // `logs` і власна послідовність за id уже не питають
+    // `logs`, власна послідовність і `NO FORCE` за id уже не питають
     const allow = [
       "remove:app.goods",
       "remove:app.logs",
       'DROP TABLE "app"."tickets"',
       // Типове значення `tickets` бере з неї номери
       'DROP SEQUENCE "app"."goods_shared_seq"',
-      'ALTER TABLE "app"."good" NO FORCE ROW LEVEL SECURITY',
     ]
     expect(permissionsOf(artifact)).toEqual(allow)
     const judged = artifact.steps.filter((s) =>
-      /"code" DROP NOT NULL|DROP CONSTRAINT "logs_good_fk"|"no" DROP IDENTITY|goods_legacy_seq/.test(
+      /"code" DROP NOT NULL|DROP CONSTRAINT "logs_good_fk"|"no" DROP IDENTITY|goods_legacy_seq|NO FORCE/.test(
         s.sql
       )
     )
@@ -1049,6 +1048,10 @@ it("asks for every old rule that goes, once, and applies only with that consent"
       "catalogOnly",
       "catalogOnly",
       "catalogOnly",
+      "catalogOnly",
+    ])
+    expect(artifact.groupRules!.summary.unforced).toEqual([
+      { schema: "app", table: "goods", to: "good" },
     ])
     const { lost, summary } = artifact.groupRules!
     expect(names(lost)).toEqual([

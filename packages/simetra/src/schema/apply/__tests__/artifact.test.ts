@@ -326,6 +326,7 @@ const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
         access: [{ role: "reader", read: true, write: ["INSERT"] }],
       },
     ],
+    unforced: [{ schema: "app", table: "goods", to: "good" }],
   },
 }
 
