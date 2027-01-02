@@ -118,7 +118,7 @@ const UPDATED_AT = serviceDateColumns().find(
 )!.physicalName
 
 /** Те, що тригер робить, з дерева `CreateTrigStmt`. */
-interface TriggerShape {
+export interface TriggerShape {
   name: string
   /** Функція: некваліфіковане ім'я — у схемі одиниці, як `unitTargets`. */
   function: { schema: string; name: string }
