@@ -10,7 +10,7 @@ import {
   type RefObject,
   type UIEvent,
 } from "react"
-import { fieldOrderable, type OrderBy } from "simetra/model"
+import type { OrderBy } from "simetra/model"
 import { isNumeric, type FieldColumn } from "../fields"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -27,6 +27,7 @@ import {
   PART_ROWS_EMPTY,
   PART_ROWS_MAX,
 } from "./geometry"
+import { ownSortable } from "./list-address"
 import {
   useScreenWidths,
   type ColumnWidths,
@@ -169,6 +170,8 @@ export interface ListTableProps<Row extends VirtualListRow> extends Pick<
   fit?: Ref<() => void> | undefined
   /** The order as a person knows it. */
   order: OrderBy
+  /** Whether the rows may be sorted by a column; by default by its own value. */
+  sortable?: ((this: void, column: FieldColumn) => boolean) | undefined
   /** Without it the header only names the columns. */
   onSort?: ((this: void, name: string) => void) | undefined
   /**
@@ -200,7 +203,7 @@ export function ListTable<Row extends VirtualListRow>(
   props: ListTableProps<Row>
 ): ReactElement {
   const { grid, columns, lead, titleOf, order, rows, status, size } = props
-  const { onSort, look = LIST_LOOK } = props
+  const { onSort, sortable = ownSortable, look = LIST_LOOK } = props
   const own = useScreenWidths()
   const { widths = own.widths, setWidths = own.setWidths } = props
 
@@ -275,7 +278,7 @@ export function ListTable<Row extends VirtualListRow>(
                 // Інакше назва клітинки зібрала б і підпис ручки.
                 "aria-label": title,
               },
-              onSort !== undefined && fieldOrderable(column.attribute)
+              onSort !== undefined && sortable(column)
                 ? createElement(SortButton, {
                     title,
                     direction,

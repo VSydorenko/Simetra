@@ -530,8 +530,12 @@ function orderTerm(
       ],
     }
   }
+  // Обов'язкове поле порожнім не буває, а `DESC NULLS LAST` його індекс не дає:
+  // база сортувала б увесь скоуп.
   const nulls =
-    entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
+    entry.nulls === undefined || column.attribute?.notNull === true
+      ? ""
+      : ` NULLS ${entry.nulls.toUpperCase()}`
   return {
     column,
     terms: [{ ...{ sql, ...taken }, suffix: `${direction}${nulls}` }],

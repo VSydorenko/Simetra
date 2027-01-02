@@ -102,6 +102,8 @@ describe("the order of a list", () => {
     listQuery({ ...task, attributes }, index, { orderBy }).orderBy
   const by = (attribute: string): OrderBy[number] => ({
     ...{ attribute, direction: "asc" },
+    // Ключ порожнім не буває.
+    ...(attribute === task.keyName ? {} : { nulls: "last" }),
   })
   const first = { attribute: "isFolder", direction: "desc" }
 

@@ -1,16 +1,20 @@
 import {
+  fieldOrderable,
   isFormField,
   keyColumn,
+  listField,
   recordFlags,
   standardElementId,
   type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogIndex,
   type CatalogInterfaceObject,
   type OrderBy,
   type TableChoice,
 } from "simetra/model"
 import { fieldKind } from "simetra/ui/model"
-import { headerColumns, type FieldColumn } from "../fields/columns"
-import { folderFlag } from "../folder"
+import { headerColumns, isObjectRef, type FieldColumn } from "../fields/columns"
+import { folderFlag, foldersFirst } from "../folder"
 
 /*
  * Які колонки має список (спека моделі інтерфейсу §5.5): чисті функції над
@@ -93,6 +97,59 @@ export function declaredOrder(
     }
   )
   return order.length === 0 ? undefined : order
+}
+
+/**
+ * What the rows are read by when a person sorts by the column: its own name, and
+ * for a reference to one object the path to the name of its target. `undefined` —
+ * the column gives no order.
+ */
+function orderAttribute(
+  entry: CatalogEntry,
+  catalog: CatalogIndex,
+  attribute: CatalogEntryAttribute
+): string | undefined {
+  if (fieldOrderable(attribute)) return attribute.name
+  if (!isObjectRef(attribute)) return undefined
+  // Ціль поза каталогом не має ні назви, ні прав: порядку за нею немає.
+  const target = catalog.byId.get(attribute.ref!.object)
+  if (target?.presentation === undefined) return undefined
+  const path = `${attribute.name}.${target.presentation.attribute}`
+  const field = listField(entry, path, "logical", [target])
+  return "steps" in field && fieldOrderable(field.attribute) ? path : undefined
+}
+
+/** Whether the rows of a list may be sorted by a column of its object. */
+export const sortableIn =
+  (entry: CatalogEntry, catalog: CatalogIndex) =>
+  ({ attribute }: FieldColumn): boolean =>
+    orderAttribute(entry, catalog, attribute) !== undefined
+
+/**
+ * The order as the list reads it, whoever gave it: the press on a header, the
+ * address, the declaration or the route. A person and the address name columns;
+ * the read names a field. The rows without a value stand last in either
+ * direction.
+ */
+export function readOrder(
+  entry: CatalogEntry,
+  catalog: CatalogIndex,
+  order: OrderBy
+): OrderBy {
+  return foldersFirst(
+    entry,
+    order.map((one) => {
+      // Ключ порожнім не буває, і місце порожніх забрало б у нього індекс.
+      if (one.attribute === entry.keyName) return one
+      const own = entry.attributes.find(({ name }) => name === one.attribute)
+      const attribute = own && orderAttribute(entry, catalog, own)
+      return {
+        nulls: "last",
+        ...one,
+        ...(attribute === undefined ? {} : { attribute }),
+      }
+    })
+  )
 }
 
 /** The columns a person chooses from. */
