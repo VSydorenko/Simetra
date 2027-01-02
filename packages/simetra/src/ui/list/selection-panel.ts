@@ -5,6 +5,7 @@ import {
   type ReactNode,
 } from "react"
 import type { UseRowsResult } from "simetra/data/react"
+import { LIMIT_REASONS } from "simetra/model"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { HostStatus } from "../primitives/host-status"
@@ -21,6 +22,18 @@ export type SelectionPanelView = Pick<
   | "refresh"
   | "showNew"
 >
+
+/**
+ * The read did not fit the time of the database because of the order or the
+ * filter. The same read would not fit again: only a person repeats it.
+ */
+export const isTooWide = ({
+  status,
+  error,
+}: Pick<UseRowsResult, "status" | "error">): boolean =>
+  status === "error" &&
+  error?.code === "command.timeout" &&
+  error.reason === LIMIT_REASONS.narrowFilter
 
 /**
  * The selection panel over a list (P4-D spec §5.1): the read state of the host
@@ -47,8 +60,9 @@ export function SelectionPanel(props: {
     createElement(HostStatus, {
       view,
       // Повтор того самого пошуку скінчиться так само: допомагає відбір.
-      readErrorText:
-        isSearched && view.error?.code === "command.timeout"
+      readErrorText: isTooWide(view)
+        ? "outcome.tooManyRows"
+        : isSearched && view.error?.code === "command.timeout"
           ? "outcome.searchTooLong"
           : undefined,
       dataRefresh: view.needsRefresh

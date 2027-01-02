@@ -6,7 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { fieldOrderable, type OrderBy } from "simetra/model"
+import type { OrderBy } from "simetra/model"
 import type { FieldColumn } from "../fields"
 import type { RowScope } from "../fields/ref-search"
 import { TableSettingsButton } from "../table-settings/settings-button"
@@ -90,6 +90,8 @@ export interface ListBarProps {
   /** The columns a person may show and filter by. */
   available: readonly FieldColumn[]
   shown: readonly FieldColumn[]
+  /** Whether the rows may be sorted by a column. */
+  sortable(this: void, column: FieldColumn): boolean
   titleOf(this: void, column: FieldColumn): string
   /** What of the address is in force. */
   address: ListAddress
@@ -166,13 +168,11 @@ export function ListBar(props: ListBarProps): ReactElement {
       needed:
         ordered !== undefined &&
         !shown.some(({ name }) => name === ordered.name),
-      columns: shown
-        .filter(({ attribute }) => fieldOrderable(attribute))
-        .map((column) => ({
-          name: column.name,
-          title: titleOf(column),
-          direction: directionOf(order, column.name),
-        })),
+      columns: shown.filter(props.sortable).map((column) => ({
+        name: column.name,
+        title: titleOf(column),
+        direction: directionOf(order, column.name),
+      })),
       onSort,
       onClear:
         address.sort === undefined

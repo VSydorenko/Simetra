@@ -36,7 +36,7 @@ import {
   type FieldColumn,
 } from "../fields"
 import type { MessageKey } from "simetra/ui/model"
-import { folderFlag, foldersFirst } from "../folder"
+import { folderFlag } from "../folder"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
@@ -72,10 +72,16 @@ import {
 import { TONE_DOT } from "./column-fit"
 import { ListBar, ListBars, useListAddress } from "./list-bar"
 import { useListChoice } from "./list-choice"
-import { availableColumns, declaredOrder, usualColumns } from "./list-columns"
+import {
+  availableColumns,
+  declaredOrder,
+  readOrder,
+  sortableIn,
+  usualColumns,
+} from "./list-columns"
 import { ListTable, NothingFound, useTableFocus } from "./list-table"
 import { SearchField } from "./search-field"
-import { SelectionPanel } from "./selection-panel"
+import { isTooWide, SelectionPanel } from "./selection-panel"
 import { StateCell } from "./state-cell"
 import {
   narrowLines,
@@ -209,7 +215,10 @@ export function resolveList(
 ): {
   query: { where?: Filter; orderBy: OrderBy; include?: readonly string[] }
   address: ListAddress
-  /** The order as a person knows it: without the folders before the items. */
+  /**
+   * The order as a person knows it: by columns, without the folders before the
+   * items.
+   */
   order: OrderBy
 } {
   const columns = headerColumns(entry)
@@ -225,7 +234,8 @@ export function resolveList(
     timezone: options.address?.timezone ?? "UTC",
     fixed,
     usual,
-    asRead: (one) => foldersFirst(entry, one),
+    sortable: sortableIn(entry, catalog),
+    asRead: (one) => readOrder(entry, catalog, one),
     keyName: entry.keyName,
     fields: entry.search,
   })
@@ -236,7 +246,7 @@ export function resolveList(
       ...(first === undefined
         ? {}
         : { where: rest.length === 0 ? first : { and: [first, ...rest] } }),
-      orderBy: foldersFirst(entry, order),
+      orderBy: readOrder(entry, catalog, order),
       ...(include.length === 0 ? {} : { include }),
     },
     address,
@@ -291,7 +301,14 @@ export const preloadListColumns = (
 /** What {@link edgeLoader} reads from `useRows`. */
 export type EdgeView = Pick<
   UseRowsResult,
-  "rows" | "atStart" | "atEnd" | "setVisibleRange" | "loadBefore" | "loadAfter"
+  | "rows"
+  | "status"
+  | "error"
+  | "atStart"
+  | "atEnd"
+  | "setVisibleRange"
+  | "loadBefore"
+  | "loadAfter"
 >
 
 /**
@@ -305,6 +322,8 @@ export function edgeLoader(
   return (range) => {
     const v = view()
     v.setVisibleRange(range)
+    // Та сама сторінка знову не вклалась би в межу часу: просить її людина.
+    if (isTooWide(v)) return
     if (v.atEnd === false && range.last >= v.rows.length - 1) v.loadAfter()
     if (v.atStart === false && range.first <= 0) v.loadBefore()
   }
@@ -639,6 +658,7 @@ function ListScreen(
     }),
     [entry, presentation]
   )
+  const sortable = useMemo(() => sortableIn(entry, catalog), [entry, catalog])
   const chosen = useListChoice(offered, choice)
   const reasonId = useId()
   // Доки вибір читається, колонок не показуємо: вони перескочили б.
@@ -880,6 +900,7 @@ function ListScreen(
         known,
         available: offered.available,
         shown: columns,
+        sortable,
         titleOf,
         address,
         order,
@@ -930,6 +951,7 @@ function ListScreen(
       signsOf,
       fit,
       order,
+      sortable,
       onSort: change.onSort,
       status: view.status,
       contentKey: listKey(object, query),

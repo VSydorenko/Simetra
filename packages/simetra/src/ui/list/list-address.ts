@@ -7,6 +7,7 @@ import {
   filterOperatorAllowed,
   filterFitsPages,
   isDate,
+  isPathName,
   isPlainObject,
   zonedDayStart,
   type CatalogEntryAttribute,
@@ -266,15 +267,20 @@ function accepted(
   return fits(own)
 }
 
+/** The value of the column itself has an order. */
+export const ownSortable = ({ attribute }: FieldColumn): boolean =>
+  fieldOrderable(attribute)
+
 function readSort(
   columns: readonly FieldColumn[],
-  raw: unknown
+  raw: unknown,
+  sortable: (column: FieldColumn) => boolean
 ): ListSort | undefined {
   if (typeof raw !== "string") return undefined
   const descending = raw.startsWith("-")
   const attribute = descending ? raw.slice(1) : raw
   const column = columns.find((one) => one.name === attribute)
-  return column !== undefined && fieldOrderable(column.attribute)
+  return column !== undefined && sortable(column)
     ? { attribute, direction: descending ? "desc" : "asc" }
     : undefined
 }
@@ -293,6 +299,8 @@ export function readListAddress(
     fixed?: readonly Filter[]
     /** The order of the read without a sort in the address. */
     usual?: OrderBy
+    /** Whether the rows may be sorted by a column; by default by its own value. */
+    sortable?: (column: FieldColumn) => boolean
     /** The order as it is read; by default the given one. */
     asRead?: (order: OrderBy) => OrderBy
     /** The key of the object, the last field of any order. */
@@ -303,16 +311,22 @@ export function readListAddress(
 ): ListAddress {
   const { timezone, fixed = [], usual = [], keyName = "" } = options
   const { asRead = (order: OrderBy) => order } = options
+  const { sortable = ownSortable } = options
   // Незмінні умови не судимо за полями: вони можуть називати й не колонки.
   const fitsIn = (orderBy: OrderBy) => (own: readonly Filter[]) =>
-    filterFitsPages({ and: [...fixed, ...own] }, asRead(orderBy), keyName)
+    filterFitsPages(
+      { and: [...fixed, ...own] },
+      asRead(orderBy),
+      keyName,
+      isPathName
+    )
   const dropped: string[] = []
   const filter = new Map<string, ListCondition>()
   const conditions: Filter[] = []
 
   // Порядок — перший: від нього залежить, скільки умов вміщає читання. Умова
   // застосунку, що вміщалась у типовому порядку, вміщається і в вибраному.
-  const wanted = readSort(columns, search.sort)
+  const wanted = readSort(columns, search.sort, sortable)
   const sort =
     wanted !== undefined && (fixed.length === 0 || fitsIn([wanted])([]))
       ? wanted

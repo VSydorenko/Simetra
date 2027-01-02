@@ -723,6 +723,8 @@ export const en = {
     "A business rule refused the action. Check the data and try again.",
   "outcome.searchTooLong":
     "The search takes too long. Narrow the list with a filter.",
+  "outcome.tooManyRows":
+    "There are too many rows for this order or filter. Narrow the filter.",
   "outcome.tryAgain": "The server could not do this right now. Try again.",
   "outcome.staleClient": "The app is out of date. Reload the page.",
   "outcome.serverFault":
@@ -1454,6 +1456,8 @@ export const uk: Record<MessageKey, string> = {
   "outcome.rejected":
     "Дію відхилено за бізнес-правилом. Перевірте дані й спробуйте ще раз.",
   "outcome.searchTooLong": "Пошук триває задовго. Звузьте список відбором.",
+  "outcome.tooManyRows":
+    "Забагато рядків для цього порядку чи відбору. Звузьте відбір.",
   "outcome.tryAgain": "Сервер зараз не зміг це виконати. Спробуйте ще раз.",
   "outcome.staleClient": "Застосунок застарів. Оновіть сторінку.",
   "outcome.serverFault":

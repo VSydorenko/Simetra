@@ -61,7 +61,15 @@ import {
 import { installStyles } from "../../__tests__/stylesheet"
 import { columnVariable } from "../column-width"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
-import { ListHost, ListRow, edgeLoader, type ListHostProps } from "../list-host"
+import {
+  ListHost,
+  ListRow,
+  edgeLoader,
+  listQuery,
+  resolveList,
+  type ListHostProps,
+} from "../list-host"
+import type { ListSearch } from "../list-address"
 import { SelectionPanel } from "../selection-panel"
 import { VirtualList } from "../virtual-list"
 import { serverEvents } from "../../../data/store/testing/server-events"
@@ -1219,6 +1227,28 @@ describe("ListRow — стани мутації", () => {
 })
 
 describe("edgeLoader", () => {
+  it.each([
+    ["narrow-filter: waits for a person", "narrow-filter", 0],
+    ["a plain limit of time: reads on", undefined, 1],
+  ])("%s", (_, reason, calls) => {
+    const view = {
+      rows: [],
+      status: "error" as const,
+      error: {
+        code: "command.timeout" as const,
+        ...(reason === undefined ? {} : { reason }),
+      },
+      atStart: false,
+      atEnd: false,
+      setVisibleRange: vi.fn(),
+      loadBefore: vi.fn(),
+      loadAfter: vi.fn(),
+    }
+    edgeLoader(() => view)({ first: 0, last: 0 })
+    expect(view.loadAfter).toHaveBeenCalledTimes(calls)
+    expect(view.loadBefore).toHaveBeenCalledTimes(calls)
+  })
+
   it("кличе loadBefore раз, коли видно крайовий слот @before", () => {
     const rows = Array.from({ length: 30 }, (_, i) => ({
       key: key(i + 1),
@@ -1231,6 +1261,7 @@ describe("edgeLoader", () => {
     }))
     const view = {
       rows,
+      status: "ready" as const,
       atStart: false,
       atEnd: true,
       setVisibleRange: vi.fn(),
@@ -1380,6 +1411,129 @@ describe("колонка-посилання без рядка цілі", () => {
       )
     return { ...harness, seen, list }
   }
+
+  describe("sorting by the name of the target", () => {
+    const hiddenKey = key(19)
+    // Ціль зі скоупом: рядок чужого людина не бачить. Шлях веде лише через
+    // реквізити з `id`.
+    const scoped = client({
+      scopeKindId: task.scopeKindId,
+      scopeKindName: task.scopeKindName,
+      scopeColumn: task.scopeColumn,
+      attributes: [
+        task.attributes[0]!,
+        catalogEntryAttribute({ id: key(900), name: "title", column: "title" }),
+      ],
+    })
+    const objects = [withClient, ...OBJECTS.slice(1), scoped]
+    const TITLES = { 1: key(12), 2: hiddenKey, 3: null, 4: key(11) }
+
+    async function sorted(
+      props: Pick<ListHostProps, "search" | "onSearch" | "orderBy"> = {}
+    ) {
+      const harness = makeRuntime({ objects })
+      const { fake, runtime, catalog } = harness
+      fake.insert(CLIENT, { ref: key(11), org: S, title: "Alpha" })
+      fake.insert(CLIENT, { ref: key(12), org: S, title: "Beta" })
+      // Рядок цілі є, а людина його не бачить: чужий скоуп.
+      fake.insert(CLIENT, { ref: hiddenKey, org: key(999), title: "Secret" })
+      fake.setObjectScopes(CLIENT, [S])
+      for (const [n, client] of Object.entries(TITLES))
+        fake.insert(TASK, taskValues(Number(n), { client }))
+      const { container } = render(
+        createElement(
+          CatalogProvider,
+          { catalog },
+          createElement(
+            NavigationProvider,
+            { adapter: navigation() },
+            createElement(
+              DataRuntimeProvider,
+              { holder: createRuntimeHolder(runtime) },
+              createElement(ListHost, { object: TASK, ...props })
+            )
+          )
+        )
+      )
+      await flush()
+      const header = () =>
+        container.querySelector<HTMLElement>('[data-column="client"]')!
+      const press = async () => {
+        act(() => header().querySelector("button")!.click())
+        await flush()
+      }
+      const shown = () =>
+        [...container.querySelectorAll('[data-field="client"]')].map(
+          (one) => one.textContent
+        )
+      return { ...harness, container, header, press, shown }
+    }
+
+    it("a press sorts both ways; the empty and the hidden stand last, and nothing tells the hidden target", async () => {
+      const { container, header, press, shown } = await sorted()
+      await press()
+      expect(header().getAttribute("aria-sort")).toBe("ascending")
+      expect(shown()).toEqual(["Alpha", "Beta", "", "no access"])
+      await press()
+      expect(header().getAttribute("aria-sort")).toBe("descending")
+      expect(shown()).toEqual(["Beta", "Alpha", "", "no access"])
+      expect(container.innerHTML).not.toContain("Secret")
+      expect(container.innerHTML).not.toContain(hiddenKey)
+    })
+
+    it("the address names the column, never the target", async () => {
+      let search: ListSearch = {}
+      const { press } = await sorted({
+        search,
+        onSearch: (change) => void (search = change(search)),
+      })
+      await press()
+      expect(search).toEqual({ sort: "client" })
+    })
+
+    it("the press, the address and the route are read by one rule", async () => {
+      const wanted = [
+        { attribute: "client.title", direction: "desc", nulls: "last" },
+      ]
+      const catalog = catalogIndex(objects)
+      const at = (options: Parameters<typeof listQuery>[2]) =>
+        listQuery(withClient, catalog, options).orderBy
+      const address = (sort: string) => ({
+        address: { search: { sort }, timezone: "UTC" },
+      })
+      expect(at(address("-client"))).toEqual(wanted)
+      expect(
+        at({ orderBy: [{ attribute: "client", direction: "desc" }] })
+      ).toEqual(wanted)
+      expect(at(address("-title"))).toEqual([
+        { attribute: "title", direction: "desc", nulls: "last" },
+      ])
+      // Посилання на кілька видів порядку не має, а шлях — ще не колонка.
+      for (const sort of ["subject", "client.title"])
+        expect(
+          resolveList(withClient, catalog, address(sort)).address.dropped
+        ).toEqual([sort])
+    })
+
+    it("a list too long for the order says to narrow it and reads on only for a person", async () => {
+      const { container, press, fake, header } = await sorted()
+      fake.hold = (read) => read.query !== undefined
+      await press()
+      act(() =>
+        fake.take().fail({ code: "command.timeout", reason: "narrow-filter" })
+      )
+      fake.hold = undefined
+      await flush()
+      expect(panel(container).textContent).toContain(
+        text("outcome.tooManyRows")
+      )
+      expect(header().querySelector("button")).not.toBeNull()
+      await press()
+      expect(panel(container).textContent).not.toContain(
+        text("outcome.tooManyRows")
+      )
+    })
+  })
 
   // Власний рядок лягає у список, чиє читання ще в дорозі, раніше за ціль.
   async function createOwn(o: ReturnType<typeof opened>, target = key(11)) {
