@@ -172,13 +172,24 @@ describe("setting the default variant", () => {
     expect(o.stored(1)).toMatchObject(chosen("mine"))
   })
 
-  it("never writes over an unreadable one: a new document takes its place", async () => {
-    const o = await withDefaults([1, chosen("x", { format: 9 })])
+  it("never writes over a damaged one: a new document takes its place", async () => {
+    const o = await withDefaults([1, chosen("x", { color: 1 })])
     const before = o.stored(1)
     expect(await o.choose((c) => c.set("a"))).toEqual({ ok: true })
     expect(writes(o)).toEqual(["create"])
     expect(o.stored(1)).toEqual(before)
     expect(current(o)).toEqual(ready("a"))
+  })
+
+  it("one of a newer format stays in force: the page has to be reloaded", async () => {
+    const o = await withDefaults([1, chosen("x", { format: 9 })])
+    const before = o.stored(1)
+    for (const action of ["set", "clear"] as const)
+      expect(
+        await o.choose((c) => (action === "set" ? c.set("a") : c.clear()))
+      ).toMatchObject({ ok: false, error: { code: "command.stale-client" } })
+    expect(writes(o)).toEqual([])
+    expect(o.stored(1)).toEqual(before)
   })
 
   // Сервер приймає запис у позначений документ, коли версія збігається: повтор

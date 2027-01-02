@@ -373,6 +373,24 @@ describe("the columns a person chose", () => {
     expect(o.stored()).toEqual([chosen(id("title"), id("status"))])
     expect(o.problem()).toBeUndefined()
   })
+
+  it("a newer build has written its choice meanwhile: the change stays on the screen, and the person is told to reload", async () => {
+    const o = await mount(chosen(id("title"), id("status"), id("subject")))
+    const newer = { ...chosen(id("status")), format: 9 }
+    o.fake.edit(OBJECT, key(500), { body: newer as unknown as DocumentBody })
+    await o.open()
+    await o.toggle("subject")
+    await o.close()
+    await flush()
+    expect(o.headers()).toEqual(["title", "status"])
+    expect(o.problem()).toContain(en["columns.notSaved"])
+    expect(o.problem()).toContain(en["outcome.staleClient"])
+    await act(async () => o.button(en["action.retry"]).click())
+    await flush()
+    expect(o.headers()).toEqual(["title", "status"])
+    expect(o.problem()).toContain(en["outcome.staleClient"])
+    expect(o.stored()).toEqual([newer])
+  })
 })
 
 const offered = {
