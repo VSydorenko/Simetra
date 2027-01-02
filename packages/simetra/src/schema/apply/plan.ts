@@ -91,6 +91,10 @@ import {
 } from "./predefined-seed"
 import { deferredColumns, type DeferredTableColumn } from "./deferred"
 import {
+  deferredExposureDiagnostics,
+  readDeferredDependents,
+} from "./deferred-exposure"
+import {
   groupNames,
   groupWrites,
   readGroup,
@@ -1366,6 +1370,7 @@ export async function buildPlan(
       ...(await dbs.reader.transaction(db, "rollback", async (tx) => ({
         owners: await readOwners(tx, scope),
         desiredInvalid: await readInvalidObjects(tx, scope),
+        dependents: await readDeferredDependents(tx, deferred.columns),
         // Бік бажаного стану для суду старих правил групи
         ...(move === undefined
           ? {}
@@ -1404,6 +1409,20 @@ export async function buildPlan(
   ])
   // Помилка межі чи двигуна означає, що план бачить не все: «порожньо» чи
   // кроки тоді можуть приховати втрати
+  if (hasError(diagnostics)) return refused(diagnostics)
+
+  // До виходу «нічого застосовувати»: відкрите читання старого значення діє
+  // далі й тоді, коли кроків немає
+  diagnostics = dedupe([
+    ...diagnostics,
+    ...(await deferredExposureDiagnostics({
+      model,
+      deferred: deferred.columns,
+      rights: target.rights,
+      dependents: target.dependents,
+      parse,
+    })),
+  ])
   if (hasError(diagnostics)) return refused(diagnostics)
 
   // Власник — керована властивість (платформна спека §6.7): об'єкти тримає

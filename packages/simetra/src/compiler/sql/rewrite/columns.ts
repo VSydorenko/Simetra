@@ -208,6 +208,7 @@ export class ColumnResolver {
 
   /** Ціле значення рядка джерела з недоведеними колонками — як рядок промотованої таблиці. */
   private unprovenWholeRow(leaf: Leaf, offset: number): void {
+    if (this.ctx.map.sourceOnly === true) return
     const why = leaf.unproven
     if (why === undefined || why.reported === true) return
     this.ctx.change(

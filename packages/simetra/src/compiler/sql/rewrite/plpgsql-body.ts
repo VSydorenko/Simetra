@@ -737,6 +737,7 @@ function expressionItem(
     const target = s.target?.variable
     const binding = target === undefined ? undefined : scope.records.get(target)
     const intoRow =
+      ctx.map.sourceOnly !== true &&
       (e.into === true || s.type === "fors") &&
       binding !== undefined &&
       "table" in binding

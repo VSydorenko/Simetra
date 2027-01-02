@@ -156,6 +156,14 @@ const registerLate = (p: DiagnosticParams) =>
     ? "Nothing was written."
     : "Nothing was written. The records appeared after the plan."
 
+/** Виходи з місця, що торкається відкладеної колонки: спільні для обох правил. */
+const WHOLE_ROW_EXIT =
+  'In a place marked "whole row" name the columns of the model instead of * or the row value'
+const DEFERRED_EXITS = [
+  'In a place marked "old column" read the attribute that took the value, or drop the reference.',
+  'A place marked "not proven" may read anything: write plain SQL instead of EXECUTE, qualify the table with its schema, put the body in dollar quotes, and fill a variable of type record, not %ROWTYPE, from named columns.',
+]
+
 type Text = (params: DiagnosticParams) => string
 /** Функція, коли підказка залежить від параметрів (наприклад, від ролі посилання). */
 type Hint = string | Text
@@ -4389,6 +4397,27 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     message: (p) =>
       `${p.kind} ${p.name} (${p.objectId}) takes the kind label "${p.label}", which belonged to another object, ${p.previousKind} ${p.previousName} (${p.previousId}), in the applied history of the target`,
     hint: "No plan was written. A kind label is never reused: grants, role deltas, number counters and `_type` values stay in the data under the label, and the new object would take them over. For a new object set a different `kindLabel` in its file, and if the file is already committed, a new `id` too: the label of a committed object never changes. To bring the previous object back, give the file its former `id`.",
+  },
+  "plan.deferred-exposed": {
+    message: (p) =>
+      `${p.object} (${p.file}:${p.line}) is open to ${p.roles}, reads with the rights of its owner and reaches old columns that the plan keeps closed:\n${p.places}`,
+    hint: (p) =>
+      [
+        "No plan was written. An object that reads with the rights of its owner never takes a whole row of a moved table, also into a record variable, and never names an old column: neither the grants nor the platform would hide the old value from the roles above. Fix every place in the list, then plan again.",
+        ...(p.columns === "" ? [] : [`${WHOLE_ROW_EXIT}:\n${p.columns}`]),
+        ...DEFERRED_EXITS,
+        "If these roles do not need the object, revoke it from them instead (a function without grants is open to PUBLIC).",
+      ].join("\n"),
+  },
+  "plan.deferred-read": {
+    message: (p) =>
+      `${p.count} object(s) of the application touch old columns that the plan keeps closed:\n${p.places}`,
+    hint: (p) =>
+      [
+        "No role outside the platform reads the old values through them, so the plan goes on. A whole row still carries an old value further (a log, a queue, another table), and a caller without the right to the old column gets a refusal of the database.",
+        ...(p.columns === "" ? [] : [`${WHOLE_ROW_EXIT}:\n${p.columns}`]),
+        ...DEFERRED_EXITS,
+      ].join("\n"),
   },
   "plan.not-null-violation": {
     message: (p) =>

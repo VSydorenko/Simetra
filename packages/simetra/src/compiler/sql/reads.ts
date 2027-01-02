@@ -76,15 +76,33 @@ export function reachableUnits(
   parse: SqlParser,
   plpgsql: PlpgsqlParser
 ): VerbatimUnit[] {
+  return reachedPaths(head, units, parse, plpgsql).map((r) => r.unit)
+}
+
+/** `reachableUnits` зі шляхом: від `head` до самої одиниці, обидва включно. */
+export function reachedPaths(
+  head: VerbatimUnit,
+  units: readonly VerbatimUnit[],
+  parse: SqlParser,
+  plpgsql: PlpgsqlParser
+): { unit: VerbatimUnit; path: VerbatimUnit[] }[] {
   const analysis = analyze(head, parse, plpgsql)
-  return unitsFrom(
+  const from = new Map<VerbatimUnit, VerbatimUnit>()
+  const reached = unitsFrom(
     analysis.refs,
     emptyPathOf(head, analysis, units),
     new Set([head.identity]),
     units,
     parse,
-    plpgsql
+    plpgsql,
+    from
   )
+  return reached.map((unit) => {
+    const path = [unit]
+    for (let at = from.get(unit); at !== undefined; at = from.get(at))
+      path.unshift(at)
+    return { unit, path: [head, ...path] }
+  })
 }
 
 /**
@@ -115,19 +133,27 @@ export function queryReads(
   }
 }
 
-/** Обхід одиниць моделі від посилань `start`; `visited` — уже пройдені. */
+/**
+ * Обхід одиниць моделі від посилань `start`; `visited` — уже пройдені. `from` —
+ * звідки прийшли до одиниці; названої самими `start` у ній немає.
+ */
 function unitsFrom(
   start: readonly Reference[],
   startEmptyPath: boolean,
   visited: Set<string>,
   units: readonly VerbatimUnit[],
   parse: SqlParser,
-  plpgsql: PlpgsqlParser
+  plpgsql: PlpgsqlParser,
+  from?: Map<VerbatimUnit, VerbatimUnit>
 ): VerbatimUnit[] {
   const routines = units.filter((u) => ROUTINES.has(u.class))
   const views = units.filter((u) => VIEWS.has(u.class))
   const reached: VerbatimUnit[] = []
-  const follow = (refs: readonly Reference[], emptyPath: boolean) => {
+  const follow = (
+    refs: readonly Reference[],
+    emptyPath: boolean,
+    source?: VerbatimUnit
+  ) => {
     for (const ref of refs) {
       const empty = emptyPath && !ref.bound
       if (ref.schema === undefined && empty) continue
@@ -140,6 +166,7 @@ function unitsFrom(
           if (visited.has(target.identity)) continue
           visited.add(target.identity)
           reached.push(target)
+          if (source !== undefined) from?.set(target, source)
         }
       }
     }
@@ -148,7 +175,7 @@ function unitsFrom(
   // `reached` росте під час обходу: він сам є чергою.
   for (const unit of reached) {
     const analysis = analyze(unit, parse, plpgsql)
-    follow(analysis.refs, emptyPathOf(unit, analysis, units))
+    follow(analysis.refs, emptyPathOf(unit, analysis, units), unit)
   }
   return reached
 }

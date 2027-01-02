@@ -2239,6 +2239,20 @@ describe("messages catalog", () => {
       "plan.rights-orphans",
       { customRoles: "r1, d1", assignments: "a1", more: 3 },
     ],
+    [
+      "plan.deferred-exposed",
+      {
+        object: "app.f()",
+        file: "sql/app/f.sql",
+        line: 3,
+        roles: "PUBLIC, reader",
+        places: "app.f() -> app.g(): sql/app/f.sql:9 whole row",
+      },
+    ],
+    [
+      "plan.deferred-read",
+      { count: 2, places: "app.g(): sql/app/f.sql:9 whole row" },
+    ],
   ] as const)("%s names its parameters", (code, params) => {
     const d = diagnostic(code, "", "", params)
     for (const value of Object.values(params)) {

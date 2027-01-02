@@ -111,7 +111,10 @@ export function rewriteStatementText(
     )
   } else {
     for (const statement of parsed.statements) {
-      rewriter.statement(statement.stmt, statement.start)
+      rewriter.statement(
+        map.sourceOnly === true ? definedQuery(statement.stmt) : statement.stmt,
+        statement.start
+      )
     }
   }
   return ctx.result()
@@ -830,7 +833,12 @@ class StatementRewriter {
     const unprovenStar = (offset: number, expansion: Shape) => {
       shape ??= expansion
       const why = expansion.unproven
-      if (mode.stars && why !== undefined && why.reported !== true) {
+      if (
+        mode.stars &&
+        this.ctx.map.sourceOnly !== true &&
+        why !== undefined &&
+        why.reported !== true
+      ) {
         this.ctx.change(
           "star",
           offset,
@@ -1079,6 +1087,17 @@ class StatementRewriter {
 }
 
 // --- Допоміжне ---------------------------------------------------------------
+
+/** Запит, яким визначено подання; інший оператор — він сам. */
+function definedQuery(stmt: Node): Node {
+  const query =
+    "ViewStmt" in stmt
+      ? stmt.ViewStmt.query
+      : "CreateTableAsStmt" in stmt
+        ? stmt.CreateTableAsStmt.query
+        : undefined
+  return query ?? stmt
+}
 
 function definedNames(names: (string | undefined)[]): Set<string> {
   return new Set(names.filter((n): n is string => n !== undefined))

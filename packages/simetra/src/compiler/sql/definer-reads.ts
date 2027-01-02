@@ -258,7 +258,7 @@ interface FunctionTree {
 }
 
 /** Форма одиниці, що читає від імені власника; інша — `undefined`. */
-function formOf(
+export function formOf(
   unit: VerbatimUnit,
   units: readonly VerbatimUnit[],
   skipped: ReadonlySet<string>

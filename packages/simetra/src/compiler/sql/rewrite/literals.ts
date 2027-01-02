@@ -66,6 +66,7 @@ export function checkRegclassLiteral(
   ctx: RewriteContext,
   cast: TypeCast
 ): void {
+  if (ctx.map.sourceOnly === true) return
   const type = strings(cast.typeName?.names ?? [])
   if (
     type === undefined ||
@@ -104,6 +105,7 @@ function knownRelation(ctx: RewriteContext, names: readonly string[]): boolean {
  * доведено чужим.
  */
 export function checkSequenceName(ctx: RewriteContext, call: FuncCall): void {
+  if (ctx.map.sourceOnly === true) return
   const names = strings(call.funcname ?? [])
   const name = names?.at(-1)
   if (
