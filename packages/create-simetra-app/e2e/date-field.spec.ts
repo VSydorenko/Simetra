@@ -95,15 +95,9 @@ test("one stop of Tab in a line; the calendar in a line and over the filter clos
     await page.goto(`${app.origin}/orders`)
     await page.waitForSelector("html[data-hydrated]")
     await page.locator('[data-action="filter"]').click()
-    const form = page.locator(".simetra-popover form")
-    await expect(form).toBeVisible()
-    const bound = form.locator(".simetra-date input").first()
-    if ((await bound.count()) === 0) {
-      await form.getByRole("combobox").first().click()
-      await page.getByRole("option", { name: "Date", exact: true }).click()
-      await form.getByRole("combobox").last().click()
-      await page.getByRole("option", { name: "Dates" }).click()
-    }
+    const form = page.getByRole("dialog", { name: /^Settings: / })
+    await form.getByRole("checkbox", { name: "Date", exact: true }).check()
+    const bound = form.locator("[data-condition] .simetra-date input").first()
     await bound.focus()
     await page.keyboard.press("Alt+ArrowDown")
     await expect(calendar(page).locator(":focus")).toHaveCount(1)

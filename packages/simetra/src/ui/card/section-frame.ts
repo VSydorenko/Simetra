@@ -154,13 +154,20 @@ function SectionSettings(props: {
   const { message } = useTexts()
   const titles = useColumnTitles(object, section, offered)
   return createElement(TableSettingsButton, {
-    ...{ table: holder, name, store, edit, problem, reasonId },
-    available: offered,
-    // Без показаних лише через відмову: вікно записало б їх у вибір.
-    chosen: chosen ?? [],
-    titleOf: ({ name }) => titles[name]!,
-    lockOf: ({ name }) =>
-      required[name] === undefined ? undefined : message("columns.required"),
+    ...{ table: holder, name },
+    choice: {
+      ...{ store, edit, problem, reasonId },
+      available: offered,
+      // Без показаних лише через відмову: вікно записало б їх у вибір.
+      chosen: chosen ?? [],
+      titleOf: ({ name }) => titles[name]!,
+      lockOf: ({ name }) =>
+        required[name] === undefined ? undefined : message("columns.required"),
+      onFit: () => fit.current?.(),
+      look,
+      // Рядок частини від щільності не залежить.
+      hasDensity: false,
+    },
     area: () =>
       holder.current?.closest<HTMLElement>(".simetra-card__table-box") ?? null,
     // Рядок вузької картки складено: колонок таблиця не має.
@@ -169,10 +176,6 @@ function SectionSettings(props: {
       getComputedStyle(holder.current).display === "none"
         ? "columns.narrowLines"
         : undefined,
-    onFit: () => fit.current?.(),
-    look,
-    // Рядок частини від щільності не залежить.
-    hasDensity: false,
   })
 }
 

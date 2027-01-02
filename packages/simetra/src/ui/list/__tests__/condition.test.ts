@@ -23,7 +23,7 @@ const inUkrainian = (child: ReactNode) =>
   render(inZone(createElement(MessagesProvider, { locale: "uk" }, child)))
 
 it.each<[string, FieldColumn, ListCondition, string]>([
-  ["число", AMOUNT, { from: "75000.00" }, "Від 75\u00a0000,00"],
+  ["число", AMOUNT, { from: "75000.00" }, "від 75\u00a0000,00"],
   [
     "дні дати з часом",
     column({ type: "DateTime" }),

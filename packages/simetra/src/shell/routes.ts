@@ -141,7 +141,7 @@ function usePageSearch<Search extends object>(
       // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
       if (!isSamePath(router.latestLocation.pathname, here)) return settled()
       const over = isOver(router.latestLocation.state, router)
-      await navigate({
+      const going = navigate({
         to: ".",
         search: (all: Search) => {
           const own = pick(all)
@@ -157,6 +157,10 @@ function usePageSearch<Search extends object>(
         ignoreBlocker: over,
         replace: replace || over,
       } as never)
+      // Історія браузера зливає зміни одного такту в останню: натиск рядка, що
+      // закриває вікно відбору, лишив би цій сторінці адресу без недосланого.
+      router.history.flush()
+      await going
       return settled()
     },
     [navigate, router, here, pick, isOver]

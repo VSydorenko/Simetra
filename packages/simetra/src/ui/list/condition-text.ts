@@ -51,8 +51,8 @@ export function ConditionText(props: {
         }),
       ]
     const { from, to } = condition
-    if (to === undefined) return [message("period.start"), " ", value(from)]
-    if (from === undefined) return [message("period.end"), " ", value(to)]
+    if (to === undefined) return [message("filter.fromHint"), " ", value(from)]
+    if (from === undefined) return [message("filter.toHint"), " ", value(to)]
     return [value(from), " – ", value(to)]
   }
   return createElement(Fragment, null, ...parts())

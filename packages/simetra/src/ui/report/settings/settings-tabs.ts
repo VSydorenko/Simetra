@@ -1,4 +1,10 @@
-import { createElement, Fragment, useId, type ReactElement } from "react"
+import {
+  createElement,
+  Fragment,
+  useId,
+  type ChangeEvent,
+  type ReactElement,
+} from "react"
 import { REPORT_LAYOUTS, REPORT_PALETTES, REPORT_TOTALS } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useTexts } from "../../messages"
@@ -10,6 +16,7 @@ import {
   orderOf,
   setMeasures,
   setOrder,
+  setStripes,
   setView,
   type Order,
   type SettingsDraft,
@@ -167,6 +174,10 @@ const TOTALS = {
   top: "report.totalTop",
 } as const satisfies Record<(typeof REPORT_TOTALS)[number], MessageKey>
 
+/** Rows without a group inside a group: only such a table has stripes. */
+const isFlat = ({ rows = [] }: SettingsDraft["settings"]["parts"][number]) =>
+  rows.length > 0 && rows.every((node) => (node.rows ?? []).length === 0)
+
 /** The look of the sheet: the palette, the place of the groups and of the total. */
 export function LookTab(props: SettingsTabProps): ReactElement {
   const { draft, onChange } = props
@@ -234,6 +245,20 @@ export function LookTab(props: SettingsTabProps): ReactElement {
     choice(
       ...(["report.total", TOTALS, REPORT_TOTALS, view.total] as const),
       (total) => onChange(setView(draft, { total }))
-    )
+    ),
+    // Кольорові рядки й групи смуг не мають, а вибір людини їх чекає.
+    view.palette !== "none" || !draft.settings.parts.some(isFlat)
+      ? null
+      : createElement(
+          "label",
+          { className: "simetra-settings__check", "data-field": "stripes" },
+          createElement("input", {
+            type: "checkbox",
+            checked: view.stripes !== false,
+            onChange: (event: ChangeEvent<HTMLInputElement>) =>
+              onChange(setStripes(draft, event.target.checked)),
+          }),
+          createElement("span", null, message("tableLook.stripes"))
+        )
   )
 }
