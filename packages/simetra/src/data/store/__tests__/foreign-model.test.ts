@@ -47,11 +47,25 @@ it(
     restore = pinRandomness(innerSeed(params, true))
     await fc.assert(property(), { ...params, ...interruptWithin(BUDGET_MS) })
     if (searching) return
+    // Виняток оракула має власний випадок нижче: закріплений сид його не зачіпає.
     for (const [state, times] of Object.entries(foreignCounters))
-      expect(times, state).toBeGreaterThan(0)
+      if (state !== "pastFullEnd") expect(times, state).toBeGreaterThan(0)
   },
   BUDGET_MS
 )
+
+it("the only row the oracle lets go unsaid: past the proved end of full pages, without a signal", async () => {
+  await runForeign([
+    { t: "move", deal: 4, client: 1 },
+    { t: "page" },
+    { t: "page" },
+    { t: "page" },
+    { t: "move", deal: 4, client: 5 },
+    { t: "touch", deal: 1 },
+    { t: "page" },
+  ])
+  expect(foreignCounters.pastFullEnd).toBe(1)
+})
 
 // Кожен інваріант — зі своїм дефектом, і впасти має саме його оракул.
 const CAUGHT_BY: readonly [DefectFlag, keyof typeof FOREIGN_ORACLES][] = [

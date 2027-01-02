@@ -111,6 +111,7 @@ export const emptyForeignCounters = () => ({
   rightsOnlyEnd: 0,
   overtaken: 0,
   lossAtEnd: 0,
+  pastFullEnd: 0,
 })
 export const foreignCounters = emptyForeignCounters()
 
@@ -175,6 +176,34 @@ export async function runForeign(
       ? names.get(of)!
       : NO_ACCESS
   }
+  /** The order of the server: names, then empty ones, then no access; the key decides. */
+  const isAfter = (a: number, b: number): boolean => {
+    const place = (n: number): [number, string, Key] => {
+      const name = expected(n)
+      return name === NO_ACCESS
+        ? [2, "", key(n)]
+        : name === null
+          ? [1, "", key(n)]
+          : [0, name, key(n)]
+    }
+    const [x, y] = [place(a), place(b)]
+    const at = x.findIndex((part, i) => part !== y[i])
+    return at >= 0 && x[at]! > y[at]!
+  }
+  /**
+   * The one row a whole re-read may leave unsaid (`client-data.md` «Відомі
+   * обмеження», «Рядок за кінцем повного списку»): the end was proved, every page
+   * is full, so the re-read asks for exactly as many rows as are shown, and the
+   * row stands past all of them. The model sends no signals. A change of rights
+   * proves the end anew, so a list only the rights moved has no such row.
+   */
+  const isPastFullEnd = (n: number): boolean =>
+    !isOnlyRights &&
+    handle.getSnapshot().atEnd === true &&
+    view().window!.pages.every(({ keys }) => keys.length >= PAGE) &&
+    [...clientOf.keys()].every(
+      (other) => !shown.includes(key(other)) || isAfter(n, other)
+    )
   const unread = () =>
     keysIn(handle.getSnapshot()).filter((row) => cellOf(row) === NOT_READ)
 
@@ -378,9 +407,11 @@ export async function runForeign(
       if (rows.includes(key(n))) {
         if (cellOf(key(n)) !== expected(n))
           fail("truth", `${n}: ${String(cellOf(key(n)))}`)
-      } else if (isCalm || !(snapshot.hasNewRows || snapshot.needsRefresh))
+      } else if (isCalm || !(snapshot.hasNewRows || snapshot.needsRefresh)) {
         // Рядок, що перейшов у прочитане, людині названо; мовчки — загублено.
-        fail("rows", `${n} is missing`)
+        if (!isPastFullEnd(n)) fail("rows", `${n} is missing`)
+        foreignCounters.pastFullEnd++
+      }
     }
     if (!isCalm) return
     foreignCounters.calmEnd++
