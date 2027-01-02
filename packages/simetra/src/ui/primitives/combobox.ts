@@ -62,11 +62,6 @@ export interface ComboboxProps extends FieldControl {
    * field stays open.
    */
   revertible?: boolean
-  /**
-   * `Escape` closes the list as `"leave"`: what is typed stays. With a closed
-   * list the key belongs to what stands around.
-   */
-  keepsTyped?: boolean | undefined
   /** The text input, for a caller that gives the focus back to it. */
   inputRef?: Ref<HTMLInputElement>
   name?: string
@@ -100,7 +95,6 @@ export function Combobox(props: ComboboxProps): ReactElement {
     onAction,
     onIdleEnter,
     revertible,
-    keepsTyped = false,
     inputRef,
     name,
     disabled,
@@ -136,8 +130,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
         opening.current = next && details.reason === "list-navigation"
         onOpenChange(
           next,
-          details.reason === "item-press" ||
-            (details.reason === "escape-key" && !keepsTyped)
+          details.reason === "item-press" || details.reason === "escape-key"
             ? "done"
             : "leave"
         )
@@ -197,7 +190,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
             (event.key === "Backspace" || event.key === "Delete")
           )
             onChoose(null)
-          if (open || keepsTyped || event.key !== "Escape") return
+          if (open || event.key !== "Escape") return
           if (revertible === true) event.stopPropagation()
           onOpenChange(false, "done")
         },

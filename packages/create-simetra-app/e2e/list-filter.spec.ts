@@ -2,7 +2,7 @@
 // Один прохід людини: відібрати → сортувати → картка → «До списку» →
 // посилання в новій вкладці.
 import type { Page } from "@playwright/test"
-import { contextWithCookie, placeLink } from "./browser"
+import { contextWithCookie, index, placeLink } from "./browser"
 import { expect, test } from "./fixtures"
 
 const names = (page: Page) =>
@@ -150,5 +150,92 @@ test("the filter in the settings: one «Back» takes all of it away, a label ope
     await expect.poll(filter).toContain('b-onl"')
   } finally {
     await context.close()
+  }
+})
+
+test("the fields over a list, by the mouse: each has its own «Back», a list of marks acts at once", async ({
+  app,
+  browser,
+}) => {
+  const entry = index.byRef.get("Document.GoodsIssue")!
+  const idOf = (name: string) =>
+    entry.attributes.find((one) => one.name === name)!.id
+  const clean = () =>
+    app.query(
+      "DELETE FROM app.personal_variants WHERE document_kind = 'listVariant'"
+    )
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10_000)
+    const open = async () => {
+      await page.goto(`${app.origin}/goods-issues`)
+      await page.waitForSelector("html[data-hydrated]")
+    }
+    await open()
+    // Склад полів ставимо в базі: документ вибору створює перша зміна вигляду.
+    await page.getByRole("button", { name: "Settings…" }).click()
+    const settings = page.getByRole("dialog", { name: /^Settings: / })
+    await settings.getByRole("tab", { name: "Look" }).click()
+    await settings.getByRole("checkbox", { name: "Stripe the rows" }).check()
+    await settings.getByRole("button", { name: "Done" }).click()
+    await expect
+      .poll(() =>
+        app.query(
+          "SELECT 1 FROM app.personal_variants WHERE document_kind = 'listVariant' AND NOT deletion_mark"
+        )
+      )
+      .toHaveLength(1)
+    await app.query(
+      "UPDATE app.personal_variants SET body = body || $1::jsonb WHERE document_kind = 'listVariant'",
+      [
+        JSON.stringify({
+          format: 4,
+          screen: { fields: ["date", "comment", "client"].map(idOf) },
+        }),
+      ]
+    )
+    await open()
+    const field = (name: string) =>
+      page.locator(`[data-screen-field="${name}"]`)
+    const filter = () =>
+      JSON.parse(new URL(page.url()).searchParams.get("filter") ?? "{}") as {
+        comment?: unknown
+        date?: unknown
+        client?: { in: string[] }
+      }
+    await field("date").getByRole("button").first().click()
+    const popover = page.getByRole("dialog", { name: "Date" })
+    await popover.getByRole("textbox", { name: "From" }).click()
+    await page.keyboard.type("2026-12-05")
+    await field("comment").getByRole("textbox").click()
+    await expect.poll(filter).toEqual({ date: { from: "2026-12-05" } })
+    await page.keyboard.type("bolt", { delay: 30 })
+    await expect
+      .poll(filter)
+      .toEqual({ date: { from: "2026-12-05" }, comment: { contains: "bolt" } })
+    await page.goBack()
+    await expect.poll(filter).toEqual({ date: { from: "2026-12-05" } })
+    await expect(field("comment").getByRole("textbox")).toHaveValue("")
+    await page.goBack()
+    await expect.poll(filter).toEqual({})
+
+    await field("client").getByRole("button").first().click()
+    const list = page.getByRole("listbox", { name: "Client" })
+    await expect(page.getByPlaceholder("Find")).toBeFocused()
+    await list.getByRole("option").first().click()
+    await expect.poll(() => filter().client?.in).toHaveLength(1)
+    await expect(list.getByRole("option", { selected: true })).toHaveCount(1)
+    await page.keyboard.press("ArrowDown")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => filter().client?.in).toHaveLength(2)
+    await page.keyboard.press("Escape")
+    await expect(list).toBeHidden()
+    await expect(field("client").getByRole("button").first()).toBeFocused()
+    await page.goBack()
+    await expect.poll(filter).toEqual({})
+  } finally {
+    await context.close()
+    await clean()
   }
 })

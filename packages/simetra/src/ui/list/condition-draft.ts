@@ -220,8 +220,6 @@ export function ConditionValue(props: {
   hinted?: boolean
   /** What an empty text or a single number says inside. */
   placeholder?: string | undefined
-  /** `Esc` in the search of a value leaves what is typed. */
-  keepsTyped?: boolean | undefined
   /** The words why the condition does not act, which stand beside the inputs. */
   reason?: { readonly id: string } | undefined
 }): ReactNode {
@@ -258,7 +256,6 @@ export function ConditionValue(props: {
           rowScope,
           condition: true,
           hint,
-          keepsTyped: props.keepsTyped,
           ...told(props.refused.has(label)),
           onChange: (next, error) => {
             props.onRefused(label, error)

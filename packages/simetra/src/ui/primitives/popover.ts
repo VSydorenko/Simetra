@@ -42,7 +42,8 @@ const LOOKS = {
   field: "simetra-screen-field__value",
 } as const
 
-const INPUT = ":is(input:not([aria-hidden=true]), [role=combobox])"
+const INPUT =
+  ":is(input:not([aria-hidden=true]), [role=combobox], [role=listbox])"
 
 /**
  * A button with content in a portal of `body`. `Esc` and a press outside close

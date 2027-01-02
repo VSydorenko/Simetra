@@ -7,6 +7,7 @@ import {
   field,
   opened,
   OWNER,
+  SECOND_OWNER,
 } from "../../table-settings/__tests__/filter.support"
 
 /** Поля відбору над таблицею: набране, вікно, заходи й рядок. */
@@ -37,8 +38,6 @@ const STATUS = field("status", "in")
 const DONE = field("done", "eq")
 const OWNERS = field("owner", "in")
 
-const OTHER_OWNER = OWNER.replace(/1$/, "2")
-
 const focused = () => document.activeElement as HTMLElement
 const esc = async () => {
   act(pressEscape)
@@ -52,6 +51,19 @@ const typeIn = async (input: HTMLInputElement, value: string) => {
   await act(async () => input.focus())
   await act(async () => void fireEvent.change(input, { target: { value } }))
 }
+/** Рядки відкритого переліку позначок; `*` — позначений. */
+const options = (o: Opened) =>
+  [...o.popup()!.querySelectorAll("[role=option]")].map(
+    (one) =>
+      (one.getAttribute("aria-selected") === "true" ? "*" : "") +
+      one.textContent
+  )
+const option = (o: Opened, label: string) =>
+  [...o.popup()!.querySelectorAll("[role=option]")].find(
+    (one) => one.textContent === label
+  )!
+const key = (name: string) =>
+  act(async () => void fireEvent.keyDown(focused(), { key: name }))
 /** Натиск миші, як у браузері: подія натиску йде раніше за перехід фокуса. */
 const pressOn = (element: HTMLElement) =>
   act(async () => {
@@ -124,12 +136,7 @@ describe("what fits acts when the person goes on", () => {
     await o.pause()
     expect(o.latest()).toEqual({ amount: { from: "5" } })
     await o.press(o.value("status"))
-    await o.press(o.popup()!.querySelector("[role=combobox]")!)
-    const open = [...document.querySelectorAll("[role=option]")].find(
-      (one) => one.textContent === "Open"
-    )!
-    fireEvent.pointerDown(open, { pointerType: "mouse" })
-    await o.press(open)
+    await o.press(option(o, "Open"))
     expect(o.latest()).toEqual({
       amount: { from: "5" },
       status: { in: ["Open"] },
@@ -201,47 +208,27 @@ describe("what is not finished", () => {
     expect(o.latest()).toEqual({ due: { from: "2026-12-05" } })
   })
 
-  it("a text of the search stands with its reason after `Esc`", async () => {
-    const o = await start({
-      fields: [OWNERS],
-      filter: { owner: { in: [OWNER] } },
-    })
-    await o.press(o.value("owner"))
-    const search = inputsIn(o.popup()!)[0]!
-    await act(async () => search.focus())
-    // Без `inputType` перелік на набране не відкривається.
+  it("a text of the search in the card stands with its reason when the address takes another value", async () => {
+    const o = await start({ filter: { owner: { in: [OWNER] } } })
+    await o.open()
+    const search = () => o.input("owner")
+    await act(async () => search().focus())
     await act(
       async () =>
-        void fireEvent.input(search, {
+        void fireEvent.input(search(), {
           target: { value: "zz" },
           inputType: "insertText",
         })
     )
     await o.pause()
-    expect(search.getAttribute("aria-expanded")).toBe("true")
-    // Перший закриває перелік, другий — саме поле.
-    await esc()
-    expect(o.popup()).toBeDefined()
-    await esc()
-    expect(o.popup()).toBeUndefined()
-    const stands = async () => {
-      expect(reasonOf(o, "owner")).toBe(en["ref.notChosen"])
-      await o.press(o.value("owner"))
-      expect(inputsIn(o.popup()!)[0]!.value).toBe("zz")
-      await esc()
-    }
-    await stands()
-    await o.visit({ owner: { in: [OWNER, OTHER_OWNER] } })
-    await stands()
-    await o.visit({})
-    await stands()
-    expect(o.latest()).toEqual({})
-    // У картці пошук починається заново, тож і причини вже немає.
-    await o.open()
-    expect(o.input("owner").value).toBe("")
-    await esc()
-    expect(reasonOf(o, "owner")).toBe("")
-    expect(o.field("owner").dataset.filled).toBeUndefined()
+    await o.goAway()
+    await settleFocus()
+    const reason = () =>
+      o.card("owner")!.querySelector(".simetra-field__error")!.textContent
+    expect(reason()).toBe(en["ref.notChosen"])
+    await o.visit({ owner: { in: [OWNER, SECOND_OWNER] } })
+    expect(search().value).toBe("zz")
+    expect(reason()).toBe(en["ref.notChosen"])
   })
 
   it("a day not finished in the card stays when another section and then the field is pressed", async () => {
@@ -429,6 +416,78 @@ describe("a press of the mouse is no other than `Tab`", () => {
     await o.type("amount", "6")
     await o.pause()
     expect(o.replaced).toEqual([false, false, false])
+  })
+})
+
+describe("a list of marks", () => {
+  it("the marked ones first; a mark acts at once, and the list stays with its rows in place", async () => {
+    const o = await start({
+      fields: [STATUS],
+      filter: { status: { in: ["Closed"] } },
+    })
+    await o.press(o.value("status"))
+    expect(options(o)).toEqual(["*Closed", "Open"])
+    expect(inputsIn(o.popup()!)).toEqual([])
+    // Пошуку немає: фокус і стрілки — у самому переліку.
+    expect(focused().getAttribute("role")).toBe("listbox")
+    await key("ArrowDown")
+    await key("ArrowDown")
+    const active = () =>
+      document.getElementById(
+        focused().getAttribute("aria-activedescendant") ?? ""
+      )?.textContent
+    expect(active()).toBe("Open")
+    await key(" ")
+    expect(o.latest()).toEqual({ status: { in: ["Closed", "Open"] } })
+    await o.press(option(o, "Closed"))
+    expect(o.latest()).toEqual({ status: { in: ["Open"] } })
+    expect(options(o)).toEqual(["Closed", "*Open"])
+    await esc()
+    expect(o.popup()).toBeUndefined()
+    expect(focused()).toBe(o.value("status"))
+    await o.press(o.value("status"))
+    expect(options(o)).toEqual(["*Open", "Closed"])
+    await o.press(option(o, "Open"))
+    expect(o.latest()).toEqual({})
+  })
+
+  it("the rows of a reference: found by a text, marked by the keys from the search line", async () => {
+    const o = await start({
+      fields: [OWNERS],
+      filter: { owner: { in: [SECOND_OWNER] } },
+    })
+    await o.press(o.value("owner"))
+    await o.pause()
+    expect(options(o)).toEqual(["*Bolt & Co", "Acme"])
+    const search = focused() as HTMLInputElement
+    expect(search.placeholder).toBe(en["filter.find"])
+    await typeIn(search, "Ac")
+    await o.pause()
+    expect(options(o)).toEqual(["Acme"])
+    // Без рядка під стрілкою пробіл — літера пошуку.
+    await key(" ")
+    expect(o.latest()).toEqual({ owner: { in: [SECOND_OWNER] } })
+    await key("ArrowDown")
+    await key("Enter")
+    expect(o.latest()).toEqual({ owner: { in: [SECOND_OWNER, OWNER] } })
+    expect(focused()).toBe(search)
+    await typeIn(search, "zz")
+    await o.pause()
+    expect(options(o)).toEqual([])
+    expect(o.popup()!.textContent).toContain(en["ref.noMatches"])
+    expect(o.value("owner").textContent).toBe("owner: Bolt & Co, Acme")
+    await esc()
+    expect(focused()).toBe(o.value("owner"))
+  })
+
+  it("the card of the window keeps its labels and «Add a value»", async () => {
+    const o = await start({
+      fields: [STATUS],
+      filter: { status: { in: ["Open"] } },
+    })
+    await o.press(o.table().querySelector('[data-action="filter"]')!)
+    expect(o.card("status")!.querySelector("[role=listbox]")).toBeNull()
+    expect(o.card("status")!.textContent).toContain(en["filter.addValue"])
   })
 })
 

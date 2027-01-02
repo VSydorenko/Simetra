@@ -74,8 +74,9 @@ interface BarProps {
   fields: readonly ScreenField[] | undefined
 }
 
-/** The one row a reference of the table may name. */
+/** The rows a reference of the table may name: «Acme» and «Bolt & Co». */
 export const OWNER = "00000000-0000-4000-8000-00000000a001"
+export const SECOND_OWNER = "00000000-0000-4000-8000-00000000a002"
 
 /** A field over the table, as the choice of a person gives it. */
 export const field = (
@@ -153,6 +154,7 @@ export async function opened(
 ) {
   const fake = createFakeSource({ objects })
   fake.insert(CLIENT, { ref: OWNER, title: "Acme" })
+  fake.insert(CLIENT, { ref: SECOND_OWNER, title: "Bolt & Co" })
   const { runtime } = createTestRuntime({
     fake,
     catalog,

@@ -25,10 +25,12 @@ import {
 } from "../table-settings/live-conditions"
 import {
   ConditionValue,
+  hasItems,
   isDay,
   isTypedIn,
   KIND_LABELS,
 } from "./condition-draft"
+import { ConditionList } from "./condition-list"
 import { ConditionText } from "./condition-text"
 
 interface FieldProps {
@@ -282,12 +284,20 @@ function PressedField(props: FieldProps): ReactElement {
         createElement(
           "div",
           { className: "simetra-screen-field__editor" },
-          createElement(ConditionValue, {
-            key: editorsKey(line),
-            ...{ column, title, rowScope, hinted: true, keepsTyped: true },
-            ...editorOf(live, line),
-            reason: refusal === undefined ? undefined : { id },
-          }),
+          hasItems(kind)
+            ? createElement(ConditionList, {
+                key: editorsKey(line),
+                ...{ column, title, rowScope, isOpen },
+                items: line.draft.items,
+                change: (items) => live.change(name, { items }),
+                reasonId: refusal === undefined ? undefined : id,
+              })
+            : createElement(ConditionValue, {
+                key: editorsKey(line),
+                ...{ column, title, rowScope, hinted: true },
+                ...editorOf(live, line),
+                reason: refusal === undefined ? undefined : { id },
+              }),
           isOpen && words !== null
             ? createElement(
                 "div",
