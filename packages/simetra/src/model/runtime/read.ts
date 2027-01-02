@@ -390,14 +390,14 @@ const groupBySchema = z
 
 // Одне визначення на всі форми, як у джерела регістра: з `id` схема входу
 // інструмента несе посилання раз, у `$defs`.
-const readTargetSchema = metadataRefSchema.meta({
-  id: "ReadTarget",
-  description: "The object or register to read, by kind and logical name.",
+const readRefSchema = metadataRefSchema.meta({
+  id: "ReadRef",
+  description: "An object or a register by kind and logical name.",
 })
 
 const cardQuerySchema = z
   .strictObject({
-    object: readTargetSchema,
+    object: readRefSchema,
     id: z.guid(),
     /** `true` — every section; otherwise the named ones. */
     tabularSections: z.union([z.literal(true), uniqueNames()]).optional(),
@@ -410,7 +410,7 @@ const cardQuerySchema = z
 
 const ownerLinesQuerySchema = z
   .strictObject({
-    object: readTargetSchema,
+    object: readRefSchema,
     tabularSection: z.string(),
     owner: z.guid(),
   })
@@ -421,7 +421,7 @@ const ownerLinesQuerySchema = z
 
 const valuesQuerySchema = z
   .strictObject({
-    object: readTargetSchema,
+    object: readRefSchema,
     keys: z
       .array(z.guid())
       .min(1)
@@ -611,7 +611,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
 
 // Одне визначення на три форми: з `id` схема входу інструмента несе джерело раз,
 // у `$defs`, а не в кожній формі регістра.
-const logicalSourceSchema = registerSourceSchema(readTargetSchema).meta({
+const logicalSourceSchema = registerSourceSchema(readRefSchema).meta({
   id: "RegisterSource",
 })
 
@@ -724,7 +724,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
   const { plain: filter, object: objectFilter } = filterSchemasOf(limits.in)
   const listQuerySchema = z
     .strictObject({
-      object: readTargetSchema,
+      object: readRefSchema,
       where: objectFilter.optional(),
       orderBy: orderBySchema.optional(),
       offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
@@ -737,7 +737,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const countQuerySchema = z
     .strictObject({
-      object: readTargetSchema,
+      object: readRefSchema,
       where: objectFilter.optional(),
       count: z.literal(true),
     })
@@ -746,7 +746,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const groupsQuerySchema = z
     .strictObject({
-      object: readTargetSchema,
+      object: readRefSchema,
       where: filter.optional(),
       groupBy: groupBySchema,
       sum: uniqueNames(SUM_MAX).optional(),
@@ -757,7 +757,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const sectionListQuerySchema = z
     .strictObject({
-      object: readTargetSchema,
+      object: readRefSchema,
       tabularSection: z.string(),
       where: filter.optional(),
       orderBy: orderBySchema.optional(),
@@ -770,7 +770,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const sectionCountQuerySchema = z
     .strictObject({
-      object: readTargetSchema,
+      object: readRefSchema,
       tabularSection: z.string(),
       where: filter.optional(),
       count: z.literal(true),
@@ -781,7 +781,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const registerPageQuerySchema = z
     .strictObject({
-      register: readTargetSchema,
+      register: readRefSchema,
       source: logicalSourceSchema,
       where: filter.optional(),
       orderBy: orderBySchema.optional(),
@@ -791,7 +791,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     .meta({ description: "A page of a register `source`." })
   const registerCountQuerySchema = z
     .strictObject({
-      register: readTargetSchema,
+      register: readRefSchema,
       source: logicalSourceSchema,
       where: filter.optional(),
       count: z.literal(true),
@@ -801,7 +801,7 @@ export function readQuerySchemaOf(limits: ReadLimits) {
     })
   const registerGroupsQuerySchema = z
     .strictObject({
-      register: readTargetSchema,
+      register: readRefSchema,
       source: logicalSourceSchema,
       where: filter.optional(),
       groupBy: groupBySchema,
