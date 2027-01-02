@@ -4,6 +4,7 @@ import {
   READ_FOREIGN_FIELDS_MAX,
   columnsOf,
   foreignFields,
+  isPathName,
   isTableOpenToGuest,
   jsonbBuildObject,
   listField,
@@ -125,7 +126,7 @@ export function foreignColumns(
       ...(where === undefined ? {} : { where }),
     },
     // Ім'я без крапки — просто невідомий реквізит: його відхилить сам запит.
-    (name) => !own.has(name) && name.includes(".")
+    (name) => !own.has(name) && isPathName(name)
   )
   const joins = referenceJoins()
   const prefix = freePrefix(object)

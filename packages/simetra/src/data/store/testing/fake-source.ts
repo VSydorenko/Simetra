@@ -50,6 +50,7 @@ import {
   fieldOrderable,
   filterCollator,
   foreignFields,
+  isPathName,
   HIDDEN_VALUE,
   keyColumnAttribute,
   listField,
@@ -770,7 +771,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         ...(orderBy === undefined ? {} : { orderBy }),
         ...(where === undefined ? {} : { where }),
       },
-      (name) => name.includes(".")
+      isPathName
     )
     for (const [name, path] of named) {
       const field = listField(entry, name, "logical", [...index.byId.values()])
