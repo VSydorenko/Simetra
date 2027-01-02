@@ -1,6 +1,7 @@
 import {
   reportFields,
   standardElementId,
+  conditionKinds,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
@@ -13,7 +14,6 @@ import {
   searchFields,
   type FieldChoiceOptions,
 } from "../field-choice"
-import { conditionKinds } from "../../../list/list-address"
 
 const REPORT = "00000000-0000-4000-8000-000000000001"
 const REGISTER = "00000000-0000-4000-8000-000000000002"

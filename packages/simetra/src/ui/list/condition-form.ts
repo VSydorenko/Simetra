@@ -5,7 +5,7 @@ import {
   type FormEvent,
   type ReactElement,
 } from "react"
-import type { CommandError } from "simetra/model"
+import type { CommandError, ConditionKind } from "simetra/model"
 import { useTimeZone } from "../catalog"
 import type { FieldColumn } from "../fields"
 import type { RowScope } from "../fields/ref-search"
@@ -23,11 +23,7 @@ import {
   withRefusal,
   type ConditionDraft,
 } from "./condition-draft"
-import {
-  conditionKind,
-  type ConditionKind,
-  type ListCondition,
-} from "./list-address"
+import { conditionKind, type ListCondition } from "./list-address"
 
 export interface ConditionFormProps {
   /** The column of the condition. */

@@ -1,18 +1,18 @@
 import {
   CommandFailure,
   compileFilter,
+  conditionKinds,
+  fieldKind,
   fieldInfoOfColumns,
   fieldOrderable,
   filterCollator,
-  filterOperatorAllowed,
   filterFitsPages,
   isDate,
   isPathName,
   isPlainObject,
   zonedDayStart,
-  type CatalogEntryAttribute,
+  type ConditionKind,
   type Filter,
-  type FilterOperator,
   type OrderBy,
 } from "simetra/model"
 import type { FieldColumn } from "../fields/columns"
@@ -20,7 +20,6 @@ import {
   searchConditions,
   type SearchFields,
 } from "../fields/search-conditions"
-import { fieldKind, type FieldKind } from "simetra/ui/model"
 
 /*
  * Адреса списку ↔ запит читання (спека моделі інтерфейсу §5.5): чисті функції
@@ -58,9 +57,6 @@ export type ListCondition =
   | { readonly from?: unknown; readonly to?: unknown }
   | { readonly empty: true }
 
-export type ConditionKind =
-  "contains" | "starts" | "eq" | "in" | "except" | "range" | "empty"
-
 export interface ListSort {
   readonly attribute: string
   readonly direction: "asc" | "desc"
@@ -79,42 +75,6 @@ export interface ListAddress extends ListSelection {
   readonly orderBy?: OrderBy
   /** Names from the address that are not in force: unknown ones too. */
   readonly dropped: readonly string[]
-}
-
-const NEEDS: Record<ConditionKind, readonly FilterOperator[]> = {
-  contains: ["contains"],
-  starts: ["startsWith"],
-  eq: ["eq"],
-  in: ["in"],
-  except: ["in", "isNull"],
-  range: ["gte", "lte"],
-  empty: ["isNull"],
-}
-
-/** Види умови, які мають сенс для поля; дозвіл дає таблиця операторів T0. */
-const SUITED: Partial<Record<FieldKind, readonly ConditionKind[]>> = {
-  text: ["contains", "starts", "eq"],
-  longText: ["contains", "starts", "eq"],
-  integer: ["range", "eq"],
-  decimal: ["range", "eq"],
-  date: ["range", "eq"],
-  dateTime: ["range"],
-  boolean: ["eq"],
-  enum: ["in", "except"],
-  object: ["in", "except"],
-}
-
-/** The kinds of condition a column takes, the usual one first. */
-export function conditionKinds(
-  attribute: CatalogEntryAttribute
-): ConditionKind[] {
-  const kinds: ConditionKind[] = [
-    ...(SUITED[fieldKind(attribute)] ?? []),
-    ...(attribute.notNull === true ? [] : ["empty" as const]),
-  ]
-  return kinds.filter((kind) =>
-    NEEDS[kind].every((op) => filterOperatorAllowed(attribute, op))
-  )
 }
 
 export function conditionKind(condition: ListCondition): ConditionKind {

@@ -22,6 +22,8 @@ export {
   type ReportSettingsRefusal,
 } from "./report-judge"
 export * from "./filter-operators"
+export * from "./field-kind"
+export * from "./condition-kinds"
 export * from "./filter-evaluator"
 export {
   foreignFields,

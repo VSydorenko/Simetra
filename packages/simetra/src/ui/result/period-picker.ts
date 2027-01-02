@@ -17,7 +17,7 @@ import {
 import { useTimeZone } from "../catalog"
 import { DateField } from "../fields/date-time"
 import { inputRefusalText, type InputReason } from "../fields/input-refusal"
-import { valueText } from "simetra/ui/model"
+import { valueText, type MessageKey } from "simetra/ui/model"
 import { useTextOptions, useTexts } from "../messages"
 import { Field, labelIdOf, type FieldControl } from "../primitives/field"
 import { Select } from "../primitives/select"
@@ -36,8 +36,11 @@ export interface PeriodPickerProps {
   /** A date is given when the field is left or on Enter, never on a key. */
   onChange(value: PeriodSelection): void
   readonly disabled?: boolean
-  /** `false` while the dates in the fields are not given out: unfinished or reversed. */
-  onReady?(ready: boolean): void
+  /**
+   * `false` while the dates in the fields are not given out: unfinished or
+   * reversed, and `why` says which, once it is known.
+   */
+  onReady?(ready: boolean, why?: MessageKey): void
 }
 
 type Bound = "from" | "to"
@@ -179,16 +182,23 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
   }
 
   const ready = !dates || !draft.touched
+  const refusalOf = (name: Bound) => {
+    const reason = draft.unfinished[name]
+    return reason === undefined
+      ? undefined
+      : inputRefusalText({ code: "command.invalid", reason })
+  }
+  const why = ready
+    ? undefined
+    : reversed
+      ? "value.periodReversed"
+      : (refusalOf("from") ?? refusalOf("to"))
   const { onReady } = props
-  useLayoutEffect(() => onReady?.(ready), [onReady, ready])
+  useLayoutEffect(() => onReady?.(ready, why), [onReady, ready, why])
 
   const errorId = `${id}-error`
   const bound = (name: Bound) => {
-    const reason = draft.unfinished[name]
-    const refusal =
-      reason === undefined
-        ? undefined
-        : inputRefusalText({ code: "command.invalid", reason })
+    const refusal = refusalOf(name)
     return createElement(Field, {
       key: name,
       label: message(BOUND_LABELS[name]),

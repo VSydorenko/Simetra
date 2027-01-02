@@ -257,6 +257,13 @@ export function resolveList(
   }
 }
 
+/** Чи місце вже визначило значення цього реквізиту в кожному рядку. */
+const isNarrowed = (where: Filter | undefined, name: string): boolean =>
+  where !== undefined &&
+  ("and" in where
+    ? where.and.some((one) => isNarrowed(one, name))
+    : "attribute" in where && where.attribute === name && where.op === "eq")
+
 /** The one folder the conditions narrow the list to. */
 function folderOf(
   entry: CatalogEntry,
@@ -914,6 +921,9 @@ function ListScreen(
         edit: chosen.edit,
         look: chosen.look,
         problem: chosen.problem,
+        fields: chosen.fields,
+        // Поле, яке вже звузило місце списку, лише суперечило б йому.
+        isFixed: ({ name }) => isNarrowed(props.where, name),
         name: objectTitle,
         reasonId,
         onFitColumns: () => fit.current?.(),

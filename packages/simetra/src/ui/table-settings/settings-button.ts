@@ -1,6 +1,7 @@
 import { SlidersHorizontal } from "lucide-react"
 import {
   createElement,
+  Fragment,
   useEffect,
   useId,
   useRef,
@@ -76,6 +77,8 @@ export interface TableSettings {
    */
   button: ReactElement | null
   opened: OpenedSettings | undefined
+  /** The conditions of the table, edited over it or in the window. */
+  live: LiveConditions
   /**
    * The mark of a button of these settings, as `data-settings-of`: the first of
    * them gets the focus when what has opened the window is gone.
@@ -105,6 +108,7 @@ export function useTableSettings(props: TableSettingsProps): TableSettings {
   const mayOpen = edit !== undefined || filter !== undefined
   const held = useOpenSettings(table)
   const opened = mayOpen ? held : undefined
+  const live = useLiveConditions(filter, opened !== undefined)
   // Вікну вже нічого показати: само воно не повернеться, коли вибір оживе.
   useEffect(() => {
     if (!mayOpen) closeTableSettings(table)
@@ -122,14 +126,13 @@ export function useTableSettings(props: TableSettingsProps): TableSettings {
   useInSettingsPlace(
     windowProps === undefined
       ? null
-      : filter === undefined
-        ? // Інша таблиця — інше вікно: пошук і фокус попередньої їй не належать.
-          createElement(TableWindow, { key: id, ...windowProps })
-        : createElement(FilteredWindow, { key: id, ...windowProps, filter })
+      : // Інша таблиця — інше вікно: пошук і фокус попередньої їй не належать.
+        createElement(TableWindow, { key: id, ...windowProps, live })
   )
   const isOn = opened !== undefined && opened.section !== "filter"
   return {
     opened,
+    live,
     mark: id,
     button:
       choice === undefined || isDenied
@@ -177,16 +180,8 @@ interface TableWindowProps extends TableSettingsProps {
   isHidden(this: void): boolean
 }
 
-/** {@link TableWindow} with the conditions: they live as long as the window. */
-function FilteredWindow(
-  props: TableWindowProps & { filter: FilterOfTable }
-): ReactElement {
-  const live = useLiveConditions(props.filter)
-  return createElement(TableWindow, { ...props, live })
-}
-
 function TableWindow(
-  props: TableWindowProps & { live?: LiveConditions }
+  props: TableWindowProps & { live: LiveConditions }
 ): ReactElement {
   const { table, choice, filter, live, edit, area, opened, isHidden } = props
   const { message } = useTexts()
@@ -251,7 +246,7 @@ function TableWindow(
         }),
       }
     )
-  if (filter !== undefined && live !== undefined)
+  if (filter !== undefined)
     sections.splice(1, 0, {
       id: "filter",
       title: message("action.filter"),
@@ -267,16 +262,42 @@ function TableWindow(
       content: createElement(FilterSection, {
         ...{ columns: filter.columns, known: filter.known },
         ...{ titleOf: filter.titleOf, rowScope: filter.rowScope },
+        ...{ fields: filter.fields, allFields: filter.allFields },
+        mayHaveField: filter.mayHaveField,
+        screen: edit?.screen && { ...edit.screen, save: edit.save },
         ...{ live, area, hasHeader },
       }),
-      about: null,
+      about:
+        edit?.screen?.isChanged === true ? about("filter.usualNote") : null,
       actions: createElement(
-        Button,
-        {
-          ...{ variant: "ghost", "data-action": "reset-conditions" },
-          onClick: live.reset,
-        },
-        message("action.resetFilter")
+        Fragment,
+        null,
+        createElement(
+          Button,
+          {
+            ...{ variant: "ghost", "data-action": "reset-conditions" },
+            onClick: live.reset,
+          },
+          message("action.resetFilter")
+        ),
+        edit?.screen?.isChanged === true
+          ? createElement(
+              Button,
+              {
+                ...{ variant: "ghost", "data-action": "usual-fields" },
+                onClick() {
+                  // Кнопка зникає: міняти більше нічого.
+                  root.current
+                    ?.querySelector<HTMLElement>(
+                      '[data-action="reset-conditions"]'
+                    )
+                    ?.focus()
+                  edit.screen?.reset()
+                },
+              },
+              message("columns.usual")
+            )
+          : null
       ),
     })
   return createElement(SettingsWindow, {

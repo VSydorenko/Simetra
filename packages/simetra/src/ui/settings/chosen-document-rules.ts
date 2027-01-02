@@ -194,7 +194,10 @@ export function chosenActions<K extends DocumentKind>(
         case "reading":
           return { ok: false, error: NOT_READ }
         case "unreadable":
-        // Поверх нечитаного не пишемо: новий документ новіший, тож діє він.
+          // Новий документ був би новіший за чинний і сховав би вибір, який
+          // записала новіша збірка. Пошкоджений нічого не каже: його заміняє
+          // новий, а поверх нього самого не пишемо.
+          if (opened.reason === "format-unknown") return NEWER_FORMAT
       }
     }
     const created = await create(body)
@@ -217,12 +220,31 @@ export function chosenActions<K extends DocumentKind>(
     )
   }
 
+  /** Why these documents may not be taken out; `undefined` — they may. */
+  // Тіл перелік не має, тож кожен відкриваємо — раніше, ніж знімемо хоч один із
+  // переліку. Побачений документ `clear` на цю мить уже міг зняти: відмова його
+  // не вертає. Без відповіді теж не знімаємо: це міг бути новіший.
+  async function keptFromClearing(
+    items: readonly DocumentItem[]
+  ): Promise<ChosenAnswer | undefined> {
+    for (const { id } of items) {
+      const opened = await open(id)
+      if (opened.state === "failed") return { ok: false, error: opened.error }
+      if (opened.state === "reading") return { ok: false, error: NOT_READ }
+      if (opened.state === "unreadable" && opened.reason === "format-unknown")
+        return NEWER_FORMAT
+    }
+    return undefined
+  }
+
   async function clearAll(): Promise<ChosenAnswer> {
     for (;;) {
       const fresh = await list()
       if ("error" in fresh) return { ok: false, error: fresh.error }
       const [current, ...others] = fresh.items
       if (current === undefined) return { ok: true }
+      const refused = await keptFromClearing(fresh.items)
+      if (refused !== undefined) return refused
       // Чинний — останнім: інакше збій посередині мовчки повернув би старіший
       // вибір. Поки є ще документи, він чекає наступного переліку.
       const last = fresh.atEnd || others.length === 0
@@ -262,6 +284,9 @@ export function chosenActions<K extends DocumentKind>(
       }),
   }
 }
+
+/** Вибір записала новіша збірка: допомагає лише оновлена сторінка. */
+const NEWER_FORMAT: ChosenAnswer = { ok: false, error: STALE_CLIENT }
 
 const answerOf = (result: ChosenAnswer): ChosenAnswer =>
   result.ok ? { ok: true } : { ok: false, error: result.error }

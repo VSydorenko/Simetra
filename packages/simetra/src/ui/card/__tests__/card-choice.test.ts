@@ -8,7 +8,11 @@ import {
   type ReactNode,
 } from "react"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import type { CatalogEntry, CatalogEntrySection } from "simetra/model"
+import type {
+  CatalogEntry,
+  CatalogEntrySection,
+  DocumentBody,
+} from "simetra/model"
 import {
   key,
   readsOf,
@@ -24,6 +28,7 @@ import { namedColumns } from "../../fields"
 import type { ListChoice } from "../../list/list-choice"
 import type { OfferedColumns } from "../../list/list-columns"
 import type { LookChoice } from "../../list/table-look"
+import { en } from "../../model/messages"
 import { OBJECT } from "../../settings/__tests__/documents.support"
 import { drivenChoice } from "../../settings/__tests__/driven-choice.support"
 import { fillColumns } from "../../settings/__tests__/port.support"
@@ -298,6 +303,17 @@ describe("the choice of a card", () => {
     expect(written.slice(1)).toStrictEqual([
       kept({ [LINES.id]: { columns, widths: { [C]: 200 } } }),
     ])
+  })
+
+  it("a newer build has written its choice meanwhile: the change stays, and the person is told to reload", async () => {
+    const o = await mount(kept({ [LINES.id]: { columns: [A] } }))
+    const newer = { ...kept({ [LINES.id]: { columns: [C] } }), format: 9 }
+    o.fake.edit(OBJECT, key(500), { body: newer as unknown as DocumentBody })
+    await o.doing(() => o.lines().setWidths({ [A]: 300 }, "now"))
+    await flush()
+    expect(o.lines().widths).toEqual({ [A]: 300 })
+    expect(document.body.textContent).toContain(en["outcome.staleClient"])
+    expect(o.stored()).toEqual([newer])
   })
 
   it("a choice of format 1 is read whole, and the first save writes format 2", async () => {

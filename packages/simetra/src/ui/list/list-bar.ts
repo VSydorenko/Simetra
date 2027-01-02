@@ -21,6 +21,7 @@ import {
 } from "./list-address"
 import type { ListChoice } from "./list-choice"
 import { OrderLabel } from "./order-label"
+import type { ScreenField } from "./screen-choice"
 import { directionOf, nextSort } from "./sort-button"
 
 /** The address of a list and its changes. */
@@ -110,6 +111,10 @@ export interface ListBarProps {
   /** The look of the table under the bar. */
   look: ListChoice["look"]
   problem: ListChoice["problem"]
+  /** The fields the person chose; `undefined` — the choice is still being read. */
+  fields: readonly ScreenField[] | undefined
+  /** The place of the list has given this column its value: it has no field here. */
+  isFixed?: ((this: void, column: FieldColumn) => boolean) | undefined
   /** What the table is called in its settings. */
   name: string
   /** The id of the text that tells why the choice cannot be changed. */
@@ -128,6 +133,8 @@ export interface ListBarProps {
 export function ListBar(props: ListBarProps): ReactElement {
   const { known, available, shown, titleOf, address, order, store } = props
   const { go, read, onFilter, onSort } = props.change
+  const isFree = (column: FieldColumn) => props.isFixed?.(column) !== true
+  const fields = props.fields?.filter(({ column }) => isFree(column))
   const ordered = known.find(({ name }) => name === order[0]?.attribute)
   const settings = useTableSettings({
     table: props.grid,
@@ -156,6 +163,9 @@ export function ListBar(props: ListBarProps): ReactElement {
           how
         )?.then((settled) => read(settled).filter),
       entry: props.entry,
+      fields,
+      allFields: props.fields,
+      mayHaveField: isFree,
     },
     area: () =>
       props.grid.current?.querySelector<HTMLElement>(
@@ -175,6 +185,9 @@ export function ListBar(props: ListBarProps): ReactElement {
     filter: address.filter,
     rowScope: props.rowScope,
     onFilter,
+    fields,
+    live: settings.live,
+    isInWindow: settings.opened !== undefined,
     isOpen: settings.opened?.section === "filter",
     mark: settings.mark,
     onOpen: (label) =>

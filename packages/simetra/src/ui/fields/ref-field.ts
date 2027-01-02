@@ -12,11 +12,15 @@ import {
 import {
   useCan,
   useRow,
-  useRows,
+  useRowsEach,
   type CanAnswer,
   type UseRowsInput,
 } from "simetra/data/react"
-import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
+import {
+  pickableTarget,
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+} from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
@@ -45,7 +49,6 @@ import {
   type OpenedWindows,
 } from "./ref-windows"
 import {
-  pickableTarget,
   refQuery,
   refRowTest,
   sharedScope,
@@ -258,10 +261,7 @@ export function useRefLabel(
 } {
   const object = `${entry.kind}.${entry.name}`
   const key = typeof value === "string" && value !== "" ? value : null
-  // Скоуп рядка уточнює право лише там, де ціль ним і звужено.
-  const right = useCan("read", object, {
-    scope: sharedScope(attribute, entry, rowScope),
-  })
+  const right = useTargetRight(entry, attribute, rowScope)
   const readable = right === "allowed" || right === "server-decides"
   // Підпис — лише з живого рядка: власної копії поле не тримає, бо вона
   // пережила б втрату доступу.
@@ -284,36 +284,91 @@ export function useRefLabel(
   return { key, title, isWords, right }
 }
 
-interface MatchesProps {
+export interface RefMatchesProps {
   attribute: CatalogEntryAttribute
   entry: CatalogEntry
   rowScope: RowScope | null | undefined
-  record: EditedRecord | undefined
+  /** The record the field fills; a condition has none. */
+  record?: EditedRecord | undefined
+  text: string
+  /** The right to read the target. */
+  right: CanAnswer
+  /** The list is not seen now: nothing is read. */
+  isPaused?: boolean
+  /** More matches can be reached by the actions of the list. */
+  actions?: boolean
+  children(this: void, found: RefFound): ReactNode
+}
+
+/** What the search of a reference has found for the text. */
+export interface RefFound {
+  /** `index` — the place of the match in what was read: it does not move. */
+  readonly rows: readonly {
+    readonly key: string
+    readonly label: string
+    /** By which field it is found, when the name does not say it. */
+    readonly note: string | undefined
+    readonly index: number
+  }[]
+  /** How many places were read, those of the rows that are not offered too. */
+  readonly places: number
+  /** What the list says about itself. */
+  readonly said: MessageKey | undefined
+  /** Reads again what could not be read; `undefined` — nothing has failed. */
+  readonly retry: (() => void) | undefined
+  /** The target has no list to search in now: {@link said} tells why. */
+  readonly isClosed: boolean
+}
+
+/**
+ * The matches of a typed text in the target of a reference: the one search of
+ * every list a reference is chosen from. It reads while it is rendered.
+ */
+export function RefMatches(props: RefMatchesProps): ReactNode {
+  const { attribute, entry, rowScope, record, right } = props
+  const found = (base: OpenQuery | undefined, closed?: MessageKey) =>
+    // Той самий елемент для кожної відповіді права: рядок пошуку довкола збігів
+    // фокуса не губить.
+    createElement(Found, { ...props, base, closed })
+  if (props.isPaused === true) return found(undefined)
+  if (right === "denied") return found(undefined, "ref.denied")
+  if (right === "awaiting-snapshot") return found(undefined, "state.loading")
+  const base = refQuery(attribute, entry, rowScope, "", record)
+  return base.state === "query"
+    ? found(base)
+    : found(undefined, "ref.unknownScope")
+}
+
+type OpenQuery = Extract<RefQuery, { state: "query" }>
+
+/** The right to read the target of a reference, where a row narrows it too. */
+export const useTargetRight = (
+  entry: CatalogEntry,
+  attribute: CatalogEntryAttribute,
+  rowScope: RowScope | null | undefined
+): CanAnswer =>
+  // Скоуп рядка уточнює право лише там, де ціль ним і звужено.
+  useCan("read", `${entry.kind}.${entry.name}`, {
+    scope: sharedScope(attribute, entry, rowScope),
+  })
+
+interface MatchesProps extends Omit<RefMatchesProps, "children" | "actions"> {
   /** Whether the list ends with the actions that open the windows. */
   actions: boolean
-  text: string
   /** The input of the field: the focus returns there from the list. */
   input: RefObject<HTMLInputElement | null>
   /** What `Enter` in the input does while the matches could not be read. */
   retry: RefObject<(() => void) | null>
 }
 
-function Matches({
-  right,
-  ...props
-}: MatchesProps & { right: CanAnswer }): ReactElement {
-  const said = (key: MessageKey) =>
-    createElement(ComboboxStatus, null, createElement(Said, { said: key }))
-  if (right === "denied") return said("ref.denied")
-  if (right === "awaiting-snapshot") return said("state.loading")
-  const { attribute, entry, rowScope, record } = props
-  const base = refQuery(attribute, entry, rowScope, "", record)
-  return base.state === "query"
-    ? createElement(Found, { ...props, base })
-    : said("ref.unknownScope")
-}
+const Matches = ({ input, retry, ...props }: MatchesProps): ReactElement =>
+  createElement(RefMatches, {
+    ...props,
+    children: (found) =>
+      createElement(MatchList, { ...props, input, retry, found }),
+  })
 
-function Said(props: { said: MessageKey }) {
+export function Said(props: { said: MessageKey }) {
   return useTexts().message(props.said)
 }
 
@@ -324,12 +379,14 @@ function Found({
   record,
   actions,
   text: typed,
-  input,
-  retry,
   base,
-}: MatchesProps & {
-  base: Extract<RefQuery, { state: "query" }>
-}): ReactElement {
+  closed,
+  children,
+}: RefMatchesProps & {
+  /** `undefined` — nothing is read, and {@link closed} tells why. */
+  base: OpenQuery | undefined
+  closed: MessageKey | undefined
+}): ReactNode {
   const text = typed.trim()
   const foundByText = useFoundByText()(entry, text)
   const titleOfRow = useRefTitle()
@@ -337,13 +394,11 @@ function Found({
   const [sent, setSent] = useState("")
   const judged = refQuery(attribute, entry, rowScope, text, record)
   const asked = refQuery(attribute, entry, rowScope, sent, record)
-  const {
-    where,
-    rest,
-    isPart: isShort,
-    orderBy,
-  } = asked.state === "query" ? asked : base
-  const reading = (one: typeof where): UseRowsInput => ({
+  const query = base && (asked.state === "query" ? asked : base)
+  const reading = (
+    { orderBy }: OpenQuery,
+    one: OpenQuery["where"]
+  ): UseRowsInput => ({
     object: `${entry.kind}.${entry.name}`,
     ...(one === undefined ? {} : { where: one }),
     orderBy,
@@ -352,7 +407,7 @@ function Found({
     // На один більше за показані: край вигляду тоді каже, чи є ще збіги.
     pageSize: MATCHES_MAX + 1,
   })
-  const first = useRows(reading(where))
+  const [first] = useRowsEach(query ? [reading(query, query.where)] : [])
   // Тексту, якого база не зберігає, не шлемо: вигляд лишається чинним.
   const next = judged.state === "query" ? text : sent
   useEffect(() => {
@@ -366,11 +421,19 @@ function Found({
   const sending = judged.state === "query" && sent !== text
   // Скан — лише коли збігів за індексом менше, ніж показуємо, і лише за
   // чинним текстом.
+  const rest = query?.rest
   const isScanned =
-    rest !== undefined && first.atEnd !== false && judged.state === "query"
+    rest !== undefined && first?.atEnd !== false && judged.state === "query"
   const scans = useScans(
-    isScanned && !sending && isAnswered(first) ? [reading(rest)] : []
+    query && first && isScanned && !sending && isAnswered(first)
+      ? [reading(query, rest)]
+      : []
   )
+  if (query === undefined || first === undefined)
+    return children({
+      ...{ rows: [], places: 0, said: closed },
+      ...{ retry: undefined, isClosed: true },
+    })
   const scan = scans?.[0]
   const result = joinMatches(first, isScanned ? scan : "needless")
   // Складу вигляду поле не довіряє: рядок, що вийшов із фільтра, стоїть у
@@ -390,7 +453,7 @@ function Found({
   // Прочитане могло відсіятися все: «нічого немає» тоді було б неправдою.
   const isPart =
     result.status === "ready" &&
-    (result.isCut || isShort === true || result.rows.length > MATCHES_MAX)
+    (result.isCut || query.isPart === true || result.rows.length > MATCHES_MAX)
   const part = actions ? "ref.partOrPick" : "ref.part"
   let said: MessageKey | undefined
   if (first.status === "purged") said = "state.purged"
@@ -402,56 +465,71 @@ function Found({
   else if (rows.length > 0) said = isPart ? part : undefined
   else said = isPart ? part : "ref.noMatches"
 
-  const failed = said === "ref.failed"
   const { refresh } = first.status === "error" || !scan ? first : scan
+  return children({
+    rows: rows.map(({ row, index }) => ({
+      ...{ key: row.key, index },
+      label: titleOfRow(row, entry) ?? "",
+      note: foundByText(row),
+    })),
+    places: places.length,
+    said,
+    retry: said === "ref.failed" ? refresh : undefined,
+    isClosed: false,
+  })
+}
+
+/** The matches as the list of a combobox. */
+function MatchList(props: MatchesProps & { found: RefFound }): ReactElement {
+  const { attribute, entry, rowScope, actions, input, found } = props
+  const { said, retry: again } = found
+  const { retry } = props
   useEffect(() => {
-    if (!failed) return
-    retry.current = refresh
+    if (again === undefined) return
+    retry.current = again
     return () => {
       retry.current = null
     }
-  }, [failed, refresh, retry])
-
+  }, [again, retry])
+  const status = createElement(
+    ComboboxStatus,
+    null,
+    said === undefined ? null : createElement(Said, { said }),
+    again === undefined
+      ? null
+      : createElement(Retry, {
+          retry: () => {
+            // Кнопка зникає разом зі збоєм, і фокус упав би на `body`.
+            input.current?.focus()
+            again()
+          },
+        })
+  )
+  if (found.isClosed) return status
   return createElement(
     Fragment,
     null,
-    createElement(
-      ComboboxStatus,
-      null,
-      said === undefined ? null : createElement(Said, { said }),
-      said === "ref.failed"
-        ? createElement(Retry, {
-            retry: () => {
-              // Кнопка зникає разом зі збоєм, і фокус упав би на `body`.
-              input.current?.focus()
-              refresh()
-            },
-          })
-        : null
-    ),
+    status,
     createElement(
       ComboboxList,
       {
-        items: rows.map(({ row, index }) => ({
-          index,
-          value: row.key,
-          label: titleOfRow(row, entry) ?? "",
-          note: foundByText(row),
+        items: found.rows.map(({ key, label, note, index }) => ({
+          ...{ value: key, label, note, index },
         })),
       },
       // Не раніше за відповідь: збіги, що стали над діями, зсунули б їх, і
       // натиск на дію вибрав би чужий рядок.
       actions && said !== "state.loading"
         ? createElement(RefActions, {
-            ...{ attribute, entry, rowScope, text },
-            from: places.length,
+            ...{ attribute, entry, rowScope, text: props.text.trim() },
+            from: found.places,
           })
         : null
     )
   )
 }
 
-function Retry(props: { retry: () => void }) {
+export function Retry(props: { retry: () => void }) {
   const { message } = useTexts()
   return createElement(
     Button,

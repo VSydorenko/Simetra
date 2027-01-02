@@ -27,6 +27,8 @@ export function ChoiceNotice({
     return null
   const action = (label: string, onClick: () => void) =>
     createElement(Button, { onClick }, label)
+  const reload = () =>
+    action(message("action.reloadPage"), () => window.location.reload())
   const retry = (run: (() => void) | undefined) =>
     run === undefined ? null : action(message("action.retry"), run)
   const [text, actions] = (() => {
@@ -39,7 +41,7 @@ export function ChoiceNotice({
       case "format-unknown":
         return [
           createElement(UnreadableText, { reason: "format-unknown" }),
-          action(message("action.reloadPage"), () => window.location.reload()),
+          reload(),
         ]
       case "not-read":
         return [
@@ -53,7 +55,10 @@ export function ChoiceNotice({
             " ",
             createElement(RefusalText, { key: "why", error: problem.error }),
           ],
-          retry(problem.retry),
+          // Поверх новішого формату стара вкладка не запише й удруге.
+          problem.error.code === "command.stale-client"
+            ? reload()
+            : retry(problem.retry),
         ]
     }
   })()

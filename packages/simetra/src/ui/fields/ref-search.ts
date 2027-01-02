@@ -4,12 +4,12 @@ import {
   fieldInfoOf,
   filterCollator,
   filterFitsPages,
-  filterOperatorAllowed,
+  foundByTyping,
+  presentationOf,
   scopeFieldOf,
   standardAttribute,
   type CatalogEntry,
   type CatalogEntryAttribute,
-  type CatalogIndex,
   type Filter,
   type OrderBy,
 } from "simetra/model"
@@ -64,35 +64,6 @@ export interface EditedRecord {
   readonly values: Readonly<Record<string, unknown>>
   /** For a line: the working values of the header of its record. */
   readonly header?: Readonly<Record<string, unknown>> | undefined
-}
-
-const presentationOf = (
-  target: CatalogEntry
-): CatalogEntryAttribute | undefined =>
-  target.attributes.find((a) => a.name === target.presentation?.attribute)
-
-/**
- * The target of a reference that can be picked by typing; `undefined` when the
- * field only shows it: a reference without a single object target, a target
- * outside the catalog or one without a text presentation.
- */
-export function pickableTarget(
-  attribute: CatalogEntryAttribute,
-  catalog: CatalogIndex
-): CatalogEntry | undefined {
-  if (attribute.ref === undefined) return undefined
-  const target = catalog.byId.get(attribute.ref.object)
-  return target !== undefined && foundByTyping(target) ? target : undefined
-}
-
-/** Whether the rows of `target` have a name that can be searched by a text. */
-export function foundByTyping(target: CatalogEntry): boolean {
-  const shown = presentationOf(target)
-  return (
-    shown !== undefined &&
-    shown.load !== "lazy" &&
-    filterOperatorAllowed(shown, "startsWith")
-  )
 }
 
 /** The reads of one text: `rest` is asked where `where` gives too few rows. */
@@ -521,7 +492,7 @@ export function recordSearch(
 
 /**
  * The reads of the matches of `text` among the rows of `target`, a target
- * {@link pickableTarget} gave for `attribute`: by the rule of its list, the
+ * `pickableTarget` gave for `attribute`: by the rule of its list, the
  * starts of the name and a whole code first. An empty text narrows nothing.
  */
 export function refQuery(

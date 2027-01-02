@@ -66,9 +66,14 @@ import {
   flush,
 } from "../../settings/__tests__/port.support"
 import { LIST_HEIGHT } from "../geometry"
-import { useListChoice, type ListChoice } from "../list-choice"
+import {
+  useListChoice,
+  type ListChoice,
+  type ListScreenChoice,
+} from "../list-choice"
 import { availableColumns, usualColumns } from "../list-columns"
 import { ListHost, listQuery, type ListHostProps } from "../list-host"
+import type { DeclaredField } from "../screen-choice"
 import type { LookChoice } from "../table-look"
 
 /** Вибір колонок людиною: від документа в базі до екрана й назад. */
@@ -96,12 +101,15 @@ afterEach(() => {
 /** Тіло, яке пишемо. */
 const kept = (choice: object) => ({
   kind: "listVariant",
-  format: 3,
+  format: 4,
   ...choice,
 })
 const chosen = (...columns: string[]) => kept({ columns })
-/** Тіло формату 2: без вигляду. */
-const keptBefore = (choice: object) => ({ ...kept(choice), format: 2 })
+/** Тіло старішого формату: 3 — без полів над списком, 2 — ще й без вигляду. */
+const keptBefore = (format: 2 | 3, choice: object) => ({
+  ...kept(choice),
+  format,
+})
 /** Тіло формату 1: самі колонки. */
 const chosenBefore = (...columns: string[]) => ({
   kind: "listVariant",
@@ -368,10 +376,27 @@ describe("the columns a person chose", () => {
     await flush()
     expect(o.headers()).toEqual(["title", "status"])
     expect(o.problem()).toContain(en["columns.notSaved"])
+    expect(o.button(en["action.reloadPage"])).toBeUndefined()
     await act(async () => o.button(en["action.retry"]).click())
     await flush()
     expect(o.stored()).toEqual([chosen(id("title"), id("status"))])
     expect(o.problem()).toBeUndefined()
+  })
+
+  it("a newer build has written its choice meanwhile: the change stays on the screen, and the person is told to reload", async () => {
+    const o = await mount(chosen(id("title"), id("status"), id("subject")))
+    const newer = { ...chosen(id("status")), format: 9 }
+    o.fake.edit(OBJECT, key(500), { body: newer as unknown as DocumentBody })
+    await o.open()
+    await o.toggle("subject")
+    await o.close()
+    await flush()
+    expect(o.headers()).toEqual(["title", "status"])
+    expect(o.problem()).toContain(en["columns.notSaved"])
+    expect(o.problem()).toContain(en["outcome.staleClient"])
+    expect(o.button(en["action.retry"])).toBeUndefined()
+    expect(o.button(en["action.reloadPage"])).toBeDefined()
+    expect(o.stored()).toEqual([newer])
   })
 })
 
@@ -383,16 +408,19 @@ const offered = {
 /** Хук над справжнім документом: ручки, що міняє ширину, хук не знає. */
 async function mountHook(
   body?: unknown,
-  options: Parameters<typeof mount>[1] = {}
+  {
+    declared,
+    ...options
+  }: Parameters<typeof mount>[1] & { declared?: readonly DeclaredField[] } = {}
 ) {
-  const frames: ListChoice[] = []
+  const frames: ListScreenChoice[] = []
   const rights: unknown[] = []
   const Probe = ({
     choice,
   }: {
     choice: ChosenDocumentChoice<"listVariant">
   }) => {
-    frames.push(useListChoice(offered, choice))
+    frames.push(useListChoice(offered, choice, declared))
     rights.push(
       ...useCanEach("create", choice.available ? [{ object: OBJECT }] : [])
     )
@@ -414,7 +442,7 @@ async function mountHook(
     now,
     right: () => rights.at(-1),
     /** Дії одного такту, без кадру між ними. */
-    doing: (action: (choice: ListChoice) => void) =>
+    doing: (action: (choice: ListScreenChoice) => void) =>
       act(async () => action(now())),
     names: () => now().columns?.map(({ name }) => name),
     columnsOf: (...names: string[]) =>
@@ -1011,28 +1039,61 @@ describe("the widths a person set", () => {
     expect(o.stored()).toStrictEqual([kept({ widths: { [id("title")]: 300 } })])
   })
 
-  it.each<[string, object, Record<string, number>]>([
+  it.each<[string, object, Record<string, number>, object?]>([
     ["1", chosenBefore(id("status"), "gone#column", id("title")), {}],
     [
       "2",
-      keptBefore({
+      keptBefore(2, {
         columns: [id("status"), "gone#column", id("title")],
         widths: { [id("status")]: 90, "gone#column": 150 },
       }),
       { [id("status")]: 90, "gone#column": 150 },
     ],
+    [
+      "3",
+      keptBefore(3, {
+        columns: [id("status"), "gone#column", id("title")],
+        widths: { [id("status")]: 90 },
+        look: { lines: true, pinned: false },
+      }),
+      { [id("status")]: 90 },
+      { lines: true, pinned: false },
+    ],
   ])(
-    "a choice of format %s is read whole, and the first save writes format 3",
-    async (_, body, widths) => {
+    "a choice of format %s is read whole, the first save writes format 4, and the next one loses nothing of it",
+    async (_, body, widths, look) => {
       const o = await mountHook(body)
       expect(o.names()).toEqual(["status", "title"])
       expect(o.now().widths).toEqual(widths)
       await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
       await flush()
-      expect(o.stored()).toStrictEqual([
+      const first = {
+        columns: [id("status"), "gone#column", id("title")],
+        widths: { ...widths, [id("title")]: 300 },
+        ...(look && { look }),
+      }
+      expect(o.stored()).toStrictEqual([kept(first)])
+      await o.doing((c) => c.edit!.screen!.show(o.columnsOf("subject")))
+      await o.doing((c) => c.edit!.screen!.setTitle(id("subject"), "About"))
+      await o.doing((c) => c.edit!.save())
+      await flush()
+      const screen = {
+        fields: [id("subject")],
+        titles: { [id("subject")]: "About" },
+      }
+      expect(o.stored()).toStrictEqual([kept({ ...first, screen })])
+      // Новий показ читає записане, а не власні зміни.
+      const again = await mountHook(o.stored()[0])
+      expect(again.names()).toEqual(["status", "title"])
+      expect(again.now().look).toMatchObject(look ?? {})
+      expect(again.now().fields?.map(({ title }) => title)).toEqual(["About"])
+      await again.doing((c) => c.setWidths({ [id("status")]: 100 }, "now"))
+      await flush()
+      expect(again.stored()).toStrictEqual([
         kept({
-          columns: [id("status"), "gone#column", id("title")],
-          widths: { ...widths, [id("title")]: 300 },
+          ...first,
+          widths: { ...first.widths, [id("status")]: 100 },
+          screen,
         }),
       ])
     }
@@ -1229,7 +1290,7 @@ describe("the widths a person set", () => {
   const unreadable = { ...chosen(), extra: 1 }
   it.each<[string, unknown, Parameters<typeof mount>[1], string | undefined]>([
     ["a damaged choice", unreadable, {}, "damaged"],
-    ["a newer format", { ...chosen(), format: 4 }, {}, "format-unknown"],
+    ["a newer format", { ...chosen(), format: 9 }, {}, "format-unknown"],
     ["no right to keep it", undefined, { denied: true }, undefined],
     ["no place to keep it", undefined, { nowhere: true }, undefined],
   ])(
@@ -1310,6 +1371,180 @@ describe("the widths a person set", () => {
     expect(o.stored()).toStrictEqual([
       kept({ widths: { [id("status")]: 200 } }),
     ])
+  })
+})
+
+describe("the fields over a list", () => {
+  beforeAll(() => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(LIST_HEIGHT)
+    return () => height.mockRestore()
+  })
+
+  const declared: readonly DeclaredField[] = [
+    { id: id("status"), kind: "except", title: { en: "State" } },
+    { id: id("title"), kind: "starts" },
+  ]
+  const shown = (o: { now(): ListScreenChoice }) =>
+    o.now().fields?.map(({ column, kind, title }) => [column.name, kind, title])
+  const DECLARED = [
+    ["status", "except", { en: "State" }],
+    ["title", "starts", undefined],
+  ]
+
+  it("are the declared ones until the person chooses; the first change writes the whole order", async () => {
+    const o = await mountHook(undefined, { declared })
+    expect(shown(o)).toEqual(DECLARED)
+    await o.doing((c) => {
+      c.edit!.screen!.show(o.columnsOf("status", "title", "subject"))
+      c.edit!.save()
+    })
+    await flush()
+    expect(shown(o)?.map(([name]) => name)).toEqual([
+      "status",
+      "title",
+      "subject",
+    ])
+    expect(o.stored()).toStrictEqual([
+      kept({
+        screen: { fields: [id("status"), id("title"), id("subject")] },
+      }),
+    ])
+  })
+
+  it("a kind or a title alone leaves the order to the developer", async () => {
+    const o = await mountHook(undefined, { declared })
+    await o.doing((c) => c.edit!.screen!.setKind(id("title"), "eq"))
+    await o.doing((c) => {
+      c.edit!.screen!.setTitle(id("status"), " Stage\n")
+      c.edit!.save()
+    })
+    await flush()
+    expect(shown(o)).toEqual([
+      ["status", "except", "Stage"],
+      ["title", "eq", undefined],
+    ])
+    const kinds = { [id("title")]: "eq" }
+    expect(o.stored()).toStrictEqual([
+      kept({ screen: { kinds, titles: { [id("status")]: "Stage" } } }),
+    ])
+    // Порожня назва — знову оголошена, і порожніх назв у тілі немає.
+    await o.doing((c) => {
+      c.edit!.screen!.setTitle(id("status"), " ")
+      c.edit!.save()
+    })
+    await flush()
+    expect(shown(o)?.[0]).toEqual(DECLARED[0])
+    expect(o.stored()).toStrictEqual([kept({ screen: { kinds } })])
+  })
+
+  it("all taken off: the choice alone keeps the declared ones away", async () => {
+    const o = await mountHook(undefined, { declared })
+    await o.doing((c) => {
+      c.edit!.screen!.show([])
+      c.edit!.save()
+    })
+    await flush()
+    const body = kept({ screen: { fields: [] } })
+    expect(o.stored()).toStrictEqual([body])
+    const again = await mountHook(body, { declared })
+    expect(again.now().problem).toBeUndefined()
+    expect(again.now().fields).toEqual([])
+    await again.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await flush()
+    expect(again.stored()).toStrictEqual([
+      kept({ widths: { [id("title")]: 300 }, screen: { fields: [] } }),
+    ])
+  })
+
+  it("only ids this build does not know: no fields, and the body stays whole", async () => {
+    const screen = { fields: ["gone/a", "gone"], kinds: { gone: "range" } }
+    const o = await mountHook(kept({ screen }), { declared })
+    expect(o.now().fields).toEqual([])
+    await o.doing((c) => c.edit!.setLook({ lines: true }))
+    await flush()
+    expect(o.stored()).toStrictEqual([kept({ look: { lines: true }, screen })])
+  })
+
+  it.each([
+    ["columns", "columns", "widths"],
+    ["look", "look"],
+    ["fields", "screen"],
+  ] as const)(
+    "the defaults of the %s leave all the rest",
+    async (what, ...gone) => {
+      const body = {
+        columns: [id("title"), "gone#column"],
+        widths: { [id("title")]: 300 },
+        look: { stripes: true },
+        screen: {
+          fields: [id("title"), "gone/path"],
+          kinds: { [id("title")]: "eq" },
+          titles: { [id("title")]: "About" },
+        },
+      }
+      const o = await mountHook(kept(body), { declared })
+      expect(shown(o)).toEqual([["title", "eq", "About"]])
+      await o.doing((c) => {
+        if (what === "columns") c.edit!.reset()
+        else if (what === "look") c.edit!.resetLook()
+        else c.edit!.screen!.reset()
+      })
+      await flush()
+      expect(o.stored()).toStrictEqual([
+        kept(
+          Object.fromEntries(
+            Object.entries(body).filter(
+              ([part]) => !(gone as readonly string[]).includes(part)
+            )
+          )
+        ),
+      ])
+      if (what === "fields") expect(shown(o)).toEqual(DECLARED)
+    }
+  )
+
+  it.each<[string, unknown, Parameters<typeof mount>[1]]>([
+    ["a damaged choice", { ...chosen(), extra: 1 }, {}],
+    ["no right to keep it", undefined, { denied: true }],
+    ["no place to keep it", undefined, { nowhere: true }],
+  ])("%s: the declared ones act, and nothing changes them", async (...at) => {
+    const [, body, options] = at
+    const o = await mountHook(body, { ...options, declared })
+    expect(shown(o)).toEqual(DECLARED)
+    expect(o.now().edit).toBeUndefined()
+  })
+
+  it("are not there until the choice is read", async () => {
+    const o = await mountHook(kept({ screen: { fields: [] } }), {
+      declared,
+      prepare: (fake) => {
+        fake.hold = (read) => read.query?.object.name === documents.name
+      },
+    })
+    expect(o.now().fields).toBeUndefined()
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(o.now().fields).toEqual([])
+  })
+
+  it("are the same object after the widths, the look and the columns have changed", async () => {
+    const screen = { fields: [id("title")], titles: { [id("title")]: "A" } }
+    const o = await mountHook(kept({ screen }), { declared })
+    const before = o.now().fields
+    expect(before).toHaveLength(1)
+    await o.doing((c) => c.setWidths({ [id("title")]: 300 }, "now"))
+    await o.doing((c) => c.edit!.setLook({ lines: true }))
+    await o.doing((c) => {
+      c.edit!.show(o.columnsOf("title"))
+      c.edit!.save()
+    })
+    await flush()
+    expect(o.stored()).toHaveLength(1)
+    expect(o.stored()[0]).toMatchObject({ columns: [id("title")], screen })
+    expect(o.now().fields).toBe(before)
   })
 })
 
@@ -1767,5 +2002,118 @@ describe("an author column", () => {
     expect(
       listQuery(authored, { ...catalog, presentationById } as never).include
     ).toEqual(["createdBy", "client"])
+  })
+})
+
+describe("the fields over a list", () => {
+  beforeAll(() => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(LIST_HEIGHT)
+    return () => height.mockRestore()
+  })
+
+  const fieldsIn = (page: ParentNode) =>
+    [...page.querySelectorAll<HTMLElement>("[data-screen-field]")].map(
+      (one) => one.dataset.screenField
+    )
+  const input = (o: Awaited<ReturnType<typeof mount>>, name: string) =>
+    o.container.querySelector<HTMLInputElement>(
+      `[data-screen-field="${name}"] input`
+    )!
+  const screen = (...names: string[]) =>
+    kept({ screen: { fields: names.map(id) } })
+
+  it("the markup of the server has them with the columns; while the choice is read there are none", async () => {
+    const served = async (preloaded?: true) => {
+      const o = await mount(
+        screen("title"),
+        preloaded === undefined ? {} : { preloaded }
+      )
+      const page = document.createElement("div")
+      page.innerHTML = o.served
+      expect(fieldsIn(o.container)).toEqual(["title"])
+      return fieldsIn(page)
+    }
+    expect(await served(true)).toEqual(["title"])
+    expect(await served()).toEqual([])
+  })
+
+  it("other fields, kinds and titles read no rows", async () => {
+    // Вибір міняє сусід на тій самій сторінці, як інший список чи вікно.
+    let edit: ListScreenChoice["edit"]
+    const Neighbour = ({
+      choice,
+    }: {
+      choice: ChosenDocumentChoice<"listVariant">
+    }) => {
+      edit = useListChoice(offered, choice).edit
+      return null
+    }
+    const o = await mount(screen("title"), {
+      screen: createElement(
+        Fragment,
+        null,
+        createElement(ListHost, { object: TASK }),
+        createElement(ChosenDocument<"listVariant">, {
+          ...{ kind: "listVariant", target: task.id, anew: false },
+          children: (choice) => createElement(Neighbour, { choice }),
+        })
+      ),
+    })
+    const before = readsOf(o.fake, TASK).length
+    expect(before).toBeGreaterThan(0)
+    const column = (name: string) =>
+      offered.available.find((one) => one.name === name)!
+    await act(async () => {
+      edit!.screen!.show([column("status"), column("title")])
+      edit!.screen!.setKind(id("title"), "starts")
+      edit!.screen!.setTitle(id("title"), "Named")
+      edit!.save()
+    })
+    await flush()
+    expect(fieldsIn(o.container)).toEqual(["status", "title"])
+    expect(input(o, "title").placeholder).toBe(en["filter.starts"])
+    expect(input(o, "title").labels![0]!.textContent).toBe("Named")
+    expect(readsOf(o.fake, TASK)).toHaveLength(before)
+  })
+
+  it("a press of a row does not lose what is typed: the filter goes first, while the address is still of the list", async () => {
+    const done: string[] = []
+    const onSearch = vi.fn<NonNullable<ListHostProps["onSearch"]>>(
+      (change) => void done.push(JSON.stringify(change({})))
+    )
+    const o = await mount(screen("title"), { list: { search: {}, onSearch } })
+    o.openCard.mockImplementation(() => void done.push("card"))
+    act(() => input(o, "title").focus())
+    fireEvent.change(input(o, "title"), { target: { value: "x" } })
+    const row = o.container.querySelector<HTMLElement>(
+      '[data-row-key] [role="row"]'
+    )!
+    await act(async () => {
+      // Браузер забирає фокус на `mousedown`, до самого натиску.
+      fireEvent.pointerDown(row)
+      input(o, "title").blur()
+      row.click()
+    })
+    expect(done).toEqual(['{"filter":{"title":{"contains":"x"}}}', "card"])
+  })
+
+  it.each<[string, ListHostProps["where"], string[]]>([
+    [
+      "gives the value of a field: it is not offered",
+      { and: [{ attribute: "title", op: "eq", value: "Title 1" }] },
+      ["status"],
+    ],
+    [
+      "only narrows it: it stays",
+      { attribute: "title", op: "startsWith", value: "T" },
+      ["title", "status"],
+    ],
+  ])("the place %s", async (_, where, expected) => {
+    const o = await mount(screen("title", "status"), {
+      list: { where: where! },
+    })
+    expect(fieldsIn(o.container)).toEqual(expected)
   })
 })

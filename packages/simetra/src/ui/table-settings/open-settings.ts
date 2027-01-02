@@ -15,7 +15,10 @@ export interface SettingsRequest {
   readonly section?: SettingsSectionId | undefined
   /** The name of the column whose condition takes the focus. */
   readonly condition?: string | undefined
-  /** What gets the focus back; without it — the button of the table. */
+  /**
+   * What gets the focus back, or the first control in it; without it — the
+   * button of the table.
+   */
   readonly from?: HTMLElement | undefined
 }
 

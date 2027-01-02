@@ -10,13 +10,13 @@ import {
   type ReportLook,
   type ReportNode,
   type ReportSettings,
+  type ConditionKind,
 } from "simetra/model"
 import type { FieldColumn } from "../fields"
 import {
   conditionKind,
   exceptOf,
   readListAddress,
-  type ConditionKind,
   type ListCondition,
 } from "../list/list-address"
 

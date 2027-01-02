@@ -26,6 +26,7 @@ describe("judgeDocumentBody", () => {
       "1",
       "2",
       "3",
+      "4",
     ])
     expect(Object.keys(DOCUMENT_BODY_SCHEMAS.cardVariant)).toEqual(["1", "2"])
   })
@@ -117,6 +118,11 @@ describe("judgeDocumentBody", () => {
       "",
     ],
     [
+      "list variant, format 4",
+      (one) => ({ kind: "listVariant", format: 4, ...one }),
+      "",
+    ],
+    [
       "card variant, format 2",
       (one) => ({ kind: "cardVariant", format: 2, sections: { a: one } }),
       "sections.a",
@@ -164,6 +170,65 @@ describe("judgeDocumentBody", () => {
               detail: [at, detail].filter((part) => part !== "").join("."),
             }
       )
+    })
+  })
+
+  const path = "a".repeat(541)
+  it.each<[string, unknown, string | undefined]>([
+    ["the order alone", { fields: ["a/b#code", "b"] }, undefined],
+    // «Прибрав усі» — не те саме, що «не чіпав».
+    ["no field left", { fields: [] }, undefined],
+    ["a kind alone", { kinds: { b: "starts" } }, undefined],
+    ["a title alone", { titles: { b: "Код" } }, undefined],
+    [
+      "everything, also of a field not shown",
+      { fields: ["b"], kinds: { c: "range" }, titles: { c: "a b" } },
+      undefined,
+    ],
+    ["a long path", { fields: [path], titles: { [path]: "a" } }, undefined],
+    ["nothing", {}, "screen"],
+    ["a field twice", { fields: ["b", "b"] }, "screen.fields"],
+    ["a path too long", { fields: [`${path}a`] }, "screen.fields.0"],
+    [
+      "too many fields",
+      { fields: Array.from({ length: 201 }, (_, i) => `${i}`) },
+      "screen.fields",
+    ],
+    ["no kind", { kinds: {} }, "screen.kinds"],
+    ["an unknown kind", { kinds: { b: "like" } }, "screen.kinds.b"],
+    ["no title", { titles: {} }, "screen.titles"],
+    ["an empty title", { titles: { b: "" } }, "screen.titles.b"],
+    ["a title of spaces", { titles: { b: " " } }, "screen.titles.b"],
+    ["a title not trimmed", { titles: { b: "a " } }, "screen.titles.b"],
+    ["a title of two lines", { titles: { b: "a\nb" } }, "screen.titles.b"],
+    ["the longest title", { titles: { b: "a".repeat(200) } }, undefined],
+    ["a title too long", { titles: { b: "a".repeat(201) } }, "screen.titles.b"],
+    ["a value of the filter", { values: { b: 1 } }, "screen.values"],
+  ])("the fields over a list: %s", (_name, screen, detail) => {
+    expect(
+      judgeDocumentBody({ kind: "listVariant", format: 4, screen })
+    ).toEqual(
+      detail === undefined
+        ? { ok: true }
+        : { ok: false, reason: "body-shape", detail }
+    )
+  })
+
+  it.each<[string, object, string]>([
+    ["a list of format 3", { kind: "listVariant", format: 3 }, "screen"],
+    ["a section of a card", { kind: "cardVariant", format: 2 }, "sections.a"],
+  ])("%s has no fields over it", (_name, head, at) => {
+    const choice = { columns: ["b"], screen: { fields: ["b"] } }
+    const isCard = at !== "screen"
+    expect(
+      judgeDocumentBody({
+        ...head,
+        ...(isCard ? { sections: { a: choice } } : choice),
+      })
+    ).toEqual({
+      ok: false,
+      reason: "body-shape",
+      detail: isCard ? `${at}.screen` : at,
     })
   })
 

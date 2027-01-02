@@ -10,15 +10,30 @@ import { useCanEach } from "simetra/data/react"
 import {
   COLUMN_WIDTH_MAX,
   COLUMN_WIDTH_MIN,
+  type ConditionKind,
   type DocumentBody,
   type DocumentKind,
+  type ScreenChoice,
   type TableChoice,
 } from "simetra/model"
 import type { FieldColumn } from "../fields"
 import type { ChosenDocumentChoice } from "../settings/chosen-document"
 import type { ChosenState } from "../settings/chosen-document-rules"
 import type { SettingsError } from "../settings/documents"
+import { useEditableKinds } from "./condition-draft"
 import { chosenColumns, showing, type OfferedColumns } from "./list-columns"
+import {
+  screenBody,
+  screenFields,
+  settingKind,
+  settingTitle,
+  showingFields,
+  withoutScreen,
+  type DeclaredField,
+  type ListTableChoice,
+  type OfferedFields,
+  type ScreenField,
+} from "./screen-choice"
 import {
   LIST_LOOK,
   chosenLook,
@@ -101,14 +116,36 @@ export interface ListChoice {
         show(columns: readonly FieldColumn[]): void
         /** Writes at once what waits for the pause; nothing — does nothing. */
         save(): void
-        /** Returns the usual columns and widths at once; the look stays. */
+        /** Returns the usual columns and widths at once; the rest stays. */
         reset(): void
         /** Sets the named fields of the look at once; the rest stay. */
         setLook(look: LookChoice): void
-        /** Returns the usual look at once; the columns and widths stay. */
+        /** Returns the usual look at once; the rest stays. */
         resetLook(): void
+        /** What changes the fields over the table; the table of a card has none. */
+        readonly screen?: ScreenEdit
       }
     | undefined
+}
+
+/** What changes the fields over a list; `save` of the choice writes at once. */
+export interface ScreenEdit {
+  /** Shows these fields, in this order, at once and writes them after a pause. */
+  show(columns: readonly FieldColumn[]): void
+  /** Sets the kind of condition of the field at once; `id` is of the attribute. */
+  setKind(id: string, kind: ConditionKind): void
+  /** Sets the title, an empty one — the usual; written after a pause. */
+  setTitle(id: string, title: string): void
+  /** Returns the declared fields, kinds and titles at once; the rest stays. */
+  reset(): void
+  /** The person has chosen something of the fields: {@link reset} has what to do. */
+  readonly isChanged: boolean
+}
+
+/** What a person chose for a list: also the fields over it. */
+export interface ListScreenChoice extends ListChoice {
+  /** The fields over the list; `undefined` — the choice is still being read. */
+  readonly fields: readonly ScreenField[] | undefined
 }
 
 /** Скільки чекати після останньої зміни: перестановка — це кілька натисків. */
@@ -326,9 +363,9 @@ export function useSession<T>(initial: T): Session<T> {
  * widths nothing keeps; its owner says how long they live. `usualLook` is the
  * look of a table of this kind nobody has changed.
  */
-export function useTableChoice(
+export function useTableChoice<S extends TableChoice>(
   offered: OfferedColumns,
-  { state, now, problem, change, save }: ChoiceWriter<TableChoice>,
+  { state, now, problem, change, save }: ChoiceWriter<S>,
   {
     shown: session,
     now: sessionNow,
@@ -380,7 +417,10 @@ export function useTableChoice(
         save,
         reset() {
           keepInSession(NO_WIDTHS)
-          change(({ look }) => (look ? { look } : {}), "now")
+          change(
+            (latest) => ({ ...latest, columns: undefined, widths: undefined }),
+            "now"
+          )
         },
         setLook(look: LookChoice) {
           change(
@@ -449,28 +489,82 @@ export const tableBody = ({
       }
 }
 
-const LIST_FORM: ChoiceForm<"listVariant", TableChoice> = {
+const LIST_FORM: ChoiceForm<"listVariant", ListTableChoice> = {
   empty: {},
   read: (body) => ({
     columns: body.columns,
     widths: body.format === 1 ? undefined : body.widths,
-    look: body.format === 3 ? body.look : undefined,
+    look: body.format === 3 || body.format === 4 ? body.look : undefined,
+    screen: body.format === 4 ? body.screen : undefined,
   }),
   write: (choice) => {
-    const body = tableBody(choice)
-    return body && { kind: "listVariant", format: 3, ...body }
+    const table = tableBody(choice)
+    const screen = screenBody(choice.screen)
+    return table === undefined && screen === undefined
+      ? undefined
+      : {
+          kind: "listVariant",
+          format: 4,
+          ...table,
+          ...(screen && { screen }),
+        }
   },
 }
 
-/** The columns of a list and their widths by the choice of the person. */
-export const useListChoice = (
+const NOTHING_DECLARED: readonly DeclaredField[] = []
+
+/**
+ * The columns of a list, their widths and the fields over it by the choice of
+ * the person. `declared` is a stable value.
+ */
+export function useListChoice(
   offered: OfferedColumns,
-  choice: ChosenDocumentChoice<"listVariant">
-): ListChoice =>
-  useTableChoice(
-    offered,
-    useChoiceWriter(choice, LIST_FORM),
-    // Поверх вибору, доки список відкрито.
-    useSession(NO_WIDTHS),
-    LIST_LOOK
+  choice: ChosenDocumentChoice<"listVariant">,
+  declared: readonly DeclaredField[] = NOTHING_DECLARED
+): ListScreenChoice {
+  const writer = useChoiceWriter(choice, LIST_FORM)
+  // Ширини без сховища діють поверх вибору, доки список відкрито.
+  const session = useSession(NO_WIDTHS)
+  const table = useTableChoice(offered, writer, session, LIST_LOOK)
+  const { state, now, change } = writer
+  const { available } = offered
+  const kindsOf = useEditableKinds()
+  const offeredFields = useMemo<OfferedFields>(
+    () => ({ available, declared, kindsOf }),
+    [available, declared, kindsOf]
   )
+
+  // За змістом, як і колонки: зміна ширини чи вигляду полів не чіпає.
+  const kept = state?.screen && JSON.stringify(state.screen)
+  const isChanged = screenBody(state?.screen) !== undefined
+  const reading = state === undefined
+  const fields = useMemo(
+    () =>
+      reading
+        ? undefined
+        : screenFields(
+            offeredFields,
+            kept === undefined ? undefined : (JSON.parse(kept) as ScreenChoice)
+          ),
+    [offeredFields, reading, kept]
+  )
+
+  const screen = useMemo<ScreenEdit | undefined>(
+    () =>
+      change && {
+        show: (next) =>
+          change(showingFields(offeredFields, now(), next), "after-pause"),
+        setKind: (id, kind) => change(settingKind(id, kind), "now"),
+        setTitle: (id, title) => change(settingTitle(id, title), "after-pause"),
+        reset: () => change(withoutScreen, "now"),
+        isChanged,
+      },
+    [change, offeredFields, now, isChanged]
+  )
+  const { edit: tableEdit } = table
+  const edit = useMemo(
+    () => tableEdit && screen && { ...tableEdit, screen },
+    [tableEdit, screen]
+  )
+  return { ...table, fields, edit }
+}

@@ -4,8 +4,8 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
+import { fieldKind } from "simetra/model"
 import { RefView, type FieldColumn } from "../fields"
-import { fieldKind } from "simetra/ui/model"
 import type { RowScope } from "../fields/ref-search"
 import { ValueList } from "../fields/value-list"
 import { useTexts } from "../messages"

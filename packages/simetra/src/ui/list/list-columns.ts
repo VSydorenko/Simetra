@@ -5,6 +5,7 @@ import {
   listField,
   recordFlags,
   standardElementId,
+  fieldKind,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogIndex,
@@ -12,7 +13,6 @@ import {
   type OrderBy,
   type TableChoice,
 } from "simetra/model"
-import { fieldKind } from "simetra/ui/model"
 import { headerColumns, isObjectRef, type FieldColumn } from "../fields/columns"
 import { folderFlag, foldersFirst } from "../folder"
 
@@ -181,21 +181,22 @@ export function chosenColumns(
   }
 }
 
+/** The ids of the attributes, in the order of the columns. */
+export const idsOf = (columns: readonly FieldColumn[]): ReadonlySet<string> =>
+  new Set(columns.flatMap(({ attribute }) => attribute.id ?? []))
+
 /**
- * `order` with the unknown ids of `previous`, each on its place: after the
- * nearest one before it there that is left, else first. An unknown id of
- * `order` that `previous` no longer has is dropped.
+ * `order` with the ids of `previous` that are not `known`, each on its place:
+ * after the nearest one before it there that is left, else first. An unknown id
+ * of `order` that `previous` no longer has is dropped.
  */
-function withUnknown(
-  offered: OfferedColumns,
+export function withUnknown(
+  known: ReadonlySet<string>,
   order: readonly string[],
   previous: readonly string[]
 ): string[] {
-  const unknown = new Set(chosenColumns(offered, previous).unknown)
-  const gone = new Set(
-    chosenColumns(offered, order).unknown.filter((id) => !unknown.has(id))
-  )
-  const placed = order.filter((id) => !gone.has(id))
+  const unknown = new Set(previous.filter((id) => !known.has(id)))
+  const placed = order.filter((id) => known.has(id) || unknown.has(id))
   let at = 0
   for (const id of previous) {
     const stands = placed.indexOf(id)
@@ -213,17 +214,14 @@ function withUnknown(
 // накладає весь ланцюг змін наново, також на тіло, яке їх уже має, і правило
 // всередині зміни зсувало б невідомі за сусідами проміжних кроків.
 export function showing(
-  offered: OfferedColumns,
+  { available }: OfferedColumns,
   now: TableChoice,
   next: readonly FieldColumn[]
-): (latest: TableChoice) => TableChoice {
-  const order = withUnknown(
-    offered,
-    next.flatMap(({ attribute }) => attribute.id ?? []),
-    now.columns ?? []
-  )
+): <S extends TableChoice>(latest: S) => S {
+  const known = idsOf(available)
+  const order = withUnknown(known, [...idsOf(next)], now.columns ?? [])
   return (latest) => ({
     ...latest,
-    columns: withUnknown(offered, order, latest.columns ?? []),
+    columns: withUnknown(known, order, latest.columns ?? []),
   })
 }
