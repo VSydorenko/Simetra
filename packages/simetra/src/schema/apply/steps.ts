@@ -619,54 +619,86 @@ function isReplacement(
   )
 }
 
+/** Колонка, що лишається на місці; `to` — у назвах двигуна. */
+interface KeptColumn {
+  schema: string
+  to: { table: string; column: string }
+}
+
 /**
- * Послаблення, які перелік правил групи вже назвав (`RuleFindings.judged`, спека
- * промоції §8.1), у назвах двигуна.
+ * Що план групи вже назвав людині (`RuleFindings.judged`, спека промоції §8.1), у
+ * назвах двигуна: крок, який робить лише це, другої згоди не просить.
  */
 export interface JudgedRules {
   /** `NOT NULL` колонки, що лишається на місці. */
-  notNull: readonly {
-    schema: string
-    to: { table: string; column: string }
-  }[]
+  notNull: readonly KeptColumn[]
+  /** Identity колонки, що лишається на місці. */
+  identity: readonly KeptColumn[]
   /** Ключі таблиць поза групою. */
   foreignKeys: readonly { schema: string; table: string; name: string }[]
 }
 
 /**
- * Крок робить лише те, про що суд уже сказав: другий дозвіл на той самий факт не
- * потрібен. Будь-яка інша підкоманда поруч лишає крок послабленням.
+ * Клас, у якому крок робить лише назване: `destructive` — коли з ним гине
+ * послідовність, про яку вже сказано, інакше `relaxation`. `undefined` — у кроці є
+ * ще щось: будь-яка інша підкоманда лишає його класу.
  */
-function isJudged(stmts: readonly Node[], judged: JudgedRules): boolean {
-  return (
-    stmts.length > 0 &&
-    stmts.every((stmt) => {
-      if (!("AlterTableStmt" in stmt)) return false
-      const { relation, cmds = [], objtype } = stmt.AlterTableStmt
-      const { schemaname: schema, relname: table } = relation ?? {}
-      return (
-        objtype === "OBJECT_TABLE" &&
-        cmds.length > 0 &&
-        cmds.every((node) => {
-          const cmd = "AlterTableCmd" in node ? node.AlterTableCmd : undefined
-          if (cmd?.subtype === "AT_DropNotNull")
-            return judged.notNull.some(
-              (c) =>
-                c.schema === schema &&
-                c.to.table === table &&
-                c.to.column === cmd.name
-            )
-          return (
-            cmd?.subtype === "AT_DropConstraint" &&
-            judged.foreignKeys.some(
-              (k) =>
-                k.schema === schema && k.table === table && k.name === cmd.name
-            )
-          )
-        })
+function judgedClass(
+  stmts: readonly Node[],
+  judged: JudgedRules
+): "destructive" | "relaxation" | undefined {
+  const commands = stmts.flatMap((stmt) => {
+    if (!("AlterTableStmt" in stmt)) return [undefined]
+    const { relation, cmds = [], objtype } = stmt.AlterTableStmt
+    return objtype !== "OBJECT_TABLE" || cmds.length === 0
+      ? [undefined]
+      : cmds.map((node) =>
+          "AlterTableCmd" in node
+            ? judgedCommand(
+                {
+                  schema: relation?.schemaname,
+                  table: relation?.relname,
+                },
+                node.AlterTableCmd,
+                judged
+              )
+            : undefined
+        )
+  })
+  if (commands.length === 0 || commands.includes(undefined)) return undefined
+  return commands.every((c) => c === "destructive")
+    ? "destructive"
+    : "relaxation"
+}
+
+/** `undefined` — підкоманди план не називав. */
+function judgedCommand(
+  at: { schema?: string; table?: string },
+  cmd: AlterTableCmd,
+  judged: JudgedRules
+): "destructive" | "relaxation" | undefined {
+  const named = (columns: readonly KeptColumn[]): boolean =>
+    columns.some(
+      (c) =>
+        c.schema === at.schema &&
+        c.to.table === at.table &&
+        c.to.column === cmd.name
+    )
+  switch (cmd.subtype) {
+    case "AT_DropNotNull":
+      return named(judged.notNull) ? "relaxation" : undefined
+    case "AT_DropIdentity":
+      return named(judged.identity) ? "destructive" : undefined
+    case "AT_DropConstraint":
+      return judged.foreignKeys.some(
+        (k) =>
+          k.schema === at.schema && k.table === at.table && k.name === cmd.name
       )
-    })
-  )
+        ? "relaxation"
+        : undefined
+    default:
+      return undefined
+  }
 }
 
 /** Імена обмежень таблиці моделі каталогу: ключ, унікальні, `CHECK`, FK. */
@@ -1124,8 +1156,8 @@ export function backfillAction(facts: BackfillFacts): BackfillAction {
  * лише похідні колонки, не `destructive`.
  * `own` вмикає суд зняття власних політик і тригерів (`harmlessDrops`); без
  * нього кожне таке зняття — послаблення, як під промоцією, де об'єкти прийняті.
- * `judged` — послаблення, які назвав перелік правил групи: вони, як і заміна,
- * дозволу за id кроку не просять.
+ * `judged` — те, що план групи вже назвав: такий крок, як і заміна, дозволу за
+ * id не просить.
  */
 export function classifySteps(
   actions: readonly PlanAction[],
@@ -1184,10 +1216,11 @@ export function classifySteps(
       ? base === "destructive"
         ? base
         : "relaxation"
-      : base === "relaxation" &&
-          ((o.noReplacement?.has(id) !== true &&
+      : (base === "relaxation" &&
+            o.noReplacement?.has(id) !== true &&
             isReplacement(action, actions.slice(index + 1))) ||
-            (o.judged !== undefined && isJudged(trees[index]!, o.judged)))
+          (o.judged !== undefined &&
+            judgedClass(trees[index]!, o.judged) === base)
         ? "catalogOnly"
         : base
     return {

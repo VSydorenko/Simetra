@@ -64,7 +64,7 @@ const NONE: RuleFindings = {
   outsideKeys: [],
   silent: [],
   widened: [],
-  judged: { notNull: [], foreignKeys: [] },
+  judged: { notNull: [], identity: [], foreignKeys: [] },
 }
 const part = (
   table: string,

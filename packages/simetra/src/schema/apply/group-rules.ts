@@ -206,6 +206,8 @@ export interface RuleFindings {
       column: string
       to: { table: string; column: string }
     }[]
+    /** Identity такої самої колонки: її рядок — `notComputed` або заміна. */
+    identity: RuleFindings["judged"]["notNull"]
     /** Ключі в межі плану з таблиць поза групою. */
     foreignKeys: { schema: string; table: string; name: string }[]
   }
@@ -293,6 +295,22 @@ function findingsOf(c: Court, judged: readonly Judged[]): RuleFindings {
     if (byKey.has(key)) throw new Error(`group rules: ${key} is judged twice`)
     byKey.set(key, j)
   }
+  /** Старі колонки на місці з властивістю `has`. */
+  const kept = (has: (column: CatalogColumn) => boolean) =>
+    [...c.sides.values()].flatMap(({ table, old }) =>
+      table.kept.flatMap(({ from, to }) =>
+        has(columnIn(old, from))
+          ? [
+              {
+                schema: table.schema,
+                table: table.from,
+                column: from,
+                to: { table: table.to, column: to },
+              },
+            ]
+          : []
+      )
+    )
   const out: RuleFindings = {
     lost: [],
     replaced: [],
@@ -302,20 +320,8 @@ function findingsOf(c: Court, judged: readonly Judged[]): RuleFindings {
     silent: [],
     widened: [...c.sides.values()].flatMap((s) => widenedColumns(c, s)),
     judged: {
-      notNull: [...c.sides.values()].flatMap(({ table, old }) =>
-        table.kept.flatMap(({ from, to }) =>
-          columnIn(old, from).notNull
-            ? [
-                {
-                  schema: table.schema,
-                  table: table.from,
-                  column: from,
-                  to: { table: table.to, column: to },
-                },
-              ]
-            : []
-        )
-      ),
+      notNull: kept((column) => column.notNull),
+      identity: kept((column) => column.identity !== undefined),
       foreignKeys: [],
     },
   }

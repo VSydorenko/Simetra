@@ -516,8 +516,12 @@ describe("classifySteps", () => {
 describe("classifySteps of rules the group already lists", () => {
   const judged = {
     notNull: [{ schema: "app", to: { table: "t", column: "c" } }],
+    identity: [{ schema: "app", to: { table: "t", column: "x" } }],
     foreignKeys: [{ schema: "app", table: "t", name: "k" }],
   }
+  const IDENTITY = "ALTER TABLE app.t ALTER COLUMN x DROP IDENTITY"
+  /** Двигун каже, що з identity гине її послідовність. */
+  const SEQUENCE = { destroys: ["sequence:app.t_x_seq"] }
   const one = (sql: string, over: Partial<EngineAction> = {}) =>
     [action(sql, over)] as EngineAction[]
   const NOT_NULL = "ALTER TABLE app.t ALTER COLUMN c DROP NOT NULL"
@@ -581,6 +585,27 @@ describe("classifySteps of rules the group already lists", () => {
       "relaxation",
     ],
     ["lost data", one(NOT_NULL, { dataLoss: true }), "destructive"],
+    ["identity of a listed column", one(IDENTITY, SEQUENCE), "catalogOnly"],
+    [
+      "identity of another column",
+      one("ALTER TABLE app.t ALTER COLUMN c DROP IDENTITY", SEQUENCE),
+      "destructive",
+    ],
+    [
+      "identity of another table",
+      one("ALTER TABLE app.tt ALTER COLUMN x DROP IDENTITY", SEQUENCE),
+      "destructive",
+    ],
+    [
+      "identity and NOT NULL of listed columns",
+      one(`${IDENTITY}, ALTER COLUMN c DROP NOT NULL`, SEQUENCE),
+      "destructive",
+    ],
+    [
+      "identity and a column",
+      one(`${IDENTITY}, DROP COLUMN c`, SEQUENCE),
+      "destructive",
+    ],
   ])("%s", (_name, actions, cls) => {
     expect(
       classifySteps(actions, UNIQUE, parse, 0, { judged }).map((s) => s.class)

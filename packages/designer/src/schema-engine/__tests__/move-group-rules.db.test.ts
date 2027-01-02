@@ -949,6 +949,7 @@ const consentModels = async () => {
         attributes: [
           col(7912, "code", "code", { type: "Text", ...code }),
           col(7913, "size", "size", { type: "Integer" }),
+          col(7916, "no", "no", { type: "Integer" }),
         ],
       }),
     })
@@ -967,6 +968,11 @@ const consentModels = async () => {
           col(7913, "size", "size", { type: "Integer", default: "1" }),
           col(7914, "title", "title", { type: "Text", notNull: true }),
           col(7915, "legacy", "legacy", { type: "Integer", notNull: true }),
+          col(7916, "no", "no", {
+            type: "Integer",
+            notNull: true,
+            identity: "always",
+          }),
         ],
         primaryKey: { name: "goods_pkey", columns: ["id"] },
         uniques: [{ name: "goods_code_key", columns: ["code"] }],
@@ -983,6 +989,7 @@ const consentGroup = [
     id: "id",
     code: "code",
     size: "size",
+    no: "no",
     description: "goods.title",
   }),
 ]
@@ -1019,8 +1026,8 @@ it("asks for every old rule that goes, once, and applies only with that consent"
     const outcome = await planGroup(url, after, consentGroup)
     const artifact = fromFile(outcome)
 
-    // Кожне правило — один пункт: `DROP NOT NULL` і новий ключ `logs` за id уже
-    // не питають, а `NO FORCE`, якого перелік не називає, питає
+    // Кожне правило — один пункт: `DROP NOT NULL`, `DROP IDENTITY` і новий ключ
+    // `logs` за id уже не питають, а `NO FORCE`, якого перелік не називає, питає
     const allow = [
       "remove:app.goods",
       "remove:app.logs",
@@ -1029,14 +1036,22 @@ it("asks for every old rule that goes, once, and applies only with that consent"
     ]
     expect(permissionsOf(artifact)).toEqual(allow)
     const judged = artifact.steps.filter((s) =>
-      /"code" DROP NOT NULL|DROP CONSTRAINT "logs_good_fk"/.test(s.sql)
+      /"code" DROP NOT NULL|DROP CONSTRAINT "logs_good_fk"|"no" DROP IDENTITY/.test(
+        s.sql
+      )
     )
-    expect(judged.map((s) => s.class)).toEqual(["catalogOnly", "catalogOnly"])
+    expect(judged.map((s) => s.class)).toEqual([
+      "catalogOnly",
+      "catalogOnly",
+      "catalogOnly",
+    ])
     const { lost, summary } = artifact.groupRules!
     expect(names(lost)).toEqual([
       "check goods.goods_size_check",
       "foreignKey logs.logs_good_fk",
+      "identity goods.no",
       "notNull goods.code",
+      "notNull goods.no",
       "trigger goods.goods_audit",
       "unique goods.goods_code_key",
     ])
@@ -1046,7 +1061,7 @@ it("asks for every old rule that goes, once, and applies only with that consent"
     expect(
       artifact.permissionItems.map((i) => [i.token, i.summary.length])
     ).toEqual([
-      ["remove:app.goods", 4],
+      ["remove:app.goods", 6],
       ["remove:app.logs", 1],
     ])
 
@@ -1058,7 +1073,7 @@ it("asks for every old rule that goes, once, and applies only with that consent"
       comments: 2,
       publications: 1,
       replicaIdentities: 1,
-      sequences: 1,
+      sequences: 2,
     })
     expect(summary.deferred.map((d) => [d.column, d.use])).toEqual([
       ["title", "taken"],
