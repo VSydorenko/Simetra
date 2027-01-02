@@ -6,17 +6,14 @@ import {
   useId,
   useLayoutEffect,
   useRef,
-  useState,
   type FocusEvent,
   type PointerEvent,
   type ReactElement,
-  type ReactNode,
 } from "react"
 import type { FieldColumn } from "../fields"
 import { isEnter } from "../fields/enter-key"
 import type { RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
-import { NoteOver } from "./note-over"
 import { Popover } from "../primitives/popover"
 import {
   conditionAt,
@@ -40,6 +37,10 @@ interface FieldProps {
   line: ConditionLine
   live: LiveConditions
   rowScope: RowScope | null
+  /** The content beside the field is open. */
+  isOpen: boolean
+  /** A stable function. */
+  onOpen(this: void, name: string, open: boolean): void
 }
 
 /**
@@ -153,11 +154,13 @@ export function ScreenFieldView(
 const CONTROL = "input:not([aria-hidden=true]), button"
 
 /** Чому набране не діє; недописаний період каже це сам, доки його видно. */
-const reasonOf = ({ refusal, isReady, unready }: ConditionLine) =>
+export const reasonOf = ({ refusal, isReady, unready }: ConditionLine) =>
   refusal ?? (isReady ? undefined : unready)
 
 /** The title of a field and what is in force by it, in words. */
-function FieldWords(props: Omit<FieldProps, "live">): ReactElement {
+function FieldWords(
+  props: Pick<FieldProps, "column" | "title" | "line" | "rowScope">
+): ReactElement {
   const { column, title, line, rowScope } = props
   const { message } = useTexts()
   const condition = conditionAt(line)
@@ -186,20 +189,13 @@ function FieldWords(props: Omit<FieldProps, "live">): ReactElement {
   )
 }
 
-/** Слова відмови: диктору — зміною наявного регіону, оку — поверх таблиці. */
-function FieldReason(props: { id: string; words: ReactNode; isOver: boolean }) {
-  const { id, words, isOver } = props
-  return createElement(
-    Fragment,
-    null,
-    createElement(
-      "span",
-      { id, role: "status", className: "simetra-hidden-text" },
-      words
-    ),
-    isOver && words !== null ? createElement(NoteOver, null, words) : null
+/** Слова відмови для диктора: зміна наявного регіону. Оку їх каже смуга. */
+const reasonFor = (id: string, words: string | null) =>
+  createElement(
+    "span",
+    { id, role: "status", className: "simetra-hidden-text" },
+    words
   )
-}
 
 /** A text or the bounds of a number, typed in the field itself. */
 function TypedField(props: FieldProps): ReactElement {
@@ -232,20 +228,18 @@ function TypedField(props: FieldProps): ReactElement {
       ...editorOf(live, line),
       reason: reason === undefined ? undefined : { id },
     }),
-    createElement(FieldReason, {
-      ...{ id, isOver: true },
-      words: reason === undefined ? null : message(reason),
-    })
+    reasonFor(id, reason === undefined ? null : message(reason))
   )
 }
 
 /** A value that is chosen: a button with its words, and the editors beside it. */
 function PressedField(props: FieldProps): ReactElement {
-  const { column, title, line, live, rowScope } = props
+  const { column, title, line, live, rowScope, isOpen, onOpen } = props
   const { name, kind, refusal } = line
   const { message } = useTexts()
   const id = useId()
-  const [isOpen, setOpen] = useState(false)
+  // Поле стало кнопкою вікна разом із відкритим вмістом: його вже немає.
+  useEffect(() => () => onOpen(name, false), [onOpen, name])
   // «Порожнє» значення не має: натиск і є умовою.
   if (kind === "empty")
     return createElement(
@@ -272,7 +266,7 @@ function PressedField(props: FieldProps): ReactElement {
       keepsContent: true,
       startsAtInput: true,
       onOpen(next) {
-        setOpen(next)
+        onOpen(name, next)
         if (next) return
         live.send()
         live.tell(name)
@@ -296,6 +290,6 @@ function PressedField(props: FieldProps): ReactElement {
             : null
         ),
     }),
-    createElement(FieldReason, { id, words, isOver: !isOpen })
+    reasonFor(id, words)
   )
 }

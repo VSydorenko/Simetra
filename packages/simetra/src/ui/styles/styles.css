@@ -828,6 +828,7 @@
    */
   .simetra-list {
     container: simetra-list / inline-size;
+    isolation: isolate;
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
@@ -1018,6 +1019,7 @@
   }
 
   .simetra-filter {
+    position: relative;
     display: grid;
     gap: calc(var(--spacing) * 2);
     padding: 0 var(--spacing-page-x) calc(var(--spacing) * 2);
@@ -1243,16 +1245,15 @@
     gap: calc(var(--spacing) * 2);
   }
 
-  /* Верхній шар браузера: ні рядок, що гортається, ні вікно його не ріжуть */
+  /* Поверх таблиці, але під вікнами: вище за список воно не виходить */
   .simetra-note-over {
-    position: fixed;
-    inset: auto;
+    position: absolute;
+    z-index: 1;
     box-sizing: border-box;
     width: max-content;
-    max-width: min(calc(var(--spacing) * 80), 100vw - var(--spacing) * 4);
-    margin: 0;
+    max-width: min(calc(var(--spacing) * 80), 100% - calc(var(--spacing) * 4));
     padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5);
-    border: 1px solid transparent;
+    outline: 1px solid transparent;
     border-radius: var(--radius-lg);
     background: var(--color-surface);
     color: var(--color-tone-red);
@@ -5150,6 +5151,11 @@
       calc(var(--spacing) * 3);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-xl);
+  }
+
+  /* Поле над таблицею веде сюди: видно, котра з карток його */
+  .simetra-filter-card:focus-within {
+    border-color: var(--color-accent);
   }
 
   .simetra-filter-card:focus-visible {

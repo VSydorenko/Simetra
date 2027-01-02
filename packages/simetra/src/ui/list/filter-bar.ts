@@ -1,5 +1,12 @@
 import { ListFilter, X } from "lucide-react"
-import { createElement, useRef, type ReactElement, type ReactNode } from "react"
+import {
+  createElement,
+  useCallback,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react"
 import { localizedText } from "simetra/ui/model"
 import type { FieldColumn } from "../fields"
 import type { RowScope } from "../fields/ref-search"
@@ -13,8 +20,9 @@ import {
 } from "../table-settings/live-conditions"
 import { ConditionText } from "./condition-text"
 import type { ListCondition } from "./list-address"
+import { NoteOver } from "./note-over"
 import type { ScreenField } from "./screen-choice"
-import { ScreenFieldView } from "./screen-fields"
+import { reasonOf, ScreenFieldView } from "./screen-fields"
 
 type Conditions = ReadonlyMap<string, ListCondition>
 
@@ -96,6 +104,12 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       ? []
       : [[name, condition, column] as const]
   })
+  const [openField, setOpenField] = useState<string>()
+  const onField = useCallback(
+    (name: string, isOpen: boolean) =>
+      setOpenField((now) => (isOpen ? name : now === name ? undefined : now)),
+    []
+  )
   const reset = () => {
     // Окрема дія — окремий запис історії, і наступна зміна теж має свій.
     live.enter()
@@ -138,7 +152,8 @@ export function FilterBar(props: FilterBarProps): ReactElement {
           fields.map(({ column, title, line }) =>
             createElement(ScreenFieldView, {
               key: column.attribute.id ?? column.name,
-              ...{ column, line, live, rowScope },
+              ...{ column, line, live, rowScope, onOpen: onField },
+              isOpen: openField === column.name,
               title:
                 typeof title === "string"
                   ? title
@@ -200,6 +215,19 @@ export function FilterBar(props: FilterBarProps): ReactElement {
               )
             : null
         ),
+    // У відкритому вікні причину каже картка, а у вмісті поля — він сам.
+    props.fields === undefined || props.isInWindow
+      ? null
+      : fields.map(({ line }) => {
+          const reason = reasonOf(line)
+          return reason === undefined || line.name === openField
+            ? null
+            : createElement(
+                NoteOver,
+                { key: line.name, field: line.name },
+                message(reason)
+              )
+        }),
     dropped.length === 0
       ? null
       : createElement(

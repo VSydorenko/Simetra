@@ -61,7 +61,7 @@ const reasonOf = (o: Opened, name: string) => {
     .join("")
 }
 const over = (o: Opened, name: string) =>
-  o.field(name).querySelector(".simetra-note-over")?.textContent
+  o.table().querySelector(`[data-note="${name}"]`)?.textContent
 /** Рядок під кнопками: поля, мітки й «Скинути відбір» у порядку `Tab`. */
 const row = (o: Opened) =>
   [
@@ -179,7 +179,8 @@ describe("what is not finished", () => {
     await o.back()
     await stands()
 
-    await o.press(o.table().querySelector('[data-action="filter"]')!)
+    await o.open()
+    expect(over(o, "due")).toBeUndefined()
     expect(o.input("due").value).toBe("")
     expect(reasonOf(o, "due")).toBe("")
     await esc()
