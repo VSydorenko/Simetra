@@ -239,3 +239,124 @@ test("the fields over a list, by the mouse: each has its own «Back», a list of
     await clean()
   }
 })
+
+test("a field put over a list in the settings: titled, filled in, there after a reload; for another person the link is a label", async ({
+  app,
+  browser,
+}) => {
+  const isChoice = "document_kind = 'listVariant' AND NOT deletion_mark"
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  const others = await contextWithCookie(browser, app, app.users.a.cookie)
+  const still = await contextWithCookie(browser, app, app.users.b.cookie, {
+    javaScriptEnabled: false,
+  })
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10_000)
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    const clean = page.url()
+    const settings = page.getByRole("dialog", { name: "Settings: Clients" })
+    const card = (name: string) =>
+      settings.locator(`[data-condition="${name}"]`)
+    await page.getByRole("button", { name: "Filter", exact: true }).click()
+    for (const [name, title] of [
+      ["status", "Status"],
+      ["description", "Description"],
+    ] as const) {
+      await settings
+        .locator('[data-region="filter-fields"]')
+        .getByRole("checkbox", { name: title })
+        .check()
+      await card(name)
+        .getByRole("checkbox", { name: /^on the screen/ })
+        .check()
+    }
+    await card("description")
+      .getByPlaceholder(/^Title over the list/)
+      .click()
+    await page.keyboard.type("Full name")
+    const left = card("description").getByRole("button", { name: /^Move left/ })
+    await left.click()
+    await expect(left).toBeFocused()
+    await expect(left).toHaveAttribute("aria-disabled", "true")
+    await settings.getByRole("button", { name: "Done" }).click()
+    await expect(settings).toHaveCount(0)
+    // Умов немає, а поля стоять: у порядку людини
+    await expect(page).toHaveURL(clean)
+    const fields = (one: Page) =>
+      one
+        .locator("[data-screen-field]")
+        .evaluateAll((all) =>
+          all.map((field) => (field as HTMLElement).dataset.screenField)
+        )
+    await expect.poll(() => fields(page)).toEqual(["description", "status"])
+
+    const field = page.getByRole("textbox", { name: "Full name" })
+    await field.fill("b-only")
+    await field.press("Enter")
+    await expect(page).toHaveURL(/filter=/)
+    await expect
+      .poll(async () => (await names(page)).every((n) => n.includes("B-only")))
+      .toBe(true)
+    await page.goBack()
+    await expect(page).toHaveURL(clean)
+    await expect(field).toHaveValue("")
+    await page.goForward()
+    await expect(field).toHaveValue("b-only")
+    const address = page.url()
+
+    await expect
+      .poll(async () => {
+        const [kept] = await app.query<{ titles: object | null }>(
+          `SELECT body #> '{screen,titles}' AS titles FROM app.personal_variants WHERE ${isChoice}`
+        )
+        return Object.values(kept?.titles ?? {})
+      })
+      .toEqual(["Full name"])
+    await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    await expect(field).toHaveValue("b-only")
+    await expect(page.locator("[data-filter]")).toHaveCount(0)
+
+    // Поля є вже у відповіді сервера: гідратація таблиці не зсуває
+    const plain = await still.newPage()
+    await plain.goto(address)
+    expect(await fields(plain)).toEqual(["description", "status"])
+    await expect(plain.getByRole("textbox", { name: "Full name" })).toHaveValue(
+      "b-only"
+    )
+    const top = async (one: Page) =>
+      (await one.getByRole("grid").boundingBox())!.y
+    expect(await top(plain)).toBe(await top(page))
+
+    const theirs = await others.newPage()
+    await theirs.goto(address)
+    await expect(theirs.locator('[data-filter="description"]')).toContainText(
+      "contains «b-only»"
+    )
+    expect(await fields(theirs)).toEqual([])
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    const wide = (selector: string) =>
+      page
+        .locator(selector)
+        .evaluate((area) => area.scrollWidth - area.clientWidth)
+    await expect(field).toBeVisible()
+    expect(await wide("html")).toBe(0)
+    // Убік гортається сам рядок полів
+    expect(await wide('[data-region="conditions-row"]')).toBeGreaterThan(0)
+    await page.getByRole("button", { name: "Filter", exact: true }).click()
+    await expect(card("description")).toBeVisible()
+    expect(await wide("html")).toBe(0)
+    await settings.getByRole("button", { name: "Restore defaults" }).click()
+    await settings.getByRole("button", { name: "Done" }).click()
+    await expect.poll(() => fields(page)).toEqual([])
+    await expect(page.locator('[data-filter="description"]')).toBeVisible()
+  } finally {
+    await Promise.all([context.close(), others.close(), still.close()])
+    await app.query(
+      "DELETE FROM app.personal_variants WHERE document_kind = 'listVariant'"
+    )
+  }
+})
