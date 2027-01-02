@@ -243,6 +243,8 @@ type HostEditorProps = Omit<FieldEditorProps, "target"> & {
   condition?: boolean
   /** What an empty input says; a date keeps the hint of its form. */
   hint?: string | undefined
+  /** `Esc` in the search of a reference leaves what is typed. */
+  keepsTyped?: boolean | undefined
 }
 
 /**
@@ -435,6 +437,7 @@ export function HostFieldEditor({
   name = attribute.name,
   condition = false,
   hint: ownHint,
+  keepsTyped,
   ...control
 }: HostEditorProps): ReactNode {
   const { message } = useTexts()
@@ -504,6 +507,7 @@ export function HostFieldEditor({
         record,
         target,
         hint,
+        keepsTyped,
         // Сама ціль тут не читається: назву знає лише хост, який її дав.
         shown:
           target === undefined || target === null

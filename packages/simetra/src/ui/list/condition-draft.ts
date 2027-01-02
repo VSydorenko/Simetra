@@ -100,6 +100,12 @@ export const isDay = ({ attribute }: FieldColumn) =>
   ["date", "dateTime"].includes(fieldKind(attribute))
 const isText = ({ attribute }: FieldColumn) =>
   ["text", "longText"].includes(fieldKind(attribute))
+const isNumber = ({ attribute }: FieldColumn) =>
+  ["integer", "decimal"].includes(fieldKind(attribute))
+
+/** The value of the kind is typed straight in an input, with nothing to open. */
+export const isTypedIn = (column: FieldColumn, kind: ConditionKind): boolean =>
+  !hasItems(kind) && kind !== "empty" && (isText(column) || isNumber(column))
 
 /** The value of the kind is a list of picked ones. */
 export const hasItems = (kind: ConditionKind) =>
@@ -208,9 +214,14 @@ export function ConditionValue(props: {
   change(part: Partial<ConditionDraft>): void
   refused: ReadonlyMap<string, CommandError>
   onRefused(editor: string, error?: CommandError): void
-  onReady(ready: boolean): void
+  /** `false` — dates are typed and not given; `why` — what is wrong with them. */
+  onReady(ready: boolean, why?: MessageKey): void
   /** The names of the inputs stand inside them, and the labels are not seen. */
   hinted?: boolean
+  /** What an empty text or a single number says inside. */
+  placeholder?: string | undefined
+  /** `Esc` in the search of a value leaves what is typed. */
+  keepsTyped?: boolean | undefined
   /** The words why the condition does not act, which stand beside the inputs. */
   reason?: { readonly id: string } | undefined
 }): ReactNode {
@@ -219,6 +230,8 @@ export function ConditionValue(props: {
   const timezone = useTimeZone()
   const { attribute } = column
   const { reason } = props
+  const hinted = (hint: MessageKey) =>
+    props.hinted ? message(hint) : undefined
   /** Причину каже й диктор. Відмова судді — про всю умову, а не про одне поле. */
   const told = (isRefused: boolean) => ({
     ...(reason === undefined ? {} : { "aria-describedby": reason.id }),
@@ -231,7 +244,7 @@ export function ConditionValue(props: {
     label: string,
     value: unknown,
     onChange: (value: unknown) => void,
-    hint?: MessageKey
+    hint?: string
   ) =>
     createElement(Field, {
       key: label,
@@ -244,7 +257,8 @@ export function ConditionValue(props: {
           value,
           rowScope,
           condition: true,
-          hint: props.hinted && hint !== undefined ? message(hint) : undefined,
+          hint,
+          keepsTyped: props.keepsTyped,
           ...told(props.refused.has(label)),
           onChange: (next, error) => {
             props.onRefused(label, error)
@@ -298,7 +312,7 @@ export function ConditionValue(props: {
           if (item !== null && !draft.items.includes(item))
             change({ items: [...draft.items, item] })
         },
-        "filter.addValue"
+        hinted("filter.addValue")
       )
     )
   }
@@ -326,13 +340,13 @@ export function ConditionValue(props: {
             message("period.start"),
             draft.from,
             (from) => change({ from }),
-            "filter.fromHint"
+            hinted("filter.fromHint")
           ),
           editor(
             message("period.end"),
             draft.to,
             (to) => change({ to }),
-            "filter.toHint"
+            hinted("filter.toHint")
           )
         )
   }
@@ -365,10 +379,16 @@ export function ConditionValue(props: {
           ...control,
           ...told(false),
           value: draft.text,
+          placeholder: props.placeholder,
           onChange: (event: ChangeEvent<HTMLInputElement>) =>
             change({ text: event.target.value }),
         }),
     })
   }
-  return editor(title, draft.value, (value) => change({ value }))
+  return editor(
+    title,
+    draft.value,
+    (value) => change({ value }),
+    props.placeholder
+  )
 }
