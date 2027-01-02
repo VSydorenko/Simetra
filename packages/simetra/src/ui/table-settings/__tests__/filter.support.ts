@@ -34,7 +34,7 @@ const status = (name: string) => ({
   ...{ name, label: name.toLowerCase() },
   title: { en: name },
 })
-const available = [
+export const available = [
   column("name", { type: "Text" }),
   column("amount", { type: "Numeric", precision: 12, scale: 2 }),
   column("due", { type: "Date" }),
@@ -48,7 +48,7 @@ const available = [
 const known = [...available, column("hidden", { type: "Text" })]
 
 const entry = catalogEntry()
-const catalog = testCatalog([entry])
+export const catalog = testCatalog([entry])
 
 interface BarProps {
   search?: ListSearch

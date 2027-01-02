@@ -303,6 +303,9 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
     },
     onRefused: (name, editor, error) =>
       edit(name, ({ kind, refused }) => {
+        // Поле посилання знімає й відмову судді, якої саме не давало: умова від
+        // цього не подіє.
+        if (error === undefined && !refused.has(editor)) return {}
         const [other] = withRefusal(refused, editor, undefined).values()
         // Набране без вибору поле віддає вже на виході, а не на літеру; з іншого
         // поля тієї самої умови людина вже пішла.

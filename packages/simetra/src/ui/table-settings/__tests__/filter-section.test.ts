@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent } from "@testing-library/react"
+import { act, cleanup, fireEvent, renderHook } from "@testing-library/react"
+import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { pressEscape, settleFocus } from "../../__tests__/dialog.support"
 import { TYPING_PAUSE_MS } from "../../fields/ref-field"
 import { en } from "../../model/messages"
-import { opened } from "./filter.support"
+import { CatalogProvider } from "../../catalog"
+import { useLiveConditions } from "../live-conditions"
+import { available, catalog, opened } from "./filter.support"
 
 type Opened = Awaited<ReturnType<typeof opened>>
 
@@ -539,4 +542,28 @@ describe("the window", () => {
     await act(async () => pressEscape())
     expect(o.address()).toEqual({ name: { contains: "bolts" } })
   })
+})
+
+// Поле посилання на `Esc` знімає відмову, якої саме не давало (`ref-field.ts`).
+it("an editor that has refused nothing does not take the words of the judge away", () => {
+  const { result } = renderHook(
+    () =>
+      useLiveConditions({
+        ...{ columns: available, known: available, rowScope: null },
+        titleOf: ({ name }) => name,
+        filter: new Map(),
+        judge: () => new Map(),
+        onFilter: () => {},
+      }),
+    {
+      wrapper: ({ children }) =>
+        createElement(CatalogProvider, { catalog }, children),
+    }
+  )
+  const line = () => result.current.lines[0]!
+  act(() => result.current.add(available.find((c) => c.name === "status")!))
+  act(() => result.current.change("status", { items: ["Open"] }))
+  expect(line().refusal).toBe("filter.noRoom")
+  act(() => result.current.onRefused("status", "status", undefined))
+  expect(line().refusal).toBe("filter.noRoom")
 })
