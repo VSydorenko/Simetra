@@ -1,16 +1,8 @@
 import { expect, it } from "vitest"
-import {
-  groupSummaryText,
-  lostRuleText,
-  removalItems,
-  removalReport,
-  type GroupSummary,
-  type LostRule,
-} from "simetra/schema"
+import { groupSummaryText, type GroupSummary } from "simetra/schema"
 
 /**
- * Вивід групи словами (спека промоції §8.1): кожен вид рядка підсумку й
- * групування тригера однієї функції.
+ * Вивід групи словами (спека промоції §8.1): кожен вид рядка підсумку.
  */
 
 const EMPTY: GroupSummary = {
@@ -189,59 +181,6 @@ it("counts the policies and grants and names what a role loses", () => {
     "  app.goods: role PUBLIC loses UPDATE, DELETE",
     "  app.good_rows: grants: 1",
   ])
-})
-
-const trigger = (
-  table: string,
-  name: string,
-  event = "BEFORE UPDATE",
-  fn = "app.touch"
-): LostRule => ({
-  schema: "app",
-  table,
-  kind: "trigger",
-  name,
-  consequence: "reactionLost",
-  reaction: fn,
-  definition: `CREATE TRIGGER ${name} ${event} ON app.${table} FOR EACH ROW EXECUTE FUNCTION ${fn}()`,
-})
-
-it("prints one trigger of a function on several tables once, with consent per table", () => {
-  const lost = [
-    trigger("goods", "goods_touch"),
-    trigger("rates", "rates_touch"),
-    // Інша подія чи інша функція — інша реакція: свій повний рядок
-    trigger("rates", "rates_add", "AFTER INSERT"),
-    trigger("goods", "goods_audit", "BEFORE UPDATE", "app.audit"),
-  ]
-  const { shared, items } = removalReport(lost)
-  expect(shared).toEqual([
-    `The same trigger on 2 tables (app.goods, app.rates), as on app.goods: ${lostRuleText(lost[0]!)}`,
-  ])
-  expect(items).toEqual([
-    {
-      token: "remove:app.goods",
-      summary: [
-        "app.touch is no longer called: trigger goods_touch goes (the same trigger as above).",
-        lostRuleText(lost[3]!),
-      ],
-    },
-    {
-      token: "remove:app.rates",
-      summary: [
-        "app.touch is no longer called: trigger rates_touch goes (the same trigger as above).",
-        lostRuleText(lost[2]!),
-      ],
-    },
-  ])
-})
-
-it("leaves the items of a single table as the plan asks for them", () => {
-  const lost = [trigger("goods", "a"), trigger("goods", "b")]
-  expect(removalReport(lost)).toEqual({
-    shared: [],
-    items: removalItems(lost),
-  })
 })
 
 it("says who sees all rows once FORCE ROW LEVEL SECURITY goes", () => {

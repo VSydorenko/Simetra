@@ -115,7 +115,8 @@ describe("old rules of a moved group in the plan", () => {
     const header = lines.indexOf(`  ${LOST_RULES_HEADER}`)
     expect(lines.filter((l) => l.includes(LOST_RULES_HEADER))).toHaveLength(1)
     expect(lines[header - 1]).toBe("    a removal of a promotion")
-    expect(lines[header + 1]).toBe(
+    expect(lines[header + 1]).toMatch(/^ {2}\[1\] /)
+    expect(lines[header + 2]).toBe(
       "  remove:app.goods (needs allow: remove:app.goods)"
     )
     expect(lines.filter((l) => l.includes("rows that break"))).toHaveLength(2)
@@ -134,29 +135,19 @@ describe("old rules of a moved group in the plan", () => {
     expect(text).not.toContain("for information")
   })
 
-  it("prints one trigger of two tables once, with a line under each item", () => {
-    const trigger = (table: string): LostRule => ({
-      schema: "app",
-      table,
-      kind: "trigger",
-      name: `${table}_touch`,
-      consequence: "reactionLost",
-      reaction: "app.touch",
-      definition: `CREATE TRIGGER ${table}_touch BEFORE UPDATE ON app.${table} FOR EACH ROW EXECUTE FUNCTION app.touch()`,
-    })
-    const rules = [trigger("goods"), trigger("rates")]
+  it("prints a shared advice once under the header and refers to it", () => {
+    const rules = [lost("goods"), lost("rates")]
     const lines = plan(removalItems(rules), groupRules(rules))
     const header = lines.indexOf(`  ${LOST_RULES_HEADER}`)
-    expect(lines[header + 1]).toMatch(/^ {2}The same trigger on 2 tables /)
-    const pointer = (table: string) =>
-      `    app.touch is no longer called: trigger ${table}_touch goes (the same trigger as above).`
+    expect(lines[header + 1]).toMatch(/^ {2}\[1\] To keep it, declare /)
+    const line = (table: string) =>
+      `    rows that break the rule are accepted: check ${table}_check [CHECK ((n > 0))] goes. To keep it: see [1]`
     expect(lines.slice(header + 2, header + 6)).toEqual([
       "  remove:app.goods (needs allow: remove:app.goods)",
-      pointer("goods"),
+      line("goods"),
       "  remove:app.rates (needs allow: remove:app.rates)",
-      pointer("rates"),
+      line("rates"),
     ])
-    expect(lines.join("\n").match(/CREATE TRIGGER/g)).toHaveLength(1)
   })
 
   it("has no heading of information without rows", () => {

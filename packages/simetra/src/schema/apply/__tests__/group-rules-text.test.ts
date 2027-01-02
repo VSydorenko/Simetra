@@ -3,6 +3,7 @@ import {
   LOST_RULES_HEADER,
   lostRuleText,
   removalItems,
+  removalReport,
   type LostRule,
   type UniqueExit,
 } from "simetra/schema"
@@ -57,42 +58,42 @@ it.each<[string, LostRule, string]>([
       definition: "PRIMARY KEY (code)",
       consequence: "rowsMayRepeat",
     } as Partial<LostRule>),
-    "rows with the same key may repeat: primary key goods_pkey [PRIMARY KEY (code)] goes. To keep it, set unique: true on the attribute that takes code.",
+    'rows with the same key "code" may repeat: primary key goods_pkey [PRIMARY KEY (code)] goes. To keep it, set unique: true on the attribute that takes code.',
   ],
   [
     "a unique rule",
     unique({ form: "unique", ...code }),
-    "values of code may repeat: unique rule k [UNIQUE (code)] goes. To keep it, set unique: true on the attribute that takes code.",
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. To keep it, set unique: true on the attribute that takes code.',
   ],
   [
     "a unique rule without case",
     unique({ form: "unique", ...code, ignoreCase: true }),
-    'values of code may repeat: unique rule k [UNIQUE (code)] goes. To keep it, set unique: "ignoreCase" on the attribute that takes code.',
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. To keep it, set unique: "ignoreCase" on the attribute that takes code.',
   ],
   [
     "a unique rule within the owner",
     unique({ form: "withinOwner", ...code }),
-    'values of code may repeat: unique rule k [UNIQUE (code)] goes. To keep it, set unique: true with uniqueWithin: "owner" on the attribute that takes code.',
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. To keep it, set unique: true with uniqueWithin: "owner" on the attribute that takes code.',
   ],
   [
     "a unique rule that only a stricter one holds",
     unique({ form: "unique", ...code, stricter: true }),
-    "values may repeat: unique rule k [UNIQUE (code)] goes. A kind has no unique rule of this form. Setting unique: true on the attribute that takes code removes this line but is stricter: it also refuses repeats of code that the old rule allowed.",
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. A kind has no unique rule of this form. Setting unique: true on the attribute that takes code removes this line but is stricter: it also refuses repeats of code that the old rule allowed.',
   ],
   [
     "a unique rule across scopes",
     unique({ form: "scope", ...code }),
-    "values of code may repeat: unique rule k [UNIQUE (code)] goes. The object has a scope, and unique holds within one value of the scope only, so this line stays; unique: true on the attribute that takes code still keeps the values apart within the scope.",
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. The object has a scope, and unique holds within one value of the scope only, so this line stays; unique: true on the attribute that takes code still keeps the values apart within the scope.',
   ],
   [
     "a unique rule within the parent",
     unique({ form: "withinParent", ...code }),
-    'values of code may repeat: unique rule k [UNIQUE (code)] goes. unique: true with uniqueWithin: "parent" on the attribute that takes code refuses these repeats too, but the plan does not prove it, so this line stays.',
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. unique: true with uniqueWithin: "parent" on the attribute that takes code refuses these repeats too, but the plan does not prove it, so this line stays.',
   ],
   [
     "a unique rule that no kind has",
     unique({ form: "none" }),
-    "values may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it, so this line stays: check the values in a beforeWrite subscription.",
+    "values may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it. This line stays: check the values in a beforeWrite subscription, which does not stop two writes made at the same moment.",
   ],
   [
     "a check",
@@ -107,7 +108,7 @@ it.each<[string, LostRule, string]>([
       domain: "app.word",
       column: "code",
     }),
-    `rows that break the rule are accepted: domain rule "Word_check" of app.word on code [CHECK ((n > 0))] goes. ${CONDITION}`,
+    `rows that break the rule on "code" are accepted: domain rule "Word_check" of app.word on code [CHECK ((n > 0))] goes. ${CONDITION}`,
   ],
   [
     "NOT NULL of a domain",
@@ -117,7 +118,7 @@ it.each<[string, LostRule, string]>([
       column: "code",
       definition: "NOT NULL",
     }),
-    `code may be empty: domain rule app.word on code [NOT NULL] goes. ${REQUIRED}`,
+    `"code" may be empty: domain rule app.word on code [NOT NULL] goes. ${REQUIRED}`,
   ],
   [
     "NOT NULL",
@@ -128,12 +129,12 @@ it.each<[string, LostRule, string]>([
       definition: "NOT NULL",
       consequence: "mayBeEmpty",
     } as Partial<LostRule>),
-    `code may be empty: NOT NULL goes. ${REQUIRED}`,
+    `"code" may be empty: NOT NULL goes. ${REQUIRED}`,
   ],
   [
     "an exclusion",
     check({ kind: "exclusion", definition: "EXCLUDE USING gist (r WITH &&)" }),
-    "rows that break the rule are accepted: exclusion rule k [EXCLUDE USING gist (r WITH &&)] goes. A kind has no exclusion rules, so this line stays: check the rows in a beforeWrite subscription.",
+    "rows that break the rule are accepted: exclusion rule k [EXCLUDE USING gist (r WITH &&)] goes. A kind has no exclusion rules, so this line stays: check the rows in a beforeWrite subscription, which does not stop two writes made at the same moment.",
   ],
   [
     "a foreign key",
@@ -177,7 +178,7 @@ it.each<[string, LostRule, string]>([
       definition: "GENERATED ALWAYS AS ((n * 2)) STORED",
       consequence: "notComputed",
     } as Partial<LostRule>),
-    "new rows get no computed twice: expression [GENERATED ALWAYS AS ((n * 2)) STORED] goes. A kind has no computed columns, so this line stays: compute the value in a beforeWrite subscription or in the query that reads it.",
+    '"twice" is no longer computed for new rows; existing values stay: expression [GENERATED ALWAYS AS ((n * 2)) STORED] goes. A kind has no computed columns, so this line stays: compute the value in a beforeWrite subscription or in the query that reads it.',
   ],
   [
     "an identity",
@@ -188,7 +189,7 @@ it.each<[string, LostRule, string]>([
       definition: "GENERATED ALWAYS AS IDENTITY",
       consequence: "notComputed",
     } as Partial<LostRule>),
-    "new rows get no computed no: identity [GENERATED ALWAYS AS IDENTITY] goes. A kind has no identity columns, so this line stays: number the objects with numbering, or fill the value in a command.",
+    '"no" is no longer computed for new rows; existing values stay: identity [GENERATED ALWAYS AS IDENTITY] goes. A kind has no identity columns, so this line stays: number the objects with numbering, or fill the value in a command.',
   ],
   [
     "an enum",
@@ -199,7 +200,7 @@ it.each<[string, LostRule, string]>([
       definition: "ENUM ('a', 'b')",
       consequence: "anyValue",
     } as Partial<LostRule>),
-    "stage accepts values outside the list: enum app.stage on stage [ENUM ('a', 'b')] goes. To keep it, make the attribute that takes the column a Ref to an Enumeration with these values.",
+    `"stage" accepts values outside the list: enum app.stage on stage [ENUM ('a', 'b')] goes. To keep it, make the attribute that takes the column a Ref to an Enumeration with these values.`,
   ],
   [
     "array elements",
@@ -210,7 +211,7 @@ it.each<[string, LostRule, string]>([
       definition: "app.stage[]",
       consequence: "elementsNotProven",
     } as Partial<LostRule>),
-    "the rules of the elements of words may stop working, the plan cannot prove them: enum app.stage[] on words [app.stage[]] goes. A kind has no rules for array elements, so this line stays: check the elements in a beforeWrite subscription.",
+    'the rules of the elements of "words" may stop working, the plan cannot prove them: enum app.stage[] on words [app.stage[]] goes. A kind has no rules for array elements, so this line stays: check the elements in a beforeWrite subscription.',
   ],
   [
     "a trigger",
@@ -256,4 +257,121 @@ it("removalItems gives one item per table and one line per rule", () => {
     { token: 'remove:crm."My Orders"', summary: [lostRuleText(other)] },
   ])
   expect(removalItems([])).toEqual([])
+})
+
+it.each<[string, UniqueExit, string]>([
+  [
+    "a column nobody takes",
+    {
+      form: "none",
+      over: ["code", "Kind"],
+      cause: { reason: "untaken", column: "Kind" },
+    },
+    'values of "code", "Kind" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: no attribute takes "Kind".',
+  ],
+  [
+    "an expression of the description",
+    {
+      form: "none",
+      over: ["code"],
+      cause: { reason: "computed", column: "code" },
+    },
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: the attribute takes "code" by an expression.',
+  ],
+  [
+    "another type",
+    {
+      form: "none",
+      over: ["lot"],
+      cause: { reason: "otherType", column: "lot" },
+    },
+    'values of "lot" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: the attribute that takes "lot" has another type, where equal values differ.',
+  ],
+  [
+    "another function",
+    { form: "none", over: ["code"], cause: { reason: "function" } },
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: it is over an expression that a kind cannot declare.',
+  ],
+  [
+    "several columns",
+    { form: "none", over: ["a", "b"], cause: { reason: "columns" } },
+    'values of "a", "b" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: it is over several columns.',
+  ],
+])("names the columns and why no kind has the rule: %s", (_, exit, head) => {
+  expect(lostRuleText(unique(exit))).toBe(
+    `${head} This line stays: check the values in a beforeWrite subscription, which does not stop two writes made at the same moment.`
+  )
+})
+
+const trigger = (table: string, name: string, event: string): LostRule => ({
+  schema: "app",
+  table,
+  kind: "trigger",
+  name,
+  consequence: "reactionLost",
+  reaction: "app.touch",
+  definition: `CREATE TRIGGER ${name} ${event} ON app.${table} EXECUTE FUNCTION app.touch()`,
+})
+
+it("prints an advice of two lines once and keeps each line its own rule", () => {
+  // Дві форми тригера однієї функції на двох таблицях, перелік — не в порядку
+  // пунктів
+  const lost = [
+    trigger("rates", "rates_add", "AFTER INSERT"),
+    check({}),
+    unique({ form: "unique", ...code }, { table: "rates" }),
+    trigger("goods", "goods_add", "AFTER INSERT"),
+    trigger("goods", "goods_touch", "BEFORE UPDATE"),
+    trigger("rates", "rates_touch", "BEFORE UPDATE"),
+    check({ table: "rates" }),
+  ]
+  const line = (name: string, table: string, event: string, n: number) =>
+    `app.touch is no longer called: trigger ${name} [CREATE TRIGGER ${name} ${event} ON app.${table} EXECUTE FUNCTION app.touch()] goes. To keep it: see [${n}]`
+  const checked = `rows that break the rule are accepted: check k [CHECK ((n > 0))] goes. To keep it: see [1]`
+  expect(removalReport(lost)).toEqual({
+    advice: [
+      `[1] ${CONDITION}`,
+      "[2] To keep it, declare an EventSubscription with the handler app.touch, the same event and the same changed attributes.",
+    ],
+    items: [
+      {
+        token: "remove:app.goods",
+        summary: [
+          checked,
+          line("goods_add", "goods", "AFTER INSERT", 2),
+          line("goods_touch", "goods", "BEFORE UPDATE", 2),
+        ],
+      },
+      {
+        token: "remove:app.rates",
+        summary: [
+          line("rates_add", "rates", "AFTER INSERT", 2),
+          // Порада одного рядка лишається в ньому
+          lostRuleText(lost[2]!),
+          line("rates_touch", "rates", "BEFORE UPDATE", 2),
+          checked,
+        ],
+      },
+    ],
+  })
+})
+
+it("calls a shared advice without a way a line that stays", () => {
+  const exclusion = check({
+    kind: "exclusion",
+    definition: "EXCLUDE USING gist (r WITH &&)",
+  })
+  const stricter = unique({ form: "unique", ...code, stricter: true })
+  const { items } = removalReport([
+    exclusion,
+    stricter,
+    { ...exclusion, name: "k2" },
+    { ...stricter, name: "k2" },
+  ])
+  expect(items[0]!.summary.map((l) => l.slice(l.indexOf("goes. ")))).toEqual([
+    "goes. This line stays: see [1]",
+    "goes. A kind has no unique rule of this form. To drop this line: see [2]",
+    "goes. This line stays: see [1]",
+    "goes. A kind has no unique rule of this form. To drop this line: see [2]",
+  ])
 })

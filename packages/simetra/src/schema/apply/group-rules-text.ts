@@ -7,7 +7,7 @@ import type {
   RuleRef,
 } from "./group-rules"
 import type { ForeignKeyAction } from "./group-rules-facts"
-import type { UniqueExit } from "./group-rules-unique"
+import type { UniqueCause, UniqueExit } from "./group-rules-unique"
 import type { GroupSummary } from "./group-summary"
 import type { PermissionItem, PermissionToken } from "./steps"
 
@@ -49,25 +49,75 @@ const CHECKED =
   "To keep it, declare the same condition: nonNegative, positive, minValue, maxValue, pattern or minLength of the attribute, a Ref to an Enumeration for a list of values, or a row rule (ALTER TABLE ... ADD CONSTRAINT ... CHECK) in the SQL module of the object. A row rule takes no functions, no arithmetic and no order against a literal: such a condition has no form there, and its line stays."
 const REQUIRED =
   "To keep it, set required on the attribute that takes the column; for a document or a standard attribute add the row rule CHECK (<column> IS NOT NULL) to the SQL module of the object."
-/** Форми для цього вид не має: рядок лишиться, доки людина не погодиться. */
-const noForm = (what: string, instead: string): string =>
-  `A kind has no ${what}, so this line stays: ${instead}.`
+/** Чи лишає порада рядок: за цим відсилка на неї називає себе. */
+type Way = "keep" | "stays" | "stricter"
 
-function uniqueText(exit: UniqueExit): string {
-  if (exit.form === "none")
-    return "No unique rule of a kind matches it, so this line stays: check the values in a beforeWrite subscription."
+/** Порада рядка; `why` — те, що належить лише цьому правилу. */
+interface Advice {
+  way: Way
+  why?: string
+  advice: string
+}
+
+/** Форми для цього вид не має: рядок лишиться, доки людина не погодиться. */
+const noForm = (what: string, instead: string): Advice => ({
+  way: "stays",
+  advice: `A kind has no ${what}, so this line stays: ${instead}.`,
+})
+const keep = (advice: string): Advice => ({ way: "keep", advice })
+
+/** Підписка бачить лише свій запис: сказати це там, де її радять замість бази. */
+const NOT_ATOMIC = "which does not stop two writes made at the same moment"
+
+/** Назва колонки в наслідку — завжди в лапках, а не лише коли так вимагає SQL. */
+const named = (column: string): string => `"${column.replaceAll('"', '""')}"`
+const allNamed = (columns: readonly string[]): string =>
+  columns.map(named).join(", ")
+
+const CAUSES: Record<UniqueCause["reason"], (column: string) => string> = {
+  untaken: (column) => `no attribute takes ${column}`,
+  computed: (column) => `the attribute takes ${column} by an expression`,
+  otherType: (column) =>
+    `the attribute that takes ${column} has another type, where equal values differ`,
+  function: () => "it is over an expression that a kind cannot declare",
+  columns: () => "it is over several columns",
+}
+
+function uniqueAdvice(exit: UniqueExit): Advice {
+  if (exit.form === "none") {
+    const { cause } = exit
+    const because =
+      cause === undefined
+        ? ""
+        : `: ${CAUSES[cause.reason]("column" in cause ? named(cause.column) : "")}`
+    return {
+      way: "stays",
+      why: `No unique rule of a kind matches it${because}.`,
+      advice: `This line stays: check the values in a beforeWrite subscription, ${NOT_ATOMIC}.`,
+    }
+  }
   const on = `on the attribute that takes ${quoteIdent(exit.column)}`
   const unique = `unique: ${exit.ignoreCase === true ? '"ignoreCase"' : "true"}`
   switch (exit.form) {
     case "scope":
-      return `The object has a scope, and unique holds within one value of the scope only, so this line stays; ${unique} ${on} still keeps the values apart within the scope.`
+      return {
+        way: "stays",
+        advice: `The object has a scope, and unique holds within one value of the scope only, so this line stays; ${unique} ${on} still keeps the values apart within the scope.`,
+      }
     case "withinParent":
-      return `${unique} with uniqueWithin: "parent" ${on} refuses these repeats too, but the plan does not prove it, so this line stays.`
+      return {
+        way: "stays",
+        advice: `${unique} with uniqueWithin: "parent" ${on} refuses these repeats too, but the plan does not prove it, so this line stays.`,
+      }
     default: {
       const set = `${unique}${exit.form === "withinOwner" ? ' with uniqueWithin: "owner"' : ""} ${on}`
       return exit.stricter === true
-        ? `A kind has no unique rule of this form. Setting ${set} removes this line but is stricter: it also refuses repeats of ${quoteIdent(exit.column)} that the old rule allowed.`
-        : `To keep it, set ${set}.`
+        ? {
+            way: "stricter",
+            why: "A kind has no unique rule of this form.",
+            advice: `Setting ${set} removes this line but is stricter: it also refuses repeats of ${quoteIdent(exit.column)} that the old rule allowed.`,
+          }
+        : keep(`To keep it, set ${set}.`)
     }
   }
 }
@@ -88,10 +138,12 @@ function actionEffect({ on, was, now }: ActionChange): string {
 }
 
 /** Вихід для зміненої дії ключа. */
-const actionExit = ({ on, was, now }: ActionChange): string =>
+const actionExit = ({ on, was, now }: ActionChange): Advice =>
   now === "c" && was !== "c"
     ? // Каскад виду дає або корінь скоупу, або власник рядка ТЧ
-      'If the scope root gives the cascade, set onRootDelete of the scope kind to "restrict"; a tabular row always goes with its owner, and its line stays.'
+      keep(
+        'If the scope root gives the cascade, set onRootDelete of the scope kind to "restrict"; a tabular row always goes with its owner, and its line stays.'
+      )
     : on === "update"
       ? noForm(
           `action ON UPDATE ${ACTIONS[was]}`,
@@ -103,69 +155,82 @@ const actionExit = ({ on, was, now }: ActionChange): string =>
         )
 
 /** Що перестане діяти й чим оголосити правило у виді. */
-function lossOf(rule: LostRule): { effect: string; exit: string } {
-  const column = rule.column === undefined ? "" : quoteIdent(rule.column)
+function lossOf(rule: LostRule): Advice & { effect: string } {
+  const column = rule.column === undefined ? "" : named(rule.column)
   switch (rule.consequence) {
     case "rowsMayRepeat":
     case "valuesMayRepeat": {
       const { exit } = rule
-      const values =
-        exit.form === "none" || "stricter" in exit
-          ? "values"
-          : `values of ${quoteIdent(exit.column)}`
+      const key = allNamed(
+        exit.over ?? (exit.form === "none" ? [] : [exit.column])
+      )
+      const effect =
+        rule.consequence === "rowsMayRepeat"
+          ? `rows with the same key ${key}`
+          : `values of ${key}`
       return {
-        effect: `${rule.consequence === "rowsMayRepeat" ? "rows with the same key" : values} may repeat`,
-        exit: uniqueText(exit),
+        effect: `${key === "" ? effect.replace(/( of)? $/, "") : effect} may repeat`,
+        ...uniqueAdvice(exit),
       }
     }
-    case "ruleGone":
-      return rule.definition === "NOT NULL"
-        ? { effect: `${column} may be empty`, exit: REQUIRED }
-        : {
-            effect: "rows that break the rule are accepted",
-            exit:
-              rule.kind === "exclusion"
-                ? noForm(
-                    "exclusion rules",
-                    "check the rows in a beforeWrite subscription"
-                  )
-                : CHECKED,
-          }
+    case "ruleGone": {
+      if (rule.definition === "NOT NULL")
+        return { effect: `${column} may be empty`, ...keep(REQUIRED) }
+      const on = column === "" ? "" : ` on ${column}`
+      return {
+        effect: `rows that break the rule${on} are accepted`,
+        ...(rule.kind === "exclusion"
+          ? noForm(
+              "exclusion rules",
+              `check the rows in a beforeWrite subscription, ${NOT_ATOMIC}`
+            )
+          : keep(CHECKED)),
+      }
+    }
     case "mayBeEmpty":
-      return { effect: `${column} may be empty`, exit: REQUIRED }
+      return { effect: `${column} may be empty`, ...keep(REQUIRED) }
     case "linkLost":
       return {
         effect: "a value may point to a row that does not exist",
-        exit: "To keep it, make the attribute that takes the column a Ref to the object; in a table that stays a CustomTable keep the key in its foreignKeys.",
+        ...keep(
+          "To keep it, make the attribute that takes the column a Ref to the object; in a table that stays a CustomTable keep the key in its foreignKeys."
+        ),
       }
-    case "actionChanged":
+    case "actionChanged": {
+      const exits = rule.changes.map(actionExit)
       return {
         effect: rule.changes.map(actionEffect).join("; "),
-        exit: rule.changes.map(actionExit).join(" "),
+        way: exits.some((e) => e.way === "keep") ? "keep" : "stays",
+        advice: exits.map((e) => e.advice).join(" "),
       }
+    }
     case "notComputed":
+      // Значення лишаються: зняття виразу чи identity (`releaseAction`,
+      // `DROP IDENTITY`) записаних значень не чіпає, а колонка — на місці чи
+      // відкладена
       return {
-        effect: `new rows get no computed ${column}`,
-        exit:
-          rule.kind === "identity"
-            ? noForm(
-                "identity columns",
-                "number the objects with numbering, or fill the value in a command"
-              )
-            : noForm(
-                "computed columns",
-                "compute the value in a beforeWrite subscription or in the query that reads it"
-              ),
+        effect: `${column} is no longer computed for new rows; existing values stay`,
+        ...(rule.kind === "identity"
+          ? noForm(
+              "identity columns",
+              "number the objects with numbering, or fill the value in a command"
+            )
+          : noForm(
+              "computed columns",
+              "compute the value in a beforeWrite subscription or in the query that reads it"
+            )),
       }
     case "anyValue":
       return {
         effect: `${column} accepts values outside the list`,
-        exit: "To keep it, make the attribute that takes the column a Ref to an Enumeration with these values.",
+        ...keep(
+          "To keep it, make the attribute that takes the column a Ref to an Enumeration with these values."
+        ),
       }
     case "elementsNotProven":
       return {
         effect: `the rules of the elements of ${column} may stop working, the plan cannot prove them`,
-        exit: noForm(
+        ...noForm(
           "rules for array elements",
           "check the elements in a beforeWrite subscription"
         ),
@@ -174,14 +239,13 @@ function lossOf(rule: LostRule): { effect: string; exit: string } {
       return rule.kind === "trigger"
         ? {
             effect: `${rule.reaction} is no longer called`,
-            exit: `To keep it, declare an EventSubscription with the handler ${rule.reaction}, the same event and the same changed attributes.`,
+            ...keep(
+              `To keep it, declare an EventSubscription with the handler ${rule.reaction}, the same event and the same changed attributes.`
+            ),
           }
         : {
             effect: `the table no longer reacts to ${rule.reaction}`,
-            exit: noForm(
-              "rewrite rules",
-              "do the same in an EventSubscription"
-            ),
+            ...noForm("rewrite rules", "do the same in an EventSubscription"),
           }
   }
 }
@@ -193,14 +257,25 @@ const tableOf = (r: { schema: string; table: string }): string =>
 const removalToken = (r: { schema: string; table: string }): PermissionToken =>
   `remove:${tableOf(r)}`
 
+/** Рядок переліку без поради й порада окремо: її згортає вивід. */
+function lostParts(rule: LostRule): {
+  head: string
+  advice: string
+  way: Way
+} {
+  const { effect, way, why, advice } = lossOf(rule)
+  const fate = rule.consequence === "actionChanged" ? "changes" : "goes"
+  const head = `${effect}: ${ruleText(rule)} ${fate}.`
+  return { head: why === undefined ? head : `${head} ${why}`, advice, way }
+}
+
 /**
  * Рядок переліку: наслідок простими словами, правило з визначенням, вихід.
  * Таблицю й токен несе пункт, спільне правило — `LOST_RULES_HEADER`.
  */
 export function lostRuleText(rule: LostRule): string {
-  const { effect, exit } = lossOf(rule)
-  const fate = rule.consequence === "actionChanged" ? "changes" : "goes"
-  return `${effect}: ${ruleText(rule)} ${fate}. ${exit}`
+  const { head, advice } = lostParts(rule)
+  return `${head} ${advice}`
 }
 
 function ruleText(rule: LostRule): string {
@@ -229,65 +304,55 @@ function ruleName(rule: RuleRef): string {
 }
 
 /** По пункту на таблицю, по рядку на правило; порядок — той, що в переліку. */
-export function removalItems(lost: readonly LostRule[]): PermissionItem[] {
+export function removalItems(
+  lost: readonly LostRule[],
+  line: (rule: LostRule) => string = lostRuleText
+): PermissionItem[] {
   const items = new Map<PermissionToken, string[]>()
   for (const rule of lost) {
     const token = removalToken(rule)
-    items.set(token, [...(items.get(token) ?? []), lostRuleText(rule)])
+    items.set(token, [...(items.get(token) ?? []), line(rule)])
   }
   return [...items].map(([token, summary]) => ({ token, summary }))
 }
 
-/** Форма тригера без його імені й таблиці; іншу форму не групуємо. */
-const triggerShape = (definition: string): string =>
-  definition
-    .replace(/^(CREATE (?:CONSTRAINT )?TRIGGER) \S+ /, "$1 * ")
-    .replace(/ ON \S+ /, " ON * ")
+const REFERENCE: Record<Way, string> = {
+  keep: "To keep it",
+  stays: "This line stays",
+  stricter: "To drop this line",
+}
 
 /**
- * Пункти `remove:` для виводу людині. Той самий тригер на кількох таблицях
- * (власна функція `updated_at`) дав би однаковий довгий рядок під кожною: він
- * друкується раз у `shared`, а згода лишається на таблицю. Пункти плану, які
- * погоджують, ця функція не міняє.
+ * Пункти `remove:` для виводу людині. Порада, яку несуть два рядки чи більше,
+ * друкується раз у `advice` під номером, а рядок на неї відсилає; решта рядка —
+ * своя. Пункти плану, які погоджують, тримають повний текст.
  */
 export function removalReport(lost: readonly LostRule[]): {
-  shared: string[]
+  advice: string[]
   items: PermissionItem[]
 } {
-  const same = new Map<string, { reaction: string; rules: LostRule[] }>()
+  const uses = new Map<string, number>()
   for (const rule of lost) {
-    if (rule.consequence !== "reactionLost" || rule.kind !== "trigger") continue
-    const key = JSON.stringify([rule.reaction, triggerShape(rule.definition)])
-    const group = same.get(key) ?? { reaction: rule.reaction, rules: [] }
-    group.rules.push(rule)
-    same.set(key, group)
+    const { advice } = lostParts(rule)
+    uses.set(advice, (uses.get(advice) ?? 0) + 1)
   }
-  const shared: string[] = []
-  const pointers = new Map<LostRule, string>()
-  for (const { reaction, rules } of same.values()) {
-    const tables = [...new Set(rules.map(tableOf))]
-    if (tables.length < 2) continue
-    const first = rules[0]!
-    shared.push(
-      `The same trigger on ${tables.length} tables (${tables.join(", ")}), as on ${tableOf(first)}: ${lostRuleText(first)}`
-    )
-    for (const rule of rules)
-      pointers.set(
-        rule,
-        `${reaction} is no longer called: ${ruleName(rule)} goes (the same trigger as above).`
-      )
-  }
-  const items = new Map<PermissionToken, string[]>()
-  for (const rule of lost) {
-    const token = removalToken(rule)
-    items.set(token, [
-      ...(items.get(token) ?? []),
-      pointers.get(rule) ?? lostRuleText(rule),
-    ])
-  }
+  const numbers = new Map<string, number>()
+  // У порядку пунктів плану (`comparePermissionItems`), щоб номери росли
+  // згори вниз
+  const printed = [...lost].sort((a, b) => {
+    const [x, y] = [removalToken(a), removalToken(b)]
+    return x < y ? -1 : x > y ? 1 : 0
+  })
+  const items = removalItems(printed, (rule) => {
+    const { head, advice, way } = lostParts(rule)
+    if (uses.get(advice)! < 2) return `${head} ${advice}`
+    const n = numbers.get(advice) ?? numbers.size + 1
+    numbers.set(advice, n)
+    return `${head} ${REFERENCE[way]}: see [${n}]`
+  })
   return {
-    shared,
-    items: [...items].map(([token, summary]) => ({ token, summary })),
+    advice: [...numbers].map(([advice, n]) => `[${n}] ${advice}`),
+    items,
   }
 }
 

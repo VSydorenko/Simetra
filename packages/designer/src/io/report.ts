@@ -285,9 +285,9 @@ function groupRemovals(lost: Parameters<typeof removalItems>[0]): {
   head: string[]
   items: ReadonlyMap<string, string[]>
 } {
-  const { shared, items } = removalReport(lost)
+  const { advice, items } = removalReport(lost)
   return {
-    head: [LOST_RULES_HEADER, ...shared],
+    head: [LOST_RULES_HEADER, ...advice],
     items: new Map(items.map((i) => [i.token, i.summary])),
   }
 }
