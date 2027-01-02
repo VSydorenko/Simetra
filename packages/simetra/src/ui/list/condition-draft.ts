@@ -1,5 +1,10 @@
 import { X } from "lucide-react"
-import { createElement, type ChangeEvent, type ReactNode } from "react"
+import {
+  createElement,
+  useCallback,
+  type ChangeEvent,
+  type ReactNode,
+} from "react"
 import {
   periodDates,
   fieldKind,
@@ -174,17 +179,23 @@ export function withRefusal(
   return next
 }
 
-/** The kinds of condition the form can enter a value for. */
+/**
+ * The kinds of condition the form can enter a value for; the function is the
+ * same while the catalog is.
+ */
 export function useEditableKinds(): (column: FieldColumn) => ConditionKind[] {
   const catalog = useCatalogIndex()
-  return ({ attribute }) =>
-    conditionKinds(attribute).filter(
-      (kind) =>
-        !hasItems(kind) ||
-        !isObjectRef(attribute) ||
-        // Ціль без представлення набором не вибрати.
-        pickableTarget(attribute, catalog) !== undefined
-    )
+  return useCallback(
+    ({ attribute }) =>
+      conditionKinds(attribute).filter(
+        (kind) =>
+          !hasItems(kind) ||
+          !isObjectRef(attribute) ||
+          // Ціль без представлення набором не вибрати.
+          pickableTarget(attribute, catalog) !== undefined
+      ),
+    [catalog]
+  )
 }
 
 /** The editors of the value of one kind of condition. */

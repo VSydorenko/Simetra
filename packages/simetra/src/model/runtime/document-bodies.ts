@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { REPORT_FIELD_CHARS } from "./report"
+import { CONDITION_KINDS } from "./condition-kinds"
+import { REPORT_FIELD_CHARS, REPORT_TITLE_MAX } from "./report"
 import { reportVariantBodySchema } from "./report-variant"
 
 /**
@@ -40,26 +41,37 @@ const elementKeySchema = z.string().min(1).max(200)
 /** Колонка — ще й шлях за посиланнями: id його кроків через `/`. */
 const columnKeySchema = z.string().min(1).max(REPORT_FIELD_CHARS)
 
-/** Id колонок у порядку показу. */
-const columnsOf = (key: z.ZodString) =>
+/** Id у порядку показу. */
+const orderOf = (key: z.ZodString) =>
   z
     .array(key)
-    .min(1)
     .max(COLUMNS_MAX)
     .refine((ids) => new Set(ids).size === ids.length, {
       message: "A column is named once.",
     })
 
+const columnsOf = (key: z.ZodString) => orderOf(key).min(1)
+
+/** Щось за id колонки; порожнього не пишуть. */
+const byColumn = <T extends z.ZodType>(
+  key: z.ZodString,
+  value: T,
+  what: string
+) =>
+  z.record(key, value).refine(
+    (named) => {
+      const count = Object.keys(named).length
+      return count > 0 && count <= COLUMNS_MAX
+    },
+    { message: `${what} name from 1 to ${COLUMNS_MAX} columns.` }
+  )
+
 const widthsOf = (key: z.ZodString) =>
-  z
-    .record(key, z.number().int().min(COLUMN_WIDTH_MIN).max(COLUMN_WIDTH_MAX))
-    .refine(
-      (widths) => {
-        const count = Object.keys(widths).length
-        return count > 0 && count <= COLUMNS_MAX
-      },
-      { message: `Widths name from 1 to ${COLUMNS_MAX} columns.` }
-    )
+  byColumn(
+    key,
+    z.number().int().min(COLUMN_WIDTH_MIN).max(COLUMN_WIDTH_MAX),
+    "Widths"
+  )
 
 /** Вигляд таблиці. `false` — людина вимкнула, немає поля — не чіпала. */
 const lookSchema = z
@@ -88,6 +100,48 @@ const tableChoiceSchema = z.strictObject({
 export type TableChoice = z.infer<typeof tableChoiceSchema>
 
 /**
+ * Назва, яку людина дала полю. Суддя лише відмовляє, а не виправляє: тіло
+ * лишається таким, яке надіслано.
+ */
+const fieldTitleSchema = z
+  .string()
+  .min(1)
+  .max(REPORT_TITLE_MAX)
+  .refine(
+    (title) => title === title.trim() && !/[\n\r\u2028\u2029]/.test(title),
+    {
+      message: "A title is one line without spaces at its ends.",
+    }
+  )
+
+/**
+ * Поля відбору над списком. Порожній `fields` — теж вибір: людина прибрала
+ * всі. Вид, якого реквізит уже не має, тіла не псує: про це судить читач.
+ */
+const screenSchema = z
+  .strictObject({
+    fields: orderOf(columnKeySchema).optional(),
+    kinds: byColumn(
+      columnKeySchema,
+      z.enum(CONDITION_KINDS),
+      "Kinds"
+    ).optional(),
+    titles: byColumn(columnKeySchema, fieldTitleSchema, "Titles").optional(),
+  })
+  .refine(
+    ({ fields, kinds, titles }) =>
+      fields !== undefined || kinds !== undefined || titles !== undefined,
+    { message: "The fields over a list name their order, kinds or titles." }
+  )
+
+/**
+ * What a person chose for the filter fields over a list: the ids of the shown
+ * ones in their order, an empty list — none; the kind of condition and the title
+ * by the id of a field. A missing part — the person has not changed it.
+ */
+export type ScreenChoice = z.infer<typeof screenSchema>
+
+/**
  * Той самий вибір до появи вигляду й шляхів. Незмінний і лише читається: такі
  * тіла вже лежать у базі.
  */
@@ -103,14 +157,14 @@ const choosesSomething = [
   { message: "A choice names columns, widths or a look." },
 ] as const
 
-/** Лише читається: пишемо формат 3. */
+/** Лише читається: пишемо формат 4. */
 const listVariantBodySchema1 = z.strictObject({
   kind: z.literal("listVariant"),
   format: z.literal(1),
   columns: columnsOf(elementKeySchema),
 })
 
-/** Лише читається: пишемо формат 3. */
+/** Лише читається: пишемо формат 4. */
 const listVariantBodySchema2 = z
   .strictObject({
     kind: z.literal("listVariant"),
@@ -119,6 +173,7 @@ const listVariantBodySchema2 = z
   })
   .refine(...choosesSomething)
 
+/** Лише читається: пишемо формат 4. */
 const listVariantBodySchema3 = z
   .strictObject({
     kind: z.literal("listVariant"),
@@ -126,6 +181,21 @@ const listVariantBodySchema3 = z
     ...tableChoiceSchema.shape,
   })
   .refine(...choosesSomething)
+
+const listVariantBodySchema4 = z
+  .strictObject({
+    kind: z.literal("listVariant"),
+    format: z.literal(4),
+    ...tableChoiceSchema.shape,
+    screen: screenSchema.optional(),
+  })
+  .refine(
+    (choice) => choice.screen !== undefined || choosesSomething[0](choice),
+    {
+      message:
+        "A choice names columns, widths, a look or the fields over the list.",
+    }
+  )
 
 const sectionsOf = <T extends z.ZodType>(choice: T) =>
   z.record(elementKeySchema, choice).refine(
@@ -169,6 +239,7 @@ export const DOCUMENT_BODY_SCHEMAS = {
     1: listVariantBodySchema1,
     2: listVariantBodySchema2,
     3: listVariantBodySchema3,
+    4: listVariantBodySchema4,
   },
   reportVariant: { 1: reportVariantBodySchema },
 } satisfies DocumentBodySchemas
