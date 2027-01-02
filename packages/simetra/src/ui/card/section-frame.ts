@@ -31,7 +31,12 @@ import { ColumnHandle } from "../list/column-handle"
 import { columnVariable, columnVariables } from "../list/column-width"
 import { PART_ROWS_EMPTY } from "../list/geometry"
 import type { ColumnWidths, SaveTime } from "../list/list-choice"
-import { MARKS_MOVED, lookAttributes, pinnedStyle } from "../list/table-look"
+import {
+  MARKS_MOVED,
+  PINNED,
+  firstWidth,
+  lookAttributes,
+} from "../list/table-look"
 import { useTextOptions, useTexts } from "../messages"
 import { RequiredMark } from "../primitives/field"
 import { Skeleton } from "../primitives/skeleton"
@@ -318,6 +323,10 @@ export function SectionTable(props: {
     props.marked === true
       ? "--spacing-column-line-marked"
       : "--spacing-column-line"
+  const edge = [
+    "var(--spacing-table-number)",
+    ...(entry === true ? ["var(--spacing-column-actions)"] : []),
+  ]
   // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
   // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
   // видимі колонки. Контрол же прокручує рамку до себе сам, і зупинка на ній
@@ -333,10 +342,9 @@ export function SectionTable(props: {
       // Скільки закриває закріплене: рамка колонок не знає, їхні змінні стоять
       // на `colgroup`. Тут — ширина з вибору, і рух межі рамки не чіпає.
       style: {
-        ...pinnedStyle(shown[0] && variables[columnVariable(shown[0].name)], {
-          before: "var(--spacing-table-number)",
-          after: entry === true ? "var(--spacing-column-actions)" : undefined,
-        }),
+        [PINNED]:
+          shown[0] &&
+          firstWidth(variables[columnVariable(shown[0].name)]!, edge, "always"),
         "--spacing-table-number":
           entry === true ? `var(${numbers})` : undefined,
       } as CSSProperties,
@@ -366,12 +374,13 @@ export function SectionTable(props: {
           style: variables as CSSProperties,
         },
         entry === true ? fixedColumn(numbers) : null,
-        shown.map(({ name }) =>
-          createElement("col", {
+        shown.map(({ name }, at) => {
+          const width = `var(${columnVariable(name)})`
+          return createElement("col", {
             key: `column:${name}`,
-            style: { width: `var(${columnVariable(name)})` },
+            style: { width: at === 0 ? firstWidth(width, edge) : width },
           })
-        ),
+        }),
         entry === true ? fixedColumn("--spacing-column-actions") : null,
         // Вільне місце рамки: колонки не розтягуються.
         createElement("col", { key: "end" })

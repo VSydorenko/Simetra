@@ -1392,14 +1392,16 @@
    * Закріплена перша колонка, хоч яка вона. Клітинка лишається своєї ширини, а
    * тло під нею, відступ сторінки ліворуч і половину проміжку до лінії дає
    * початок рядка: у потоці він місця не займає. Видима частина вузька — не
-   * діє: забрала б її майже всю (`PINNED_FROM`). Ширша за видиму частину без
-   * місця для сусідньої стоїть не початком, а правим краєм: з ним видно й
-   * ручку, якою її звужують.
+   * діє: забрала б її майже всю (`PINNED_FROM`). Доки діє, показано її не ширшою
+   * за межу: інакше решта колонок і ручка пішли б за край.
    */
   @container simetra-table (min-width: 620px) {
     .simetra-list__grid[data-pinned] > * {
+      --spacing-table-cap: var(--spacing-table-room);
+
       scroll-padding-inline-start: calc(
-        var(--spacing-table-held) + var(--spacing-column-gap) / 2
+        var(--spacing-page-x) + var(--spacing-table-pinned) +
+          var(--spacing-column-gap) / 2
       );
     }
 
@@ -1416,10 +1418,7 @@
         > .simetra-list__cell
       )::before {
       position: sticky;
-      left: calc(
-        var(--spacing-table-held) - var(--spacing-page-x) -
-          var(--spacing-table-pinned)
-      );
+      left: 0;
       /* Над ручками сусідніх колонок */
       z-index: 6;
       flex: none;
@@ -1462,7 +1461,7 @@
       :is(.simetra-list__head, .simetra-list__row)
       > .simetra-list__cell:first-child {
       position: sticky;
-      left: calc(var(--spacing-table-held) - var(--spacing-table-pinned));
+      left: var(--spacing-page-x);
       z-index: 7;
     }
 
@@ -3720,11 +3719,15 @@
 
   /*
    * Закріплене: перша колонка, хоч яка вона, у введенні — разом із номером. За
-   * тією самою шириною, що в списку, і з тим самим місцем для сусідньої
+   * тими самими межами, що в списку
    */
   @container simetra-table (min-width: 620px) {
     .simetra-card__table-box:has(> .simetra-card__table[data-pinned]) {
-      scroll-padding-inline-start: var(--spacing-table-held);
+      --spacing-table-cap: var(--spacing-table-room);
+
+      scroll-padding-inline-start: calc(
+        var(--spacing-table-number) + var(--spacing-table-pinned)
+      );
     }
 
     /* Закріплене видно всюди: фокус і набір у ньому таблиці не гортають */
@@ -3743,14 +3746,11 @@
     }
 
     .simetra-card__table[data-pinned] tr > :first-child {
-      left: calc(
-        var(--spacing-table-held) - var(--spacing-table-number) -
-          var(--spacing-table-pinned)
-      );
+      left: 0;
     }
 
     .simetra-card__table--entry[data-pinned] tr > :nth-child(2) {
-      left: calc(var(--spacing-table-held) - var(--spacing-table-pinned));
+      left: var(--spacing-table-number);
     }
 
     /* Над ручками сусідніх колонок */

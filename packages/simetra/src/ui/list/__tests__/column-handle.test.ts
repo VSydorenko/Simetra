@@ -4,12 +4,15 @@ import { createElement, createRef, type ComponentProps } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Dialog } from "../../primitives/dialog"
 import { ColumnHandle } from "../column-handle"
+import { mockShownWidths } from "./shown-width.support"
 
 const VARIABLE = "--column-width-title"
 const TOKEN = "var(--spacing-column-text)"
 
 const frames = new Map<number, FrameRequestCallback>()
 let next = 0
+/** Межа показаної ширини. */
+let limit = Infinity
 const flush = () => {
   const now = [...frames.values()]
   frames.clear()
@@ -25,8 +28,8 @@ beforeEach(() => {
   vi.stubGlobal("cancelAnimationFrame", (id: number) => {
     frames.delete(id)
   })
-  // jsdom розмірів не рахує: ширина клітинки шапки — 200 px.
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200)
+  limit = Infinity
+  mockShownWidths(() => limit)
 })
 afterEach(() => {
   cleanup()
@@ -60,16 +63,20 @@ function setup(
   const tree = createElement(
     "div",
     {
-      ref: (node: HTMLDivElement | null) => {
-        holder.current = node
-        if (node !== null && initial !== null)
-          node.style.setProperty(VARIABLE, initial)
-      },
+      ref: holder,
+      // Як таблиця: змінна стоїть раніше, ніж ручка вперше міряє.
+      style: initial === null ? {} : { [VARIABLE]: initial },
       onKeyDown: onRowKey,
+      role: "grid",
     },
     createElement(
       "span",
-      { onClick: onSort, onDoubleClick: onSort, onPointerDown: onSort },
+      {
+        "data-column": "title",
+        onClick: onSort,
+        onDoubleClick: onSort,
+        onPointerDown: onSort,
+      },
       createElement(ColumnHandle, props)
     )
   )
@@ -183,15 +190,15 @@ describe("ручка ширини: обрив", () => {
 
   describe.each(aborts)("%s", (_, abort) => {
     it.each([
-      ["токен", TOKEN],
-      ["ширину людини", "320px"],
-      ["відсутність значення", null],
-    ])("вертає %s, без виклику", (_, initial) => {
+      ["токен", TOKEN, "250px"],
+      ["ширину людини", "320px", "370px"],
+      ["відсутність значення", null, "250px"],
+    ])("вертає %s, без виклику", (_, initial, moved) => {
       const { handle, value, onRelease } = setup({ initial })
       down(handle)
       move(handle, 150)
       flush()
-      expect(value()).toBe("250px")
+      expect(value()).toBe(moved)
       // Кадр, що чекає, після обриву не пише.
       move(handle, 170)
       abort(handle)
@@ -290,8 +297,59 @@ describe("ручка ширини: клавіші й натиски", () => {
     expect(handle.getAttribute("aria-valuenow")).toBe("210")
   })
 
-  it("задану ширину каже без виміру", () => {
+  it("схована шапка ширини не показує: каже задану", () => {
+    limit = 0
     const { handle } = setup({ width: 340 })
     expect(handle.getAttribute("aria-valuenow")).toBe("340")
+  })
+})
+
+// Збережено 960, а закріпленій видно лише 678.
+describe("ручка ширини: показано менше, ніж збережено", () => {
+  const capped = () => {
+    limit = 678
+    return setup({ initial: "960px", width: 960 })
+  }
+
+  it("стрілка ліворуч рахує від показаної, і диктор чує її ж", () => {
+    const { handle, value, onStep } = capped()
+    expect(handle.getAttribute("aria-valuenow")).toBe("678")
+    fireEvent.keyDown(handle, { key: "ArrowLeft" })
+    expect(onStep.mock.calls).toEqual([[668]])
+    expect(value()).toBe("668px")
+    expect(handle.getAttribute("aria-valuenow")).toBe("668")
+  })
+
+  it("рух за межу нічого не пише: збережена лишається для більшого екрана", () => {
+    const { handle, value, onStep, onRelease } = capped()
+    fireEvent.keyDown(handle, { key: "ArrowRight" })
+    down(handle)
+    move(handle, 400)
+    flush()
+    expect(handle.getAttribute("aria-valuenow")).toBe("678")
+    up(handle, 400)
+    expect(onStep).not.toHaveBeenCalled()
+    expect(onRelease).not.toHaveBeenCalled()
+    expect(value()).toBe("960px")
+    expect(handle.getAttribute("aria-valuenow")).toBe("678")
+  })
+
+  it("рух ліворуч починається від показаної одразу", () => {
+    const { handle, value, onRelease } = capped()
+    down(handle)
+    up(handle, 95)
+    expect(onRelease.mock.calls).toEqual([[673]])
+    expect(value()).toBe("673px")
+  })
+
+  it("зрушене пише те, що видно, а не те, куди дотягли", () => {
+    limit = 678
+    const { handle, onStep, onRelease } = setup({ initial: "670px" })
+    fireEvent.keyDown(handle, { key: "ArrowRight" })
+    expect(onStep.mock.calls).toEqual([[678]])
+    fireEvent.keyDown(handle, { key: "ArrowLeft" })
+    down(handle)
+    up(handle, 900)
+    expect(onRelease.mock.calls).toEqual([[678]])
   })
 })

@@ -25,6 +25,7 @@ import type { FieldColumn } from "../../fields"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import type { ColumnWidths, SaveTime } from "../list-choice"
 import { ListTable } from "../list-table"
+import { mockShownWidths } from "./shown-width.support"
 import type { TableLook } from "../table-look"
 import { narrowLines, tableRow, type TableRowData } from "../table-row"
 
@@ -201,7 +202,7 @@ describe("ширина колонок", () => {
       frames.push(run)
     )
     vi.stubGlobal("cancelAnimationFrame", () => {})
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200)
+    mockShownWidths()
     // Знак тексту — 10 px.
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
       measureText: (text: string) => ({ width: text.length * 10 }),
@@ -267,7 +268,8 @@ describe("ширина колонок", () => {
     cleanup()
 
     render(createElement(Table, { stored: { a1: 250 } }))
-    const reads = "var(--column-width-title, var(--spacing-column-lead))"
+    const reads =
+      "min(var(--column-width-title, var(--spacing-column-lead)), var(--spacing-table-cap) - var(--spacing-page-x))"
     const basisOf = (selector: string) =>
       document.querySelector<HTMLElement>(selector)!.style.flexBasis
     expect(basisOf('[data-column="title"]')).toBe(reads)

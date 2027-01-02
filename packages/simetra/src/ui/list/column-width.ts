@@ -1,6 +1,7 @@
 import { fieldKind } from "simetra/ui/model"
 import type { FieldColumn } from "../fields"
 import type { ColumnWidths } from "./list-choice"
+import { LIST_EDGE, firstWidth } from "./table-look"
 
 // Ширину задає тип значення, а не місце в списку: дата й число видні цілком, а
 // багато колонок гортаються вбік, а не стискаються. Числа — лише в темі.
@@ -90,6 +91,16 @@ export function columnVariables(
 export const columnWidth = (column: FieldColumn, isLead = false): string =>
   `var(${columnVariable(column.name)}, ${usualWidth(column, isLead)})`
 
+/** {@link columnWidth} of a cell of a list: the first column has a limit. */
+export const cellWidth = (
+  column: FieldColumn,
+  isLead: boolean,
+  isFirst: boolean
+): string => {
+  const width = columnWidth(column, isLead)
+  return isFirst ? firstWidth(width, LIST_EDGE) : width
+}
+
 /** The width of a row with these columns and, with `hasEnd`, its last cell. */
 export const rowWidth = (
   columns: readonly FieldColumn[],
@@ -97,7 +108,9 @@ export const rowWidth = (
   lead?: FieldColumn
 ): string =>
   `calc(${[
-    ...columns.map((column) => columnWidth(column, column === lead)),
+    ...columns.map((column, at) =>
+      cellWidth(column, column === lead, at === 0)
+    ),
     ...(hasEnd ? ["var(--spacing-state)"] : []),
     `${hasEnd ? columns.length : Math.max(columns.length - 1, 0)} * var(--spacing-column-gap)`,
     "2 * var(--spacing-page-x)",

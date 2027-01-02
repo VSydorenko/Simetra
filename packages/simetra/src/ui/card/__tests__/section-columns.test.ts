@@ -30,6 +30,7 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import type { CalendarProps } from "../../calendar-source"
+import { mockShownWidths } from "../../list/__tests__/shown-width.support"
 import { fillColumns } from "../../settings/__tests__/port.support"
 import { SettingsPlace } from "../../table-settings/settings-place"
 import { CardHost } from "../card-host"
@@ -156,7 +157,7 @@ const commits = vi.fn()
 beforeEach(() => {
   drawn.length = 0
   commits.mockClear()
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200)
+  mockShownWidths()
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -291,7 +292,8 @@ describe("колонки табличної частини", () => {
       [...o.table()!.querySelectorAll("col")].map((one) => one.style.width)
     ).toEqual([
       "var(--spacing-column-line)",
-      "var(--column-width-due)",
+      // Перша має межу, доки закріплена
+      "min(var(--column-width-due), var(--spacing-table-cap) - var(--spacing-table-number) - var(--spacing-column-actions))",
       "var(--column-width-good)",
       "var(--spacing-column-actions)",
       // Вільне місце бере порожній кінець.

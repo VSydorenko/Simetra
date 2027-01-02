@@ -129,9 +129,9 @@ describe("ширина колонки", () => {
     expect(columnVariable("/a")).not.toBe(columnVariable("\u02fa"))
   })
 
-  it("рядок — сума тих самих змінних", () => {
+  it("рядок — сума тих самих ширин: перша має межу й тут", () => {
     expect(rowWidth([title, sum], false, title)).toBe(
-      "calc(var(--column-width-title, var(--spacing-column-lead)) + var(--column-width-sum, var(--spacing-column-number)) + 1 * var(--spacing-column-gap) + 2 * var(--spacing-page-x))"
+      "calc(min(var(--column-width-title, var(--spacing-column-lead)), var(--spacing-table-cap) - var(--spacing-page-x)) + var(--column-width-sum, var(--spacing-column-number)) + 1 * var(--spacing-column-gap) + 2 * var(--spacing-page-x))"
     )
   })
 })

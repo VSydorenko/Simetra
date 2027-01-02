@@ -35,7 +35,9 @@ import {
 } from "./list-choice"
 import {
   LIST_LOOK,
-  pinnedStyle,
+  LIST_EDGE,
+  PINNED,
+  firstWidth,
   lookAttributes,
   markMoved,
   type TableLook,
@@ -268,7 +270,7 @@ export function ListTable<Row extends VirtualListRow>(
                 key: column.name,
                 role: "columnheader",
                 "data-column": column.name,
-                ...cellProps(column, column === lead),
+                ...cellProps(column, column === lead, column === columns[0]),
                 "aria-sort": ariaSort(direction),
                 // Інакше назва клітинки зібрала б і підпис ручки.
                 "aria-label": title,
@@ -403,10 +405,13 @@ export function ListTable<Row extends VirtualListRow>(
       style: {
         ...columnVariables(columns ?? [], widths, lead),
         // За місцем, а не за ознакою головної: першою людина ставить будь-яку.
-        ...pinnedStyle(
-          columns?.[0] && columnWidth(columns[0], columns[0] === lead),
-          { before: "var(--spacing-page-x)" }
-        ),
+        [PINNED]:
+          columns?.[0] &&
+          firstWidth(
+            columnWidth(columns[0], columns[0] === lead),
+            LIST_EDGE,
+            "always"
+          ),
       } as CSSProperties,
       ...lookAttributes(look),
       "data-density":

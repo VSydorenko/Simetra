@@ -18,7 +18,7 @@ import {
   type useRefsRead,
   useFieldText,
 } from "../fields"
-import { columnWidth } from "./column-width"
+import { cellWidth } from "./column-width"
 
 /** What a row of the table is made of: any read that gives rows has it. */
 export interface TableRowData {
@@ -107,12 +107,16 @@ export function narrowLines(
 }
 
 /** Ширина й вигляд клітинки: одні для шапки й рядка. */
-export const cellProps = (column: FieldColumn, isLead: boolean) => ({
+export const cellProps = (
+  column: FieldColumn,
+  isLead: boolean,
+  isFirst: boolean
+) => ({
   className: "simetra-list__cell",
   "data-numeric": isNumeric(column.attribute) ? "" : undefined,
   "data-lead": isLead ? "" : undefined,
   // Ширину клітинка читає зі змінної сітки: нова ширина рядків не чіпає.
-  style: { flexBasis: columnWidth(column, isLead) },
+  style: { flexBasis: cellWidth(column, isLead, isFirst) },
 })
 
 /** Перший рядок сітки — заголовок, а нумерація — з одиниці. */
@@ -232,7 +236,11 @@ export function tableRow(props: TableRowOptions): ReactElement {
         {
           key: column.name,
           role: "gridcell",
-          ...cellProps(column, column === props.lead),
+          ...cellProps(
+            column,
+            column === props.lead,
+            column === props.columns[0]
+          ),
           "data-bearer": column === lines.bearer ? "" : undefined,
           // Лінія вузького рядка; решту колонок він ховає.
           "data-line":

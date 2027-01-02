@@ -61,6 +61,13 @@ const keptSections = async (app: App) =>
     Object.values(sections).map(({ widths }) => Object.values(widths ?? {}))
   )
 
+/** Кладе у вибір ширину з більшого екрана: єдину, яку він має. */
+const saveWidth = (app: App, kind: string, width: number) =>
+  app.query(
+    `UPDATE app.personal_variants SET body = regexp_replace(body::text, '("widths": \\{"[^"]+": )\\d+', '\\1' || $2)::jsonb WHERE document_kind = $1 AND NOT deletion_mark`,
+    [kind, String(width)]
+  )
+
 /** Веде межу на `by` px кількома рухами й не відпускає. */
 const pull = async (page: Page, name: string, by: number) => {
   const { x, y } = await middle(handle(page, name))
@@ -363,37 +370,64 @@ test("a dragged border moves the column with its rows and stays after a reload",
       await expect.poll(rowHeight).toBe(34)
       await expect.poll(firstRow).toEqual(was)
 
-      // Закріплена, ширша за екран, лишає місце сусідній, а ручка — під рукою
+      // Ширина з великого екрана: 748 px видно, тож показано 748 - 250 - 24
+      const shown = async () =>
+        (await header(page, "description").boundingBox())!
       const grip = handle(page, "description")
-      const scrollToEnd = () =>
-        area.evaluate((node) => {
-          node.scrollLeft = node.scrollWidth
-          return node.getBoundingClientRect().right
-        })
-      for (let step = 0; step < 15; step++) await grip.press("Shift+ArrowRight")
-      const right = await scrollToEnd()
+      await saveWidth(app, "listVariant", 960)
+      await open(page, url)
+      expect((await shown()).width).toBe(474)
+      await expect(grip).toHaveAttribute("aria-valuenow", "474")
+      const { left, right, tail } = await area.evaluate((node) => {
+        node.scrollLeft = node.scrollWidth
+        const at = node.getBoundingClientRect()
+        const state = node
+          .querySelector(".simetra-list__head > :last-child")!
+          .getBoundingClientRect()
+        // За останньою колонкою ще стоїть стан рядка: до неї вертаються трохи
+        node.scrollLeft -= state.width
+        return { left: at.left, right: at.right, tail: at.right - state.right }
+      })
+      // Ширина рядка — з показаної: лишається тільки відступ сторінки
+      expect(tail).toBe(24)
+      expect((await shown()).x).toBe(left + 24)
+      const edge = (await middle(grip)).x
+      expect(right - edge).toBeGreaterThanOrEqual(200)
       const names = await page
         .locator("[role=columnheader][data-column]")
         .evaluateAll((all) =>
           all.map((one) => one.getAttribute("data-column")!)
         )
-      expect((await header(page, "description").boundingBox())!.width).toBe(
-        width + 600
-      )
-      const edge = (await middle(grip)).x
-      expect(right - edge).toBeGreaterThanOrEqual(200)
-      // За останньою колонкою ще стоїть стан рядка: до неї вертаються трохи
-      await area.evaluate((node) => {
-        const state = node.querySelector(".simetra-list__head > :last-child")!
-        node.scrollLeft -= state.getBoundingClientRect().width
-      })
       expect(await seenInHead(page, "description", names.at(-1)!)).toEqual({
         ...{ handle: "description", last: names.at(-1), isWhole: true },
       })
-      expect((await middle(grip)).x).toBe(edge)
       const beside = header(page, "status").locator("button")
       await beside.focus()
       expect((await beside.boundingBox())!.x).toBeGreaterThan(edge)
+
+      // Рух за межу нічого не пише, крок назад видно одразу
+      await pull(page, "description", 60)
+      await page.mouse.up()
+      await grip.press("ArrowRight")
+      expect((await shown()).width).toBe(474)
+      await page.setViewportSize({ width: 1600, height: 800 })
+      await expect.poll(async () => (await shown()).width).toBe(960)
+      await page.setViewportSize({ width: 1000, height: 800 })
+      await expect.poll(async () => (await shown()).width).toBe(474)
+      // Довше за паузу запису
+      await page.waitForTimeout(1_500)
+      expect(await kept(app)).toEqual([[960]])
+      await grip.press("ArrowLeft")
+      expect((await shown()).width).toBe(464)
+      await expect.poll(() => kept(app)).toEqual([[464]])
+
+      // Без закріплення межі немає
+      await saveWidth(app, "listVariant", 960)
+      await open(page, url)
+      await page
+        .getByRole("grid")
+        .evaluate((grid) => grid.removeAttribute("data-pinned"))
+      expect((await shown()).width).toBe(960)
     }
   )
 })
@@ -751,32 +785,6 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         )
         expect((await row.boundingBox())!.height).toBe(36)
         const price = row.locator('input[data-field="price"]')
-        // Ширша за картку: номер іде разом із нею, а далі видно й «Суму», і «…»
-        const grip = handle(page, "product")
-        for (let step = 0; step < 15; step++)
-          await grip.press("Shift+ArrowRight")
-        await expect
-          .poll(async () => (await keptSections(app))[0]?.[0])
-          .toEqual([width - 40 + 600])
-        await box.evaluate((node) => (node.scrollLeft = node.scrollWidth))
-        expect(await seenInHead(page, "product", "amount")).toEqual({
-          ...{ handle: "product", last: "amount", isWhole: true },
-        })
-        const place = async (target: Locator) => (await target.boundingBox())!
-        const [pinned, numberAt, moreNow] = [
-          await place(row.locator("td").first()),
-          await place(row.locator("th")),
-          await place(more),
-        ]
-        expect(numberAt.x + numberAt.width).toBe(pinned.x)
-        expect(moreNow.x - (pinned.x + pinned.width)).toBeGreaterThanOrEqual(
-          200
-        )
-        await price.focus()
-        expect((await place(price)).x).toBeGreaterThanOrEqual(
-          Math.floor(pinned.x + pinned.width)
-        )
-
         // Найдовше звичне число стоїть цілим
         await price.fill("999999999.99")
         await price.blur()
@@ -795,6 +803,32 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         await expect(
           form.getByRole("checkbox", { name: "Amount" })
         ).toBeEnabled()
+
+        // Ширина з великого екрана: видно початок назви, номер, «Суму» й «…»
+        await saveWidth(app, "cardVariant", 960)
+        await open(page, url)
+        const grip = handle(page, "product")
+        await box.evaluate((node) => (node.scrollLeft = node.scrollWidth))
+        expect(await seenInHead(page, "product", "amount")).toEqual({
+          ...{ handle: "product", last: "amount", isWhole: true },
+        })
+        const place = async (target: Locator) => (await target.boundingBox())!
+        const [frame, numberAt, pinned, actions] = [
+          await place(box),
+          await place(row.locator("th")),
+          await place(first),
+          await place(more),
+        ]
+        expect(numberAt.x).toBe(frame.x)
+        const name = row.locator('input[data-field="product"]')
+        await expect(name).toHaveValue("Width of a line")
+        expect((await place(name)).x).toBe(pinned.x)
+        expect(numberAt.x + numberAt.width).toBe(pinned.x)
+        expect(actions.x - (pinned.x + pinned.width)).toBeGreaterThanOrEqual(
+          200
+        )
+        await grip.press("ArrowLeft")
+        expect((await place(first)).width).toBe(pinned.width - 10)
       }
     )
   } finally {

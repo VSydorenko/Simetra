@@ -57,21 +57,31 @@ export const shownLook = (
 // `table-look.test.ts`.
 export const PINNED_FROM = 620
 
+/** The CSS variable with the shown width of the pinned column: as much is covered. */
+export const PINNED = "--spacing-table-pinned"
+
 /**
- * The variables of the pinned column: its width and how much of it, with what
- * stands `before` it, is held in sight. A wider one is held by its right edge:
- * an ordinary column always has room beside it. `before` and `after`, what is
- * pinned at the other edge, are CSS lengths.
+ * The shown width of the first column, a CSS length: while the pinning acts it
+ * leaves room for an ordinary column, whatever width is kept. `beside` is what
+ * else is pinned at the edges. `"always"` — for {@link PINNED}, which is read
+ * only while the pinning acts.
  */
-// Тут, а не в стилях: вираз у змінній — значення, а їх у стилях дає лише тема.
-// `cqi` у ньому рахує той, хто читає, тож накрите вікном місцем не вважається.
-export const pinnedStyle = (
-  width: string | undefined,
-  { before, after }: { before: string; after?: string | undefined }
-): Record<string, string | undefined> => ({
-  "--spacing-table-pinned": width,
-  "--spacing-table-held": `min(${before} + var(--spacing-table-pinned), var(--spacing-table-room)${after === undefined ? "" : ` - ${after}`})`,
-})
+// Тут, а не в стилях: з цієї ж ширини складено ширину рядка, інакше за
+// останньою колонкою лишався б порожній хвіст.
+export const firstWidth = (
+  width: string,
+  beside: readonly string[],
+  when: "pinned" | "always" = "pinned"
+): string =>
+  `min(${width}, ${[
+    when === "always"
+      ? "var(--spacing-table-room)"
+      : "var(--spacing-table-cap)",
+    ...beside,
+  ].join(" - ")})`
+
+/** What stands beside the first column of a list at the edge. */
+export const LIST_EDGE = ["var(--spacing-page-x)"]
 
 /** The attributes of the table `styles.css` draws the look by. */
 // На таблиці, а не на рядках: зміна вигляду не чіпає ні рядка, ні поля в ньому.
