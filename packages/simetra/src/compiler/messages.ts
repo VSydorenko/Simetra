@@ -4266,29 +4266,31 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `The promotion record ${p.file} translates kind labels, which plans do not support yet`
           : p.reason === "sequenceSchema"
             ? `Column ${p.column} of ${p.table} in the promotion ${p.file} depends on the sequence ${p.sequence} outside the table's schema, so the plan would recreate the sequence and reset its counter`
-            : p.reason === "domainArray"
-              ? `Column ${p.column} of ${p.table} in the moved group is an array of the domain ${p.domain}: the move keeps an old column without its domain, and it cannot take the domain off an array`
-              : p.reason === "outsideKey"
-                ? `Foreign key ${p.key} of ${p.table} stands on ${p.references} (${p.columns}), and the move removes the ${p.held === "primaryKey" ? "primary key" : "unique rule"} under it: a plan changes no table outside its own schemas, and ${p.table} is outside them`
-                : p.reason === "descendants"
-                  ? `Table ${p.table} of the ${p.file === undefined ? "moved group" : `promotion ${p.file}`} ${p.children === "" ? "is partitioned" : `has inheritance children or partitions (${p.children})`}, so reading the table of the kind would return rows that commands do not write`
-                  : p.reason === "dataStepTable"
-                    ? p.detail === "rule"
-                      ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
-                      : `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has inheritance children or is partitioned, so one update and its preservation measure would cover different rows`
-                    : p.reason === "dataStepType"
-                      ? p.detail === "oldType"
-                        ? `Data step ${p.step} in the promotion ${p.file} fills ${p.column} of ${p.table}, whose type also changes, and the old type ${p.type} is not an unbounded string type, so the value written before the change could be rounded silently`
-                        : p.detail === "cast"
-                          ? `The value of data step ${p.step} in the promotion ${p.file} cannot be cast to ${p.type}, the type of ${p.column} of ${p.table} at the write`
-                          : p.detail === "unparsed"
-                            ? `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which the plan cannot name as a schema and a type, so it cannot check that the type exists on the target`
-                            : `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which ${p.detail === "changed" ? `step ${p.by} of the plan creates, changes or drops` : p.detail === "unproven" ? `step ${p.by} of the plan uses in a statement whose object the plan cannot determine, so the plan cannot prove it unchanged` : "does not exist on the target before the plan"}, while the data steps run before the engine steps`
-                      : p.reason === "dataStepKey"
-                        ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
-                        : p.reason === "dataStepReferenced"
-                          ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
-                          : `Table ${p.table} of the ${p.file === undefined ? "moved group" : `promotion ${p.file}`} has no primary key, so the plan cannot prove that rows keep their values`,
+            : p.reason === "domainReader"
+              ? `${p.object} reads ${p.columns} of the moved group, of a domain type: the move keeps an old column without its domain, and Postgres changes no type of a column that a view, a policy, a BEGIN ATOMIC function or a publication reads`
+              : p.reason === "domainArray"
+                ? `Column ${p.column} of ${p.table} in the moved group is an array of the domain ${p.domain}: the move keeps an old column without its domain, and it cannot take the domain off an array`
+                : p.reason === "outsideKey"
+                  ? `Foreign key ${p.key} of ${p.table} stands on ${p.references} (${p.columns}), and the move removes the ${p.held === "primaryKey" ? "primary key" : "unique rule"} under it: a plan changes no table outside its own schemas, and ${p.table} is outside them`
+                  : p.reason === "descendants"
+                    ? `Table ${p.table} of the ${p.file === undefined ? "moved group" : `promotion ${p.file}`} ${p.children === "" ? "is partitioned" : `has inheritance children or partitions (${p.children})`}, so reading the table of the kind would return rows that commands do not write`
+                    : p.reason === "dataStepTable"
+                      ? p.detail === "rule"
+                        ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
+                        : `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has inheritance children or is partitioned, so one update and its preservation measure would cover different rows`
+                      : p.reason === "dataStepType"
+                        ? p.detail === "oldType"
+                          ? `Data step ${p.step} in the promotion ${p.file} fills ${p.column} of ${p.table}, whose type also changes, and the old type ${p.type} is not an unbounded string type, so the value written before the change could be rounded silently`
+                          : p.detail === "cast"
+                            ? `The value of data step ${p.step} in the promotion ${p.file} cannot be cast to ${p.type}, the type of ${p.column} of ${p.table} at the write`
+                            : p.detail === "unparsed"
+                              ? `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which the plan cannot name as a schema and a type, so it cannot check that the type exists on the target`
+                              : `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which ${p.detail === "changed" ? `step ${p.by} of the plan creates, changes or drops` : p.detail === "unproven" ? `step ${p.by} of the plan uses in a statement whose object the plan cannot determine, so the plan cannot prove it unchanged` : "does not exist on the target before the plan"}, while the data steps run before the engine steps`
+                        : p.reason === "dataStepKey"
+                          ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
+                          : p.reason === "dataStepReferenced"
+                            ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
+                            : `Table ${p.table} of the ${p.file === undefined ? "moved group" : `promotion ${p.file}`} has no primary key, so the plan cannot prove that rows keep their values`,
     hint: (p) =>
       p.write === "backfill"
         ? p.reason === "dataStepTable"
@@ -4298,27 +4300,29 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : "No plan was written. Drop the cascading update of the referencing foreign key, or fill the NULL values before applying."
         : p.reason === "sequenceSchema"
           ? "No plan was written. Move the sequence into the schema of the table or remove the dependency before promoting."
-          : p.reason === "domainArray"
-            ? `No plan was written. Before the move make the column a plain array: set its pgType to ${JSON.stringify(String(p.type))} in the CustomTable and apply that, which runs ${p.sql} The rules of ${p.domain} stop holding for its elements; then plan the move again.`
-            : p.reason === "outsideKey"
-              ? `No plan was written. Two ways out. Describe ${p.table} in the metadata as a CustomTable: its schema joins the plan, and the plan then removes the key itself and lists it. Or remove the key as the owner of ${p.table}, and plan again: ${p.sql}`
-              : p.reason === "descendants"
-                ? "No plan was written. A table of a kind stands alone. As the owner of each child run ALTER TABLE <child> NO INHERIT <table> (ALTER TABLE <table> DETACH PARTITION <child> for a partition), or keep the table a CustomTable; a partitioned table cannot be promoted."
-                : p.reason === "dataStepTable"
-                  ? p.detail === "rule"
-                    ? "No plan was written. Drop the UPDATE rule of the table before promoting, or promote this table without data steps."
-                    : "No plan was written. Promote this table without data steps."
-                  : p.reason === "dataStepType"
-                    ? p.detail === "cast"
-                      ? "No plan was written. Cast the fill expression explicitly to the type of the column."
-                      : p.detail === "unparsed"
-                        ? "No plan was written. Give the column a type the plan can name: a type name, optionally qualified with its schema, with modifiers or array bounds if needed; or promote without a data step on this column."
-                        : "No plan was written. Apply the change of the type first (a plan of its own), then promote."
-                    : p.reason === "dataStepKey"
-                      ? "No plan was written. A data step addresses rows by the single-column primary key of the table, which keeps its name meaning and type through the promotion."
-                      : p.reason === "dataStepReferenced"
-                        ? "No plan was written. Drop the cascading update of the referencing foreign key, or promote without a step on this column."
-                        : "No plan was written. Promote without this part, or wait for the platform version that supports it; a table needs a primary key before it is promoted.",
+          : p.reason === "domainReader"
+            ? `No plan was written. Remove the object with a separate apply, run the move, then put it back with the new names: delete its file and apply, or, if it is not in the files, run ${p.sql}`
+            : p.reason === "domainArray"
+              ? `No plan was written. Before the move make the column a plain array: set its pgType to ${JSON.stringify(String(p.type))} in the CustomTable and apply that, which runs ${p.sql} The rules of ${p.domain} stop holding for its elements; then plan the move again.`
+              : p.reason === "outsideKey"
+                ? `No plan was written. Two ways out. Describe ${p.table} in the metadata as a CustomTable: its schema joins the plan, and the plan then removes the key itself and lists it. Or remove the key as the owner of ${p.table}, and plan again: ${p.sql}`
+                : p.reason === "descendants"
+                  ? "No plan was written. A table of a kind stands alone. As the owner of each child run ALTER TABLE <child> NO INHERIT <table> (ALTER TABLE <table> DETACH PARTITION <child> for a partition), or keep the table a CustomTable; a partitioned table cannot be promoted."
+                  : p.reason === "dataStepTable"
+                    ? p.detail === "rule"
+                      ? "No plan was written. Drop the UPDATE rule of the table before promoting, or promote this table without data steps."
+                      : "No plan was written. Promote this table without data steps."
+                    : p.reason === "dataStepType"
+                      ? p.detail === "cast"
+                        ? "No plan was written. Cast the fill expression explicitly to the type of the column."
+                        : p.detail === "unparsed"
+                          ? "No plan was written. Give the column a type the plan can name: a type name, optionally qualified with its schema, with modifiers or array bounds if needed; or promote without a data step on this column."
+                          : "No plan was written. Apply the change of the type first (a plan of its own), then promote."
+                      : p.reason === "dataStepKey"
+                        ? "No plan was written. A data step addresses rows by the single-column primary key of the table, which keeps its name meaning and type through the promotion."
+                        : p.reason === "dataStepReferenced"
+                          ? "No plan was written. Drop the cascading update of the referencing foreign key, or promote without a step on this column."
+                          : "No plan was written. Promote without this part, or wait for the platform version that supports it; a table needs a primary key before it is promoted.",
   },
   "plan.promotion-applied": {
     message: (p) =>

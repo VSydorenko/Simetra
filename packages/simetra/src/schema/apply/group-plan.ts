@@ -35,7 +35,7 @@ import {
 import { withOwnTypes } from "./group-rows"
 import { readGroupRules, type GroupRule } from "./group-rules-facts"
 import { ownSequences, readTableParts, type TablePart } from "./group-summary"
-import { ApplyDbError, type ApplyDatabase } from "./port"
+import { ApplyDbError, type ApplyDatabase, type ApplyTransaction } from "./port"
 import { DATA_SETTINGS, withLocalSettings } from "./settings"
 import { stepId, type PlanStep } from "./steps"
 import { tableKey } from "./table-key"
@@ -215,6 +215,111 @@ export const domainArrays = (columns: LiveColumns): EngineDiagnostic[] =>
   })
 
 /**
+ * Читачі доменних колонок, які група відкладає (спека промоції §5): кроки
+ * знімають із такої колонки домен, а Postgres не міняє типу колонки, яку читає
+ * подання, політика, тіло `BEGIN ATOMIC` чи список колонок публікації.
+ * Обмеження й індекси він перебудовує сам, тож перелік каталогів закритий.
+ * Правила й політики таблиць групи знімає крок 2, а членство в публікації
+ * лишається, тож воно рахується.
+ */
+const DOMAIN_READERS_SQL = `
+WITH c AS (
+  SELECT k.oid AS rel, a.attnum,
+    pg_catalog.format('%I.%I.%I', x.schema, x."table", x."column") AS col
+  FROM pg_catalog.json_to_recordset($1::pg_catalog.json) AS x(schema text, "table" text, "column" text)
+  JOIN pg_catalog.pg_namespace n ON n.nspname = x.schema
+  JOIN pg_catalog.pg_class k ON k.relnamespace = n.oid AND k.relname = x."table"
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = k.oid AND a.attname = x."column"
+), g AS (
+  SELECT pg_catalog.to_regclass(pg_catalog.format('%I.%I', x.schema, x.name))::pg_catalog.oid AS rel
+  FROM pg_catalog.json_to_recordset($2::pg_catalog.json) AS x(schema text, name text)
+), d AS (
+  SELECT d.classid, d.objid, c.col FROM c
+  JOIN pg_catalog.pg_depend d ON d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+    AND d.refobjid = c.rel AND d.refobjsubid = c.attnum
+), o AS (
+  SELECT d.col,
+    CASE v.relkind WHEN 'v' THEN 'view ' || v.name WHEN 'm' THEN 'materialized view ' || v.name
+      ELSE pg_catalog.format('rule %I on %s', r.rulename, v.name) END AS object,
+    CASE v.relkind WHEN 'v' THEN 'DROP VIEW ' || v.name || ';'
+      WHEN 'm' THEN 'DROP MATERIALIZED VIEW ' || v.name || ';'
+      ELSE pg_catalog.format('DROP RULE %I ON %s;', r.rulename, v.name) END AS sql
+  FROM d
+  JOIN pg_catalog.pg_rewrite r ON r.oid = d.objid
+  JOIN LATERAL (
+    SELECT k.relkind, pg_catalog.format('%I.%I', n.nspname, k.relname) AS name
+    FROM pg_catalog.pg_class k JOIN pg_catalog.pg_namespace n ON n.oid = k.relnamespace
+    WHERE k.oid = r.ev_class) v ON true
+  WHERE d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass
+    AND r.ev_class NOT IN (SELECT rel FROM g)
+  UNION ALL
+  SELECT d.col, pg_catalog.format('policy %I on %I.%I', p.polname, n.nspname, k.relname),
+    pg_catalog.format('DROP POLICY %I ON %I.%I;', p.polname, n.nspname, k.relname)
+  FROM d
+  JOIN pg_catalog.pg_policy p ON p.oid = d.objid
+  JOIN pg_catalog.pg_class k ON k.oid = p.polrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = k.relnamespace
+  WHERE d.classid = 'pg_catalog.pg_policy'::pg_catalog.regclass
+    AND p.polrelid NOT IN (SELECT rel FROM g)
+  UNION ALL
+  SELECT d.col,
+    CASE p.prokind WHEN 'p' THEN 'procedure ' ELSE 'function ' END || p.oid::pg_catalog.regprocedure::text,
+    CASE p.prokind WHEN 'p' THEN 'DROP PROCEDURE ' ELSE 'DROP FUNCTION ' END || p.oid::pg_catalog.regprocedure::text || ';'
+  FROM d
+  JOIN pg_catalog.pg_proc p ON p.oid = d.objid
+  WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass
+  UNION ALL
+  SELECT d.col, pg_catalog.format('publication %I', p.pubname),
+    pg_catalog.format('ALTER PUBLICATION %I DROP TABLE %I.%I;', p.pubname, n.nspname, k.relname)
+  FROM d
+  JOIN pg_catalog.pg_publication_rel r ON r.oid = d.objid
+  JOIN pg_catalog.pg_publication p ON p.oid = r.prpubid
+  JOIN pg_catalog.pg_class k ON k.oid = r.prrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = k.relnamespace
+  WHERE d.classid = 'pg_catalog.pg_publication_rel'::pg_catalog.regclass
+)
+SELECT o.object,
+  pg_catalog.string_agg(DISTINCT o.col, ', ') AS columns,
+  pg_catalog.string_agg(DISTINCT o.sql, ' ') AS sql
+FROM o GROUP BY o.object ORDER BY o.object COLLATE pg_catalog."C"
+`
+
+async function domainReaders(
+  tx: ApplyTransaction,
+  tables: readonly GroupTable[]
+): Promise<EngineDiagnostic[]> {
+  const columns = tables.flatMap((t) =>
+    t.deferred
+      .filter((c) => c.releases.domain !== undefined)
+      .map((c) => ({ schema: t.schema, table: t.from, column: c.from }))
+  )
+  if (columns.length === 0) return []
+  // `regprocedure` кваліфікує імена лише поза `search_path`
+  const rows = await withLocalSettings(
+    tx,
+    [{ name: "search_path", value: "pg_catalog, pg_temp" }],
+    () =>
+      tx.query<{ object: string; columns: string; sql: string }>(
+        DOMAIN_READERS_SQL,
+        [
+          JSON.stringify(columns),
+          JSON.stringify(
+            tables.map((t) => ({ schema: t.schema, name: t.from }))
+          ),
+        ]
+      )
+  )
+  return rows.map((r) =>
+    applyDiagnostic("plan.promotion-unsupported", "error", {
+      reason: "domainReader",
+      object: r.object,
+      columns: r.columns,
+      sql: r.sql,
+    })
+  )
+}
+
+/**
  * Запобіжник переходу (спека промоції §8.1): дія двигуна, що знищує таблицю
  * групи, її реквізит на місці чи відкладену колонку. Назви — нові: стару назву
  * колонки може мати вже новий реквізит.
@@ -312,6 +417,7 @@ export async function readGroup(p: {
     const blocking = [
       ...blockingKeys(rules, built.move.tables, p.scope),
       ...domainArrays(columns),
+      ...(await domainReaders(tx, built.move.tables)),
     ]
     if (blocking.length > 0) return { ok: false, diagnostics: blocking }
     let move: GroupMove
