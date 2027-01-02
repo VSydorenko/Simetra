@@ -149,11 +149,14 @@ export {
 } from "./promotion"
 export {
   buildGroupMove,
+  columnTakers,
   groupMoveSteps,
   readLiveColumns,
   type ColumnReleases,
+  type ColumnTakers,
   type ComputedColumn,
   type DeferredColumn,
+  type DomainLink,
   type GroupDescription,
   type GroupJoin,
   type GroupMove,
@@ -169,6 +172,56 @@ export {
   type OwnType,
 } from "./group-move"
 export type { AccessSubject, RowAccess } from "./group-access"
+export {
+  readGroupRules,
+  type CheckFacts,
+  type ForeignKeyFacts,
+  type GroupRule,
+  type KeyFacts,
+  type ReactionFacts,
+} from "./group-rules-facts"
+export {
+  readDesiredRules,
+  replayGroupRules,
+  type DesiredRules,
+  type ReplayedRule,
+  type ReplayInput,
+  type ReplayOutcome,
+  type RuleReplay,
+} from "./group-rules-replay"
+export {
+  judgeGroupRules,
+  RULE_KINDS,
+  type ActionChange,
+  type KeyLink,
+  type LostRule,
+  type OutsideKey,
+  type ReplacedRule,
+  type RuleFindings,
+  type RuleJudgeInput,
+  type RuleLoss,
+  type RuleRef,
+  type WidenedColumn,
+} from "./group-rules"
+export type { UniqueExit } from "./group-rules-unique"
+export {
+  LOST_RULES_HEADER,
+  lostRuleText,
+  removalItems,
+  removalReport,
+  groupSummaryText,
+} from "./group-rules-text"
+export {
+  groupSummary,
+  type GroupRules,
+  type GroupSummary,
+  type GroupSummaryInput,
+  type LostAccess,
+  type RemovedParts,
+  type TablePart,
+  type TableRights,
+  type WriteAction,
+} from "./group-summary"
 export {
   futureRows,
   groupRows,

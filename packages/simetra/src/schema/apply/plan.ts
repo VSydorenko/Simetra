@@ -94,11 +94,30 @@ import {
   groupWrites,
   readGroup,
   rightsOutside,
+  unrealizedMove,
   type GroupStart,
 } from "./group-plan"
-import { groupStepSettings, type GroupDescription } from "./group-move"
+import {
+  columnTakers,
+  groupStepSettings,
+  type GroupDescription,
+} from "./group-move"
 import { groupRows, type GroupRows } from "./group-rows"
-import { withLocalSettings } from "./settings"
+import { judgeGroupRules } from "./group-rules"
+import { removalItems } from "./group-rules-text"
+import {
+  groupSummary,
+  readTableParts,
+  unforcedTables,
+  type GroupRules,
+} from "./group-summary"
+import {
+  readDesiredRules,
+  replayGroupRules,
+  type ReplayInput,
+  type RuleReplay,
+} from "./group-rules-replay"
+import { DATA_SETTINGS, withLocalSettings } from "./settings"
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
 import { driftGate, type DriftVerdict } from "./drift"
@@ -1224,6 +1243,7 @@ export async function buildPlan(
           applied,
           model,
           live: live.extracted.model,
+          scope,
           role: targetOwners.session,
           parse,
         })
@@ -1344,6 +1364,18 @@ export async function buildPlan(
       ...(await dbs.reader.transaction(db, "rollback", async (tx) => ({
         owners: await readOwners(tx, scope),
         desiredInvalid: await readInvalidObjects(tx, scope),
+        // Бік бажаного стану для суду старих правил групи
+        ...(move === undefined
+          ? {}
+          : {
+              desiredRules: await readDesiredRules(tx, move),
+              desiredParts: await withLocalSettings(tx, DATA_SETTINGS, () =>
+                readTableParts(
+                  tx,
+                  move.tables.map((t) => ({ schema: t.schema, name: t.to }))
+                )
+              ),
+            }),
       }))),
       ...(await witness(db, scope)),
     })
@@ -1389,10 +1421,15 @@ export async function buildPlan(
   // Вихідний стан кроків двигуна: копія цілі після кроків групи, а без групи —
   // сама ціль (спека промоції §7.2)
   const groupSteps = started?.steps ?? []
+  const takers =
+    started === undefined
+      ? undefined
+      : columnTakers(started.move, live.extracted.model.tables, parse)
   const source =
-    move === undefined
+    started === undefined
       ? {
           ok: true as const,
+          rules: undefined,
           model: live.extracted.model,
           enginePlan: target.enginePlan,
           diagnostics: [] as EngineDiagnostic[],
@@ -1405,9 +1442,36 @@ export async function buildPlan(
           live: live.extracted,
           steps: groupSteps,
           desired: target.extracted.catalog,
+          replay: {
+            move: started.move,
+            rules: started.rules,
+            columns: started.columns,
+            takers: given(takers, "column takers"),
+            desired: target.extracted.model,
+            parse,
+          },
         })
   diagnostics = dedupe([...diagnostics, ...source.diagnostics])
   if (!source.ok) return refused(diagnostics)
+  // 5а. Суд старих правил групи (спека промоції §8.1): крок 2 знімає їх без
+  // дозволу за id, тож єдине, що питає згоди, — цей перелік
+  const findings =
+    started === undefined
+      ? undefined
+      : judgeGroupRules({
+          move: started.move,
+          rules: started.rules,
+          columns: started.columns,
+          takers: given(takers, "column takers"),
+          replay: given(source.rules, "replayed rules"),
+          source: live.extracted.model,
+          scope,
+          desired: target.extracted.model,
+          desiredRules: given(target.desiredRules, "desired rules"),
+          physical: model.physical,
+          attributeCase: model.project.naming.attributeCase,
+          parse,
+        })
   const offset = groupSteps.length
   const { actions } = source.enginePlan
 
@@ -1473,6 +1537,19 @@ export async function buildPlan(
   )
   const classified = classifySteps(engineActions, source.model, parse, offset, {
     foreign,
+    ...(started === undefined || findings === undefined
+      ? {}
+      : {
+          judged: {
+            ...findings.judged,
+            sequences: started.sequences,
+            unforced: unforcedTables(
+              started.move,
+              live.extracted.model.tables,
+              target.extracted.model.tables
+            ),
+          },
+        }),
     conditionalToPlain: conditionalToPlain(
       engineActions,
       applied,
@@ -1490,6 +1567,8 @@ export async function buildPlan(
           },
         }),
   })
+  const unrealized = move === undefined ? [] : unrealizedMove(classified, move)
+  if (unrealized.length > 0) return refused([...diagnostics, ...unrealized])
   const undeclared = undeclaredProviderTriggers(engineActions, foreign)
   // Зняти тригер провізії з чужої таблиці може лише її власник: відмова з
   // порадою до будь-якого кроку, а не падіння застосування
@@ -1592,6 +1671,7 @@ export async function buildPlan(
   const permissionItems = [
     ...fullAccessLoss,
     ...widenedRights(rightsOutside(live.rights, move), target.rights),
+    ...removalItems(findings?.lost ?? []),
   ].sort(comparePermissionItems)
   const permissions = requiredPermissions({
     steps,
@@ -1644,6 +1724,30 @@ export async function buildPlan(
           ),
           parse,
         })
+
+  const ruled: GroupRules | null =
+    started === undefined || findings === undefined
+      ? null
+      : {
+          lost: findings.lost,
+          summary: groupSummary({
+            move: started.move,
+            findings,
+            live: {
+              rules: started.rules,
+              parts: started.parts,
+              sequences: started.sequences,
+              rights: live.rights,
+              tables: live.extracted.model.tables,
+            },
+            desired: {
+              rules: given(target.desiredRules, "desired rules").rules,
+              parts: given(target.desiredParts, "desired table parts"),
+              rights: target.rights,
+              tables: target.extracted.model.tables,
+            },
+          }),
+        }
 
   // 8–10. Доказ на копії. План доказу несе той самий дрейф, тож дозволи
   // `requiredPermissions` йому відповідають
@@ -1712,6 +1816,7 @@ export async function buildPlan(
     promotion: null,
     group: move ?? null,
     groupRows: rowChecks,
+    groupRules: ruled,
     hostCompatibility: hosts,
     resultCatalog: proof.resultCatalog,
   })
@@ -1732,6 +1837,16 @@ export async function buildPlan(
   }
 }
 
+/**
+ * Факт, без якого суд правил групи мовчки дав би порожній перелік: його
+ * відсутність — зламаний конвеєр, а не «правил немає».
+ */
+function given<T>(value: T | undefined, what: string): T {
+  if (value === undefined)
+    throw new Error(`the rules of the group cannot be judged without ${what}`)
+  return value
+}
+
 /** Група потребує застосованого стану: ідентичність «до» знає лише marker. */
 async function startGroup(p: {
   group: GroupDescription
@@ -1742,6 +1857,7 @@ async function startGroup(p: {
   applied: CatalogModel | undefined
   model: CompiledModel
   live: CatalogModel
+  scope: EngineScope
   role: string
   parse: SqlParser
 }): Promise<GroupStart> {
@@ -1769,9 +1885,12 @@ async function afterGroup(p: {
   live: Extracted
   steps: readonly PlanStep[]
   desired: Extracted["catalog"]
+  replay: ReplayInput
 }): Promise<
   | {
       ok: true
+      /** Форма старих правил групи на нових типах. */
+      rules: RuleReplay[]
       model: CatalogModel
       enginePlan: EnginePlan
       diagnostics: EngineDiagnostic[]
@@ -1785,9 +1904,11 @@ async function afterGroup(p: {
       live,
       scope,
       async (clone) => {
+        const rules = await rulesOnClone(scratch, clone, p.replay)
         await runOnClone(scratch, clone, p.steps)
         const moved = await engine.extract(clone, scope)
         return {
+          rules,
           moved,
           enginePlan: engine.plan(moved.catalog, p.desired, scope, {
             optionsFrom: live.catalog,
@@ -1797,7 +1918,7 @@ async function afterGroup(p: {
     )
     if (cloned.status === "shadow-failed")
       return { ok: false, diagnostics: cloned.diagnostics }
-    const { moved, enginePlan } = cloned.value
+    const { rules, moved, enginePlan } = cloned.value
     const diagnostics = [
       ...cloned.diagnostics,
       ...moved.diagnostics.map(forPlan),
@@ -1805,7 +1926,7 @@ async function afterGroup(p: {
     ]
     return hasError(diagnostics)
       ? { ok: false, diagnostics }
-      : { ok: true, model: moved.model, enginePlan, diagnostics }
+      : { ok: true, rules, model: moved.model, enginePlan, diagnostics }
   } catch (error) {
     if (error instanceof IntentStepFailed)
       return { ok: false, diagnostics: [error.diagnostic] }
@@ -2424,6 +2545,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     promotion: section,
     group: null,
     groupRows: null,
+    groupRules: null,
     hostCompatibility: c.hostCompatibility,
     resultCatalog: proof.resultCatalog,
   })
@@ -2515,6 +2637,29 @@ const cloneLost = (): EngineDiagnostic =>
     detail:
       "the connection to the copy was lost while planning the promotion, so the plan could not be built; nothing was written to the database",
   })
+
+/**
+ * Повтор старих правил групи. Визначення, яке не стало, — його відповідь; збій
+ * самого повтору лишив би правила без доказу, тож план відмовляє.
+ */
+async function rulesOnClone(
+  scratch: ApplyDatabase,
+  clone: DbConnection,
+  replay: ReplayInput
+): Promise<RuleReplay[]> {
+  try {
+    return await replayGroupRules(scratch, clone, replay)
+  } catch (error) {
+    if (!(error instanceof ApplyDbError)) throw error
+    throw new IntentStepFailed(
+      applyDiagnostic("apply.step-failed", "error", {
+        step: "old rules of the group",
+        sqlstate: error.sqlstate ?? "unknown",
+        error: error.message,
+      })
+    )
+  }
+}
 
 /** Кроки наміру чи групи на копії однією транзакцією з `COMMIT`. */
 async function runOnClone(

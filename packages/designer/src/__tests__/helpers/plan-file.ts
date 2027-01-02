@@ -70,6 +70,7 @@ export async function writePlan(
     promotion,
     group: null,
     groupRows: null,
+    groupRules: null,
     hostCompatibility: { status: "not-judged", reason: "fresh" },
     resultCatalog: { tables: [], enumTypes: [], units: [] },
   })

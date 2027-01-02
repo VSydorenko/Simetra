@@ -275,6 +275,13 @@ function nextvalCalls(value: unknown): CallNode[] {
   return [...own, ...Object.values(node).flatMap(nextvalCalls)]
 }
 
+/**
+ * Чи бере вираз номер із послідовності. За деревом: літерал `'nextval(x)'` і
+ * `app.nextval()` її не чіпають.
+ */
+export const callsNextval = (tree: unknown): boolean =>
+  nextvalCalls(tree).length > 0
+
 /** Приведення літерала лише до `regclass` (чи без приведення). */
 function regclassLiteral(arg: unknown): string | undefined {
   const cast = (arg as { TypeCast?: { typeName?: unknown } } | undefined)

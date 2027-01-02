@@ -102,6 +102,78 @@ it("refuses a target the move cannot stand on, and only that", async () => {
       unsupported.diagnostics.map((d) => d.message).join(" ")
     ).not.toContain("undefined")
 
+    // Ключ з-поза межі плану стоїть на унікальності, яку перехід знімає: чужої
+    // таблиці платформа не міняє
+    await query(
+      url,
+      `create schema crm;
+       alter table app.goods add constraint goods_title_key unique (title);
+       create table crm.orders (good text constraint k_order references app.goods (title))`
+    )
+    await settle(url)
+    const blocked = await planGroup(url, after, good)
+    expect(params(blocked, "plan.promotion-unsupported")).toEqual([
+      {
+        reason: "outsideKey",
+        table: "crm.orders",
+        key: "k_order",
+        references: "app.goods",
+        columns: "title",
+        held: "unique",
+        sql: "ALTER TABLE crm.orders DROP CONSTRAINT k_order;",
+      },
+    ])
+    expect(errors(blocked)).toEqual(["plan.promotion-unsupported"])
+    // Вихід із поради: готовий SQL — і план будується
+    await query(url, "ALTER TABLE crm.orders DROP CONSTRAINT k_order;")
+    expect(
+      permissionsOf(fromFile(await planGroup(url, after, good)))
+    ).toContain("remove:app.goods")
+    await query(url, "alter table app.goods drop constraint goods_title_key")
+    await settle(url)
+
+    // Масив домену: домен відкладеної колонки перехід знімає, а з масиву — ні.
+    // Базовий тип — крізь увесь ланцюжок; масив енаму переходові не заважає
+    await query(
+      url,
+      `create domain app.short as varchar(9);
+       create domain app.word as app.short;
+       create type app.stage as enum ('a');
+       alter table app.goods add words app.word[], add stages app.stage[];
+       update app.goods set words = '{a,b}'`
+    )
+    await settle(url)
+    const array = await planGroup(url, after, good)
+    const [refused] = params(array, "plan.promotion-unsupported")
+    expect(errors(array)).toEqual(["plan.promotion-unsupported"])
+    expect(refused).toEqual({
+      reason: "domainArray",
+      table: "app.goods",
+      column: "words",
+      domain: "app.word",
+      type: "character varying(9)[]",
+      sql: "ALTER TABLE app.goods ALTER COLUMN words TYPE character varying(9)[];",
+    })
+    // SQL із поради виконується як є, і план будується
+    await query(url, String(refused!.sql))
+    await settle(url)
+    expect(
+      fromFile(await planGroup(url, after, good)).group!.tables[0]!.deferred
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          from: "words",
+          type: "character varying(9)[]",
+        }),
+      ])
+    )
+    await query(
+      url,
+      `alter table app.goods drop column words, drop column stages;
+       drop domain app.word; drop domain app.short; drop type app.stage`
+    )
+    await settle(url)
+
     // Дрейф поза групою — звичайний дозвіл, дрейф її таблиці — відмова
     await query(url, "alter table app.plains add column extra text")
     const outside = planned(await planGroup(url, after, good))
@@ -246,10 +318,7 @@ it("leaves the rows of the group to the row check", async () => {
       "update app.goods set tag = 2; update app.rates set area = 6 where zone = 'b'"
     )
     await pass(url, after, [goods, rates], {
-      allow: [
-        "access:schema:app",
-        'ALTER TABLE "app"."rate" ALTER COLUMN "zone" DROP NOT NULL',
-      ],
+      allow: ["access:schema:app", "remove:app.rates"],
     })
     expect(
       await query(
