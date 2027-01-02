@@ -9,6 +9,7 @@ import {
   type TablePart,
 } from "simetra/schema"
 import type { ObjectRights } from "../fingerprint"
+import { ownSequences } from "../group-summary"
 
 /**
  * Підсумок групи (спека промоції §8.1): рахується лише те, чого після переходу
@@ -74,11 +75,12 @@ const part = (
   value: string | null = null,
   sequence: TablePart["sequence"] = null
 ): TablePart => ({ schema: "app", table, kind, column, name, value, sequence })
-const sequence = (column: string, shared: boolean) =>
+const sequence = (column: string, shared = false, identity = false) =>
   part("goods", "sequence", column, null, null, {
     schema: "app",
     name: `${column}_seq`,
     shared,
+    identity,
   })
 const rule = (
   table: string,
@@ -134,7 +136,7 @@ const summary = (
   return groupSummary({
     move: MOVE,
     findings: NONE,
-    live: { ...side, tables: [], ...live },
+    live: { ...side, tables: [], sequences: [], ...live },
     desired: { ...side, tables: [], ...desired },
   })
 }
@@ -152,11 +154,12 @@ it("counts the parts that the desired state does not have in the same place", ()
         part("goods", "comment", null, "goods_pkey", "the key"),
         part("goods", "publication", null, "kept_pub"),
         part("goods", "publication", null, "old_pub"),
-        sequence("code", false),
-        // Спільна просить згоди за своїм кроком
-        sequence("legacy", true),
+        sequence("code"),
+        // Поза переліком власних: згоди просить її крок
+        sequence("legacy"),
         part("other", "sequence", "id"),
       ],
+      sequences: [{ schema: "app", name: "code_seq" }],
       rules: [
         rule("goods", "index", "i1", false),
         rule("goods", "index", "i2", false),
@@ -349,4 +352,36 @@ it("names the tables whose policies no longer hold for the owner", () => {
   ])
   expect(unforced("enabled", "enabled")).toEqual([])
   expect(unforced("forced", "forced")).toEqual([])
+})
+
+it("owns a sequence that the platform applied and nobody else uses", () => {
+  const unit = (name: string) => ({
+    class: "sequence" as const,
+    identity: `sequence:app.${name}`,
+    schema: "app",
+    name,
+    sql: "",
+  })
+  const applied: CatalogModel = {
+    tables: [],
+    enumTypes: [],
+    units: [unit("code_seq"), unit("shared_seq")],
+  }
+  expect(
+    ownSequences(
+      [
+        sequence("code"),
+        sequence("shared", true),
+        // Створена руками після застосування
+        sequence("alien"),
+        // Послідовність identity — частина колонки, а її звірив дрейф таблиці
+        sequence("no", false, true),
+        part("goods", "default", "code"),
+      ],
+      applied
+    )
+  ).toEqual([
+    { schema: "app", name: "code_seq" },
+    { schema: "app", name: "no_seq" },
+  ])
 })

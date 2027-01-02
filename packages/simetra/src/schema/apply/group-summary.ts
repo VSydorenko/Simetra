@@ -1,4 +1,4 @@
-import { reparsedPrint } from "simetra/compiler"
+import { reparsedPrint, unitIdentity } from "simetra/compiler"
 import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
@@ -18,6 +18,7 @@ import type {
 import type { GroupRule } from "./group-rules-facts"
 import type { ApplyTransaction } from "./port"
 import { rightsNotHeld } from "./rights-widening"
+import { tableKey } from "./table-key"
 
 /**
  * Підсумок групи (спека промоції §8.1, «Підсумок, без згоди»): що перехід зняв,
@@ -108,6 +109,8 @@ export interface OwnedSequence {
    * Це каже `pg_depend`, тож тіла функції з текстом назви тут не видно.
    */
   shared: boolean
+  /** Послідовність самої identity-колонки: окремим об'єктом вона не є. */
+  identity: boolean
 }
 
 /** Членство через `FOR ALL TABLES` чи схему перехід не чіпає: його тут немає. */
@@ -159,7 +162,8 @@ SELECT 'sequence', g.schema, g."table", a.attname::text, NULL, NULL,
     LEFT JOIN pg_catalog.pg_attrdef ad
       ON u.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass AND ad.oid = u.objid
     WHERE u.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND u.refobjid = c.oid
-      AND u.deptype <> 'i' AND (ad.oid IS NULL OR ad.adrelid NOT IN (SELECT oid FROM g))))
+      AND u.deptype <> 'i' AND (ad.oid IS NULL OR ad.adrelid NOT IN (SELECT oid FROM g))),
+    'identity', d.deptype = 'i')
 FROM g JOIN pg_catalog.pg_depend d
   ON d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid = g.oid
   AND d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.deptype IN ('a', 'i')
@@ -187,7 +191,11 @@ export interface GroupSummaryInput {
   move: GroupMove
   findings: RuleFindings
   /** Факти цілі у старих назвах і бажаної тіні — у нових. */
-  live: SummarySide & { tables: CatalogModel["tables"] }
+  live: SummarySide & {
+    tables: CatalogModel["tables"]
+    /** `ownSequences` цілі. */
+    sequences: readonly { schema: string; name: string }[]
+  }
   desired: SummarySide & { tables: CatalogModel["tables"] }
 }
 
@@ -198,17 +206,23 @@ interface SummarySide {
 }
 
 /**
- * Послідовності, які зникають разом зі своїми колонками; спільна просить згоди за
- * кроком, тож підсумок її не рахує.
+ * Послідовності, які зникають разом зі своїми колонками. Спільна чи створена повз
+ * платформу (немає в `applied`) просить згоди за кроком, тож підсумок її не
+ * рахує.
  */
 export const ownSequences = (
-  parts: readonly TablePart[]
-): { schema: string; name: string }[] =>
-  parts.flatMap(({ sequence }) =>
-    sequence === null || sequence.shared
-      ? []
-      : [{ schema: sequence.schema, name: sequence.name }]
-  )
+  parts: readonly TablePart[],
+  applied: CatalogModel
+): { schema: string; name: string }[] => {
+  const units = new Set(applied.units.map((u) => u.identity))
+  return parts.flatMap(({ sequence }) => {
+    if (sequence === null || sequence.shared) return []
+    const { schema, name, identity } = sequence
+    return identity || units.has(unitIdentity("sequence", schema, name))
+      ? [{ schema, name }]
+      : []
+  })
+}
 
 /** Права, якими роль міняє рядки. */
 export const WRITE_ACTIONS = ["INSERT", "UPDATE", "DELETE", "TRUNCATE"] as const
@@ -277,9 +291,12 @@ export function unforcedTables(
  */
 function removedParts(
   tables: readonly GroupTable[],
-  live: SummarySide,
+  live: GroupSummaryInput["live"],
   desired: SummarySide
 ): RemovedParts {
+  const sequences = new Set(
+    live.sequences.map((s) => tableKey(s.schema, s.name))
+  )
   const partKey = (
     x: TablePart,
     table: string,
@@ -321,7 +338,8 @@ function removedParts(
         part.column === null ? null : (columns.get(part.column) ?? null)
       const name = part.name === t.primaryKey.from ? t.primaryKey.to : part.name
       if (
-        part.sequence?.shared !== true &&
+        (part.sequence === null ||
+          sequences.has(tableKey(part.sequence.schema, part.sequence.name))) &&
         !wanted.has(partKey(part, t.to, column, name))
       )
         count[COUNTED[part.kind]]++

@@ -26,7 +26,7 @@ import {
 } from "./group-move"
 import { withOwnTypes } from "./group-rows"
 import { readGroupRules, type GroupRule } from "./group-rules-facts"
-import { readTableParts, type TablePart } from "./group-summary"
+import { ownSequences, readTableParts, type TablePart } from "./group-summary"
 import { ApplyDbError, type ApplyDatabase } from "./port"
 import { groupDriftRefusal, unrealizedObjects } from "./promotion"
 import { readDescendants, readWriteSession } from "./promotion/data"
@@ -148,6 +148,7 @@ export type GroupStart =
       columns: LiveColumns
       /** Що підсумок рахує як зняте з будови. */
       parts: TablePart[]
+      sequences: ReturnType<typeof ownSequences>
     }
   | { ok: false; diagnostics: EngineDiagnostic[] }
 
@@ -350,6 +351,7 @@ export async function readGroup(p: {
       rules,
       columns,
       parts,
+      sequences: ownSequences(parts, p.applied),
       steps: steps.map((s, i) => ({ ...s, id: stepId(i) })),
     }
   })

@@ -107,7 +107,6 @@ import { judgeGroupRules } from "./group-rules"
 import { removalItems } from "./group-rules-text"
 import {
   groupSummary,
-  ownSequences,
   readTableParts,
   unforcedTables,
   type GroupRules,
@@ -1543,7 +1542,7 @@ export async function buildPlan(
       : {
           judged: {
             ...findings.judged,
-            sequences: ownSequences(started.parts),
+            sequences: started.sequences,
             unforced: unforcedTables(
               started.move,
               live.extracted.model.tables,
@@ -1737,6 +1736,7 @@ export async function buildPlan(
             live: {
               rules: started.rules,
               parts: started.parts,
+              sequences: started.sequences,
               rights: live.rights,
               tables: live.extracted.model.tables,
             },
