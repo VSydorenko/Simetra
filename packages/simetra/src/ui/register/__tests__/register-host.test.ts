@@ -504,3 +504,26 @@ it("відбір регістра у вікні: перша зміна — за�
   expect(screen.replaced).toEqual([false, true, false])
   expect(screen.latest().at).toBe("2026-12-05")
 })
+
+it("поля над таблицею регістра — вибір людини", async () => {
+  const body = {
+    ...{ kind: "listVariant", format: 4 },
+    screen: { fields: [PRICES.fields.find((f) => f.name === "price")!.id] },
+  }
+  const { container } = await opened(
+    PRICES_NAME,
+    (fake) =>
+      void fake.insert(OBJECT, {
+        ...{ ref: key(500), description: "fields", sharing: "personal" },
+        ...{ documentKind: "listVariant", target: PRICES.id },
+        ...{ createdAt: at(1), updatedAt: at(1), deletionMark: false },
+        body,
+      }),
+    [await personalDocuments()]
+  )
+  expect(
+    [...container.querySelectorAll<HTMLElement>("[data-screen-field]")].map(
+      (one) => one.dataset.screenField
+    )
+  ).toEqual(["price"])
+})

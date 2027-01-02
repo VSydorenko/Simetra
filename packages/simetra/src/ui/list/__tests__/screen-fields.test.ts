@@ -1,0 +1,436 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { pressEscape, settleFocus } from "../../__tests__/dialog.support"
+import { en } from "../../model/messages"
+import {
+  field,
+  opened,
+  OWNER,
+} from "../../table-settings/__tests__/filter.support"
+
+/** Поля відбору над таблицею: набране, вікно, заходи й рядок. */
+
+type Opened = Awaited<ReturnType<typeof opened>>
+
+beforeEach(
+  // Фокус вікон іде кадрами, тож кадри справжні.
+  () => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+)
+const runtimes: Opened["runtime"][] = []
+afterEach(() => {
+  cleanup()
+  for (const one of runtimes.splice(0)) one.dispose()
+  vi.useRealTimers()
+})
+
+async function start(options?: Parameters<typeof opened>[0]) {
+  const o = await opened(options)
+  runtimes.push(o.runtime)
+  return o
+}
+
+const NAME = field("name", "contains")
+const AMOUNT = field("amount", "range")
+const DUE = field("due", "range")
+const STATUS = field("status", "in")
+const DONE = field("done", "eq")
+const OWNERS = field("owner", "in")
+
+const focused = () => document.activeElement as HTMLElement
+const esc = async () => {
+  act(pressEscape)
+  await settleFocus()
+}
+/** Поля введення з набраним: прихованих Base UI тут немає. */
+const inputsIn = (root: ParentNode) => [
+  ...root.querySelectorAll<HTMLInputElement>("input:not([aria-hidden=true])"),
+]
+const typeIn = async (input: HTMLInputElement, value: string) => {
+  await act(async () => input.focus())
+  await act(async () => void fireEvent.change(input, { target: { value } }))
+}
+/** Чому набране в полі не діє: словами для диктора. */
+const reasonOf = (o: Opened, name: string) => {
+  const control = o
+    .field(name)
+    .querySelector<HTMLElement>("[aria-describedby]:not(.simetra-chip__remove)")
+  return (control?.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join("")
+}
+const over = (o: Opened, name: string) =>
+  o.field(name).querySelector(".simetra-note-over")?.textContent
+/** Рядок під кнопками: поля, мітки й «Скинути відбір» у порядку `Tab`. */
+const row = (o: Opened) =>
+  [
+    ...(o.table().querySelector('[data-region="conditions-row"]')?.children ??
+      []),
+  ].map(
+    (one) =>
+      (one as HTMLElement).dataset.screenField ??
+      (one as HTMLElement).dataset.filter ??
+      (one as HTMLElement).dataset.action
+  )
+const lastSection = (o: Opened) =>
+  o.settings()!.querySelector('[role=tab][aria-selected="true"]')!.textContent
+
+describe("what fits acts when the person goes on", () => {
+  it.each<[string, (o: Opened) => unknown]>([
+    ["the field is left", (o) => o.goAway()],
+    [
+      "Enter",
+      () =>
+        act(async () => void fireEvent.keyDown(focused(), { key: "Enter" })),
+    ],
+    ["the window is opened", (o) => o.open()],
+  ])("%s: at once, and once", async (_, goOn) => {
+    const o = await start({ fields: [NAME] })
+    await o.typeOver("name", "bolt")
+    expect(o.latest()).toEqual({})
+    await goOn(o)
+    expect(o.latest()).toEqual({ name: { contains: "bolt" } })
+    await o.pause()
+    expect(o.replaced).toEqual([false])
+  })
+
+  it("the card shows the same value, and what is typed there stands in the field", async () => {
+    const o = await start({ fields: [NAME] })
+    await o.typeOver("name", "bolt")
+    await o.open()
+    expect(o.lines()).toEqual(["name"])
+    expect(o.input("name").value).toBe("bolt")
+    await o.type("name", "nut")
+    await esc()
+    expect(o.field("name").querySelector("input")!.value).toBe("nut")
+    expect(o.latest()).toEqual({ name: { contains: "nut" } })
+  })
+
+  it("typing waits for the pause; a choice from the list does not", async () => {
+    const o = await start({ fields: [AMOUNT, STATUS] })
+    await o.typeOver("amount", "5")
+    expect(o.latest()).toEqual({})
+    await o.pause()
+    expect(o.latest()).toEqual({ amount: { from: "5" } })
+    await o.press(o.value("status"))
+    await o.press(o.popup()!.querySelector("[role=combobox]")!)
+    const open = [...document.querySelectorAll("[role=option]")].find(
+      (one) => one.textContent === "Open"
+    )!
+    fireEvent.pointerDown(open, { pointerType: "mouse" })
+    await o.press(open)
+    expect(o.latest()).toEqual({
+      amount: { from: "5" },
+      status: { in: ["Open"] },
+    })
+    expect(o.value("status").textContent).toBe("status: Open")
+  })
+
+  it("«is empty» is the press itself", async () => {
+    const o = await start({ fields: [field("due", "empty")] })
+    expect(o.replaced).toEqual([])
+    expect(o.value("due").textContent).toBe(`due: ${en["filter.anyTime"]}`)
+    await o.press(o.value("due"))
+    expect(o.latest()).toEqual({ due: { empty: true } })
+    await o.press(o.value("due"))
+    expect(o.latest()).toEqual({})
+  })
+})
+
+describe("what is not finished", () => {
+  it("a value that does not fit says why over the table, and the last good one acts", async () => {
+    const o = await start({
+      fields: [AMOUNT],
+      filter: { amount: { from: "10" } },
+    })
+    await o.typeOver("amount", "abc")
+    await o.pause()
+    expect(over(o, "amount")).toBeUndefined()
+    await o.goAway()
+    expect(o.latest()).toEqual({ amount: { from: "10" } })
+    expect(over(o, "amount")).toBe(en["filter.refused"])
+    expect(reasonOf(o, "amount")).toBe(en["filter.refused"])
+    expect(o.field("amount").querySelectorAll('[role="status"]')).toHaveLength(
+      1
+    )
+    await o.typeOver("amount", "20")
+    expect(over(o, "amount")).toBeUndefined()
+  })
+
+  it("a day stands with its reason after `Esc`, other rows and «Back»; the window takes what is in force", async () => {
+    const o = await start({ fields: [DUE, DONE] })
+    await o.press(o.value("due"))
+    await typeIn(inputsIn(o.popup()!)[0]!, "2026-1")
+    await esc()
+    expect(o.popup()).toBeUndefined()
+    expect(focused()).toBe(o.value("due"))
+    const stands = async () => {
+      expect(reasonOf(o, "due")).toBe(en["value.dateUnfinished"])
+      expect(over(o, "due")).toBe(en["value.dateUnfinished"])
+      await o.press(o.value("due"))
+      expect(inputsIn(o.popup()!)[0]!.value).toBe("2026-1")
+      expect(over(o, "due")).toBeUndefined()
+      await esc()
+    }
+    await stands()
+    await o.visit({ done: { eq: true } })
+    await stands()
+    await o.back()
+    await stands()
+
+    await o.press(o.table().querySelector('[data-action="filter"]')!)
+    expect(o.input("due").value).toBe("")
+    expect(reasonOf(o, "due")).toBe("")
+    await esc()
+    expect(reasonOf(o, "due")).toBe("")
+    await o.press(o.value("due"))
+    await typeIn(inputsIn(o.popup()!)[0]!, "2026-12-05")
+    await esc()
+    expect(o.latest()).toEqual({ due: { from: "2026-12-05" } })
+  })
+
+  it("a text of the search stands with its reason after `Esc`", async () => {
+    const o = await start({
+      fields: [OWNERS],
+      filter: { owner: { in: [OWNER] } },
+    })
+    await o.press(o.value("owner"))
+    const search = inputsIn(o.popup()!)[0]!
+    await act(async () => search.focus())
+    // Без `inputType` перелік на набране не відкривається.
+    await act(
+      async () =>
+        void fireEvent.input(search, {
+          target: { value: "zz" },
+          inputType: "insertText",
+        })
+    )
+    await o.pause()
+    expect(search.getAttribute("aria-expanded")).toBe("true")
+    // Перший закриває перелік, другий — саме поле.
+    await esc()
+    expect(o.popup()).toBeDefined()
+    await esc()
+    expect(o.popup()).toBeUndefined()
+    const stands = async () => {
+      expect(reasonOf(o, "owner")).toBe(en["ref.notChosen"])
+      await o.press(o.value("owner"))
+      expect(inputsIn(o.popup()!)[0]!.value).toBe("zz")
+      await esc()
+    }
+    await stands()
+    await o.visit({})
+    await stands()
+    expect(o.latest()).toEqual({})
+  })
+
+  it("a day not finished in the card stays when another section and then the field is pressed", async () => {
+    const o = await start({ fields: [DUE], hasChoice: true })
+    await o.open()
+    await o.type("due", "2026-1")
+    await o.tab("columns")
+    expect(o.field("due").querySelector("input")).toBeNull()
+    await o.press(o.value("due"))
+    expect(lastSection(o)).toBe("Filter")
+    expect(o.card("due")!.contains(focused())).toBe(true)
+    expect(o.input("due").value).toBe("2026-1")
+    expect(o.popup()).toBeUndefined()
+    await esc()
+    // Вікно закрите: фокус вертається в поле, з якого його покликали.
+    expect(focused()).toBe(o.value("due"))
+  })
+
+  it("clearing takes it away too, and the focus stays in the field", async () => {
+    const o = await start({ fields: [DUE, NAME] })
+    await o.press(o.value("due"))
+    await typeIn(inputsIn(o.popup()!)[0]!, "2026-1")
+    await esc()
+    const clear = (name: string) =>
+      o.press(o.field(name).querySelector(".simetra-chip__remove")!)
+    await clear("due")
+    expect(reasonOf(o, "due")).toBe("")
+    expect(focused()).toBe(o.value("due"))
+    await o.press(o.value("due"))
+    expect(inputsIn(o.popup()!)[0]!.value).toBe("")
+    await esc()
+    await o.typeOver("name", "bolt")
+    await o.pause()
+    await clear("name")
+    expect(o.latest()).toEqual({})
+    expect(focused()).toBe(o.field("name").querySelector("input"))
+    expect(o.field("name").querySelector(".simetra-chip__remove")).toBeNull()
+  })
+
+  it("the content is mounted by the first opening", async () => {
+    const o = await start({ fields: [DUE, STATUS, DONE, OWNERS] })
+    expect(document.querySelectorAll(".simetra-popover")).toHaveLength(0)
+    await o.press(o.value("status"))
+    expect(document.querySelectorAll(".simetra-popover")).toHaveLength(1)
+  })
+})
+
+describe("the history: each visit is an entry of its own", () => {
+  it("two fields one after another, and the same one again", async () => {
+    const o = await start({ fields: [NAME, AMOUNT] })
+    await o.typeOver("name", "bolt")
+    await o.pause()
+    await o.typeOver("name", "bolts")
+    await o.pause()
+    expect(o.replaced).toEqual([false, true])
+    await o.typeOver("amount", "5")
+    await o.typeOver("amount", "9", 1)
+    await o.pause()
+    expect(o.replaced).toEqual([false, true, false, true])
+    await o.goAway()
+    await o.typeOver("amount", "6")
+    await o.pause()
+    expect(o.filters()).toEqual([
+      {},
+      { name: { contains: "bolts" } },
+      { name: { contains: "bolts" }, amount: { from: "5", to: "9" } },
+      { name: { contains: "bolts" }, amount: { from: "6", to: "9" } },
+    ])
+  })
+
+  it("the window opened twice", async () => {
+    const o = await start({ fields: [NAME] })
+    for (const typed of ["bolt", "nut"]) {
+      await o.open()
+      await o.type("name", typed)
+      await esc()
+    }
+    expect(o.replaced).toEqual([false, false])
+  })
+
+  it("what the field opens is the field: its content, a list in it, and back", async () => {
+    const o = await start({ fields: [DUE] })
+    await act(async () => o.value("due").focus())
+    await o.press(o.value("due"))
+    const choose = async (label: string) => {
+      await o.press(o.popup()!.querySelector("[role=combobox]")!)
+      const option = [...document.querySelectorAll("[role=option]")].find(
+        (one) => one.textContent === label
+      )!
+      await act(async () => (option as HTMLElement).focus())
+      fireEvent.pointerDown(option, { pointerType: "mouse" })
+      await o.press(option)
+    }
+    await choose(en["period.thisMonth"])
+    await esc()
+    expect(focused()).toBe(o.value("due"))
+    await o.press(o.value("due"))
+    await choose(en["period.today"])
+    expect(o.replaced).toEqual([false, true])
+  })
+
+  it("«Reset filter» is an entry of its own, and so is what comes after it", async () => {
+    const o = await start({ fields: [NAME] })
+    await o.typeOver("name", "bolt")
+    await o.pause()
+    await o.press(o.table().querySelector('[data-action="reset-filter"]')!)
+    expect(o.latest()).toEqual({})
+    await o.typeOver("name", "nut")
+    await o.pause()
+    expect(o.replaced).toEqual([false, false, false])
+  })
+})
+
+describe("the row under the buttons", () => {
+  it("the fields in their order, a label for a condition without a field, «Reset filter» the last", async () => {
+    const o = await start({
+      fields: [STATUS, NAME],
+      filter: { amount: { from: "5" }, name: { contains: "bolt" } },
+    })
+    expect(row(o)).toEqual(["status", "name", "amount", "reset-filter"])
+    await o.press(o.table().querySelector('[data-action="reset-filter"]')!)
+    expect(row(o)).toEqual(["status", "name"])
+    expect(o.latest()).toEqual({})
+    expect(o.field("name").querySelector("input")!.value).toBe("")
+  })
+
+  it("«Reset filter» stands once a field is filled, and with two labels; with one it does not", async () => {
+    const o = await start({
+      fields: [NAME],
+      filter: { amount: { from: "5" } },
+    })
+    expect(row(o)).toEqual(["name", "amount"])
+    await o.visit({ name: { contains: "x" } })
+    expect(row(o)).toEqual(["name", "reset-filter"])
+    await o.visit({ amount: { from: "5" }, done: { eq: true } })
+    expect(row(o)).toEqual(["name", "amount", "done", "reset-filter"])
+  })
+
+  it("is not there without fields and conditions, and while the choice is read", async () => {
+    const filter = { name: { contains: "bolt" } }
+    expect(row(await start())).toEqual([])
+    cleanup()
+    const o = await start({ fields: null, filter })
+    expect(row(o)).toEqual([])
+    await o.setFields([NAME])
+    expect(row(o)).toEqual(["name", "reset-filter"])
+    expect(o.field("name").querySelector("input")!.value).toBe("bolt")
+    await o.setFields([])
+    expect(row(o)).toEqual(["name"])
+    expect(o.chip("name")).not.toBeNull()
+  })
+
+  it("a title of the person, a declared one, and the name of the column", async () => {
+    const o = await start({
+      fields: [
+        field("due", "range", "Period"),
+        field("status", "in", { en: "State" }),
+        DONE,
+      ],
+    })
+    expect(
+      ["due", "status", "done"].map((name) => o.value(name).textContent)
+    ).toEqual(["Period: any time", "State: any", "done: any"])
+  })
+})
+
+describe("the kind of condition", () => {
+  const FROM_ADDRESS = { name: { starts: "bo" } }
+
+  it("the field shows the kind of the address while it is in force, then asks for its own", async () => {
+    const o = await start({ fields: [NAME], filter: FROM_ADDRESS })
+    const input = () => o.field("name").querySelector("input")!
+    expect(input().labels![0]!.textContent).toBe("name starts with")
+    await o.visit({})
+    expect(input().labels![0]!.textContent).toBe("name")
+    expect(input().placeholder).toBe(en["filter.contains"])
+    await o.visit(FROM_ADDRESS)
+    // Стерте рукою — так само, але не під рукою.
+    await o.typeOver("name", "")
+    await o.pause()
+    expect(input().placeholder).toBe(en["filter.starts"])
+    await o.goAway()
+    expect(input().placeholder).toBe(en["filter.contains"])
+  })
+
+  it("another kind of the choice: an empty field follows it, a condition in force stays", async () => {
+    const o = await start({
+      fields: [NAME, AMOUNT],
+      filter: { amount: { from: "5" } },
+    })
+    await o.setFields([field("name", "starts"), field("amount", "eq")])
+    expect(o.field("name").querySelector("input")!.placeholder).toBe(
+      en["filter.starts"]
+    )
+    expect(
+      [...o.field("amount").querySelectorAll("input")].map((one) => one.value)
+    ).toEqual(["5.00", ""])
+    expect(o.replaced).toEqual([])
+  })
+})
+
+it("the window closed: a card without a condition is gone, the one of a field stays", async () => {
+  const o = await start({ fields: [NAME] })
+  await o.open()
+  await o.press(o.mark("amount")!)
+  await o.type("amount", "abc")
+  expect(o.lines()).toEqual(["name", "amount"])
+  await esc()
+  await o.open()
+  expect(o.lines()).toEqual(["name"])
+})

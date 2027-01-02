@@ -20,6 +20,7 @@ import type { FieldColumn } from "../fields"
 import { ListBar, ListBars, useListAddress } from "../list/list-bar"
 import type { ListSearch } from "../list/list-address"
 import { useListChoice, type ListChoice } from "../list/list-choice"
+import type { ScreenField } from "../list/screen-choice"
 import { NothingFound, useTableFocus } from "../list/list-table"
 import { LIST_LOOK } from "../list/table-look"
 import { useTexts } from "../messages"
@@ -165,18 +166,19 @@ function ChosenRegister({
 }): ReactElement {
   const known = useRegisterColumns(props.entry)
   const offered = useMemo(() => ({ available: known, usual: known }), [known])
-  const { columns, edit, problem, widths, setWidths, look } = useListChoice(
-    offered,
-    choice
-  )
+  const { columns, edit, problem, widths, setWidths, look, fields } =
+    useListChoice(offered, choice)
   return createElement(RegisterScreen, {
     ...props,
-    ...{ known, columns, widths, setWidths, look },
+    ...{ known, columns, widths, setWidths, look, fields },
     choice: choice.available
       ? { store: choice.object, edit, problem }
       : undefined,
   })
 }
+
+// Вибору картка не має, тож і полів над таблицею.
+const NO_FIELDS: readonly ScreenField[] = []
 
 /**
  * {@link RegisterHost} inside a card: the records of one dimension value, as
@@ -204,7 +206,7 @@ export function PartRegister(
   const [today] = useState(() => dayInZone(new Date().toISOString(), timezone))
   return createElement(RegisterScreen, {
     ...props,
-    ...{ entry, known, today, columns: known },
+    ...{ entry, known, today, columns: known, fields: NO_FIELDS },
     choice: undefined,
   })
 }
@@ -229,6 +231,8 @@ function RegisterScreen(
     setWidths?: ListChoice["setWidths"]
     /** The look by the choice; without it the table has the usual one. */
     look?: ListChoice["look"]
+    /** The fields over the table; `undefined` — the choice is still being read. */
+    fields: readonly ScreenField[] | undefined
     /** What keeps the choice of columns; without it there is nothing to choose. */
     choice:
       (Pick<ListChoice, "edit" | "problem"> & { store: string }) | undefined
@@ -398,6 +402,7 @@ function RegisterScreen(
         edit: choice?.edit,
         look: props.look ?? LIST_LOOK,
         problem: choice?.problem,
+        fields: props.fields,
         name,
         reasonId,
         onFitColumns: () => fit.current?.(),

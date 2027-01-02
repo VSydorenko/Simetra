@@ -1,7 +1,7 @@
 import { act, fireEvent, render } from "@testing-library/react"
 import { createElement, useRef } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { CatalogEntryAttribute } from "simetra/model"
+import type { CatalogEntryAttribute, ConditionKind } from "simetra/model"
 import { vi } from "vitest"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
@@ -14,12 +14,19 @@ import {
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
 import { settleFocus } from "../../__tests__/dialog.support"
+import {
+  CLIENT,
+  CLIENT_ID,
+  client,
+  reference,
+} from "../../__tests__/ref-targets"
 import { CatalogProvider } from "../../catalog"
 import type { FieldColumn } from "../../fields"
 import { TYPING_PAUSE_MS } from "../../fields/ref-field"
 import { readListAddress, type ListSearch } from "../../list/list-address"
 import { ListBar, useListAddress } from "../../list/list-bar"
 import type { ListChoice } from "../../list/list-choice"
+import type { ScreenField } from "../../list/screen-choice"
 import { LIST_LOOK } from "../../list/table-look"
 import { SettingsPlace } from "../settings-place"
 
@@ -45,10 +52,15 @@ export const available = [
   column("done", { type: "Boolean", notNull: true }),
 ]
 /** The address may name it, and the list of fields does not offer it. */
-const known = [...available, column("hidden", { type: "Text" })]
+const known = [
+  ...available,
+  column("hidden", { type: "Text" }),
+  { name: "owner", attribute: reference("owner", CLIENT_ID) },
+]
 
 const entry = catalogEntry()
-export const catalog = testCatalog([entry])
+const objects = [entry, client()]
+export const catalog = testCatalog(objects)
 
 interface BarProps {
   search?: ListSearch
@@ -59,7 +71,22 @@ interface BarProps {
   most: number
   /** The table keeps a choice: the window has every section. */
   hasChoice: boolean
+  fields: readonly ScreenField[] | undefined
 }
+
+/** The one row a reference of the table may name. */
+export const OWNER = "00000000-0000-4000-8000-00000000a001"
+
+/** A field over the table, as the choice of a person gives it. */
+export const field = (
+  name: string,
+  kind: ConditionKind,
+  title?: ScreenField["title"]
+): ScreenField => ({
+  column: known.find((one) => one.name === name)!,
+  kind,
+  title,
+})
 
 const EDIT: NonNullable<ListChoice["edit"]> = {
   ...{ show: () => {}, reset: () => {}, setLook: () => {} },
@@ -67,7 +94,7 @@ const EDIT: NonNullable<ListChoice["edit"]> = {
 }
 
 /** The bar of a table over its own address, as the list and the register have it. */
-function Bar({ id, most, hasChoice, ...props }: BarProps) {
+function Bar({ id, most, hasChoice, fields, ...props }: BarProps) {
   const grid = useRef<HTMLDivElement | null>(null)
   const read = (search: ListSearch) => {
     const address = readListAddress(known, search, { timezone: "UTC" })
@@ -96,7 +123,7 @@ function Bar({ id, most, hasChoice, ...props }: BarProps) {
       store: `${entry.kind}.${entry.name}`,
       edit: hasChoice ? EDIT : undefined,
       look: LIST_LOOK,
-      problem: undefined,
+      ...{ problem: undefined, fields },
       name: "Tasks",
       reasonId: "reason",
       onFitColumns: () => {},
@@ -120,10 +147,14 @@ export async function opened(
     hasSecond?: boolean
     /** A person keeps a choice of the columns and of the look here. */
     hasChoice?: boolean
+    /** The fields over the table; `null` — the choice is still being read. */
+    fields?: readonly ScreenField[] | null
   } = {}
 ) {
+  const fake = createFakeSource({ objects })
+  fake.insert(CLIENT, { ref: OWNER, title: "Acme" })
   const { runtime } = createTestRuntime({
-    fake: createFakeSource({ objects: [entry] }),
+    fake,
     catalog,
   })
   const holder = createRuntimeHolder(runtime)
@@ -135,6 +166,7 @@ export async function opened(
   let date: string | undefined
   let isThere = true
   let hasChoice = options.hasChoice === true
+  let fields = options.fields === null ? undefined : (options.fields ?? [])
   const waiting: (() => void)[] = []
   const settle = () => {
     shown = history[at]!
@@ -161,6 +193,7 @@ export async function opened(
   }
   const bar = (id: string, search: object): BarProps => ({
     ...{ id, entry: date, most: options.most ?? 99, hasChoice },
+    fields,
     ...(options.isOwn ? {} : { search, onSearch }),
   })
   const ui = () =>
@@ -184,6 +217,12 @@ export async function opened(
     document.querySelector<HTMLElement>('[data-region="table-settings"]')
   const card = (name: string) =>
     settings()!.querySelector<HTMLElement>(`[data-condition="${name}"]`)
+  const field = (name: string) =>
+    table().querySelector<HTMLElement>(`[data-screen-field="${name}"]`)!
+  const popup = () =>
+    [...document.querySelectorAll<HTMLElement>(".simetra-popover")].find(
+      (one) => one.closest("[hidden]") === null
+    )
   const press = async (element: Element) => {
     await act(async () => (element as HTMLElement).click())
     await settleFocus()
@@ -194,6 +233,27 @@ export async function opened(
     )
   return {
     ...{ runtime, replaced, press, settings, card, mark, table },
+    ...{ field, popup },
+    /** The choice of the person gives other fields. */
+    setFields: (next: readonly ScreenField[]) =>
+      act(async () => {
+        fields = next
+        view.rerender(ui())
+      }),
+    /** The button of a field that opens its content or leads to the window. */
+    value: (name: string) =>
+      field(name).querySelector<HTMLElement>(".simetra-screen-field__value")!,
+    /** Ставить фокус у поле введення над таблицею й набирає. */
+    async typeOver(name: string, value: string, nth = 0) {
+      const input = field(name).querySelectorAll("input")[nth]!
+      await act(async () => input.focus())
+      await act(async () => void fireEvent.change(input, { target: { value } }))
+    },
+    /** Фокус пішов на кнопку «Відбір»: з поля, хоч що воно відкрило. */
+    goAway: () =>
+      act(async () =>
+        table().querySelector<HTMLElement>('[data-action="filter"]')!.focus()
+      ),
     /** Записи історії, починаючи з відкритого списку. */
     filters: () => history.slice(1).map(({ filter }) => filter ?? {}),
     address: () => {

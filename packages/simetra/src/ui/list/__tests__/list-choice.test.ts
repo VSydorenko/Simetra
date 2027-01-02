@@ -1376,6 +1376,13 @@ describe("the widths a person set", () => {
 })
 
 describe("the fields over a list", () => {
+  beforeAll(() => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(LIST_HEIGHT)
+    return () => height.mockRestore()
+  })
+
   const declared: readonly DeclaredField[] = [
     { id: id("status"), kind: "except", title: { en: "State" } },
     { id: id("title"), kind: "starts" },
@@ -1996,5 +2003,111 @@ describe("an author column", () => {
     expect(
       listQuery(authored, { ...catalog, presentationById } as never).include
     ).toEqual(["createdBy", "client"])
+  })
+})
+
+describe("the fields over a list", () => {
+  beforeAll(() => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(LIST_HEIGHT)
+    return () => height.mockRestore()
+  })
+
+  const fieldsIn = (page: ParentNode) =>
+    [...page.querySelectorAll<HTMLElement>("[data-screen-field]")].map(
+      (one) => one.dataset.screenField
+    )
+  const input = (o: Awaited<ReturnType<typeof mount>>, name: string) =>
+    o.container.querySelector<HTMLInputElement>(
+      `[data-screen-field="${name}"] input`
+    )!
+  const screen = (...names: string[]) =>
+    kept({ screen: { fields: names.map(id) } })
+
+  it("the markup of the server has them with the columns; while the choice is read there are none", async () => {
+    const served = async (preloaded?: true) => {
+      const o = await mount(
+        screen("title"),
+        preloaded === undefined ? {} : { preloaded }
+      )
+      const page = document.createElement("div")
+      page.innerHTML = o.served
+      expect(fieldsIn(o.container)).toEqual(["title"])
+      return fieldsIn(page)
+    }
+    expect(await served(true)).toEqual(["title"])
+    expect(await served()).toEqual([])
+  })
+
+  it("other fields, kinds and titles read no rows", async () => {
+    // Вибір міняє сусід на тій самій сторінці, як інший список чи вікно.
+    let edit: ListScreenChoice["edit"]
+    const Neighbour = ({
+      choice,
+    }: {
+      choice: ChosenDocumentChoice<"listVariant">
+    }) => {
+      edit = useListChoice(offered, choice).edit
+      return null
+    }
+    const o = await mount(screen("title"), {
+      screen: createElement(
+        Fragment,
+        null,
+        createElement(ListHost, { object: TASK }),
+        createElement(ChosenDocument<"listVariant">, {
+          ...{ kind: "listVariant", target: task.id, anew: false },
+          children: (choice) => createElement(Neighbour, { choice }),
+        })
+      ),
+    })
+    const before = readsOf(o.fake, TASK).length
+    expect(before).toBeGreaterThan(0)
+    const column = (name: string) =>
+      offered.available.find((one) => one.name === name)!
+    await act(async () => {
+      edit!.screen!.show([column("status"), column("title")])
+      edit!.screen!.setKind(id("title"), "starts")
+      edit!.screen!.setTitle(id("title"), "Named")
+      edit!.save()
+    })
+    await flush()
+    expect(fieldsIn(o.container)).toEqual(["status", "title"])
+    expect(input(o, "title").placeholder).toBe(en["filter.starts"])
+    expect(input(o, "title").labels![0]!.textContent).toBe("Named")
+    expect(readsOf(o.fake, TASK)).toHaveLength(before)
+  })
+
+  it("a press of a row does not lose what is typed: the filter goes first, while the address is still of the list", async () => {
+    const done: string[] = []
+    const onSearch = vi.fn<NonNullable<ListHostProps["onSearch"]>>(
+      (change) => void done.push(JSON.stringify(change({})))
+    )
+    const o = await mount(screen("title"), { list: { search: {}, onSearch } })
+    o.openCard.mockImplementation(() => void done.push("card"))
+    act(() => input(o, "title").focus())
+    fireEvent.change(input(o, "title"), { target: { value: "x" } })
+    const row = o.container.querySelector<HTMLElement>(
+      '[data-row-key] [role="row"]'
+    )!
+    await act(async () => {
+      // Браузер забирає фокус на `mousedown`, до самого натиску.
+      fireEvent.pointerDown(row)
+      input(o, "title").blur()
+      row.click()
+    })
+    expect(done).toEqual(['{"filter":{"title":{"contains":"x"}}}', "card"])
+  })
+
+  it("the place has narrowed the list by a field: it is not offered, its neighbour is", async () => {
+    const o = await mount(screen("title", "status"), {
+      list: {
+        where: {
+          and: [{ attribute: "title", op: "startsWith", value: "" }],
+        },
+      },
+    })
+    expect(fieldsIn(o.container)).toEqual(["status"])
   })
 })

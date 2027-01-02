@@ -20,6 +20,7 @@ import {
 } from "./list-address"
 import type { ListChoice } from "./list-choice"
 import { OrderLabel } from "./order-label"
+import type { ScreenField } from "./screen-choice"
 import { directionOf, nextSort } from "./sort-button"
 
 /** The address of a list and its changes. */
@@ -107,6 +108,8 @@ export interface ListBarProps {
   /** The look of the table under the bar. */
   look: ListChoice["look"]
   problem: ListChoice["problem"]
+  /** The fields over the table; `undefined` — the choice is still being read. */
+  fields: readonly ScreenField[] | undefined
   /** What the table is called in its settings. */
   name: string
   /** The id of the text that tells why the choice cannot be changed. */
@@ -153,6 +156,7 @@ export function ListBar(props: ListBarProps): ReactElement {
           how
         )?.then((settled) => read(settled).filter),
       entry: props.entry,
+      fields: props.fields,
     },
     area: () =>
       props.grid.current?.querySelector<HTMLElement>(
@@ -172,6 +176,9 @@ export function ListBar(props: ListBarProps): ReactElement {
     filter: address.filter,
     rowScope: props.rowScope,
     onFilter,
+    fields: props.fields,
+    live: settings.live,
+    isInWindow: settings.opened !== undefined,
     isOpen: settings.opened?.section === "filter",
     mark: settings.mark,
     onOpen: (label) =>

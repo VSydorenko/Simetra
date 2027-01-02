@@ -244,6 +244,13 @@ export function resolveList(
   }
 }
 
+/** Чи кожен рядок списку вже пройшов умову місця на цей реквізит. */
+const isNarrowed = (where: Filter | undefined, name: string): boolean =>
+  where !== undefined &&
+  ("and" in where
+    ? where.and.some((one) => isNarrowed(one, name))
+    : "attribute" in where && where.attribute === name)
+
 /** The one folder the conditions narrow the list to. */
 function folderOf(
   entry: CatalogEntry,
@@ -640,6 +647,14 @@ function ListScreen(
     [entry, presentation]
   )
   const chosen = useListChoice(offered, choice)
+  // Поле, яке вже звузило місце списку, лише суперечило б йому.
+  const fields = useMemo(
+    () =>
+      chosen.fields?.filter(
+        ({ column }) => !isNarrowed(props.where, column.name)
+      ),
+    [chosen.fields, props.where]
+  )
   const reasonId = useId()
   // Доки вибір читається, колонок не показуємо: вони перескочили б.
   const columns = chosen.columns ?? NO_COLUMNS
@@ -889,6 +904,7 @@ function ListScreen(
         edit: chosen.edit,
         look: chosen.look,
         problem: chosen.problem,
+        fields,
         name: objectTitle,
         reasonId,
         onFitColumns: () => fit.current?.(),
