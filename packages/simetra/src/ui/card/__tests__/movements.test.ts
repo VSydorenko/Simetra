@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement } from "react"
-import { afterEach, beforeAll, expect, it } from "vitest"
+import { afterEach, beforeAll, expect, it, onTestFinished } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { en, type MessageKey } from "simetra/ui/model"
@@ -28,6 +28,7 @@ import {
 } from "../../../data/store/testing/test-runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
+import { mockShownWidths } from "../../list/__tests__/shown-width.support"
 import { NavigationProvider } from "../../navigation"
 import {
   DOC_PRICES,
@@ -263,16 +264,17 @@ it("ширина колонки рухів міняється й лишаєть�
     region
       .querySelector<HTMLElement>('[role="grid"]')!
       .style.getPropertyValue(`--column-width-${head.dataset.column}`)
+  const shown = mockShownWidths()
+  onTestFinished(() => shown.mockRestore())
   fireEvent.keyDown(head.querySelector('[role="separator"]')!, {
     key: "ArrowRight",
     shiftKey: true,
   })
-  // Ширини jsdom не рахує, тож крок — від найменшої.
-  expect(width()).toBe("60px")
+  expect(width()).toBe("240px")
   await act(() =>
     serverEvents(card.runtime).foreignChange(TASK, K, { title: "other" })
   )
   await flush()
   expect(card.reads()).toBe(2)
-  expect(width()).toBe("60px")
+  expect(width()).toBe("240px")
 })

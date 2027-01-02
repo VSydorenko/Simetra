@@ -39,9 +39,11 @@ test("a toned state shows as a dot by the word and never as a failure", async ({
         .filter({ visible: true })
     await expect(dot("Client 0", "success")).toHaveText("Active")
     await expect(dot("Client 1", "warning")).toHaveText("Lead")
-    // `warning` у даних — не «зміну не збережено»: рядок без смуги
-    expect(await style(rowOf("Client 1"), "box-shadow")).toBe("none")
-    expect(await style(rowOf("Client 0"), "box-shadow")).toBe("none")
+    // `warning` у даних — не «зміну не збережено»: смуги відмови не видно. Тінь
+    // рядок має завжди, а смугою її робить лише колір
+    const unseen = "rgba(0, 0, 0, 0) 3px 0px 0px 0px inset"
+    expect(await style(rowOf("Client 1"), "box-shadow")).toBe(unseen)
+    expect(await style(rowOf("Client 0"), "box-shadow")).toBe(unseen)
 
     await page.setViewportSize(PHONE)
     const state = dot("Client 1", "warning")

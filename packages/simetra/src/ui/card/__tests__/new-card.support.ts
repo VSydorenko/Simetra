@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement, StrictMode, type FunctionComponent } from "react"
+import { renderToString } from "react-dom/server"
 import { afterEach, expect, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
@@ -247,6 +248,8 @@ export async function opened(
     stage: () =>
       c.querySelector<HTMLElement>('[data-region="card"]')!.dataset.stage,
     status: () => c.querySelector('[data-status="status"]')?.textContent,
+    /** Розмітка сервера, який уже має прочитане цим екраном. */
+    served: () => renderToString(tree(options.scope ?? { org: S })),
     /** Новий кадр із тими самими даними. */
     rerender: () => view.rerender(tree(options.scope ?? { org: S })),
     leaves: () => guards.at(-1)!.inApp(() => {}, "link"),

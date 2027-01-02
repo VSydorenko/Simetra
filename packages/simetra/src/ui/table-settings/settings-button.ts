@@ -17,6 +17,7 @@ import {
   ColumnsSection,
   type ColumnsOfTable,
 } from "./columns-section"
+import { LookSection, type LookOfTable } from "./look-section"
 import {
   closeTableSettings,
   openTableSettings,
@@ -25,9 +26,10 @@ import {
 } from "./open-settings"
 import { useInSettingsPlace } from "./settings-place"
 import { SettingsWindow } from "./settings-window"
+import { useTableSize } from "./table-cover"
 
 export interface TableSettingsProps
-  extends ColumnsOfTable, Pick<ListChoice, "problem"> {
+  extends ColumnsOfTable, LookOfTable, Pick<ListChoice, "problem"> {
   /** The table itself: a stable object, its own in every table of the page. */
   table: SettingsTable
   /** What the table is called in the title of the window. */
@@ -114,7 +116,7 @@ function TableSettings(
   useEffect(() => {
     if (isHidden()) closeTableSettings(table)
   })
-  const narrow = useNarrowHint(props.narrowHint)
+  const narrow = useNarrowHint(props)
   const about = (key: MessageKey) => createElement("p", { key }, message(key))
   return createElement(SettingsWindow, {
     name: props.name,
@@ -139,6 +141,24 @@ function TableSettings(
           onReset: edit.reset,
         }),
       },
+      {
+        id: "look",
+        title: message("tableSettings.look"),
+        content: createElement(LookSection, {
+          ...props,
+          hasHeader: narrow === undefined,
+        }),
+        // Вузька таблиця показує не все, а знімається весь вигляд.
+        about: about(
+          props.hasDensity
+            ? "tableLook.usualNote"
+            : "tableLook.usualNoteNoDensity"
+        ),
+        actions: createElement(ColumnsActions, {
+          onFit: undefined,
+          onReset: edit.resetLook,
+        }),
+      },
     ],
     onClose: () => closeTableSettings(table),
     finalFocus: props.finalFocus,
@@ -146,12 +166,11 @@ function TableSettings(
 }
 
 /** Телефон повертають і з відкритим вікном: ширина тоді вже інша. */
-function useNarrowHint(ask: () => MessageKey | undefined) {
-  const [narrow, setNarrow] = useState(ask)
-  useEffect(() => {
-    const again = () => setNarrow(ask())
-    window.addEventListener("resize", again)
-    return () => window.removeEventListener("resize", again)
-  })
+function useNarrowHint({
+  narrowHint,
+  area,
+}: Pick<TableSettingsProps, "narrowHint" | "area">) {
+  const [narrow, setNarrow] = useState(narrowHint)
+  useTableSize(area, () => setNarrow(narrowHint()))
   return narrow
 }

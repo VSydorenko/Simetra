@@ -200,6 +200,54 @@ describe("VirtualList", () => {
     expect(slotKeys(container).at(-1)).toBe("r99")
   })
 
+  it("a row keeps its stripe when rows come or go above it; a new chain starts anew", () => {
+    const rows = makeRows(100)
+    const ui = (
+      from: number,
+      chain = 0,
+      extra: Partial<VirtualListProps> = {}
+    ) =>
+      createElement(
+        VirtualList,
+        props(rows.slice(from), { chain, atStart: false, ...extra })
+      )
+    const { container, rerender } = render(ui(11))
+    /** Номери рядків за ключем, а не місце: воно саме й міняється. */
+    const striped = () =>
+      [...container.querySelectorAll<HTMLElement>("[data-stripe]")].map(
+        (slot) => Number(slot.dataset.rowKey?.slice(1))
+      )
+    const even = (numbers: number[]) => numbers.every((n) => n % 2 === 0)
+    expect(striped()[0]).toBe(12)
+    expect(even(striped())).toBe(true)
+    for (const from of [10, 7, 8, 9]) {
+      rerender(ui(from))
+      expect(striped().length).toBeGreaterThan(2)
+      expect(even(striped())).toBe(true)
+    }
+    // Оновлення на місці лишає смугу, інший ланцюг починає з нуля.
+    rerender(ui(8, 1, { target: "keep" }))
+    expect(even(striped())).toBe(true)
+    rerender(ui(8, 2, { target: "start" }))
+    expect(striped()[0]).toBe(9)
+    // Слот завантаження — не рядок.
+    expect(
+      container.querySelector("[data-loading]")!.hasAttribute("data-stripe")
+    ).toBe(false)
+  })
+
+  it("the server draws the stripes the first client frame has", () => {
+    const ui = createElement(VirtualList, props(makeRows(20)))
+    const host = document.createElement("div")
+    host.innerHTML = renderToString(ui)
+    const striped = (at: Element) =>
+      [...at.querySelectorAll<HTMLElement>("[data-stripe]")].map(
+        (slot) => slot.dataset.rowKey
+      )
+    expect(striped(host).slice(0, 2)).toEqual(["r1", "r3"])
+    expect(striped(render(ui).container)).toEqual(striped(host))
+  })
+
   it("a client-only mount reports the visible range at once", () => {
     const setVisibleRange = vi.fn()
     render(

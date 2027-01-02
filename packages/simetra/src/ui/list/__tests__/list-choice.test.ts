@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render } from "@testing-library/react"
 import { createElement, Fragment, type ReactElement } from "react"
+import { renderToString } from "react-dom/server"
 import {
   afterEach,
   beforeAll,
@@ -47,6 +48,10 @@ import {
   ChosenDocument,
   type ChosenDocumentChoice,
 } from "../../settings/chosen-document"
+import {
+  DeviceSettingsProvider,
+  useDeviceSetting,
+} from "../../settings/device-settings"
 import { preloadChoice } from "../../settings/preload-choice"
 import { drivenChoice } from "../../settings/__tests__/driven-choice.support"
 import {
@@ -64,6 +69,7 @@ import { LIST_HEIGHT } from "../geometry"
 import { useListChoice, type ListChoice } from "../list-choice"
 import { availableColumns, usualColumns } from "../list-columns"
 import { ListHost, listQuery, type ListHostProps } from "../list-host"
+import type { LookChoice } from "../table-look"
 
 /** Вибір колонок людиною: від документа в базі до екрана й назад. */
 
@@ -163,32 +169,33 @@ async function mount(
     )
   options.prepare?.(fake)
   const openCard = vi.fn()
-  const view = render(
+  const tree = createElement(
+    CatalogProvider,
+    { catalog },
     createElement(
-      CatalogProvider,
-      { catalog },
-      createElement(
-        NavigationProvider,
-        {
-          adapter: {
-            openCard,
-            list: () => undefined,
-            newCard: () => undefined,
-            openReport: () => undefined,
-            useExitGuard: () => {},
-            leave: (proceed: () => void) => proceed(),
-            useLeaving: () => false,
-          },
+      NavigationProvider,
+      {
+        adapter: {
+          openCard,
+          list: () => undefined,
+          newCard: () => undefined,
+          openReport: () => undefined,
+          useExitGuard: () => {},
+          leave: (proceed: () => void) => proceed(),
+          useLeaving: () => false,
         },
-        createElement(
-          DataRuntimeProvider,
-          { holder: createRuntimeHolder(runtime) },
-          options.screen ??
-            createElement(ListHost, { object: TASK, ...options.list })
-        )
+      },
+      createElement(
+        DataRuntimeProvider,
+        { holder: createRuntimeHolder(runtime) },
+        options.screen ??
+          createElement(ListHost, { object: TASK, ...options.list })
       )
     )
   )
+  // До показу: те, що прочитав маршрут, і нічого більше.
+  const served = renderToString(tree)
+  const view = render(tree)
   await flush()
   const c = view.container
   const button = (text: string) =>
@@ -197,6 +204,8 @@ async function mount(
     )!
   return {
     ...view,
+    /** Перша розмітка сервера. */
+    served,
     fake,
     catalog,
     openCard,
@@ -534,8 +543,15 @@ describe("the settings window of a list", () => {
     expect(
       document.querySelector('[role="dialog"]')!.getAttribute("aria-label")
     ).toBe(`Settings: ${document.querySelector("h1")!.textContent}`)
-    // Один розділ: смуги вкладок немає.
-    expect(document.querySelector('[role="tablist"]')).toBeNull()
+    expect(
+      [...document.querySelectorAll('[role="tab"]')].map((one) => [
+        one.textContent,
+        one.getAttribute("aria-selected"),
+      ])
+    ).toEqual([
+      ["Columns", "true"],
+      ["Look", "false"],
+    ])
     expect(namesIn("all-fields")).toEqual(["title", "status", "subject"])
     expect(namesIn("chosen-columns")).toEqual(["subject", "title"])
     const search = document.activeElement as HTMLInputElement
@@ -666,15 +682,19 @@ describe("the settings window of a list", () => {
         rect.mockRestore()
         delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo
       })
-      /** Прокрутки вбік: угору-вниз список гортає сам. */
+      /** Прокрутки таблиці вбік: угору-вниз список гортає сам. */
       return () =>
-        scrollTo.mock.calls.flatMap(([to]) =>
-          (to as ScrollToOptions).left === undefined ? [] : [to as unknown]
+        scrollTo.mock.calls.flatMap(([to], i) =>
+          (to as ScrollToOptions).left === undefined ||
+          !(scrollTo.mock.contexts[i] as HTMLElement).matches("[data-scroll]")
+            ? []
+            : [to as unknown]
         )
     }
     const room = (c: Element) =>
       c
-        .querySelector<HTMLElement>("[data-scroll]")!
+        // Контейнер, чию ширину питає закріплення, а не сама область.
+        .querySelector<HTMLElement>('[role="grid"]')!
         .style.getPropertyValue("--spacing-table-cover")
 
     it("the table gets as much room after its columns; a new column comes into view", async () => {
@@ -692,6 +712,18 @@ describe("the settings window of a list", () => {
       expect(room(o.container)).toBe("")
     })
 
+    it("a new column wider than what is seen starts after the pinned one, not under it", async () => {
+      const scrolled = layout(700)
+      const o = await mount(chosen(id("title")))
+      o.container
+        .querySelector<HTMLElement>("[data-scroll]")!
+        .style.setProperty("scroll-padding-left", "374px")
+      await o.open()
+      await o.toggle("status")
+      // Початок колонки — на 600, закріплена кінчається на 574.
+      expect(scrolled()).toEqual([{ left: 26, behavior: "smooth" }])
+    })
+
     it("a table covered whole gets no room and is not scrolled", async () => {
       const scrolled = layout(0)
       const o = await mount(chosen(id("title")))
@@ -700,6 +732,190 @@ describe("the settings window of a list", () => {
       expect(room(o.container)).toBe("")
       expect(scrolled()).toEqual([])
     })
+  })
+})
+
+describe("the section «Look» of a list", () => {
+  /** Екран `page` px: область від 232, панель 720 px — чи на весь екран. */
+  const screenOf = (page: number) => {
+    const size = { page }
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const panel = size.page <= 760 ? size.page : 720
+        const menu = size.page <= 760 ? 0 : 232
+        return this.role === "dialog"
+          ? new DOMRect(size.page - panel, 0, panel, 800)
+          : new DOMRect(menu, 0, size.page - menu, 500)
+      })
+    vi.stubGlobal("matchMedia", () => ({ matches: size.page <= 760 }))
+    undo.push(() => {
+      rect.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    return (next: number) => {
+      size.page = next
+      act(() => void window.dispatchEvent(new Event("resize")))
+    }
+  }
+  const look = () =>
+    settings()!.querySelector<HTMLElement>('[data-region="table-look"]')!
+  const switches = () =>
+    [...look().querySelectorAll<HTMLInputElement>("input")].map((one) => [
+      one.closest<HTMLElement>("[data-look]")!.dataset.look,
+      one.checked,
+    ])
+  const box = (name: string) =>
+    look().querySelector<HTMLInputElement>(`[data-look="${name}"] input`)!
+  const press = (name: string) => act(async () => box(name).click())
+  const wordsOf = (name: string) => {
+    const ref = box(name).getAttribute("aria-describedby")
+    return ref === null ? null : document.getElementById(ref)!.textContent
+  }
+  const WAITS = "Takes effect when you close the settings."
+  const openLook = async (o: Awaited<ReturnType<typeof mount>>) => {
+    await o.open()
+    await act(async () =>
+      settings()!.querySelector<HTMLElement>('[data-tab="look"]')!.click()
+    )
+  }
+
+  it("shows what is in force; a switch acts and is written at once, as its value", async () => {
+    screenOf(1920)
+    const o = await mount()
+    await openLook(o)
+    const grid = o.container.querySelector('[role="grid"]')!
+    expect(switches()).toEqual([
+      ["stripes", false],
+      ["lines", false],
+      ["pinned", true],
+      ["dense", false],
+    ])
+    for (const [name, attribute, body] of [
+      ["stripes", "data-stripes", { stripes: true }],
+      ["lines", "data-lines", { stripes: true, lines: true }],
+      ["pinned", "data-pinned", { stripes: true, lines: true, pinned: false }],
+    ] as const) {
+      const was = grid.hasAttribute(attribute)
+      await press(name)
+      expect(grid.hasAttribute(attribute)).toBe(!was)
+      await flush()
+      expect(o.stored()).toStrictEqual([kept({ look: body })])
+    }
+    await press("dense")
+    expect(grid.getAttribute("data-density")).toBe("compact")
+    await press("dense")
+    expect(grid.getAttribute("data-density")).toBe("comfortable")
+    await flush()
+    const all = { stripes: true, lines: true, pinned: false, dense: false }
+    expect(o.stored()).toStrictEqual([kept({ look: all })])
+  })
+
+  it("«Restore defaults» of the section takes the look alone, of the columns — all but it", async () => {
+    screenOf(1920)
+    const columns = [id("subject"), id("title")]
+    const widths = { [id("title")]: 300 }
+    const o = await mount(kept({ columns, widths, look: { stripes: true } }))
+    await openLook(o)
+    expect(settings()!.textContent).toContain(en["tableLook.usualNote"])
+    expect(o.button(en["columns.fit"])).toBeUndefined()
+    await act(async () => o.button(en["columns.usual"]).click())
+    await flush()
+    expect(o.stored()).toStrictEqual([kept({ columns, widths })])
+    expect(switches()[0]).toEqual(["stripes", false])
+    expect(o.headers()).toEqual(["subject", "title"])
+  })
+
+  it("the window opens on the columns; the other section loses nothing typed", async () => {
+    const o = await mount()
+    await o.open()
+    const search = document.activeElement as HTMLInputElement
+    fireEvent.change(search, { target: { value: "tat" } })
+    const tab = (name: string) =>
+      act(async () =>
+        settings()!.querySelector<HTMLElement>(`[data-tab="${name}"]`)!.click()
+      )
+    await tab("look")
+    expect(look().closest("[hidden]")).toBeNull()
+    expect(part("all-fields").closest("[hidden]")).not.toBeNull()
+    await tab("columns")
+    expect(search.isConnected).toBe(true)
+    expect(search.value).toBe("tat")
+    await o.close()
+    await o.open()
+    expect(part("all-fields").closest("[hidden]")).toBeNull()
+  })
+
+  it("a pinned column under the window says when it acts, and only then", async () => {
+    // Ліворуч від вікна 488 px із 1208.
+    const resize = screenOf(1440)
+    await openLook(await mount())
+    expect(wordsOf("pinned")).toBe(WAITS)
+    await press("pinned")
+    expect(wordsOf("pinned")).toBeNull()
+    expect(look().textContent).not.toContain(WAITS)
+    await press("pinned")
+    expect(wordsOf("pinned")).toBe(WAITS)
+    // 1572 - 720 - 232 = 620: з цієї ширини закріплення діє й поруч.
+    resize(1571)
+    expect(wordsOf("pinned")).toBe(WAITS)
+    resize(1572)
+    expect(wordsOf("pinned")).toBeNull()
+    // Таблицю накрито цілком.
+    resize(900)
+    expect(wordsOf("pinned")).toBe(WAITS)
+  })
+
+  it("what the table has not is not offered, also after the window has changed", async () => {
+    const resize = screenOf(1920)
+    const o = await mount()
+    await openLook(o)
+    const names = () => switches().map(([name]) => name)
+    expect(names()).toEqual(["stripes", "lines", "pinned", "dense"])
+    // Шапка ще є, як у регістра, а ширини для закріплення вже немає.
+    resize(851)
+    expect(names()).toEqual(["stripes", "lines", "dense"])
+    resize(390)
+    expect(names()).toEqual(["stripes", "lines"])
+    const sheet = document.createElement("style")
+    sheet.textContent = ".simetra-list__head { display: none }"
+    document.head.append(sheet)
+    undo.push(() => sheet.remove())
+    resize(389)
+    expect(names()).toEqual(["stripes"])
+    await press("stripes")
+    await flush()
+    // Сховане не стерто й не дописано.
+    expect(o.stored()).toStrictEqual([kept({ look: { stripes: true } })])
+  })
+
+  it("not chosen, the density is the one of all tables", async () => {
+    screenOf(1920)
+    undo.push(() => {
+      localStorage.clear()
+      document.documentElement.removeAttribute("data-density")
+    })
+    let setDensity: (next: "compact") => void
+    const General = () => {
+      ;[, setDensity] = useDeviceSetting("density")
+      return null
+    }
+    const o = await mount(undefined, {
+      screen: createElement(
+        DeviceSettingsProvider,
+        null,
+        createElement(General),
+        createElement(ListHost, { object: TASK })
+      ),
+    })
+    await openLook(o)
+    expect(switches().at(-1)).toEqual(["dense", false])
+    act(() => setDensity("compact"))
+    expect(switches().at(-1)).toEqual(["dense", true])
+    await press("dense")
+    expect(switches().at(-1)).toEqual(["dense", false])
+    await flush()
+    expect(o.stored()).toStrictEqual([kept({ look: { dense: false } })])
   })
 })
 
@@ -788,6 +1004,34 @@ describe("the widths a person set", () => {
       expect(o.stored()).toStrictEqual([kept({ look })])
     }
   )
+
+  it.each([
+    [
+      "the usual one of a list; no density of its own — the general one acts",
+      undefined,
+      { stripes: false, lines: false, pinned: true },
+    ],
+    [
+      "the choice over the usual one",
+      { stripes: true, pinned: false, dense: false },
+      { stripes: true, lines: false, pinned: false, dense: false },
+    ],
+  ])("the look is %s", async (_, look, shown) => {
+    const o = await mountHook(kept({ widths: { [id("title")]: 300 }, look }))
+    expect(o.now().look).toStrictEqual(shown)
+  })
+
+  it("a look without a value or empty never gets to the body", async () => {
+    const unset = { stripes: undefined } as unknown as LookChoice
+    const o = await mountHook(kept({ widths: { [id("title")]: 300 } }))
+    await o.doing((c) => c.edit!.setLook(unset))
+    await flush()
+    const widths = { [id("title")]: 300 }
+    expect(o.stored()).toStrictEqual([kept({ widths })])
+    await o.doing((c) => c.edit!.reset())
+    await flush()
+    expect(o.stored()).toEqual([])
+  })
 
   it("what this build does not know and a hidden column stay in the body", async () => {
     const widths = { "gone#column": 150, [id("status")]: 200 }
@@ -903,6 +1147,21 @@ describe("the widths a person set", () => {
     })
     expect(o.frames[0]!.widths).toEqual({ [id("title")]: 300 })
     expect(o.frames[0]!.columns).toBeDefined()
+  })
+
+  it("the markup of the server has the look already", async () => {
+    const o = await mount(
+      kept({ look: { stripes: true, pinned: false, dense: true } }),
+      { preloaded: true }
+    )
+    const page = document.createElement("div")
+    page.innerHTML = o.served
+    const grid = page.querySelector('[role="grid"]')!
+    expect(
+      ["stripes", "lines", "pinned", "density"].map((name) =>
+        grid.getAttribute(`data-${name}`)
+      )
+    ).toEqual(["", null, null, "compact"])
   })
 
   const unreadable = { ...chosen(), extra: 1 }
@@ -1270,6 +1529,20 @@ describe("the order of the columns under repeated changes", () => {
       edit!.save()
     })
     expect(o.written.at(-1)).toStrictEqual(chosen(id("status"), "gone/path"))
+  })
+
+  it("a look set while its own written body is read is the one that was set", async () => {
+    const o = await mountDriven(id("title"))
+    await act(async () => o.now().edit!.setLook({ stripes: true }))
+    const body = { columns: [id("title")], look: { stripes: true } }
+    expect(o.written).toStrictEqual([kept(body)])
+    // Та сама зміна лягає на тіло, яке її вже має.
+    await o.read(o.written[0]!)
+    expect(o.now().look.stripes).toBe(true)
+    await act(async () => o.now().edit!.setLook({ lines: false }))
+    expect(o.written.at(-1)).toStrictEqual(
+      kept({ ...body, look: { stripes: true, lines: false } })
+    )
   })
 
   it("the columns are the same object when the body read anew has changed the look or the widths", async () => {
