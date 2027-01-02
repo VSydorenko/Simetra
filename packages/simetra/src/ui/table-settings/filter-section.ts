@@ -23,6 +23,7 @@ import { FieldList } from "./field-list"
 import {
   editorOf,
   editorsKey,
+  isFilled,
   type ConditionLine,
   type FilterOfTable,
   type LiveConditions,
@@ -30,6 +31,10 @@ import {
 import { beforeSettingsClose } from "./open-settings"
 import { ScreenPart } from "./screen-part"
 import { useTableCover } from "./table-cover"
+
+/** Where the value of a card is entered. */
+const VALUE =
+  ".simetra-filter-card__value :is(input:not([aria-hidden=true]), [role=combobox])"
 
 /** The card of a condition in the window, or nothing. */
 const cardOf = (root: HTMLElement | null, name: string) =>
@@ -49,9 +54,7 @@ export function conditionFocus(
   const card = cardOf(root, name)
   if (card === undefined || !isTyping) return card ?? null
   return (
-    card.querySelector<HTMLElement>(
-      ".simetra-filter-card__value :is(input:not([aria-hidden=true]), [role=combobox])"
-    ) ??
+    card.querySelector<HTMLElement>(VALUE) ??
     card.querySelector<HTMLElement>("[role=combobox]") ??
     card
   )
@@ -111,6 +114,8 @@ export function FilterSection(
     ),
     ...live.lines.filter(({ name }) => placeOf(name) === -1),
   ]
+  /** Поле поставив не цей вибір, або його вже не змінити: прибрати нічим. */
+  const isHeld = (name: string) => screen === undefined && placeOf(name) !== -1
   const chosen = allFields.map(({ column }) => column)
   /** Прибирає умову, а разом із нею й поле, якщо людині вільно його чіпати. */
   const remove = (name: string) => {
@@ -205,6 +210,8 @@ export function FilterSection(
     // Адреса називає й вид, якого форма не пропонує.
     const kinds = [...new Set([...kindsOf(column), kind])]
     const titleId = `${id}-${name}`
+    const held = isHeld(name)
+    const removing = message(held ? "filter.clear" : "filter.remove")
     return createElement(
       "li",
       {
@@ -255,19 +262,22 @@ export function FilterSection(
                 },
               })
             ),
-        createElement(
-          Button,
-          {
-            ...{ variant: "ghost", "data-part": "remove" },
-            "aria-label": `${message("filter.remove")}: ${title}`,
-            title: message("filter.remove"),
-            onClick() {
-              keepFocus(name, '[data-part="remove"]')
-              remove(name)
-            },
-          },
-          createElement(X, { size: "1em", "aria-hidden": true })
-        )
+        held && !isFilled(line)
+          ? null
+          : createElement(
+              Button,
+              {
+                ...{ variant: "ghost", "data-part": "remove" },
+                "aria-label": `${removing}: ${title}`,
+                title: removing,
+                onClick() {
+                  // Картка поля лишається, а кнопка зникає разом з умовою.
+                  keepFocus(name, held ? VALUE : '[data-part="remove"]')
+                  remove(name)
+                },
+              },
+              createElement(X, { size: "1em", "aria-hidden": true })
+            )
       ),
       kind === "empty"
         ? emptyMark(line, title)
@@ -312,6 +322,7 @@ export function FilterSection(
           name: column.name,
           title: titleOf(column),
           isShown: live.lines.some(({ name }) => name === column.name),
+          lock: isHeld(column.name) ? message("filter.fieldHeld") : undefined,
         })),
       onShow(name, isOn) {
         if (!isOn) return remove(name)

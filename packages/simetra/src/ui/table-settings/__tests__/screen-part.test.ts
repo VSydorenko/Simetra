@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { pressEscape, settleFocus } from "../../__tests__/dialog.support"
 import { en } from "../../model/messages"
-import { opened } from "./filter.support"
+import { field, opened } from "./filter.support"
 
 /** Картка умови: її поле над таблицею — позначка, місце, назва й вид. */
 
@@ -295,6 +295,41 @@ describe("«Restore defaults»", () => {
     })
     expect(action(o, "reset-conditions")).not.toBeNull()
     expect(action(o, "usual-fields")).toBeNull()
+  })
+})
+
+describe("a field that may not be taken off here", () => {
+  const held = async (filter: Record<string, unknown>) => {
+    const o = await start(undefined, {
+      ...{ kept: undefined, fields: [field("name", "contains")], filter },
+    })
+    const mark = o.mark("name")!
+    expect([mark.checked, mark.disabled]).toEqual([true, true])
+    expect(
+      document.getElementById(mark.getAttribute("aria-describedby")!)!
+        .textContent
+    ).toBe(en["filter.fieldHeld"])
+    return o
+  }
+
+  it("empty: the mark says why, and there is no «×»", async () => {
+    const o = await held({})
+    expect(part(o, "name", "remove")).toBeNull()
+    // Сусідня картка — без поля, тож прибирається як завжди.
+    await o.press(o.mark("amount")!)
+    await o.press(part(o, "amount", "remove")!)
+    expect(o.lines()).toEqual(["name"])
+  })
+
+  it("filled: «×» clears the condition by its name, and the focus goes to the value", async () => {
+    const o = await held({ name: { contains: "bolt" } })
+    const clear = part(o, "name", "remove")!
+    expect(clear.getAttribute("aria-label")).toBe("Clear the condition: name")
+    await o.press(clear)
+    expect(o.latest()).toEqual({})
+    expect(o.lines()).toEqual(["name"])
+    expect(part(o, "name", "remove")).toBeNull()
+    expect(focused()).toBe(o.input("name"))
   })
 })
 
