@@ -106,6 +106,7 @@ export {
   NUMBER_ASSIGN_FUNCTION,
   numberingArgsFit,
   numberingKindOf,
+  emptyNumberSql,
   numberedTables,
   registrySourceOf,
   renderNumberingTrigger,

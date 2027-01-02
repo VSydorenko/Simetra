@@ -5,9 +5,11 @@ import {
   readResultFromWire,
   CommandFailure,
   decodeRow,
+  keysetFilter,
   type CatalogEntry,
   type MetadataRef,
   type Operation,
+  type ReadRows,
   type ServerReadQuery,
   type WireRow,
   type WireReadParts,
@@ -30,6 +32,13 @@ import {
   key,
   taskValues,
 } from "./core-support"
+import {
+  DEAL_OBJECTS,
+  HIDDEN_ORG,
+  addClient,
+  addDeal,
+  byClient,
+} from "./foreign-support"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
 import {
   RUN_SCENARIOS,
@@ -1044,6 +1053,89 @@ describe("fake server: register pages", () => {
     expect(await version()).toMatchObject({
       value: { registers: { [stock.id]: "changed" } },
     })
+  })
+})
+
+describe("fake server: a list ordered through references", () => {
+  const object = { kind: "Catalog", name: "Deal" } as const
+  const setup = () => {
+    const fake = createFakeSource({ objects: DEAL_OBJECTS })
+    fake.setVisibleScopes([S, null])
+    addClient(fake, 1, { name: "b" })
+    addClient(fake, 2, { name: "a" })
+    addClient(fake, 3, { name: "hidden", org: HIDDEN_ORG })
+    addDeal(fake, 1, 3)
+    addDeal(fake, 2, null)
+    addDeal(fake, 3, 1)
+    addDeal(fake, 4, 2)
+    addDeal(fake, 5, 3)
+    return fake
+  }
+  const read = async (fake: FakeSource, over: object = {}) => {
+    const query: ServerReadQuery = {
+      object,
+      limit: 10,
+      orderBy: byClient(),
+      ...over,
+    }
+    const mapped = readPartToWire(fake.index, { type: "query", query })
+    if (!mapped.ok) throw new Error("fixture: query does not map")
+    const [item] = (await fake.server.read([mapped.value])).items
+    if (!item?.ok) throw new Error(JSON.stringify(item))
+    return readResultFromWire(
+      fake.index,
+      query,
+      item.value as Parameters<typeof readResultFromWire>[2]
+    ) as ReadRows
+  }
+  const keysOf = ({ rows }: ReadRows) => rows.map((row) => row.ref)
+  const ORDER = [4, 3, 2, 1, 5].map(key)
+  const cell = (name: string | null) => ({ values: { "client.name": name } })
+  const hidden = { ...cell(null), hidden: ["client.name"] }
+
+  it("answers the cells beside the rows: a value, empty, no access", async () => {
+    const answer = await read(setup())
+    expect(keysOf(answer)).toEqual(ORDER)
+    expect(answer.cells).toEqual([
+      cell("a"),
+      cell("b"),
+      cell(null),
+      hidden,
+      hidden,
+    ])
+    // Рядок відповіді чужого поля не несе.
+    expect(answer.rows[0]).not.toHaveProperty(["client.name"])
+  })
+
+  it("cuts the cells together with the rows", async () => {
+    const fake = setup()
+    fake.responseRows = 2
+    expect(await read(fake)).toMatchObject({
+      rows: [{ ref: key(4) }, { ref: key(3) }],
+      cells: [cell("a"), cell("b")],
+      more: true,
+    })
+  })
+
+  it("reads on from a cursor of every state, both ways", async () => {
+    const fake = setup()
+    const { rows, cells } = await read(fake)
+    for (const [at, row] of rows.entries()) {
+      const after = (direction: "after" | "before") =>
+        keysetFilter(
+          byClient(),
+          { ...cells![at]!, key: row.ref as string, direction },
+          "ref",
+          () => false,
+          () => true
+        )
+      expect(keysOf(await read(fake, { where: after("after") }))).toEqual(
+        ORDER.slice(at + 1)
+      )
+      expect(keysOf(await read(fake, { where: after("before") }))).toEqual(
+        ORDER.slice(0, at)
+      )
+    }
   })
 })
 

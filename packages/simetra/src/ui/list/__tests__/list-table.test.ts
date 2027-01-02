@@ -315,6 +315,12 @@ describe("ширина колонок", () => {
     expect(pinned()).toContain("--column-width-title,")
     rerender(createElement(Table, { columns: [sum, title] }))
     expect(pinned()).toContain("--column-width-sum,")
+    // Межу показаної ширини в шапці має теж перша за місцем
+    const limited = screen
+      .getAllByRole("columnheader")
+      .filter(({ style }) => style.flexBasis.includes("min("))
+      .map(({ dataset }) => dataset.column)
+    expect(limited).toEqual(["sum"])
   })
 
   it("тінь закріпленої — лише після зсуву: його каже область прокрутки", () => {

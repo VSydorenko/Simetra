@@ -47,6 +47,13 @@ import {
   task,
   taskValues,
 } from "../../store/__tests__/core-support"
+import {
+  DEAL,
+  DEAL_OBJECTS,
+  addClient,
+  addDeal,
+  byClient,
+} from "../../store/__tests__/foreign-support"
 import { createFakeSignalTransport } from "../../store/testing/fake-signal-transport"
 import { createFakeSource } from "../../store/testing/fake-source"
 import { DEFAULT_CORE_LIMITS, type RowView } from "../../store/types"
@@ -58,6 +65,7 @@ import {
   useRow,
   useMutation,
   useRows,
+  useRowsEach,
   useFormCodeLog,
   useWriter,
   type Mutation,
@@ -78,10 +86,13 @@ function makeRuntime(
     objects?: typeof OBJECTS
     transport?: DataTransport
     rightsSnapshot?: boolean
+    /** The object read through the fake. */
+    object?: string
   } = {}
 ) {
   const {
     objects = OBJECTS,
+    object = TASK,
     transport,
     rightsSnapshot = false,
     ...runtimeOptions
@@ -96,7 +107,7 @@ function makeRuntime(
     transport: transport ?? (() => Promise.reject(new Error("unused"))),
     subject: SUBJECT,
     log: () => {},
-    sources: { override: { [TASK]: () => fake.adapter } },
+    sources: { override: { [object]: () => fake.adapter } },
     ...runtimeOptions,
   })
   runtimes.push(runtime)
@@ -393,6 +404,30 @@ describe("useRows", () => {
     expect(rowsOf(view.last().picker)).toEqual(["t1", "t2"])
     expect(view.last().list.strategy).toBe("full")
     expect(rowsOf(view.last().list)).toEqual(["t1", "t2"])
+  })
+
+  it("opens an order through references as a window, whatever the residency", async () => {
+    const { fake, runtime } = makeRuntime({
+      objects: DEAL_OBJECTS,
+      object: DEAL,
+      residency: { [DEAL]: "full" },
+    })
+    addClient(fake, 1)
+    addDeal(fake, 1, 1)
+    const asked = { object: DEAL, orderBy: byClient() }
+    const view = mount(createRuntimeHolder(runtime), () => [
+      useRows(asked),
+      ...useRowsEach([asked, { object: DEAL }]),
+    ])
+    await flush()
+    expect(view.last().map(({ strategy }) => strategy)).toEqual([
+      "window",
+      "window",
+      "full",
+    ])
+    expect(view.last()[0]!.cells!.get(key(1))!.values).toEqual({
+      "client.name": "c1",
+    })
   })
 
   it.each(["full", "window"] as const)(

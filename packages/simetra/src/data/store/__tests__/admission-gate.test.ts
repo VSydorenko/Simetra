@@ -116,6 +116,10 @@ const SITES: Record<SiteCode, { cause: ReadCause; target: ReadTarget }> = {
     target: KEYS,
   },
   K4: { cause: { reason: "write-confirm" }, target: KEYS },
+  K5: {
+    cause: req({ reason: "requirement", requirement: "row-unfinished" }),
+    target: KEYS,
+  },
   S1: {
     cause: req({ reason: "requirement", requirement: "version-unconfirmed" }),
     target: VERSION,
@@ -329,6 +333,7 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   K2: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   K3: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
   K4: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
+  K5: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   S1: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   S2: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   S3: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },

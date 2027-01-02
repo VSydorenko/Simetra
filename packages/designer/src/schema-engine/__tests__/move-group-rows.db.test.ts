@@ -135,6 +135,7 @@ const models = async () => ({
       col(35, "uid", "uid", { type: "UUID" }),
       col(36, "doc", "doc", { type: "Json" }),
       col(37, "digits", "digits", text),
+      col(43, "share", "share", { type: "Raw", pgType: "real" }),
     ]),
     [ct("NodeRow")]: old(7612, "NodeRow", "node_rows", [
       col(38, "nodeId", "node_id", { type: "UUID", notNull: true }),
@@ -156,6 +157,7 @@ const models = async () => ({
       col(11, "itemId", "item_id", { type: "UUID", notNull: true }),
       col(12, "note", "note", text),
       col(16, "tag", "tag", { type: "Raw", pgType: "character(4)" }),
+      col(19, "pos", "pos", { type: "Integer" }),
     ]),
     [ct("Rate")]: old(7606, "Rate", "rates", [
       col(13, "zone", "zone", { type: "Integer", notNull: true }),
@@ -184,6 +186,7 @@ const models = async () => ({
         col(40, "price", "price", { type: "Numeric", precision: 6, scale: 2 }),
         col(41, "huge", "huge", { type: "Numeric" }),
         col(42, "same", "same", { type: "Json" }),
+        col(44, "part", "part", { type: "Numeric" }),
       ],
       tabularSections: [
         {
@@ -233,6 +236,7 @@ const models = async () => ({
             col(16, "tag", "tag", string(3)),
             col(17, "qty", "qty", { type: "Integer" }),
             col(18, "short", "short", string(9)),
+            col(20, "flag", "flag", { type: "Boolean" }),
           ],
         },
       ],
@@ -264,6 +268,7 @@ const NODE = {
   price: "digits",
   huge: "CASE must WHEN 9 THEN '1.7976931348623157e308'::float8 WHEN 1 THEN 0.5 END",
   same: "doc::json",
+  part: "round(share::numeric, 1)",
 }
 const group = [
   moved("nodes", NODE),
@@ -294,14 +299,19 @@ const group = [
       ],
     }
   ),
-  moved("item_rows", {
-    id: "id",
-    parent_id: "item_id",
-    note: "note",
-    tag: "tag",
-    qty: "CASE note WHEN 'x' THEN note ELSE '1' END",
-    short: "note::app.short",
-  }),
+  moved(
+    "item_rows",
+    {
+      id: "id",
+      parent_id: "item_id",
+      note: "note",
+      tag: "tag",
+      qty: "CASE note WHEN 'x' THEN note ELSE '1' END",
+      short: "note::app.short",
+      flag: "CASE tag WHEN 'abcd' THEN true END",
+    },
+    { order: [{ column: "pos", direction: "asc" }] }
+  ),
   moved("rates", { zone: "zone", period: '"at"' }),
 ]
 /** Ваду рядка `items` називає його `title`. */
@@ -322,8 +332,10 @@ insert into app.items (id, title, folder_id, price, size, code, tag, level, peer
   ('${u(29)}', 'scope', '${u(12)}', null, null, '001', 'ok', null, '${u(41)}', null, null),
   ('${u(30)}', 'brand', '${u(12)}', null, null, '002', 'ok', null, null, '${u(97)}', null),
   ('${u(31)}', 'rule', '${u(12)}', null, null, '003', 'ok', -1, null, null, null),
-  ('${u(32)}', 'last', '${u(12)}', null, null, '999', 'ok', null, null, null, null);
-insert into app.item_rows (id, item_id, note, tag) values ('${u(51)}', '${u(20)}', 'x', 'abcd'), ('${u(52)}', '${u(20)}', 'y', 'ab'), ('${u(53)}', '${u(98)}', 'orphan', null);
+  ('${u(32)}', 'last', '${u(12)}', null, null, '999', 'ok', null, null, null, null),
+  ('${u(33)}', 'none', '${u(12)}', null, null, null, 'ok', null, null, null, null),
+  ('${u(34)}', 'blank', '${u(12)}', null, null, '', 'ok', null, null, null, null);
+insert into app.item_rows (id, item_id, note, tag, pos) values ('${u(51)}', '${u(20)}', 'x', 'abcd', 10), ('${u(52)}', '${u(20)}', 'y', 'ab', 20), ('${u(54)}', '${u(20)}', null, null, 30), ('${u(53)}', '${u(98)}', 'orphan', null, 1);
 insert into app.late (id, org_id, description, code) values ('${u(42)}', '${u(1)}', 'late', '004');
 insert into app.nodes (id, grp, up, size, must, day, uid, doc, digits) values
   ('${u(80)}', true, null, null, null, null, null, null, null),
@@ -337,6 +349,8 @@ insert into app.nodes (id, grp, up, size, must, day, uid, doc, digits) values
   ('${u(88)}', false, null, 1, 1, null, null, null, '007'),
   ('${u(89)}', false, null, 1, 1, null, null, null, '5.678'),
   ('${u(90)}', false, null, 1, 9, null, null, null, null);
+update app.nodes set share = 19.9 where id = '${u(82)}';
+update app.nodes set share = 19.99 where id = '${u(83)}';
 insert into app.node_rows (id, node_id) values ('${u(91)}', '${u(80)}'), ('${u(92)}', '${u(82)}');
 insert into app.logs (id, item_id) values ('${u(71)}', '${u(20)}'), ('${u(72)}', '${u(96)}');
 insert into app.rates (id, zone, at) values
@@ -400,6 +414,20 @@ const shownRows = (rows: RowFindings): string[] =>
       ])
     })
   )
+
+/** Рядки «до відома»: вид, таблиця, реквізит і номери рядків чи власників. */
+const shownInfo = (rows: RowFindings): unknown[] =>
+  rows.info.map((i) => {
+    expect(i.rows).toBe(i.examples.length)
+    return [
+      i.kind,
+      i.table,
+      i.columns.join(),
+      ...i.examples.map(({ key }) =>
+        Number(String(Object.values(key)[0]).slice(-2))
+      ),
+    ]
+  })
 
 /** Звірка на базі, яку вона не міняє. */
 const judge = (
@@ -539,6 +567,32 @@ it("names every row the desired state would refuse, and the query for a person g
     ])
     if (stopped.status !== "refused") throw new Error(stopped.status)
     expect(shownRows(stopped.rows!)).toEqual(all)
+    // Що не вмістилось (51 `qty`, 52 `short`), порожнє було й гола колонка —
+    // не «змінив значення»; прапорець із тексту видно лише зниклим
+    const information = (...qty: number[]) => [
+      ["changed", "items", "amount", 20, 21],
+      ["unnumbered", "items", "code", 33, 34],
+      ["changed", "item_rows", "qty", ...qty],
+      ["changed", "item_rows", "flag", 52],
+      ["renumbered", "item_rows", "line_number", 20],
+      ["changed", "nodes", "huge", 82, 83, 85, 86, 87, 88, 89, 90],
+      ["changed", "nodes", "whole", 83, 89],
+      // 19.9 типу `real` — те саме число
+      ["changed", "nodes", "part", 83],
+    ]
+    expect(sorted(shownInfo(stopped.rows!))).toEqual(
+      sorted(information(52, 53))
+    )
+    expect(
+      stopped.rows!.info.find((i) => i.kind === "renumbered")
+    ).toMatchObject({
+      owner: "Catalog Item",
+      examples: [
+        { key: { parent_id: u(20) }, was: { line_number: "[10, 20, 30]" } },
+      ],
+    })
+    // Збій такого запиту не сміє спинити план
+    expect(rows.info.filter((c) => onCopy.has(c.sql))).toEqual([])
     expect(stopped.rows!.notChecked).toEqual([])
     await query(
       url,
@@ -549,6 +603,26 @@ it("names every row the desired state would refuse, and the query for a person g
     expect(judged).toEqual(sorted(rest))
     expect(await judge(url, artifact, rows.byRow)).toEqual(judged)
     expect(await judge(url, artifact, [], "rest")).toEqual(judged)
+    const again = (await rehearseGroup(url, artifact, after)) as {
+      rows: RowFindings
+    }
+    expect(sorted(shownInfo(again.rows))).toEqual(
+      sorted(information(51, 52, 53))
+    )
+    const counts = await writer.transaction({ url }, "rollback", (tx) =>
+      withLocalSettings(tx, DATA_SETTINGS, async () => {
+        const out: unknown[] = []
+        for (const c of rows.info) {
+          const found = await tx.query(c.rest)
+          if (found.length > 0)
+            out.push([c.kind, c.columns.join(), found.length])
+        }
+        return out
+      })
+    )
+    expect(counts).toEqual(
+      again.rows.info.map((i) => [i.kind, i.columns.join(), i.rows])
+    )
   })
 }, 300_000)
 

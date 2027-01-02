@@ -5,17 +5,13 @@ import type { RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Notice } from "../primitives/notice"
-import { Popover } from "../primitives/popover"
 import { useReturnFocus } from "../return-focus"
-import { ConditionForm, useEditableKinds } from "./condition-form"
 import { ConditionText } from "./condition-text"
 import type { ListCondition } from "./list-address"
 
 type Conditions = ReadonlyMap<string, ListCondition>
 
 export interface FilterBarProps {
-  /** The columns a condition is offered for. */
-  columns: readonly FieldColumn[]
   /** Every column an address may name: a condition of any has its label. */
   known: readonly FieldColumn[]
   titleOf(column: FieldColumn): string
@@ -24,6 +20,12 @@ export interface FilterBarProps {
   rowScope: RowScope | null
   /** Gets a change of the filter in force, never a filter of its own. */
   onFilter(change: (filter: Conditions) => Conditions): void
+  /** The window with the conditions is open. */
+  isOpen: boolean
+  /** The mark of the settings the button belongs to. */
+  mark: string
+  /** Opens the conditions: on the one whose label was pressed, or on all. */
+  onOpen(this: void, label?: { name: string; element: HTMLElement }): void
   /** The search line, at the start of the bar. */
   search?: ReactNode
   /** The label of the order. */
@@ -37,13 +39,12 @@ export interface FilterBarProps {
 }
 
 /**
- * The filter of a list: the button that adds a condition and a label for each
- * one in force. It stands always, so the first label moves no rows.
+ * The filter of a list: the button that opens the conditions and a label for
+ * each one in force, on a row of their own under the buttons.
  */
 export function FilterBar(props: FilterBarProps): ReactElement {
-  const { columns, titleOf, filter, rowScope, onFilter, dropped } = props
+  const { titleOf, filter, rowScope, onFilter, onOpen, dropped } = props
   const { message } = useTexts()
-  const kindsOf = useEditableKinds()
   const bar = useRef<HTMLDivElement | null>(null)
   // Мітка зникла: наступна, далі «Відбір».
   const onFocus = useReturnFocus((focused) => {
@@ -64,11 +65,13 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       bar.current?.querySelector<HTMLElement>('[data-action="filter"]'),
     ]
   })
-  const apply = (name: string, condition: ListCondition) =>
-    onFilter((latest) => new Map(latest).set(name, condition))
   const remove = (name: string) =>
     onFilter((latest) => new Map([...latest].filter(([one]) => one !== name)))
   const byName = (name: string) => props.known.find((one) => one.name === name)
+  const chips = [...filter].flatMap(([name, condition]) => {
+    const column = byName(name)
+    return column === undefined ? [] : [[name, condition, column] as const]
+  })
 
   return createElement(
     "div",
@@ -77,84 +80,79 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       "div",
       { className: "simetra-filter__row" },
       props.search ?? null,
-      createElement(Popover, {
-        look: "ghost",
-        trigger: [
-          createElement(ListFilter, {
-            key: "glyph",
-            size: "1em",
-            "aria-hidden": true,
-          }),
-          message("action.filter"),
-        ],
-        "data-action": "filter",
-        label: message("action.filter"),
-        children: (close) =>
-          createElement(ConditionForm, {
-            columns: columns.filter((column) => kindsOf(column).length > 0),
-            titleOf,
-            filter,
-            rowScope,
-            onApply: (name, condition) => {
-              close()
-              apply(name, condition)
-            },
-          }),
-      }),
+      createElement(
+        Button,
+        {
+          variant: "ghost",
+          "data-action": "filter",
+          "data-settings-of": props.mark,
+          "aria-expanded": props.isOpen,
+          onClick: () => onOpen(),
+        },
+        createElement(ListFilter, { size: "1em", "aria-hidden": true }),
+        message("action.filter")
+      ),
       props.settingsButton ?? null,
-      [...filter].map(([name, condition]) => {
-        const column = byName(name)
-        if (column === undefined) return null
-        const title = titleOf(column)
-        return createElement(
-          "div",
-          { key: name, "data-filter": name, className: "simetra-chip" },
-          createElement(Popover, {
-            look: "plain",
-            trigger: createElement(
-              "span",
-              { className: "simetra-chip__text" },
-              `${title}: `,
-              createElement(ConditionText, { column, condition, rowScope })
-            ),
-            label: title,
-            children: (close) =>
-              createElement(ConditionForm, {
-                columns: [column],
-                titleOf,
-                filter,
-                rowScope,
-                onApply: (_, next) => {
-                  close()
-                  apply(name, next)
-                },
-              }),
-          }),
-          createElement(
-            "button",
-            {
-              type: "button",
-              className: "simetra-chip__remove",
-              "aria-label": `${message("filter.remove")}: ${title}`,
-              onClick: () => remove(name),
-            },
-            createElement(X, { size: "1em", "aria-hidden": true })
-          )
-        )
-      }),
-      filter.size > 1
-        ? createElement(
-            Button,
-            {
-              variant: "ghost",
-              "data-action": "reset-filter",
-              onClick: () => onFilter(() => new Map()),
-            },
-            message("action.resetFilter")
-          )
-        : null,
       props.order ?? null
     ),
+    // Рядок міняє лише чинний відбір: недописана умова його не показує й не ховає.
+    chips.length === 0
+      ? null
+      : createElement(
+          "div",
+          { className: "simetra-filter__row" },
+          chips.map(([name, condition, column]) => {
+            const title = titleOf(column)
+            return createElement(
+              "div",
+              { key: name, "data-filter": name, className: "simetra-chip" },
+              createElement(
+                "button",
+                {
+                  type: "button",
+                  className: "simetra-popover__text",
+                  onClick: ({ currentTarget }) =>
+                    onOpen({ name, element: currentTarget }),
+                },
+                createElement(
+                  "span",
+                  { className: "simetra-chip__text" },
+                  `${title}: `,
+                  createElement(
+                    "span",
+                    { className: "simetra-chip__value" },
+                    createElement(ConditionText, {
+                      column,
+                      condition,
+                      rowScope,
+                    })
+                  )
+                )
+              ),
+              createElement(
+                "button",
+                {
+                  type: "button",
+                  className: "simetra-chip__remove",
+                  "aria-label": `${message("filter.remove")}: ${title}`,
+                  onClick: () => remove(name),
+                },
+                createElement(X, { size: "1em", "aria-hidden": true })
+              )
+            )
+          }),
+          filter.size > 1
+            ? createElement(
+                Button,
+                {
+                  variant: "ghost",
+                  "data-action": "reset-filter",
+                  onClick: () => onFilter(() => new Map()),
+                },
+                message("action.resetFilter")
+              )
+            : null
+        ),
     dropped.length === 0
       ? null
       : createElement(

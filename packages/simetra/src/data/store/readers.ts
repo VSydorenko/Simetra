@@ -4,6 +4,18 @@ import {
   frozenValues,
 } from "simetra/model"
 import { DataError, count, ident, what } from "../errors"
+import {
+  answeredPlace,
+  forgetRow,
+  forgetRows,
+  heldCells,
+  placeOf,
+  takeCells,
+  type AnsweredCells,
+  type RowCells,
+  type ViewCell,
+} from "./cells"
+import { restorePlaces } from "./cells-loss"
 import type { Form, ObjectState } from "./forms"
 import {
   completeIncluded,
@@ -48,6 +60,7 @@ import {
   cursorOf,
   pageCondition,
   unknownCursor,
+  type FetchedPage,
   type WindowCursor,
   type WindowLower,
   type WindowState,
@@ -207,6 +220,33 @@ export interface ReaderTarget extends IncludeOwner {
    */
   readonly placement: Map<Key, Values>
   /**
+   * The values of the order fields through references beside the rows of the
+   * composition (`cells.ts`); empty when the order has none.
+   */
+  readonly cells: Map<Key, ViewCell>
+  /**
+   * The row each key was last asked for its cells by, as `askedRow` names
+   * it: an answer that brought none is not asked for again until the row
+   * changes.
+   */
+  readonly cellsAsked: Map<Key, string>
+  /**
+   * The rows of the composition at the start of the last system re-read, as
+   * `askedRow` names them: what its answer may bring the cells of.
+   */
+  rereadRows: ReadonlyMap<Key, string | undefined>
+  /**
+   * The token of the read of missing cells in flight, one per view. Whoever
+   * clears it makes its answer write nothing.
+   */
+  cellsFlight: object | undefined
+  /**
+   * The directions whose page waits for cells: no shown row could be its
+   * cursor, or the page in flight went with a lost right. Asked again once the
+   * list has a cursor.
+   */
+  readonly pagesWaiting: Set<"after" | "before">
+  /**
    * Section form only: the owner state a snapshot brought for a header the
    * store does not hold; any accepted read of the section drops it.
    */
@@ -314,19 +354,34 @@ export function ownDeclaredKeys(
 
 /**
  * Records what a key that joins the composition now is placed by: `by` — the
- * row of the answer that decided the place, the stored row when omitted. A slot
- * without visible values, or a `by` of another pair than the slot, records
+ * row of the answer that decided the place with the cells of that answer, the
+ * stored row and the held cells when omitted. A slot without visible values, a
+ * `by` of another pair than the slot, or a row whose cells are not read records
  * nothing: only values of the pair the user sees are kept.
  */
-export function recordPlacement(s: ReaderTarget, key: Key, by?: Values) {
+export function recordPlacement(
+  s: ReaderTarget,
+  key: Key,
+  by?: ServerRow,
+  cells?: RowCells
+) {
   const { object, placeFields } = s.form
   const e = object.rows.get(key)
   const shown = e === undefined ? undefined : visibleRow(e)
-  const values = by ?? shown
+  const values = by?.values ?? shown
+  const place =
+    values === undefined
+      ? undefined
+      : placeOf(
+          s.form,
+          values,
+          by === undefined ? heldCells(s, key) : cells?.get(by)?.cells
+        )
   if (
     e === undefined ||
     shown === undefined ||
     values === undefined ||
+    place === undefined ||
     scopeOf(object.entry, values) !== e.scope
   ) {
     s.placement.delete(key)
@@ -335,12 +390,12 @@ export function recordPlacement(s: ReaderTarget, key: Key, by?: Values) {
   // Лише поля місця, а не рядок: решта його значень тут не потрібна.
   s.placement.set(
     key,
-    Object.fromEntries(placeFields.map((name) => [name, values[name]]))
+    Object.fromEntries(placeFields.map((name) => [name, place[name]]))
   )
 }
 
 /**
- * How `row` leaves the place the values `by` decided: `order` — the order tells
+ * How `row` leaves the place `by`; both are places (`placeOf`): `order` — the order tells
  * them apart, `filter` — the filter took `by` and refuses `row`; `undefined` —
  * the place is still its own. Compares only: a local filter that disagrees with
  * the server never judges a row the server has just given.
@@ -784,6 +839,8 @@ async function readFull(
     if (over) {
       writePage(ctx, scope, s, {
         rows: kept,
+        // Порядок через посилання має лише вікно.
+        cells: NO_CELLS,
         included,
         position: "replace",
         lower: () => ({ kind: "start" }),
@@ -828,15 +885,18 @@ async function readFull(
     s.atEnd = true
     s.window = undefined
     setLayout(s, fullLayout(s, values))
-    s.placement.clear()
+    forgetRows(s)
     if (!ctx.defects.has("load-places-without-values"))
       for (const key of s.layout) recordPlacement(s, key)
   }
 }
 
+const NO_CELLS: RowCells = new Map()
+
 /** One page of a window to write inside a `commit`. */
 interface PageWrite {
   readonly rows: readonly ServerRow[]
+  readonly cells: RowCells
   readonly included: Included
   readonly position: "replace" | "append" | "prepend"
   /** The lower bound of the page, from its first row that joins the window. */
@@ -847,13 +907,38 @@ interface PageWrite {
 }
 
 /**
- * Writes a page of a window: the rows and their `include` targets go the
+ * Writes a page of a window: the rows, the place of the page
+ * ({@link seatPage}) and the cells of the rows the window then shows.
+ */
+function writePage(
+  ctx: ReaderContext,
+  scope: Scope,
+  s: ReaderTarget,
+  page: PageWrite
+) {
+  const puts = page.rows.map((row) => {
+    const put = ctx.ops.put(scope, s.form.object, row, page.readEpoch, false)
+    requireDropped(s, s.form.object, row.key, put)
+    return put
+  })
+  seatPage(ctx, scope, s, page)
+  for (const [i, row] of page.rows.entries())
+    if (s.layoutSet.has(row.key))
+      takeCells(s, row, puts[i]!, page.cells.get(row), ctx.defects)
+  // Новий ланцюжок міг відпустити ключі старого.
+  for (const key of [...s.cells.keys(), ...s.cellsAsked.keys()])
+    if (!s.layoutSet.has(key)) forgetRow(s, key)
+  restorePlaces(s)
+}
+
+/**
+ * Seats a written page in the window: the rows and their `include` targets go the
  * store's ordinary ways, the window keeps only the keys and the place.
  * A new chain (`replace`) owns its rows before the old one lets go, in this
  * same `commit`; a page joins the edge with the rows the window does not
  * already hold.
  */
-function writePage(
+function seatPage(
   ctx: ReaderContext,
   scope: Scope,
   s: ReaderTarget,
@@ -864,8 +949,6 @@ function writePage(
   const o = form.object
   const prev = s.window ?? EMPTY_WINDOW
   const replace = page.position === "replace"
-  for (const row of page.rows)
-    requireDropped(s, o, row.key, ops.put(scope, o, row, page.readEpoch, false))
   // Рядок сторінки, чий `put` відхилено, лишається `removed` або без запису
   // (надгробок ключа з доказу відсутності): його цілей не беремо.
   const alive = page.rows.filter((row) => seated(o.rows.get(row.key)))
@@ -922,7 +1005,11 @@ function writePage(
     : keys.length === 0 && edge !== undefined
       ? {
           ...prev.frontier,
-          [direction]: cursorOf(orderBy ?? [], o.entry.keyName, edge.values),
+          [direction]: cursorOf(
+            orderBy ?? [],
+            o.entry.keyName,
+            answeredPlace(form, edge, page.cells)
+          ),
         }
       : { ...prev.frontier, [direction]: undefined }
   s.window = {
@@ -941,6 +1028,7 @@ function writePage(
   // не мають блокувати читання нового. Новий ланцюжок ставить кожен ключ наново.
   if (replace) {
     cancelPages(s)
+    s.pagesWaiting.clear()
     s.placement.clear()
   }
   // Ключ, що вже стояв у вікні, сюди не входить: його місце вирішила інша
@@ -948,7 +1036,7 @@ function writePage(
   // записано останньою.
   const placed = ctx.defects.has("rearrival-rewrites-place") ? page.rows : fresh
   for (const row of [...placed].reverse())
-    recordPlacement(s, row.key, row.values)
+    recordPlacement(s, row.key, row, page.cells)
   if (page.position !== "prepend") s.atEnd = page.end
   s.strategy = "window"
   s.truncated = false
@@ -1014,6 +1102,7 @@ async function readWindowFirst(
   return (scope) =>
     writePage(ctx, scope, s, {
       rows: fetched.rows,
+      cells: fetched.cells,
       included,
       position: "replace",
       lower: () => ({ kind: "start" }),
@@ -1026,6 +1115,11 @@ async function readWindowFirst(
  * The page next to an edge of the window (`loadAfter` / `loadBefore`): read
  * from `cursor`, the visible value of the edge row. A page read backwards
  * knows no previous page, so its lower bound is its own first row.
+ *
+ * In an order through references the cursor may lie several rows inward (the
+ * edge rows wait for their cells), so a whole page may hold only rows already
+ * shown. That is no end of the list, and the composition would tell nobody to
+ * ask again: the read goes on from there by itself.
  */
 export async function readWindowMore(
   ctx: ReaderContext,
@@ -1036,42 +1130,78 @@ export async function readWindowMore(
   cursor: WindowCursor | undefined
 ): Promise<Write> {
   const { form } = s
-  const fetched = await fetchPage(
-    ctx.source,
-    form,
-    { direction, cursor },
-    token,
-    form.pageSize
-  )
+  const spec = form.spec as Extract<ViewSpec, { kind: "full" | "window" }>
+  const { keyName } = form.object.entry
+  const next = (from: WindowCursor | undefined) =>
+    fetchPage(
+      ctx.source,
+      form,
+      { direction, cursor: from },
+      token,
+      form.pageSize
+    )
+  let from = cursor
+  let rows: ServerRow[] = []
+  const cells = new Map<ServerRow, AnsweredCells>()
+  const take = (page: FetchedPage) => {
+    rows =
+      direction === "after" ? [...rows, ...page.rows] : [...page.rows, ...rows]
+    for (const [row, one] of page.cells) cells.set(row, one)
+  }
+  const seen = new Set<Key>()
+  let fetched = await next(from)
+  while (
+    fetched !== undefined &&
+    form.foreign.size > 0 &&
+    !fetched.end &&
+    fetched.rows.length > 0 &&
+    fetched.rows.every((row) => s.layoutSet.has(row.key))
+  ) {
+    const edge = direction === "after" ? fetched.rows.at(-1)! : fetched.rows[0]!
+    // Сторінка без жодного нового для цього читання рядка курсора не просунула:
+    // повторюватись вона могла б без кінця.
+    if (fetched.rows.every((row) => seen.has(row.key))) break
+    for (const row of fetched.rows) seen.add(row.key)
+    const place = answeredPlace(form, edge, fetched.cells)
+    // Показані рядки теж ідуть у запис: сторінка принесла їхні клітинки.
+    take(fetched)
+    from = cursorOf(spec.orderBy ?? [], keyName, place)
+    fetched = await next(from)
+  }
   if (fetched === undefined) return NOTHING
+  take(fetched)
+  const { end } = fetched
   const included = await readWindowIncluded(
     ctx,
     s,
-    fetched.rows,
+    rows,
     token,
     fetched.included,
     true
   )
   if (included === undefined) return NOTHING
-  const spec = form.spec as Extract<ViewSpec, { kind: "full" | "window" }>
-  const keyName = form.object.entry.keyName
   return (scope) =>
     writePage(ctx, scope, s, {
-      rows: fetched.rows,
+      rows,
+      cells,
       included,
       position: direction === "after" ? "append" : "prepend",
       lower: (first) =>
         first === undefined
           ? { kind: "start" }
           : direction === "after"
-            ? cursor === undefined
+            ? from === undefined
               ? { kind: "start" }
-              : { kind: "after", cursor }
+              : { kind: "after", cursor: from }
             : {
                 kind: "from",
-                cursor: cursorOf(spec.orderBy ?? [], keyName, first.values),
+                cursor: cursorOf(
+                  spec.orderBy ?? [],
+                  keyName,
+                  answeredPlace(form, first, cells)
+                ),
               },
-      end: fetched.end,
+      end,
       readEpoch,
     })
 }

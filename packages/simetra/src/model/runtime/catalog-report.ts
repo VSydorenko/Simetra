@@ -204,7 +204,10 @@ const variantShape = {
  */
 export const reportLookSchema = z.strictObject({
   screen: variantShape.screen.optional(),
-  view: variantShape.view.optional(),
+  // Лише у вигляді людини: оголошення такого поля не має. Немає — смуги є.
+  view: variantShape.view
+    .extend({ stripes: z.boolean().optional() })
+    .optional(),
   format: variantShape.format.optional(),
 })
 export type ReportLook = z.infer<typeof reportLookSchema>

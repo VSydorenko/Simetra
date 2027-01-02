@@ -3,7 +3,7 @@ import { useTexts } from "../messages"
 import { TextInput } from "../primitives/input"
 import { hasWords, wordsOf } from "../word-match"
 
-/** One field a person may show. */
+/** One field a person may choose. */
 export interface FieldLine {
   readonly name: string
   readonly title: string
@@ -12,11 +12,13 @@ export interface FieldLine {
   readonly lock?: string | undefined
 }
 
-/** Every field of a table with a mark at the shown ones, and a search among them. */
+/** Every field of a table with a mark at the chosen ones, and a search among them. */
 export function FieldList(props: {
   /** In the order the application declares. */
   fields: readonly FieldLine[]
   onShow(this: void, name: string, isShown: boolean): void
+  /** Which list of the window it is. */
+  region: string
 }): ReactElement {
   const { fields, onShow } = props
   const { message } = useTexts()
@@ -26,7 +28,7 @@ export function FieldList(props: {
   const found = fields.filter(({ title }) => hasWords(title, words))
   return createElement(
     "section",
-    { className: "simetra-table-settings__pane", "data-region": "all-fields" },
+    { className: "simetra-table-settings__pane", "data-region": props.region },
     createElement("h3", { id }, message("columns.all")),
     createElement(TextInput, {
       type: "search",

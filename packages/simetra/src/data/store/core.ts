@@ -5,6 +5,7 @@ import {
   READ_LIMIT_MAX,
   type CatalogEntry,
   type CatalogIndex,
+  type OrderBy,
   fieldInfoOf,
   filterCollator,
   type SignalTransport,
@@ -47,6 +48,7 @@ import {
 } from "./rights"
 import {
   ReadLimiterClosed,
+  isForeignRead,
   partTarget,
   readKeys,
   requestOf,
@@ -98,7 +100,7 @@ import type {
   SettleOutcome,
   SiteCode,
 } from "./sync/vocabulary"
-import type { ObjectState } from "./forms"
+import { listKind, orderPathObjects, type ObjectState } from "./forms"
 import type { PreloadedResult, ResultSpec } from "./result-view"
 import {
   createRightsLosses,
@@ -144,6 +146,8 @@ import {
 import {
   activeViews,
   createWriter,
+  catchUp,
+  cellsDue,
   deniedPairs,
   hasDueViews,
   nextViewDue,
@@ -154,6 +158,8 @@ import {
   revalidateHydrated,
   holdersOf,
   holdsKeys,
+  loseCells,
+  pathViewsOf,
   tailCause,
   requirementDue,
   viewDue,
@@ -247,9 +253,11 @@ export interface CoreSession {
   /**
    * The list strategy of an object (`docs/architecture/data-read.md`
    * «Адаптер джерела»): what the runtime settings say, `window` by
-   * default. A host picks `full` or `window` forms by it.
+   * default. A host picks `full` or `window` forms by it. With `orderBy` — the
+   * strategy of a list in that order: `window` when it names a field through
+   * references, whatever the settings say.
    */
-  residencyOf(object: ObjectName): "full" | "window"
+  residencyOf(object: ObjectName, orderBy?: OrderBy): "full" | "window"
   /**
    * Whether the store learned after `start` that the row of `key` — or, without
    * a key, the scope — may not be shown any more: it was removed, hidden or
@@ -1038,8 +1046,9 @@ export function createCore(options: {
       return dispatch(parts, flight)
     },
   }
-  // Об'єкти, рядки яких можуть записати частини читання: об'єкт частини й
-  // цілі її `include`.
+  // Об'єкти, значення яких несуть частини читання: об'єкт частини, цілі її
+  // `include` і об'єкти на шляхах порядку — їх рядків відповідь не має, але
+  // клітинки прочитано за правом на них.
   const writesOf = (parts: readonly CorePart[]): Set<ObjectName> => {
     const objects = new Set<ObjectName>()
     for (const part of parts) {
@@ -1048,6 +1057,10 @@ export function createCore(options: {
       const object = `${kind}.${name}` as ObjectName
       objects.add(object)
       const entry = index.byRef.get(object)
+      const orderBy = "orderBy" in part.query ? part.query.orderBy : undefined
+      if (entry !== undefined && orderBy !== undefined)
+        for (const name of orderPathObjects(index, entry, orderBy))
+          objects.add(name)
       const include = "include" in part.query ? part.query.include : undefined
       for (const attribute of include ?? []) {
         const ref = entry?.attributes.find((a) => a.name === attribute)?.ref
@@ -1063,6 +1076,12 @@ export function createCore(options: {
     parts: readonly CorePart[],
     flight: Flight
   ): Promise<CoreReadResult> {
+    // Читання через посилання йде окремо від частини прав, а рядки з чужого
+    // запиту, старші за перший знімок, той знімок ховає: список прочитали б
+    // двічі, повним сортуванням бази щоразу. Тож воно йде слідом за знімком;
+    // збій знімка списку не тримає.
+    if (services.rights.targetState.failures === 0 && parts.some(isForeignRead))
+      await firstSnapshot()
     // Старт читання частин виклику: правило першого знімка («Втрата доступу» в
     // `docs/architecture/client-data.md`) порівнює
     // його з епохою застосування знімка.
@@ -1356,6 +1375,7 @@ export function createCore(options: {
       (scope) => {
         buryNarrowed(narrowed, at)
         loads.push(
+          ...losePaths(narrowed.map(({ o }) => o.name)),
           ...hideNarrowed(createWriter(writerContext, scope), narrowed, at)
         )
       },
@@ -1640,7 +1660,23 @@ export function createCore(options: {
     if (loss !== undefined)
       losses.record(loss, prev === undefined ? requestOf(item) : undefined)
     const results = loss !== undefined && resultViews(registry).length > 0
+    // Право на об'єкт шляху порядку: рядків його сховище може не мати, тож пар
+    // тут не судять. Ті самі входи, що й у звуження, а зняття винятку R — для
+    // кожного скоупленого об'єкта: пару R, яку знімок заборонив, зі сховища не
+    // видно. Перший знімок, крім об'єктів раніших читань, забирає значення, яких
+    // не читав жоден запит (SSR без знімка прав), — за правилом ТЧ з невідомим
+    // скоупом: знімок забороняє хоч одну пару об'єкта.
+    const lostPaths = new Set<ObjectName>(whole.map((o) => o.name))
+    if (lifted.size > 0)
+      for (const o of objects.values())
+        if (o.entry.rights !== undefined && o.entry.scopeColumn !== undefined)
+          lostPaths.add(o.name)
+    const unproved = prev === undefined ? denying.map((o) => o.name) : []
+    const paths = [...lostPaths, ...unproved].some(
+      (name) => pathViewsOf(registry, name).length > 0
+    )
     if (
+      paths ||
       judged.length > 0 ||
       headerless.length > 0 ||
       narrowed.length > 0 ||
@@ -1651,6 +1687,12 @@ export function createCore(options: {
           try {
             if (results) registry.loseResults(scope, loss, prev === undefined)
             const writer = createWriter(writerContext, scope)
+            // Першими: `purge` і звуження скасовують сторінки, а просити їх
+            // знову пам'ятає лише втрата права на шлях.
+            loads.push(...losePaths(lostPaths))
+            // Завантажень тут не чіпаємо: що стартувало до знімка іншим
+            // запитом, звузить `noteAnswered`, а відповідь його ж запиту чинна.
+            losePaths(unproved)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
             // Прохід звуження — після purge: рядки заборонених пар
@@ -1805,6 +1847,19 @@ export function createCore(options: {
       }
     }
     return [...loads]
+  }
+
+  // Вигляди, чий порядок іде через ці об'єкти, втрачають усе, що тримали за
+  // правом на них, у цій самій області запису. Судити, що саме лишилось видимим, клієнт не може:
+  // це каже наступне читання клітинок. Повертає вигляди, чиї завантаження
+  // треба перезапустити (`invalidateLoads`).
+  function losePaths(names: Iterable<ObjectName>): Subset[] {
+    const views = new Set(
+      [...names].flatMap((name) => pathViewsOf(registry, name))
+    )
+    // До першої відповіді втрачати нічого.
+    for (const s of views) if (s.loaded) loseCells(writerContext, s)
+    return [...views]
   }
 
   // Ключі звуженого об'єкта, які ховає прохід: рядки сховища й
@@ -2011,6 +2066,7 @@ export function createCore(options: {
   const collator = filterCollator(options.sortLanguage)
   const registry = createRegistry({
     ownPending: (object, key) => overlay.ownPending(object, key),
+    keyBusy: (object, key) => overlay.keyBusy(object, key),
     session,
     tabHidden: () => gate.tabHidden(),
     closed: () => gate.closed(),
@@ -2802,7 +2858,7 @@ export function createCore(options: {
     closed: () => gate.closed(),
     dueAt: schedulerDue,
     tick() {
-      const minAgeMs = 0.9 * limits.revalidateIntervalMs
+      const aheadMs = 0.1 * limits.revalidateIntervalMs
       // Такт без цілей `lastTickAt` не рухає (шов приймача).
       let read = false
       for (const o of objects.values()) {
@@ -2810,7 +2866,7 @@ export function createCore(options: {
         // Такт на прихованій вкладці (строк, допущений там) виглядів не бере:
         // їхній інтервал шлюз відкладає.
         if (!timerReads(INTERVAL, keysOf(o.name), "R2")) continue
-        if (hasDueViews(writerContext, o.name, minAgeMs)) read = true
+        if (hasDueViews(writerContext, o.name, aheadMs)) read = true
         // Рядок 18: збійне перше завантаження після паузи — те саме
         // завантаження (M7), без дії користувача.
         for (const s of dueFirstLoads(writerContext, o.name))
@@ -2822,7 +2878,7 @@ export function createCore(options: {
       // Вимоги — після хвилі, яка їх ставить: той самий хід, той самий пакет.
       for (const s of registry.subsets())
         if (requirementDue(writerContext, s) && readRequirement(s)) read = true
-      if (readDueResults(minAgeMs)) read = true
+      if (readDueResults(limits.revalidateIntervalMs - aheadMs)) read = true
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
       // Строк вимоги читає знімок з причиною вимоги, а не інтервалу.
@@ -2831,18 +2887,19 @@ export function createCore(options: {
       const rightsAt = rightsDueAt(true)
       reconcile(
         { reason: "interval", site: "R2" },
-        { minAgeMs },
+        { aheadMs },
         undefined,
         // Строк знімка бере те саме вікно `0,1 × I`, що й вигляди: інакше
         // `refreshedAt` виду трохи раніший за мить відправки знімка розколов би
         // такт.
-        required ||
-          (rightsAt !== undefined &&
-            rightsAt <= now() + 0.1 * limits.revalidateIntervalMs)
+        required || (rightsAt !== undefined && rightsAt <= now() + aheadMs)
           ? ["rights"]
           : [],
         required ? RIGHTS_UNCONFIRMED : { reason: "interval" }
       )
+      // Останніми: читання всього вигляду, яке щойно пішло, принесе й клітинки.
+      for (const s of registry.subsets())
+        if (cellsDue(writerContext, s)) catchUp(writerContext, s)
     },
     defects,
   })
@@ -3106,6 +3163,18 @@ export function createCore(options: {
     return true
   }
 
+  /** Кінець читання першого знімка; знімок є чи читати нікому — одразу. */
+  function firstSnapshot(): Promise<void> {
+    if (!rightsEnabled || rights !== undefined) return Promise.resolve()
+    // Політ, що стоїть, уже дасть знімок (його міг додати й перший пакет
+    // сторінки, S3): другий виклик поставив би за ним зайвий хвіст.
+    if (!inFlight(services.rights.targetState))
+      requestRightsFor(RIGHTS_UNCONFIRMED)
+    // Шлюз відмовив (закрита сесія): читання немає, чекати нічого.
+    if (!inFlight(services.rights.targetState)) return Promise.resolve()
+    return new Promise((resolve) => rightsWaiters.push(resolve))
+  }
+
   // `cause` — чому знімок потрібен: вимога чи строк такту (рядок S2).
   function requestRightsFor(cause: ReadCause) {
     if (!rightsEnabled) return
@@ -3145,7 +3214,7 @@ export function createCore(options: {
   // читань зливає їх в один запит. Її кличуть `endHydration` і `resume`.
   function reconcile(
     why: ReadWhy,
-    reconcileOptions: { minAgeMs?: number } = {},
+    reconcileOptions: { minAgeMs?: number; aheadMs?: number } = {},
     snapshotViews?: ReadonlySet<Subset>,
     // Склад службових частин (`docs/architecture/client-data.md` «Кеш прав
     // клієнта», «Службові частини звірки»): `endHydration` і `resume()` шлють
@@ -3207,8 +3276,11 @@ export function createCore(options: {
     },
     reread,
     preload: registry.preload,
-    residencyOf: (object) =>
-      options.residency?.get(objectOf(object).entry.id) ?? "window",
+    residencyOf(object, orderBy) {
+      const { entry } = objectOf(object)
+      const residency = options.residency?.get(entry.id) ?? "window"
+      return listKind(index, entry, residency, orderBy)
+    },
     token: () => session.token(),
     movedSince(object, at, start) {
       const { verdict } = session
@@ -3266,16 +3338,7 @@ export function createCore(options: {
         )
     },
     requestRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
-    preloadRights() {
-      if (!rightsEnabled || rights !== undefined) return Promise.resolve()
-      // Політ, що стоїть, уже дасть знімок (його міг додати й перший пакет
-      // сторінки, S3): другий виклик поставив би за ним зайвий хвіст.
-      if (!inFlight(services.rights.targetState))
-        requestRightsFor(RIGHTS_UNCONFIRMED)
-      // Шлюз відмовив (закрита сесія): читання немає, чекати нічого.
-      if (!inFlight(services.rights.targetState)) return Promise.resolve()
-      return new Promise((resolve) => rightsWaiters.push(resolve))
-    },
+    preloadRights: firstSnapshot,
     rights: () => rights,
     serverHash(hash, parts) {
       const changed = lastHash !== undefined && hash !== lastHash
@@ -4156,6 +4219,10 @@ export function createCore(options: {
             out.push(`${by}: an empty page`)
           for (const key of keys) {
             if (!s.owned.has(key)) out.push(`${by}: page key ${key} not owned`)
+          }
+          for (const key of s.cells.keys()) {
+            if (!s.layoutSet.has(key))
+              out.push(`${by}: cells of ${key}, which the view does not show`)
           }
         }
         for (const [name, keys] of s.included) {

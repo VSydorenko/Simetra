@@ -11,6 +11,7 @@ import {
   type CatalogTable,
 } from "simetra/model"
 import {
+  columnTakers,
   ApplyDbError,
   futureRows,
   groupRows,
@@ -114,6 +115,7 @@ const rowsOf = (
     desired: { tables: desired },
     model,
     renumbered: new Set(renumbered),
+    takers: columnTakers({ tables }, live, parse),
     parse,
   })
 const brief = (checks: readonly RowCheck[]) =>

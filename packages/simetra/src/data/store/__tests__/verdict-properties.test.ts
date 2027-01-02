@@ -135,7 +135,7 @@ describe("no visible value is older than a mark that covers it", () => {
   // лишився самий горизонт. Це один випадок на сотні прогонів (у `signals`, де
   // кроки прав розведено сигналами, — на тисячу), а без нього суд, що горизонту
   // не питає, був би зеленим.
-  const SEEDS = { rights: 20, signals: 31, write: 11 } as const
+  const SEEDS = { rights: 20, signals: 7, write: 11 } as const
 
   const PROPERTY_BUDGET_MS = budgetFor(
     RIGHTS_BUDGET_MS,

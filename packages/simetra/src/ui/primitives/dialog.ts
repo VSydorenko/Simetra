@@ -106,6 +106,12 @@ function isFocusOnPage(under: Element | null | undefined): boolean {
   return portal === null || portal === under
 }
 
+/** The first input a person sees: a closed tab stays in the page. */
+export const shownInput = (root: HTMLElement | null): HTMLElement | null =>
+  [...(root?.querySelectorAll("input") ?? [])].find(
+    (one) => one.closest("[hidden]") === null
+  ) ?? null
+
 /** Ширина екрана, з якої широка панель стоїть поруч зі сторінкою, px. */
 const WIDE_BESIDE = 760
 
@@ -156,6 +162,11 @@ export interface DialogProps {
    * Not in a wide panel over a whole phone screen: there the window keeps it.
    */
   startsWithInput?: boolean | undefined
+  /**
+   * What takes the focus instead of that; `null` — as without it. `fills` — the
+   * wide panel takes the whole screen: an input would open the keyboard there.
+   */
+  startsAt?: ((this: void, fills: boolean) => HTMLElement | null) | undefined
   /** Actions of the header, before «Close»: icon buttons, square as it is. */
   actions?: ReactNode
   children?: ReactNode
@@ -203,6 +214,8 @@ export function Dialog(props: DialogProps): ReactElement {
     [isPanel, around]
   )
   const { open, onOpenChange } = useOwnedDialog(onClose)
+  const startsWithInput =
+    !fills && (view === "top" || props.startsWithInput === true)
   return createElement(
     BaseDialog.Root,
     {
@@ -250,8 +263,10 @@ export function Dialog(props: DialogProps): ReactElement {
           // екран телефона фокус лишається вікну: поле відкрило б клавіатуру, а
           // та сховала б половину вікна.
           initialFocus:
-            !fills && (view === "top" || props.startsWithInput === true)
-              ? () => popup.current?.querySelector("input") ?? null
+            props.startsAt !== undefined || startsWithInput
+              ? () =>
+                  props.startsAt?.(fills) ??
+                  (startsWithInput ? shownInput(popup.current) : popup.current)
               : popup,
           finalFocus:
             isPanel && finalFocus !== undefined

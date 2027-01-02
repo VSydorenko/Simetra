@@ -1743,6 +1743,7 @@ export async function buildPlan(
           renumbered: new Set(
             rebuiltNumbering(numbered).map((e) => e.contract.objectId)
           ),
+          takers: takers!,
           parse,
         })
 

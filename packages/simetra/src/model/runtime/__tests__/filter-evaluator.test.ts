@@ -8,7 +8,7 @@ import {
   filterCollator,
   nullableOf,
 } from "../filter-evaluator"
-import { keysetFilter } from "../keyset"
+import { HIDDEN_VALUE, keysetFilter } from "../keyset"
 import type { Filter, ObjectFilter, OrderBy } from "../read"
 import {
   FILTER_CASES,
@@ -379,6 +379,36 @@ describe("fieldInfoOfColumns", () => {
       [second!.name, { type: second!.type, attribute: second }],
     ])
   })
+})
+
+describe("a field without access", () => {
+  const rows = [HIDDEN_VALUE, 2, null, 1, HIDDEN_VALUE, null].map(
+    (count, n) => ({ ref: key(n), "client.count": count })
+  )
+  const paths = new Map([...info, ["client.count", info.get("count")!]])
+  // Номери рядків: 1 і 3 — значення, 2 і 5 — порожні, 0 і 4 — без доступу.
+  it.each<[OrderBy[number]["direction"], "first" | "last", number[]]>([
+    ["asc", "last", [3, 1, 2, 5, 0, 4]],
+    ["desc", "last", [1, 3, 2, 5, 0, 4]],
+    ["asc", "first", [0, 4, 2, 5, 3, 1]],
+    ["desc", "first", [0, 4, 2, 5, 1, 3]],
+  ])(
+    "%s nulls %s: stands past NULL, farther from the values, the key decides among equals",
+    (direction, nulls, order) => {
+      const compare = compareRows(
+        [{ attribute: "client.count", direction, nulls }],
+        paths,
+        "ref",
+        collator
+      )
+      expect(
+        [...rows].sort(compare).map((row) => Number(row.ref.slice(-12)))
+      ).toEqual(order)
+      for (const a of rows)
+        for (const b of rows)
+          expect(Math.sign(compare(a, b))).toBe(0 - Math.sign(compare(b, a)))
+    }
+  )
 })
 
 describe("the order of an enumeration", () => {

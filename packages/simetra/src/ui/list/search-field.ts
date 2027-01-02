@@ -13,6 +13,7 @@ import {
 import { TYPING_PAUSE_MS } from "../fields/ref-field"
 import { useTexts } from "../messages"
 import { TextInput } from "../primitives/input"
+import { useAskedAddress } from "./asked-address"
 
 /**
  * The search line of a list. It keeps what is typed itself, and `text` follows:
@@ -35,37 +36,18 @@ export function SearchField(props: {
   const { text, hint, onSearch, typedNow } = props
   const { message } = useTexts()
   const [typed, setTyped] = useState(text)
-  /** Тексти, які поле віддало, а адреса ще не показала: найдавніший перший. */
-  const [asked, setAsked] = useState<readonly string[]>([])
-  const [known, setKnown] = useState(text)
-  if (text !== known) {
-    setKnown(text)
-    const at = asked.indexOf(text)
-    // Свій текст прийшов: набране відтоді лишається. Маршрутизатор може
-    // пропустити проміжний, тож разом із ним ідуть і давніші.
-    setAsked(at === -1 ? [] : asked.slice(at + 1))
-    if (at === -1) setTyped(text)
-  }
+  const asked = useAskedAddress(text, {
+    onOther: setTyped,
+    // Набране відтоді лишається: його пошле пауза.
+    onOvertaken: (wanted, settled) =>
+      setTyped((now) => (now.trim() === wanted ? settled : now)),
+  })
   useLayoutEffect(() => {
     if (typedNow !== undefined) typedNow.current = typed
   }, [typedNow, typed])
   const input = useRef<HTMLInputElement>(null)
-  const turns = useRef(0)
   const next = typed.trim()
-  const last = asked.at(-1) ?? text
-  const ask = (wanted: string) => {
-    if (wanted === last) return
-    setAsked([...asked, wanted])
-    const turn = (turns.current += 1)
-    void onSearch(wanted)?.then((settled) => {
-      // Адреса стала інша, ніж просили: «Назад» чи меню випередили рядки. Самої
-      // зміни `text` може й не бути, тож інакше поле чекало б без кінця.
-      if (settled === wanted || turn !== turns.current) return
-      setAsked([])
-      // Набране відтоді лишається: його пошле пауза.
-      setTyped((now) => (now.trim() === wanted ? settled : now))
-    })
-  }
+  const ask = (wanted: string) => asked.ask(wanted, () => onSearch(wanted))
   // Пауза відлічується від літери, а не від рендеру хоста.
   const latest = useRef(ask)
   useEffect(() => {

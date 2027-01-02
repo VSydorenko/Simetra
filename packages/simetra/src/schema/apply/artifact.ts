@@ -28,7 +28,7 @@ import { DRIFT_REASONS, type DriftReport } from "./drift"
 import { FINGERPRINT_SECTIONS, type CatalogFingerprint } from "./fingerprint"
 import { PLPGSQL_CHECK_MODES, type PlpgsqlCheckMode } from "./function-checks"
 import { OWN_COMPARES, type GroupMove } from "./group-move"
-import { ROW_CHECK_KINDS, type GroupRows } from "./group-rows"
+import { INFO_KINDS, ROW_CHECK_KINDS, type GroupRows } from "./group-rows"
 import { RULE_KINDS, type LostRule } from "./group-rules"
 import { WRITE_ACTIONS, type GroupRules } from "./group-summary"
 import {
@@ -61,12 +61,12 @@ import {
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
  * з тим, що рахує сторож (`count`), кроки переходу групи (`origin: "group"`,
- * ознака `data`) і секцію `group` зі звіркою її рядків `groupRows` та переліком її старих правил `groupRules`, перевірки правила групи `folders` і ключа запису регістра `registers`:
+ * ознака `data`) і секцію `group` зі звіркою її рядків `groupRows` (вади й `info` — до відома) та переліком її старих правил `groupRules`, перевірки правила групи `folders` і ключа запису регістра `registers`:
  * раннер старішого формату не знав би
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 19
+export const PLAN_FORMAT = 20
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -477,6 +477,16 @@ const groupRowsSchema: z.ZodType<GroupRows> = z.strictObject({
       data: z.enum(["compute", "write"]),
       sql: z.string(),
       rest: z.string().nullable(),
+    })
+  ),
+  info: z.array(
+    z.strictObject({
+      kind: z.enum(INFO_KINDS),
+      table: z.strictObject({ schema: z.string(), name: z.string() }),
+      columns: z.array(z.string()),
+      owner: z.string().optional(),
+      sql: z.string(),
+      rest: z.string(),
     })
   ),
   byRow: z.array(z.string()),

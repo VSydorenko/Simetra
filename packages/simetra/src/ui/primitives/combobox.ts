@@ -31,6 +31,8 @@ export interface ComboboxProps extends FieldControl {
    * `Backspace` and `Delete` then erase the choice, as no text is there to erase.
    */
   placeholder?: string | undefined
+  /** What an empty field asks for; unlike {@link placeholder}, it is no choice. */
+  hint?: string | undefined
   open: boolean
   /**
    * `by` — how the list closed: `"leave"` — the user went elsewhere, and what
@@ -85,6 +87,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
     value,
     text,
     placeholder,
+    hint,
     open,
     onOpenChange,
     onType,
@@ -172,7 +175,8 @@ export function Combobox(props: ComboboxProps): ReactElement {
         ...input,
         ref: inputRef,
         id,
-        placeholder,
+        placeholder: placeholder ?? hint,
+        ...{ "data-filled": placeholder === undefined ? undefined : "" },
         className: "simetra-input",
         // Стирання тексту переліку не відкриває, тож без цих двох відхилене
         // очищення лишило б поле порожнім і після виходу з нього.

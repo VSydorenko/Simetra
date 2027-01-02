@@ -80,10 +80,20 @@ attributes, over what the application put there. Render it below
 `DataRuntimeProvider` and around `AppFrame`, which does not work without it.
 
 The row height of a list is the variable `--spacing-row`; set it on a wrapper to
-change one list, with a CSS class or inline:
+change one list, with a CSS class or inline. Set the two heights behind «Compact
+rows» of the table settings with it: once a person switches that on or off, the
+list takes its height from them, not from `--spacing-row`:
 
 ```tsx
-<div style={{ "--spacing-row": "32px" } as React.CSSProperties}>
+<div
+  style={
+    {
+      "--spacing-row": "32px",
+      "--spacing-row-comfortable": "32px",
+      "--spacing-row-compact": "28px",
+    } as React.CSSProperties
+  }
+>
 ```
 
 Use whole pixels. The standard list has its own height on a phone screen and in

@@ -106,6 +106,7 @@ export const SITE_CODES = [
   "K2",
   "K3",
   "K4",
+  "K5",
   "S1",
   "S2",
   "S3",

@@ -1622,6 +1622,9 @@ export function createOverlay(deps: {
     const queue = queueOf(entry.object, entry.key)
     if (queue === undefined || queue.busy !== attempt) return
     queue.busy = undefined
+    // Клітинку рядка вигляд ховає, доки ключ зайнятий: відповідь, що звільнила
+    // його, рядка могла й не змінити.
+    rowViews.invalidate(entry.object, entry.key)
     advance(entry.object, entry.key)
     // Суд власного запису — після старту наступника: `judgeIfDone` бачить
     // зайнятий ключ і чекає кінця черги.

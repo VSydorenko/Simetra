@@ -76,6 +76,17 @@ export function numberingNames(table: QualifiedName): {
   }
 }
 
+/** Коли рядок ще без номера: за цією умовою номер дає тригер призначення. */
+export const emptyNumberSql = (
+  type: NumberingContract["type"],
+  value: string,
+  /** Те саме значення типом `text`. */
+  text: string
+): string =>
+  type === "Number"
+    ? `${value} IS NULL`
+    : `${value} IS NULL OR ${text} = ''::text`
+
 /** Основна таблиця об'єкта з нумерацією й фізичними колонками, яких вимагає тригер. */
 export interface NumberingTable {
   contract: NumberingContract
@@ -599,11 +610,11 @@ export function renderNumberingTrigger(
   // серіалізує рядок. Форма — як у `pg_get_triggerdef` (`''::text`, `varchar` із
   // `::text`), щоб тригер каталогу впізнавався за деревом.
   const numberColumn = args[5] ?? ""
-  const emptyString = `${side("NEW", numberColumn)} = ''::text`
-  const assignWhen =
-    args[1] === "Number"
-      ? `NEW.${q(numberColumn)} IS NULL`
-      : `NEW.${q(numberColumn)} IS NULL OR ${emptyString}`
+  const assignWhen = emptyNumberSql(
+    args[1] === "Number" ? "Number" : "String",
+    `NEW.${q(numberColumn)}`,
+    side("NEW", numberColumn)
+  )
   const condition =
     kind === "update"
       ? ` WHEN (${when})`

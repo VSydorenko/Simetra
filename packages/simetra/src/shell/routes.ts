@@ -141,7 +141,7 @@ function usePageSearch<Search extends object>(
       // вантажиться: пауза пошуку дописала б `q` у чужу адресу.
       if (!isSamePath(router.latestLocation.pathname, here)) return settled()
       const over = isOver(router.latestLocation.state, router)
-      await navigate({
+      const going = navigate({
         to: ".",
         search: (all: Search) => {
           const own = pick(all)
@@ -157,6 +157,10 @@ function usePageSearch<Search extends object>(
         ignoreBlocker: over,
         replace: replace || over,
       } as never)
+      // Історія браузера зливає зміни одного такту в останню: натиск рядка, що
+      // закриває вікно відбору, лишив би цій сторінці адресу без недосланого.
+      router.history.flush()
+      await going
       return settled()
     },
     [navigate, router, here, pick, isOver]
@@ -198,18 +202,19 @@ export function entityListRoute(
       // хост покаже причину закриття сам.
       const runtime = context.data?.current()
       if (runtime === undefined) return
+      // Той самий `listQuery`, що в `ListHost`, тож loader гріє саме той
+      // вигляд, на який підпишеться хост. Будується тут: вибраний скоуп
+      // змінюється під час роботи.
+      const query = listQuery(entry, catalog, {
+        ...options,
+        selectedScope: context.selectedScope,
+        address: { search: deps, timezone },
+      })
       await Promise.all([
         runtime.preload({
-          kind: runtime.residencyOf(entity.ref),
+          kind: runtime.residencyOf(entity.ref, query.orderBy),
           object: entity.ref,
-          // Той самий `listQuery`, що в `ListHost`, тож loader гріє саме той
-          // вигляд, на який підпишеться хост. Будується тут: вибраний скоуп
-          // змінюється під час роботи.
-          ...listQuery(entry, catalog, {
-            ...options,
-            selectedScope: context.selectedScope,
-            address: { search: deps, timezone },
-          }),
+          ...query,
         }),
         preloadListColumns(runtime, entry, catalog),
       ])

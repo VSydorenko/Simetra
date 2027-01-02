@@ -25,6 +25,8 @@ import { Select } from "../primitives/select"
 export interface PeriodPickerProps {
   /** The accessible name of the period. */
   readonly label: string
+  /** The element with more words about the period, such as a refusal of it. */
+  readonly "aria-describedby"?: string | undefined
   readonly value: PeriodSelection
   /**
    * The dates a named period stands for. They show beside the name, so a person
@@ -223,6 +225,7 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
     {
       role: "group",
       "aria-label": props.label,
+      "aria-describedby": props["aria-describedby"],
       className: "simetra-period",
     },
     createElement(Field, {

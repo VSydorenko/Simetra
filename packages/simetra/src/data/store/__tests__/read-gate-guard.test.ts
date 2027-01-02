@@ -747,6 +747,7 @@ const INVENTORY: readonly Root[] = [
   [at("receiver.ts"), "enqueue"], // K2
   [at("core.ts"), "runTail"], // K3
   [at("writer.ts"), "rereadKey"], // K4
+  [at("writer.ts"), "catchUp"], // K5
   [at("core.ts"), "startVersion"], // S1
   [at("core.ts"), "requestRights"], // S2
   [at("core.ts"), "preloadRights"], // S2
@@ -943,7 +944,15 @@ const PLACES: readonly Group[] = [
       "readers.ts::readWindowIncluded token",
       "window.ts::fetchPage token",
       "window.ts::rereadPages token",
+      // Черга читань через посилання: решту покинутого польоту не шле.
+      "batcher.ts::createBatcher.sendInTurn token",
     ],
+  },
+  {
+    inventory: true,
+    reason:
+      "(i) Продовження польоту: черга запитів перечитування вікна в порядку через посилання судить між запитами токен польоту разом із вікном, з яким почала; нового читання вона не починає",
+    sites: ["writer.ts::readWindowAgain token"],
   },
   {
     inventory: true,

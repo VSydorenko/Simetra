@@ -1,5 +1,7 @@
 import {
   dollarTag,
+  emptyNumberSql,
+  findStyleFreeColumn,
   NUMBERS,
   NUMBERS_TABLE,
   numberedTables,
@@ -15,13 +17,16 @@ import {
   type SqlParser,
 } from "simetra/compiler"
 import {
+  isObjectTable,
   quoteIdent,
+  tabularParentColumn,
   type CatalogColumn,
   type CatalogModel,
   type CatalogTable,
 } from "simetra/model"
 import { expressionColumns, folderStructure } from "./backfill"
 import {
+  columnFactKey,
   computeSql,
   fillTable,
   missingJoin,
@@ -31,6 +36,7 @@ import {
   valuesSql,
   wrapped,
   writtenTables,
+  type ColumnTakers,
   type ComputedColumn,
   type GroupMove,
   type GroupTable,
@@ -101,6 +107,30 @@ export const LOSS_KINDS = [
   "missingJoin",
 ] as const satisfies readonly (typeof ROW_CHECK_KINDS)[number][]
 
+/**
+ * Що перехід міняє з волі розробника (спека промоції §8.1, підсумок). Окремо
+ * від `ROW_CHECK_KINDS`: усе, чого немає в `LOSS_KINDS`, спиняє репетицію.
+ */
+export const INFO_KINDS = ["changed", "unnumbered", "renumbered"] as const
+
+/** Запит «до відома»: його виконує лише репетиція, під `DATA_SETTINGS`. */
+export interface InfoCheck extends Pick<RowCheck, "table" | "columns" | "sql"> {
+  kind: (typeof INFO_KINDS)[number]
+  /** Об'єкт-власник рядків ТЧ: тоді рядок списку — власник, а не рядок. */
+  owner?: string
+  /** Той самий запит без тимчасових таблиць — для людини. */
+  rest: string
+}
+
+/** Відповідь запиту «до відома». */
+export interface RowInfo extends Pick<InfoCheck, "kind" | "columns" | "owner"> {
+  schema: string
+  table: string
+  /** Повна кількість або SQLSTATE запиту, який не виконався. */
+  rows: number | { failed: string }
+  examples: RowFinding[]
+}
+
 /** Скільки рядків назвала перевірка: без жодного значення й ключа. */
 export interface RowCount {
   kind: RowCheck["kind"]
@@ -124,10 +154,13 @@ export interface RowFindings {
       /** Перші рядки за ключем; кількість `rows` — повна. */
       examples: RowFinding[]
     })[]
+  /** Не вади: ні згоди, ні місця у звіті не мають. Поза репетицією порожньо. */
+  info: RowInfo[]
 }
 
 export interface GroupRows {
   checks: RowCheck[]
+  info: InfoCheck[]
   /**
    * Обчислення по одному рядку замість кроків, коли ті впали на даних: збійне
    * значення стає `NULL` і лишається в `u`, решта звірки йде далі.
@@ -380,12 +413,16 @@ export interface GroupRowsInput {
   model: CompiledModel
   /** Об'єкти, чий реєстр номерів перебудовує цей план (`rebuiltNumbering`). */
   renumbered: ReadonlySet<string>
+  /** `columnTakers` того самого переходу. */
+  takers: ReadonlyMap<string, ColumnTakers>
   parse: SqlParser
 }
 
+type RowsSql = (rows: FutureRows, values: (t: GroupTable) => string) => string
+
 /** Перевірка до рендеру: запит будується двічі — для раннера й для людини. */
 type Check = Omit<RowCheck, "sql" | "rest" | "table"> & {
-  sql: (rows: FutureRows, values: (t: GroupTable) => string) => string
+  sql: RowsSql
 }
 
 /** Перевірки групи й обчислення по одному рядку. */
@@ -394,15 +431,16 @@ export function groupRows(p: GroupRowsInput): GroupRows {
   const source = { ...p, folders: p.model.folders }
   const filled = futureRows({ ...source, values: "filled" })
   const inline = futureRows({ ...source, values: "inline" })
+  const toRun = (sql: RowsSql): string =>
+    sql(filled, (t) => `pg_temp.${fillTable(written.indexOf(t))}`)
+  const toShow = (sql: RowsSql): string =>
+    sql(inline, (t) => wrapped(valuesSql(t)))
   const render = (at: TableAt, checks: readonly Check[]): RowCheck[] =>
     checks.map(({ sql, ...check }) => ({
       ...check,
       table: { schema: at.schema, name: at.name },
-      sql: sql(filled, (t) => `pg_temp.${fillTable(written.indexOf(t))}`),
-      rest:
-        check.kind === "unfit"
-          ? null
-          : sql(inline, (t) => wrapped(valuesSql(t))),
+      sql: toRun(sql),
+      rest: check.kind === "unfit" ? null : toShow(sql),
     }))
   const periods = new Map(
     registerKeyContracts(p.model).flatMap((r) =>
@@ -460,8 +498,127 @@ export function groupRows(p: GroupRowsInput): GroupRows {
       }),
       ...incomingChecks(p).flatMap(({ at, check }) => render(at, [check])),
     ],
+    info: p.move.tables.flatMap((t) =>
+      infoChecks(t, p).map(({ sql, ...check }) => ({
+        ...check,
+        table: { schema: t.schema, name: t.from },
+        sql: toRun(sql),
+        rest: toShow(sql),
+      }))
+    ),
     byRow: written.flatMap(byRowSql),
   }
+}
+
+type Info = Omit<InfoCheck, "sql" | "rest" | "table"> & { sql: RowsSql }
+
+const INTEGER = /^(smallint|integer|bigint)$/
+const NUMBER = /^(smallint|integer|bigint|numeric|real|double precision)$/
+const STRING = /^(text|character varying|character|bpchar)$/
+/** Типи без рівності. */
+const INCOMPARABLE = /^(json|xml)(\[\])?$/
+
+/** Чим вираз відрізняється від непорожньої старої колонки. */
+function differs(value: string, type: string, was: string, old: string) {
+  // Спільне порівняння текстом: правила сортування двох боків можуть різнитись
+  const text = (x: string) => `${x}::pg_catalog.text COLLATE pg_catalog."C"`
+  if (STRING.test(type) && STRING.test(old))
+    return `${text(value)} IS DISTINCT FROM ${text(was)}`
+  if (type === old && !INCOMPARABLE.test(type))
+    return `${value} IS DISTINCT FROM ${was}`
+  // Крізь текст: `19.99` типу `real`, розширене до `float8`, вже не 19.99
+  const number = (x: string) => `${x}::pg_catalog.text::pg_catalog.numeric`
+  if (NUMBER.test(type) && NUMBER.test(old))
+    return `${number(value)} IS DISTINCT FROM ${number(was)}`
+  // Різні типи порівняння не мають: видно лише, що значення зникло
+  return `${value} IS NULL`
+}
+
+/** «До відома» таблиці групи: воля розробника, а не вада. */
+function infoChecks(t: GroupTable, p: GroupRowsInput): Info[] {
+  const live = expectTable(p.live.tables, { schema: t.schema, name: t.from })
+  const bare = (type: string) => type.replace(/\([^)]*\)/, "")
+  /** Тип старої колонки; домен — його базовий тип. */
+  const typeOf = (name: string): string =>
+    bare(
+      t.deferred.find((c) => c.from === name)?.type ??
+        live.columns.find((c) => c.name === name)!.type
+    )
+  const withOld = (values: string) =>
+    `${values} AS d JOIN ${qualified(t.schema, t.from)} AS t ON ${t.key.map((c, i) => equal(`t.${quoteIdent(c)}`, `d.k${i + 1}`)).join(" AND ")}`
+  const taken = live.columns.flatMap(({ name }) => {
+    const takers = p.takers.get(columnFactKey(t.schema, t.from, name))
+    return takers === undefined ? [] : [{ name, takers }]
+  })
+  const at = (column: string) =>
+    t.computed.findIndex((c) => c.column === column) + 1
+
+  const changes = taken.flatMap(({ name, takers }) =>
+    takers.only.map((column): Info => {
+      const n = at(column)
+      const { own, type } = t.computed[n - 1]!
+      const was = `t.${quoteIdent(name)}`
+      const value = `d.${own === undefined ? "v" : "r"}${n}`
+      return {
+        kind: "changed",
+        columns: [column],
+        sql: (_, values) =>
+          `SELECT ${shown(t.key.map((c, i) => [c, `d.k${i + 1}`]))} AS key, ${shown([[column, was]])} AS was FROM ${withOld(values(t))} WHERE ${was} IS NOT NULL AND ${differs(value, bare(own?.type ?? type), was, typeOf(name))} AND ${isFit([column])}`,
+      }
+    })
+  )
+
+  const { model } = p
+  const entry = numberedTables(
+    model.physical,
+    model.contracts.numbering,
+    model.objects
+  ).find((e) => e.contract.objectId === t.id && e.contract.autonumber)
+  const unnumbered = (e: NonNullable<typeof entry>): Info => {
+    const { number } = e.columns
+    const value = `f.${quoteIdent(number)}`
+    return {
+      kind: "unnumbered",
+      columns: [number],
+      sql: (rows) =>
+        findings(
+          ownRows(rows, e.table, [number]),
+          emptyNumberSql(e.contract.type, value, `${value}::text`)
+        ),
+    }
+  }
+
+  /** Рядок списку — власник, у якого хоч один рядок ТЧ дістає інший номер. */
+  const renumbered = (column: string, old: string): Info => {
+    const now = model.physical.tables
+      .filter(isObjectTable)
+      .find(isAt({ schema: t.schema, name: t.to }))!
+    const parent = findStyleFreeColumn(now, tabularParentColumn())!.name
+    const kept = t.kept.find((c) => c.to === parent)?.from
+    const owner =
+      kept === undefined ? `d.v${at(parent)}` : `t.${quoteIdent(kept)}`
+    const object = model.objects.find((o) => o.id === now.origin.objectId)!
+    const value = `d.v${at(column)}`
+    const was = `t.${quoteIdent(old)}`
+    return {
+      kind: "renumbered",
+      columns: [column],
+      owner: `${object.kind} ${object.name}`,
+      // Порожні власник і номер — рядки, чиї значення не обчислились
+      sql: (_, values) =>
+        `SELECT ${shown([[parent, owner]])} AS key, ${shown([[column, `pg_catalog.jsonb_agg(${was} ORDER BY ${value})`]])} AS was FROM ${withOld(values(t))} WHERE ${owner} IS NOT NULL AND ${value} IS NOT NULL GROUP BY ${owner} HAVING pg_catalog.bool_or(${value} IS DISTINCT FROM ${was})`,
+    }
+  }
+  const line = taken.find(
+    (c) => c.takers.lineNumber !== undefined && INTEGER.test(typeOf(c.name))
+  )
+  return [
+    ...changes,
+    ...(entry === undefined ? [] : [unnumbered(entry)]),
+    ...(line === undefined
+      ? []
+      : [renumbered(line.takers.lineNumber!, line.name)]),
+  ]
 }
 
 /** Рядок майбутньої таблиці `f`, що проходить `where`. */

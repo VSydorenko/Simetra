@@ -21,8 +21,11 @@ import {
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
   type CatalogIndex,
+  type ForeignField,
   type CommandError,
   type CommandErrorCode,
+  type FieldInfo,
+  type Filter,
   type ObjectFilter,
   type FilterCollator,
   type FilterFieldType,
@@ -30,6 +33,7 @@ import {
   type MetadataRef,
   type Operation,
   type OrderBy,
+  type ReadCells,
   type ReadQueryValue,
   type ReadQuery,
   type ReadRows,
@@ -45,7 +49,11 @@ import {
   fieldInfoOfColumns,
   fieldOrderable,
   filterCollator,
+  foreignFields,
+  HIDDEN_VALUE,
   keyColumnAttribute,
+  listField,
+  READ_BATCH_FOREIGN_MAX,
   registerSource,
   type RegisterTableSource,
   sameFieldValue,
@@ -526,6 +534,52 @@ function sourceComparator(
 }
 
 /**
+ * Відбір списку з полями через посилання, тризначний, як у базі: на полі «немає
+ * доступу» кожна умова, крім `isHidden`, — «невідомо».
+ */
+function listFilter(
+  filter: ObjectFilter,
+  info: FieldInfo,
+  collator: FilterCollator
+): (row: Values) => boolean {
+  type Truth = boolean | null
+  const build = (node: ObjectFilter): ((row: Values) => Truth) => {
+    if ("not" in node) {
+      const inner = build(node.not)
+      return (row) => {
+        const truth = inner(row)
+        return truth === null ? null : !truth
+      }
+    }
+    if ("and" in node || "or" in node) {
+      // `false` спиняє «і», `true` — «або»; інакше «невідомо» сильніше.
+      const stop = "or" in node
+      const parts = ("or" in node ? node.or : node.and).map(build)
+      return (row) => {
+        const truths = parts.map((part) => part(row))
+        if (truths.includes(stop)) return stop
+        return truths.includes(null) ? null : !stop
+      }
+    }
+    const { attribute } = node
+    if (node.op === "isHidden") return (row) => row[attribute] === HIDDEN_VALUE
+    const leaf = node as Filter
+    const yes = compileFilter(leaf, info, collator)
+    const no = compileFilter({ not: leaf }, info, collator)
+    return (row) =>
+      row[attribute] === HIDDEN_VALUE
+        ? null
+        : yes(row)
+          ? true
+          : no(row)
+            ? false
+            : null
+  }
+  const judge = build(filter)
+  return (row) => judge(row) === true
+}
+
+/**
  * Чи є в дереві умова `eq`, `in` чи `isNull` за ключем — тоді це читання за
  * ключами; `isNull` під `not` — сторінка (`hasKeyCondition` сервера).
  */
@@ -701,6 +755,89 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     )
   }
 
+  /**
+   * Поля через посилання, які називає список, за іменем; шлях, якого каталог
+   * не має, — відмова, як у сервера.
+   */
+  const foreignOf = (
+    entry: CatalogEntry,
+    query: { orderBy?: OrderBy | undefined; where?: ObjectFilter | undefined }
+  ): ReadonlyMap<string, ForeignField<CatalogEntryAttribute>> => {
+    const fields = new Map<string, ForeignField<CatalogEntryAttribute>>()
+    const { orderBy, where } = query
+    const named = foreignFields(
+      {
+        ...(orderBy === undefined ? {} : { orderBy }),
+        ...(where === undefined ? {} : { where }),
+      },
+      (name) => name.includes(".")
+    )
+    for (const [name, path] of named) {
+      const field = listField(entry, name, "logical", [...index.byId.values()])
+      if (!("steps" in field))
+        throw new CommandFailure({
+          code: "command.invalid",
+          path,
+          pathKind: "structural",
+          reason: LIMIT_REASONS.fieldPath,
+        })
+      fields.set(name, field)
+    }
+    return fields
+  }
+
+  /**
+   * Значення полів через посилання на мить `at`: рядок цілі, якого читач не
+   * бачить, — «немає доступу», порожнє посилання — порожньо.
+   */
+  const foreignReader = (
+    fields: ReadonlyMap<string, ForeignField<CatalogEntryAttribute>>,
+    at: number
+  ): ((row: Values) => Values) => {
+    const targets = new Map(
+      [...fields.values()]
+        .flatMap(({ targets: ids }) => ids)
+        .map((id) => {
+          const target = index.byId.get(id)!
+          const rows = rowsAt(target, at, false)
+          return [id, new Map(rows.map((r) => [r[target.keyName], r]))] as const
+        })
+    )
+    const valueOf = (
+      { root, steps, targets: ids }: ForeignField<CatalogEntryAttribute>,
+      row: Values
+    ): unknown => {
+      let value = row[root.name] ?? null
+      for (const [i, id] of ids.entries()) {
+        if (value === null) return null
+        const target = targets.get(id)!.get(value)
+        if (target === undefined) return HIDDEN_VALUE
+        const step = steps[i]
+        if (step !== undefined) value = target[step.attribute.name] ?? null
+      }
+      return value
+    }
+    return (row) =>
+      Object.fromEntries(
+        [...fields].map(([name, field]) => [name, valueOf(field, row)])
+      )
+  }
+
+  const cellsOf = (foreign: Values): ReadCells => {
+    const hidden = Object.keys(foreign).filter(
+      (name) => foreign[name] === HIDDEN_VALUE
+    )
+    return {
+      values: Object.fromEntries(
+        Object.entries(foreign).map(([name, value]) => [
+          name,
+          value === HIDDEN_VALUE ? null : value,
+        ])
+      ),
+      ...(hidden.length === 0 ? {} : { hidden }),
+    }
+  }
+
   const registerId = (register: FakeObject, source: FakeRegisterSource) =>
     `${nameOf(register)}\u0000${source}`
   const sourceOf = (register: FakeObject, source: FakeRegisterSource) => {
@@ -811,11 +948,38 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         : { rows: [card], included: extra }
     }
     const where = query.where
+    const fields = foreignOf(entry, query)
+    const reader = foreignReader(fields, at)
+    const foreign = new Map<Values, Values>()
+    // Чужі поля стоять поруч із власними лише для відбору й порядку: рядок
+    // відповіді їх не несе.
+    const placed = (row: Values): Values => ({ ...row, ...foreign.get(row) })
+    const allFields =
+      fields.size === 0
+        ? info
+        : new Map([
+            ...info,
+            ...fieldInfoOfColumns(
+              [...fields.values()].map(({ attribute }) => attribute)
+            ),
+          ])
     let rows = rowsAt(entry, at, false)
+    for (const row of fields.size === 0 ? [] : rows)
+      foreign.set(row, reader(row))
     if (where !== undefined) {
-      rows = rows.filter(compileFilter(where, info, collator))
+      const test = listFilter(where, allFields, collator)
+      rows = rows.filter((row) => test(placed(row)))
     }
-    rows.sort(compareRows(query.orderBy ?? [], info, entry.keyName, collator))
+    const compare = compareRows(
+      query.orderBy ?? [],
+      allFields,
+      entry.keyName,
+      collator
+    )
+    rows = rows
+      .map((row) => ({ row, by: placed(row) }))
+      .sort((a, b) => compare(a.by, b.by))
+      .map(({ row }) => row)
     rows = rows.slice(query.offset ?? 0, (query.offset ?? 0) + query.limit)
     // Бюджет — рядки відповіді разом із рядками `included`.
     const total = (part: readonly Values[]) =>
@@ -834,6 +998,10 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const extra = included(entry, query.include, rows, at)
     return {
       rows,
+      // Після межі бюджету: клітинки йдуть місце в місце з рядками.
+      ...(fields.size === 0
+        ? {}
+        : { cells: rows.map((row) => cellsOf(foreign.get(row)!)) }),
       ...(extra === undefined ? {} : { included: extra }),
       ...(more ? { more: true as const } : {}),
     }
@@ -1548,6 +1716,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           for (const r of reads) r.error = options.signal!.reason
           fail(options.signal!.reason)
         })
+        // Правило сервера: понад межу відмовляє лише зайве читання.
+        let foreignReads = 0
         items.forEach((item, slot) => {
           const served = (() => {
             if (item.type !== "query") return undefined
@@ -1614,6 +1784,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
             return
           }
           const decoded = readPartFromWire<ServerReadQuery>(index, item)
+          const isSpare =
+            decoded.ok &&
+            // Назва з крапкою — шлях; суду ядра фейк не питає.
+            /"attribute":"[^"]*\./.test(JSON.stringify(decoded.value.query)) &&
+            ++foreignReads > READ_BATCH_FOREIGN_MAX
           const known = decoded.ok ? decoded.value.known : undefined
           const wire: Record<string, unknown> = { ...item.query }
           delete wire.known
@@ -1665,6 +1840,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
                       : { code: "command.stale-client" }
                   )
                 }
+                if (isSpare)
+                  throw new CommandFailure({
+                    code: "command.invalid",
+                    reason: LIMIT_REASONS.foreignReadsTooMany,
+                  })
                 const rows = execute(decoded.value.query, at)
                 return readResultToWire(
                   index,

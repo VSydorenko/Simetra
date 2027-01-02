@@ -366,6 +366,16 @@ const GROUP_ROWS: NonNullable<PlanArtifact["groupRows"]> = {
       rest: null,
     },
   ],
+  info: [
+    {
+      kind: "renumbered",
+      table: { schema: "app", name: "good_rows" },
+      columns: ["line_number"],
+      owner: "Document Good",
+      sql: "SELECT 1",
+      rest: "SELECT 1",
+    },
+  ],
   byRow: ["DO 'BEGIN END'"],
 }
 
@@ -683,7 +693,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(19)
+    expect(PLAN_FORMAT).toBe(20)
   })
 
   it("asks to rebuild a plan of the second format", async () => {

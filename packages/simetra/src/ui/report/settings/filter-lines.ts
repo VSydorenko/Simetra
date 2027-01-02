@@ -15,11 +15,8 @@ import {
   type ReportSettings,
 } from "simetra/model"
 import { useTimeZone } from "../../catalog"
-import {
-  ConditionForm,
-  KIND_LABELS,
-  useEditableKinds,
-} from "../../list/condition-form"
+import { KIND_LABELS, useEditableKinds } from "../../list/condition-draft"
+import { ConditionForm } from "../../list/condition-form"
 import { ConditionText } from "../../list/condition-text"
 import {
   conditionKind,
@@ -538,7 +535,8 @@ function FilterLine(
         : (close) =>
             createElement(ConditionForm, {
               key: kind,
-              ...{ columns: [column], titleOf: () => String(shell.title) },
+              columns: [column],
+              titleOf: () => String(shell.title),
               filter: new Map(
                 condition === undefined
                   ? []
