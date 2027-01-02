@@ -1004,6 +1004,9 @@ create sequence app.goods_legacy_seq owned by app.goods.legacy;
 alter table app.goods alter legacy set default nextval('app.goods_legacy_seq');
 create sequence app.goods_shared_seq owned by app.goods.title;
 create table app.tickets (no integer default nextval('app.goods_shared_seq'));
+create sequence app.goods_called_seq owned by app.goods.title;
+create function app.next_no() returns bigint language sql
+  begin atomic select pg_catalog.nextval('app.goods_called_seq'); end;
 create policy goods_policy on app.goods using (legacy > 0);
 grant select, insert on app.goods to ${READER}, ${USER};
 grant update (title) on app.goods to ${WRITER};
@@ -1028,7 +1031,8 @@ it("asks for every old rule that goes, once, and applies only with that consent"
       "remove:app.goods",
       "remove:app.logs",
       'DROP TABLE "app"."tickets"',
-      // Типове значення `tickets` бере з неї номери
+      // Номери з них беруть функція і типове значення `tickets`
+      'DROP SEQUENCE "app"."goods_called_seq"',
       'DROP SEQUENCE "app"."goods_shared_seq"',
     ]
     expect(permissionsOf(artifact)).toEqual(allow)
