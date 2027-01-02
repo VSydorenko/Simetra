@@ -94,7 +94,10 @@ export function ScreenFieldView(
   const { name, kind } = line
   const { message } = useTexts()
   const root = useRef<HTMLDivElement | null>(null)
-  const visit = useVisit({ enter: live.enter, leave: () => live.leave(name) })
+  const visit = useVisit({
+    enter: () => live.enter(name),
+    leave: () => live.leave(name),
+  })
   const isTyped = isTypedIn(column, kind) && onCard === undefined
   /** Контрол самого поля: відкрите ним стоїть деінде. */
   const control = () => root.current?.querySelector<HTMLElement>(CONTROL)
@@ -110,12 +113,12 @@ export function ScreenFieldView(
       ...(onCard === undefined && {
         ...visit,
         onBlur: () => {
-          live.send()
+          live.send(name)
           live.tell(name)
         },
         onKeyDown(event) {
           if (!isEnter(event)) return
-          live.send()
+          live.send(name)
           live.tell(name)
         },
       }),
@@ -142,7 +145,11 @@ export function ScreenFieldView(
             onClick() {
               // Кнопка зникає разом зі значенням, а людина лишається в полі.
               control()?.focus()
+              if (onCard === undefined) return live.remove(name)
+              // Вікно стоїть поруч, а «×» тут — окрема дія, як у мітки.
+              live.enter()
               live.remove(name)
+              live.enter()
             },
           },
           createElement(X, { size: "1em", "aria-hidden": true })
@@ -268,7 +275,7 @@ function PressedField(props: FieldProps): ReactElement {
       onOpen(next) {
         onOpen(name, next)
         if (next) return
-        live.send()
+        live.send(name)
         live.tell(name)
       },
       children: () =>

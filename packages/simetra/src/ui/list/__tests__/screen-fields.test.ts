@@ -52,6 +52,14 @@ const typeIn = async (input: HTMLInputElement, value: string) => {
   await act(async () => input.focus())
   await act(async () => void fireEvent.change(input, { target: { value } }))
 }
+/** Натиск миші, як у браузері: подія натиску йде раніше за перехід фокуса. */
+const pressOn = (element: HTMLElement) =>
+  act(async () => {
+    fireEvent.pointerDown(element, { pointerType: "mouse" })
+    if (element.tabIndex >= 0) element.focus()
+    else focused().blur()
+    element.click()
+  })
 /** Чому набране в полі не діє: словами для диктора. */
 const reasonOf = (o: Opened, name: string) => {
   const control = o
@@ -342,6 +350,83 @@ describe("the history: each visit is an entry of its own", () => {
     await o.press(o.table().querySelector('[data-action="reset-filter"]')!)
     expect(o.latest()).toEqual({})
     await o.typeOver("name", "nut")
+    await o.pause()
+    expect(o.replaced).toEqual([false, false, false])
+  })
+})
+
+describe("a press of the mouse is no other than `Tab`", () => {
+  const AMOUNT_TYPED = { amount: { from: "5" } }
+  const over = (o: Opened, name: string) =>
+    o.field(name).querySelector("input")!
+
+  it("what is typed before the press belongs to the field it is typed in", async () => {
+    const o = await start({ fields: [NAME, AMOUNT] })
+    await o.typeOver("name", "bolt")
+    await pressOn(over(o, "amount"))
+    await o.typeOver("amount", "5")
+    await o.pause()
+    expect(o.filters()).toEqual([
+      {},
+      { name: { contains: "bolt" } },
+      { name: { contains: "bolt" }, ...AMOUNT_TYPED },
+    ])
+  })
+
+  it("the second text of a visit makes no entry, whatever is pressed next", async () => {
+    const o = await start({ fields: [NAME, AMOUNT] })
+    await o.typeOver("name", "bolt")
+    await o.pause()
+    await o.typeOver("name", "bolts")
+    await pressOn(over(o, "amount"))
+    expect(o.replaced).toEqual([false, true])
+  })
+
+  it("a date its field gives only when it is left", async () => {
+    const o = await start({ fields: [DUE, NAME] })
+    await pressOn(o.value("due"))
+    await settleFocus()
+    await typeIn(inputsIn(o.popup()!)[0]!, "2026-12-05")
+    await pressOn(over(o, "name"))
+    await o.typeOver("name", "x")
+    await o.pause()
+    const due = { due: { from: "2026-12-05" } }
+    expect(o.filters()).toEqual([{}, due, { ...due, name: { contains: "x" } }])
+  })
+
+  it("the window opened by a press: what the field gives is the entry of the field", async () => {
+    const o = await start({ fields: [NAME] })
+    await o.typeOver("name", "bolt")
+    await o.pause()
+    await o.typeOver("name", "bolts")
+    await o.open()
+    await o.type("name", "nut")
+    await o.pause()
+    expect(o.replaced).toEqual([false, true, false])
+  })
+
+  it("an erased field asks for its own kind when something else is pressed at once", async () => {
+    const o = await start({
+      fields: [NAME],
+      filter: { name: { starts: "bo" } },
+    })
+    await o.typeOver("name", "")
+    await pressOn(o.table())
+    expect(o.latest()).toEqual({})
+    expect(over(o, "name").placeholder).toBe(en["filter.contains"])
+  })
+
+  it("«×» of a field beside the open window is an entry of its own, as that of a label", async () => {
+    const o = await start({
+      fields: [NAME],
+      filter: { name: { contains: "bolt" } },
+    })
+    await o.open()
+    await o.press(o.mark("amount")!)
+    await o.type("amount", "5")
+    await o.pause()
+    await o.press(o.field("name").querySelector(".simetra-chip__remove")!)
+    await o.type("amount", "6")
     await o.pause()
     expect(o.replaced).toEqual([false, false, false])
   })

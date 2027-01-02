@@ -87,11 +87,14 @@ export interface LiveConditions {
   onReady(this: void, name: string, ready: boolean, why?: MessageKey): void
   /** The person has gone on from the value: says why it does not act. */
   tell(this: void, name: string): void
-  /** Sends what waits for the pause. */
-  send(this: void): void
+  /** Sends what waits for the pause; `name` — the field that gives it. */
+  send(this: void, name?: string): void
   reset(this: void): void
-  /** The person begins anew: the next change makes an entry of the history. */
-  enter(this: void): void
+  /**
+   * The person begins anew in the field, without a name — in the window or beside
+   * it: the next change made there is an entry of the history of its own.
+   */
+  enter(this: void, name?: string): void
   /** The person has left the field: an empty one asks for its usual kind again. */
   leave(this: void, name: string): void
 }
@@ -340,18 +343,32 @@ export function useLiveConditions(
     )
   const columnOf = (name: string) => known.find((one) => one.name === name)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  /** Запис історії цього заходу в поле чи вікно; решта — чужі. */
-  const own = useRef<number>(undefined)
+  // Захід має кожне поле своє, а вікно — своє: натиск сусіда приходить раніше,
+  // ніж поле віддає набране, тож запис веде той, хто шле, а не хто останній.
+  const visits = useRef({ count: 0, window: 0, of: new Map<string, number>() })
+  /** Поле, у якому людина зараз. */
+  const visited = useRef<string>(undefined)
+  const visitOf = (name: string | undefined): number => {
+    const { window, of } = visits.current
+    return isOpen || name === undefined ? window : (of.get(name) ?? window)
+  }
+  /** Останній запис історії, зроблений тут, і чий він. */
+  const own = useRef<{ visit: number; others: number }>(undefined)
 
-  const go = (wanted: Conditions, change: (filter: Conditions) => Conditions) =>
+  const go = (
+    wanted: Conditions,
+    change: (filter: Conditions) => Conditions,
+    visit: number
+  ) =>
     asked.ask(textOf(wanted), () => {
-      const replace = own.current === others
-      own.current = others
+      const last = own.current
+      const replace = last?.visit === visit && last.others === others
+      own.current = { visit, others }
       return props.onFilter(change, { replace })?.then(textOf)
     })
 
   /** Зміна називає лише рядки, яких торкнулись: решту вже міг змінити хтось інший. */
-  const send = (gone?: string) => {
+  const send = (visit: number, gone?: string) => {
     clearTimeout(timer.current)
     const patch = new Map<string, ListCondition | undefined>()
     if (gone !== undefined) patch.set(gone, undefined)
@@ -376,16 +393,34 @@ export function useLiveConditions(
         ...{ isTouched: false, at: keyOf(condition), refusal: undefined },
       }
     })
-    write(next)
-    if (patch.size > 0) go(wanted, (latest) => changed(latest, patch))
+    // Натиск деінде йде раніше за вихід із поля: свій вид вертається, коли
+    // набране вже віддано.
+    write(
+      isOpen
+        ? next
+        : next.map((line) =>
+            line.usual === undefined || line.name === visited.current
+              ? line
+              : asUsual(line, line.usual)
+          )
+    )
+    if (patch.size > 0) go(wanted, (latest) => changed(latest, patch), visit)
   }
 
   const latest = useRef(send)
   useLayoutEffect(() => {
     latest.current = send
   })
-  const enter = () => {
-    own.current = undefined
+  const sendBy = (name?: string, gone?: string) =>
+    latest.current(visitOf(name), gone)
+  const enter = (name?: string) => {
+    const now = visits.current
+    now.count += 1
+    if (name === undefined) now.window = now.count
+    else {
+      now.of.set(name, now.count)
+      visited.current = name
+    }
   }
   // Умову редагує одне місце. Перехід віддає придатне, а решту відпускає:
   // недописане тримали редактори, яких уже немає. Картки без умови й без поля
@@ -394,7 +429,11 @@ export function useLiveConditions(
   useLayoutEffect(() => {
     if (wasOpen.current === isOpen) return
     wasOpen.current = isOpen
-    latest.current()
+    visited.current = undefined
+    // Набране, з якого поле ще не вийшло, належить заходу того поля.
+    const pending = now.current.find(({ isTouched }) => isTouched)?.name
+    const { window, of } = visits.current
+    latest.current(pending === undefined ? window : (of.get(pending) ?? window))
     enter()
     write(settled(now.current, filterOf(asked.last()), fields))
   })
@@ -414,7 +453,7 @@ export function useLiveConditions(
           isTouched: kind === "empty",
         },
       ])
-      if (kind === "empty") latest.current()
+      if (kind === "empty") sendBy(column.name)
     },
     remove(name) {
       write(
@@ -422,14 +461,14 @@ export function useLiveConditions(
           line.name === name ? emptied(line) : [line]
         )
       )
-      latest.current(name)
+      sendBy(name, name)
     },
     setKind(name, kind) {
       edit(name, () => ({
         ...{ kind, refused: NOTHING, isReady: true },
         ...{ isTouched: true, refusal: undefined },
       }))
-      latest.current()
+      sendBy(name)
     },
     change(name, part) {
       edit(name, ({ draft, refused, refusal }) => ({
@@ -441,9 +480,10 @@ export function useLiveConditions(
       const line = now.current.find((one) => one.name === name)
       const column = columnOf(name)
       if (line === undefined || column === undefined) return
-      if (!isTyped(column, line.kind)) return latest.current()
+      if (!isTyped(column, line.kind)) return sendBy(name)
       clearTimeout(timer.current)
-      timer.current = setTimeout(() => latest.current(), TYPING_PAUSE_MS)
+      const visit = visitOf(name)
+      timer.current = setTimeout(() => latest.current(visit), TYPING_PAUSE_MS)
     },
     onRefused: (name, editor, error) =>
       edit(name, ({ kind, refused }) => {
@@ -472,14 +512,15 @@ export function useLiveConditions(
       const [error] = line?.refused.values() ?? []
       if (error !== undefined) edit(name, () => ({ refusal: wordsOf(error) }))
     },
-    send: () => latest.current(),
+    send: sendBy,
     reset() {
       clearTimeout(timer.current)
       write(now.current.flatMap(emptied))
-      go(new Map(), () => new Map())
+      go(new Map(), () => new Map(), visitOf(undefined))
     },
     enter,
     leave(name) {
+      if (visited.current === name) visited.current = undefined
       const line = now.current.find((one) => one.name === name)
       if (line?.usual === undefined) return
       const next = asUsual(line, line.usual)

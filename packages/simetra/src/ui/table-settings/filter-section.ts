@@ -114,7 +114,7 @@ export function FilterSection(
         onBlur: () => live.tell(name),
         onKeyDown(event) {
           if (!isEnter(event)) return
-          live.send()
+          live.send(name)
           live.tell(name)
         },
       },
