@@ -774,6 +774,7 @@ describe("ListHost", () => {
     const nothing = () => {}
     const view = render(
       createElement(SelectionPanel, {
+        onNarrow: () => {},
         view: {
           status: "error",
           error,
@@ -1516,7 +1517,7 @@ describe("колонка-посилання без рядка цілі", () => {
     })
 
     it("a list too long for the order says to narrow it and reads on only for a person", async () => {
-      const { container, press, fake, header } = await sorted()
+      const { container, press, fake } = await sorted()
       fake.hold = (read) => read.query !== undefined
       await press()
       act(() =>
@@ -1527,7 +1528,14 @@ describe("колонка-посилання без рядка цілі", () => {
       expect(panel(container).textContent).toContain(
         text("outcome.tooManyRows")
       )
-      expect(header().querySelector("button")).not.toBeNull()
+      // Дія веде в розділ «Відбір», а не закриває шапки.
+      act(() => button(panel(container), text("action.narrowFilter"))!.click())
+      await flush()
+      expect(
+        container
+          .querySelector('[data-action="filter"]')
+          ?.getAttribute("aria-expanded")
+      ).toBe("true")
       await press()
       expect(panel(container).textContent).not.toContain(
         text("outcome.tooManyRows")

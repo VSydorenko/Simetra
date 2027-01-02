@@ -59,7 +59,10 @@ import {
   type SelectedScope,
 } from "../selected-scope"
 import { ChoiceNotice } from "../table-settings/choice-notice"
-import { closeTableSettings } from "../table-settings/open-settings"
+import {
+  closeTableSettings,
+  openTableSettings,
+} from "../table-settings/open-settings"
 import { SettingsPlace } from "../table-settings/settings-place"
 import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
@@ -873,6 +876,7 @@ function ListScreen(
           view,
           problemRows: rows.filter(isProblem).length,
           isSearched: address.text !== undefined,
+          onNarrow: () => openTableSettings(grid, { section: "filter" }),
           // Новий ключ — новий вузол живого регіону: диктор каже причину й
           // удруге, коли натиснуто інший рядок із тією самою.
           note:

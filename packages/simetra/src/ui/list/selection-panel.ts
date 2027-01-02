@@ -46,6 +46,8 @@ export function SelectionPanel(props: {
   problemRows: number
   /** The rows are those of a searched text. */
   isSearched?: boolean
+  /** Opens the conditions, when the read asks to narrow the filter. */
+  onNarrow(this: void): void
   /** What the list says of the last action, with its state. */
   note?: ReactNode
 }): ReactElement {
@@ -85,6 +87,16 @@ export function SelectionPanel(props: {
       actions: createElement(
         Fragment,
         null,
+        isTooWide(view)
+          ? createElement(
+              Button,
+              {
+                "data-action": "narrow-filter",
+                onClick: props.onNarrow,
+              },
+              message("action.narrowFilter")
+            )
+          : null,
         view.hasNewRows
           ? createElement(
               Button,

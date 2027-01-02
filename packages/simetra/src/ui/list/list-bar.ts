@@ -13,6 +13,7 @@ import { openTableSettings } from "../table-settings/open-settings"
 import { useTableSettings } from "../table-settings/settings-button"
 import { FilterBar } from "./filter-bar"
 import {
+  ownSortable,
   writeListAddress,
   type ListAddress,
   type ListSearch,
@@ -94,8 +95,8 @@ export interface ListBarProps {
   /** The columns a person may show and filter by. */
   available: readonly FieldColumn[]
   shown: readonly FieldColumn[]
-  /** Whether the rows may be sorted by a column. */
-  sortable(this: void, column: FieldColumn): boolean
+  /** Whether the rows may be sorted by a column; by default by its own value. */
+  sortable?: ((this: void, column: FieldColumn) => boolean) | undefined
   titleOf(this: void, column: FieldColumn): string
   /** What of the address is in force. */
   address: ListAddress
@@ -192,7 +193,7 @@ export function ListBar(props: ListBarProps): ReactElement {
       needed:
         ordered !== undefined &&
         !shown.some(({ name }) => name === ordered.name),
-      columns: shown.filter(props.sortable).map((column) => ({
+      columns: shown.filter(props.sortable ?? ownSortable).map((column) => ({
         name: column.name,
         title: titleOf(column),
         direction: directionOf(order, column.name),
