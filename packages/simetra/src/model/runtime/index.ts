@@ -25,6 +25,7 @@ export * from "./filter-operators"
 export * from "./filter-evaluator"
 export {
   foreignFields,
+  isPathName,
   listField,
   type FieldPath,
   type FieldPathRefusal,

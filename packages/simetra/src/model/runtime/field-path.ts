@@ -136,6 +136,13 @@ export function throughColumn<A extends CatalogEntryAttribute>(
   return own
 }
 
+/**
+ * Whether a logical name of a query is a path through references. The name of an
+ * attribute has no dot, so the catalog is not asked: where the path leads, and
+ * whether anywhere, {@link listField} tells.
+ */
+export const isPathName = (name: string): boolean => name.includes(".")
+
 /** A field of a list that a path of two or more steps leads to. */
 export interface ForeignField<A> extends FieldPath<A> {
   /**

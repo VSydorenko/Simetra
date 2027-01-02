@@ -14,6 +14,7 @@ import {
   type DataRequest,
   type DataResponse,
   type DataTransport,
+  type OrderBy,
   type RequestOptions,
   type RunResponse,
   type SignalTransport,
@@ -82,8 +83,12 @@ export interface DataRuntime {
    * or the runtime is closed.
    */
   preloadRights(): Promise<void>
-  /** The list strategy of `object` (`"<kind>.<name>"`): `window` unless the settings name it. */
-  residencyOf(object: string): "full" | "window"
+  /**
+   * The list strategy of `object` (`"<kind>.<name>"`): `window` unless the
+   * settings name it. Give `orderBy` of the list too: an order by a field through
+   * references has only the `window`.
+   */
+  residencyOf(object: string, orderBy?: OrderBy): "full" | "window"
   readonly disposed: boolean
   /**
    * The snapshot of the ready held views for the client (`docs/architecture/client-data.md` «SSR-гідратація»):
@@ -766,7 +771,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     },
     preload: core.preload,
     preloadRights: () => core.preloadRights(),
-    residencyOf: (object) => core.residencyOf(object),
+    residencyOf: (object, orderBy) => core.residencyOf(object, orderBy),
     can: (action, object, canOptions) =>
       canOf(action, object, canOptions, undefined),
     // Підписка закритого рантайму нічого не читає: читання й таймер закритої

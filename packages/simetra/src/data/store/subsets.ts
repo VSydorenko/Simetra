@@ -1,9 +1,11 @@
 import { failureOf, skipOf, type Attempts, type SettleDetail } from "./attempts"
 import {
   CommandFailure,
+  LIMIT_REASONS,
   type CatalogIndex,
   type CommandError,
   type FilterCollator,
+  type ReadCells,
 } from "simetra/model"
 import {
   DataError,
@@ -14,6 +16,14 @@ import {
   type DataStateCode,
 } from "../errors"
 import type { Defects } from "./defects"
+import {
+  askedRow,
+  forgetRow,
+  forgetRows,
+  heldCells,
+  holdCells,
+  placeOf,
+} from "./cells"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
 import { lazyFieldStale, visibleRow } from "./object-store"
@@ -149,6 +159,12 @@ export interface RegistryContext {
    * the journal then decides its exit from the filter (`Overlay.ownPending`).
    */
   ownPending(object: ObjectName, key: Key): boolean
+  /**
+   * Whether an own mutation of the key still waits for its outcome
+   * (`Overlay.keyBusy`). A refused one does not: the row shows what the
+   * server has, until the person decides.
+   */
+  keyBusy(object: ObjectName, key: Key): boolean
   objectOf(name: ObjectName): ObjectState
   dirtySections(): ReadonlyMap<ObjectName, ReadonlySet<Key>>
   /** Objects whose stale-client mark changed in the current `commit`. */
@@ -298,6 +314,8 @@ export interface AdoptedView {
   readonly unshown: readonly Key[]
   /** The keys of `layout` that were not in their place in the donor core. */
   readonly misplaced: ReadonlySet<Key>
+  /** The cells of the order fields through references the donor showed. */
+  readonly cells: ReadonlyMap<Key, ReadCells>
   readonly window: WindowState | undefined
   readonly atEnd: boolean
   readonly truncated: boolean
@@ -349,6 +367,28 @@ export interface SubsetRegistry {
   snapshotOf(s: Subset): ViewSnapshot
   /** The key of the composition is not in its place: the judge of `needsRefresh`. */
   misplaced(s: Subset, key: Key): boolean
+  /**
+   * The cells of the order fields through references of a shown row; `undefined`
+   * — not read: the row or its version moved on, or an own mutation of it waits
+   * for its outcome.
+   */
+  cellsOf(s: Subset, key: Key): ReadCells | undefined
+  /**
+   * The shown rows whose cells are to be read now: none are held for the row, no
+   * own mutation of it waits for its outcome, and they were not asked for since
+   * the row last changed. Whence the row came does not matter. Empty while a
+   * read of them is in flight: the rest waits for its end.
+   */
+  missingCells(s: Subset): readonly Key[]
+  /** A page that waited for cells ({@link ReaderTarget.pagesWaiting}) has its cursor now. */
+  hasPageToAsk(s: Subset): boolean
+  /** Asks for the pages that waited for cells. */
+  askWaitingPages(s: Subset): void
+  /**
+   * The list cannot be read on now: rows are shown, but none of them has its
+   * cells, so there is no cursor to read from until the cells are read again.
+   */
+  waitsForCells(s: Subset): boolean
   /**
    * The stored row of the key took another pair: every view that holds the key
    * forgets what it kept of the old pair, inside the same `commit`.
@@ -485,8 +525,22 @@ export function requirementHold(
   if (!isResult(s) && s.paging.size > 0) return "page-in-flight"
   // Збій і відкинуту відповідь повторює кінець паузи (планувальник), не негайне коло.
   // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
-  return inPause(state) ? "paused" : undefined
+  return inPause(state) || waitsForPerson(s) ? "paused" : undefined
 }
+
+/**
+ * The view waits for a person (`docs/architecture/client-data.md` «Стан цілі»,
+ * «Межа часу порядку через посилання»): a read of it did not fit the time of the
+ * database, and the same read would not fit again. The state is the error the
+ * host shows, so what replaces the error lifts the wait: `refresh()`, and for a
+ * page its next read. Nothing of the system reads such a view.
+ */
+export const waitsForPerson = (s: HeldTarget): boolean =>
+  s.status === "error" && s.error !== undefined && isNarrowFilter(s.error)
+
+const isNarrowFilter = (error: NonNullable<HeldTarget["error"]>): boolean =>
+  error.code === "command.timeout" &&
+  error.reason === LIMIT_REASONS.narrowFilter
 
 /** The view waits for the end of its pause: after failures or a discarded answer. */
 export const inPause = (state: TargetState): boolean =>
@@ -575,6 +629,12 @@ export function settleTarget(
 ): boolean {
   if (context.unconfirmedSince !== undefined && !("part" in s)) {
     requireConfirmation(s, context.unconfirmedSince)
+    // Повне перечитування, яким ця вимога лікує збій, довше за нього: межу часу
+    // бази бачить людина, а не наступна спроба.
+    if (failure !== undefined) {
+      const error = errorOf(failure.error)
+      if (isNarrowFilter(error)) failView(s, error, "view")
+    }
     s.targetState = derivedInputChanged(s.targetState, "registry-flag")
     return false
   }
@@ -1174,7 +1234,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   /**
    * The cursor of a window edge: the visible value of the edge row, or of
    * the nearest row inward when the edge row shows no value (removed,
-   * hidden). `undefined` — no row shows a value, so there is nothing to
+   * hidden) or its order cells are not read: taken for NULL or for «no access»,
+   * they would end the list there. In an order through references a row that left
+   * its place is the last to choose. `undefined` — no row shows a value, so there is nothing to
    * continue from.
    */
   function edgeCursor(
@@ -1182,22 +1244,15 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     direction: "after" | "before"
   ): { cursor: WindowCursor | undefined } | undefined {
     if (s.window === undefined) return undefined
-    const o = s.form.object
     const spec = s.form.spec
     if (spec.kind !== "full" && spec.kind !== "window") return undefined
     const orderBy = spec.orderBy ?? []
-    const { keyName } = o.entry
-    const valuesOf = (key: Key) => {
-      const e = o.rows.get(key)
-      return e === undefined || e.removed !== undefined
-        ? undefined
-        : visibleRow(e)
-    }
+    const { keyName } = s.form.object.entry
     const frontier = s.window.frontier[direction]
     if (frontier !== undefined) {
       // Значення, невідоме в мить читання, рядок міг відтоді змінити на відоме.
       const values = unknownCursor(orderBy, keyName, frontier)
-        ? valuesOf(frontier.key)
+        ? placeIn(s, frontier.key)
         : undefined
       return {
         cursor:
@@ -1214,10 +1269,19 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         ? { cursor: undefined }
         : undefined
     if (direction === "after") keys.reverse()
-    for (const key of keys) {
-      const values = valuesOf(key)
-      if (values !== undefined)
-        return { cursor: cursorOf(orderBy, keyName, values) }
+    // Рядок, що переїхав, краєм не є: за його новим місцем список міг би скінчитись,
+    // а непоказані рядки перед ним лишились би без слова. Порядок через посилання
+    // читає далі крізь уже показані рядки, тож край може бути й глибше; немає
+    // жодного рядка на своєму місці — край той, що є.
+    const moved =
+      s.form.foreign.size === 0 ? [] : keys.filter((key) => misplaced(s, key))
+    for (const key of [
+      ...keys.filter((key) => !moved.includes(key)),
+      ...moved,
+    ]) {
+      const place = placeIn(s, key)
+      if (place !== undefined)
+        return { cursor: cursorOf(orderBy, keyName, place) }
     }
     return undefined
   }
@@ -1245,7 +1309,12 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     if (direction === "after" ? s.atEnd : w.atStart) return
     if (s.paging.has(direction)) return
     const edge = edgeCursor(s, direction)
-    if (edge === undefined) return
+    if (edge === undefined) {
+      // Хост просить сторінку лише за зміни видимого діапазону: відмови він не
+      // повторить, тож повторює ядро, щойно клітинки дадуть курсор.
+      if (waitsForCells(s)) s.pagesWaiting.add(direction)
+      return
+    }
     const { cursor } = edge
     // Токен читання сторінки: покоління цього читання. Новий ланцюжок
     // чи `purge` прибирає його з `paging`, і пізня відповідь нічого не пише:
@@ -1710,7 +1779,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.owned = new Set()
         s.included = new Map()
         // Функція відписки ще тримає вигляд, а пізніший `purge` його вже не бачить.
-        s.placement.clear()
+        forgetRows(s)
         const spec = s.form.spec
         // Останній вигляд ТЧ власника забирає його рядки ТЧ (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»).
         if (spec.kind === "section" && !otherSection(s, spec.owner))
@@ -1849,6 +1918,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
         paging: new Map(),
         placement: new Map(),
+        cells: new Map(),
+        cellsAsked: new Map(),
+        rereadRows: new Map(),
+        cellsFlight: undefined,
+        pagesWaiting: new Set(),
         // Знімок без утримання — той самий LOADING: перша підписка не дає
         // зайвого кадру з рівним знімком.
         snapshot: form.spec.kind === "card" ? undefined : LOADING,
@@ -1869,18 +1943,86 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   const viewOf = (o: ObjectState, key: Key) =>
     rowViews.get(o.name, key, o.rows.get(key), o.lazyFields)
 
+  const cellsOf = (s: Subset, key: Key): ReadCells | undefined =>
+    s.cells.size === 0 || ctx.keyBusy(s.form.object.name, key)
+      ? undefined
+      : heldCells(s, key)
+
+  // Не «вже не чекає клітинок»: рядки могло ще й сховати звуження прав на них, і
+  // тоді курсора теж немає звідки взяти.
+  const pagesToAsk = (s: Subset) =>
+    [...s.pagesWaiting].filter((way) => edgeCursor(s, way) !== undefined)
+
+  const missingCells = (s: Subset): Key[] => {
+    const { foreign, object } = s.form
+    if (foreign.size === 0 || s.cellsFlight !== undefined) return []
+    return s.layout.filter((key) => {
+      const e = object.rows.get(key)
+      return (
+        e !== undefined &&
+        visibleRow(e) !== undefined &&
+        s.cellsAsked.get(key) !== askedRow(e) &&
+        heldCells(s, key) === undefined &&
+        !ctx.keyBusy(object.name, key)
+      )
+    })
+  }
+
+  /** The place of a shown row now (`placeOf`); `undefined` — no values, or not read. */
+  function placeIn(s: Subset, key: Key): Values | undefined {
+    const e = s.form.object.rows.get(key)
+    const shown = e === undefined ? undefined : visibleRow(e)
+    return shown === undefined
+      ? undefined
+      : placeOf(s.form, shown, cellsOf(s, key) ?? emptyForDefect(s))
+  }
+
+  // Дефект самотесту: «не прочитано» взято за «порожньо».
+  const emptyForDefect = (s: Subset): ReadCells | undefined =>
+    ctx.defects.has("unread-cell-as-empty")
+      ? {
+          values: Object.fromEntries(
+            [...s.form.foreign.keys()].map((name) => [name, null])
+          ),
+        }
+      : undefined
+
+  function waitsForCells(s: Subset): boolean {
+    if (s.form.foreign.size === 0 || s.window === undefined) return false
+    const directions = [
+      ...(s.atEnd ? [] : (["after"] as const)),
+      ...(s.window.atStart ? [] : (["before"] as const)),
+    ]
+    return (
+      s.layout.some((key) => {
+        const e = s.form.object.rows.get(key)
+        return e !== undefined && visibleRow(e) !== undefined
+      }) && directions.some((way) => edgeCursor(s, way) === undefined)
+    )
+  }
+
+  /** The cells of the shown rows, for the snapshot; a row without them is absent. */
+  function shownCells(s: Subset): ReadonlyMap<Key, ReadCells> {
+    const out = new Map<Key, ReadCells>()
+    for (const key of s.layout) {
+      const cells = cellsOf(s, key)
+      if (cells !== undefined) out.set(key, cells)
+    }
+    return out
+  }
+
   /**
    * The key of a `full` or `window` composition is not in its place
    * (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»):
    * the values it was placed by are unknown, the order tells them from the
    * visible ones, or the filter took them and refuses the visible ones while
-   * no own mutation decides that exit ({@link placeLeft}).
+   * no own mutation decides that exit ({@link placeLeft}). A row whose cells are
+   * not read stays in place until they are.
    */
   function misplaced(s: Subset, key: Key): boolean {
     const { compare, object } = s.form
     if (compare === undefined) return false
-    const e = object.rows.get(key)
-    const shown = e === undefined ? undefined : visibleRow(e)
+    const shown = placeIn(s, key)
     if (shown === undefined) return false
     const by = s.placement.get(key)
     if (by === undefined) return !ctx.defects.has("unknown-place-in-place")
@@ -1894,7 +2036,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   /** The row of a key `s` holds changed its pair: the values of the old one go. */
   function rowChangedPair(s: Subset, key: Key) {
     if (ctx.defects.has("pair-change-keeps-place")) return
-    s.placement.delete(key)
+    forgetRow(s, key)
   }
 
   function computeSnapshot(s: Subset): ViewSnapshot {
@@ -1989,6 +2131,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       ...(spec.kind === "full" || spec.kind === "window"
         ? { strategy: s.strategy, truncated: s.truncated, atEnd: s.atEnd }
         : {}),
+      ...(form.foreign.size === 0 ? {} : { cells: shownCells(s) }),
       ...(s.window === undefined
         ? {}
         : {
@@ -2431,6 +2574,16 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     held: () => subsets.values(),
     snapshotOf,
     misplaced,
+    cellsOf,
+    waitsForCells,
+    missingCells,
+    hasPageToAsk: (s) => pagesToAsk(s).length > 0,
+    askWaitingPages(s) {
+      for (const direction of pagesToAsk(s)) {
+        s.pagesWaiting.delete(direction)
+        loadMore(s, direction)
+      }
+    },
     find: (spec) => heldOf(formOf(ctx, spec)),
     formOf: (spec) => formOf(ctx, spec),
     resultFormOf: (spec) => resultFormOf(ctx, spec),
@@ -2451,6 +2604,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.layout = state.layout.filter((key) => s.owned.has(key))
         s.layoutSet = new Set(s.layout)
       }
+      // До місць: місце рядка береться і з його клітинок.
+      for (const [key, cells] of state.cells) holdCells(s, key, cells)
       if (spec.kind === "full" || spec.kind === "window")
         // Ключ, що вже в донора був не на місці, стає без значень: рядок
         // знімка несе видимі значення, а не ті, за якими ключ поставлено.
@@ -2584,7 +2739,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.included = new Map()
         s.layout = []
         s.layoutSet = new Set()
-        s.placement.clear()
+        forgetRows(s)
         s.window = undefined
         cancelPages(s)
       }

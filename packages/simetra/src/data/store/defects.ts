@@ -153,6 +153,16 @@ export type DefectFlag =
   | "load-places-without-values"
   /** A row that changed its pair keeps the values it was placed by. */
   | "pair-change-keeps-place"
+  /** A lost right to an object on the path of an order leaves the values the view holds by it. */
+  | "path-loss-keeps-values"
+  /** The same loss leaves the pages and the read of missing cells in flight. */
+  | "path-loss-keeps-reads"
+  /** A shown row whose order cells are not read counts as a row with empty ones. */
+  | "unread-cell-as-empty"
+  /** The late answer of an older read replaces the cells of a newer one. */
+  | "older-read-wins"
+  /** The missing cells of shown rows are not read again. */
+  | "missing-cells-unread"
 
 /** The defect set of a core; empty outside the self-check. */
 export type Defects = ReadonlySet<DefectFlag>

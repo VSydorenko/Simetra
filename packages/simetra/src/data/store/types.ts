@@ -3,6 +3,7 @@ import type {
   Filter,
   KnownVersions,
   OrderBy,
+  ReadCells,
   RightsSnapshot,
   FrozenValues,
 } from "simetra/model"
@@ -557,6 +558,14 @@ export interface ViewSnapshot {
      */
     readonly ownerState: RowState
   }
+  /**
+   * A list ordered by fields through references: the values of those fields by
+   * row key, named as in `orderBy`. `hidden` names the fields the person has no
+   * access to, `null` in `values` is an empty one. A shown row that is not here
+   * has changed since its fields were read: show that they are not read, not that
+   * they are empty.
+   */
+  readonly cells?: ReadonlyMap<Key, ReadCells>
   readonly strategy?: "full" | "window"
   readonly truncated?: boolean
   readonly atEnd?: boolean
@@ -665,9 +674,14 @@ export interface SectionSnapshot {
 }
 
 /** The cursor of a window page edge: the sort columns and the key of a row. */
-export interface CursorSnapshot {
-  readonly values: Values
+export interface CursorSnapshot extends ReadCells {
   readonly key: Key
+}
+
+/** The fields through references of one shown row in a core snapshot. */
+export interface CellsSnapshot extends ReadCells {
+  /** As `unknown` of {@link RowSlotExtra}. */
+  readonly unknown?: readonly string[]
 }
 
 /** The lower bound a window page was read with (`docs/architecture/client-data.md` «Публічний API читання»). */
@@ -710,6 +724,12 @@ export interface SubsetSnapshot {
    * loads the list again.
    */
   readonly misplaced?: readonly number[]
+  /**
+   * A list ordered by fields through references: the cells of the rows of
+   * `layout`, in its order; `null` — the row shows no values, or its cells are
+   * not read.
+   */
+  readonly cells?: readonly (CellsSnapshot | null)[]
   readonly window?: WindowSnapshot
   /** `full` and `window` forms: the list reached the end of the order. */
   readonly atEnd?: boolean

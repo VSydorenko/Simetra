@@ -68,6 +68,7 @@ import {
   rates,
   readOnly,
 } from "../store/__tests__/register-write-support"
+import { DEAL, byClient, dealSetup } from "../store/__tests__/foreign-support"
 import { SUBJECT, answeringTransport, clientCatalog, ok } from "./support"
 
 /*
@@ -747,6 +748,19 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           object: TASK,
           pageSize: p.text("name"),
         } as never),
+    },
+  ],
+  "data.full-foreign-order": [
+    {
+      site: "store/forms.ts",
+      channels: "none",
+      delivery: "thrown",
+      run: () =>
+        dealSetup().core.view({
+          kind: "full",
+          object: DEAL,
+          orderBy: byClient(),
+        }),
     },
   ],
   "data.unknown-attribute": [
