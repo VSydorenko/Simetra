@@ -169,6 +169,7 @@ export {
   ownsTarget,
   platformGrantTargets,
 } from "./function-execute"
+export { callsNextval } from "./sql/expression-calls"
 export { reparsedPrint } from "./sql/reparsed-print"
 export { closedShellProblem, extensionSchema } from "./sql/closed-forms"
 export { isSecurityDefiner, isTriggerFunction } from "./sql/definer-reads"

@@ -1,5 +1,6 @@
 import type { Node } from "libpg-query"
 import {
+  callsNextval,
   findStyleFreeColumn,
   withoutLocations,
   type SqlParser,
@@ -95,6 +96,7 @@ export const RULE_KINDS = [
   "foreignKey",
   "expression",
   "identity",
+  "sequenceDefault",
   "domain",
   "enum",
   "trigger",
@@ -142,7 +144,7 @@ export type RuleLoss =
   | { consequence: "linkLost"; link: KeyLink }
   /** Зв'язок лишається, а дія інша. */
   | { consequence: "actionChanged"; link: KeyLink; changes: ActionChange[] }
-  /** Значення більше не обчислюється: вираз, identity. */
+  /** Значення більше не обчислюється: вираз, identity, номер із послідовності. */
   | { consequence: "notComputed" }
   /** Значення поза переліком енаму більше не відхиляються. */
   | { consequence: "anyValue" }
@@ -508,6 +510,22 @@ function judgeColumn(c: Court, s: Sides, column: CatalogColumn): Judged[] {
         ),
       { consequence: "notComputed" }
     )
+  // `serial` — та сама нумерація, що identity, лише іншою формою
+  const numbered = sequenceDefault(c, column)
+  if (numbered !== undefined)
+    add(
+      { kind: "sequenceDefault", name: column.name },
+      `DEFAULT ${column.default}`,
+      () =>
+        bare.some((b) => {
+          const now = sequenceDefault(c, b)
+          return (
+            b.identity !== undefined ||
+            (now !== undefined && sameTree(now, numbered))
+          )
+        }),
+      { consequence: "notComputed" }
+    )
   for (const link of live.domains ?? []) {
     const domain = `${quoteIdent(link.schema)}.${quoteIdent(link.name)}`
     if (link.notNull)
@@ -568,6 +586,16 @@ function judgeColumn(c: Court, s: Sides, column: CatalogColumn): Judged[] {
     )
   return out
 }
+
+/** Дерево типового значення, яке бере номер із послідовності. */
+function sequenceDefault(c: Court, column: CatalogColumn): Node | undefined {
+  if (column.default === undefined) return undefined
+  const tree = expressionTree(column.default, c.parse)
+  return callsNextval(tree) ? tree : undefined
+}
+
+const sameTree = (a: Node, b: Node): boolean =>
+  JSON.stringify(withoutLocations(a)) === JSON.stringify(withoutLocations(b))
 
 const replayKey = (r: ReplayedRule): string =>
   JSON.stringify(

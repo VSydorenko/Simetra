@@ -2080,6 +2080,53 @@ describe("a computed column", () => {
   })
 })
 
+describe("a default value", () => {
+  const SERIAL = "nextval('app.goods_no_seq'::regclass)"
+  const w = (
+    was: string,
+    now: Partial<CatalogColumn> = {},
+    rest: Old = {}
+  ) => ({
+    old: {
+      no: { ...INT, bare: ["number"], notNull: true, default: was, ...rest },
+    },
+    now: { number: { ...INT, ...now } },
+  })
+  const LOST = "lost notComputed"
+  it.each<[string, string, World]>([
+    ["serial", LOST, w(SERIAL)],
+    ["a qualified call", LOST, w(`pg_catalog.${SERIAL}`)],
+    ["a call inside a wider expression", LOST, w(`('A'::text || ${SERIAL})`)],
+    ["a sequence named as text", LOST, w("nextval(('app.s'::text)::regclass)")],
+    ["the same default", "replaced", w(SERIAL, { default: SERIAL })],
+    [
+      "another sequence",
+      LOST,
+      w(SERIAL, { default: "nextval('app.other_seq'::regclass)" }),
+    ],
+    [
+      "an identity instead",
+      "replaced",
+      w(SERIAL, { identity: { generation: "byDefault", sequence: "s" } }),
+    ],
+    ["a constant instead", LOST, w(SERIAL, { default: "1" })],
+    ["a column nobody takes", "unclaimed", w(SERIAL, {}, { bare: undefined })],
+    // Решта типових значень — кількість у підсумку, а не правило
+    ["a constant", "", w("1")],
+    ["a function", "", w("app.nextval('x'::text)")],
+    ["a literal that only looks like a call", "", w("'nextval(x)'::text")],
+  ])("%s → %j", (_, expected, world) => {
+    expect(verdict(judge(world), "sequenceDefault", "no")).toBe(expected)
+  })
+
+  it("keeps the line of NOT NULL beside it and carries the definition", () => {
+    expect(judge(w(SERIAL)).lost.map((r) => [r.kind, r.definition])).toEqual([
+      ["notNull", "NOT NULL"],
+      ["sequenceDefault", `DEFAULT ${SERIAL}`],
+    ])
+  })
+})
+
 describe("an identity column", () => {
   const identity = (generation: "always" | "byDefault") => ({
     identity: { generation, sequence: "s" },

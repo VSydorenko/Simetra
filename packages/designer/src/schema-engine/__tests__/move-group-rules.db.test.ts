@@ -538,6 +538,7 @@ alter table app.good_rows
   add good_id uuid not null constraint r_good references app.goods (id) on delete cascade,
   add line_no integer not null constraint r_positive check (line_no > 0),
   add constraint r_line unique (good_id, line_no);
+create sequence app.qty_seq;
 create type app.stage as enum ('a', 'b');
 create domain app.word as text constraint word_check check (value <> ''::text);
 create domain app.label as text not null constraint label_check check (length(value) > 2);
@@ -554,7 +555,7 @@ alter table app.goods
   add word app.word,
   add moods app.stage[],
   add note text not null,
-  add qty integer,
+  add qty integer default nextval('app.qty_seq') + 100,
   add twice integer generated always as (qty * 2) stored,
   add thrice integer generated always as (qty * 3) stored,
   add no integer generated always as identity,
@@ -863,6 +864,7 @@ it("judges old rules of every kind against the desired state", async () => {
         "expression goods.thrice": "notComputed",
         "identity goods.no": "replaced",
         "identity goods.seq": "notComputed",
+        "sequenceDefault goods.qty": "notComputed",
         "domain goods.label: app.label": "replaced",
         "domain goods.label: label_check": "replaced",
         "domain goods.word: word_check": "ruleGone",
@@ -1109,10 +1111,13 @@ it("asks for every old rule that goes, once, and applies only with that consent"
     ])
 
     expect(names(summary.outsideKeys)).toEqual(["foreignKey orders.k_order"])
-    expect(names(summary.unclaimed)).toEqual(["notNull goods.legacy"])
+    expect(names(summary.unclaimed)).toEqual([
+      "notNull goods.legacy",
+      "sequenceDefault goods.legacy",
+    ])
     expect(summary.removed).toEqual({
       indexes: 1,
-      defaults: 2,
+      defaults: 1,
       comments: 2,
       publications: 1,
       replicaIdentities: 1,

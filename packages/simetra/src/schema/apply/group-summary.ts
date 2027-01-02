@@ -245,7 +245,11 @@ export function groupSummary(p: GroupSummaryInput): GroupSummary {
     inactive,
     outsideKeys,
     widened,
-    removed: removedParts(tables, live, desired),
+    removed: removedParts(tables, live, desired, [
+      ...p.findings.lost,
+      ...replaced,
+      ...unclaimed,
+    ]),
     deferred: tables.flatMap((t) =>
       t.deferred.map(({ from, to, use }) => ({
         schema: t.schema,
@@ -288,13 +292,22 @@ export function unforcedTables(
 /**
  * Частина цілі, якої в бажаному стані на тому самому місці немає: так
  * підсумок не називає знятим того, що лишилось, — коментаря відкладеної колонки
- * чи членства, яке застосунок оголосив і для нової таблиці.
+ * чи членства, яке застосунок оголосив і для нової таблиці. Типове значення, яке
+ * вже назвав суд (`judged`), удруге не рахується.
  */
 function removedParts(
   tables: readonly GroupTable[],
   live: GroupSummaryInput["live"],
-  desired: SummarySide
+  desired: SummarySide,
+  judged: readonly RuleRef[]
 ): RemovedParts {
+  const numbered = new Set(
+    judged.flatMap((r) =>
+      r.kind === "sequenceDefault"
+        ? [JSON.stringify([r.schema, r.table, r.name])]
+        : []
+    )
+  )
   const sequences = new Set(
     live.sequences.map((s) => tableKey(s.schema, s.name))
   )
@@ -337,6 +350,11 @@ function removedParts(
     for (const part of live.parts.filter(own)) {
       const column =
         part.column === null ? null : (columns.get(part.column) ?? null)
+      if (
+        part.kind === "default" &&
+        numbered.has(JSON.stringify([part.schema, part.table, part.column]))
+      )
+        continue
       const name = part.name === t.primaryKey.from ? t.primaryKey.to : part.name
       if (
         (part.sequence === null ||

@@ -26,6 +26,7 @@ const KIND_WORDS: Record<LostRule["kind"], string> = {
   foreignKey: "foreign key",
   expression: "expression",
   identity: "identity",
+  sequenceDefault: "sequence default",
   domain: "domain rule",
   enum: "enum",
   trigger: "trigger",
@@ -219,9 +220,9 @@ function lossOf(rule: LostRule): Advice & { effect: string } {
       // хоч реквізит тоді бере інший вираз
       return {
         effect: `${column} is no longer computed for new rows; existing values do not change`,
-        ...(rule.kind === "identity"
+        ...(rule.kind === "identity" || rule.kind === "sequenceDefault"
           ? noForm(
-              "identity columns",
+              "columns numbered from a sequence",
               "number the objects with numbering, or fill the value in a command"
             )
           : noForm(

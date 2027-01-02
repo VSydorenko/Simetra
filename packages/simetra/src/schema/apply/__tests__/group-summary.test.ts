@@ -130,12 +130,13 @@ const rights = (of: Record<string, string[]>): ObjectRights => {
 }
 const summary = (
   live: Partial<GroupSummaryInput["live"]>,
-  desired: Partial<GroupSummaryInput["desired"]> = {}
+  desired: Partial<GroupSummaryInput["desired"]> = {},
+  findings: Partial<RuleFindings> = {}
 ) => {
   const side = { rules: [], parts: [], rights: rights({}) }
   return groupSummary({
     move: MOVE,
-    findings: NONE,
+    findings: { ...NONE, ...findings },
     live: { ...side, tables: [], sequences: [], ...live },
     desired: { ...side, tables: [], ...desired },
   })
@@ -195,6 +196,30 @@ it("counts the parts that the desired state does not have in the same place", ()
     replicaIdentities: 1,
     sequences: 1,
   })
+})
+
+it("does not count a default from a sequence that a rule already names", () => {
+  const ref = (column: string) => ({
+    kind: "sequenceDefault" as const,
+    schema: "app",
+    table: "goods",
+    name: column,
+    column,
+  })
+  const { removed } = summary(
+    {
+      parts: ["title", "code", "legacy", "id"].map((column) =>
+        part("goods", "default", column, null, "nextval('s'::regclass)")
+      ),
+    },
+    {},
+    {
+      lost: [{ ...ref("title"), definition: "", consequence: "notComputed" }],
+      replaced: [ref("code")],
+      unclaimed: [ref("legacy")],
+    }
+  )
+  expect(removed.defaults).toBe(1)
 })
 
 it("names the deferred columns and the dates that only a default fills", () => {

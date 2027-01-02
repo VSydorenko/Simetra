@@ -203,7 +203,18 @@ it.each<[string, LostRule, string]>([
       definition: "GENERATED ALWAYS AS IDENTITY",
       consequence: "notComputed",
     } as Partial<LostRule>),
-    '"no" is no longer computed for new rows; existing values do not change: identity [GENERATED ALWAYS AS IDENTITY] goes. A kind has no identity columns, so this line stays: number the objects with numbering, or fill the value in a command.',
+    '"no" is no longer computed for new rows; existing values do not change: identity [GENERATED ALWAYS AS IDENTITY] goes. A kind has no columns numbered from a sequence, so this line stays: number the objects with numbering, or fill the value in a command.',
+  ],
+  [
+    "a default from a sequence",
+    check({
+      kind: "sequenceDefault",
+      name: "no",
+      column: "no",
+      definition: "DEFAULT nextval('app.goods_no_seq'::regclass)",
+      consequence: "notComputed",
+    } as Partial<LostRule>),
+    `"no" is no longer computed for new rows; existing values do not change: sequence default [DEFAULT nextval('app.goods_no_seq'::regclass)] goes. A kind has no columns numbered from a sequence, so this line stays: number the objects with numbering, or fill the value in a command.`,
   ],
   [
     "an enum",
