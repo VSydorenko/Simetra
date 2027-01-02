@@ -2158,13 +2158,13 @@ it.each<[string, string, Old]>([
   ["is copied to a new column", "lost elementsNotProven", { bare: ["tags"] }],
   ["is read by an expression", "lost elementsNotProven", { read: true }],
   ["nobody takes", "unclaimed", {}],
-])("an array of a domain that %s → %s", (_, expected, fate) => {
-  const type = "app.word[]"
+])("an array of an enum that %s → %s", (_, expected, fate) => {
+  const type = "app.stage[]"
   const f = judge({
-    old: { tags: { type, live: { arrayOf: "domain" }, ...fate } },
+    old: { tags: { type, live: { arrayOf: "enum" }, ...fate } },
     now: { tags: { type } },
   })
-  expect(verdict(f, "domain", type)).toBe(expected)
+  expect(verdict(f, "enum", type)).toBe(expected)
 })
 
 /* Тригер, правило перезапису */

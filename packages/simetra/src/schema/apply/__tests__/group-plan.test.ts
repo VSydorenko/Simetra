@@ -3,6 +3,7 @@ import type { EngineObjectRef } from "../../engine"
 import type { GroupMove, GroupTable } from "../group-move"
 import {
   blockingKeys,
+  domainArrays,
   groupNames,
   rightsOutside,
   unrealizedMove,
@@ -252,4 +253,34 @@ describe("blockingKeys", () => {
   ])("lets %s be", (_name, rule, schemas) => {
     expect(held(rule, schemas)).toEqual([])
   })
+})
+
+it("domainArrays refuses only a column that is an array of a domain", () => {
+  const key = (column: string) => JSON.stringify(["app", "My Goods", column])
+  expect(
+    domainArrays(
+      new Map([
+        [key("id"), {}],
+        [key("moods"), { arrayOf: "enum" }],
+        [
+          key("words"),
+          {
+            domainArray: { domain: "app.word", base: "character varying(9)[]" },
+          },
+        ],
+      ])
+    ).map((d) => [d.code, d.params])
+  ).toEqual([
+    [
+      "plan.promotion-unsupported",
+      {
+        reason: "domainArray",
+        table: 'app."My Goods"',
+        column: "words",
+        domain: "app.word",
+        type: "character varying(9)[]",
+        sql: 'ALTER TABLE app."My Goods" ALTER COLUMN words TYPE character varying(9)[];',
+      },
+    ],
+  ])
 })

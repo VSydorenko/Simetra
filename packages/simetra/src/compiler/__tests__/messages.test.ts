@@ -1723,6 +1723,26 @@ describe("messages catalog", () => {
     expect(`${message} ${hint}`).not.toContain("undefined")
   })
 
+  it("names the array of a domain and the type that lets the move go", () => {
+    const sql = "ALTER TABLE app.goods ALTER COLUMN words TYPE text[];"
+    const { message, hint } = renderMessage(
+      diagnostic("plan.promotion-unsupported", "", "", {
+        reason: "domainArray",
+        table: "app.goods",
+        column: "words",
+        domain: "app.word",
+        type: "text[]",
+        sql,
+      })
+    )
+    expect(message).toContain(
+      "Column words of app.goods in the moved group is an array of the domain app.word"
+    )
+    expect(hint).toContain('set its pgType to "text[]" in the CustomTable')
+    expect(hint).toContain(sql)
+    expect(`${message} ${hint}`).not.toContain("undefined")
+  })
+
   it("plan.rename-not-realized speaks of the record only without a group", () => {
     const text = (group?: string) => {
       const { message, hint } = renderMessage(

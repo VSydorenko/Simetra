@@ -140,7 +140,7 @@ export type RuleLoss =
   | { consequence: "notComputed" }
   /** Значення поза переліком енаму більше не відхиляються. */
   | { consequence: "anyValue" }
-  /** Правила елемента масиву (домену чи енаму) не прочитано, тож не доведено. */
+  /** Правила елемента масиву (енаму) не прочитано, тож не доведено. */
   | { consequence: "elementsNotProven" }
   /** `reaction` — функція тригера чи подія правила перезапису. */
   | { consequence: "reactionLost"; reaction: string }
@@ -581,7 +581,7 @@ function judgeColumn(
   // Правил елемента повтор не несе: тримає їх лише колонка, що лишилась сама
   if (live.arrayOf !== undefined)
     add(
-      { kind: live.arrayOf, name: type },
+      { kind: "enum", name: type },
       type,
       () => s.table.kept.some((k) => k.from === column.name),
       { consequence: "elementsNotProven" }

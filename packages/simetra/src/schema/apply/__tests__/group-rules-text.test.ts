@@ -204,13 +204,13 @@ it.each<[string, LostRule, string]>([
   [
     "array elements",
     check({
-      kind: "domain",
-      name: "app.word[]",
+      kind: "enum",
+      name: "app.stage[]",
       column: "words",
-      definition: "app.word[]",
+      definition: "app.stage[]",
       consequence: "elementsNotProven",
     } as Partial<LostRule>),
-    "the rules of the elements of words may stop working, the plan cannot prove them: domain rule app.word[] on words [app.word[]] goes. A kind has no rules for array elements, so this line stays: check the elements in a beforeWrite subscription.",
+    "the rules of the elements of words may stop working, the plan cannot prove them: enum app.stage[] on words [app.stage[]] goes. A kind has no rules for array elements, so this line stays: check the elements in a beforeWrite subscription.",
   ],
   [
     "a trigger",

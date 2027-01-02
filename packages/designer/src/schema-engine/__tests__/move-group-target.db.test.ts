@@ -132,6 +132,48 @@ it("refuses a target the move cannot stand on, and only that", async () => {
     await query(url, "alter table app.goods drop constraint goods_title_key")
     await settle(url)
 
+    // Масив домену: домен відкладеної колонки перехід знімає, а з масиву — ні.
+    // Базовий тип — крізь увесь ланцюжок; масив енаму переходові не заважає
+    await query(
+      url,
+      `create domain app.short as varchar(9);
+       create domain app.word as app.short;
+       create type app.stage as enum ('a');
+       alter table app.goods add words app.word[], add stages app.stage[];
+       update app.goods set words = '{a,b}'`
+    )
+    await settle(url)
+    const array = await planGroup(url, after, good)
+    const [refused] = params(array, "plan.promotion-unsupported")
+    expect(errors(array)).toEqual(["plan.promotion-unsupported"])
+    expect(refused).toEqual({
+      reason: "domainArray",
+      table: "app.goods",
+      column: "words",
+      domain: "app.word",
+      type: "character varying(9)[]",
+      sql: "ALTER TABLE app.goods ALTER COLUMN words TYPE character varying(9)[];",
+    })
+    // SQL із поради виконується як є, і план будується
+    await query(url, String(refused!.sql))
+    await settle(url)
+    expect(
+      fromFile(await planGroup(url, after, good)).group!.tables[0]!.deferred
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          from: "words",
+          type: "character varying(9)[]",
+        }),
+      ])
+    )
+    await query(
+      url,
+      `alter table app.goods drop column words, drop column stages;
+       drop domain app.word; drop domain app.short; drop type app.stage`
+    )
+    await settle(url)
+
     // Дрейф поза групою — звичайний дозвіл, дрейф її таблиці — відмова
     await query(url, "alter table app.plains add column extra text")
     const outside = planned(await planGroup(url, after, good))

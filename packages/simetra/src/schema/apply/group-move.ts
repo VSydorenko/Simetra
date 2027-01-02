@@ -212,8 +212,13 @@ export interface LiveColumn {
   domains?: DomainLink[]
   /** Мітки енаму, коли базовий тип — енам. */
   enumLabels?: string[]
-  /** Вид типу елемента, коли базовий тип — масив домену чи енаму. */
-  arrayOf?: "domain" | "enum"
+  /** Базовий тип — масив енаму. */
+  arrayOf?: "enum"
+  /**
+   * Базовий тип — масив домену: сам домен і масив його справжнього базового типу.
+   * Такої колонки перехід не бере (`readGroup`).
+   */
+  domainArray?: { domain: string; base: string }
   /**
    * Порядок сортування колонки, коли він не типовий для базового типу. Модель
    * каталогу порівнює його з типом домену, тож власного порядку домену не несе.
@@ -507,9 +512,19 @@ SELECT a.schema, a."table", a."column",
   CASE WHEN t.typtype = 'e' THEN (
     SELECT coalesce(pg_catalog.json_agg(e.enumlabel ORDER BY e.enumsortorder), '[]'::pg_catalog.json)
     FROM pg_catalog.pg_enum e WHERE e.enumtypid = t.oid) END AS "enumLabels",
-  (SELECT CASE e.typtype WHEN 'd' THEN 'domain' ELSE 'enum' END
+  (SELECT 'enum' FROM pg_catalog.pg_type e
+    WHERE t.typcategory = 'A' AND e.oid = t.typelem AND e.typtype = 'e') AS "arrayOf",
+  (SELECT pg_catalog.json_build_object('domain', pg_catalog.format_type(e.oid, NULL), 'base', (
+      WITH RECURSIVE l AS (
+        SELECT e.typbasetype AS type, e.typtypmod AS typmod
+        UNION ALL
+        SELECT d.typbasetype, d.typtypmod
+        FROM l JOIN pg_catalog.pg_type d ON d.oid = l.type AND d.typtype = 'd'
+      )
+      SELECT pg_catalog.format_type(l.type, l.typmod) || '[]'
+      FROM l JOIN pg_catalog.pg_type b ON b.oid = l.type AND b.typtype <> 'd'))
     FROM pg_catalog.pg_type e
-    WHERE t.typcategory = 'A' AND e.oid = t.typelem AND e.typtype IN ('d', 'e')) AS "arrayOf",
+    WHERE t.typcategory = 'A' AND e.oid = t.typelem AND e.typtype = 'd') AS "domainArray",
   CASE WHEN a.attcollation <> t.typcollation THEN (
     SELECT pg_catalog.json_build_object('schema', cn.nspname, 'name', co.collname)
     FROM pg_catalog.pg_collation co JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
@@ -547,7 +562,8 @@ export async function readLiveColumns(
       domainBase: string | null
       domains: DomainLink[] | null
       enumLabels: string[] | null
-      arrayOf: "domain" | "enum" | null
+      arrayOf: "enum" | null
+      domainArray: LiveColumn["domainArray"] | null
       collation: { schema: string; name: string } | null
       start: string | null
     } & Omit<IdentityOptions, "start">
@@ -575,6 +591,7 @@ export async function readLiveColumns(
             }),
         ...(r.enumLabels === null ? {} : { enumLabels: r.enumLabels }),
         ...(r.arrayOf === null ? {} : { arrayOf: r.arrayOf }),
+        ...(r.domainArray === null ? {} : { domainArray: r.domainArray }),
         ...(r.collation === null ? {} : { collation: r.collation }),
         ...(r.start === null
           ? {}

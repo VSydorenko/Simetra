@@ -185,6 +185,27 @@ export function blockingKeys(
 }
 
 /**
+ * Колонки-масиви домену (спека промоції §5): стара колонка лишається зі своїм
+ * типом, а домен вона вже не тримає, тож бажаний стан із нею не збудувати.
+ */
+export const domainArrays = (columns: LiveColumns): EngineDiagnostic[] =>
+  [...columns].flatMap(([key, { domainArray }]) => {
+    if (domainArray === undefined) return []
+    const [schema, name, column] = JSON.parse(key) as [string, string, string]
+    const table = qualified(schema, name)
+    return [
+      applyDiagnostic("plan.promotion-unsupported", "error", {
+        reason: "domainArray",
+        table,
+        column: quoteIdent(column),
+        domain: domainArray.domain,
+        type: domainArray.base,
+        sql: `ALTER TABLE ${table} ALTER COLUMN ${quoteIdent(column)} TYPE ${domainArray.base};`,
+      }),
+    ]
+  })
+
+/**
  * Запобіжник переходу (спека промоції §8.1): дія двигуна, що знищує таблицю
  * групи, її реквізит на місці чи відкладену колонку. Назви — нові: стару назву
  * колонки може мати вже новий реквізит.
@@ -279,7 +300,10 @@ export async function readGroup(p: {
       parse,
     })
     if (!built.ok) return built
-    const blocking = blockingKeys(rules, built.move.tables, p.scope)
+    const blocking = [
+      ...blockingKeys(rules, built.move.tables, p.scope),
+      ...domainArrays(columns),
+    ]
     if (blocking.length > 0) return { ok: false, diagnostics: blocking }
     let move: GroupMove
     try {
