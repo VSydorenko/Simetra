@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { pressEscape, settleFocus } from "../../__tests__/dialog.support"
+import { TYPING_PAUSE_MS } from "../../fields/ref-field"
 import { en } from "../../model/messages"
 import { opened } from "./filter.support"
 
@@ -28,6 +29,13 @@ const focused = () => document.activeElement as HTMLElement
 const wordsIn = (card: HTMLElement | null) =>
   card!.querySelector('[role="status"].simetra-field__error')!.textContent
 
+/** Слова, якими диктор описує поле. */
+const reasonOf = (field: HTMLElement) =>
+  (field.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join("")
+
 describe("a condition acts while it is entered", () => {
   it("what is typed — after the pause, by `Enter` — at once", async () => {
     const o = await start()
@@ -45,6 +53,20 @@ describe("a condition acts while it is entered", () => {
     expect(o.replaced).toHaveLength(2)
     await o.pause()
     expect(o.replaced).toHaveLength(2)
+  })
+
+  it("letters typed one after another ask for the rows once", async () => {
+    const o = await start()
+    await o.open()
+    await o.press(o.mark("name")!)
+    for (const typed of ["b", "bo", "bol", "bolt"]) {
+      await o.type("name", typed)
+      await o.wait(TYPING_PAUSE_MS - 50)
+    }
+    expect(o.replaced).toEqual([])
+    await o.pause()
+    expect(o.replaced).toEqual([false])
+    expect(o.address()).toEqual({ name: { contains: "bolt" } })
   })
 
   it("a choice from a list, a kind and a mark — at once", async () => {
@@ -99,6 +121,26 @@ describe("a condition acts while it is entered", () => {
     expect(o.latest()).toEqual({ amount: { from: "20" } })
   })
 
+  it("a bound that does not fit keeps its words while the other one is typed", async () => {
+    const o = await start()
+    await o.open()
+    await o.press(o.mark("amount")!)
+    await o.type("amount", "abc")
+    await act(async () => o.input("amount", 1).focus())
+    await o.type("amount", "20", 1)
+    await o.pause()
+    expect(o.latest()).toEqual({})
+    expect(wordsIn(o.card("amount"))).toBe(en["filter.refused"])
+    expect(reasonOf(o.input("amount"))).toBe(en["filter.refused"])
+    expect(o.input("amount", 1).getAttribute("aria-invalid")).toBeNull()
+    const bounds = o.card("amount")!.querySelector('[role="group"]')
+    expect(bounds?.getAttribute("aria-label")).toBe("amount")
+    await o.type("amount", "10")
+    await o.pause()
+    expect(wordsIn(o.card("amount"))).toBe("")
+    expect(o.latest()).toEqual({ amount: { from: "10", to: "20" } })
+  })
+
   it("an unfinished day says nothing while it is typed and does not act", async () => {
     const o = await start({ filter: { due: { eq: "2026-12-05" } } })
     await o.open()
@@ -122,7 +164,9 @@ describe("a condition acts while it is entered", () => {
     await o.pause()
     expect(o.latest()).toEqual({ done: { eq: true } })
     expect(o.input("name").value).toBe("bolt")
-    expect(wordsIn(o.card("name"))).toBe(en["filter.refused"])
+    expect(wordsIn(o.card("name"))).toBe(en["filter.noRoom"])
+    expect(reasonOf(o.input("name"))).toBe(en["filter.noRoom"])
+    expect(o.input("name").getAttribute("aria-invalid")).toBe("true")
   })
 })
 
@@ -240,6 +284,20 @@ describe("the history", () => {
       expect(o.replaced.slice(before)).toEqual([false])
     }
   )
+})
+
+it("another day of a register and the same day again: the next change makes a new entry", async () => {
+  const o = await start()
+  await o.toDate("2026-12-05")
+  await o.open()
+  await o.press(o.mark("name")!)
+  await o.type("name", "bolt")
+  await o.pause()
+  await o.toDate("2026-12-06")
+  await o.toDate("2026-12-05")
+  await o.type("name", "bolts")
+  await o.pause()
+  expect(o.replaced).toEqual([false, false])
 })
 
 describe("the address has changed beside the window", () => {

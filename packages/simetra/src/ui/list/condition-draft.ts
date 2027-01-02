@@ -198,11 +198,22 @@ export function ConditionValue(props: {
   onReady(ready: boolean): void
   /** The names of the inputs stand inside them, and the labels are not seen. */
   hinted?: boolean
+  /** The words why the condition does not act, which stand beside the inputs. */
+  reason?: { readonly id: string } | undefined
 }): ReactNode {
   const { column, title, kind, draft, rowScope, change } = props
   const { message } = useTexts()
   const timezone = useTimeZone()
   const { attribute } = column
+  const { reason } = props
+  /** Причину каже й диктор. Відмова судді — про всю умову, а не про одне поле. */
+  const told = (isRefused: boolean) => ({
+    ...(reason === undefined ? {} : { "aria-describedby": reason.id }),
+    "aria-invalid":
+      isRefused ||
+      (reason !== undefined && props.refused.size === 0) ||
+      undefined,
+  })
   const editor = (
     label: string,
     value: unknown,
@@ -221,7 +232,7 @@ export function ConditionValue(props: {
           rowScope,
           condition: true,
           hint: props.hinted && hint !== undefined ? message(hint) : undefined,
-          "aria-invalid": props.refused.has(label) || undefined,
+          ...told(props.refused.has(label)),
           onChange: (next, error) => {
             props.onRefused(label, error)
             onChange(next)
@@ -282,6 +293,7 @@ export function ConditionValue(props: {
     return isDay(column)
       ? createElement(PeriodPicker, {
           label: title,
+          "aria-describedby": reason?.id,
           value: draft.period,
           resolved: periodDates(
             draft.period,
@@ -293,7 +305,10 @@ export function ConditionValue(props: {
         })
       : createElement(
           "div",
-          { className: "simetra-condition__range" },
+          {
+            ...{ role: "group", "aria-label": title },
+            className: "simetra-condition__range",
+          },
           editor(
             message("period.start"),
             draft.from,
@@ -315,6 +330,7 @@ export function ConditionValue(props: {
       children: (control: FieldControl) =>
         createElement(Select, {
           ...control,
+          ...told(false),
           "aria-labelledby": labelIdOf(control.id!),
           options: [
             { value: "true", label: message("value.yes") },
@@ -334,6 +350,7 @@ export function ConditionValue(props: {
       children: (control: FieldControl) =>
         createElement(TextInput, {
           ...control,
+          ...told(false),
           value: draft.text,
           onChange: (event: ChangeEvent<HTMLInputElement>) =>
             change({ text: event.target.value }),

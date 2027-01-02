@@ -234,6 +234,8 @@ export async function opened(
       fireEvent.pointerDown(option, { pointerType: "mouse" })
       await press(option)
     },
+    wait: (ms: number) =>
+      act(async () => void (await vi.advanceTimersByTimeAsync(ms))),
     pause: () =>
       act(
         async () => void (await vi.advanceTimersByTimeAsync(TYPING_PAUSE_MS))

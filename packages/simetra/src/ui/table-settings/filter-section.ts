@@ -174,6 +174,8 @@ export function FilterSection(
               key: hasItems(kind) ? "items" : kind,
               ...{ column, title, kind, draft, refused, rowScope },
               hinted: true,
+              reason:
+                refusal === undefined ? undefined : { id: `${titleId}-reason` },
               change: (part) => live.change(name, part),
               onRefused: (editor, error) => live.onRefused(name, editor, error),
               onReady: (ready) => live.onReady(name, ready),
@@ -181,7 +183,10 @@ export function FilterSection(
           ),
       createElement(
         "div",
-        { role: "status", className: "simetra-field__error" },
+        {
+          ...{ id: `${titleId}-reason`, role: "status" },
+          className: "simetra-field__error",
+        },
         refusal === undefined ? null : message(refusal)
       )
     )

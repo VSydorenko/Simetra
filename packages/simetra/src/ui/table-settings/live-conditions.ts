@@ -175,6 +175,12 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
   /** Скільки разів адресу змінив хтось інший, відколи вікно стоїть. */
   const [others, setOthers] = useState(0)
   const other = () => setOthers((n) => n + 1)
+  // Лік, а не саме значення: дата, що пішла й вернулась, — теж чужий запис.
+  const [entry, setEntry] = useState(props.entry)
+  if (props.entry !== entry) {
+    setEntry(props.entry)
+    other()
+  }
   const asked = useAskedAddress(textOf(filter), {
     onOther: other,
     onOvertaken: other,
@@ -208,13 +214,12 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
   const columnOf = (name: string) => known.find((one) => one.name === name)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   /** Запис історії, який зробило це вікно; решта — чужі. */
-  const own = useRef<string>(undefined)
+  const own = useRef<number>(undefined)
 
   const go = (wanted: Conditions, change: (filter: Conditions) => Conditions) =>
     asked.ask(textOf(wanted), () => {
-      const entry = `${others} ${props.entry ?? ""}`
-      const replace = own.current === entry
-      own.current = entry
+      const replace = own.current === others
+      own.current = others
       return props.onFilter(change, { replace })?.then(textOf)
     })
 
@@ -236,7 +241,7 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
       const { condition } = said
       const tried = changed(wanted, new Map([[line.name, condition]]))
       if (condition !== undefined && props.judge(tried).size < tried.size)
-        return { ...line, refusal: "filter.refused" as const }
+        return { ...line, refusal: "filter.noRoom" as const }
       wanted = tried
       patch.set(line.name, condition)
       return {
@@ -283,9 +288,11 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
       latest.current()
     },
     change(name, part) {
-      edit(name, ({ draft }) => ({
-        ...{ draft: { ...draft, ...part } },
-        ...{ isTouched: true, refusal: undefined },
+      edit(name, ({ draft, refused, refusal }) => ({
+        draft: { ...draft, ...part },
+        isTouched: true,
+        // Слова про інше поле тієї самої умови лишаються: вона ще не діє.
+        refusal: refused.size === 0 ? undefined : refusal,
       }))
       const line = now.current.find((one) => one.name === name)
       const column = columnOf(name)
@@ -295,11 +302,16 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
       timer.current = setTimeout(() => latest.current(), TYPING_PAUSE_MS)
     },
     onRefused: (name, editor, error) =>
-      edit(name, ({ kind, refused }) => ({
-        refused: withRefusal(refused, editor, error),
-        // Набране без вибору поле віддає вже на виході, а не на літеру.
-        refusal: hasItems(kind) ? error && wordsOf(error) : undefined,
-      })),
+      edit(name, ({ kind, refused }) => {
+        const [other] = withRefusal(refused, editor, undefined).values()
+        // Набране без вибору поле віддає вже на виході, а не на літеру; з іншого
+        // поля тієї самої умови людина вже пішла.
+        const told = hasItems(kind) ? error : other
+        return {
+          refused: withRefusal(refused, editor, error),
+          refusal: told && wordsOf(told),
+        }
+      }),
     onReady(name, isReady) {
       const line = now.current.find((one) => one.name === name)
       if (line !== undefined && line.isReady !== isReady)

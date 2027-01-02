@@ -236,6 +236,8 @@ export const en = {
   "filter.remove": "Remove filter",
   "filter.noValue": "Enter a value",
   "filter.refused": "This value does not fit the field",
+  "filter.noRoom":
+    "There is no room for this condition beside the others. Remove one of them.",
   "filter.dropped": "Part of the filter in the address was not applied",
   "action.create": "Create",
   "action.createFolder": "Create folder",
@@ -984,6 +986,8 @@ export const uk: Record<MessageKey, string> = {
   "filter.remove": "Прибрати відбір",
   "filter.noValue": "Задайте значення",
   "filter.refused": "Таке значення полю не підходить",
+  "filter.noRoom":
+    "Ця умова не вміщається поруч із рештою. Приберіть одну з них.",
   "filter.dropped": "Частину відбору з адреси не застосовано",
   "action.create": "Створити",
   "action.createFolder": "Створити групу",
