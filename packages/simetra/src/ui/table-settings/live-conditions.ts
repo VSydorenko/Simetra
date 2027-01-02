@@ -17,6 +17,7 @@ import {
   type ConditionDraft,
 } from "../list/condition-draft"
 import { conditionKind, type ListCondition } from "../list/list-address"
+import type { ScreenField } from "../list/screen-choice"
 
 export type Conditions = ReadonlyMap<string, ListCondition>
 
@@ -44,6 +45,8 @@ export interface FilterOfTable {
   ): Promise<Conditions> | void
   /** What else of the address makes an entry of the history, as text. */
   entry?: string | undefined
+  /** The fields over the table: each has its line, with a condition or without. */
+  fields?: readonly ScreenField[] | undefined
 }
 
 /** One condition as the person sees it; in force — only what is judged good. */
@@ -55,12 +58,18 @@ export interface ConditionLine {
   readonly refused: ReadonlyMap<string, CommandError>
   /** `false` — dates of the period are typed and not given yet. */
   readonly isReady: boolean
+  /** Why these dates are not given; the picker says it itself while it is seen. */
+  readonly unready?: MessageKey | undefined
   /** Changed by the person and not sent to the address yet. */
   readonly isTouched: boolean
   /** The condition of the address the line stands for; `""` — none. */
   readonly at: string
   /** Why the value does not act; the person has gone on from it. */
   readonly refusal?: MessageKey | undefined
+  /** The kind the field over the table asks for; absent — it has no field. */
+  readonly usual?: ConditionKind | undefined
+  /** Another number — what is typed in the editors is given up: mount them anew. */
+  readonly edition: number
 }
 
 export interface LiveConditions {
@@ -75,13 +84,42 @@ export interface LiveConditions {
     editor: string,
     error: CommandError | undefined
   ): void
-  onReady(this: void, name: string, ready: boolean): void
+  onReady(this: void, name: string, ready: boolean, why?: MessageKey): void
   /** The person has gone on from the value: says why it does not act. */
   tell(this: void, name: string): void
   /** Sends what waits for the pause. */
   send(this: void): void
   reset(this: void): void
+  /** The person begins anew: the next change makes an entry of the history. */
+  enter(this: void): void
+  /** The person has left the field: an empty one asks for its usual kind again. */
+  leave(this: void, name: string): void
 }
+
+/** The key of the editors of a line: another one starts them anew. */
+export const editorsKey = ({ kind, edition }: ConditionLine): string =>
+  // «Одне з» і «крім» — ті самі поля: набране в пошуку лишається.
+  `${hasItems(kind) ? "items" : kind} ${edition}`
+
+/** The condition in force a line stands for. */
+export const conditionAt = ({
+  at,
+}: ConditionLine): ListCondition | undefined =>
+  at === "" ? undefined : (JSON.parse(at) as ListCondition)
+
+/** Something is entered in the line, in force or not. */
+export const isFilled = (line: ConditionLine): boolean =>
+  !isIdle(line) || line.refusal !== undefined
+
+/** What ties the editors of a value to its line. */
+export const editorOf = (live: LiveConditions, line: ConditionLine) => ({
+  ...{ kind: line.kind, draft: line.draft, refused: line.refused },
+  change: (part: Partial<ConditionDraft>) => live.change(line.name, part),
+  onRefused: (editor: string, error?: CommandError) =>
+    live.onRefused(line.name, editor, error),
+  onReady: (ready: boolean, why?: MessageKey) =>
+    live.onReady(line.name, ready, why),
+})
 
 const wordsOf = (error: CommandError): MessageKey =>
   inputRefusalText(error) ?? "filter.refused"
@@ -109,46 +147,115 @@ const changed = (
   return next
 }
 
-const shownLine = (name: string, condition: ListCondition): ConditionLine => ({
-  name,
-  kind: conditionKind(condition),
+type KindByName = ReadonlyMap<string, ConditionKind>
+
+const lineOf = (
+  name: string,
+  condition: ListCondition,
+  usual: ConditionKind | undefined
+): ConditionLine => ({
+  ...blankLine(name, conditionKind(condition), usual),
   draft: draftOf(condition),
-  refused: NOTHING,
-  isReady: true,
-  isTouched: false,
   at: keyOf(condition),
 })
 
+/** Рядок без умови: нечіпаний, тож сам адреси не змінить. */
+const blankLine = (
+  name: string,
+  kind: ConditionKind,
+  usual: ConditionKind | undefined,
+  edition = 0
+): ConditionLine => ({
+  ...{ name, kind, usual, edition },
+  draft: draftOf(undefined),
+  refused: NOTHING,
+  isReady: true,
+  isTouched: false,
+  at: "",
+})
+
+/** Ні умови, ні набраного: такий рядок стоїть лише заради свого поля. */
+const isIdle = (line: ConditionLine): boolean =>
+  line.at === "" && !line.isTouched && line.isReady && line.refused.size === 0
+
+/** Поле дістало інший вид: порожнє питає вже його, а чинна умова лишається. */
+function withUsual(
+  line: ConditionLine,
+  usual: ConditionKind | undefined
+): ConditionLine {
+  if (line.usual === usual) return line
+  // Поле щойно з'явилось: вид картки, яку людина складає, лишається.
+  return line.usual === undefined || usual === undefined
+    ? { ...line, usual }
+    : asUsual({ ...line, usual }, usual)
+}
+
+const asUsual = (line: ConditionLine, usual: ConditionKind): ConditionLine =>
+  isIdle(line) && line.kind !== usual
+    ? blankLine(line.name, usual, usual, line.edition)
+    : line
+
 /**
  * The lines after the filter in force. Typed and not sent stays; the rest shows
- * what the address says, and a line whose condition is gone goes with it.
+ * what the address says. A line whose condition is gone goes with it, and the
+ * one of a field over the table stays empty.
  */
 function followed(
   lines: readonly ConditionLine[],
-  filter: Conditions
+  filter: Conditions,
+  fields: KindByName
 ): readonly ConditionLine[] {
-  const next = lines.flatMap((line) => {
+  const next = lines.flatMap((one) => {
+    const usual = fields.get(one.name)
+    const line = withUsual(one, usual)
     const condition = filter.get(line.name)
     const at = keyOf(condition)
     if (at === line.at) return [line]
     if (line.isTouched || !line.isReady) return [{ ...line, at }]
     // Недописане тут — пошук значення: вибрані вже послано, тож вони чужі.
-    const { refused } = line
-    if (condition !== undefined)
-      return [{ ...shownLine(line.name, condition), refused }]
-    return refused.size === 0
+    const { refused, refusal, edition } = line
+    if (condition !== undefined) {
+      const shown = { ...lineOf(line.name, condition, usual), edition }
+      // В іншого виду інші редактори: відмова попередніх стояла б без кінця.
+      const isSame = refused.size > 0 && hasItems(shown.kind)
+      return [isSame ? { ...shown, refused, refusal } : shown]
+    }
+    if (refused.size > 0) return [{ ...line, at, draft: draftOf(undefined) }]
+    return usual === undefined
       ? []
-      : [{ ...line, at, draft: draftOf(undefined) }]
+      : [blankLine(line.name, usual, usual, edition)]
   })
-  const added = [...filter].filter(
-    ([name]) => !lines.some((line) => line.name === name)
-  )
+  const has = (name: string) => lines.some((line) => line.name === name)
+  const added = [
+    ...[...fields].flatMap(([name, kind]) =>
+      has(name) || filter.has(name) ? [] : [blankLine(name, kind, kind)]
+    ),
+    ...[...filter].flatMap(([name, condition]) =>
+      has(name) ? [] : [lineOf(name, condition, fields.get(name))]
+    ),
+  ]
   return added.length === 0 &&
     next.length === lines.length &&
     next.every((line, i) => line === lines[i])
     ? lines
-    : [...next, ...added.map((one) => shownLine(...one))]
+    : [...next, ...added]
 }
+
+/** Without a table to filter the hook holds nothing. */
+const NO_FILTER: FilterOfTable = {
+  ...{ columns: [], known: [], rowScope: null, filter: new Map() },
+  titleOf: ({ name }) => name,
+  judge: (filter) => filter,
+  onFilter: () => {},
+}
+
+/** Рядок, з якого все прибрано: лишається тільки той, що має поле. */
+const emptied = ({
+  name,
+  usual,
+  edition,
+}: ConditionLine): readonly ConditionLine[] =>
+  usual === undefined ? [] : [blankLine(name, usual, usual, edition + 1)]
 
 /** Чи кожна літера — ще не значення: решту полів віддає вже завершений вибір. */
 const isTyped = (column: FieldColumn, kind: ConditionKind): boolean =>
@@ -159,16 +266,24 @@ const isTyped = (column: FieldColumn, kind: ConditionKind): boolean =>
   )
 
 /**
- * The conditions of a table that act while the person enters them. A choice goes
+ * The conditions of a table that act while the person enters them, in a field
+ * over the table or in the window: one owner for both. A choice goes
  * to the address at once, what is typed — after a pause, and nothing that the
  * read would refuse. The address is the truth: a line nobody is editing follows
  * it, and one being edited is never taken away by it.
  */
-export function useLiveConditions(props: FilterOfTable): LiveConditions {
+export function useLiveConditions(
+  props: FilterOfTable = NO_FILTER,
+  /** The window of the table is open: the conditions are edited there. */
+  isOpen = false
+): LiveConditions {
   const { filter, known } = props
+  const fields: KindByName = new Map(
+    props.fields?.map(({ column, kind }) => [column.name, kind])
+  )
   const timezone = useTimeZone()
   const kindsOf = useEditableKinds()
-  /** Скільки разів адресу змінив хтось інший, відколи вікно стоїть. */
+  /** Скільки разів адресу змінив хтось інший. */
   const [others, setOthers] = useState(0)
   const other = () => setOthers((n) => n + 1)
   // Лік, а не саме значення: дата, що пішла й вернулась, — теж чужий запис.
@@ -182,10 +297,10 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
     onOvertaken: other,
   })
   const [lines, setLines] = useState<readonly ConditionLine[]>(() =>
-    followed([], filter)
+    followed([], filter, fields)
   )
   // Доки своє ще в дорозі, адреса каже старе: рядок пішов би за ним назад.
-  const shown = asked.isWaiting ? lines : followed(lines, filter)
+  const shown = asked.isWaiting ? lines : followed(lines, filter, fields)
   if (shown !== lines) setLines(shown)
 
   // Вихід із поля й закриття йдуть одним ходом, раніше за рендер: кожна дія
@@ -209,7 +324,7 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
     )
   const columnOf = (name: string) => known.find((one) => one.name === name)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  /** Запис історії, який зробило це вікно; решта — чужі. */
+  /** Запис історії цього заходу в поле чи вікно; решта — чужі. */
   const own = useRef<number>(undefined)
 
   const go = (wanted: Conditions, change: (filter: Conditions) => Conditions) =>
@@ -253,6 +368,20 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
   useLayoutEffect(() => {
     latest.current = send
   })
+  const enter = () => {
+    own.current = undefined
+  }
+  // Умову редагує одне місце. Перехід віддає придатне, а решту відпускає:
+  // недописане тримали редактори, яких уже немає. Картки без умови й без поля
+  // йдуть разом із вікном.
+  const wasOpen = useRef(isOpen)
+  useLayoutEffect(() => {
+    if (wasOpen.current === isOpen) return
+    wasOpen.current = isOpen
+    latest.current()
+    enter()
+    write(followed([], filterOf(asked.last()), fields))
+  })
   // Придатне вже віддало закриття вікна (`beforeSettingsClose`), зокрема й тоді,
   // коли зникла сама таблиця.
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -265,15 +394,18 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
       write([
         ...now.current,
         {
-          ...{ name: column.name, kind, draft: draftOf(undefined) },
-          ...{ refused: NOTHING, isReady: true, at: "" },
+          ...blankLine(column.name, kind, undefined),
           isTouched: kind === "empty",
         },
       ])
       if (kind === "empty") latest.current()
     },
     remove(name) {
-      write(now.current.filter((line) => line.name !== name))
+      write(
+        now.current.flatMap((line) =>
+          line.name === name ? emptied(line) : [line]
+        )
+      )
       latest.current(name)
     },
     setKind(name, kind) {
@@ -311,10 +443,13 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
           refusal: told && wordsOf(told),
         }
       }),
-    onReady(name, isReady) {
+    onReady(name, isReady, unready) {
       const line = now.current.find((one) => one.name === name)
-      if (line !== undefined && line.isReady !== isReady)
-        edit(name, () => ({ isReady }))
+      if (
+        line !== undefined &&
+        (line.isReady !== isReady || line.unready !== unready)
+      )
+        edit(name, () => ({ isReady, unready }))
     },
     tell(name) {
       const line = now.current.find((one) => one.name === name)
@@ -324,8 +459,15 @@ export function useLiveConditions(props: FilterOfTable): LiveConditions {
     send: () => latest.current(),
     reset() {
       clearTimeout(timer.current)
-      write([])
+      write(now.current.flatMap(emptied))
       go(new Map(), () => new Map())
+    },
+    enter,
+    leave(name) {
+      const line = now.current.find((one) => one.name === name)
+      if (line?.usual === undefined) return
+      const next = asUsual(line, line.usual)
+      if (next !== line) edit(name, () => next)
     },
   }
 }

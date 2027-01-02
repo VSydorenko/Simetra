@@ -11,7 +11,6 @@ import type { FieldColumn } from "../fields"
 import { isEnter } from "../fields/enter-key"
 import {
   ConditionValue,
-  hasItems,
   KIND_LABELS,
   useEditableKinds,
 } from "../list/condition-draft"
@@ -20,10 +19,12 @@ import { Button } from "../primitives/button"
 import { useRowFocus } from "../primitives/row-focus"
 import { Select } from "../primitives/select"
 import { FieldList } from "./field-list"
-import type {
-  ConditionLine,
-  FilterOfTable,
-  LiveConditions,
+import {
+  editorOf,
+  editorsKey,
+  type ConditionLine,
+  type FilterOfTable,
+  type LiveConditions,
 } from "./live-conditions"
 import { beforeSettingsClose } from "./open-settings"
 import { useTableCover } from "./table-cover"
@@ -97,7 +98,7 @@ export function FilterSection(
   useEffect(() => beforeSettingsClose(() => finish.current()), [])
 
   const card = (line: ConditionLine, column: FieldColumn) => {
-    const { name, kind, draft, refused, refusal } = line
+    const { name, kind, refusal } = line
     const title = titleOf(column)
     // Адреса називає й вид, якого форма не пропонує.
     const kinds = [...new Set([...kindsOf(column), kind])]
@@ -170,15 +171,12 @@ export function FilterSection(
               className: "simetra-filter-card__value",
             },
             createElement(ConditionValue, {
-              // «Одне з» і «крім» — ті самі поля: набране в пошуку лишається.
-              key: hasItems(kind) ? "items" : kind,
-              ...{ column, title, kind, draft, refused, rowScope },
+              key: editorsKey(line),
+              ...{ column, title, rowScope },
+              ...editorOf(live, line),
               hinted: true,
               reason:
                 refusal === undefined ? undefined : { id: `${titleId}-reason` },
-              change: (part) => live.change(name, part),
-              onRefused: (editor, error) => live.onRefused(name, editor, error),
-              onReady: (ready) => live.onReady(name, ready),
             })
           ),
       createElement(
