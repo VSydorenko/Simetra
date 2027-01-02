@@ -246,7 +246,8 @@ export const setStripes = (
   draft: SettingsDraft,
   isOn: boolean
 ): SettingsDraft => {
-  const { stripes: _, ...view } = draft.look.view
+  const view = { ...draft.look.view }
+  delete view.stripes
   return {
     ...draft,
     look: {
