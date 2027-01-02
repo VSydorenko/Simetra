@@ -775,9 +775,8 @@ test("all but one client: the sale without a client stays, in the report and in 
   const except = async (page: Page, field: string) => {
     await page.getByRole("combobox", { name: "Умова" }).click()
     await page.getByRole("option", { name: "крім" }).click()
-    await page.getByRole("combobox", { name: field }).fill(taken)
+    await page.getByRole("combobox", { name: field, exact: true }).fill(taken)
     await page.getByRole("option", { name: taken }).click()
-    await page.getByRole("button", { name: "Застосувати" }).click()
   }
   const context = await contextWithCookie(browser, app, app.users.b.cookie)
   try {
@@ -788,6 +787,7 @@ test("all but one client: the sale without a client stays, in the report and in 
     await choosePeriod(page, "01.01.2024", "31.12.2024")
     await page.getByRole("button", { name: /^Клієнт: / }).click()
     await except(page, "Клієнт")
+    await page.getByRole("button", { name: "Застосувати" }).click()
     await form(page)
     await expect
       .poll(() => lines(page))
@@ -816,8 +816,7 @@ test("all but one client: the sale without a client stays, in the report and in 
         .evaluateAll((all) => all.map((one) => one.textContent))
     await expect.poll(clients).toContain(taken)
     await page.getByRole("button", { name: "Відбір", exact: true }).click()
-    await page.getByRole("combobox", { name: "Поле" }).click()
-    await page.getByRole("option", { name: "Контрагент" }).click()
+    await page.getByRole("checkbox", { name: "Контрагент" }).check()
     await except(page, "Контрагент")
     await expect(page.locator('[data-filter="client"]')).toContainText(
       `крім ${taken}`

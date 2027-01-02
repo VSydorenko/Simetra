@@ -40,7 +40,7 @@ export interface FilterBarProps {
 
 /**
  * The filter of a list: the button that opens the conditions and a label for
- * each one in force. It stands always, so the first label moves no rows.
+ * each one in force, on a row of their own under the buttons.
  */
 export function FilterBar(props: FilterBarProps): ReactElement {
   const { titleOf, filter, rowScope, onFilter, onOpen, dropped } = props
@@ -68,6 +68,10 @@ export function FilterBar(props: FilterBarProps): ReactElement {
   const remove = (name: string) =>
     onFilter((latest) => new Map([...latest].filter(([one]) => one !== name)))
   const byName = (name: string) => props.known.find((one) => one.name === name)
+  const chips = [...filter].flatMap(([name, condition]) => {
+    const column = byName(name)
+    return column === undefined ? [] : [[name, condition, column] as const]
+  })
 
   return createElement(
     "div",
@@ -89,57 +93,66 @@ export function FilterBar(props: FilterBarProps): ReactElement {
         message("action.filter")
       ),
       props.settingsButton ?? null,
-      [...filter].map(([name, condition]) => {
-        const column = byName(name)
-        if (column === undefined) return null
-        const title = titleOf(column)
-        return createElement(
-          "div",
-          { key: name, "data-filter": name, className: "simetra-chip" },
-          createElement(
-            "button",
-            {
-              type: "button",
-              className: "simetra-popover__text",
-              onClick: ({ currentTarget }) =>
-                onOpen({ name, element: currentTarget }),
-            },
-            createElement(
-              "span",
-              { className: "simetra-chip__text" },
-              `${title}: `,
-              createElement(
-                "span",
-                { className: "simetra-chip__value" },
-                createElement(ConditionText, { column, condition, rowScope })
-              )
-            )
-          ),
-          createElement(
-            "button",
-            {
-              type: "button",
-              className: "simetra-chip__remove",
-              "aria-label": `${message("filter.remove")}: ${title}`,
-              onClick: () => remove(name),
-            },
-            createElement(X, { size: "1em", "aria-hidden": true })
-          )
-        )
-      }),
-      filter.size > 1
-        ? createElement(
-            Button,
-            {
-              variant: "ghost",
-              "data-action": "reset-filter",
-              onClick: () => onFilter(() => new Map()),
-            },
-            message("action.resetFilter")
-          )
-        : null,
       props.order ?? null
     ),
+    // Рядок міняє лише чинний відбір: недописана умова його не показує й не ховає.
+    chips.length === 0
+      ? null
+      : createElement(
+          "div",
+          { className: "simetra-filter__row" },
+          chips.map(([name, condition, column]) => {
+            const title = titleOf(column)
+            return createElement(
+              "div",
+              { key: name, "data-filter": name, className: "simetra-chip" },
+              createElement(
+                "button",
+                {
+                  type: "button",
+                  className: "simetra-popover__text",
+                  onClick: ({ currentTarget }) =>
+                    onOpen({ name, element: currentTarget }),
+                },
+                createElement(
+                  "span",
+                  { className: "simetra-chip__text" },
+                  `${title}: `,
+                  createElement(
+                    "span",
+                    { className: "simetra-chip__value" },
+                    createElement(ConditionText, {
+                      column,
+                      condition,
+                      rowScope,
+                    })
+                  )
+                )
+              ),
+              createElement(
+                "button",
+                {
+                  type: "button",
+                  className: "simetra-chip__remove",
+                  "aria-label": `${message("filter.remove")}: ${title}`,
+                  onClick: () => remove(name),
+                },
+                createElement(X, { size: "1em", "aria-hidden": true })
+              )
+            )
+          }),
+          filter.size > 1
+            ? createElement(
+                Button,
+                {
+                  variant: "ghost",
+                  "data-action": "reset-filter",
+                  onClick: () => onFilter(() => new Map()),
+                },
+                message("action.resetFilter")
+              )
+            : null
+        ),
     dropped.length === 0
       ? null
       : createElement(

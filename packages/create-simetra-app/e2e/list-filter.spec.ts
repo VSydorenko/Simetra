@@ -52,6 +52,21 @@ test("a filtered and sorted list survives a card and opens from its link", async
     await expect.poll(() => names(other)).toEqual(descending)
     await expect(other.locator('[data-filter="description"]')).toBeVisible()
 
+    // Мітки є вже у відповіді сервера: гідратація таблиці не зсуває
+    const grid = (one: Page) => one.getByRole("grid").boundingBox()
+    await other.waitForSelector("html[data-hydrated]")
+    const still = await contextWithCookie(browser, app, app.users.b.cookie, {
+      javaScriptEnabled: false,
+    })
+    try {
+      const plain = await still.newPage()
+      await plain.goto(address)
+      await expect(plain.locator('[data-filter="description"]')).toBeVisible()
+      expect((await grid(plain))!.y).toBe((await grid(other))!.y)
+    } finally {
+      await still.close()
+    }
+
     // Рядок пошуку: слова в будь-якому порядку, разом із відбором
     await other.goto(`${app.origin}/clients`)
     await other.waitForSelector("html[data-hydrated]")
@@ -98,6 +113,9 @@ test("the filter in the settings: one «Back» takes all of it away, a label ope
     await page.getByRole("button", { name: "Filter", exact: true }).click()
     await expect(settings.getByRole("searchbox")).toBeFocused()
     await settings.getByRole("checkbox", { name: "Description" }).check()
+    // Умова без значення ще не діє: мітки немає
+    await expect(value).toBeVisible()
+    await expect(chip).toHaveCount(0)
     await value.fill("b-")
     await expect(chip).toContainText("contains «b-»")
     await value.pressSequentially("only", { delay: 300 })
