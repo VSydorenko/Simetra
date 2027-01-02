@@ -36,6 +36,9 @@ export interface PopoverProps {
 // Відступ від кнопки, px: рушій позиції приймає лише число.
 const OFFSET = 4
 
+// Збоку вміст поля накрив би сусідні поля: краще нижчий, але під полем чи над ним.
+const OVER_OR_UNDER = { fallbackAxisSide: "none" } as const
+
 const LOOKS = {
   button: "simetra-button",
   plain: "simetra-popover__text",
@@ -85,6 +88,7 @@ export function Popover(props: PopoverProps): ReactElement {
           className: "simetra-select__positioner",
           align: "start",
           sideOffset: OFFSET,
+          ...(look === "field" && { collisionAvoidance: OVER_OR_UNDER }),
         },
         createElement(
           BasePopover.Popup,

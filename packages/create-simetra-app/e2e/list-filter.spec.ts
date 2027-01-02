@@ -360,3 +360,64 @@ test("a field put over a list in the settings: titled, filled in, there after a 
     )
   }
 })
+
+test("the list of a field stands over or under it in a low window too, and its search line is seen", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.a.cookie)
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10_000)
+    await page.goto(`${app.origin}/goods-issues`)
+    await page.waitForSelector("html[data-hydrated]")
+    const settings = page.getByRole("dialog", { name: /^Settings: / })
+    await page.getByRole("button", { name: "Filter", exact: true }).click()
+    for (const [name, title] of [
+      ["client", "Client"],
+      ["comment", "Comment"],
+      ["date", "Date"],
+    ] as const) {
+      await settings
+        .locator('[data-region="filter-fields"]')
+        .getByRole("checkbox", { name: title, exact: true })
+        .check()
+      await settings
+        .locator(`[data-condition="${name}"]`)
+        .getByRole("checkbox", { name: /^on the screen/ })
+        .check()
+    }
+    await settings.getByRole("button", { name: "Done" }).click()
+    const field = page.locator('[data-screen-field="client"]')
+    const popup = page.getByRole("dialog", { name: "Client" })
+    const rows = popup.getByRole("listbox", { name: "Client" })
+    for (const [width, height] of [
+      [1440, 560],
+      [1440, 420],
+      [390, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await field.getByRole("button").first().click()
+      await expect(rows.getByRole("option").nth(5)).toBeAttached()
+      const box = (await field.boundingBox())!
+      const over = (await popup.boundingBox())!
+      const isApart =
+        over.y >= box.y + box.height || over.y + over.height <= box.y
+      expect(isApart, `${width}×${height}`).toBe(true)
+      expect(over.y).toBeGreaterThanOrEqual(0)
+      expect(over.y + over.height).toBeLessThanOrEqual(height)
+      // Гортаються самі рядки: останній дістають, а «Знайти» стоїть
+      await rows.getByRole("option").last().scrollIntoViewIfNeeded()
+      await expect(rows.getByRole("option").last()).toBeInViewport()
+      await expect(popup.getByPlaceholder("Find")).toBeInViewport({ ratio: 1 })
+      expect(await popup.evaluate((one) => one.scrollTop)).toBe(0)
+      await page.keyboard.press("Escape")
+      await expect(rows).toBeHidden()
+    }
+  } finally {
+    await context.close()
+    await app.query(
+      "DELETE FROM app.personal_variants WHERE document_kind = 'listVariant'"
+    )
+  }
+})

@@ -1333,6 +1333,27 @@
     gap: calc(var(--spacing) * 2);
   }
 
+  /* Низьке вікно стискає рядки, а рядок пошуку стоїть на місці */
+  .simetra-popover:has(.simetra-check-list),
+  .simetra-popover .simetra-screen-field__editor:has(.simetra-check-list),
+  .simetra-popover .simetra-check-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .simetra-popover .simetra-screen-field__editor,
+  .simetra-popover .simetra-check-list {
+    min-height: 0;
+  }
+
+  .simetra-popover .simetra-check-list > .simetra-input {
+    flex: none;
+  }
+
+  .simetra-popover .simetra-check-list__rows {
+    min-height: calc(var(--spacing) * 16);
+  }
+
   /* Поверх таблиці, але під вікнами: вище за список воно не виходить */
   .simetra-note-over {
     position: absolute;
