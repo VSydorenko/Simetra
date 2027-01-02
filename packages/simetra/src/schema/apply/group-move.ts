@@ -167,8 +167,9 @@ export interface DeferredColumn {
   type: string
   collation?: CatalogColumn["collation"]
   /**
-   * `taken` — реквізит бере її голою; `read` — її читає лише вираз; `unused` —
-   * ніхто не бере, і підсумок плану називає її.
+   * `taken` — реквізит бере її голою; `read` — її читає лише вираз чи з'єднання,
+   * зокрема іншої таблиці групи; `unused` — ніхто не бере, і підсумок плану
+   * називає її.
    */
   use: "taken" | "read" | "unused"
   releases: ColumnReleases
@@ -306,6 +307,8 @@ interface ExpressionReads {
   columns: Set<string>
   /** Псевдоніми з'єднань, які вираз читає прямо. */
   aliases: Set<string>
+  /** Колонки джерел: псевдонім → те, що вираз бере з його рядка. */
+  sources: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 /** Що вираз бере зі своєї таблиці й зі з'єднань. */
@@ -346,13 +349,29 @@ function expressionReads(
   }
   const columns = new Set<string>()
   const aliases = new Set<string>()
+  const sources = new Map<string, Set<string>>()
+  const readSource = (alias: string, last: string | undefined): void => {
+    const own = joined.get(alias)!
+    const taken = sources.get(alias) ?? new Set<string>()
+    // Рядок цілим (`z`, `z.*`) читає всі
+    for (const c of last !== undefined && own.has(last) ? [last] : own)
+      taken.add(c)
+    sources.set(alias, taken)
+  }
   const walk = (node: unknown): void => {
     if (typeof node !== "object" || node === null) return
     if ("ColumnRef" in node) {
       const { fields } = node.ColumnRef as { fields?: Node[] }
       for (const c of referenced(fields ?? [])) columns.add(c)
       const alias = aliasOf(fields ?? [])
-      if (alias !== undefined) aliases.add(alias)
+      if (alias !== undefined) {
+        aliases.add(alias)
+        const last = fields?.at(-1)
+        readSource(
+          alias,
+          last !== undefined && "String" in last ? last.String.sval : undefined
+        )
+      }
       return
     }
     for (const value of Object.values(node)) walk(value)
@@ -368,7 +387,7 @@ function expressionReads(
     fields.length <= 2 && last !== undefined && "String" in last
       ? referenced(fields).find((c) => c === last.String.sval)
       : undefined
-  return { ...(bare === undefined ? {} : { bare }), columns, aliases }
+  return { ...(bare === undefined ? {} : { bare }), columns, aliases, sources }
 }
 
 const found = <T>(value: T | undefined, what: string): T => {
@@ -614,6 +633,7 @@ export async function readLiveColumns(
 export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
   const diagnostics: EngineDiagnostic[] = []
   const tables: { section: boolean; table: GroupTable }[] = []
+  const joinReads = readThroughJoins(p)
   for (const given of p.group.tables) {
     const { schema, name } = given.table
     const at = `${schema}.${name}`
@@ -654,6 +674,7 @@ export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
         known: new Set(was.columns.map((c) => c.name)),
         columns: p.columns,
         sources: p.catalog.tables,
+        joinReads,
         parse: p.parse,
       }),
     })
@@ -666,6 +687,42 @@ export function buildGroupMove(p: GroupMoveInput): GroupMoveResult {
       byCodeUnit(a.table.from, b.table.from)
   )
   return { ok: true, move: { tables: tables.map((t) => t.table) } }
+}
+
+/**
+ * Колонки джерел, які читають вирази й умови з'єднань групи (`columnFactKey`).
+ * Джерело саме може бути таблицею групи: його колонка тоді не нічия, хоч у
+ * своїй таблиці її ніхто не бере.
+ */
+function readThroughJoins(p: GroupMoveInput): Set<string> {
+  const out = new Set<string>()
+  for (const { table, values, joins = [] } of p.group.tables) {
+    const own = {
+      name: table.name,
+      columns: new Set(
+        tableNamed(p.catalog.tables, table)?.columns.map((c) => c.name)
+      ),
+    }
+    const joined = joinedColumns(joins, p.catalog.tables)
+    const at = new Map(joins.map((j) => [j.alias, j]))
+    const add = (alias: string, column: string) => {
+      const { schema, table: name } = at.get(alias)!
+      out.add(columnFactKey(schema, name, column))
+    }
+    for (const j of joins) for (const o of j.on) add(j.alias, o.column)
+    for (const expression of [
+      ...values.map((v) => v.expression),
+      ...joins.flatMap((j) => j.on.map((o) => o.expression)),
+    ])
+      for (const [alias, columns] of expressionReads(
+        expression,
+        own,
+        joined,
+        p.parse
+      ).sources)
+        for (const column of columns) add(alias, column)
+  }
+  return out
 }
 
 type DerivedValue = {
@@ -719,6 +776,8 @@ function groupTable(p: {
   columns: LiveColumns
   /** Таблиці вихідного стану: колонки джерел з'єднань. */
   sources: readonly CatalogTable[]
+  /** `readThroughJoins` усієї групи. */
+  joinReads: ReadonlySet<string>
   parse: SqlParser
 }): GroupTable {
   const { given, live, now, section } = p
@@ -786,7 +845,10 @@ function groupTable(p: {
         use:
           takers.length > 0
             ? "taken"
-            : read.has(column.name)
+            : read.has(column.name) ||
+                p.joinReads.has(
+                  columnFactKey(live.schema, live.name, column.name)
+                )
               ? "read"
               : "unused",
       })

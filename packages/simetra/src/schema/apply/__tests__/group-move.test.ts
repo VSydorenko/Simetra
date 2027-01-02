@@ -275,6 +275,61 @@ describe("the fate of a column", () => {
     ])
   })
 
+  it.each([
+    ["a column", "z.phone", ["read", "read", "unused"]],
+    ["a bare column of the source", "phone", ["read", "read", "unused"]],
+    ["the whole row", "z::text", ["read", "read", "read"]],
+    ["every column", "app.show(z.*)", ["read", "read", "read"]],
+    ["nothing of it", "goods.zone", ["unused", "read", "unused"]],
+  ])(
+    "sees what another table of the group reads through a join: %s",
+    async (_, expression, uses) => {
+      const zone = [
+        { ...TITLE, id: uuid(21) },
+        col(22, "phone", "Text", { notNull: true }),
+        col(23, "name", "Text"),
+        col(24, "spare", "Text"),
+      ]
+      const models: Models = {
+        before: await compiled([
+          old("Good", "goods", 1, {
+            columns: [idCol(10), TITLE, col(12, "zone", "Text")],
+          }),
+          old("Zone", "zones", 2, { columns: [idCol(20), ...zone] }),
+        ]),
+        after: await compiled([
+          kind("Good", "good", 1, { attributes: [col(17, "contact", "Text")] }),
+          kind("Zone", "zone", 2, {}),
+        ]),
+      }
+      const move = moved(models, [
+        {
+          table: at("goods"),
+          values: [ID, DESCRIPTION, { column: "contact", expression }],
+          joins: [
+            {
+              alias: "z",
+              schema: "app",
+              table: "zones",
+              on: [{ column: "name", expression: "goods.zone" }],
+            },
+          ],
+        },
+        {
+          table: at("zones"),
+          values: [ID, { column: "description", expression: "zones.title" }],
+        },
+      ])
+      const zones = move.tables.find((t) => t.from === "zones")!
+      expect(zones.deferred.map((c) => [c.from, c.use])).toEqual([
+        ["title", "taken"],
+        ["phone", uses[0]],
+        ["name", uses[1]],
+        ["spare", uses[2]],
+      ])
+    }
+  )
+
   it("names the attributes that read a join, also through a later join", async () => {
     const models = await goods(
       [TITLE, col(12, "zone", "Text")],
