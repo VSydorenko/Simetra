@@ -1110,7 +1110,11 @@ it("asks for every old rule that goes, once, and applies only with that consent"
       replicaIdentities: 1,
       sequences: 2,
     })
-    expect(summary.deferred.map((d) => [d.column, d.use])).toEqual([
+    expect(
+      artifact.group!.tables.flatMap((t) =>
+        t.deferred.map((d) => [d.from, d.use])
+      )
+    ).toEqual([
       ["title", "taken"],
       ["legacy", "unused"],
     ])

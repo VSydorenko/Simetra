@@ -6,7 +6,7 @@ import {
   type CatalogModel,
 } from "simetra/model"
 import type { ObjectRight, ObjectRights } from "./fingerprint"
-import type { DeferredColumn, GroupMove, GroupTable } from "./group-move"
+import type { GroupMove, GroupTable } from "./group-move"
 import type {
   LostRule,
   OutsideKey,
@@ -42,13 +42,6 @@ export interface GroupSummary {
   outsideKeys: OutsideKey[]
   widened: WidenedColumn[]
   removed: RemovedParts
-  deferred: {
-    schema: string
-    table: string
-    column: string
-    to: string
-    use: DeferredColumn["use"]
-  }[]
   /** Дати, яких опис не дає: їх заповнить типове значення виду. */
   filled: { schema: string; table: string; column: string; default: string }[]
   /** Лише таблиці, де щось знято. */
@@ -249,15 +242,6 @@ export function groupSummary(p: GroupSummaryInput): GroupSummary {
       ...p.findings.lost,
       ...unclaimed,
     ]),
-    deferred: tables.flatMap((t) =>
-      t.deferred.map(({ from, to, use }) => ({
-        schema: t.schema,
-        table: t.from,
-        column: from,
-        to,
-        use,
-      }))
-    ),
     filled: tables.flatMap((t) => filledDates(t, desired.tables)),
     rights: tables.flatMap((t) => tableRights(t, live, desired.rights)),
     unforced: unforcedTables(move, live.tables, desired.tables),

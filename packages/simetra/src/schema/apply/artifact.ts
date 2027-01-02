@@ -625,15 +625,6 @@ const groupRulesSchema: z.ZodType<GroupRules> = z.strictObject({
       replicaIdentities: count,
       sequences: count,
     }),
-    deferred: z.array(
-      z.strictObject({
-        schema: z.string(),
-        table: z.string(),
-        column: z.string(),
-        to: z.string(),
-        use: z.enum(["taken", "read", "unused"]),
-      })
-    ),
     filled: z.array(
       z.strictObject({
         schema: z.string(),

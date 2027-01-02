@@ -221,7 +221,7 @@ it("does not count a default from a sequence that a rule already names", () => {
   expect(removed.defaults).toBe(1)
 })
 
-it("names the deferred columns and the dates that only a default fills", () => {
+it("names the dates that only a default fills", () => {
   const column = (
     name: string,
     type: string,
@@ -238,23 +238,7 @@ it("names the deferred columns and the dates that only a default fills", () => {
       column("state", "text", { default: "'draft'::text" }),
     ],
   } as CatalogModel["tables"][number]
-  const { deferred: aside, filled } = summary({}, { tables: [table] })
-  expect(aside).toEqual([
-    {
-      schema: "app",
-      table: "goods",
-      column: "code",
-      to: "simetra_old_code",
-      use: "taken",
-    },
-    {
-      schema: "app",
-      table: "goods",
-      column: "legacy",
-      to: "simetra_old_legacy",
-      use: "unused",
-    },
-  ])
+  const { filled } = summary({}, { tables: [table] })
   expect(filled).toEqual([
     { schema: "app", table: "goods", column: "created_at", default: "now()" },
   ])

@@ -1087,7 +1087,23 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         permissionItems: [],
         plpgsqlCheck: "transient",
         rightsOrphans: NO_ORPHANS,
-        deferredColumns: [],
+        // Стару назву й позначку мають лише колонки цього переходу
+        deferredColumns: [
+          {
+            schema: "app",
+            table: "rates",
+            column: "simetra_old_code",
+            type: "text",
+            was: "code",
+            unused: true,
+          },
+          {
+            schema: "app",
+            table: "rates",
+            column: "simetra_old_note",
+            type: "text",
+          },
+        ],
         rowChecks: {
           settings: [{ name: "DateStyle", value: "ISO, MDY" }],
           checks: [
@@ -1123,6 +1139,11 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         },
         { dir: "metadata", format: "text" }
       ).stdout.split("\n")
+      const columns = lines.findIndex((l) => l.startsWith("deferred columns"))
+      expect(lines.slice(columns + 1, columns + 3)).toEqual([
+        "  app.rates.simetra_old_code text (was code; no attribute or expression takes it)",
+        "  app.rates.simetra_old_note text",
+      ])
       const at = lines.findIndex((l) => l.startsWith("row checks"))
       expect(lines.slice(at, at + 12)).toEqual([
         "row checks (3): each query lists the rows of the moved tables that fail; the plan itself reads no rows",

@@ -318,9 +318,17 @@ const deferredLines = (columns: PlanData["deferredColumns"]): string[] =>
         `deferred columns (${columns.length}): old columns of moved tables that the metadata does not describe; the plan keeps them`,
         ...columns.map(
           (c) =>
-            `  ${qualified(c.schema, c.table)}.${quoteIdent(c.column)} ${c.type}`
+            `  ${qualified(c.schema, c.table)}.${quoteIdent(c.column)} ${c.type}${deferredNote(c)}`
         ),
       ]
+
+const deferredNote = (c: PlanData["deferredColumns"][number]): string => {
+  const notes = [
+    ...(c.was === undefined ? [] : [`was ${quoteIdent(c.was)}`]),
+    ...(c.unused === true ? ["no attribute or expression takes it"] : []),
+  ]
+  return notes.length === 0 ? "" : ` (${notes.join("; ")})`
+}
 
 const ROW_CHECK_LABEL: Record<RowCheck["kind"], string> = {
   loss: "the cast to the attribute type changes the value",

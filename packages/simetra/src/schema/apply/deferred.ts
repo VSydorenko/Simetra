@@ -24,6 +24,12 @@ export interface DeferredTableColumn {
   /** Назва таблиці в бажаній моделі. */
   table: string
   column: CatalogColumn
+  /**
+   * Стара назва, коли перехід її змінює, і позначка колонки, яку не бере жоден
+   * реквізит чи вираз. Обидві знає лише опис групи цього переходу.
+   */
+  was?: string
+  unused?: true
 }
 
 /** Ціль без відкладених колонок: перше застосування чи чиста тека. */
@@ -71,6 +77,8 @@ export function deferredColumns(
       return {
         schema: t.schema,
         table: t.to,
+        ...(d.from === d.to ? {} : { was: d.from }),
+        ...(d.use === "unused" ? { unused: true } : {}),
         column: {
           name: d.to,
           type: d.type,

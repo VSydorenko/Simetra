@@ -331,9 +331,6 @@ const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
       replicaIdentities: 5,
       sequences: 6,
     },
-    deferred: [
-      { schema: "app", table: "goods", column: "a", to: "b", use: "unused" },
-    ],
     filled: [{ schema: "app", table: "goods", column: "a", default: "now()" }],
     rights: [
       {

@@ -479,16 +479,6 @@ export function groupSummaryText(summary: GroupSummary): string[] {
       ? []
       : [`removed from the old tables: ${removed.join(", ")}`]),
     ...titled(
-      "old columns that no attribute or expression takes, they stay as deferred columns:",
-      byTable(
-        summary.deferred.filter((c) => c.use === "unused"),
-        (c) =>
-          c.column === c.to
-            ? quoteIdent(c.column)
-            : `${quoteIdent(c.column)} (now ${quoteIdent(c.to)})`
-      )
-    ),
-    ...titled(
       "dates that the description does not give, existing rows take the default:",
       dates
     ),

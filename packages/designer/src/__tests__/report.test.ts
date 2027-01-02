@@ -72,7 +72,6 @@ const groupRules = (rules: LostRule[], unclaimed = 0): GroupRules => ({
       replicaIdentities: 0,
       sequences: 0,
     },
-    deferred: [],
     filled: [],
     rights: [],
     unforced: [],
