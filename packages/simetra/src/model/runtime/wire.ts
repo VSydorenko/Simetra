@@ -4,8 +4,8 @@ import type {
   CatalogEntrySection,
 } from "./catalog"
 import { columnsOf } from "./columns"
-import type { WireReadResult } from "./envelope"
-import type { ReadGroups } from "./read"
+import type { WireReadCells, WireReadResult } from "./envelope"
+import type { ReadCells, ReadGroups } from "./read"
 import { isWithinType, normalDateTime } from "../schemas/value-type"
 import {
   INTEGER_TEXT,
@@ -559,4 +559,43 @@ export function decodeGroup(
     sums.map((a) => [a.name, decodeSum(a, sum[a.column])])
   )
   return out
+}
+
+/** Encodes the cells of one list row: `fields` are the fields through references. */
+export function encodeCells(
+  fields: readonly CatalogEntryAttribute[],
+  { values, hidden }: ReadCells
+): WireReadCells {
+  const out: WireReadCells = { values: encodeColumns(fields, values) }
+  if (hidden !== undefined) {
+    out.hidden = hidden.map((name) => {
+      const field = fields.find((one) => one.name === name)
+      if (field === undefined) throw new WireEncodeError("cells.hidden")
+      return field.column
+    })
+  }
+  return out
+}
+
+/**
+ * Decodes the cells of one list row. Strict as a group: the values are exactly
+ * those of `fields`, and a hidden field is one of them holding `null`.
+ */
+export function decodeCells(
+  fields: readonly CatalogEntryAttribute[],
+  cells: WireReadCells
+): ReadCells {
+  const columns = fields.map(({ column }) => column)
+  const values = exactColumns(cells.values, columns, "cells")
+  const hidden = (cells.hidden ?? []).map((column) => {
+    const field = fields.find((one) => one.column === column)
+    // Значення схованого поля видало б те, чого людині не видно.
+    if (field === undefined || values[column] !== null)
+      throw new WireDecodeError("cells.hidden")
+    return field.name
+  })
+  return {
+    values: decodeValues(fields, values),
+    ...(hidden.length === 0 ? {} : { hidden }),
+  }
 }

@@ -17,6 +17,7 @@ import {
   isAnonymousClaimValue,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
+  READ_BATCH_FOREIGN_MAX,
   READ_BATCH_MAX,
   READ_BATCH_STATEMENTS_MAX,
   RIGHTS_MY_SCOPES_FUNCTION_NAME,
@@ -61,7 +62,7 @@ import {
   type ReconcileReport,
   type ReconcileSource,
 } from "./reconcile"
-import { type ReadTarget } from "./errors"
+import { withObject, type ReadTarget } from "./errors"
 import { invitationSecretHash } from "./invitation-secret"
 import {
   isPrincipalKeyText,
@@ -1811,9 +1812,18 @@ function deepFreeze<T>(value: T): T {
 type RightsEntry = { index: number; rights: ReadRightsPart }
 /** Частина пакета після перевірки: запит із планом чи знімок прав. */
 type PlannedPart =
-  RightsEntry | { index: number; object: ReadTarget; plan: ReadPlan }
+  | RightsEntry
+  | { index: number; object: ReadTarget; plan: ReadPlan; inPasses: boolean }
 
 const TIMEOUT: CommandError = { code: "command.timeout" }
+/** Відмова частини: на межі часу читання з чужим полем каже, що звузити. */
+const partFailure = (entry: PlannedPart, error: CommandError): CommandError =>
+  error.code === TIMEOUT.code &&
+  "plan" in entry &&
+  entry.plan.foreign !== undefined
+    ? { ...error, reason: LIMIT_REASONS.narrowFilter }
+    : error
+
 const INTERNAL: CommandError = { code: "command.internal" }
 const UNAVAILABLE: CommandError = { code: "command.unavailable" }
 const ABORTED: CommandError = {
@@ -1871,6 +1881,7 @@ async function readParts(
   const items: ReadPartOutcome[] = new Array(parts.length)
   const planned: PlannedPart[] = []
   let statements = 0
+  let foreignReads = 0
   parts.forEach((part, index) => {
     if (part.type === "rights") {
       // Без функцій прав у проєкті немає й функції знімка.
@@ -1884,12 +1895,35 @@ async function readParts(
       if (!anonymous) statements += 1
       return
     }
-    const prepared = prepareRead(state.catalog, part.query, part.known)
+    const prepared = prepareRead(
+      state.catalog,
+      part.query,
+      part.known,
+      undefined,
+      anonymous ? "guest" : "user"
+    )
     if ("error" in prepared) {
       items[index] = { ok: false, error: prepared.error }
       return
     }
-    planned.push({ index, ...prepared })
+    const { foreign } = prepared.plan
+    // Понад межу відмовляє лише зайве читання: список і його лічильник лишаються.
+    if (foreign !== undefined && ++foreignReads > READ_BATCH_FOREIGN_MAX) {
+      items[index] = {
+        ok: false,
+        error: withObject(
+          {
+            code: "command.invalid",
+            path: foreign.at,
+            pathKind: "structural",
+            reason: LIMIT_REASONS.foreignReadsTooMany,
+          },
+          prepared.object
+        ),
+      }
+      return
+    }
+    planned.push({ index, ...prepared, inPasses: false })
     statements += 1 + (prepared.plan.include?.length ?? 0)
   })
   // Межа — за найбільшим числом операторів: ціль `include` без id оператора
@@ -1901,10 +1935,19 @@ async function readParts(
     })
   }
   if (planned.length === 0) return { epoch: null, items }
+  // Другий прохід сторінки — понад межу не відмова: така частина лишає один
+  // оператор.
+  for (const entry of planned) {
+    if ("rights" in entry || entry.plan.passes === undefined) continue
+    const extra = Math.max(entry.plan.passes.plans.length - 1, 0)
+    if (statements + extra > READ_BATCH_STATEMENTS_MAX) continue
+    statements += extra
+    entry.inPasses = true
+  }
   // Невиконаним частинам, починаючи з `from`-ї з плану, — `error`.
   const rest = (from: number, error: CommandError) => {
-    for (const { index } of planned.slice(from)) {
-      items[index] = { ok: false, error }
+    for (const entry of planned.slice(from)) {
+      items[entry.index] = { ok: false, error }
     }
   }
   // Значення частини `rights` з уже відомого знімка; `true` — бюджет відповіді
@@ -1951,6 +1994,21 @@ async function readParts(
         (await send(statement, { kind: "read", object: target })).rows
       for (const [n, entry] of planned.entries()) {
         const { index } = entry
+        // Чи пішов власний оператор частини: лише тоді межу часу з'їла вона
+        // сама, а не епоха чи сусід, і порада звузити читання доречна.
+        let sent = false
+        const own: ReadStatementRunner = async (statement, target) => {
+          try {
+            const rows = await run(statement, target)
+            sent = true
+            return rows
+          } catch (error) {
+            sent ||= !(error instanceof BudgetExpired)
+            throw error
+          }
+        }
+        const failed = (error: CommandError) =>
+          sent ? partFailure(entry, error) : error
         try {
           if ("rights" in entry) {
             let snapshot = ANONYMOUS_SNAPSHOT
@@ -1973,9 +2031,9 @@ async function readParts(
             }
             continue
           }
-          const { object, plan } = entry
+          const { object, plan, inPasses } = entry
           // Рядки декодуються до `COMMIT`: з них оператор `include` бере id.
-          const value = await executeRead(object, plan, run, epoch)
+          const value = await executeRead(object, plan, own, epoch, inPasses)
           // Відмова частини без бази (`tabular-too-large`) транзакції не рве.
           if ("error" in value) {
             items[index] = { ok: false, error: value.error }
@@ -1990,7 +2048,8 @@ async function readParts(
           // Дедлайн: транзакція ціла, виконані частини лишають результати;
           // значення пропущеного оператора тіло не підставляє.
           if (error instanceof BudgetExpired) {
-            rest(n, TIMEOUT)
+            items[index] = { ok: false, error: failed(TIMEOUT) }
+            rest(n + 1, TIMEOUT)
             break
           }
           // Помилка бази скасовує транзакцію (точок збереження немає): частина —
@@ -1999,7 +2058,7 @@ async function readParts(
           // бази (рядок не тієї форми) оболонка внесе в журнал сама.
           const failure =
             error instanceof CommandFailure ? error.error : INTERNAL
-          items[index] = { ok: false, error: failure }
+          items[index] = { ok: false, error: failed(failure) }
           rest(
             n + 1,
             failure.code === "command.unavailable" ? UNAVAILABLE : ABORTED

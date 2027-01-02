@@ -115,7 +115,8 @@ export async function rehearseGroup(
   url: string,
   artifact: PlanArtifact,
   model: CompiledModel,
-  db: ApplyDatabase = writer
+  db: ApplyDatabase = writer,
+  clock?: () => number
 ): Promise<ExecuteOutcome> {
   const state = await dbs.reader.transaction({ url }, "rollback", (tx) =>
     readApplyState(tx)
@@ -125,6 +126,7 @@ export async function rehearseGroup(
     ...base(artifact, model),
     mode: "rehearse",
     allow: artifact.requiredPermissions,
+    ...(clock === undefined ? {} : { clock }),
     rehearsal: await rehearsalOf(
       model,
       artifact,

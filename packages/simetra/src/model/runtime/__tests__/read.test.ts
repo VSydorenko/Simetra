@@ -20,6 +20,8 @@ import {
   type ServerReadQuery,
 } from "../read"
 
+import { wireReadQuerySchema } from "../envelope"
+
 // Шлях — від поля запиту `where`: так його побачить `prepareRead`.
 const querySchema = z.strictObject({ where: filterSchema })
 const pathOf = (where: unknown): string | undefined => {
@@ -94,6 +96,65 @@ describe("filterSchema", () => {
     ["a non-object node", { or: [leaf(), 5] }, "where.or.1"],
   ])("rejects %s at its node", (_, where, path) => {
     expect(pathOf(where)).toBe(path)
+  })
+})
+
+describe("isHidden in where", () => {
+  const object = { kind: "Catalog", name: "Order" }
+  const register = { kind: "AccumulationRegister", name: "Stock" }
+  const hidden = { attribute: "a/b", op: "isHidden" }
+  const where = { or: [leaf(), { not: hidden }] }
+  const AT = "where.or.1.not.op"
+  const list = { object, limit: 10 }
+  // Форма передачі бере ті самі схеми, лише об'єкт у неї — UUID.
+  const WIRE = "00000000-0000-4000-8000-000000000001"
+
+  it("is not an operator of a condition a person or a report writes", () => {
+    expect(FILTER_OPERATORS).not.toContain("isHidden")
+  })
+
+  it.each<[string, object]>([
+    ["a list", list],
+    ["a count", { object, count: true }],
+  ])("is a leaf of %s", (_, form) => {
+    const query = { ...form, where }
+    expect(readQuerySchema.safeParse(query).data).toEqual(query)
+    const wire = { ...query, object: WIRE }
+    expect(wireReadQuerySchema.safeParse(wire).data).toEqual(wire)
+  })
+
+  it.each<[string, object]>([
+    ["groups", { object, groupBy: [] }],
+    ["a section page", { object, tabularSection: "lines", limit: 10 }],
+    ["a section count", { object, tabularSection: "lines", count: true }],
+    ["a register page", { register, source: "movements", limit: 10 }],
+    ["a register count", { register, source: "movements", count: true }],
+    ["register groups", { register, source: "movements", groupBy: [] }],
+  ])("%s refuses it at its operator", (_, form) => {
+    const parsed = readQuerySchema.safeParse({ ...form, where })
+    expect(parsed.error?.issues[0]?.path.join(".")).toBe(AT)
+    expect(readQuerySchema.safeParse({ ...form, where: leaf() }).success).toBe(
+      true
+    )
+  })
+
+  it("the filter of everything else refuses it", () => {
+    expect(pathOf(where)).toBe(AT)
+  })
+
+  it("takes no value, and an unknown operator stays refused", () => {
+    const refusedAt = (one: object) =>
+      readQuerySchema
+        .safeParse({ ...list, where: one })
+        .error?.issues[0]?.path.join(".")
+    expect(refusedAt({ ...hidden, value: 1 })).toBe("where.value")
+    expect(refusedAt({ attribute: "a", op: "like" })).toBe("where.op")
+  })
+
+  it("the input schema of a tool does not offer it", () => {
+    expect(JSON.stringify(z.toJSONSchema(readQuerySchema))).not.toContain(
+      "isHidden"
+    )
   })
 })
 

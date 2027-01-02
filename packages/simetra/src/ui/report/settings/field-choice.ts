@@ -7,10 +7,11 @@ import {
   type CatalogEntryAttribute,
   type MetadataRef,
   type ReportFields,
-  type ReportPath,
+  type FieldPath,
   type ReportPeriodStep,
   type ReportStandardField,
 } from "simetra/model"
+import { hasWords, wordsOf } from "../../word-match"
 import type { ReportOf } from "../report-fields"
 import type { StructureField } from "./structure"
 
@@ -236,7 +237,7 @@ export function fieldChoices(options: FieldChoiceOptions): FieldChoices {
   const idsOf = ({
     root,
     steps,
-  }: ReportPath<CatalogEntryAttribute>): string[] => [
+  }: FieldPath<CatalogEntryAttribute>): string[] => [
     root.id!,
     ...steps.map((one) => one.attribute.id!),
   ]
@@ -272,12 +273,6 @@ export interface FieldSearch {
     { readonly by: "found" } | { readonly by: "depth"; readonly levels: number }
 }
 
-const wordsOf = (text: string) =>
-  text
-    .toLowerCase()
-    .split(/[\s.]+/)
-    .filter((word) => word !== "")
-
 /**
  * The fields whose way has every word of the text, the shortest ways first.
  * `visits` bounds the walk: the ways of a catalog with circles of references are
@@ -299,8 +294,7 @@ export function searchFields(
     left -= level.length
     for (const one of level) {
       if (one.field === undefined) continue
-      const way = [one.also, ...one.way].join(" ").toLowerCase()
-      if (!words.every((word) => way.includes(word))) continue
+      if (!hasWords([one.also, ...one.way].join(" "), words)) continue
       if (found.length === limit) return { found, stop: { by: "found" } }
       found.push(one)
     }

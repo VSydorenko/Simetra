@@ -80,6 +80,8 @@ export const INVITATION_JOURNAL_TABLE = {
  * never leave the database they belong to: a copy of the target carries only
  * their form.
  */
+// Ті самі таблиці називає рецепт власної копії (скіл `simetra-metadata`,
+// `plan-and-apply.md`): нова тут потрібна й там, тест рецепта не бачить.
 export const SECRET_HASH_TABLES: readonly QualifiedName[] = [
   INVITATIONS_TABLE,
   PRINCIPAL_KEYS_TABLE,

@@ -297,11 +297,21 @@ export type WireReadQuery = Exclude<WireServerReadQuery, { register: unknown }>
 
 const wireRowSchema = z.record(z.string(), z.unknown())
 
+// Клітинки одного рядка списку: ключі `values` і `hidden` — id шляху через
+// «/». Які поля бувають, знає лише запит, тож судить декодер.
+const wireCellsSchema = z.strictObject({
+  values: wireRowSchema,
+  hidden: z.array(z.string()).optional(),
+})
+
+/** The values of the fields through references beside one wire row. */
+export type WireReadCells = z.infer<typeof wireCellsSchema>
+
 /**
  * A read result in wire form: rows keyed by physical columns (or markers
  * of rows the client holds, see `readResultFromWire`), `included` keyed by
  * the target object's UUID, `ownerVersion` as integer text (a version, like
- * the version column); or a count; or groups (key and sums by physical
+ * the version column), `cells` of a list beside its rows; or a count; or groups (key and sums by physical
  * columns, sums as text).
  */
 export const wireReadResultSchema = z.union([
@@ -311,6 +321,8 @@ export const wireReadResultSchema = z.union([
     // відрізняє відсутність колонки ключа, а її знає лише каталог, тож
     // об'єкт тут — будь-який; індекс `$known` перевіряє декодер.
     rows: z.array(z.union([z.int().min(0), wireRowSchema])),
+    // Місце в місце з `rows`, зокрема з маркерами: клітинки маркер не несе.
+    cells: z.array(wireCellsSchema).optional(),
     included: z.record(wireObjectSchema, z.array(wireRowSchema)).optional(),
     ownerVersion: z.string().regex(INTEGER_TEXT).optional(),
     // Сторінку обрізано за бюджетом відповіді: є ще рядки. Що `more` буває

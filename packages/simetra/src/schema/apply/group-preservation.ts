@@ -21,10 +21,16 @@ export const stayingColumns = (
 ): { from: string; to: string }[] => [...t.kept, ...t.deferred]
 
 /** `i` — номер таблиці в групі, а не номер `fillTable`. */
-const keptTable = (i: number): string => quoteIdent(`simetra_kept_${i + 1}`)
+export const keptTable = (i: number): string =>
+  quoteIdent(`simetra_kept_${i + 1}`)
 
-const keyMatch = (t: GroupTable, kept: string): string => {
-  const now = new Map(stayingColumns(t).map((c) => [c.from, c.to]))
+/** Рядок `t` і його старий ключ; `side` — у чиїх назвах рядок. */
+export const keyMatch = (
+  t: GroupTable,
+  kept: string,
+  side: "from" | "to" = "to"
+): string => {
+  const now = new Map(stayingColumns(t).map((c) => [c.from, c[side]]))
   return t.key
     .map(
       (c, i) =>
@@ -54,10 +60,14 @@ export function keptRows(move: GroupMove, values: boolean): KeptRows[] {
     const now = qualified(t.schema, t.to)
     const columns = [
       ...t.key.map((c, k) => `${keyValue(t, c, "t")} AS k${k + 1}`),
+      // Номер рядка — для «хто скільки бачить» (`group-access.ts`)
       ...(values
-        ? staying.map(
-            (c, k) => `t.${quoteIdent(c.from)}::pg_catalog.text AS o${k + 1}`
-          )
+        ? [
+            "(pg_catalog.row_number() OVER () OPERATOR(pg_catalog.-) 1)::pg_catalog.int4 AS n",
+            ...staying.map(
+              (c, k) => `t.${quoteIdent(c.from)}::pg_catalog.text AS o${k + 1}`
+            ),
+          ]
         : []),
     ]
     return {

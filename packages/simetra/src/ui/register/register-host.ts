@@ -19,7 +19,6 @@ import { PageTitle, useCatalogIndex, useTimeZone } from "../catalog"
 import type { FieldColumn } from "../fields"
 import { ListBar, ListBars, useListAddress } from "../list/list-bar"
 import type { ListSearch } from "../list/list-address"
-import { ChoiceNotice } from "../list/columns-button"
 import { useListChoice, type ListChoice } from "../list/list-choice"
 import { NothingFound, useTableFocus } from "../list/list-table"
 import { useTexts } from "../messages"
@@ -29,6 +28,9 @@ import {
 } from "../settings/chosen-document"
 import { preloadChoice } from "../settings/preload-choice"
 import { registerScope, useSelectedScope } from "../selected-scope"
+import { ChoiceNotice } from "../table-settings/choice-notice"
+import { closeTableSettings } from "../table-settings/open-settings"
+import { SettingsPlace } from "../table-settings/settings-place"
 import { viewStateOf } from "../view-markers"
 import {
   hasSlice,
@@ -132,20 +134,24 @@ export function RegisterHost(props: RegisterHostProps): ReactElement {
   const register = registerOf(useCatalogIndex(), props.register)
   const record = useOpenRecord(props.register, props.record)
   // Рядки читаються вже зараз, поруч із вибором: запит від нього не залежить.
-  return createElement(ChosenDocument<"listVariant">, {
-    kind: "listVariant",
-    target: register.id,
-    anew: false,
-    children: (choice) =>
-      createElement(ChosenRegister, {
-        // Інший регістр — інший екран: ні відбору, ні вибору старого.
-        key: register.id,
-        ...props,
-        record,
-        entry: register,
-        choice,
-      }),
-  }) as ReactElement
+  return createElement(
+    SettingsPlace,
+    null,
+    createElement(ChosenDocument<"listVariant">, {
+      kind: "listVariant",
+      target: register.id,
+      anew: false,
+      children: (choice) =>
+        createElement(ChosenRegister, {
+          // Інший регістр — інший екран: ні відбору, ні вибору старого.
+          key: register.id,
+          ...props,
+          record,
+          entry: register,
+          choice,
+        }),
+    })
+  )
 }
 
 function ChosenRegister({
@@ -296,7 +302,15 @@ function RegisterScreen(
   const fit = useRef<(() => void) | null>(null)
   const onTableFocus = useTableFocus(grid)
   const records = useRegisterRecords({
-    ...{ name: object, register: entry, place: props.record },
+    ...{ name: object, register: entry },
+    place: {
+      ...props.record,
+      onOpen(record) {
+        // «Додати» — не рядок: натиск рядка закриває налаштування сама таблиця.
+        closeTableSettings(grid)
+        props.record.onOpen(record)
+      },
+    },
     ...{ view, address, date, today, root },
     apart: part?.window,
   })
@@ -378,6 +392,8 @@ function RegisterScreen(
         rowScope: scope ? { kind: scope.kind, value: scope.value } : null,
         store: choice?.store,
         edit: choice?.edit,
+        problem: choice?.problem,
+        name,
         reasonId,
         onFitColumns: () => fit.current?.(),
         grid,

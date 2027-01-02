@@ -59,6 +59,7 @@ import {
   reference,
 } from "../../__tests__/ref-targets"
 import { installStyles } from "../../__tests__/stylesheet"
+import { columnVariable } from "../column-width"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader, type ListHostProps } from "../list-host"
 import { SelectionPanel } from "../selection-panel"
@@ -1716,7 +1717,7 @@ describe("колонки списку", () => {
       )
       return c
         .querySelector<HTMLElement>('[role="grid"]')!
-        .style.getPropertyValue(`--column-width-${name}`)
+        .style.getPropertyValue(columnVariable(name))
     }
     expect(fitted("title")).toBe(`${12 * 10 + 24}px`)
     expect(fitted("is_posted")).toBe(

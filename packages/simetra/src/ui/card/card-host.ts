@@ -124,6 +124,7 @@ import {
   usePostingRights,
   type PostingRights,
 } from "./posting"
+import { SettingsPlace } from "../table-settings/settings-place"
 import { CardTablesProvider } from "./card-choice"
 import {
   cardReasons,
@@ -1351,14 +1352,18 @@ type ScreenProps = Omit<Parameters<typeof CardScreen>[0], "posting">
  */
 export function RecordScreen(props: ScreenProps): ReactElement {
   const entry = useCatalogEntry(props.object)
-  return createElement(CardTablesProvider, {
-    entry,
-    // Права питає лише документ, що проводиться: решті карток знімок не потрібен.
-    children: createElement(
-      canBePosted(entry) ? DocumentScreen : CardScreen,
-      props
-    ),
-  })
+  return createElement(
+    SettingsPlace,
+    null,
+    createElement(CardTablesProvider, {
+      entry,
+      // Права питає лише документ, що проводиться: решті карток знімок не потрібен.
+      children: createElement(
+        canBePosted(entry) ? DocumentScreen : CardScreen,
+        props
+      ),
+    })
+  )
 }
 
 function DocumentScreen(props: ScreenProps): ReactElement {

@@ -1135,3 +1135,53 @@ describe("fitParts: a register source page (регістри «Серверне 
     })
   })
 })
+
+describe("fitParts: клітинки сторінки з полями через посилання", () => {
+  const cellsOf = (n: number, bytes: number) => ({
+    values: { "region_id/code": "c".repeat(bytes) },
+    ...(n % 2 === 0 ? { hidden: [] } : {}),
+  })
+  const page = (rowBytes: number, cellBytes: number): WireReadResult => ({
+    rows: [1, 2, 3, 4, 5, 6].map((n) => linkRow(n, rowBytes)),
+    cells: [1, 2, 3, 4, 5, 6].map((n) => cellsOf(n, cellBytes)),
+  })
+  const query = linkPage({ include: undefined })
+
+  it("рядки й клітинки ріжуться в одному місці, з клітинками в мірі", () => {
+    // Самі рядки вмістились би всі: понад межу виводять лише клітинки.
+    const result = page(100, 1_000_000)
+    const fitted = fitOne(query, result, HASH) as Extract<
+      WireReadResult,
+      { rows: unknown }
+    >
+    expect(fitted.more).toBe(true)
+    expect(fitted.rows).toStrictEqual(
+      (result as { rows: unknown[] }).rows.slice(0, 4)
+    )
+    expect(fitted.cells).toStrictEqual(
+      (result as { cells: unknown[] }).cells.slice(0, 4)
+    )
+    expect(responseSize(fitted)).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
+  })
+
+  it("найдовший префікс упритул до межі, і на байт понад неї — коротший", () => {
+    const rows = [1, 2, 3].map((n) => linkRow(n, 10))
+    const withCells = (last: number): WireReadResult => ({
+      rows,
+      cells: [cellsOf(1, 10), cellsOf(2, last), cellsOf(3, 10)],
+    })
+    const prefix = (last: number) => ({
+      rows: rows.slice(0, 2),
+      cells: [cellsOf(1, 10), cellsOf(2, last)],
+      more: true,
+    })
+    const room = RESPONSE_BUDGET_BYTES - responseSize(prefix(0))
+    expect(responseSize(prefix(room))).toBe(RESPONSE_BUDGET_BYTES)
+    expect(fitOne(query, withCells(room), HASH)).toStrictEqual(prefix(room))
+    expect(fitOne(query, withCells(room + 1), HASH)).toStrictEqual({
+      rows: rows.slice(0, 1),
+      cells: [cellsOf(1, 10)],
+      more: true,
+    })
+  })
+})

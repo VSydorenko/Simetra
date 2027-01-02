@@ -8,7 +8,9 @@ import {
 import { quoteIdent } from "simetra/model"
 import {
   LOCK_MODE_SQL,
+  type AccessSubject,
   type EngineSetting,
+  type RowAccess,
   type RowCheck,
   type RowCount,
 } from "simetra/schema"
@@ -500,9 +502,43 @@ export function renderApply(
     ...backfills,
     ...lossLines(d?.losses),
     ...(d?.rows === undefined ? [] : foundRowLines(d.rows, channel)),
+    ...(d?.access === undefined ? [] : accessLines(d.access)),
     ...(d === undefined ? [] : [hostsLine(d.hostCompatibility)]),
     report,
   ].join("\n")
+}
+
+const subjectName = (s: AccessSubject): string =>
+  s.kind === "guest" ? "guest" : `user ${printableJson(s.id)}`
+
+/** Чому читання не дало числа; решта — SQLSTATE. */
+const ACCESS_REASONS: Readonly<Record<string, string>> = {
+  role: "a policy function changed the session role",
+  key: "the table has no key after the move",
+}
+
+/** «Хто скільки бачить»: довідка, не згода; «не перевірено» — не нуль. */
+function accessLines(a: RowAccess): string[] {
+  return [
+    `who sees how many rows: ${a.counted} counted (users and the guest), ${a.differing} with a difference, ${a.notCounted} not counted${a.notCounted === 0 ? "" : " (the time limit was reached)"}`,
+    ...a.changes.map(
+      (c) =>
+        `  ${subjectName(c.subject)} ${qualified(c.schema, c.table)}: sees ${c.gained} new row(s), loses ${c.lost}`
+    ),
+    ...(a.changes.length < a.changesTotal
+      ? [`  ${a.changes.length} of ${a.changesTotal} differences shown`]
+      : []),
+    ...a.notChecked.map(
+      (n) =>
+        `  not checked: ${qualified(n.schema, n.table)} for ${n.subjects} of them: ${ACCESS_REASONS[n.reason] ?? `reading failed with SQLSTATE ${n.reason}`}`
+    ),
+    ...(a.people === null || a.people === 0
+      ? [
+          `  not checked: users, ${a.people === 0 ? "this database knows none" : "their keys could not be read"}`,
+        ]
+      : []),
+    "  Only direct reads of the tables are counted, not reads through functions and views. Not checked: machine keys, users no copied row refers to, and old access by custom token fields.",
+  ]
 }
 
 /** На чому репетирувала група; з налаштувань — лише назви: у значеннях бувають ключі. */

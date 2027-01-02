@@ -23,6 +23,7 @@ const PACKAGES = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 
 const CONTRACT = [
   "Filter",
+  "ObjectFilter",
   "FilterCondition",
   "FilterOperator",
   "FILTER_OPERATORS",

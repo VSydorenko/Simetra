@@ -29,13 +29,14 @@ import {
 } from "../fields"
 import { ColumnHandle } from "../list/column-handle"
 import { columnVariable, columnVariables } from "../list/column-width"
-import { ChoiceNotice, ColumnsButton } from "../list/columns-button"
 import { PART_ROWS_EMPTY } from "../list/geometry"
 import type { ColumnWidths, SaveTime } from "../list/list-choice"
 import { useTextOptions, useTexts } from "../messages"
 import { RequiredMark } from "../primitives/field"
 import { Skeleton } from "../primitives/skeleton"
 import { useDocumentFields } from "../settings/settings-documents"
+import { ChoiceNotice } from "../table-settings/choice-notice"
+import { TableSettingsButton } from "../table-settings/settings-button"
 import { MarkText, type LineMark } from "./line-marks"
 import type { SectionColumns } from "./section-columns"
 import { holdFarLines } from "./section-drag"
@@ -54,7 +55,7 @@ const SIDES = {
 
 /** Where the card tells that the choice of columns does not act; one for all sections. */
 export interface ChoiceProblemPlace {
-  /** The id of the words: the button «Columns» is described by them. */
+  /** The id of the words: the button «Settings…» is described by them. */
   readonly id: string
   /** The first section with a table on the open tab. */
   readonly section: string | undefined
@@ -70,7 +71,7 @@ export function SectionBox(props: {
   side?: LinesSide
   /** The tab says the title of the section: the heading is for a reader only. */
   alone?: boolean | undefined
-  /** The choice of the columns: its problem and, at the title, «Columns». */
+  /** The choice of the columns: its problem and, at the title, «Settings…». */
   choice?: SectionColumns
   /** Where the problem of the choice is told; without it the box has no choice. */
   problemAt?: ChoiceProblemPlace
@@ -123,33 +124,39 @@ export function SectionBox(props: {
       ),
       store === undefined || choice === undefined || problemAt === undefined
         ? null
-        : createElement(SectionColumnsButton, {
-            ...{ object, section, store, choice, reasonId: problemAt.id },
+        : createElement(SectionSettings, {
+            ...{ object, section, store, choice, name },
+            reasonId: problemAt.id,
           })
     ),
     props.children
   )
 }
 
-/** «Columns» of a section. */
-function SectionColumnsButton(props: {
+/** «Settings…» of a section. */
+function SectionSettings(props: {
   object: string
   section: CatalogEntrySection
   store: string
   choice: SectionColumns
+  /** The title of the section. */
+  name: string
   reasonId: string
 }): ReactElement {
-  const { object, section, store, choice, reasonId } = props
-  const { offered, chosen, required, edit, holder, fit } = choice
+  const { object, section, store, choice, name, reasonId } = props
+  const { offered, chosen, required, edit, problem, holder, fit } = choice
   const { message } = useTexts()
   const titles = useColumnTitles(object, section, offered)
-  return createElement(ColumnsButton, {
-    ...{ store, edit, reasonId, available: offered },
-    // Без показаних лише через відмову: форма записала б їх у вибір.
-    shown: chosen ?? [],
+  return createElement(TableSettingsButton, {
+    ...{ table: holder, name, store, edit, problem, reasonId },
+    available: offered,
+    // Без показаних лише через відмову: вікно записало б їх у вибір.
+    chosen: chosen ?? [],
     titleOf: ({ name }) => titles[name]!,
     lockOf: ({ name }) =>
       required[name] === undefined ? undefined : message("columns.required"),
+    area: () =>
+      holder.current?.closest<HTMLElement>(".simetra-card__table-box") ?? null,
     // Рядок вузької картки складено: колонок таблиця не має.
     narrowHint: () =>
       holder.current !== null &&

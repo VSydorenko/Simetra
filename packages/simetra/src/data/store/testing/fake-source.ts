@@ -23,7 +23,7 @@ import {
   type CatalogIndex,
   type CommandError,
   type CommandErrorCode,
-  type Filter,
+  type ObjectFilter,
   type FilterCollator,
   type FilterFieldType,
   type KnownVersions,
@@ -530,7 +530,7 @@ function sourceComparator(
  * ключами; `isNull` під `not` — сторінка (`hasKeyCondition` сервера).
  */
 function byKeys(
-  filter: Filter | undefined,
+  filter: ObjectFilter | undefined,
   keyName: string,
   negated = false
 ): boolean {

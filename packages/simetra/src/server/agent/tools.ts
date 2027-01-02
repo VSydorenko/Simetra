@@ -163,7 +163,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: "read",
     title: "Read data",
     description:
-      "Read data under the current user's rights. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all your tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe first to learn the names of objects, registers, their attributes and sources.",
+      "Read data under the current user's rights. The input schema has all `query` and `source` forms; moments are ISO with a time zone. Groups cover visible rows of all your tenants: for one, name the scope attribute in `where`; for a total of each, in `groupBy`. 'movements' sums ignore the kind sign and `active`: for balances and turnovers use a virtual table. In `orderBy` and `where` of a list or count, `client.country` is a field through references; a list adds `cells[i]` for `rows[i]`: their `values`, and in `hidden` those you may not see. A page over the size limit is cut: pass `continuation.offset` as `offset`. Names: see describe.",
     input: z.strictObject({ query: readQuerySchema }),
     annotations: READ_ONLY,
   },
@@ -238,6 +238,7 @@ function largest(
 
 interface ReadRowsJson {
   rows?: Record<string, unknown>[]
+  cells?: unknown[]
   included?: Record<string, Record<string, unknown>[]>
   [key: string]: unknown
 }
@@ -287,6 +288,8 @@ function cutPage(
       data: {
         ...data,
         rows: kept,
+        // Клітинки стоять місце в місце з рядками, тож ріжуться разом.
+        ...(data.cells === undefined ? {} : { cells: data.cells.slice(0, n) }),
         ...(included === undefined ? {} : { included }),
       },
       truncated: true,

@@ -99,7 +99,9 @@ const claims = session as SessionClaims
 // (61267 × 1,05). Дві форми відбору звіту в описах `report` і `describe`
 // (#1417): до — 62024, після — 62424 символи; бюджет 64 331 вистачає, тож він
 // не міняється.
-const AGENT_TOOLS_BUDGET = 64_331
+// Речення `read` про шлях через посилання (#1784) — ціною стиснутого тексту:
+// до — 64326, після — 64321, тож бюджет нижчий на різницю.
+const AGENT_TOOLS_BUDGET = 64_326
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -753,6 +755,22 @@ describe("result size (Р-F3-11)", () => {
     expect(JSON.stringify(r).length).toBeLessThanOrEqual(1500)
   })
 
+  it("клітинки ріжуться разом із рядками", async () => {
+    const cells = rows(30).map(({ ref }) => ({ values: { "a.b": ref } }))
+    const f = fake({
+      maxResultChars: 1500,
+      read: () => ({ rows: rows(30), cells }),
+    })
+    const { data } = ok(
+      await f.tools.call(claims, "read", {
+        query: { object: CLIENT, limit: 30 },
+      })
+    )
+    const page = data as { rows: unknown[]; cells: unknown[] }
+    expect(page.rows.length).toBeGreaterThan(0)
+    expect(page.cells).toEqual(cells.slice(0, page.rows.length))
+  })
+
   it("included лишається лише для лишених рядків", async () => {
     const f = fake({
       maxResultChars: 1500,
@@ -1011,6 +1029,34 @@ describe("errors (Р-F3-9)", () => {
       const { hint, outcome } = agentError("command.rejected", "", { error })
       expect(hint).toContain("choice.mismatch")
       expect(outcome).toBe("fix_input")
+    }
+  )
+
+  // Повтор того самого читання не встигне знову: `outcome` і підказка кажуть одне.
+  it.each([
+    [
+      "narrow-filter",
+      { reason: "narrow-filter" },
+      "fix_input",
+      "Do not send the same call again",
+    ],
+    ["a plain one", {}, "retry", "Retry, or narrow"],
+  ])(
+    "command.timeout of read, %s: outcome and hint agree",
+    async (_, reason, outcome, hint) => {
+      const error = { code: "command.timeout" as const, ...reason }
+      const f = fake({
+        read: () => {
+          throw new CommandFailure(error)
+        },
+      })
+      const r = failed(
+        await f.tools.call(claims, "read", {
+          query: { object: CLIENT, limit: 5 },
+        })
+      )
+      expect(r.outcome).toBe(outcome)
+      expect(r.hint).toContain(hint)
     }
   )
 

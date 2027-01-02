@@ -1,6 +1,7 @@
-import type { Filter, RuntimeAttribute } from "simetra/model"
+import type { Filter, ObjectFilter, RuntimeAttribute } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
+  filterWhereNull,
   renderFilter,
   topLevelParentEq,
   type FilterColumn,
@@ -80,7 +81,7 @@ const columns: ReadonlyMap<string, FilterColumn> = new Map([
 ] as [string, FilterColumn][])
 
 /** Рендер з `bind`, що збирає параметри, як будівник `read.ts`. */
-function render(filter: Filter) {
+function render(filter: ObjectFilter) {
   const params: (string | null)[] = []
   const result = renderFilter(
     filter,
@@ -213,7 +214,7 @@ describe("renderFilter", () => {
     }
   )
 
-  it.each<[string, Filter, string, string?]>([
+  it.each<[string, ObjectFilter, string, string?]>([
     [
       "an injected name",
       cond('x"; DROP TABLE t; --', "eq", 1),
@@ -229,6 +230,13 @@ describe("renderFilter", () => {
     ],
     ["a prototype key", cond("__proto__", "eq", 1), "where.attribute"],
     ["a lazy column", cond("body", "eq", "a"), "where.attribute", "lazy"],
+    // «Немає доступу» власна колонка не має: без відмови умова впала б у SQL.
+    [
+      "isHidden of an own column",
+      { not: { attribute: "code", op: "isHidden" } },
+      "where.not.op",
+      "field-path",
+    ],
     [
       "isNull of a lazy column",
       cond("body", "isNull"),
@@ -335,5 +343,56 @@ describe("topLevelParentEq", () => {
     ["no filter", undefined, undefined],
   ])("%s", (_, filter, expected) => {
     expect(topLevelParentEq(filter, "owner")).toBe(expected)
+  })
+})
+
+describe("filterWhereNull", () => {
+  const gt = cond("count", "gt", 5)
+  const empty = cond("count", "isNull")
+  const other = cond("code", "eq", "A")
+  const third = cond("note", "eq", "B")
+
+  // Третя й четверта колонки — що лишається для рядків, де `count` порожній і де ні.
+  it.each<
+    [string, ObjectFilter, ObjectFilter | boolean, ObjectFilter | boolean]
+  >([
+    ["another field stays", other, other, other],
+    ["a comparison", gt, false, gt],
+    // «Невідомо» під `not` лишається «невідомо»: порожній рядок не підходить.
+    ["not over a comparison", { not: gt }, false, { not: gt }],
+    ["a double not", { not: { not: gt } }, false, { not: { not: gt } }],
+    ["isNull", empty, true, false],
+    ["not isNull", { not: empty }, false, true],
+    [
+      "and with another field",
+      { and: [other, gt] },
+      false,
+      { and: [other, gt] },
+    ],
+    [
+      "and with isNull",
+      { and: [other, third, empty] },
+      { and: [other, third] },
+      false,
+    ],
+    ["or with another field", { or: [gt, other] }, other, { or: [gt, other] }],
+    ["or with isNull", { or: [gt, empty] }, true, gt],
+    // `NOT (невідомо AND x)` — «так», коли x — «ні».
+    [
+      "not over and",
+      { not: { and: [gt, other] } },
+      { not: other },
+      { not: { and: [gt, other] } },
+    ],
+    [
+      "not over or",
+      { not: { or: [gt, other] } },
+      false,
+      { not: { or: [gt, other] } },
+    ],
+    ["a contradiction", { and: [empty, gt] }, false, false],
+  ])("%s", (_, filter, whereNull, whereNot) => {
+    expect(filterWhereNull(filter, "count", true)).toEqual(whereNull)
+    expect(filterWhereNull(filter, "count", false)).toEqual(whereNot)
   })
 })

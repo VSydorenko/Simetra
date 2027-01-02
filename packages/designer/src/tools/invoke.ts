@@ -186,6 +186,13 @@ export async function invoke<D>(
   // би саму теку метаданих, і `plans/` опинився б у ній
   const root = dirname(resolve(o.dir))
   return queueFor(o.dir)(async () => {
+    // Клієнт уже не чекає, а черга виконала б і справжній `apply`. Розпочатого
+    // виклику перевірка не чіпає
+    if (o.signal?.aborted === true)
+      return refused<D>(
+        "cancelled",
+        `${tool.name} was cancelled while it waited for an earlier call on the same directory. A cancelled call that has not started never runs. Nothing changed. Call ${tool.name} again if you still need it.`
+      )
     try {
       // Інструмент без осі бази ресурсу не бачить, тож і не відкриє пулу;
       // так само з даними. Прапорець прав — лише тому, хто пише дані.

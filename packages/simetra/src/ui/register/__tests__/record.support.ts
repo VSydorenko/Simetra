@@ -11,6 +11,7 @@ import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import {
   standardElementId,
+  type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
   type ClientCatalog,
@@ -228,6 +229,8 @@ export interface ScreenOptions {
   strict?: boolean
   /** Розділ інтерфейсу каталогу: рантайм його не читає. */
   presentation?: ClientCatalog["interface"]
+  /** Ще об'єкти каталогу: документи, у яких живе вибір людини. */
+  targets?: readonly CatalogEntry[]
 }
 
 /** Екран `ui` над рядками цін; `ui` кличеться щокадру. */
@@ -239,11 +242,14 @@ export async function openedOver(
   // Картка ховає рядок за зміною прав лише в об'єкта з їхнім контрактом.
   const rights =
     options.presentation === undefined ? {} : { rights: catalogRights() }
-  const objects = OBJECTS.map((one) =>
-    one.id === OBJECT_ID
-      ? { ...one, ...rights, presentation: { attribute: "title" } }
-      : one
-  )
+  const objects = [
+    ...OBJECTS.map((one) =>
+      one.id === OBJECT_ID
+        ? { ...one, ...rights, presentation: { attribute: "title" } }
+        : one
+    ),
+    ...(options.targets ?? []),
+  ]
   const fake = createFakeSource({
     ...{
       objects,
