@@ -292,16 +292,18 @@ jobs:
           # перестворюється), потім — базовий стан і тести simetra
           - name: postgres base state + simetra
             run: pnpm db:pg:start --no-build && pnpm --filter simetra test:db
-          - name: designer 1/5
-            run: pnpm --filter @simetrajs/designer test:db --shard=1/5
-          - name: designer 2/5
-            run: pnpm --filter @simetrajs/designer test:db --shard=2/5
-          - name: designer 3/5
-            run: pnpm --filter @simetrajs/designer test:db --shard=3/5
-          - name: designer 4/5
-            run: pnpm --filter @simetrajs/designer test:db --shard=4/5
-          - name: designer 5/5
-            run: pnpm --filter @simetrajs/designer test:db --shard=5/5
+          - name: designer 1/6
+            run: pnpm --filter @simetrajs/designer test:db --shard=1/6
+          - name: designer 2/6
+            run: pnpm --filter @simetrajs/designer test:db --shard=2/6
+          - name: designer 3/6
+            run: pnpm --filter @simetrajs/designer test:db --shard=3/6
+          - name: designer 4/6
+            run: pnpm --filter @simetrajs/designer test:db --shard=4/6
+          - name: designer 5/6
+            run: pnpm --filter @simetrajs/designer test:db --shard=5/6
+          - name: designer 6/6
+            run: pnpm --filter @simetrajs/designer test:db --shard=6/6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Версію pnpm бере з поля packageManager у package.json
