@@ -647,14 +647,6 @@ function ListScreen(
     [entry, presentation]
   )
   const chosen = useListChoice(offered, choice)
-  // Поле, яке вже звузило місце списку, лише суперечило б йому.
-  const fields = useMemo(
-    () =>
-      chosen.fields?.filter(
-        ({ column }) => !isNarrowed(props.where, column.name)
-      ),
-    [chosen.fields, props.where]
-  )
   const reasonId = useId()
   // Доки вибір читається, колонок не показуємо: вони перескочили б.
   const columns = chosen.columns ?? NO_COLUMNS
@@ -904,7 +896,9 @@ function ListScreen(
         edit: chosen.edit,
         look: chosen.look,
         problem: chosen.problem,
-        fields,
+        fields: chosen.fields,
+        // Поле, яке вже звузило місце списку, лише суперечило б йому.
+        isFixed: ({ name }) => isNarrowed(props.where, name),
         name: objectTitle,
         reasonId,
         onFitColumns: () => fit.current?.(),

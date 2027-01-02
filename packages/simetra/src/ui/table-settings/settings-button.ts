@@ -261,6 +261,9 @@ function TableWindow(
       content: createElement(FilterSection, {
         ...{ columns: filter.columns, known: filter.known },
         ...{ titleOf: filter.titleOf, rowScope: filter.rowScope },
+        ...{ fields: filter.fields, allFields: filter.allFields },
+        mayHaveField: filter.mayHaveField,
+        screen: edit?.screen && { ...edit.screen, save: edit.save },
         ...{ live, area, hasHeader },
       }),
       about: null,

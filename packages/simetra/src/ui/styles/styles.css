@@ -5263,7 +5263,8 @@
     width: calc(var(--spacing) * 33);
   }
 
-  .simetra-filter-card__head > .simetra-button {
+  .simetra-filter-card__head > .simetra-button,
+  .simetra-filter-card__place > .simetra-button {
     flex: none;
     justify-content: center;
     width: calc(var(--spacing) * 7);
@@ -5291,8 +5292,27 @@
 
   /* Порожній регіон відмови стоїть для диктора, а проміжок сітки над ним лишається:
      знімаємо його з відступу, бо від'ємного поля рядок сітки не меншає */
-  .simetra-filter-card:has(> .simetra-field__error:empty) {
+  .simetra-filter-card:has(> .simetra-field__error:empty:last-child) {
     padding-bottom: var(--spacing);
+  }
+
+  .simetra-filter-card__screen {
+    display: grid;
+    gap: calc(var(--spacing) * 1.5);
+  }
+
+  .simetra-field__error:empty + .simetra-filter-card__screen {
+    margin-top: calc(var(--spacing) * -2);
+  }
+
+  .simetra-filter-card__place {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 1.5);
+  }
+
+  .simetra-filter-card__place > .simetra-settings__check {
+    flex: 1;
   }
 
   /* Межа в картці — слово умови, а не стовпець чисел */
@@ -5306,6 +5326,7 @@
       height: calc(var(--spacing) * 7);
     }
 
+    .simetra-filter-card__screen .simetra-input,
     .simetra-filter-card__value :is(.simetra-input, .simetra-select) {
       height: var(--spacing-control-md);
     }
@@ -5352,7 +5373,8 @@
     }
 
     .simetra-table-settings__row > .simetra-button,
-    .simetra-filter-card__head > .simetra-button {
+    .simetra-filter-card__head > .simetra-button,
+    .simetra-filter-card__place > .simetra-button {
       width: var(--spacing-control-md);
       height: var(--spacing-control-md);
     }

@@ -47,6 +47,10 @@ export interface FilterOfTable {
   entry?: string | undefined
   /** The fields over the table: each has its line, with a condition or without. */
   fields?: readonly ScreenField[] | undefined
+  /** Also the chosen fields this place does not show: a change keeps them. */
+  allFields?: readonly ScreenField[] | undefined
+  /** The place leaves the column a field over the table. */
+  mayHaveField?: ((this: void, column: FieldColumn) => boolean) | undefined
 }
 
 /** One condition as the person sees it; in force — only what is judged good. */
@@ -75,7 +79,10 @@ export interface ConditionLine {
 export interface LiveConditions {
   lines: readonly ConditionLine[]
   add(this: void, column: FieldColumn): void
+  /** Takes the condition away; the line of a field over the table stays empty. */
   remove(this: void, name: string): void
+  /** Takes the condition away with its line: the field goes too. */
+  drop(this: void, name: string): void
   setKind(this: void, name: string, kind: ConditionKind): void
   change(this: void, name: string, part: Partial<ConditionDraft>): void
   onRefused(
@@ -461,6 +468,10 @@ export function useLiveConditions(
           line.name === name ? emptied(line) : [line]
         )
       )
+      sendBy(name, name)
+    },
+    drop(name) {
+      write(now.current.filter((line) => line.name !== name))
       sendBy(name, name)
     },
     setKind(name, kind) {

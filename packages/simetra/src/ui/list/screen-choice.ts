@@ -154,8 +154,9 @@ export const withoutScreen: Change = (latest) => ({
   screen: undefined,
 })
 
-/** Назва, яку прийме схема: за хибну вона відмовила б усьому тілу. */
-const titleLine = (text: string): string =>
+/** The title as the schema takes it: one line within the limit, no outer spaces. */
+// За хибну назву схема відмовила б усьому тілу.
+export const titleLine = (text: string): string =>
   text
     .replace(/[\n\r\u2028\u2029]+/g, " ")
     .trim()

@@ -1,7 +1,11 @@
 import { act, fireEvent, render } from "@testing-library/react"
-import { createElement, useRef } from "react"
+import { createElement, useMemo, useRef, useState } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { CatalogEntryAttribute, ConditionKind } from "simetra/model"
+import type {
+  CatalogEntryAttribute,
+  ConditionKind,
+  DocumentBody,
+} from "simetra/model"
 import { vi } from "vitest"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
@@ -25,9 +29,11 @@ import type { FieldColumn } from "../../fields"
 import { TYPING_PAUSE_MS } from "../../fields/ref-field"
 import { readListAddress, type ListSearch } from "../../list/list-address"
 import { ListBar, useListAddress } from "../../list/list-bar"
-import type { ListChoice } from "../../list/list-choice"
+import { useListChoice, type ListChoice } from "../../list/list-choice"
 import type { ScreenField } from "../../list/screen-choice"
 import { LIST_LOOK } from "../../list/table-look"
+import type { ChosenDocumentChoice } from "../../settings/chosen-document"
+import { EPOCH } from "../../settings/__tests__/port.support"
 import { SettingsPlace } from "../settings-place"
 
 const column = (
@@ -35,7 +41,10 @@ const column = (
   overrides: Partial<CatalogEntryAttribute>
 ): FieldColumn => ({
   name,
-  attribute: catalogEntryAttribute({ name, column: name, ...overrides }),
+  attribute: catalogEntryAttribute({
+    ...{ name, column: name, id: name },
+    ...overrides,
+  }),
 })
 const status = (name: string) => ({
   ...{ name, label: name.toLowerCase() },
@@ -72,6 +81,41 @@ interface BarProps {
   /** The table keeps a choice: the window has every section. */
   hasChoice: boolean
   fields: readonly ScreenField[] | undefined
+  /** Instead of the two above: the choice a person has kept, and what is written. */
+  kept?: { first: object | undefined; written: unknown[] } | undefined
+  /** The place of the list has given this column its value. */
+  fixed?: string | undefined
+}
+
+type Body = DocumentBody<"listVariant">
+const OFFERED = { available, usual: available }
+
+/** The bar over a real choice; its store answers at once. */
+function KeptBar(props: BarProps) {
+  const { first, written } = props.kept!
+  const [{ body, version }, setRead] = useState({
+    ...{ body: first as Body | undefined, version: 1 },
+  })
+  const choice = useMemo<ChosenDocumentChoice<"listVariant">>(() => {
+    const write = async (next: Body | undefined) => {
+      written.push(next)
+      setRead({ body: next, version: version + 1 })
+      return { ok: true } as const
+    }
+    return {
+      ...{ available: true, object: `${entry.kind}.${entry.name}` },
+      current:
+        body === undefined
+          ? { state: "none" }
+          : {
+              ...{ state: "ready", id: "choice", body },
+              base: { version, versionEpoch: EPOCH, bodySeen: true },
+            },
+      ...{ set: write, clear: () => write(undefined) },
+    }
+  }, [body, version, written])
+  const { edit, fields } = useListChoice(OFFERED, choice)
+  return createElement(Bar, { ...props, fields, edit })
 }
 
 /** The rows a reference of the table may name: «Acme» and «Bolt & Co». */
@@ -95,7 +139,8 @@ const EDIT: NonNullable<ListChoice["edit"]> = {
 }
 
 /** The bar of a table over its own address, as the list and the register have it. */
-function Bar({ id, most, hasChoice, fields, ...props }: BarProps) {
+function Bar(all: BarProps & { edit?: ListChoice["edit"] }) {
+  const { id, most, hasChoice, fields, fixed, ...props } = all
   const grid = useRef<HTMLDivElement | null>(null)
   const read = (search: ListSearch) => {
     const address = readListAddress(known, search, { timezone: "UTC" })
@@ -122,7 +167,8 @@ function Bar({ id, most, hasChoice, fields, ...props }: BarProps) {
       order: [],
       rowScope: null,
       store: `${entry.kind}.${entry.name}`,
-      edit: hasChoice ? EDIT : undefined,
+      edit: hasChoice ? (props.edit ?? EDIT) : undefined,
+      isFixed: ({ name }) => name === fixed,
       look: LIST_LOOK,
       ...{ problem: undefined, fields },
       name: "Tasks",
@@ -150,6 +196,9 @@ export async function opened(
     hasChoice?: boolean
     /** The fields over the table; `null` — the choice is still being read. */
     fields?: readonly ScreenField[] | null
+    /** The fields and the choice are of this kept body; `null` — of none yet. */
+    kept?: object | null
+    fixed?: string
   } = {}
 ) {
   const fake = createFakeSource({ objects })
@@ -167,7 +216,12 @@ export async function opened(
   let shown = first
   let date: string | undefined
   let isThere = true
-  let hasChoice = options.hasChoice === true
+  const written: (Body | undefined)[] = []
+  const kept =
+    options.kept === undefined
+      ? undefined
+      : { first: options.kept ?? undefined, written }
+  let hasChoice = options.hasChoice === true || kept !== undefined
   let fields = options.fields === null ? undefined : (options.fields ?? [])
   const waiting: (() => void)[] = []
   const settle = () => {
@@ -195,7 +249,7 @@ export async function opened(
   }
   const bar = (id: string, search: object): BarProps => ({
     ...{ id, entry: date, most: options.most ?? 99, hasChoice },
-    fields,
+    ...{ fields, kept, fixed: options.fixed },
     ...(options.isOwn ? {} : { search, onSearch }),
   })
   const ui = () =>
@@ -208,7 +262,12 @@ export async function opened(
         createElement(
           SettingsPlace,
           null,
-          isThere ? createElement(Bar, bar("table", shown)) : null,
+          isThere
+            ? createElement(
+                kept === undefined ? Bar : KeptBar,
+                bar("table", shown)
+              )
+            : null,
           options.hasSecond ? createElement(Bar, bar("second", {})) : null
         )
       )
@@ -234,7 +293,7 @@ export async function opened(
       `[data-region="filter-fields"] [data-column="${name}"] input`
     )
   return {
-    ...{ runtime, fake, replaced, press, settings, card, mark, table },
+    ...{ runtime, fake, written, replaced, press, settings, card, mark, table },
     ...{ field, popup },
     /** The choice of the person gives other fields. */
     setFields: (next: readonly ScreenField[]) =>
