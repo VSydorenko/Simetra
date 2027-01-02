@@ -74,6 +74,28 @@ export function nullsFirstOf(entry: OrderBy[number]): boolean {
   )
 }
 
+/**
+ * Whether the index of the field does not give this order: the field may hold
+ * NULL, and `nulls` puts it on the other side than the default of the direction.
+ * The server then reads the page by the index in two passes, when the query
+ * names the key last in the direction of the field. An enumeration sorts by an
+ * expression and has no index to read by.
+ */
+export function nullsAgainstIndex(
+  entry: OrderBy[number],
+  attribute: {
+    readonly notNull?: boolean | undefined
+    readonly enumValues?: readonly unknown[] | undefined
+  }
+): boolean {
+  const { attribute: name, direction } = entry
+  return (
+    attribute.notNull !== true &&
+    attribute.enumValues === undefined &&
+    nullsFirstOf(entry) !== nullsFirstOf({ attribute: name, direction })
+  )
+}
+
 /** Терми порядку: колонки запиту й ключ останнім (його додає сервер, як `orderClause` T3). */
 function termsOf(
   orderBy: OrderBy,

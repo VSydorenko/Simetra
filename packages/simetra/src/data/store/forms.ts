@@ -7,6 +7,7 @@ import {
   filterFitsPages,
   filterWithinLimits,
   listField,
+  nullsAgainstIndex,
   READ_LIMIT_MAX,
   type CatalogEntry,
   type CatalogEntryAttribute,
@@ -227,6 +228,27 @@ export const listKind = (
   foreignOrder(index, entry, orderBy).size > 0 ? "window" : residency
 
 /**
+ * The order with the key last in the direction of its only field, when the
+ * server needs that to read the page by the index (`nullsAgainstIndex`): it
+ * appends the key ascending itself, and then sorts the whole list. Everything
+ * of the form sees the completed order, so rows with equal values stand alike in
+ * the query and on the client. Any other order stays as written; a field through
+ * references is not in `info`.
+ */
+function completedOrder(
+  orderBy: OrderBy,
+  info: FieldInfo,
+  keyName: string
+): OrderBy {
+  const [field, ...rest] = orderBy
+  if (field === undefined || rest.length > 0) return orderBy
+  const attribute = info.get(field.attribute)?.attribute
+  return attribute !== undefined && nullsAgainstIndex(field, attribute)
+    ? [field, { attribute: keyName, direction: field.direction }]
+    : orderBy
+}
+
+/**
  * Validates a view spec and gives its form. Every refusal comes here, before
  * any request: an unknown object or section, a bad `include` and a `kind`
  * outside the kinds of a view are a `DataError` of their code; a `full` filter
@@ -306,8 +328,16 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
       // Усі відмови — тут, до запиту (`client-data.md` «Сесія й рантайм», «Предикати»; «Публічний API читання», «Вікно `useRows`»).
       const where =
         spec.where === undefined ? undefined : plainOperands(spec.where)
-      const plain = where === spec.where ? spec : { ...spec, where }
-      const orderBy = spec.orderBy ?? []
+      const orderBy = completedOrder(
+        spec.orderBy ?? [],
+        object.info,
+        entry.keyName
+      )
+      const plain = {
+        ...spec,
+        ...(where === undefined ? {} : { where }),
+        ...(spec.orderBy === undefined ? {} : { orderBy }),
+      }
       const test =
         plain.where === undefined
           ? all
