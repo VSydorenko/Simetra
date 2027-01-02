@@ -79,3 +79,58 @@ test("a filtered and sorted list survives a card and opens from its link", async
     await context.close()
   }
 })
+
+test("the filter in the settings: one «Back» takes all of it away, a label opens its condition", async ({
+  app,
+  browser,
+}) => {
+  const context = await contextWithCookie(browser, app, app.users.b.cookie)
+  try {
+    const page = await context.newPage()
+    await page.goto(`${app.origin}/clients`)
+    await page.waitForSelector("html[data-hydrated]")
+    const clean = page.url()
+    const settings = page.getByRole("dialog", { name: "Settings: Clients" })
+    const value = settings.getByRole("textbox", { name: "Description" })
+    const chip = page.locator('[data-filter="description"]')
+    const filter = () => new URL(page.url()).searchParams.get("filter")
+
+    await page.getByRole("button", { name: "Filter", exact: true }).click()
+    await expect(settings.getByRole("searchbox")).toBeFocused()
+    await settings.getByRole("checkbox", { name: "Description" }).check()
+    await value.fill("b-")
+    await expect(chip).toContainText("contains «b-»")
+    await value.pressSequentially("only", { delay: 300 })
+    await expect(chip).toContainText("contains «b-only»")
+    await expect(value).toBeFocused()
+    await page.goBack()
+    await expect(page).toHaveURL(clean)
+    await expect(chip).toHaveCount(0)
+    await expect(
+      settings.getByRole("checkbox", { name: "Description" })
+    ).not.toBeChecked()
+
+    // Закриття паузи не чекає
+    await settings.getByRole("checkbox", { name: "Description" }).check()
+    await value.fill("b-only")
+    await page.keyboard.press("Escape")
+    await expect(settings).toHaveCount(0)
+    await expect(chip).toContainText("contains «b-only»")
+
+    await chip.getByRole("button", { name: /contains/ }).click()
+    await expect(value).toBeFocused()
+    await expect(value).toHaveValue("b-only")
+    // Натиск рядка закриває вікно, а недослане лишається в адресі списку
+    await value.fill("b-onl")
+    await page
+      .locator("[data-row-key]")
+      .first()
+      .click({ position: { x: 40, y: 12 } })
+    await expect(page).toHaveURL(/\/clients\/[0-9a-f-]{36}$/)
+    await expect(settings).toHaveCount(0)
+    await page.goBack()
+    await expect.poll(filter).toContain('b-onl"')
+  } finally {
+    await context.close()
+  }
+})

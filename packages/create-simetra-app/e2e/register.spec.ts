@@ -87,14 +87,14 @@ test("from the menu to the prices in force and to the document of a movement", a
       await expect(rows(page).first()).toBeVisible()
 
       await page.getByRole("button", { name: "Filter", exact: true }).click()
-      const form = page.getByRole("dialog", { name: "Filter" })
-      await form.getByRole("combobox", { name: "Field" }).click()
-      await page.getByRole("option", { name: "Product", exact: true }).click()
+      const form = page.getByRole("dialog", { name: /^Settings: / })
+      await form.getByRole("checkbox", { name: "Product", exact: true }).check()
       await form
-        .getByRole("combobox", { name: "Product" })
+        .getByRole("combobox", { name: "Product", exact: true })
         .fill(`Priced ${tag}`)
       await page.getByRole("option", { name: `Priced ${tag}` }).click()
-      await form.getByRole("button", { name: "Apply" }).click()
+      await expect(page).toHaveURL(new RegExp(product))
+      await form.getByRole("button", { name: "Done" }).click()
       await expect(rows(page)).toHaveCount(2)
       // Новіша ціна згори
       await expect(rows(page).first()).toContainText("20.00")
@@ -201,6 +201,20 @@ test("the card of a product shows its own prices, which one is in force, and tak
           )
         )
       expect(beyond).toBeLessThanOrEqual(0)
+
+      // Колонок тут не вибирають, а вікно відбору те саме
+      if (width === 1280) {
+        await prices.getByRole("button", { name: "Filter" }).click()
+        const filter = page.getByRole("dialog", { name: /^Settings: / })
+        await expect(filter.getByRole("tab")).toHaveCount(0)
+        await filter.getByRole("checkbox", { name: "Price" }).check()
+        await filter.getByLabel("From", { exact: true }).fill("15")
+        await expect(prices.locator("[data-row-key]")).toHaveCount(2)
+        await filter.getByRole("button", { name: "Reset filter" }).click()
+        await expect(prices.locator("[data-row-key]")).toHaveCount(3)
+        await page.keyboard.press("Escape")
+        await expect(filter).toHaveCount(0)
+      }
 
       // Нова ціна — цього товару: його видно, а вибрати інший нічим
       const form = page.locator("[data-region=record]")
