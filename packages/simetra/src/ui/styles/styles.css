@@ -4963,9 +4963,13 @@
     padding: 0;
   }
 
-  /* Назву поля вже каже картка; межі діапазону називають себе самі */
-  .simetra-filter-card__value:not([data-kind="range"])
-    > :is(.simetra-field, .simetra-condition__items > .simetra-field)
+  /* Назву поля вже каже картка, «від» і «до» — підказка в полі */
+  .simetra-filter-card__value
+    > :is(
+      .simetra-field,
+      .simetra-condition__items > .simetra-field,
+      .simetra-condition__range > .simetra-field
+    )
     > .simetra-field__label,
   .simetra-filter-card__value
     > .simetra-period
@@ -4978,7 +4982,8 @@
     white-space: nowrap;
   }
 
-  .simetra-filter-card__value > .simetra-condition__items {
+  .simetra-filter-card__value
+    > :is(.simetra-condition__items, .simetra-condition__range) {
     gap: calc(var(--spacing) * 2);
   }
 

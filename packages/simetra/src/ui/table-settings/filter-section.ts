@@ -168,12 +168,12 @@ export function FilterSection(
             "div",
             {
               className: "simetra-filter-card__value",
-              "data-kind": kind,
             },
             createElement(ConditionValue, {
               // «Одне з» і «крім» — ті самі поля: набране в пошуку лишається.
               key: hasItems(kind) ? "items" : kind,
               ...{ column, title, kind, draft, refused, rowScope },
+              hinted: true,
               change: (part) => live.change(name, part),
               onRefused: (editor, error) => live.onRefused(name, editor, error),
               onReady: (ready) => live.onReady(name, ready),

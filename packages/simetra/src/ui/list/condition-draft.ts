@@ -196,6 +196,8 @@ export function ConditionValue(props: {
   refused: ReadonlyMap<string, CommandError>
   onRefused(editor: string, error?: CommandError): void
   onReady(ready: boolean): void
+  /** The names of the inputs stand inside them, and the labels are not seen. */
+  hinted?: boolean
 }): ReactNode {
   const { column, title, kind, draft, rowScope, change } = props
   const { message } = useTexts()
@@ -204,7 +206,8 @@ export function ConditionValue(props: {
   const editor = (
     label: string,
     value: unknown,
-    onChange: (value: unknown) => void
+    onChange: (value: unknown) => void,
+    hint?: MessageKey
   ) =>
     createElement(Field, {
       key: label,
@@ -217,6 +220,7 @@ export function ConditionValue(props: {
           value,
           rowScope,
           condition: true,
+          hint: props.hinted && hint !== undefined ? message(hint) : undefined,
           "aria-invalid": props.refused.has(label) || undefined,
           onChange: (next, error) => {
             props.onRefused(label, error)
@@ -263,10 +267,15 @@ export function ConditionValue(props: {
               )
             )
           ),
-      editor(title, null, (item) => {
-        if (item !== null && !draft.items.includes(item))
-          change({ items: [...draft.items, item] })
-      })
+      editor(
+        title,
+        null,
+        (item) => {
+          if (item !== null && !draft.items.includes(item))
+            change({ items: [...draft.items, item] })
+        },
+        "filter.addValue"
+      )
     )
   }
   if (kind === "range") {
@@ -285,10 +294,18 @@ export function ConditionValue(props: {
       : createElement(
           "div",
           { className: "simetra-condition__range" },
-          editor(message("period.start"), draft.from, (from) =>
-            change({ from })
+          editor(
+            message("period.start"),
+            draft.from,
+            (from) => change({ from }),
+            "filter.fromHint"
           ),
-          editor(message("period.end"), draft.to, (to) => change({ to }))
+          editor(
+            message("period.end"),
+            draft.to,
+            (to) => change({ to }),
+            "filter.toHint"
+          )
         )
   }
   if (fieldKind(attribute) === "boolean") {

@@ -332,6 +332,21 @@ describe("the address has changed beside the window", () => {
 })
 
 describe("the window", () => {
+  it("the bounds of a range say their names inside, and a reader hears them", async () => {
+    const o = await start({ filter: { amount: { from: "10" } } })
+    await o.open()
+    const bounds = [
+      ...o
+        .card("amount")!
+        .querySelectorAll<HTMLInputElement>("input:not([aria-hidden])"),
+    ]
+    expect(bounds.map((one) => one.placeholder)).toEqual(["from", "to"])
+    expect(bounds.map((one) => one.labels?.[0]?.textContent)).toEqual([
+      en["period.start"],
+      en["period.end"],
+    ])
+  })
+
   it("the section stands between the others and counts what is in force", async () => {
     const o = await start({
       hasChoice: true,

@@ -240,6 +240,8 @@ type HostEditorProps = Omit<FieldEditorProps, "target"> & {
   name?: string
   /** The value is a condition, never written: no bounds and no hint of a write. */
   condition?: boolean
+  /** What an empty input says; a date keeps the hint of its form. */
+  hint?: string | undefined
 }
 
 /**
@@ -431,6 +433,7 @@ export function HostFieldEditor({
   target,
   name = attribute.name,
   condition = false,
+  hint: ownHint,
   ...control
 }: HostEditorProps): ReactNode {
   const { message } = useTexts()
@@ -484,7 +487,7 @@ export function HostFieldEditor({
   const hint =
     attribute.autonumber === true && !condition
       ? message("field.autonumber")
-      : undefined
+      : ownHint
   switch (kind) {
     case "object":
       return createElement(RefField, {
@@ -499,6 +502,7 @@ export function HostFieldEditor({
         rowScope,
         record,
         target,
+        hint,
         // Сама ціль тут не читається: назву знає лише хост, який її дав.
         shown:
           target === undefined || target === null
@@ -529,7 +533,7 @@ export function HostFieldEditor({
           tone: v.tone,
         })),
         value: text === "" ? null : text,
-        emptyLabel: message("value.notSelected"),
+        emptyLabel: hint ?? message("value.notSelected"),
         onChange: (next) => emit(next, true),
       })
     case "date":

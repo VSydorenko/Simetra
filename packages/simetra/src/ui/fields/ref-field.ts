@@ -73,6 +73,8 @@ export interface RefFieldProps extends FieldControl {
   target?: HostTarget
   /** The name of the control in a form; the attribute name without it. */
   name?: string
+  /** What the empty input says. */
+  hint?: string | undefined
   /** What stands in place of the field when the target cannot be picked. */
   shown: ReactNode
 }
@@ -95,6 +97,7 @@ function RefPicker({
   record,
   target,
   name = attribute.name,
+  hint,
   ...control
 }: Omit<RefFieldProps, "shown"> & { entry: CatalogEntry }): ReactElement {
   const { key, title, isWords, right } = useRefLabel(
@@ -156,7 +159,7 @@ function RefPicker({
     disabled,
     value: key,
     text: typed ?? label,
-    placeholder: typed === null && words !== "" ? words : undefined,
+    placeholder: typed === null && words !== "" ? words : hint,
     open,
     onOpenChange: (next, by) => {
       // Фокус пішов у вікно цього ж поля: набране чекає на його відповідь.
