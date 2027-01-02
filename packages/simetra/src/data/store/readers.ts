@@ -11,8 +11,8 @@ import {
   forgetRows,
   heldCells,
   placeOf,
-  startRead,
   takeCells,
+  type AnsweredCells,
   type RowCells,
   type ViewCell,
 } from "./cells"
@@ -225,8 +225,6 @@ export interface ReaderTarget extends IncludeOwner {
    * composition (`cells.ts`); empty when the order has none.
    */
   readonly cells: Map<Key, ViewCell>
-  /** The reads that may bring {@link cells}, counted at their start. */
-  cellReads: number
   /**
    * The row each key was last asked for its cells by, as `askedRow` names
    * it: an answer that brought none is not asked for again until the row
@@ -239,10 +237,10 @@ export interface ReaderTarget extends IncludeOwner {
    */
   rereadRows: ReadonlyMap<Key, string | undefined>
   /**
-   * The number ({@link cellReads}) of the read of missing cells in flight, one
-   * per view. Whoever clears it makes its answer write nothing.
+   * The token of the read of missing cells in flight, one per view. Whoever
+   * clears it makes its answer write nothing.
    */
-  cellsFlight: number | undefined
+  cellsFlight: object | undefined
   /**
    * The directions whose page waits for cells: no shown row could be its
    * cursor, or the page in flight went with a lost right. Asked again once the
@@ -378,7 +376,7 @@ export function recordPlacement(
       : placeOf(
           s.form,
           values,
-          by === undefined ? heldCells(s, key) : cells?.get(by)
+          by === undefined ? heldCells(s, key) : cells?.get(by)?.cells
         )
   if (
     e === undefined ||
@@ -844,7 +842,6 @@ async function readFull(
         rows: kept,
         // Порядок через посилання має лише вікно.
         cells: NO_CELLS,
-        read: startRead(s),
         included,
         position: "replace",
         lower: () => ({ kind: "start" }),
@@ -901,8 +898,6 @@ const NO_CELLS: RowCells = new Map()
 interface PageWrite {
   readonly rows: readonly ServerRow[]
   readonly cells: RowCells
-  /** See {@link startRead}. */
-  readonly read: number
   readonly included: Included
   readonly position: "replace" | "append" | "prepend"
   /** The lower bound of the page, from its first row that joins the window. */
@@ -930,7 +925,7 @@ function writePage(
   seatPage(ctx, scope, s, page)
   for (const [i, row] of page.rows.entries())
     if (s.layoutSet.has(row.key))
-      takeCells(s, row, puts[i]!, page.cells.get(row), page.read, ctx.defects)
+      takeCells(s, row, puts[i]!, page.cells.get(row), ctx.defects)
   // Новий ланцюжок міг відпустити ключі старого.
   for (const key of [...s.cells.keys(), ...s.cellsAsked.keys()])
     if (!s.layoutSet.has(key)) forgetRow(s, key)
@@ -1087,7 +1082,6 @@ async function readWindowFirst(
   readEpoch: number,
   token: GenerationToken
 ): Promise<Write> {
-  const read = startRead(s)
   const fetched = await fetchPage(
     ctx.source,
     s.form,
@@ -1110,7 +1104,6 @@ async function readWindowFirst(
     writePage(ctx, scope, s, {
       rows: fetched.rows,
       cells: fetched.cells,
-      read,
       included,
       position: "replace",
       lower: () => ({ kind: "start" }),
@@ -1148,10 +1141,9 @@ export async function readWindowMore(
       token,
       form.pageSize
     )
-  const read = startRead(s)
   let from = cursor
   let rows: ServerRow[] = []
-  const cells = new Map<ServerRow, ReadCells>()
+  const cells = new Map<ServerRow, AnsweredCells>()
   const take = (page: FetchedPage) => {
     rows =
       direction === "after" ? [...rows, ...page.rows] : [...page.rows, ...rows]
@@ -1193,7 +1185,6 @@ export async function readWindowMore(
     writePage(ctx, scope, s, {
       rows,
       cells,
-      read,
       included,
       position: direction === "after" ? "append" : "prepend",
       lower: (first) =>

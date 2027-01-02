@@ -5,10 +5,12 @@ import { requireConfirmation } from "../readers"
 import type { CoreSnapshot, ViewHandle, ViewSpec } from "../types"
 import { S, isKeys, isPage, key, keysIn, settle, watch } from "./core-support"
 import {
+  CLIENT,
   DEAL,
   addClient,
   addDeal,
   byClient,
+  clientKey,
   dealSetup,
   isCellsRead,
   roadSetup,
@@ -172,7 +174,41 @@ describe("the re-read of a list ordered through references", () => {
     expect(h.inspect.violations()).toEqual([])
   })
 
-  it("a page without its bound parts its neighbours: a new row of the next one is seen", async () => {
+  it("its last statement is newer than a read sent before it: the late answer of that one brings no older name", async () => {
+    const h = dealSetup()
+    seed(h, 400)
+    const { handle } = await shown(h, 100, 3)
+    h.fake.hold = (read) => isPage(read) || isCellsRead(read)
+    void h.core.revalidate(DEAL, { visibleOnly: true })
+    await settle()
+    // Рядок останньої сторінки змінився, тож його клітинку читають поруч, ще зі
+    // старою назвою.
+    h.fake.edit(DEAL, key(250), { title: "new" })
+    const other = h.core.view({ kind: "keys", object: DEAL, keys: [key(250)] })
+    watch(other)
+    await settle()
+    other.refresh()
+    await settle()
+    expect(h.fake.pending.map(isCellsRead)).toEqual([false, true])
+    const before = h.fake.clock
+    const renamed = `c${padded(2501)}`
+    h.fake.edit(CLIENT, clientKey(250), { name: renamed })
+    for (const limit of [200, 100]) {
+      const part = h.fake.take(isPage)
+      expect(limitOf(part)).toBe(limit)
+      part.answer()
+      await settle()
+    }
+    const name = () =>
+      handle.getSnapshot().cells!.get(key(250))!.values["client.name"]
+    expect(name()).toBe(renamed)
+    h.fake.take().answer(before)
+    await settle()
+    expect(h.fake.pending).toEqual([])
+    expect(name()).toBe(renamed)
+  })
+
+  it("a page without its bound is read on from the one before it: a new row of the next one is seen", async () => {
     const h = dealSetup()
     seed(h, 8)
     const { handle } = await shown(h, 2, 3)
@@ -283,7 +319,7 @@ describe("what is left of a re-read nobody waits for", () => {
       addClient(h.fake, n, { org: T, name: `c${padded(n * 10)}` })
       addDeal(h.fake, n, n)
     }
-    const { handle } = await shown(h, 100, 4)
+    const { handle } = await shown(h, 100, 3)
     h.road.stops = () => true
     const before = h.fake.log.length
     void h.core.revalidate(DEAL, { visibleOnly: true })
@@ -305,7 +341,7 @@ describe("what is left of a re-read nobody waits for", () => {
     h.road.stops = undefined
     for (const go of h.road.waiting) go()
     await settle()
-    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 400))
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 300))
     expect(JSON.stringify([...subsetOf(h, 100).cells])).not.toContain('"c0')
   })
 })

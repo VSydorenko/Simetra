@@ -83,7 +83,6 @@ const FIELDS = {
       "paging",
       "placement",
       "cells",
-      "cellReads",
       "cellsAsked",
       "rereadRows",
       "cellsFlight",

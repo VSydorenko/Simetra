@@ -6,8 +6,8 @@ import {
   askedRow,
   forgetRow,
   placeOf,
-  startRead,
   takeCells,
+  type AnsweredCells,
   type RowCells,
 } from "./cells"
 import { dropForeignValues, isWholePlace, restorePlaces } from "./cells-loss"
@@ -818,7 +818,7 @@ function loadedEdge(
     const place =
       row === undefined
         ? undefined
-        : placeOf(s.form, row.values, cells?.get(row))
+        : placeOf(s.form, row.values, cells?.get(row)?.cells)
     // Рядок сервера, не видимі значення: зміну могло вже принести інше читання.
     if (
       by !== undefined &&
@@ -949,7 +949,6 @@ async function readWindowAgain(
   const { form } = s
   const o = form.object
   const start = s.window!
-  const read = startRead(s)
   const chain = start.chain
   // Вікно без сторінок (фільтр нічого не знайшов) теж читає початок порядку:
   // перший рядок там — новий.
@@ -1050,7 +1049,7 @@ async function readWindowAgain(
     }
     let fresh = false
     const putShown = (row: ServerRow) =>
-      putWithCells(ctx, scope, s, row, startEpoch, cells, read)
+      putWithCells(ctx, scope, s, row, startEpoch, cells)
     for (const row of got.values()) {
       if (s.owned.has(row.key)) putShown(row)
       else if (!beyond.has(row.key) && isNew(ctx, o, row, startEpoch))
@@ -1074,9 +1073,10 @@ async function readWindowAgain(
 }
 
 /** The order of a read by keys that brings the cells of the view into `cells`. */
-const cellsOrder = (s: Subset, cells: Map<ServerRow, ReadCells>) => ({
+const cellsOrder = (s: Subset, cells: Map<ServerRow, AnsweredCells>) => ({
   by: (s.form.spec as Extract<ViewSpec, { kind: "window" }>).orderBy!,
-  take: (row: ServerRow, one: ReadCells) => void cells.set(row, one),
+  take: (row: ServerRow, one: ReadCells, request: number) =>
+    void cells.set(row, { cells: one, request }),
 })
 
 /** Writes a row of the composition and the cells that came beside it. */
@@ -1086,12 +1086,11 @@ function putWithCells(
   s: Subset,
   row: ServerRow,
   readEpoch: number,
-  cells: RowCells,
-  read: number
+  cells: RowCells
 ) {
   const put = ctx.ops.put(scope, s.form.object, row, readEpoch, false)
   if (s.layoutSet.has(row.key))
-    takeCells(s, row, put, cells.get(row), read, ctx.defects)
+    takeCells(s, row, put, cells.get(row), ctx.defects)
 }
 
 /**
@@ -1150,12 +1149,12 @@ export function catchUp(ctx: WriterContext, s: Subset): void {
     "K5"
   )
   if (!isPermit(admitted)) return
-  const number = startRead(s)
-  s.cellsFlight = number
+  const mark = {}
+  s.cellsFlight = mark
   for (const key of keys) s.cellsAsked.set(key, askedRow(o.rows.get(key)!))
   const flight = admitted.flight({
     kind: "keys",
-    token: session.childToken(() => s.alive && s.cellsFlight === number),
+    token: session.childToken(() => s.alive && s.cellsFlight === mark),
   })
   const epoch = required(flight.epoch, "its start epoch")
   const settle = (entry: { read: GatedRead } | { failure: Failure }) => {
@@ -1183,9 +1182,9 @@ export function catchUp(ctx: WriterContext, s: Subset): void {
         },
       }
     )
-    if (s.cellsFlight === number) s.cellsFlight = undefined
+    if (s.cellsFlight === mark) s.cellsFlight = undefined
   }
-  void readGated(ctx, (c) => readCells(c, s, keys, epoch, number), flight).then(
+  void readGated(ctx, (c) => readCells(c, s, keys, epoch), flight).then(
     (read) => settle({ read }),
     (error: unknown) => settle({ failure: { error } })
   )
@@ -1199,11 +1198,10 @@ async function readCells(
   ctx: BoundWriter,
   s: Subset,
   keys: readonly Key[],
-  startEpoch: number,
-  read: number
+  startEpoch: number
 ): Promise<Write> {
   const o = s.form.object
-  const cells = new Map<ServerRow, ReadCells>()
+  const cells = new Map<ServerRow, AnsweredCells>()
   const rows = await readKeys(ctx.source, o.entry, keys, {
     keysPerRequest: ctx.limits.keysPerRequest,
     known: listKnown(s),
@@ -1213,7 +1211,7 @@ async function readCells(
     const got = new Set(rows.map((row) => row.key))
     for (const row of rows)
       if (s.owned.has(row.key))
-        putWithCells(ctx, scope, s, row, startEpoch, cells, read)
+        putWithCells(ctx, scope, s, row, startEpoch, cells)
     for (const key of keys)
       if (!got.has(key) && s.owned.has(key))
         ctx.ops.remove(scope, o, key, startEpoch)

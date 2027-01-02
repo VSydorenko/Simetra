@@ -26,31 +26,38 @@ export interface ViewCell {
   /** The version and its epoch of the row the cells came beside. */
   readonly version: number
   readonly versionEpoch: string | null
-  /** The number of the read among those of the view ({@link startRead}). */
-  readonly read: number
+  /** See {@link AnsweredCells.request}; 0 — a core snapshot, older than any. */
+  readonly request: number
 }
 
-/**
- * Numbers a read of the view at its start. Not the start epoch: that moves only
- * with a mark, so two neighbouring reads share it, and the late answer of the
- * older one would bring back the value the newer one replaced.
- */
-export const startRead = (s: Pick<ReaderTarget, "cellReads">): number =>
-  ++s.cellReads
+/** The cells beside a row of an answer. */
+export interface AnsweredCells {
+  readonly cells: ReadCells
+  /**
+   * The number of the request that brought them (`requestOf`), given when it
+   * left. Not the start epoch: that moves only with a mark, so neighbouring reads
+   * share it. And not a number of the whole read: it sends its statements one
+   * after another, another read may come between them, and an older name would
+   * then replace a newer one.
+   */
+  readonly request: number
+}
 
 /**
  * The cells of an answer by its row objects, not by key: an answer may carry a
  * key twice, and its first row decides the place.
  */
-export type RowCells = ReadonlyMap<ServerRow, ReadCells>
+export type RowCells = ReadonlyMap<ServerRow, AnsweredCells>
 
-/** Adds the cells of an answer, parallel to its `rows`. */
+/** Adds the cells of the answer of `request`, parallel to its `rows`. */
 export function pairCells(
-  into: Map<ServerRow, ReadCells>,
+  into: Map<ServerRow, AnsweredCells>,
   rows: readonly ServerRow[],
-  cells: readonly ReadCells[] | undefined
+  cells: readonly ReadCells[] | undefined,
+  request: number
 ): void {
-  for (const [i, one] of (cells ?? []).entries()) into.set(rows[i]!, one)
+  for (const [i, one] of (cells ?? []).entries())
+    into.set(rows[i]!, { cells: one, request })
 }
 
 /**
@@ -84,7 +91,7 @@ export function answeredPlace(
   row: ServerRow,
   cells: RowCells
 ): Values {
-  const place = placeOf(form, row.values, cells.get(row))
+  const place = placeOf(form, row.values, cells.get(row)?.cells)
   // Межа джерела тримає клітинку на кожен рядок: без неї курсор обірвав би список.
   if (place === undefined)
     throw new CommandFailure({ code: "command.internal" })
@@ -121,15 +128,15 @@ const sameCells = (a: ReadCells, b: ReadCells): boolean => {
 }
 
 /**
- * Holds `cells` for the row the store shows now, of its version and epoch. `read`
- * — see {@link startRead}; a core snapshot comes before every read. The revision
+ * Holds `cells` for the row the store shows now, of its version and epoch.
+ * `request` — see {@link ViewCell}. The revision
  * of the view moves with the settle of the read that brought them.
  */
 export function holdCells(
   s: ReaderTarget,
   key: Key,
   cells: ReadCells,
-  read = 0
+  request = 0
 ): void {
   const e = s.form.object.rows.get(key)
   if (e === undefined || visibleRow(e) === undefined) return
@@ -142,37 +149,36 @@ export function holdCells(
       : Object.freeze({ ...cells, values: frozenValues({ ...cells.values }) }),
     version: e.version,
     versionEpoch: heldEpoch(e.versionEpoch),
-    read,
+    request,
   })
 }
 
 /**
  * Takes the cells that came with `row`, in the same `commit` as its `put`: only
  * of a row the store took and holds in this version, and never over the cells of
- * a later read.
+ * a later request.
  */
 export function takeCells(
   s: ReaderTarget,
   row: ServerRow,
   put: PutResult,
-  cells: ReadCells | undefined,
-  read: number,
+  answered: AnsweredCells | undefined,
   defects: Defects
 ): void {
-  if (cells === undefined) return
+  if (answered === undefined) return
   // `lower-version` рядок пише, `null-epoch-mark` — ні.
   const isWritten =
     put.result === "written" ||
     (put.result === "stale" && put.reason === "lower-version")
   if (!isWritten || s.form.object.rows.get(row.key)?.version !== row.version)
     return
-  // За читанням, не за версією: нова назва цілі версії рядка не міняє.
+  // За запитом, не за версією: нова назва цілі версії рядка не міняє.
   if (
-    (s.cells.get(row.key)?.read ?? 0) > read &&
+    (s.cells.get(row.key)?.request ?? 0) > answered.request &&
     !defects.has("older-read-wins")
   )
     return
-  holdCells(s, row.key, cells, read)
+  holdCells(s, row.key, answered.cells, answered.request)
 }
 
 /** The row an answer without its cells was asked for, for `ReaderTarget.cellsAsked`. */
