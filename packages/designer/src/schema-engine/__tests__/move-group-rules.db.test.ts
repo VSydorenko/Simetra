@@ -853,7 +853,7 @@ it("judges old rules of every kind against the desired state", async () => {
         "notNull goods.unused": "unclaimed",
         "notNull rates.code": "mayBeEmpty",
         "notNull rates.id": "replaced",
-        "notNull tariffs.code": "silent",
+        "notNull tariffs.code": "mayBeEmpty",
         "notNull tariffs.id": "replaced",
         "foreignKey goods.k_parent": "replaced",
         "foreignKey goods.k_twin": "actionChanged",

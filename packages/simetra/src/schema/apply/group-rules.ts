@@ -180,8 +180,7 @@ export interface WidenedColumn {
   now: string
 }
 
-export type SilentReason =
-  "listedPrimaryKey" | "outsideKeyStays" | "tableDropped"
+export type SilentReason = "outsideKeyStays" | "tableDropped"
 
 /**
  * Присуд про кожне старе правило: рівно один запис в одному з переліків `lost`,
@@ -197,9 +196,8 @@ export interface RuleFindings {
   inactive: RuleRef[]
   outsideKeys: OutsideKey[]
   /**
-   * Рядка не дають: `NOT NULL` колонки первинного ключа, що вже в `lost`; ключ
-   * з-поза межі без дії, якого перехід не торкається; ключ таблиці, яку видаляє
-   * той самий план.
+   * Рядка не дають: ключ з-поза межі без дії, якого перехід не торкається; ключ
+   * таблиці, яку видаляє той самий план.
    */
   silent: (RuleRef & { why: SilentReason })[]
   widened: WidenedColumn[]
@@ -265,23 +263,8 @@ export function judgeGroupRules(p: RuleJudgeInput): RuleFindings {
     content: contentConditions(p),
   }
   const judged = p.rules.flatMap((r) => judgeRule(c, r))
-  const listedKeys = new Set(
-    judged
-      .filter((j) => j.rule.kind === "primaryKey" && j.fate.in === "lost")
-      .map((j) => tableKey(j.rule.schema, j.rule.table))
-  )
   for (const s of c.sides.values())
-    judged.push(
-      ...s.old.columns.flatMap((column) =>
-        judgeColumn(
-          c,
-          s,
-          column,
-          s.table.key.includes(column.name) &&
-            listedKeys.has(tableKey(s.table.schema, s.table.from))
-        )
-      )
-    )
+    judged.push(...s.old.columns.flatMap((column) => judgeColumn(c, s, column)))
   return findingsOf(c, judged)
 }
 
@@ -474,12 +457,7 @@ function judgeRule(c: Court, r: GroupRule): Judged[] {
 }
 
 /** Правила самої колонки: `NOT NULL`, вираз, identity, ланки домену, енам. */
-function judgeColumn(
-  c: Court,
-  s: Sides,
-  column: CatalogColumn,
-  listedKey: boolean
-): Judged[] {
+function judgeColumn(c: Court, s: Sides, column: CatalogColumn): Judged[] {
   const { schema, from: table } = s.table
   const at = { schema, table, column: column.name }
   const unused = unclaimed(s, [column.name])
@@ -500,7 +478,7 @@ function judgeColumn(
       fate: unused ? UNCLAIMED : fate(held(), () => loss),
     })
 
-  if (column.notNull) {
+  if (column.notNull)
     add(
       { kind: "notNull", name: column.name },
       "NOT NULL",
@@ -509,10 +487,6 @@ function judgeColumn(
         (numberedOwner(c, s, column.name) !== undefined && "lineNumber"),
       { consequence: "mayBeEmpty" }
     )
-    const own = out[0]!
-    if (listedKey && own.fate.in === "lost")
-      own.fate = { in: "silent", why: "listedPrimaryKey" }
-  }
   const { generated, identity } = column
   if (generated !== undefined)
     add(

@@ -1274,8 +1274,8 @@ describe("a primary key", () => {
       "lost mayBeEmpty",
       w([unique("good", ["sku"])]),
     ],
-    // `NOT NULL` колонок ключа другого рядка не дає
-    ["no unique rule", "lost rowsMayRepeat", "silent", w([])],
+    // Ключ забороняв і повтори, і порожнє: це два рядки
+    ["no unique rule", "lost rowsMayRepeat", "lost mayBeEmpty", w([])],
     [
       "no unique rule, but a mandatory column",
       "lost rowsMayRepeat",
@@ -1286,7 +1286,6 @@ describe("a primary key", () => {
     const f = judge(world)
     expect(verdict(f, "primaryKey")).toBe(pk)
     expect(verdict(f, "notNull", "code")).toBe(notNull)
-    // Колонка поза ключем свій рядок має завжди
     expect(verdict(f, "notNull", "note")).toBe("lost mayBeEmpty")
   })
 })
