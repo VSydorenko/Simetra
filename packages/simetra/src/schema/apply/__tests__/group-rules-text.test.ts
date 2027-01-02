@@ -299,7 +299,7 @@ it.each<[string, UniqueExit, string]>([
       over: ["lot"],
       cause: { reason: "otherType", column: "lot" },
     },
-    'values of "lot" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: the attribute that takes "lot" has another type, where equal values differ.',
+    'values of "lot" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: the attribute that takes "lot" has another type, and the plan does not prove that equal values stay equal.',
   ],
   [
     "another function",

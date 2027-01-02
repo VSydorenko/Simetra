@@ -78,7 +78,7 @@ const allNamed = (columns: readonly string[]): string =>
 const CAUSES: Record<UniqueCause["reason"], (column: string) => string> = {
   computed: (column) => `no attribute takes ${column} as it is`,
   otherType: (column) =>
-    `the attribute that takes ${column} has another type, where equal values differ`,
+    `the attribute that takes ${column} has another type, and the plan does not prove that equal values stay equal`,
   function: () => "it is over an expression that a kind cannot declare",
   columns: () => "it is over several columns",
   nullsNotDistinct: () =>
