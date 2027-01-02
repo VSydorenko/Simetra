@@ -1,6 +1,7 @@
 import { SlidersHorizontal } from "lucide-react"
 import {
   createElement,
+  Fragment,
   useEffect,
   useId,
   useRef,
@@ -268,12 +269,34 @@ function TableWindow(
       }),
       about: null,
       actions: createElement(
-        Button,
-        {
-          ...{ variant: "ghost", "data-action": "reset-conditions" },
-          onClick: live.reset,
-        },
-        message("action.resetFilter")
+        Fragment,
+        null,
+        createElement(
+          Button,
+          {
+            ...{ variant: "ghost", "data-action": "reset-conditions" },
+            onClick: live.reset,
+          },
+          message("action.resetFilter")
+        ),
+        edit?.screen?.isChanged === true
+          ? createElement(
+              Button,
+              {
+                ...{ variant: "ghost", "data-action": "usual-fields" },
+                onClick() {
+                  // Кнопка зникає: міняти більше нічого.
+                  root.current
+                    ?.querySelector<HTMLElement>(
+                      '[data-action="reset-conditions"]'
+                    )
+                    ?.focus()
+                  edit.screen?.reset()
+                },
+              },
+              message("columns.usual")
+            )
+          : null
       ),
     })
   return createElement(SettingsWindow, {

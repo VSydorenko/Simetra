@@ -138,6 +138,8 @@ export interface ScreenEdit {
   setTitle(id: string, title: string): void
   /** Returns the declared fields, kinds and titles at once; the rest stays. */
   reset(): void
+  /** The person has chosen something of the fields: {@link reset} has what to do. */
+  readonly isChanged: boolean
 }
 
 /** What a person chose for a list: also the fields over it. */
@@ -534,6 +536,7 @@ export function useListChoice(
 
   // За змістом, як і колонки: зміна ширини чи вигляду полів не чіпає.
   const kept = state?.screen && JSON.stringify(state.screen)
+  const isChanged = screenBody(state?.screen) !== undefined
   const reading = state === undefined
   const fields = useMemo(
     () =>
@@ -554,8 +557,9 @@ export function useListChoice(
         setKind: (id, kind) => change(settingKind(id, kind), "now"),
         setTitle: (id, title) => change(settingTitle(id, title), "after-pause"),
         reset: () => change(withoutScreen, "now"),
+        isChanged,
       },
-    [change, offeredFields, now]
+    [change, offeredFields, now, isChanged]
   )
   const { edit: tableEdit } = table
   const edit = useMemo(

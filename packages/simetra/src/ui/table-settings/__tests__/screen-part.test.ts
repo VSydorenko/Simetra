@@ -56,6 +56,8 @@ const stored = async (o: Opened) => {
 }
 const type = (input: HTMLInputElement, value: string) =>
   act(async () => void fireEvent.change(input, { target: { value } }))
+const action = (o: Opened, name: string) =>
+  o.settings()!.querySelector<HTMLElement>(`[data-action="${name}"]`)
 const esc = async () => {
   act(pressEscape)
   await settleFocus()
@@ -248,6 +250,38 @@ describe("the title", () => {
   })
 })
 
+describe("«Restore defaults»", () => {
+  it("is there while something is chosen and takes only the fields", async () => {
+    const filter = { name: { contains: "bolt" } }
+    const o = await start(
+      { fields: ["name", "due"], titles: { name: "Words" } },
+      { filter }
+    )
+    action(o, "usual-fields")!.focus()
+    await o.press(action(o, "usual-fields")!)
+    expect(over(o)).toEqual([])
+    expect(o.latest()).toEqual(filter)
+    expect(o.filters()).toEqual([filter])
+    expect(action(o, "usual-fields")).toBeNull()
+    expect(focused()).toBe(action(o, "reset-conditions"))
+    await o.wait(1_000)
+    expect(o.written).toEqual([
+      { kind: "listVariant", format: 4, columns: ["name"] },
+    ])
+    // Назва пішла разом із вибором.
+    await o.press(part(o, "name", "on-screen")!)
+    expect(part(o, "name", "title")!.value).toBe("")
+  })
+
+  it("is not there for a person who has chosen columns only", async () => {
+    const o = await start(undefined, {
+      kept: { kind: "listVariant", format: 4, columns: ["name"] },
+    })
+    expect(action(o, "reset-conditions")).not.toBeNull()
+    expect(action(o, "usual-fields")).toBeNull()
+  })
+})
+
 it("nothing of it where the choice is not kept, and for a column only the address names", async () => {
   const filter = { name: { contains: "x" }, hidden: { contains: "y" } }
   const o = await start({ fields: ["name"] }, { filter })
@@ -257,4 +291,5 @@ it("nothing of it where the choice is not kept, and for a column only the addres
   expect(o.lines()).toEqual(["name", "hidden"])
   expect(part(o, "name", "on-screen")).toBeNull()
   expect(part(o, "name", "title")).toBeNull()
+  expect(action(o, "usual-fields")).toBeNull()
 })
