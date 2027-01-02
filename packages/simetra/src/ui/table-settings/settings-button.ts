@@ -118,9 +118,7 @@ export function useTableSettings(props: TableSettingsProps): TableSettings {
     ...{ edit, opened },
     finalFocus() {
       const { from } = opened.request
-      if (from?.isConnected !== true) return buttons()[0] ?? false
-      // Поле над таблицею знову з редактором: фокус стає в нього.
-      return from.querySelector<HTMLElement>("input, button") ?? from
+      return (from?.isConnected === true ? from : buttons()[0]) ?? false
     },
     isHidden: () => buttons()[0]?.closest("[hidden]") != null,
   }

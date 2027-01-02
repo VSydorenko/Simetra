@@ -37,6 +37,8 @@ const STATUS = field("status", "in")
 const DONE = field("done", "eq")
 const OWNERS = field("owner", "in")
 
+const OTHER_OWNER = OWNER.replace(/1$/, "2")
+
 const focused = () => document.activeElement as HTMLElement
 const esc = async () => {
   act(pressEscape)
@@ -221,9 +223,17 @@ describe("what is not finished", () => {
       await esc()
     }
     await stands()
+    await o.visit({ owner: { in: [OWNER, OTHER_OWNER] } })
+    await stands()
     await o.visit({})
     await stands()
     expect(o.latest()).toEqual({})
+    // У картці пошук починається заново, тож і причини вже немає.
+    await o.open()
+    expect(o.input("owner").value).toBe("")
+    await esc()
+    expect(reasonOf(o, "owner")).toBe("")
+    expect(o.field("owner").dataset.filled).toBeUndefined()
   })
 
   it("a day not finished in the card stays when another section and then the field is pressed", async () => {
@@ -423,6 +433,17 @@ describe("the kind of condition", () => {
     ).toEqual(["5.00", ""])
     expect(o.replaced).toEqual([])
   })
+})
+
+it("«Back» empties the card of a field and does not move it", async () => {
+  const o = await start({
+    fields: [NAME, DONE],
+    filter: { name: { contains: "bolt" }, done: { eq: true } },
+  })
+  await o.open()
+  await o.visit({ done: { eq: true } })
+  expect(o.lines()).toEqual(["name", "done"])
+  expect(o.input("name").value).toBe("")
 })
 
 it("the window closed: a card without a condition is gone, the one of a field stays", async () => {
