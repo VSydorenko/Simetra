@@ -19,7 +19,13 @@ import type { ChosenDocumentChoice } from "../settings/chosen-document"
 import type { ChosenState } from "../settings/chosen-document-rules"
 import type { SettingsError } from "../settings/documents"
 import { chosenColumns, showing, type OfferedColumns } from "./list-columns"
-import { LIST_LOOK, shownLook, type TableLook } from "./table-look"
+import {
+  LIST_LOOK,
+  chosenLook,
+  shownLook,
+  type LookChoice,
+  type TableLook,
+} from "./table-look"
 
 /** Why the choice cannot be changed now, and what a person can do about it. */
 export type ChoiceProblem =
@@ -97,6 +103,10 @@ export interface ListChoice {
         save(): void
         /** Returns the usual columns and widths at once; the look stays. */
         reset(): void
+        /** Sets the named fields of the look at once; the rest stay. */
+        setLook(look: LookChoice): void
+        /** Returns the usual look at once; the columns and widths stay. */
+        resetLook(): void
       }
     | undefined
 }
@@ -372,6 +382,15 @@ export function useTableChoice(
           keepInSession(NO_WIDTHS)
           change(({ look }) => (look ? { look } : {}), "now")
         },
+        setLook(look: LookChoice) {
+          change(
+            (latest) => ({ ...latest, look: { ...latest.look, ...look } }),
+            "now"
+          )
+        },
+        resetLook() {
+          change((latest) => ({ ...latest, look: undefined }), "now")
+        },
       },
     [change, offered, now, save, keepInSession]
   )
@@ -418,15 +437,17 @@ const wholeWidths = (widths: ColumnWidths): ColumnWidths =>
 export const tableBody = ({
   columns,
   widths,
-  look,
-}: TableChoice): TableChoice | undefined =>
-  columns === undefined && widths === undefined && look === undefined
+  look: kept,
+}: TableChoice): TableChoice | undefined => {
+  const look = chosenLook(kept)
+  return columns === undefined && widths === undefined && look === undefined
     ? undefined
     : {
         ...(columns && { columns }),
         ...(widths && { widths }),
         ...(look && { look }),
       }
+}
 
 const LIST_FORM: ChoiceForm<"listVariant", TableChoice> = {
   empty: {},

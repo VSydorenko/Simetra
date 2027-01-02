@@ -27,11 +27,26 @@ export const SECTION_LOOK: TableLook = {
   pinned: false,
 }
 
+/** What a person may choose of the look. */
+export type LookChoice = NonNullable<TableChoice["look"]>
+
+/** The fields that are chosen; `undefined` — none is. */
+// Поле зі значенням `undefined` у JSON зникає: без нього тут `look` пішов би на
+// сервер порожнім, і той відмовив би всьому тілу.
+export function chosenLook(
+  look: { readonly [K in keyof LookChoice]?: boolean | undefined } | undefined
+): LookChoice | undefined {
+  const fields = Object.entries(look ?? {}).filter(
+    ([, value]) => value !== undefined
+  )
+  return fields.length === 0 ? undefined : Object.fromEntries(fields)
+}
+
 /** The look of a table: what the person has not touched is usual. */
 export const shownLook = (
   usual: TableLook,
   chosen: TableChoice["look"]
-): TableLook => ({ ...usual, ...chosen })
+): TableLook => ({ ...usual, ...chosenLook(chosen) })
 
 /** The CSS variable with the width of the first column: as much is always covered. */
 export const PINNED = "--spacing-table-pinned"
