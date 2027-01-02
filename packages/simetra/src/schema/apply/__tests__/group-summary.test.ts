@@ -208,14 +208,13 @@ it("does not count a default from a sequence that a rule already names", () => {
   })
   const { removed } = summary(
     {
-      parts: ["title", "code", "legacy", "id"].map((column) =>
+      parts: ["title", "legacy", "id"].map((column) =>
         part("goods", "default", column, null, "nextval('s'::regclass)")
       ),
     },
     {},
     {
       lost: [{ ...ref("title"), definition: "", consequence: "notComputed" }],
-      replaced: [ref("code")],
       unclaimed: [ref("legacy")],
     }
   )

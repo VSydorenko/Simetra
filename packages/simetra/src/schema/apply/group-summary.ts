@@ -247,7 +247,6 @@ export function groupSummary(p: GroupSummaryInput): GroupSummary {
     widened,
     removed: removedParts(tables, live, desired, [
       ...p.findings.lost,
-      ...replaced,
       ...unclaimed,
     ]),
     deferred: tables.flatMap((t) =>

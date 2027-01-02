@@ -307,25 +307,6 @@ export function sameMeaning(
   )
 }
 
-export function renamedColumns(
-  node: unknown,
-  rename: (name: string) => string
-): unknown {
-  if (Array.isArray(node)) return node.map((n) => renamedColumns(n, rename))
-  if (typeof node !== "object" || node === null) return node
-  if ("ColumnRef" in node) {
-    const name = columnField(
-      (node.ColumnRef as { fields?: Node[] }).fields ?? []
-    )
-    return name === undefined
-      ? node
-      : { ColumnRef: { fields: [{ String: { sval: rename(name) } }] } }
-  }
-  return Object.fromEntries(
-    Object.entries(node).map(([k, v]) => [k, renamedColumns(v, rename)])
-  )
-}
-
 // Форма бажаного боку
 
 export const desiredObjects = (

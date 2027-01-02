@@ -2,7 +2,6 @@ import type { Node } from "libpg-query"
 import {
   callsNextval,
   findStyleFreeColumn,
-  withoutLocations,
   type SqlParser,
 } from "simetra/compiler"
 import {
@@ -55,7 +54,6 @@ import {
   walkColumns,
   columnsOf,
   sameMeaning,
-  renamedColumns,
   desiredObjects,
   desiredChecks,
   required,
@@ -199,7 +197,9 @@ export interface RuleFindings {
   outsideKeys: OutsideKey[]
   /**
    * Рядка не дають: ключ з-поза межі без дії, якого перехід не торкається; ключ
-   * таблиці, яку видаляє той самий план.
+   * таблиці, яку видаляє той самий план, — згоди просить її `DROP TABLE`. Перелік
+   * потрібен лише для «рівно один запис»: інакше такий ключ не відрізнити від
+   * забутого.
    */
   silent: (RuleRef & { why: SilentReason })[]
   widened: WidenedColumn[]
@@ -489,43 +489,28 @@ function judgeColumn(c: Court, s: Sides, column: CatalogColumn): Judged[] {
         (numberedOwner(c, s, column.name) !== undefined && "lineNumber"),
       { consequence: "mayBeEmpty" }
     )
+  // Обчислюваної колонки, identity й номера з послідовності вид не дає
+  const computed = (kind: RuleRef["kind"], definition: string) =>
+    add({ kind, name: column.name }, definition, () => false, {
+      consequence: "notComputed",
+    })
   const { generated, identity } = column
   if (generated !== undefined)
-    add(
-      { kind: "expression", name: column.name },
-      `GENERATED ALWAYS AS (${generated.expression}) STORED`,
-      () => heldExpression(c, s, column.name, generated.expression),
-      { consequence: "notComputed" }
+    computed(
+      "expression",
+      `GENERATED ALWAYS AS (${generated.expression}) STORED`
     )
   if (identity !== undefined)
-    add(
-      { kind: "identity", name: column.name },
-      `GENERATED ${identity.generation === "always" ? "ALWAYS" : "BY DEFAULT"} AS IDENTITY`,
-      () =>
-        bare.some(
-          (b) =>
-            b.identity !== undefined &&
-            (b.identity.generation === "always" ||
-              identity.generation === "byDefault")
-        ),
-      { consequence: "notComputed" }
+    computed(
+      "identity",
+      `GENERATED ${identity.generation === "always" ? "ALWAYS" : "BY DEFAULT"} AS IDENTITY`
     )
-  // `serial` — та сама нумерація, що identity, лише іншою формою
-  const numbered = sequenceDefault(c, column)
-  if (numbered !== undefined)
-    add(
-      { kind: "sequenceDefault", name: column.name },
-      `DEFAULT ${column.default}`,
-      () =>
-        bare.some((b) => {
-          const now = sequenceDefault(c, b)
-          return (
-            b.identity !== undefined ||
-            (now !== undefined && sameTree(now, numbered))
-          )
-        }),
-      { consequence: "notComputed" }
-    )
+  // `serial` — та сама нумерація, лише іншою формою
+  if (
+    column.default !== undefined &&
+    callsNextval(expressionTree(column.default, c.parse))
+  )
+    computed("sequenceDefault", `DEFAULT ${column.default}`)
   for (const link of live.domains ?? []) {
     const domain = `${quoteIdent(link.schema)}.${quoteIdent(link.name)}`
     if (link.notNull)
@@ -586,16 +571,6 @@ function judgeColumn(c: Court, s: Sides, column: CatalogColumn): Judged[] {
     )
   return out
 }
-
-/** Дерево типового значення, яке бере номер із послідовності. */
-function sequenceDefault(c: Court, column: CatalogColumn): Node | undefined {
-  if (column.default === undefined) return undefined
-  const tree = expressionTree(column.default, c.parse)
-  return callsNextval(tree) ? tree : undefined
-}
-
-const sameTree = (a: Node, b: Node): boolean =>
-  JSON.stringify(withoutLocations(a)) === JSON.stringify(withoutLocations(b))
 
 const replayKey = (r: ReplayedRule): string =>
   JSON.stringify(
@@ -754,34 +729,6 @@ function heldExclusion(
 function heldNotNull(c: Court, s: Sides, column: string): boolean {
   const { bare, only } = takersOf(c, s, column)
   return (bare.length > 0 ? bare : only).some((to) => required(c, s, to))
-}
-
-/** Той самий вираз над відповідними колонками; кожен тип, і власний, той самий. */
-function heldExpression(
-  c: Court,
-  s: Sides,
-  column: string,
-  expression: string
-): boolean {
-  const tree = expressionTree(expression, c.parse)
-  if (!sameMeaning(c, s, columnsOf(tree), 0, undefined)) return false
-  const wanted = JSON.stringify(
-    withoutLocations(
-      renamedColumns(tree, (name) => imageOf(c, s, name, 0) ?? name)
-    )
-  )
-  return bareOf(c, s, column).some((image) => {
-    const { generated } = columnIn(s.now, image)
-    const now =
-      generated === undefined
-        ? undefined
-        : expressionTree(generated.expression, c.parse)
-    return (
-      now !== undefined &&
-      JSON.stringify(withoutLocations(now)) === wanted &&
-      sameType(typeChange(c, s, column, image))
-    )
-  })
 }
 
 // Тригер і правило перезапису
