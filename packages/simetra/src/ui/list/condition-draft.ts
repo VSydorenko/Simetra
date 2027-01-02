@@ -2,11 +2,11 @@ import { X } from "lucide-react"
 import { createElement, type ChangeEvent, type ReactNode } from "react"
 import {
   periodDates,
-  type CommandError,
-  type PeriodSelection,
   fieldKind,
   pickableTarget,
   conditionKinds,
+  type CommandError,
+  type PeriodSelection,
   type ConditionKind,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"

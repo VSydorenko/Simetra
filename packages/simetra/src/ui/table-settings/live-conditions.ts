@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { type CommandError, fieldKind, type ConditionKind } from "simetra/model"
+import { fieldKind, type CommandError, type ConditionKind } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useTimeZone } from "../catalog"
 import type { FieldColumn } from "../fields"

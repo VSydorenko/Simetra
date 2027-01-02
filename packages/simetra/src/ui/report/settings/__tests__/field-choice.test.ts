@@ -1,11 +1,11 @@
 import {
   reportFields,
   standardElementId,
+  conditionKinds,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type CatalogIndex,
-  conditionKinds,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {

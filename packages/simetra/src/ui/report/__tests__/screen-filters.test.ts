@@ -2,12 +2,12 @@ import {
   compileFilter,
   fieldInfoOfColumns,
   filterCollator,
+  conditionKinds,
   type CatalogEntryAttribute,
   type CatalogEntryReport,
   type Filter,
   type FilterOperator,
   type ReportSettings,
-  conditionKinds,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"

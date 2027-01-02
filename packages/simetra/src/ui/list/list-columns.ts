@@ -3,11 +3,11 @@ import {
   keyColumn,
   recordFlags,
   standardElementId,
+  fieldKind,
   type CatalogEntry,
   type CatalogInterfaceObject,
   type OrderBy,
   type TableChoice,
-  fieldKind,
 } from "simetra/model"
 import { headerColumns, type FieldColumn } from "../fields/columns"
 import { folderFlag } from "../folder"

@@ -492,7 +492,7 @@ export function recordSearch(
 
 /**
  * The reads of the matches of `text` among the rows of `target`, a target
- * {@link pickableTarget} gave for `attribute`: by the rule of its list, the
+ * `pickableTarget` gave for `attribute`: by the rule of its list, the
  * starts of the name and a whole code first. An empty text narrows nothing.
  */
 export function refQuery(

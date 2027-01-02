@@ -1,8 +1,8 @@
 import {
   encodeFilterValue,
+  fieldKind,
   type CatalogEntryAttribute,
   type Filter,
-  fieldKind,
 } from "simetra/model"
 
 const INTEGER = /^-?\d+$/

@@ -6,7 +6,7 @@ import {
   useMemo,
   type ReactElement,
 } from "react"
-import { type CatalogEntryReport, conditionKinds } from "simetra/model"
+import { conditionKinds, type CatalogEntryReport } from "simetra/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import { useEditableKinds } from "../list/condition-draft"
 import { ConditionForm } from "../list/condition-form"

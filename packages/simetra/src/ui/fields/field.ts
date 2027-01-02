@@ -9,13 +9,13 @@ import {
   encodeItemValue,
   encodeWrittenValue,
   violatedBound,
+  fieldKind,
+  pickableTarget,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogIndex,
   type CommandError,
-  fieldKind,
   type FieldKind,
-  pickableTarget,
 } from "simetra/model"
 import {
   numberText,

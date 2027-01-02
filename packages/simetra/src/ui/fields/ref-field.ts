@@ -17,9 +17,9 @@ import {
   type UseRowsInput,
 } from "simetra/data/react"
 import {
+  pickableTarget,
   type CatalogEntry,
   type CatalogEntryAttribute,
-  pickableTarget,
 } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
