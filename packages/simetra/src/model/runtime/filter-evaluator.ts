@@ -7,6 +7,7 @@ import {
   filterOperatorRefusal,
   type FilterFieldType,
 } from "./filter-operators"
+import { isPathName } from "./field-path"
 import { HIDDEN_VALUE, nullsFirstOf } from "./keyset"
 import {
   ORDER_BY_MAX,
@@ -342,10 +343,6 @@ export function compileFilter(
 
 // ---------------------------------------------------------------- порядок
 
-type Place = null | typeof HIDDEN_VALUE
-
-const isPlaced = (x: unknown): x is Place => x === null || x === HIDDEN_VALUE
-
 /** Як далеко стан від значень: порожнє, за ним «немає доступу». */
 const farther = (x: unknown): number =>
   x === HIDDEN_VALUE ? 2 : x === null ? 1 : 0
@@ -356,7 +353,7 @@ const farther = (x: unknown): number =>
  * UTF-8 bytes on a tie, `Numeric` by value, moments lexically; `nulls` as
  * `nullsFirstOf`; an enumeration by {@link enumPlace}, a value the catalog does
  * not know (an own key with `undefined`) after the known ones and never as
- * NULL; {@link HIDDEN_VALUE} past NULL, farther from the values; the key last.
+ * NULL; {@link HIDDEN_VALUE} of a path past NULL, farther from the values; the key last.
  * Refuses what the builder refuses to sort with
  * `command.invalid`.
  */
@@ -385,9 +382,8 @@ export function compareRows(
     const refusal = fieldOrderRefusal(field.attribute ?? field)
     if (refusal !== undefined) refuse(path, refusal)
     const kind = kindOf(field)
-    const value = (row: Row) => {
+    const own = (row: Row) => {
       const raw = row[entry.attribute]
-      if (raw === HIDDEN_VALUE) return HIDDEN_VALUE
       // Невідоме каталогу значення є, лише назвати його нічим: серед порожніх
       // воно стояло б не там, де його тримає сервер.
       if (
@@ -398,8 +394,16 @@ export function compareRows(
         return UNKNOWN_NAME
       return isNullish(raw) ? null : canonical(kind, raw)
     }
+    // Раз на порядок, а не на пару рядків: власне поле доступ має завжди, і за
+    // чужий стан звичайний список не платить.
+    const isPath = isPathName(entry.attribute)
+    const value = isPath
+      ? (row: Row) =>
+          row[entry.attribute] === HIDDEN_VALUE ? HIDDEN_VALUE : own(row)
+      : own
     return {
       value,
+      isPath,
       field,
       kind,
       direction: entry.direction === "desc" ? -1 : 1,
@@ -410,7 +414,11 @@ export function compareRows(
     for (const part of parts) {
       const x = part.value(a)
       const y = part.value(b)
-      if (isPlaced(x) || isPlaced(y)) {
+      if (
+        x === null ||
+        y === null ||
+        (part.isPath && (x === HIDDEN_VALUE || y === HIDDEN_VALUE))
+      ) {
         if (x === y) continue
         // Місце NULL абсолютне: напрям його не перевертає; «немає доступу» — далі.
         return farther(x) > farther(y) === part.nullsFirst ? -1 : 1

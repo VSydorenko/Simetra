@@ -43,6 +43,40 @@ const covers = (
       (r.grantable || !wanted.grantable)
   )
 
+const byObject = (
+  rights: readonly ObjectRight[]
+): Map<string, ObjectRight[]> => {
+  const out = new Map<string, ObjectRight[]>()
+  for (const right of rights) {
+    const key = keyOf(right)
+    out.set(key, [...(out.get(key) ?? []), right])
+  }
+  return out
+}
+
+/** Права `rights`, яких `holder` не дає ні самому об'єкту, ні його таблиці. */
+export function rightsNotHeld(
+  rights: readonly ObjectRight[],
+  holder: ObjectRights
+): ObjectRight[] {
+  const held = byObject(holder.rights)
+  const relations = new Map(
+    holder.objects.map((o) => [
+      keyOf(o),
+      o.relation === null
+        ? undefined
+        : keyOf({ kind: "relation", ident: o.relation }),
+    ])
+  )
+  return rights.filter((r) => {
+    const relation = relations.get(keyOf(r))
+    return !(
+      covers(held, keyOf(r), r) ||
+      (relation !== undefined && covers(held, relation, r))
+    )
+  })
+}
+
 /**
  * Чим права й перелік об'єктів двох баз відрізняються: `missing` — є лише в
  * `expected`, `extra` — лише в `actual`. Об'єкти теж: пропущений наявний
@@ -78,11 +112,7 @@ export function widenedRights(
   target: ObjectRights,
   desired: ObjectRights
 ): PermissionItem[] {
-  const held = new Map<string, ObjectRight[]>()
-  for (const right of target.rights) {
-    const key = keyOf(right)
-    held.set(key, [...(held.get(key) ?? []), right])
-  }
+  const held = byObject(target.rights)
   const existing = new Set(target.objects.map(keyOf))
   const wanted = new Map(desired.objects.map((o) => [keyOf(o), o]))
   const dropped = target.objects.filter(

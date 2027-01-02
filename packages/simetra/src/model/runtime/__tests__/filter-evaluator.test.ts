@@ -383,8 +383,9 @@ describe("fieldInfoOfColumns", () => {
 
 describe("a field without access", () => {
   const rows = [HIDDEN_VALUE, 2, null, 1, HIDDEN_VALUE, null].map(
-    (count, n) => ({ ref: key(n), count })
+    (count, n) => ({ ref: key(n), "client.count": count })
   )
+  const paths = new Map([...info, ["client.count", info.get("count")!]])
   // Номери рядків: 1 і 3 — значення, 2 і 5 — порожні, 0 і 4 — без доступу.
   it.each<[OrderBy[number]["direction"], "first" | "last", number[]]>([
     ["asc", "last", [3, 1, 2, 5, 0, 4]],
@@ -395,8 +396,8 @@ describe("a field without access", () => {
     "%s nulls %s: stands past NULL, farther from the values, the key decides among equals",
     (direction, nulls, order) => {
       const compare = compareRows(
-        [{ attribute: "count", direction, nulls }],
-        info,
+        [{ attribute: "client.count", direction, nulls }],
+        paths,
         "ref",
         collator
       )

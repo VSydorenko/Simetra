@@ -9,7 +9,12 @@ import {
   type OrderBy,
   type ReadCells,
 } from "simetra/model"
-import { answeredPlace, pairCells, type RowCells } from "./cells"
+import {
+  answeredPlace,
+  pairCells,
+  type AnsweredCells,
+  type RowCells,
+} from "./cells"
 import type { Form } from "./forms"
 import {
   includedFrom,
@@ -17,7 +22,13 @@ import {
   type IncludeStep,
   type Included,
 } from "./include"
-import { readRows, rowsOf, type BoundSource, type RowsQuery } from "./source"
+import {
+  readRows,
+  requestOf,
+  rowsOf,
+  type BoundSource,
+  type RowsQuery,
+} from "./source"
 import type {
   GenerationToken,
   Key,
@@ -288,7 +299,7 @@ export async function fetchPage(
   const keyName = o.entry.keyName
   const { direction } = request
   const rows: ServerRow[] = []
-  const cells = new Map<ServerRow, ReadCells>()
+  const cells = new Map<ServerRow, AnsweredCells>()
   let cursor = request.cursor
   let end = false
   let included: Included = includedFrom(include, [], undefined, null)
@@ -311,7 +322,7 @@ export async function fetchPage(
       )
     )
     rows.push(...page.rows)
-    pairCells(cells, page.rows, page.cells)
+    pairCells(cells, page.rows, page.cells, page.request)
     const tail = page.rows.at(-1)
     // Порожня відповідь не просуває курсора: повторювати нічого. Без `more`
     // вона означає кінець порядку.
@@ -334,12 +345,11 @@ export async function fetchPage(
   }
 }
 
-/** A page to re-read: `at` — its place in the window. */
+/** A page to re-read. */
 export interface PageToRead {
   /** `undefined` — a lost right took it: the page goes on from the one before. */
   readonly lower: KnownLower | undefined
   readonly keys: readonly Key[]
-  readonly at: number
 }
 
 /** What one chain of reads covers: a page, or neighbouring ones together. */
@@ -358,12 +368,11 @@ interface Span {
  */
 function spansOf(pages: readonly PageToRead[], pageSize: number): Span[] {
   const spans: Span[] = []
-  pages.forEach(({ lower, keys, at }, i) => {
+  for (const { lower, keys } of pages) {
     const size = Math.max(pageSize, keys.length)
     const last = spans.at(-1)
     if (
       last !== undefined &&
-      pages[i - 1]!.at === at - 1 &&
       (lower === undefined || last.size + size <= READ_LIMIT_MAX)
     )
       spans[spans.length - 1] = {
@@ -372,7 +381,7 @@ function spansOf(pages: readonly PageToRead[], pageSize: number): Span[] {
         size: last.size + size,
       }
     else if (lower !== undefined) spans.push({ lower, keys, size })
-  })
+  }
   return spans
 }
 
@@ -384,10 +393,9 @@ function spansOf(pages: readonly PageToRead[], pageSize: number): Span[] {
 export const pagesToRead = (
   pages: readonly Pick<WindowPage, "keys" | "lower">[]
 ): PageToRead[] =>
-  pages.map(({ keys, lower }, at) => ({
+  pages.map(({ keys, lower }) => ({
     keys,
     lower: lower.kind === "unread" ? undefined : lower,
-    at,
   }))
 
 /**
@@ -449,7 +457,7 @@ export async function rereadPages(
           : [{ lower, keys, size: Math.max(pageSize, keys.length) }]
       )
   const rows: ServerRow[][] = spans.map(() => [])
-  const cells = new Map<ServerRow, ReadCells>()
+  const cells = new Map<ServerRow, AnsweredCells>()
   const cursors: (WindowCursor | undefined)[] = spans.map(({ lower }) =>
     lower.kind === "start" ? undefined : lower.cursor
   )
@@ -486,7 +494,7 @@ export async function rereadPages(
         throw new CommandFailure({ code: "command.internal" })
       const got = rowsOf(o.entry, item.rows.rows, item.epoch, snapshots[at])
       rows[i]!.push(...got)
-      pairCells(cells, got, item.rows.cells)
+      pairCells(cells, got, item.rows.cells, requestOf(item) ?? 0)
       const tail = got.at(-1)
       // Порожня відповідь чи неповна без `more` — сторінка прочитана;
       // обрізану бюджетом чи межею запиту продовжує keyset від її

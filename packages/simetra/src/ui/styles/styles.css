@@ -786,6 +786,22 @@
     inset: 0 var(--spacing-table-cover) auto 0;
   }
 
+  /*
+   * Видима частина таблиці: її ширину питає закріплення. Накрите вікном
+   * налаштувань — відступ, тож у контейнер воно не входить, а вміст його
+   * повертає собі й лишається своєї ширини.
+   */
+  .simetra-list__grid,
+  .simetra-card__table-frame {
+    container: simetra-table / inline-size;
+    padding-inline-end: var(--spacing-table-cover);
+  }
+
+  .simetra-list__grid > *,
+  .simetra-card__table-frame > * {
+    margin-inline-end: calc(-1 * var(--spacing-table-cover));
+  }
+
   .simetra-virtual__header {
     position: sticky;
     top: 0;
@@ -1254,8 +1270,11 @@
 
   /* Шапка їде вбік разом із рядками, а вниз лишається на місці */
   .simetra-list__head {
+    --color-row: var(--color-surface-sunken);
+    /* Закріплене й ручки стоять над сусідами, а не над сторінкою */
+    isolation: isolate;
     height: var(--spacing-table-head);
-    background: var(--color-surface);
+    background: var(--color-row);
     border-bottom: 1px solid var(--color-line);
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
@@ -1270,7 +1289,7 @@
     /* Рядок із фокусом не стає під липку шапку */
     scroll-margin-top: var(--spacing-table-head);
     height: 100%;
-    box-shadow: inset 0 -1px 0 var(--color-line-subtle);
+    box-shadow: inset 0 -1px 0 var(--color-row-line);
     cursor: pointer;
   }
 
@@ -1289,43 +1308,177 @@
   }
 
   /*
-   * Тло наведення й маркер стану — на слоті, а не на рядку: тло рядка закрило
-   * б внутрішню тінь слота.
+   * Тло й маркер стану — на слоті, а не на рядку: тло рядка закрило б внутрішню
+   * тінь слота. Обидва кажуть змінні: закріплена колонка малює їх ще раз над
+   * тим, що під неї зайшло. Сильніше тло — нижче: вибір, наведення, смуга.
    */
+  .simetra-list__grid [data-row-key] {
+    background: var(--color-row);
+    box-shadow: inset 3px 0 0 var(--color-row-mark);
+  }
+
+  .simetra-list__grid[data-stripes] [data-stripe] {
+    --color-row: var(--color-row-stripe);
+  }
+
   .simetra-list__grid
     [data-row-key]:hover:not([data-state="hidden"], [data-state="removed"]) {
-    background: var(--color-surface-hover);
+    --color-row: var(--color-row-hover);
   }
 
   .simetra-list__grid
     [data-row-key]:has(> .simetra-list__row[aria-selected="true"]) {
-    background: var(--color-accent-soft);
+    --color-row: var(--color-row-selected);
   }
 
   .simetra-list__grid
     [data-row-key]:is([data-state="hidden"], [data-state="removed"]) {
-    box-shadow: inset 3px 0 0 var(--color-text-faint);
+    --color-row-mark: var(--color-text-faint);
   }
 
   .simetra-list__grid [data-row-key][data-state="pending"] {
-    box-shadow: inset 3px 0 0 var(--color-accent);
+    --color-row-mark: var(--color-accent);
   }
 
   .simetra-list__grid
     [data-row-key]:is([data-state="unknown"], [data-state="stale"]) {
-    box-shadow: inset 3px 0 0 var(--color-tone-amber);
+    --color-row-mark: var(--color-tone-amber);
   }
 
   /* Тон стану, чию зміну не збережено, каже комірка (`stateTone`). Лише її
      назва: `data-tone` має й крапка значення, а то дані, а не відмова */
   .simetra-list__grid
     [data-row-key]:has(.simetra-list__state-name[data-tone="warning"]) {
-    box-shadow: inset 3px 0 0 var(--color-tone-amber);
+    --color-row-mark: var(--color-tone-amber);
   }
 
   .simetra-list__grid
     [data-row-key]:has(.simetra-list__state-name[data-tone="danger"]) {
-    box-shadow: inset 3px 0 0 var(--color-tone-red);
+    --color-row-mark: var(--color-tone-red);
+  }
+
+  /*
+   * Лінія — на місці риски ручки, посеред проміжку, і за останньою колонкою теж:
+   * вона відділяє порожній кінець. Малює її рамка-картинка:
+   * вона не займає місця в клітинці, за шириною якої міряють і тягнуть колонку,
+   * і не обрізається її краєм. Зайве вгорі й унизу обрізає слот.
+   */
+  .simetra-list__grid[data-lines] .simetra-list__cell {
+    border-image: linear-gradient(
+        to left,
+        var(--color-row-line) 1px,
+        transparent 1px
+      )
+      fill 0 / 0 / 0 calc(var(--spacing-column-gap) / 2 + 1px) 0 0;
+  }
+
+  .simetra-list__grid[data-lines] .simetra-list__row > .simetra-list__cell {
+    border-image-outset: var(--spacing-row)
+      calc(var(--spacing-column-gap) / 2 + 1px) var(--spacing-row) 0;
+  }
+
+  /* На телефоні рядок — ціль дотику, і щільність його не зменшує */
+  @media (min-width: 760.02px) {
+    .simetra-list__grid[data-density="compact"] {
+      --spacing-row: var(--spacing-row-compact);
+    }
+
+    .simetra-list__grid[data-density="comfortable"] {
+      --spacing-row: var(--spacing-row-comfortable);
+    }
+  }
+
+  /*
+   * Закріплена перша колонка, хоч яка вона. Клітинка лишається своєї ширини, а
+   * тло під нею, відступ сторінки ліворуч і половину проміжку до лінії дає
+   * початок рядка: у потоці він місця не займає. Видима частина вузька — не
+   * діє: забрала б її майже всю (`PINNED_FROM`). Доки діє, показано її не ширшою
+   * за межу: інакше решта колонок і ручка пішли б за край.
+   */
+  @container simetra-table (min-width: 620px) {
+    .simetra-list__grid[data-pinned] > * {
+      --spacing-table-cap: var(--spacing-table-room);
+
+      scroll-padding-inline-start: calc(
+        var(--spacing-page-x) + var(--spacing-table-pinned) +
+          var(--spacing-column-gap) / 2
+      );
+    }
+
+    /* Закріплену видно всю, а відступ накриває і її: з ним фокус чи набір у ній
+       гортав би таблицю на початок. Не `scroll-margin` сусідів: на набір він не
+       діє, і курсор лишався б під закріпленою */
+    .simetra-list__grid[data-pinned]
+      > :has(.simetra-list__cell:first-child :focus) {
+      scroll-padding-inline: 0;
+    }
+
+    .simetra-list__grid[data-pinned]
+      :is(.simetra-list__head, .simetra-list__row):has(
+        > .simetra-list__cell
+      )::before {
+      position: sticky;
+      left: 0;
+      /* Над ручками сусідніх колонок */
+      z-index: 6;
+      flex: none;
+      align-self: stretch;
+      width: calc(
+        var(--spacing-page-x) + var(--spacing-table-pinned) +
+          var(--spacing-column-gap) / 2
+      );
+      margin-inline: calc(-1 * var(--spacing-page-x))
+        calc(
+          -1 * (var(--spacing-table-pinned) + 1.5 * var(--spacing-column-gap))
+        );
+      background: var(--color-row);
+      content: "";
+    }
+
+    .simetra-list__grid[data-pinned]
+      .simetra-list__row:has(> .simetra-list__cell)::before {
+      box-shadow:
+        inset 3px 0 0 var(--color-row-mark),
+        inset 0 -1px 0 var(--color-row-line);
+    }
+
+    .simetra-list__grid[data-pinned]
+      > [data-moved]
+      .simetra-list__head::before {
+      box-shadow: var(--shadow-pinned);
+    }
+
+    .simetra-list__grid[data-pinned]
+      > [data-moved]
+      .simetra-list__row:has(> .simetra-list__cell)::before {
+      box-shadow:
+        inset 3px 0 0 var(--color-row-mark),
+        inset 0 -1px 0 var(--color-row-line),
+        var(--shadow-pinned);
+    }
+
+    .simetra-list__grid[data-pinned]
+      :is(.simetra-list__head, .simetra-list__row)
+      > .simetra-list__cell:first-child {
+      position: sticky;
+      left: var(--spacing-page-x);
+      z-index: 7;
+    }
+
+    /* Контур рядка закрила б закріплена колонка: його малює кінець рядка */
+    .simetra-list__grid[data-pinned] .simetra-list__row:focus-visible {
+      position: relative;
+    }
+
+    .simetra-list__grid[data-pinned] .simetra-list__row:focus-visible::after {
+      position: absolute;
+      inset: 0;
+      z-index: 8;
+      outline: var(--outline-focus);
+      outline-offset: -2px;
+      pointer-events: none;
+      content: "";
+    }
   }
 
   .simetra-list__problem {
@@ -1652,6 +1805,11 @@
 
     .simetra-list__row:where(.simetra-list__grid:not([data-wide]) *) {
       scroll-margin-top: 0;
+    }
+
+    .simetra-list__grid[data-lines]:not([data-wide]) .simetra-list__cell {
+      /* Не `border-image: none`: мініфікатор лишає від нього порожнє значення */
+      border-image-source: none;
     }
 
     /* Колонки тут у двох лініях: вбік гортати нічого */
@@ -2960,6 +3118,8 @@
   .simetra-card__table-box {
     /* Сховане для диктора за краєм таблиці лишається в рамці, а не ширить сторінку */
     position: relative;
+    /* Закріплене стоїть над сусідніми клітинками, а не над сторінкою */
+    isolation: isolate;
     overflow-x: auto;
     border-radius: inherit;
   }
@@ -2975,8 +3135,6 @@
   }
 
   .simetra-card__table-box:not(:last-child) {
-    /* Місце для кільця фокуса останнього рядка: прокрутна рамка його обрізає */
-    padding-bottom: calc(var(--spacing) * 0.75);
     border-end-start-radius: 0;
     border-end-end-radius: 0;
   }
@@ -3067,7 +3225,37 @@
     padding-inline-end: var(--spacing-table-cover);
     border-collapse: separate;
     border-spacing: 0;
-    font-size: var(--text-sm);
+    font-size: var(--text-base);
+  }
+
+  /*
+   * Тло рядка — як у списку. Смуга — за місцем у розмітці: далекі рядки, сховані
+   * на час руху межі, свого місця не втрачають.
+   */
+  .simetra-card__table tr {
+    background: var(--color-row);
+  }
+
+  .simetra-card__table > thead > tr {
+    --color-row: var(--color-surface-sunken);
+  }
+
+  .simetra-card__table:where([data-stripes]) > tbody > tr:nth-child(even) {
+    --color-row: var(--color-row-stripe);
+  }
+
+  .simetra-card__table > tbody > tr:hover {
+    --color-row: var(--color-row-hover);
+  }
+
+  /* Лінія — на місці риски ручки, за межею колонки, також останньої: остання
+     клітинка — порожній кінець рядка. Перша у введенні — номер: межі там немає */
+  .simetra-card__table[data-lines] tr > :where(:not(:last-child)) {
+    box-shadow: 1px 0 0 var(--color-row-line);
+  }
+
+  .simetra-card__table--entry[data-lines] tr > :first-child {
+    box-shadow: none;
   }
 
   .simetra-card__table :is(th, td) {
@@ -3114,7 +3302,7 @@
 
   .simetra-card__table td {
     height: var(--spacing-table-row);
-    border-bottom: 1px solid var(--color-line-subtle);
+    border-bottom: 1px solid var(--color-row-line);
   }
 
   .simetra-card__table tr:last-child > td {
@@ -3128,14 +3316,24 @@
 
   /* Без рядків межу з низом уже дає шапка: друга лінія стояла б поруч */
   .simetra-card__table-box:has(> .simetra-card__table > tbody:empty) {
-    padding-bottom: 0;
-
     + .simetra-card__table-foot {
       border-top: 0;
     }
   }
 
   /* Рядки, які вводять; вигляд за шириною картки — нижче, у її контейнері */
+
+  /* Номер дрібніший за значення, а стоїть на їхній лінії: її дає шрифт клітинки */
+  .simetra-card__table--entry > tbody > tr > th[scope="row"] {
+    font-size: var(--text-base);
+
+    > span {
+      font-size: var(--text-xs);
+      /* Висоту рядка дає клітинка: своя була б вищою й розсунула б його */
+      line-height: 1;
+    }
+  }
+
   .simetra-card__table--entry .simetra-field__error {
     white-space: normal;
     overflow-wrap: anywhere;
@@ -3261,8 +3459,14 @@
     white-space: nowrap;
   }
 
+  /* Малюнком, а не тінню: тінь клітинки — це лінія між колонками */
   .simetra-card__table td[data-differs] {
-    box-shadow: inset 2px 0 0 var(--color-tone-amber);
+    background-image: linear-gradient(
+      var(--color-tone-amber),
+      var(--color-tone-amber)
+    );
+    background-repeat: no-repeat;
+    background-size: 2px 100%;
   }
 
   .simetra-card__section-note:not(:empty) {
@@ -3305,6 +3509,10 @@
       width: 1px;
       overflow: hidden;
       clip-path: inset(50%);
+    }
+
+    .simetra-card__table--entry[data-lines] > tbody > tr > :is(th, td) {
+      box-shadow: none;
     }
 
     /* Складений рядок колонок не має: ні ширини, ні зупинок Tab на ручках */
@@ -3509,14 +3717,114 @@
     }
   }
 
-  /* Текст рядка — як у таблиці; на екрані дотику поле лишає свої 16 px */
-  @media (min-width: 760.02px) {
-    .simetra-card__table--entry {
-      --text-input: var(--text-sm);
+  /*
+   * Закріплене: перша колонка, хоч яка вона, у введенні — разом із номером. За
+   * тими самими межами, що в списку
+   */
+  @container simetra-table (min-width: 620px) {
+    .simetra-card__table-box:has(> .simetra-card__table[data-pinned]) {
+      --spacing-table-cap: var(--spacing-table-room);
+
+      scroll-padding-inline-start: calc(
+        var(--spacing-table-number) + var(--spacing-table-pinned)
+      );
+    }
+
+    /* Закріплене видно всюди: фокус і набір у ньому таблиці не гортають */
+    .simetra-card__table-box:has(
+      > .simetra-card__table[data-pinned] tr > :first-child :focus,
+      > .simetra-card__table--entry[data-pinned] tr > :nth-child(2) :focus
+    ) {
+      scroll-padding-inline: 0;
+    }
+
+    .simetra-card__table[data-pinned] tr > :first-child,
+    .simetra-card__table--entry[data-pinned] tr > :nth-child(2) {
+      position: sticky;
+      z-index: 2;
+      background-color: var(--color-row);
+    }
+
+    .simetra-card__table[data-pinned] tr > :first-child {
+      left: 0;
+    }
+
+    .simetra-card__table--entry[data-pinned] tr > :nth-child(2) {
+      left: var(--spacing-table-number);
+    }
+
+    /* Над ручками сусідніх колонок */
+    .simetra-card__table[data-pinned] > thead > tr > :first-child,
+    .simetra-card__table--entry[data-pinned] > thead > tr > :nth-child(2) {
+      z-index: 6;
+    }
+
+    .simetra-card__table-box[data-moved]
+      > .simetra-card__table[data-pinned]:not(.simetra-card__table--entry)
+      tr
+      > :first-child,
+    .simetra-card__table-box[data-moved]
+      > .simetra-card__table--entry[data-pinned]
+      tr
+      > :nth-child(2) {
+      box-shadow: var(--shadow-pinned);
+    }
+
+    .simetra-card__table-box[data-moved]
+      > .simetra-card__table[data-pinned][data-lines]:not(
+        .simetra-card__table--entry
+      )
+      tr
+      > :first-child,
+    .simetra-card__table-box[data-moved]
+      > .simetra-card__table--entry[data-pinned][data-lines]
+      tr
+      > :nth-child(2) {
+      box-shadow:
+        1px 0 0 var(--color-row-line),
+        var(--shadow-pinned);
     }
   }
 
   @container simetra-card (min-width: 620px) {
+    /* «…» — завжди праворуч, і фокус під неї не заходить */
+    .simetra-card__table-box:has(> .simetra-card__table--entry) {
+      scroll-padding-inline-end: var(--spacing-column-actions);
+    }
+
+    /* Її саму видно всюди: фокус у ній таблиці не гортає */
+    .simetra-card__table-box:has(
+      > .simetra-card__table--entry tr > :last-child :focus
+    ) {
+      scroll-padding-inline: 0;
+    }
+
+    .simetra-card__table--entry tr > :last-child {
+      position: sticky;
+      right: 0;
+      z-index: 2;
+      background-color: var(--color-row);
+    }
+
+    /* Над ручками сусідніх колонок. Ручка останньої виходить за межу на стільки
+       ж; лінія під шапкою лишається цілою */
+    .simetra-card__table--entry > thead > tr > :last-child {
+      z-index: 6;
+      clip-path: polygon(
+        6px 0,
+        100% 0,
+        100% 100%,
+        0 100%,
+        0 calc(100% - 1px),
+        6px calc(100% - 1px)
+      );
+    }
+
+    /* «…» непрозора й накрила б лінію останньої колонки: малює її сама */
+    .simetra-card__table--entry[data-lines] > tbody > tr > :last-child {
+      box-shadow: inset 1px 0 0 var(--color-row-line);
+    }
+
     /*
      * Рядок, який вводять, у спокої читається як текст: клітинка тримає той самий
      * контрол, прозорі лише його рамка й тло. Висота й місце тексту однакові в
@@ -3543,13 +3851,16 @@
     .simetra-card__table--entry > tbody > tr > :is(th, td) {
       height: var(--spacing-control-lg);
       padding: 0;
-      border-bottom-color: var(--color-line-subtle);
+      border-bottom-color: var(--color-row-line);
       vertical-align: top;
     }
 
     .simetra-card__table--entry > tbody > tr > th[scope="row"] {
-      padding-inline: calc(var(--spacing) * 2.5 + 1px) var(--spacing);
-      line-height: var(--spacing-cell);
+      /* Посередині, як текст у полі: `line-height` на всю висоту округлює інакше */
+      padding: calc((var(--spacing-cell) - 1lh) / 2) var(--spacing) 0
+        calc(var(--spacing) * 2.5 + 1px);
+      font-size: var(--text-input);
+      line-height: normal;
       text-align: end;
       white-space: nowrap;
     }
@@ -3593,18 +3904,17 @@
       padding-block: calc(var(--spacing) * 1.5);
     }
 
+    /* Рядок тексту такий, як у полі: інакше показ стоїть на піксель вище */
+    .simetra-card__table--entry
+      .simetra-card__value--view:not(.simetra-card__value--long) {
+      line-height: normal;
+    }
+
+    /* Рамкою, а не тлом: рядок під курсором уже має своє */
     .simetra-card__table--entry
       .simetra-card__value:not(.simetra-card__value--view):hover {
       border-radius: var(--radius-md);
-      background: var(--color-surface-hover);
-    }
-
-    /* Тло закрило б смугу різниці, яку малює клітинка */
-    .simetra-card__table--entry
-      td[data-differs]
-      > .simetra-card__value:not(.simetra-card__value--view):hover {
-      border-radius: 0;
-      box-shadow: inset 2px 0 0 var(--color-tone-amber);
+      box-shadow: inset 0 0 0 1px var(--color-line-control);
     }
 
     /* Кільце фокуса стоїть над тлом сусідніх клітинок */
@@ -3629,6 +3939,19 @@
         [aria-invalid="true"]
       ) {
       border-color: transparent;
+    }
+
+    /* Зовнішнє кільце обрізала б прокрутна рамка, а місце під нього стало б
+       смужкою між рядками й низом таблиці */
+    .simetra-card__table--entry
+      > tbody
+      > tr:last-child
+      .simetra-card__value
+      :is(.simetra-input, .simetra-select):is(
+        :focus-visible,
+        [data-popup-open]
+      ) {
+      box-shadow: var(--shadow-focus-field-inside);
     }
 
     /* Висота — за вмістом: другий рядок тексту видно й у спокої */
@@ -4410,6 +4733,23 @@
     overflow-wrap: anywhere;
   }
 
+  /* Назва й розділи — одна шапка: лінія лише під розділами */
+  .simetra-table-settings__title:has(~ * > .simetra-tabs__strip) {
+    padding-bottom: calc(var(--spacing) * 2.25);
+    border-bottom: 0;
+  }
+
+  .simetra-table-settings .simetra-tabs__tab {
+    font-size: var(--text-base);
+  }
+
+  /* На телефоні вкладка — ціль дотику, як усюди */
+  @media (min-width: 760.02px) {
+    .simetra-table-settings .simetra-tabs__tab {
+      height: calc(var(--spacing) * 9.75);
+    }
+  }
+
   .simetra-table-settings > .simetra-list__problem {
     padding-top: calc(var(--spacing) * 2);
   }
@@ -4420,6 +4760,11 @@
     flex-direction: column;
     flex: 1;
     min-height: 0;
+  }
+
+  /* Відступ від шапки — свій у кожного розділу */
+  .simetra-table-settings .simetra-tabs__panel:not([hidden]) {
+    padding-top: 0;
   }
 
   .simetra-table-settings__columns {
@@ -4521,6 +4866,39 @@
     max-width: 50%;
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
+  }
+
+  .simetra-table-settings__looks {
+    flex: 1;
+    min-height: 0;
+    padding: calc(var(--spacing) * 4)
+      calc(var(--spacing-page-x) - var(--spacing) * 2);
+    overflow: auto;
+  }
+
+  .simetra-table-settings__looks > p {
+    margin: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+    color: var(--color-text-secondary);
+    font-size: var(--text-sm);
+  }
+
+  /* Висоту для дотику дає телефон, як у полях */
+  .simetra-table-settings__row:where(.simetra-table-settings__looks > *) {
+    flex-wrap: wrap;
+    min-height: calc(var(--spacing) * 9);
+  }
+
+  .simetra-table-settings__looks .simetra-table-settings__field {
+    flex-basis: 100%;
+    min-height: inherit;
+    padding-inline-start: 0;
+  }
+
+  /* Слова стоять під назвою перемикача, а не збоку */
+  .simetra-table-settings__looks .simetra-table-settings__lock {
+    flex-basis: 100%;
+    max-width: none;
+    padding: 0 0 calc(var(--spacing) * 2) calc(var(--spacing) * 6);
   }
 
   .simetra-table-settings__row > .simetra-button {

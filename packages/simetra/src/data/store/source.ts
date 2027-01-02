@@ -1120,7 +1120,7 @@ export type ReadKeysOptions = (
    */
   readonly order?: {
     readonly by: OrderBy
-    readonly take: (row: ServerRow, cells: ReadCells) => void
+    readonly take: (row: ServerRow, cells: ReadCells, request: number) => void
   }
 }
 
@@ -1213,6 +1213,8 @@ export async function readRows(
   rows: ServerRow[]
   /** The `cells` of the answer, in the order of `rows`. */
   cells: ReadRows["cells"]
+  /** The number of its request ({@link requestOf}). */
+  request: number
   /** The raw `included` of the answer, keyed `"<kind>.<name>"`. */
   included: ReadRows["included"]
   more: boolean
@@ -1235,6 +1237,7 @@ export async function readRows(
   return {
     rows: rowsOf(entry, item.rows.rows, item.epoch, snapshot),
     cells: item.rows.cells,
+    request: requestOf(item) ?? 0,
     included: item.rows.included,
     more: item.rows.more === true,
     epoch: item.epoch,
@@ -1299,13 +1302,12 @@ export async function readKeys(
   // Об'єкт — із запису каталогу: окремий параметр міг би з ним розійтися.
   const object: MetadataRef = { kind: entry.kind, name: entry.name }
   const toRows = (
-    result: ReadRows,
-    epoch: string | null,
+    item: Extract<CoreRowsItem, { ok: true }>,
     snapshot: KnownSnapshot | undefined
   ) => {
-    const rows = rowsOf(entry, result.rows, epoch, snapshot)
-    for (const [i, cells] of (result.cells ?? []).entries())
-      options.order?.take(rows[i]!, cells)
+    const rows = rowsOf(entry, item.rows.rows, item.epoch, snapshot)
+    for (const [i, cells] of (item.rows.cells ?? []).entries())
+      options.order?.take(rows[i]!, cells, requestOf(item) ?? 0)
     return rows
   }
   // Усі частини — одним викликом: запити по `READ_BATCH_MAX` і слот на запит
@@ -1351,9 +1353,7 @@ export async function readKeys(
       snapshots
     )
     return items.flatMap((item, at) =>
-      item.ok && "rows" in item
-        ? toRows(item.rows, item.epoch, snapshots[at])
-        : []
+      item.ok && "rows" in item ? toRows(item, snapshots[at]) : []
     )
   }
   const { keysPerRequest } = options
@@ -1384,7 +1384,7 @@ export async function readKeys(
     for (const [at, item] of items.entries()) {
       const chunk = chunks[at]!
       if (item.ok && "rows" in item) {
-        rows[at] = toRows(item.rows, item.epoch, snapshots[at])
+        rows[at] = toRows(item, snapshots[at])
       } else if (isTooLarge(item.error) && chunk.length > 1) {
         const half = Math.ceil(chunk.length / 2)
         halved.push(at)

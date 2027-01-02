@@ -32,6 +32,7 @@ export {
   classifyRemovals,
   stepConversions,
   unclassifiedRemovals,
+  unrealizedObjects,
   unrealizedRenames,
   type Removal,
   type RemovalCover,

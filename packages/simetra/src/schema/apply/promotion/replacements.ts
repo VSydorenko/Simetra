@@ -1,4 +1,4 @@
-import type { GrantStmt, Node } from "libpg-query"
+import type { CreateTrigStmt, GrantStmt, Node } from "libpg-query"
 import {
   authorTableColumns,
   contentChangeCondition,
@@ -21,6 +21,7 @@ import {
 import {
   KIND_REGISTRY,
   PROVIDER_API_ROLES,
+  quoteIdent,
   serviceDateColumns,
   type AttributeCase,
   type CatalogModel,
@@ -449,6 +450,18 @@ type TriggerContext = Pick<
   "clone" | "desired" | "parse" | "newTable" | "newColumn" | "content"
 >
 
+/** Бажаний бік суду тригера. */
+export interface TriggerTarget extends Pick<
+  Context,
+  "desired" | "parse" | "content"
+> {
+  /** Таблиця тригера в новому імені. */
+  schema: string
+  table: string
+  /** Нові колонки, що тримають стару. */
+  newColumns(column: string): readonly string[]
+}
+
 function triggerContext(p: {
   record: PromotionRecord
   clone: CatalogModel
@@ -467,24 +480,33 @@ function triggerContext(p: {
       record.columns.find(
         (m) => m.schema === schema && m.table === table && m.from === column
       )?.to ?? column,
-    content: (schema, table, watched) => {
-      const found = p.physical.tables.find(
-        (t) => t.schema === schema && t.name === table
-      )
-      const when =
-        found === undefined
-          ? undefined
-          : contentChangeCondition(
-              found,
-              p.attributeCase,
-              watched === "author"
-                ? authorTableColumns(found, p.attributeCase)
-                : []
-            )
-      return when === undefined ? undefined : whenTree(when, p.parse)
-    },
+    content: contentConditions(p),
   }
 }
+
+/** `Context.content` бажаної моделі. */
+export const contentConditions =
+  (p: {
+    physical: Pick<PhysicalSnapshot, "tables">
+    attributeCase: AttributeCase
+    parse: SqlParser
+  }): Context["content"] =>
+  (schema, table, watched) => {
+    const found = p.physical.tables.find(
+      (t) => t.schema === schema && t.name === table
+    )
+    const when =
+      found === undefined
+        ? undefined
+        : contentChangeCondition(
+            found,
+            p.attributeCase,
+            watched === "author"
+              ? authorTableColumns(found, p.attributeCase)
+              : []
+          )
+    return when === undefined ? undefined : whenTree(when, p.parse)
+  }
 
 /**
  * Дерево умови `WHEN` з тексту умови: розбір цілого оператора тригера, бо
@@ -712,7 +734,10 @@ const isCheck = (o: EquivalenceObject): boolean =>
   o.kind === "constraint" && parts(o)[0] === "c"
 const definition = (o: EquivalenceObject): string => parts(o)[1]
 
-type ConstraintNode = Extract<Node, { Constraint: unknown }>["Constraint"]
+export type ConstraintNode = Extract<
+  Node,
+  { Constraint: unknown }
+>["Constraint"]
 
 /**
  * Дерево визначення обмеження: `pg_get_constraintdef` дає хвіст
@@ -720,7 +745,7 @@ type ConstraintNode = Extract<Node, { Constraint: unknown }>["Constraint"]
  * Нерозбірне визначення — без дерева: тоді форма не розпізнається, і гейт
  * відмовляє чи бере ключ еквівалентності.
  */
-function constraintNode(
+export function constraintNode(
   def: string,
   parse: SqlParser
 ): ConstraintNode | undefined {
@@ -736,13 +761,13 @@ function constraintNode(
     : undefined
 }
 
-const strings = (nodes: readonly Node[] | undefined): string[] =>
+export const strings = (nodes: readonly Node[] | undefined): string[] =>
   (nodes ?? []).map((n) => ("String" in n ? (n.String.sval ?? "") : "\0"))
 
 /** `NO ACTION` (`a`) і `RESTRICT` (`r`) спека §9.2 вважає неістотною зміною. */
 const NO_ACTION_PAIR: ReadonlySet<string> = new Set(["a", "r"])
 
-const sameAction = (a = "a", b = "a"): boolean =>
+export const sameAction = (a = "a", b = "a"): boolean =>
   a === b || (NO_ACTION_PAIR.has(a) && NO_ACTION_PAIR.has(b))
 
 function sameForeignKey(was: ConstraintNode, now: ConstraintNode): boolean {
@@ -787,10 +812,14 @@ export interface LabelCheck {
  * `text` і `varchar` без довжини, а з масиву — до `text[]` і `varchar[]`):
  * `'abc'::varchar(2)` допускає `ab`, а не `abc`. Приведення колонки
  * `(col)::text` Postgres сам дописує для `varchar`. Інша форма — `undefined`.
+ *
+ * `enums` — енам-типи бази (`pgEnumTypeName`), приведення до яких теж мітки не
+ * міняє: лише каталог каже, що тип — енам, а не домен із власним правилом.
  */
 export function labelCheck(
   def: string,
-  parse: SqlParser
+  parse: SqlParser,
+  enums: ReadonlySet<string> = new Set()
 ): LabelCheck | undefined {
   const node = constraintNode(def, parse)
   if (node?.contype !== "CONSTR_CHECK") return undefined
@@ -798,7 +827,7 @@ export function labelCheck(
   if (expr === undefined || !("A_Expr" in expr)) return undefined
   const { kind, name, lexpr, rexpr } = expr.A_Expr
   if (lexpr === undefined || rexpr === undefined) return undefined
-  const column = columnOf(lexpr)
+  const column = columnOf(lexpr, enums)
   if (column === undefined) return undefined
   const operator = strings(name).join(".")
   let form: LabelCheck["form"]
@@ -811,10 +840,10 @@ export function labelCheck(
     (operator === "<@" && kind === "AEXPR_OP")
   ) {
     form = operator === "=" ? "scalar" : "array"
-    const array = unlabelled(rexpr, 1)
+    const array = unlabelled(rexpr, 1, enums)
     items = "A_ArrayExpr" in array ? array.A_ArrayExpr.elements : undefined
   } else return undefined
-  const labels = constants(items)
+  const labels = constants(items, enums)
   return labels === undefined
     ? undefined
     : {
@@ -865,12 +894,13 @@ export const sameEquivalence = (
 
 /**
  * Колонка лівої частини. Знімається лише приведення до `text` — те, що
- * Postgres сам дописує для `varchar`; приведення до іншого типу — вираз над
- * колонкою, а не сама колонка, тож переліком значень він не є.
+ * Postgres сам дописує для `varchar`, — і до енаму; приведення до іншого типу —
+ * вираз над колонкою, а не сама колонка, тож переліком значень він не є.
  */
-function columnOf(node: Node): string | undefined {
+function columnOf(node: Node, enums: ReadonlySet<string>): string | undefined {
   const bare =
-    ("TypeCast" in node && textCast(node.TypeCast)
+    ("TypeCast" in node &&
+    (textCast(node.TypeCast) || enumCast(node.TypeCast, 0, enums))
       ? node.TypeCast.arg
       : undefined) ?? node
   if (!("ColumnRef" in bare)) return undefined
@@ -903,22 +933,38 @@ function plainCast(
   )
 }
 
+/** Приведення до одного з енам-типів `enums`. */
+const enumCast = (
+  cast: TypeCastNode,
+  bounds: number,
+  enums: ReadonlySet<string>
+): boolean =>
+  cast.arg !== undefined &&
+  (cast.typeName?.arrayBounds ?? []).length === bounds &&
+  enums.has(strings(cast.typeName?.names).map(quoteIdent).join("."))
+
 /** Вузол без усіх приведень, що не міняють міток (`bounds` 1 — масив). */
-function unlabelled(node: Node, bounds: number): Node {
+function unlabelled(
+  node: Node,
+  bounds: number,
+  enums: ReadonlySet<string>
+): Node {
   return "TypeCast" in node &&
-    plainCast(node.TypeCast, ["text", "varchar"], bounds)
-    ? unlabelled(node.TypeCast.arg!, bounds)
+    (plainCast(node.TypeCast, ["text", "varchar"], bounds) ||
+      enumCast(node.TypeCast, bounds, enums))
+    ? unlabelled(node.TypeCast.arg!, bounds, enums)
     : node
 }
 
 /** Непорожній перелік не-`NULL` констант; інше — `undefined`. */
 function constants(
-  nodes: readonly Node[] | undefined
+  nodes: readonly Node[] | undefined,
+  enums: ReadonlySet<string>
 ): ReadonlySet<string> | undefined {
   if (nodes === undefined || nodes.length === 0) return undefined
   const out = new Set<string>()
   for (const n of nodes) {
-    const bare = unlabelled(n, 0)
+    const bare = unlabelled(n, 0, enums)
     if (!("A_Const" in bare) || bare.A_Const.isnull === true) return undefined
     out.add(JSON.stringify(withoutLocations(bare.A_Const)))
   }
@@ -1165,7 +1211,7 @@ const UPDATED_AT = serviceDateColumns().find(
 )!.physicalName
 
 /** Те, що тригер робить, з дерева `CreateTrigStmt`. */
-interface TriggerShape {
+export interface TriggerShape {
   name: string
   /** Функція: некваліфіковане ім'я — у схемі одиниці, як `unitTargets`. */
   function: { schema: string; name: string }
@@ -1192,30 +1238,36 @@ function triggersOn(
 ): TriggerShape[] {
   return statementsOf(model, "trigger", parse).flatMap(({ unit, stmt }) => {
     if (!("CreateTrigStmt" in stmt)) return []
-    const node = stmt.CreateTrigStmt
+    const { relation } = stmt.CreateTrigStmt
     if (
-      (node.relation?.schemaname ?? unit.schema) !== schema ||
-      node.relation?.relname !== table
+      (relation?.schemaname ?? unit.schema) !== schema ||
+      relation?.relname !== table
     )
       return []
-    const fn = strings(node.funcname)
-    return [
-      {
-        name: node.trigname ?? "",
-        function: { schema: fn.at(-2) ?? unit.schema, name: fn.at(-1) ?? "" },
-        timing: node.timing ?? 0,
-        events: node.events ?? 0,
-        row: node.row === true,
-        columns: strings(node.columns),
-        when: node.whenClause,
-        args: strings(node.args),
-        special:
-          node.isconstraint === true ||
-          (node.transitionRels ?? []).length > 0 ||
-          node.constrrel !== undefined,
-      },
-    ]
+    return [triggerShape(stmt.CreateTrigStmt, unit.schema)]
   })
+}
+
+/** `schema` — де шукати функцію, яку оператор назвав без схеми. */
+export function triggerShape(
+  node: CreateTrigStmt,
+  schema: string
+): TriggerShape {
+  const fn = strings(node.funcname)
+  return {
+    name: node.trigname ?? "",
+    function: { schema: fn.at(-2) ?? schema, name: fn.at(-1) ?? "" },
+    timing: node.timing ?? 0,
+    events: node.events ?? 0,
+    row: node.row === true,
+    columns: strings(node.columns),
+    when: node.whenClause,
+    args: strings(node.args),
+    special:
+      node.isconstraint === true ||
+      (node.transitionRels ?? []).length > 0 ||
+      node.constrrel !== undefined,
+  }
 }
 
 /**
@@ -1231,13 +1283,27 @@ function triggerReplacement(
     (t) => t.name === key.name
   )
   if (adopted === undefined) return { replaced: true }
+  return replacedTrigger(adopted, {
+    ...c,
+    schema: key.schema,
+    table,
+    newColumns: (column) => [c.newColumn(key.schema, table, column)],
+  })
+}
+
+/** Чи бажаний стан тримає реакцію тригера `adopted`, поданого новими іменами. */
+export function replacedTrigger(
+  adopted: TriggerShape,
+  c: TriggerTarget
+): { replaced: boolean; narrowed?: string[] } {
+  const { schema, table } = c
   if (adopted.special || !adopted.row) return { replaced: false }
-  const desired = triggersOn(c.desired, key.schema, table, c.parse)
-  const content = c.content(key.schema, table, "none")
+  const desired = triggersOn(c.desired, schema, table, c.parse)
+  const content = c.content(schema, table, "none")
   // Платформні тригери оновлення (механіка, авторство) стежать і за
   // авторством (`docs/architecture/write-core.md` «Авторство й порядок
   // `BEFORE`-тригерів»), підписки — ні: дві різні умови
-  const authored = c.content(key.schema, table, "author")
+  const authored = c.content(schema, table, "author")
   // Умова змісту таблиці з копіями носіїв еквівалентна «без `WHEN`»
   // (спека промоції §9.3): вона придушує лише поширення копій платформою. Впізнається
   // лише рівністю дерева з умовою бажаної таблиці — власна умова `… OR NOT
@@ -1261,7 +1327,7 @@ function triggerReplacement(
   // оновлення з копіями носіїв — лише разом з умовою змісту. Платформний
   // тригер прийнятого не замінює, навіть коли той кличе функцію з тим самим
   // іменем
-  const registry = platformTriggers({ schema: key.schema, name: table })
+  const registry = platformTriggers({ schema, name: table })
   const matches = (e: PlatformTrigger) => (t: TriggerShape) =>
     t.name === e.trigger &&
     sameFunction(t.function, e.function) &&
@@ -1285,7 +1351,7 @@ function triggerReplacement(
     adopted.columns.length === 0 &&
     adopted.when === undefined &&
     adopted.args.length === 1 &&
-    c.newColumn(key.schema, table, adopted.args[0]!) === UPDATED_AT
+    c.newColumns(adopted.args[0]!).includes(UPDATED_AT)
   )
     return {
       replaced: desired.some(content === undefined ? touch : touchUpdate),
@@ -1426,7 +1492,7 @@ function withoutRowOperandCasts(node: Node): Node {
  * `::text` знімається, але лише з обох боків разом: однобічне приведення —
  * не та умова, яку дає `whenChanged`.
  */
-function changedColumns(when: Node | undefined): string[] | undefined {
+export function changedColumns(when: Node | undefined): string[] | undefined {
   if (when === undefined) return undefined
   const parts =
     "BoolExpr" in when && when.BoolExpr.boolop === "OR_EXPR"

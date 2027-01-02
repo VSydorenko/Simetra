@@ -1919,7 +1919,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         paging: new Map(),
         placement: new Map(),
         cells: new Map(),
-        cellReads: 0,
         cellsAsked: new Map(),
         rereadRows: new Map(),
         cellsFlight: undefined,

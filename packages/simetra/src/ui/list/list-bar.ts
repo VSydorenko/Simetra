@@ -100,6 +100,8 @@ export interface ListBarProps {
   /** The object that keeps the choice of columns; `undefined` — nothing does. */
   store: string | undefined
   edit: ListChoice["edit"]
+  /** The look of the table under the bar. */
+  look: ListChoice["look"]
   problem: ListChoice["problem"]
   /** What the table is called in its settings. */
   name: string
@@ -137,6 +139,8 @@ export function ListBar(props: ListBarProps): ReactElement {
             chosen: shown,
             titleOf,
             edit: props.edit,
+            look: props.look,
+            hasDensity: true,
             problem: props.problem,
             reasonId: props.reasonId,
             onFit: props.onFitColumns,

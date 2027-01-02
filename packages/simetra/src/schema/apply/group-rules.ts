@@ -1,0 +1,858 @@
+import type { Node } from "libpg-query"
+import {
+  callsNextval,
+  findStyleFreeColumn,
+  type SqlParser,
+} from "simetra/compiler"
+import {
+  isObjectTable,
+  pgEnumTypeName,
+  quoteIdent,
+  tabularParentColumn,
+  type AttributeCase,
+  type CatalogColumn,
+  type CatalogModel,
+  type PhysicalSnapshot,
+} from "simetra/model"
+import type { EngineScope } from "../engine"
+import {
+  columnFactKey,
+  type ColumnTakers,
+  type GroupMove,
+  type LiveColumns,
+} from "./group-move"
+import type {
+  CheckFacts,
+  ForeignKeyAction,
+  GroupRule,
+  KeyFacts,
+  ReactionFacts,
+} from "./group-rules-facts"
+import {
+  type Fate,
+  REPLACED,
+  UNCLAIMED,
+  INACTIVE,
+  lost,
+  fate,
+  type Held,
+  type Sides,
+  type Court,
+  tableIn,
+  columnIn,
+  liveColumn,
+  takersOf,
+  bareOf,
+  unclaimed,
+  imageOf,
+  tableAt,
+  typeParts,
+  typeChange,
+  sameType,
+  checkTree,
+  expressionTree,
+  walkColumns,
+  columnsOf,
+  sameMeaning,
+  desiredObjects,
+  desiredChecks,
+  required,
+  keyOf,
+} from "./group-rules-expressions"
+import { judgeForeignKey } from "./group-rules-foreign-key"
+import { heldUnique, uniqueExit, type UniqueExit } from "./group-rules-unique"
+import type {
+  DesiredRules,
+  ReplayedRule,
+  ReplayOutcome,
+  RuleReplay,
+} from "./group-rules-replay"
+import {
+  changedColumns,
+  constraintNode,
+  contentConditions,
+  labelCheck,
+  replacedTrigger,
+  strings,
+  triggerShape,
+  type LabelCheck,
+} from "./promotion/replacements"
+import { tableKey } from "./table-key"
+
+/**
+ * Суд старих правил групи (спека промоції §8.1): кожне правило цілі — замінене
+ * бажаним станом, рядок переліку чи рядок підсумку. Чисте порівняння фактів.
+ * Чого не доведено, те в переліку: хибне «замінено» — мовчазна втрата правила.
+ */
+
+export const RULE_KINDS = [
+  "primaryKey",
+  "unique",
+  "check",
+  "exclusion",
+  "notNull",
+  "foreignKey",
+  "expression",
+  "identity",
+  "sequenceDefault",
+  "domain",
+  "enum",
+  "trigger",
+  "rule",
+] as const
+
+/** Старе правило; кожна назва — стара. */
+export interface RuleRef {
+  kind: (typeof RULE_KINDS)[number]
+  schema: string
+  table: string
+  /**
+   * Ім'я обмеження, індексу, тригера чи правила перезапису; у `NOT NULL`,
+   * виразу й identity — колонка, у `NOT NULL` домену та в енаму — сам тип.
+   */
+  name: string
+  /** Лише правило однієї колонки: `NOT NULL`, вираз, identity, домен, енам. */
+  column?: string
+  /** Ланка домену, якій належить `CHECK`. */
+  domain?: string
+}
+
+/** Дія ключа, яка стала іншою. */
+export interface ActionChange {
+  on: "delete" | "update"
+  was: ForeignKeyAction
+  now: ForeignKeyAction
+}
+
+/** Що тримав старий ключ: його колонки за порядком і таблиця, на яку він веде. */
+export interface KeyLink {
+  columns: string[]
+  to: { schema: string; table: string }
+}
+
+/** Що перестане діяти, коли правило зникне. */
+export type RuleLoss =
+  /** Рядки можуть повторюватись: первинний ключ. */
+  | { consequence: "rowsMayRepeat"; exit: UniqueExit }
+  /** Значення можуть повторюватись: унікальність. */
+  | { consequence: "valuesMayRepeat"; exit: UniqueExit }
+  /** Правило зникає: `CHECK`, `EXCLUDE`, домен. */
+  | { consequence: "ruleGone" }
+  | { consequence: "mayBeEmpty" }
+  | { consequence: "linkLost"; link: KeyLink }
+  /** Зв'язок лишається, а дія інша. */
+  | { consequence: "actionChanged"; link: KeyLink; changes: ActionChange[] }
+  /** Значення більше не обчислюється: вираз, identity, номер із послідовності. */
+  | { consequence: "notComputed" }
+  /** Значення поза переліком енаму більше не відхиляються. */
+  | { consequence: "anyValue" }
+  /** Правила елемента масиву (енаму) не прочитано, тож не доведено. */
+  | { consequence: "elementsNotProven" }
+  /** `reaction` — функція тригера чи подія правила перезапису. */
+  | { consequence: "reactionLost"; reaction: string }
+
+export type LostRule = RuleRef & { definition: string } & RuleLoss
+
+export type ReplacedRule = RuleRef & {
+  /**
+   * Лише тригер `UPDATE OF`, який замінила підписка: старі колонки, на яких
+   * реакція тепер іде лише за справжньої зміни значення.
+   */
+  narrowed?: string[]
+  /** Замінено не правилом бази: номер рядка ТЧ веде платформа. */
+  by?: "lineNumber"
+}
+
+/** Ключ з-поза межі плану, який лишається зі своєю дією. */
+export interface OutsideKey extends RuleRef {
+  toSchema: string
+  toTable: string
+  onDelete: ForeignKeyAction
+  onUpdate: ForeignKeyAction
+}
+
+/** Колонка, чию довжину чи точність перехід розширив або зняв. */
+export interface WidenedColumn {
+  schema: string
+  table: string
+  column: string
+  was: string
+  now: string
+}
+
+export type SilentReason = "outsideKeyStays" | "tableDropped"
+
+/**
+ * Присуд про кожне старе правило: рівно один запис в одному з переліків `lost`,
+ * `replaced`, `unclaimed`, `inactive`, `outsideKeys`, `silent`. Згоди просить
+ * лише `lost`. Порядок не залежить від порядку фактів.
+ */
+export interface RuleFindings {
+  lost: LostRule[]
+  replaced: ReplacedRule[]
+  /** Усі колонки правила — ті, яких ніхто не бере. */
+  unclaimed: RuleRef[]
+  /** Правило, яке на цілі не діяло. */
+  inactive: RuleRef[]
+  outsideKeys: OutsideKey[]
+  /**
+   * Рядка не дають: ключ з-поза межі без дії, якого перехід не торкається; ключ
+   * таблиці, яку видаляє той самий план, — згоди просить її `DROP TABLE`. Перелік
+   * потрібен лише для «рівно один запис»: інакше такий ключ не відрізнити від
+   * забутого.
+   */
+  silent: (RuleRef & { why: SilentReason })[]
+  widened: WidenedColumn[]
+  /** Про що суд уже сказав: за цим упізнають крок двигуна (Р-1763-11). */
+  judged: {
+    /** `NOT NULL` колонки, що лишається на місці; `to` — як її називає двигун. */
+    notNull: {
+      schema: string
+      table: string
+      column: string
+      to: { table: string; column: string }
+    }[]
+    /** Identity такої самої колонки: її рядок — `notComputed` або заміна. */
+    identity: RuleFindings["judged"]["notNull"]
+    /** Ключі в межі плану з таблиць поза групою. */
+    foreignKeys: { schema: string; table: string; name: string }[]
+  }
+}
+
+export interface RuleJudgeInput {
+  move: GroupMove
+  /** `readGroupRules` і `readLiveColumns` живої цілі. */
+  rules: readonly GroupRule[]
+  columns: LiveColumns
+  /** `columnTakers` і `replayGroupRules` того самого переходу. */
+  takers: ReadonlyMap<string, ColumnTakers>
+  replay: readonly RuleReplay[]
+  /** Каталог цілі: типи, `NOT NULL`, вирази й identity старих колонок. */
+  source: Pick<CatalogModel, "tables" | "enumTypes">
+  scope: EngineScope
+  /** Каталог бажаної тіні й `readDesiredRules` на ній. */
+  desired: CatalogModel
+  desiredRules: DesiredRules
+  /** Фізична модель: ключі видів і умова змісту тригерів. */
+  physical: Pick<PhysicalSnapshot, "tables">
+  attributeCase: AttributeCase
+  parse: SqlParser
+}
+
+/** Правило, його текст для переліку й присуд; зовнішній ключ — ще й факти. */
+interface Judged {
+  rule: RuleRef
+  definition: string
+  fate: Fate
+  key?: GroupRule & { kind: "foreignKey" }
+}
+
+export function judgeGroupRules(p: RuleJudgeInput): RuleFindings {
+  const c: Court = {
+    ...p,
+    sides: new Map(
+      p.move.tables.map((table) => [
+        tableKey(table.schema, table.from),
+        {
+          table,
+          old: tableIn(p.source.tables, table.schema, table.from),
+          now: tableIn(p.desired.tables, table.schema, table.to),
+        },
+      ])
+    ),
+    outcomes: new Map(p.replay.map((r) => [replayKey(r.rule), r.variants])),
+    enums: enumTypes(p),
+    content: contentConditions(p),
+  }
+  const judged = p.rules.flatMap((r) => judgeRule(c, r))
+  for (const s of c.sides.values())
+    judged.push(...s.old.columns.flatMap((column) => judgeColumn(c, s, column)))
+  return findingsOf(c, judged)
+}
+
+/** Кожен присуд — в один перелік; двічі те саме правило — зламаний конвеєр. */
+function findingsOf(c: Court, judged: readonly Judged[]): RuleFindings {
+  const byKey = new Map<string, Judged>()
+  for (const j of judged) {
+    const { kind, schema, table, column, domain, name } = j.rule
+    const key = JSON.stringify([
+      kind,
+      schema,
+      table,
+      column ?? "",
+      domain ?? "",
+      name,
+    ])
+    if (byKey.has(key)) throw new Error(`group rules: ${key} is judged twice`)
+    byKey.set(key, j)
+  }
+  /** Старі колонки на місці з властивістю `has`. */
+  const kept = (has: (column: CatalogColumn) => boolean) =>
+    [...c.sides.values()].flatMap(({ table, old }) =>
+      table.kept.flatMap(({ from, to }) =>
+        has(columnIn(old, from))
+          ? [
+              {
+                schema: table.schema,
+                table: table.from,
+                column: from,
+                to: { table: table.to, column: to },
+              },
+            ]
+          : []
+      )
+    )
+  const out: RuleFindings = {
+    lost: [],
+    replaced: [],
+    unclaimed: [],
+    inactive: [],
+    outsideKeys: [],
+    silent: [],
+    widened: [...c.sides.values()].flatMap((s) => widenedColumns(c, s)),
+    judged: {
+      notNull: kept((column) => column.notNull),
+      identity: kept((column) => column.identity !== undefined),
+      foreignKeys: [],
+    },
+  }
+  for (const [, j] of [...byKey].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const { rule, key } = j
+    const verdict = j.fate
+    switch (verdict.in) {
+      case "lost":
+        out.lost.push({ ...rule, definition: j.definition, ...verdict.loss })
+        break
+      case "replaced":
+        out.replaced.push({
+          ...rule,
+          ...(verdict.narrowed === undefined
+            ? {}
+            : { narrowed: verdict.narrowed }),
+          ...(verdict.by === undefined ? {} : { by: verdict.by }),
+        })
+        break
+      case "silent":
+        out.silent.push({ ...rule, why: verdict.why })
+        break
+      case "outsideKeys":
+        out.outsideKeys.push({
+          ...rule,
+          toSchema: key!.toSchema!,
+          toTable: key!.toTable!,
+          onDelete: key!.facts.onDelete,
+          onUpdate: key!.facts.onUpdate,
+        })
+        break
+      default:
+        out[verdict.in].push(rule)
+    }
+    if (
+      key !== undefined &&
+      !c.sides.has(tableKey(rule.schema, rule.table)) &&
+      verdict.in !== "outsideKeys" &&
+      !(verdict.in === "silent" && verdict.why === "outsideKeyStays")
+    )
+      out.judged.foreignKeys.push({
+        schema: rule.schema,
+        table: rule.table,
+        name: rule.name,
+      })
+  }
+  return out
+}
+
+/**
+ * Правило з каталогу. Політики, `REPLICA IDENTITY` й неунікальні індекси правил
+ * даних не несуть: їх рахує підсумок знятого.
+ */
+function judgeRule(c: Court, r: GroupRule): Judged[] {
+  const { schema, table, name } = r
+  const at = { schema, table, name }
+  switch (r.kind) {
+    case "policy":
+    case "replicaIdentity":
+      return []
+    case "foreignKey":
+      return [
+        {
+          rule: { kind: "foreignKey", ...at },
+          definition: r.facts.definition,
+          fate: judgeForeignKey(c, r, r.facts),
+          key: r,
+        },
+      ]
+    case "trigger":
+    case "rule":
+      return [
+        {
+          rule: { kind: r.kind, ...at },
+          definition: r.facts.definition,
+          fate:
+            // Звичайні сесії не запускають і `ENABLE REPLICA`
+            r.facts.enabled === "D" || r.facts.enabled === "R"
+              ? INACTIVE
+              : r.kind === "trigger"
+                ? judgeTrigger(c, sidesOf(c, r), r.name, r.facts)
+                : lost({
+                    consequence: "reactionLost",
+                    reaction: rewriteEvent(r.facts, c.parse) ?? name,
+                  }),
+        },
+      ]
+    case "primaryKey":
+    case "index":
+    case "constraint": {
+      const { facts } = r
+      if (r.kind === "index" && !r.facts.unique) return []
+      const s = sidesOf(c, r)
+      const replayed = (kind: "constraint" | "index") =>
+        c.outcomes.get(replayKey({ kind, schema, table, name })) ?? []
+      const judge = (
+        kind: RuleRef["kind"],
+        loss: () => RuleLoss,
+        held: () => Held
+      ): Judged[] => [
+        {
+          rule: { kind, ...at },
+          definition: facts.definition,
+          fate:
+            facts.type !== "c" && !facts.ready
+              ? INACTIVE
+              : unclaimed(s, facts.columns)
+                ? UNCLAIMED
+                : fate(held(), loss),
+        },
+      ]
+      switch (facts.type) {
+        case "c":
+          return judge(
+            "check",
+            () => ({ consequence: "ruleGone" }),
+            () => heldCheck(c, s, facts, replayed("constraint"))
+          )
+        case "x":
+          return judge(
+            "exclusion",
+            () => ({ consequence: "ruleGone" }),
+            () => heldExclusion(c, s, facts, replayed("constraint"))
+          )
+        default: {
+          const isKey = facts.type === "p"
+          const variants = isKey
+            ? []
+            : replayed(facts.type === "i" ? "index" : "constraint")
+          return judge(
+            isKey ? "primaryKey" : "unique",
+            () => ({
+              consequence: isKey ? "rowsMayRepeat" : "valuesMayRepeat",
+              exit: uniqueExit(c, s, facts, variants),
+            }),
+            () =>
+              heldUnique(c, s, facts, variants) ||
+              (numbersRows(c, s, facts) && "lineNumber")
+          )
+        }
+      }
+    }
+  }
+}
+
+/** Правила самої колонки: `NOT NULL`, вираз, identity, ланки домену, енам. */
+function judgeColumn(c: Court, s: Sides, column: CatalogColumn): Judged[] {
+  const { schema, from: table } = s.table
+  const at = { schema, table, column: column.name }
+  const unused = unclaimed(s, [column.name])
+  const bare = bareOf(c, s, column.name).map((to) => columnIn(s.now, to))
+  const live = liveColumn(c, s, column.name)
+  // Колонка того самого домену чи енаму тримає правило самим типом
+  const sameRaw = bare.some((b) => b.type === column.type)
+  const out: Judged[] = []
+  const add = (
+    rule: Omit<RuleRef, keyof typeof at>,
+    definition: string,
+    held: () => Held,
+    loss: RuleLoss
+  ) =>
+    out.push({
+      rule: { ...rule, ...at },
+      definition,
+      fate: unused ? UNCLAIMED : fate(held(), () => loss),
+    })
+
+  if (column.notNull)
+    add(
+      { kind: "notNull", name: column.name },
+      "NOT NULL",
+      () =>
+        heldNotNull(c, s, column.name) ||
+        (numberedOwner(c, s, column.name) !== undefined && "lineNumber"),
+      { consequence: "mayBeEmpty" }
+    )
+  // Обчислюваної колонки, identity й номера з послідовності вид не дає
+  const computed = (kind: RuleRef["kind"], definition: string) =>
+    add({ kind, name: column.name }, definition, () => false, {
+      consequence: "notComputed",
+    })
+  const { generated, identity } = column
+  if (generated !== undefined)
+    computed(
+      "expression",
+      `GENERATED ALWAYS AS (${generated.expression}) STORED`
+    )
+  if (identity !== undefined)
+    computed(
+      "identity",
+      `GENERATED ${identity.generation === "always" ? "ALWAYS" : "BY DEFAULT"} AS IDENTITY`
+    )
+  // `serial` — та сама нумерація, лише іншою формою
+  if (
+    column.default !== undefined &&
+    callsNextval(expressionTree(column.default, c.parse))
+  )
+    computed("sequenceDefault", `DEFAULT ${column.default}`)
+  for (const link of live.domains ?? []) {
+    const domain = `${quoteIdent(link.schema)}.${quoteIdent(link.name)}`
+    if (link.notNull)
+      add(
+        { kind: "domain", name: domain },
+        "NOT NULL",
+        () => sameRaw || heldNotNull(c, s, column.name),
+        { consequence: "ruleGone" }
+      )
+    for (const check of link.checks)
+      add(
+        { kind: "domain", name: check.name, domain },
+        check.definition,
+        () =>
+          sameRaw ||
+          heldCheck(
+            c,
+            s,
+            { definition: check.definition, columns: [column.name] },
+            c.outcomes.get(
+              replayKey({
+                kind: "domain",
+                schema,
+                table,
+                column: column.name,
+                domain: { schema: link.schema, name: link.name },
+                name: check.name,
+              })
+            ) ?? []
+          ),
+        { consequence: "ruleGone" }
+      )
+  }
+  const type = live.domainBase ?? column.type
+  if (live.enumLabels !== undefined) {
+    const labels = live.enumLabels.map((l) => `'${l.replaceAll("'", "''")}'`)
+    add(
+      { kind: "enum", name: type },
+      `ENUM (${labels.join(", ")})`,
+      () =>
+        sameRaw ||
+        heldLabels(
+          c,
+          s,
+          column.name,
+          labelCheck(`CHECK (c = ANY (ARRAY[${labels.join(", ")}]))`, c.parse)
+        ),
+      { consequence: "anyValue" }
+    )
+  }
+  // Правил елемента повтор не несе: тримає їх лише колонка, що лишилась сама
+  if (live.arrayOf !== undefined)
+    add(
+      { kind: "enum", name: type },
+      type,
+      () => s.table.kept.some((k) => k.from === column.name),
+      { consequence: "elementsNotProven" }
+    )
+  return out
+}
+
+const replayKey = (r: ReplayedRule): string =>
+  JSON.stringify(
+    r.kind === "domain"
+      ? [
+          r.kind,
+          r.schema,
+          r.table,
+          r.column,
+          r.domain.schema,
+          r.domain.name,
+          r.name,
+        ]
+      : [r.kind, r.schema, r.table, r.name]
+  )
+
+function sidesOf(c: Court, r: { schema: string; table: string }): Sides {
+  const s = c.sides.get(tableKey(r.schema, r.table))
+  if (s === undefined)
+    throw new Error(`group rules: ${r.schema}.${r.table} is not in the group`)
+  return s
+}
+
+// Номер рядка ТЧ
+
+/**
+ * Колонка власника в рядку ТЧ виду, коли номер рядка за старою `column` тепер
+ * веде платформа: ядро запису ставить його за місцем рядка на кожному записі.
+ * Лише для `NOT NULL` і унікальності: значення інші, тож жоден вираз над ними не
+ * той самий. Реквізит, що теж бере `column`, судиться сам.
+ */
+function numberedOwner(c: Court, s: Sides, column: string): string | undefined {
+  const { bare, lineNumber } = takersOf(c, s, column)
+  if (lineNumber === undefined || bare.length > 0) return undefined
+  const table = tableAt(c.physical.tables, {
+    schema: s.table.schema,
+    table: s.table.to,
+  })
+  return table !== undefined &&
+    isObjectTable(table) &&
+    table.origin.tabularSectionId !== undefined &&
+    required(c, s, lineNumber)
+    ? findStyleFreeColumn(table, tabularParentColumn())?.name
+    : undefined
+}
+
+/** Унікальність номера рядка разом із власником, без умови. */
+const numbersRows = (c: Court, s: Sides, was: KeyFacts): boolean =>
+  was.predicate === null &&
+  was.keys.some(({ column: line }) => {
+    const owner = line === null ? undefined : numberedOwner(c, s, line)
+    return (
+      owner !== undefined &&
+      was.keys.some(
+        (k) => k.column !== null && bareOf(c, s, k.column).includes(owner)
+      )
+    )
+  })
+
+// `CHECK`, домен, енам, `EXCLUDE`
+
+function heldCheck(
+  c: Court,
+  s: Sides,
+  r: Pick<CheckFacts, "definition" | "columns">,
+  variants: readonly ReplayOutcome[]
+): boolean {
+  // Нові записи тримає й неперевірене правило
+  const definition = r.definition.replace(/ NOT VALID$/, "")
+  const keys = new Set(desiredObjects(c, s, "constraint").map((o) => o.key))
+  const tree = checkTree(definition, c.parse)
+  if (columnsOf(tree) === undefined) return false
+  return (
+    variants.some((v, k) => {
+      const key = keyOf(v)
+      return (
+        key !== undefined &&
+        keys.has(key) &&
+        sameMeaning(c, s, r.columns, k, tree)
+      )
+    }) ||
+    // Колонка `CHECK` домену — `VALUE`, тож назву дають факти
+    (r.columns.length === 1 &&
+      heldLabels(c, s, r.columns[0]!, labelCheck(definition, c.parse, c.enums)))
+  )
+}
+
+/** Чи бажаний перелік міток відповідної колонки не ширший за `was`. */
+function heldLabels(
+  c: Court,
+  s: Sides,
+  column: string,
+  was: LabelCheck | undefined
+): boolean {
+  if (was === undefined) return false
+  const desired = desiredChecks(c, s).flatMap(
+    (definition) => labelCheck(definition, c.parse) ?? []
+  )
+  return bareOf(c, s, column).some((image) => {
+    const change = typeChange(c, s, column, image)
+    return (
+      (sameType(change) || change.type === "label") &&
+      desired.some(
+        (now) =>
+          now.column === image &&
+          now.form === was.form &&
+          now.rest === was.rest &&
+          [...now.labels].every((label) => was.labels.has(label))
+      )
+    )
+  })
+}
+
+/** Приведення до цих типів мітки не міняє: так каже каталог цілі. */
+function enumTypes(p: RuleJudgeInput): Set<string> {
+  const out = new Set(
+    p.source.enumTypes.map((e) => pgEnumTypeName(e.schema, e.name))
+  )
+  // Енам зі схеми поза межею плану каталог не несе, а колонка каже
+  for (const t of p.move.tables)
+    for (const column of tableIn(p.source.tables, t.schema, t.from).columns) {
+      const live = p.columns.get(columnFactKey(t.schema, t.from, column.name))
+      if (live?.enumLabels !== undefined)
+        out.add(live.domainBase ?? column.type)
+    }
+  return out
+}
+
+/** Оператор виключення не завжди рівність, тож тип мусить бути той самий. */
+function heldExclusion(
+  c: Court,
+  s: Sides,
+  r: KeyFacts,
+  variants: readonly ReplayOutcome[]
+): boolean {
+  if (columnsOf(constraintNode(r.definition, c.parse)) === undefined)
+    return false
+  const keys = new Set(desiredObjects(c, s, "constraint").map((o) => o.key))
+  return variants.some((v, k) => {
+    const key = keyOf(v)
+    return (
+      key !== undefined &&
+      keys.has(key) &&
+      sameMeaning(c, s, r.columns, k, undefined)
+    )
+  })
+}
+
+// `NOT NULL`, вираз
+
+/**
+ * Колонку, яку читає лише вираз, тримає реквізит, чий вираз читає тільки її;
+ * вираз над кількома пропустив би порожню одну з них. Поруч із голим реквізитом
+ * такий вираз нічого не тримає: сам реквізит однаково можна лишити порожнім.
+ */
+function heldNotNull(c: Court, s: Sides, column: string): boolean {
+  const { bare, only } = takersOf(c, s, column)
+  return (bare.length > 0 ? bare : only).some((to) => required(c, s, to))
+}
+
+// Тригер і правило перезапису
+
+function judgeTrigger(
+  c: Court,
+  s: Sides,
+  name: string,
+  facts: ReactionFacts
+): Fate {
+  const { schema, from, to } = s.table
+  const variants =
+    c.outcomes.get(replayKey({ kind: "trigger", schema, table: from, name })) ??
+    []
+  // `ENABLE ALWAYS` діє й там, де підписка мовчить, — під час реплікації
+  if (facts.enabled === "O")
+    for (const [k, v] of variants.entries()) {
+      const shape =
+        v.status === "trigger" ? triggerOf(v.definition, c.parse) : undefined
+      if (shape === undefined || !sameCondition(c, s, shape.when, k)) continue
+      const { replaced, narrowed } = replacedTrigger(shape, {
+        desired: c.desired,
+        parse: c.parse,
+        content: c.content,
+        schema,
+        table: to,
+        newColumns: (column) => bareOf(c, s, column),
+      })
+      if (!replaced) continue
+      return narrowed === undefined
+        ? REPLACED
+        : {
+            in: "replaced",
+            narrowed: narrowed.map(
+              (name) =>
+                s.old.columns.find((o) => imageOf(c, s, o.name, k) === name)
+                  ?.name ?? name
+            ),
+          }
+    }
+  const fn = triggerOf(facts.definition, c.parse)?.function
+  return lost({
+    consequence: "reactionLost",
+    reaction:
+      fn === undefined
+        ? name
+        : `${quoteIdent(fn.schema)}.${quoteIdent(fn.name)}`,
+  })
+}
+
+/**
+ * Чи умова `WHEN`, подана новими назвами, не змінила сенсу: рядок цілим
+ * (`old.*`) має інший набір колонок, а інший тип — іншу рівність. «Значення
+ * змінилось» ширше число й мітка енаму тримають.
+ */
+function sameCondition(
+  c: Court,
+  s: Sides,
+  when: Node | undefined,
+  k: number
+): boolean {
+  const changes = changedColumns(when) !== undefined
+  let same = true
+  walkColumns(when, (fields) => {
+    const column = fields.length === 2 ? strings(fields)[1]! : undefined
+    const old = s.old.columns.find(
+      (o) => column !== undefined && imageOf(c, s, o.name, k) === column
+    )
+    if (old === undefined) {
+      same = false
+      return
+    }
+    const change = typeChange(c, s, old.name, column!)
+    if (
+      !sameType(change) &&
+      !(changes && (change.type === "wider" || change.type === "label"))
+    )
+      same = false
+  })
+  return same
+}
+
+function triggerOf(definition: string, parse: SqlParser) {
+  const parsed = parse(definition)
+  const stmt = parsed.ok ? parsed.statements[0]?.stmt : undefined
+  return stmt !== undefined && "CreateTrigStmt" in stmt
+    ? triggerShape(stmt.CreateTrigStmt, "")
+    : undefined
+}
+
+function rewriteEvent(
+  facts: ReactionFacts,
+  parse: SqlParser
+): string | undefined {
+  const parsed = parse(facts.definition)
+  const stmt = parsed.ok ? parsed.statements[0]?.stmt : undefined
+  return stmt !== undefined && "RuleStmt" in stmt
+    ? stmt.RuleStmt.event?.replace(/^CMD_/, "")
+    : undefined
+}
+
+// Довжина й точність
+
+/** Колонки, довжини чи точності яких не тримає жодна відповідна. */
+function widenedColumns(c: Court, s: Sides): WidenedColumn[] {
+  const { schema, from: table } = s.table
+  return s.old.columns.flatMap((column) => {
+    const was = liveColumn(c, s, column.name).domainBase ?? column.type
+    const now = bareOf(c, s, column.name).map((to) => columnIn(s.now, to).type)
+    return now.length === 0 || now.some((type) => holdsSize(was, type))
+      ? []
+      : [{ schema, table, column: column.name, was, now: now[0]! }]
+  })
+}
+
+function holdsSize(was: string, now: string): boolean {
+  const old = typeParts(was)
+  const next = typeParts(now)
+  if (old.size === undefined) return true
+  const family = (base: string) =>
+    base.replace("character varying", "character")
+  if (next.size === undefined || family(old.base) !== family(next.base))
+    return false
+  const [length, scale = 0] = old.size
+  const [nextLength, nextScale = 0] = next.size
+  return nextScale <= scale && nextLength! - nextScale <= length! - scale
+}

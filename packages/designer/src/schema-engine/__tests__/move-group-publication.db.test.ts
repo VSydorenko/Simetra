@@ -152,8 +152,6 @@ const prepare = (n: number, setup: string) =>
     .replaceAll(/\bT(?=_|\b)/g, (_m, at: number, all: string) =>
       all[at + 1] === "_" ? `rates${n}` : `app.rates${n}`
     )};`
-const dropNotNull = (n: number) =>
-  `ALTER TABLE "app"."rate${n}" ALTER COLUMN "zone" DROP NOT NULL`
 
 it("writes a published table and leaves the chosen replica identity to the desired state", async () => {
   const all = CASES.map((c, n) => ({ ...c, n }))
@@ -174,7 +172,8 @@ it("writes a published table and leaves the chosen replica identity to the desir
       url,
       after,
       all.map(({ n, key }) => group(n, key)),
-      { allow: all.map(({ n }) => dropNotNull(n)) }
+      // `zone` і `code` більше не обов'язкові, `code` ще й не унікальна
+      { allow: all.map(({ n }) => `remove:app.rates${n}`) }
     )
     for (const { n, setup } of all)
       expect(

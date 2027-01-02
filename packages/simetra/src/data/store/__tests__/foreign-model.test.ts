@@ -47,11 +47,26 @@ it(
     restore = pinRandomness(innerSeed(params, true))
     await fc.assert(property(), { ...params, ...interruptWithin(BUDGET_MS) })
     if (searching) return
+    // Ці стани мають власні випадки нижче: закріплений сид їх може не зачепити.
+    const own = ["pastFullEnd", "queuedOwnEdit"]
     for (const [state, times] of Object.entries(foreignCounters))
-      expect(times, state).toBeGreaterThan(0)
+      if (!own.includes(state)) expect(times, state).toBeGreaterThan(0)
   },
   BUDGET_MS
 )
+
+it("the only row the oracle lets go unsaid: past the proved end of full pages, without a signal", async () => {
+  await runForeign([
+    { t: "move", deal: 4, client: 1 },
+    { t: "page" },
+    { t: "page" },
+    { t: "page" },
+    { t: "move", deal: 4, client: 5 },
+    { t: "touch", deal: 1 },
+    { t: "page" },
+  ])
+  expect(foreignCounters.pastFullEnd).toBe(1)
+})
 
 // Кожен інваріант — зі своїм дефектом, і впасти має саме його оракул.
 const CAUGHT_BY: readonly [DefectFlag, keyof typeof FOREIGN_ORACLES][] = [
@@ -74,3 +89,29 @@ it.skipIf(searching).each(CAUGHT_BY)(
   },
   BUDGET_MS
 )
+
+it("a shown row that moved away and came back is no end: the rows after it are not let go", async () => {
+  await runForeign([
+    { t: "rights", isGiven: false },
+    { t: "refresh" },
+    { t: "move", deal: 6, client: 1 },
+    { t: "page" },
+    { t: "touch", deal: 1 },
+    { t: "move", deal: 6, client: 3 },
+  ])
+  expect(foreignCounters.pastFullEnd).toBe(0)
+})
+
+it("a second own edit that waited for the key: the cell is the one of the row the server has", async () => {
+  await runForeign([
+    { t: "overtake", to: 0 },
+    { t: "stop", isOn: true },
+    { t: "own", deal: 1, client: 1, isLate: true },
+    { t: "overtake", to: 11 },
+    { t: "page" },
+    { t: "overtake", to: 0 },
+    { t: "rename", client: 1, to: 0 },
+    { t: "own", deal: 1, client: 1, isLate: false },
+  ])
+  expect(foreignCounters.queuedOwnEdit).toBe(1)
+})

@@ -162,7 +162,7 @@ describe("a cast over an array, which Postgres prints differently after a reload
       )
       expect(rule!.print).toContain("])::text[]")
       await query(url, `insert into app.goods values ('${u(1)}', 'G', 'a')`)
-      await pass(
+      const artifact = await pass(
         url,
         after,
         [
@@ -172,9 +172,13 @@ describe("a cast over an array, which Postgres prints differently after a reload
             status: "goods.status",
           }),
         ],
-        // Перший об'єкт виду в базі відкриває схему ролі користувача
-        { allow: ["access:schema:app"] }
+        // Перший об'єкт виду в базі відкриває схему ролі користувача. Переліку
+        // значень новий `status` не має, тож його правило справді зникає
+        { allow: ["access:schema:app", "remove:app.goods"] }
       )
+      expect(
+        artifact.groupRules?.lost.map((r) => `${r.kind} ${r.name}`)
+      ).toEqual(["check goods_status"])
       expect(await query(url, "select status from app.good")).toEqual([
         { status: "a" },
       ])

@@ -2,7 +2,7 @@ import fc from "fast-check"
 import { coreInternals } from "../core"
 import type { DefectFlag } from "../defects"
 import type { Key, ViewSpec } from "../types"
-import { S, key, keysIn, settle, watch } from "./core-support"
+import { S, isPage, key, keysIn, settle, watch } from "./core-support"
 import {
   CLIENT,
   DEAL,
@@ -111,6 +111,8 @@ export const emptyForeignCounters = () => ({
   rightsOnlyEnd: 0,
   overtaken: 0,
   lossAtEnd: 0,
+  pastFullEnd: 0,
+  queuedOwnEdit: 0,
 })
 export const foreignCounters = emptyForeignCounters()
 
@@ -175,6 +177,73 @@ export async function runForeign(
       ? names.get(of)!
       : NO_ACCESS
   }
+  type Place = readonly [number, string, Key]
+  /** The order of the server: names, then empty ones, then no access; the key decides. */
+  const placesNow = () =>
+    new Map(
+      [...clientOf.keys()].map((n): [number, Place] => {
+        const name = expected(n)
+        return [
+          n,
+          name === NO_ACCESS
+            ? [2, "", key(n)]
+            : name === null
+              ? [1, "", key(n)]
+              : [0, name, key(n)],
+        ]
+      })
+    )
+  /** Where the rows stood from each moment of the server clock on. */
+  const history: { at: number; places: ReadonlyMap<number, Place> }[] = []
+  const isAfter = (x: Place, y: Place): boolean => {
+    const at = x.findIndex((part, i) => part !== y[i])
+    return at >= 0 && x[at]! > y[at]!
+  }
+  /** The rows nobody shows that stand past every shown one. */
+  const pastShown = (places: ReadonlyMap<number, Place>): number[] => {
+    const isShown = (n: number) => shown.includes(key(n))
+    return [...places.keys()].filter(
+      (n) =>
+        !isShown(n) &&
+        [...places].every(
+          ([other, place]) => !isShown(other) || isAfter(places.get(n)!, place)
+        )
+    )
+  }
+  /** The read that proved the end, and the rows it should have brought. */
+  let proof = { at: -1, missed: [] as number[] }
+  const noteProof = () => {
+    if (handle.getSnapshot().atEnd !== true) return
+    // Коротка відповідь — доказ: за нею рядків немає.
+    const at = Math.max(
+      ...fake.log
+        .filter(
+          (read) =>
+            isPage(read) &&
+            read.response !== undefined &&
+            (read.response as { rows: unknown[] }).rows.length <
+              (read.query as { limit: number }).limit
+        )
+        .map(({ issuedAt }) => issuedAt)
+    )
+    if (at <= proof.at) return
+    const then = history.filter((entry) => entry.at <= at).at(-1)!
+    proof = { at, missed: pastShown(then.places) }
+  }
+  /**
+   * The one row a whole re-read may leave unsaid (`client-data.md` «Відомі
+   * обмеження», «Рядок за кінцем повного списку»): the end was proved, every page
+   * is full, so the re-read asks for exactly as many rows as are shown, and the
+   * row came to stand past all of them after the proof. One that stood there
+   * already was lost by the proof itself. The model sends no signals. A change of
+   * rights proves the end anew, so a list only the rights moved has no such row.
+   */
+  const isPastFullEnd = (n: number): boolean =>
+    !isOnlyRights &&
+    handle.getSnapshot().atEnd === true &&
+    view().window!.pages.every(({ keys }) => keys.length >= PAGE) &&
+    pastShown(placesNow()).includes(n) &&
+    !proof.missed.includes(n)
   const unread = () =>
     keysIn(handle.getSnapshot()).filter((row) => cellOf(row) === NOT_READ)
 
@@ -225,6 +294,8 @@ export async function runForeign(
     isWholeShown ||= snapshot.atEnd === true && now.length === DEALS
     chain = snapshot.chain
     shown = now
+    history.push({ at: fake.clock, places: placesNow() })
+    noteProof()
     checkNames(at)
     if (now.some((row) => cellOf(row) === NO_ACCESS))
       foreignCounters.hiddenCell++
@@ -296,9 +367,7 @@ export async function runForeign(
         if (handle.getSnapshot().rows.some(({ state }) => state === "conflict"))
           foreignCounters.refusedOwnEdit++
         // Що записано, каже сервер: стара база — відмова.
-        const now = fake.row(DEAL, key(s.deal))!.values.client
-        const of = [...names.keys()].find((n) => clientKey(n) === now)
-        clientOf.set(s.deal, of ?? null)
+        takeClient(s.deal)
         break
       }
       case "rights": {
@@ -341,6 +410,15 @@ export async function runForeign(
     unsubscribe()
   }
 
+  /** The client of a deal as the row of the server has it now. */
+  function takeClient(n: number) {
+    const now = fake.row(DEAL, key(n))!.values.client
+    const of = [...names.keys()].find((one) => clientKey(one) === now) ?? null
+    const isNew = clientOf.get(n) !== of
+    clientOf.set(n, of)
+    return isNew
+  }
+
   async function openRoad() {
     road.stops = undefined
     for (let i = 0; i < 20 && road.waiting.length > 0; i++) {
@@ -352,6 +430,10 @@ export async function runForeign(
   async function finish() {
     await openRoad()
     await settle()
+    // Друга власна правка чекала, доки ключ тримала відповідь у дорозі, і дійшла
+    // до сервера лише тепер: її крок бачив ще старий рядок.
+    for (const n of [...clientOf.keys()])
+      if (takeClient(n)) foreignCounters.queuedOwnEdit++
     check("the road is open")
     // Ніхто не просив перечитати: клітинки ядро дочитало саме.
     if (unread().length > 0) fail("unread", unread().join())
@@ -378,9 +460,11 @@ export async function runForeign(
       if (rows.includes(key(n))) {
         if (cellOf(key(n)) !== expected(n))
           fail("truth", `${n}: ${String(cellOf(key(n)))}`)
-      } else if (isCalm || !(snapshot.hasNewRows || snapshot.needsRefresh))
+      } else if (isCalm || !(snapshot.hasNewRows || snapshot.needsRefresh)) {
         // Рядок, що перейшов у прочитане, людині названо; мовчки — загублено.
-        fail("rows", `${n} is missing`)
+        if (!isPastFullEnd(n)) fail("rows", `${n} is missing`)
+        foreignCounters.pastFullEnd++
+      }
     }
     if (!isCalm) return
     foreignCounters.calmEnd++

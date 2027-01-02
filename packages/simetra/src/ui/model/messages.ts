@@ -187,6 +187,17 @@ export const en = {
   "action.done": "Done",
   "tableSettings.title": "Settings: {name}",
   "tableSettings.columns": "Columns",
+  "tableSettings.look": "Look",
+  "tableLook.about": "Takes effect at once, only for this table.",
+  "tableLook.stripes": "Stripe the rows",
+  "tableLook.lines": "Lines between columns",
+  "tableLook.pinned": "Pin the first column",
+  "tableLook.dense": "Compact rows",
+  "tableLook.pinnedWaits": "Takes effect when you close the settings.",
+  "tableLook.usualNote":
+    "“Restore defaults” removes your stripes, lines, pinning and density.",
+  "tableLook.usualNoteNoDensity":
+    "“Restore defaults” removes your stripes, lines and pinning.",
   "columns.all": "All fields",
   "columns.shown": "In the table: {count}",
   "columns.usualNote":
@@ -919,6 +930,17 @@ export const uk: Record<MessageKey, string> = {
   "action.done": "Готово",
   "tableSettings.title": "Налаштування: {name}",
   "tableSettings.columns": "Колонки",
+  "tableSettings.look": "Вигляд",
+  "tableLook.about": "Діє одразу, лише для цієї таблиці.",
+  "tableLook.stripes": "Чергувати рядки",
+  "tableLook.lines": "Лінії між колонками",
+  "tableLook.pinned": "Закріпити першу колонку",
+  "tableLook.dense": "Щільні рядки",
+  "tableLook.pinnedWaits": "Почне діяти, коли закриєте налаштування.",
+  "tableLook.usualNote":
+    "«Повернути стандартні» зніме ваші смуги, лінії, закріплення й щільність.",
+  "tableLook.usualNoteNoDensity":
+    "«Повернути стандартні» зніме ваші смуги, лінії й закріплення.",
   "columns.all": "Усі поля",
   "columns.shown": "У таблиці: {count}",
   "columns.usualNote":

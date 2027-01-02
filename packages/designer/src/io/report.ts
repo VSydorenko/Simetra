@@ -14,6 +14,12 @@ import {
   type RowCheck,
   type RowCount,
 } from "simetra/schema"
+import {
+  groupSummaryText,
+  LOST_RULES_HEADER,
+  removalItems,
+  removalReport,
+} from "simetra/schema"
 import type { ApplyCopy } from "../tools/rehearsal-copy"
 import { printableJson } from "./printable-json"
 import type {
@@ -207,13 +213,23 @@ export function renderPlan(
   if (d.promotion !== null) lines.push(...promotionLines(d.promotion))
   if (d.permissionItems.length > 0) {
     lines.push("permission items:")
+    const group = groupRemovals(d.groupRules?.lost ?? [])
+    let headed = false
     for (const item of d.permissionItems) {
+      const own = group.items.get(item.token)
+      // Заголовок — раз, перед першим пунктом групи: `remove:` дає й промоція
+      if (own !== undefined && !headed) {
+        headed = true
+        lines.push(...group.head.map((s) => `  ${s}`))
+      }
       lines.push(
         `  ${item.token}${needs.has(item.token) ? ` (needs allow: ${item.token})` : ""}`
       )
-      for (const s of item.summary) lines.push(`    ${s}`)
+      for (const s of own ?? item.summary) lines.push(`    ${s}`)
     }
   }
+  if (d.groupRules !== undefined)
+    lines.push(...informationLines(groupSummaryText(d.groupRules.summary)))
   const stepLine = (s: PlanData["steps"][number]): string => {
     const tags = [
       `lock ${s.lockClass}`,
@@ -264,6 +280,28 @@ export function renderPlan(
   lines.push(hostsLine(d.hostCompatibility))
   lines.push(report)
   return lines.join("\n")
+}
+
+/** Пункти `remove:` групи словами виводу і те, що стоїть перед ними. */
+function groupRemovals(lost: Parameters<typeof removalItems>[0]): {
+  head: string[]
+  items: ReadonlyMap<string, string[]>
+} {
+  const { advice, items } = removalReport(lost)
+  return {
+    head: [LOST_RULES_HEADER, ...advice],
+    items: new Map(items.map((i) => [i.token, i.summary])),
+  }
+}
+
+/**
+ * «До відома» (спека промоції §8.1): те, на що згоди не треба. Бере готові
+ * рядки, тож свої кількості сюди дає й репетиція.
+ */
+export function informationLines(rows: readonly string[]): string[] {
+  return rows.length === 0
+    ? []
+    : ["for information, no consent needed:", ...rows.map((r) => `  ${r}`)]
 }
 
 /**

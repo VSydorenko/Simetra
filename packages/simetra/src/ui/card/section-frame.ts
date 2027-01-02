@@ -31,6 +31,12 @@ import { ColumnHandle } from "../list/column-handle"
 import { columnVariable, columnVariables } from "../list/column-width"
 import { PART_ROWS_EMPTY } from "../list/geometry"
 import type { ColumnWidths, SaveTime } from "../list/list-choice"
+import {
+  MARKS_MOVED,
+  PINNED,
+  firstWidth,
+  lookAttributes,
+} from "../list/table-look"
 import { useTextOptions, useTexts } from "../messages"
 import { RequiredMark } from "../primitives/field"
 import { Skeleton } from "../primitives/skeleton"
@@ -144,7 +150,7 @@ function SectionSettings(props: {
   reasonId: string
 }): ReactElement {
   const { object, section, store, choice, name, reasonId } = props
-  const { offered, chosen, required, edit, problem, holder, fit } = choice
+  const { offered, chosen, required, edit, look, problem, holder, fit } = choice
   const { message } = useTexts()
   const titles = useColumnTitles(object, section, offered)
   return createElement(TableSettingsButton, {
@@ -164,6 +170,9 @@ function SectionSettings(props: {
         ? "columns.narrowLines"
         : undefined,
     onFit: () => fit.current?.(),
+    look,
+    // Рядок частини від щільності не залежить.
+    hasDensity: false,
   })
 }
 
@@ -305,6 +314,19 @@ export function SectionTable(props: {
     )
   // Перша колонка форми, хоч куди її пересунули: порядок ширини не міняє.
   const lead = shown.includes(offered[0]!) ? offered[0] : shown[0]
+  const variables = columnVariables(shown, widths, lead, {
+    edited: editable,
+    leadWidth: "var(--spacing-column-lead-section)",
+    numberWidth: "var(--spacing-column-number-section)",
+  })
+  const numbers =
+    props.marked === true
+      ? "--spacing-column-line-marked"
+      : "--spacing-column-line"
+  const edge = [
+    "var(--spacing-table-number)",
+    ...(entry === true ? ["var(--spacing-column-actions)"] : []),
+  ]
   // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
   // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
   // видимі колонки. Контрол же прокручує рамку до себе сам, і зупинка на ній
@@ -317,6 +339,16 @@ export function SectionTable(props: {
       "aria-describedby": props.describedBy,
       tabIndex: controls === true ? -1 : 0,
       className: "simetra-card__table-box",
+      // Скільки закриває закріплене: рамка колонок не знає, їхні змінні стоять
+      // на `colgroup`. Тут — ширина з вибору, і рух межі рамки не чіпає.
+      style: {
+        [PINNED]:
+          shown[0] &&
+          firstWidth(variables[columnVariable(shown[0].name)]!, edge, "always"),
+        "--spacing-table-number":
+          entry === true ? `var(${numbers})` : undefined,
+      } as CSSProperties,
+      ...MARKS_MOVED,
     },
     createElement(
       "table",
@@ -331,6 +363,7 @@ export function SectionTable(props: {
           entry === true
             ? "simetra-card__table simetra-card__table--entry"
             : "simetra-card__table",
+        ...lookAttributes(choice.look),
       },
       // Змінні — на `colgroup`, а не на таблиці: рух межі не перераховує
       // стилів кожної клітинки.
@@ -338,24 +371,16 @@ export function SectionTable(props: {
         "colgroup",
         {
           ref: holder,
-          style: columnVariables(shown, widths, lead, {
-            edited: editable,
-            leadWidth: "var(--spacing-column-lead-section)",
-          }) as CSSProperties,
+          style: variables as CSSProperties,
         },
-        entry === true
-          ? fixedColumn(
-              props.marked === true
-                ? "--spacing-column-line-marked"
-                : "--spacing-column-line"
-            )
-          : null,
-        shown.map(({ name }) =>
-          createElement("col", {
+        entry === true ? fixedColumn(numbers) : null,
+        shown.map(({ name }, at) => {
+          const width = `var(${columnVariable(name)})`
+          return createElement("col", {
             key: `column:${name}`,
-            style: { width: `var(${columnVariable(name)})` },
+            style: { width: at === 0 ? firstWidth(width, edge) : width },
           })
-        ),
+        }),
         entry === true ? fixedColumn("--spacing-column-actions") : null,
         // Вільне місце рамки: колонки не розтягуються.
         createElement("col", { key: "end" })

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react"
-import { createElement, type ComponentProps } from "react"
+import { createElement, useSyncExternalStore, type ComponentProps } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CatalogEntryAttribute } from "simetra/model"
 import { en, type FormController } from "simetra/ui/model"
@@ -31,6 +31,7 @@ import {
   target,
   readIn,
 } from "../../__tests__/ref-targets"
+import type { TableLook } from "../../list/table-look"
 import { takeFocus } from "../focus-handover"
 import {
   cardBody,
@@ -66,6 +67,37 @@ vi.mock("../use-new-card-form", async (importOriginal) => {
     },
   }
 })
+/** Вигляд, який людина міняє при відкритій картці; без нього — чинний. */
+const chosenLook = {
+  now: undefined as TableLook | undefined,
+  told: new Set<() => void>(),
+  subscribe(tell: () => void) {
+    chosenLook.told.add(tell)
+    return () => void chosenLook.told.delete(tell)
+  },
+  set(next: TableLook | undefined) {
+    chosenLook.now = next
+    for (const tell of chosenLook.told) tell()
+  },
+}
+vi.mock("../section-columns", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../section-columns")>()
+  return {
+    ...real,
+    useSectionColumns: (
+      ...input: Parameters<typeof real.useSectionColumns>
+    ) => {
+      const choice = real.useSectionColumns(...input)
+      const look = useSyncExternalStore(
+        chosenLook.subscribe,
+        () => chosenLook.now
+      )
+      return look === undefined ? choice : { ...choice, look }
+    },
+  }
+})
+beforeEach(() => chosenLook.set(undefined))
+
 /** Скільки разів намальовано редактор кожного імені. */
 const NO_ACCESS = en["value.missing.unavailable"]
 const drawn: string[] = []
@@ -635,6 +667,76 @@ describe("таблиця рядків — підсумки", () => {
     expect(new Set(drawn.map((name) => name.split(".")[1]))).toEqual(
       new Set([o.keys()[1]])
     )
+  })
+})
+
+describe("таблиця рядків — вигляд", () => {
+  it("типово — смуги й лінії; перемикачі не чіпають ні рядків, ні недописаного", async () => {
+    const o = await open()
+    for (const qty of ["1", "2", "3"]) o.add(qty)
+    o.enter(1, "due", "2026-1")
+    const table = o.c.querySelector<HTMLElement>('table[data-section="lines"]')!
+    const seen = () =>
+      ["stripes", "lines", "pinned"].filter((name) =>
+        table.hasAttribute(`data-${name}`)
+      )
+    expect(seen()).toEqual(["stripes", "lines"])
+    const nodes = () => [...table.querySelectorAll("tbody, tbody *")]
+    const before = nodes()
+    const field = o.at(1, "due")
+    act(() => field.focus())
+    drawn.length = 0
+    const off = { stripes: false, lines: false, pinned: false }
+    for (const [look, shown] of [
+      [off, []],
+      [{ ...off, stripes: true }, ["stripes"]],
+      [{ ...off, lines: true }, ["lines"]],
+      [{ ...off, pinned: true }, ["pinned"]],
+      [{ ...off, dense: true }, []],
+    ] as const) {
+      act(() => chosenLook.set(look))
+      expect(seen()).toEqual(shown)
+      const now = nodes()
+      expect(now).toHaveLength(before.length)
+      expect(now.every((node, at) => node === before[at])).toBe(true)
+      expect(readIn(field)).toBe("2026-1")
+      expect(document.activeElement).toBe(field)
+    }
+    expect(drawn).toEqual([])
+  })
+
+  it("закріплене — перша колонка за вибором людини разом із номером", async () => {
+    const section = withIds(catalogEntrySection({ attributes: ATTRIBUTES }))
+    const columns = ["due", "qty"].map((name) => `${section.id}#${name}`)
+    const o = await open({
+      entry: { tabularSections: [section] },
+      targets: [CLIENTS, await personalDocuments()],
+      seed: (fake) => {
+        clients(fake)
+        seedChoice(
+          fake,
+          cardBody({
+            [section.id]: { columns, look: { pinned: true, lines: false } },
+          })
+        )
+      },
+    })
+    o.add("1")
+    const table = o.c.querySelector<HTMLElement>('table[data-section="lines"]')!
+    expect(table.hasAttribute("data-pinned")).toBe(true)
+    expect(table.hasAttribute("data-lines")).toBe(false)
+    expect(table.hasAttribute("data-stripes")).toBe(true)
+    const box = table.parentElement!
+    expect(box.style.getPropertyValue("--spacing-table-pinned")).toContain(
+      "--spacing-column-date"
+    )
+    expect(box.style.getPropertyValue("--spacing-table-number")).toBe(
+      "var(--spacing-column-line)"
+    )
+    expect(box.hasAttribute("data-moved")).toBe(false)
+    box.scrollLeft = 30
+    fireEvent.scroll(box)
+    expect(box.hasAttribute("data-moved")).toBe(true)
   })
 })
 

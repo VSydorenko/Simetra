@@ -109,7 +109,8 @@ function isFocusOnPage(under: Element | null | undefined): boolean {
 /** Ширина екрана, з якої широка панель стоїть поруч зі сторінкою, px. */
 const WIDE_BESIDE = 760
 
-const fillsScreen = () =>
+/** The wide panel takes the whole screen: this is a phone. */
+export const fillsScreen = () =>
   typeof window.matchMedia === "function" &&
   window.matchMedia(`(max-width: ${WIDE_BESIDE}px)`).matches
 

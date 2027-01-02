@@ -35,6 +35,8 @@ import { LIST_HEIGHT, ROW_HEIGHT } from "../../list/geometry"
 import { NavigationProvider } from "../../navigation"
 import type { RegisterSearch } from "../register-address"
 import { RegisterHost } from "../register-host"
+import { OBJECT } from "../../settings/__tests__/documents.support"
+import { at } from "../../settings/__tests__/port.support"
 import { stubLayout } from "./record.support"
 import { DOC_PRICES, PRICES, SALES, STOCK } from "./registers.support"
 
@@ -400,6 +402,36 @@ it("вузька таблиця лишає шапку, коли двох лін�
       .hasAttribute("data-wide")
   expect(await wide(STOCK_NAME)).toBe(true)
   expect(await wide(PRICES_NAME)).toBe(false)
+})
+
+it("вигляд регістра — вибір людини поверх типового: закріплено першу колонку", async () => {
+  const look = async (chosen?: object) => {
+    const { container } = await opened(
+      STOCK_NAME,
+      (fake) => {
+        if (chosen === undefined) return
+        fake.insert(OBJECT, {
+          ...{ ref: key(500), description: "look", sharing: "personal" },
+          ...{ documentKind: "listVariant", target: STOCK.id },
+          ...{ createdAt: at(1), updatedAt: at(1) },
+          deletionMark: false,
+          body: { kind: "listVariant", format: 3, look: chosen },
+        })
+      },
+      [await personalDocuments()]
+    )
+    const grid = container.querySelector("[role=grid]")!
+    return ["stripes", "lines", "pinned", "density"].map((name) =>
+      grid.getAttribute(`data-${name}`)
+    )
+  }
+  expect(await look()).toEqual([null, null, "", null])
+  expect(await look({ stripes: true, pinned: false, dense: true })).toEqual([
+    "",
+    null,
+    null,
+    "compact",
+  ])
 })
 
 it("ширину регістра тягнуть за ручку, а підбір міряє й назву документа", async () => {
