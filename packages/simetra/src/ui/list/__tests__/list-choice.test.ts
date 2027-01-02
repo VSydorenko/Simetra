@@ -550,6 +550,7 @@ describe("the settings window of a list", () => {
       ])
     ).toEqual([
       ["Columns", "true"],
+      ["Filter", "false"],
       ["Look", "false"],
     ])
     expect(namesIn("all-fields")).toEqual(["title", "status", "subject"])
@@ -642,6 +643,67 @@ describe("the settings window of a list", () => {
     await flush()
     expect(o.stored()).toEqual([chosen(id("title"), id("status"))])
   })
+
+  /** Набирає умову на `title` у вікні, відкритому на «Відборі». */
+  const typeTitle = async (
+    o: Awaited<ReturnType<typeof mount>>,
+    value: string
+  ) => {
+    await act(async () => o.button(en["action.filter"]).click())
+    await settleFocus()
+    await act(async () =>
+      document
+        .querySelector<HTMLInputElement>(
+          '[data-region="filter-fields"] [data-column="title"] input'
+        )!
+        .click()
+    )
+    await act(
+      async () =>
+        void fireEvent.change(
+          document.querySelector(
+            '[data-condition="title"] .simetra-filter-card__value input'
+          )!,
+          { target: { value } }
+        )
+    )
+  }
+
+  it("a press of a row lets the condition typed just before go first, while the address is still of the list", async () => {
+    const done: string[] = []
+    const onSearch = vi.fn<NonNullable<ListHostProps["onSearch"]>>(
+      (change) => void done.push(JSON.stringify(change({})))
+    )
+    const o = await mount(undefined, { list: { search: {}, onSearch } })
+    o.openCard.mockImplementation(() => void done.push("card"))
+    await typeTitle(o, "x")
+    await act(async () =>
+      o.container
+        .querySelector<HTMLElement>('[data-row-key] [role="row"]')!
+        .click()
+    )
+    expect(done).toEqual(['{"filter":{"title":{"contains":"x"}}}', "card"])
+  })
+
+  it.each<[string, unknown, Parameters<typeof mount>[1]]>([
+    ["nowhere to keep a choice", undefined, { nowhere: true }],
+    ["no right to keep one", undefined, { denied: true }],
+    ["the choice is damaged", { ...chosen(), extra: 1 }, {}],
+  ])(
+    "%s: the window has the filter alone, and it acts",
+    async (_, body, options) => {
+      const o = await mount(body, options)
+      await typeTitle(o, "none such")
+      expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0)
+      expect(document.querySelector('[data-region="all-fields"]')).toBeNull()
+      expect(settings()!.textContent).not.toContain(en["columns.usual"])
+      await o.close()
+      expect(
+        o.container.querySelector('[data-filter="title"]')!.textContent
+      ).toBe("title: contains «none such»")
+      expect(o.container.querySelectorAll("[data-row-key]")).toHaveLength(0)
+    }
+  )
 
   it("what is not saved is told in the window too, once for a reader", async () => {
     const o = await mount()

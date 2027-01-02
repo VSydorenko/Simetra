@@ -402,6 +402,8 @@ function RegisterScreen(
         reasonId,
         onFitColumns: () => fit.current?.(),
         grid,
+        // Зміна дати — власний запис історії: відбір вікна його не замінює.
+        entry: date,
         search: hasSlice(entry)
           ? createElement(SliceSwitch, { date, onChange: onSlice })
           : undefined,

@@ -580,6 +580,7 @@ export function ReportSheet(props: ReportSheetProps): ReactElement {
                 names: nameColumns(part),
                 area,
                 closed,
+                hasStripes: view.palette === "none" && view.stripes !== false,
                 tabStop:
                   tabStop?.at === at
                     ? placeKey({
@@ -626,6 +627,8 @@ interface PartTableProps {
   names: number
   area: HTMLDivElement | null
   closed: ReadonlySet<string>
+  /** The look asks for stripes; a part with groups has none all the same. */
+  hasStripes: boolean
   tabStop: string | undefined
   onScroller(scroll: ((index: number) => void) | undefined): void
   onActive(place: Place): void
@@ -686,6 +689,9 @@ function PartTable(props: PartTableProps): ReactElement {
           })
         )
   const measureRows = Math.max(part.head.length, 1)
+  const isStriped = props.hasStripes && part.depth === 1
+  // Підсумок згори — не рядок даних: смуги рахують від першого з них.
+  const firstRow = rows[0]?.level === 0 ? 1 : 0
   const stop = props.tabStop === undefined ? undefined : placeOf(props.tabStop)
   return createElement(
     "table",
@@ -780,6 +786,9 @@ function PartTable(props: PartTableProps): ReactElement {
               part,
               names,
               isOpen: !closed.has(collapseKey(part.key, row.key)),
+              // За місцем у частині, а не у вікні рядків: прокрутка їх не міняє.
+              isStripe:
+                isStriped && row.level > 0 && (index - firstRow) % 2 === 1,
               stop: stop?.row === row.key ? stop.column : undefined,
               onActive: props.onActive,
               onToggle: props.onToggle,
@@ -864,6 +873,7 @@ const Row = memo(function Row(props: {
   part: SheetPart
   names: number
   isOpen: boolean
+  isStripe: boolean
   /** The column of the only cell the `Tab` stops at, when it is in this row. */
   stop: number | undefined
   onActive(place: Place): void
@@ -916,6 +926,7 @@ const Row = memo(function Row(props: {
         "data-row-key": row.key,
         "data-level": row.level,
         "data-leaf": row.isLeaf && !isTotal ? "" : undefined,
+        "data-stripe": props.isStripe ? "" : undefined,
         "aria-rowindex": props.index,
         ...(part.depth > 1
           ? {

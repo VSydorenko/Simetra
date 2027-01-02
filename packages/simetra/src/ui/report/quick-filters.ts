@@ -8,7 +8,8 @@ import {
 } from "react"
 import type { CatalogEntryReport } from "simetra/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
-import { ConditionForm, useEditableKinds } from "../list/condition-form"
+import { useEditableKinds } from "../list/condition-draft"
+import { ConditionForm } from "../list/condition-form"
 import { ConditionText } from "../list/condition-text"
 import { conditionKinds, type ListCondition } from "../list/list-address"
 import { useTextOptions, useTexts } from "../messages"
@@ -210,7 +211,8 @@ export function FilterRow(props: {
       label: title,
       children: (close) =>
         createElement(ConditionForm, {
-          ...{ columns: [column], titleOf: () => title },
+          columns: [column],
+          titleOf: () => title,
           ...{ filter, rowScope: null },
           onApply: (_, condition) => {
             close()

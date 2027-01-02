@@ -93,8 +93,13 @@ async function opened(
   const holder = createRuntimeHolder(runtime)
   /** Адреса, новіша за показану: її дістає кожна зміна. */
   let latest: RegisterSearch = {}
-  const onSearch = (change: (latest: RegisterSearch) => RegisterSearch) => {
+  const replaced: boolean[] = []
+  const onSearch = (
+    change: (latest: RegisterSearch) => RegisterSearch,
+    { replace }: { replace: boolean }
+  ) => {
     latest = change(latest)
+    replaced.push(replace)
   }
   const ui = (search?: RegisterSearch) =>
     createElement(
@@ -118,6 +123,7 @@ async function opened(
   return {
     ...{ fake, runtime, container, openCard },
     latest: () => latest,
+    replaced,
     show: async (search: RegisterSearch) => {
       latest = search
       rerender(ui(search))
@@ -469,4 +475,32 @@ it("ширину регістра тягнуть за ручку, а підбі�
   })
   expect(heads.length).toBeGreaterThan(3)
   canvas.mockRestore()
+})
+
+it("відбір регістра у вікні: перша зміна — запис історії, далі заміна, а після іншої дати — знову запис", async () => {
+  const screen = await opened(PRICES_NAME, () => {})
+  await screen.show({ at: "2026-12-01", filter: { price: { from: "1" } } })
+  fireEvent.click(
+    screen.container.querySelector('[data-filter="price"] button')!
+  )
+  await settleFocus()
+  const type = async (value: string) => {
+    const from = document.querySelector(
+      '[data-condition="price"] .simetra-filter-card__value input'
+    )!
+    fireEvent.change(from, { target: { value } })
+    fireEvent.keyDown(from, { key: "Enter" })
+    await screen.show(screen.latest())
+  }
+  await type("2")
+  await type("3")
+  expect(screen.latest()).toEqual({
+    at: "2026-12-01",
+    filter: { price: { from: "3" } },
+  })
+  expect(screen.replaced).toEqual([false, true])
+  await screen.show({ ...screen.latest(), at: "2026-12-05" })
+  await type("4")
+  expect(screen.replaced).toEqual([false, true, false])
+  expect(screen.latest().at).toBe("2026-12-05")
 })

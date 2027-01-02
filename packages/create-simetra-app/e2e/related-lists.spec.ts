@@ -106,7 +106,9 @@ test("a client's contracts are a tab: create over the card, open, and leave with
       await page.getByRole("row", { name: new RegExp(name) }).click()
       await question.getByRole("button", { name: "Leave" }).click()
       await expect(page).toHaveURL(/\/contracts\/[0-9a-f-]{36}$/)
-      await expect(page.locator('[data-field="description"]')).toHaveValue(name)
+      await expect(page.locator('input[data-field="description"]')).toHaveValue(
+        name
+      )
 
       // «Назад» і F5 вертають туди, де людина була
       const contracts = async () => {

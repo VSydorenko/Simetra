@@ -9,11 +9,8 @@ import {
 export interface PopoverProps {
   /** What the button that opens it shows. */
   trigger: ReactNode
-  /**
-   * `button` — an action of a screen; `ghost` — the same without a border;
-   * `plain` — the text of a label.
-   */
-  look?: "button" | "ghost" | "plain"
+  /** `button` — an action of a screen; `plain` — the text of a label. */
+  look?: "button" | "plain"
   /** The accessible name of the content. */
   label: string
   /** The content; mounted only while it is open. `close` returns the focus. */
@@ -39,7 +36,7 @@ export function Popover(props: PopoverProps): ReactElement {
       BasePopover.Trigger,
       {
         ...{
-          "data-variant": look === "ghost" ? "ghost" : "secondary",
+          "data-variant": "secondary",
           "data-action": props["data-action"],
         },
         className:

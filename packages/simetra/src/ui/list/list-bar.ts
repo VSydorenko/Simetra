@@ -9,7 +9,8 @@ import {
 import type { OrderBy } from "simetra/model"
 import type { FieldColumn } from "../fields"
 import type { RowScope } from "../fields/ref-search"
-import { TableSettingsButton } from "../table-settings/settings-button"
+import { openTableSettings } from "../table-settings/open-settings"
+import { useTableSettings } from "../table-settings/settings-button"
 import { FilterBar } from "./filter-bar"
 import {
   writeListAddress,
@@ -34,6 +35,8 @@ export interface ListAddressState {
     change: (filter: ListSelection["filter"]) => ListSelection["filter"]
   ): void
   onSort(name: string): void
+  /** What of an address is in force. */
+  read(search: ListSearch): ListAddress
 }
 
 /** The filter and the order of a list: of its page, else kept beside the list. */
@@ -70,6 +73,7 @@ export function useListAddress(options: {
   return {
     search: onSearch === undefined ? ownSearch : options.search,
     go,
+    read,
     // Новий запис історії: «Назад» скасовує відбір. Сортування — заміна: три
     // натиски на заголовок не коштують трьох «Назад».
     onFilter: (change) =>
@@ -115,51 +119,71 @@ export interface ListBarProps {
   grid: RefObject<HTMLElement | null>
   /** The search line. */
   search?: ReactNode
+  /** What else of the address makes an entry of the history, as text. */
+  entry?: string | undefined
 }
 
 /** The bar over a table: the filter, the settings of the table, the order. */
 export function ListBar(props: ListBarProps): ReactElement {
   const { known, available, shown, titleOf, address, order, store } = props
-  const { go, onFilter, onSort } = props.change
+  const { go, read, onFilter, onSort } = props.change
   const ordered = known.find(({ name }) => name === order[0]?.attribute)
+  const settings = useTableSettings({
+    table: props.grid,
+    name: props.name,
+    choice:
+      store === undefined
+        ? undefined
+        : {
+            ...{ store, available, titleOf, hasDensity: true },
+            chosen: shown,
+            edit: props.edit,
+            look: props.look,
+            problem: props.problem,
+            reasonId: props.reasonId,
+            onFit: props.onFitColumns,
+          },
+    filter: {
+      ...{ columns: available, known, titleOf },
+      filter: address.filter,
+      rowScope: props.rowScope,
+      // Суддя всієї адреси: умова, придатна сама, разом із рештою буває зайва.
+      judge: (filter) => read(writeListAddress({ ...address, filter })).filter,
+      onFilter: (change, how) =>
+        go(
+          (latest) => ({ ...latest, filter: change(latest.filter) }),
+          how
+        )?.then((settled) => read(settled).filter),
+      entry: props.entry,
+    },
+    area: () =>
+      props.grid.current?.querySelector<HTMLElement>(
+        "[data-scroll], .simetra-list__still"
+      ) ?? null,
+    // Вузька таблиця шапки не має: інших ознак ширини тут не треба.
+    narrowHint: () => {
+      const head = props.grid.current?.querySelector(".simetra-list__head")
+      return head != null && getComputedStyle(head).display === "none"
+        ? "columns.narrow"
+        : undefined
+    },
+  })
   return createElement(FilterBar, {
-    columns: available,
     known,
     titleOf,
     filter: address.filter,
     rowScope: props.rowScope,
     onFilter,
+    isOpen: settings.opened?.section === "filter",
+    mark: settings.mark,
+    onOpen: (label) =>
+      openTableSettings(props.grid, {
+        section: "filter",
+        condition: label?.name,
+        from: label?.element,
+      }),
     search: props.search,
-    settingsButton:
-      store === undefined
-        ? null
-        : createElement(TableSettingsButton, {
-            table: props.grid,
-            name: props.name,
-            store,
-            available,
-            chosen: shown,
-            titleOf,
-            edit: props.edit,
-            look: props.look,
-            hasDensity: true,
-            problem: props.problem,
-            reasonId: props.reasonId,
-            onFit: props.onFitColumns,
-            area: () =>
-              props.grid.current?.querySelector<HTMLElement>(
-                "[data-scroll], .simetra-list__still"
-              ) ?? null,
-            // Вузька таблиця шапки не має: інших ознак ширини тут не треба.
-            narrowHint: () => {
-              const head = props.grid.current?.querySelector(
-                ".simetra-list__head"
-              )
-              return head != null && getComputedStyle(head).display === "none"
-                ? "columns.narrow"
-                : undefined
-            },
-          }),
+    settingsButton: settings.button,
     order: createElement(OrderLabel, {
       shown: ordered && {
         title: titleOf(ordered),

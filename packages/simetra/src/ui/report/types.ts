@@ -21,6 +21,8 @@ export interface SheetView {
   /** Groups as steps of one column, or each in a column of its own. */
   readonly layout: "steps" | "columns"
   readonly total: "bottom" | "top"
+  /** `false` — no stripes; only a sheet without colour and groups has them. */
+  readonly stripes?: boolean | undefined
 }
 
 /** A cell of the header over the measures. */
