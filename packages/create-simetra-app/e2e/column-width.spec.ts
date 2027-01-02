@@ -126,6 +126,36 @@ const hasLine = async (page: Page, name: string, y: number) => {
   return left === right && line !== left
 }
 
+/** Низ цифр у кожному елементі, px екрана: лінія тексту, хоч чим він намальований. */
+const textBottoms = async (page: Page, targets: readonly Locator[]) => {
+  const boxes = await Promise.all(targets.map((one) => one.boundingBox()))
+  const shot = (await page.screenshot({ scale: "css" })).toString("base64")
+  return page.evaluate(
+    async ([image, areas]) => {
+      const blob = await (await fetch(`data:image/png;base64,${image}`)).blob()
+      const bitmap = await createImageBitmap(blob)
+      const context = new OffscreenCanvas(
+        bitmap.width,
+        bitmap.height
+      ).getContext("2d")!
+      context.drawImage(bitmap, 0, 0)
+      return areas.map((area) => {
+        // Без країв: рамка поля й лінія рядка теж темні
+        const [x, y] = [Math.ceil(area!.x) + 2, Math.ceil(area!.y) + 3]
+        const width = Math.floor(area!.width) - 5
+        const { data } = context.getImageData(
+          ...([x, y, width, Math.floor(area!.height) - 6] as const)
+        )
+        const dark = data.findLastIndex(
+          (value, i) => i % 4 === 0 && value < 150
+        )
+        return dark < 0 ? undefined : y + Math.floor(dark / 4 / width)
+      })
+    },
+    [shot, boxes] as const
+  )
+}
+
 const scrolled = (area: Locator) => area.evaluate((node) => node.scrollLeft)
 
 /** Знімок закріпленого в рядку: однаковий до й після зсуву — нічого не просвітило. */
@@ -572,6 +602,40 @@ test("a section of a document: a dragged border, the lines typed in, a reload", 
         await expect.poll(() => keptSections(app)).toEqual([[[width - 40]]])
         await expect(quantity).toHaveValue(/^7/)
         await expect(save).toBeEnabled()
+
+        // Рядки кінчаються на лінії «Add line», а номер і числа, які лише
+        // показують, стоять на лінії тексту полів
+        const ends = () =>
+          page.evaluate(() => [
+            [...document.querySelectorAll("[data-line-key]")]
+              .at(-1)!
+              .getBoundingClientRect().bottom,
+            document
+              .querySelector(".simetra-card__table-foot")!
+              .getBoundingClientRect().top,
+          ])
+        const measured = page.locator("[data-line-key]").nth(1)
+        const number = measured.locator("th")
+        await page.setViewportSize({ width: 1440, height: 800 })
+        const [rowsEnd, footStart] = await ends()
+        expect(rowsEnd).toBe(footStart)
+        const wide = await textBottoms(page, [
+          measured.locator('input[data-field="quantity"]'),
+          number,
+          measured.locator("[data-numeric].simetra-card__value--view"),
+        ])
+        expect(wide).toEqual([wide[0], wide[0], wide[0]])
+        await page.setViewportSize({ width: 390, height: 800 })
+        await measured.scrollIntoViewIfNeeded()
+        const total = measured.locator('[data-summary="total"]')
+        const folded = await textBottoms(page, [total, number])
+        expect(folded).toEqual([folded[0], folded[0]])
+        // Складений рядок колонок не має, тож і ліній між ними
+        expect(
+          await total.evaluate((cell) => getComputedStyle(cell).boxShadow)
+        ).toBe("none")
+        await page.setViewportSize({ width: 940, height: 800 })
+        await page.evaluate(() => window.scrollTo(0, 0))
 
         // Вигляд: «…» і закріплене стоять на місці й непрозорі, поле з фокусом
         // виходить з-під них, а набране лишається
