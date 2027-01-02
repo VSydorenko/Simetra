@@ -23,7 +23,7 @@ jobs:
       # Знахідка однієї моделі не зупиняє пошуку решти
       fail-fast: false
       matrix:
-        # Кожен файл з `propertyRun` (тримає `model-search-workflow.test.ts`).
+        # Кожен файл з `propertyRun` (тримає `model-search-guard.test.ts`).
         # `runs` — прогонів кожної властивості файла
         include:
           - name: core model
@@ -55,6 +55,9 @@ jobs:
             runs: 20000
           - name: shown columns
             file: src/ui/list/__tests__/list-columns.test.ts
+            runs: 20000
+          - name: screen fields
+            file: src/ui/list/__tests__/screen-choice.test.ts
             runs: 20000
           - name: sql units
             file: src/compiler/__tests__/sql-units.test.ts
