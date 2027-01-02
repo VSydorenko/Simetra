@@ -277,6 +277,16 @@ const GROUP_RULES: NonNullable<PlanArtifact["groupRules"]> = {
       } as const,
       { form: "scope", column: "code" } as const,
       { form: "none" } as const,
+      {
+        form: "none" as const,
+        over: ["code", "lot"],
+        cause: { reason: "otherType" as const, column: "lot" },
+      },
+      {
+        form: "none" as const,
+        over: ["code", "lot"],
+        cause: { reason: "nullsNotDistinct" as const },
+      },
     ].map((exit) => ({
       ...RULE,
       kind: "unique" as const,

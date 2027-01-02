@@ -75,12 +75,13 @@ const allNamed = (columns: readonly string[]): string =>
   columns.map(named).join(", ")
 
 const CAUSES: Record<UniqueCause["reason"], (column: string) => string> = {
-  untaken: (column) => `no attribute takes ${column}`,
-  computed: (column) => `the attribute takes ${column} by an expression`,
+  computed: (column) => `no attribute takes ${column} as it is`,
   otherType: (column) =>
     `the attribute that takes ${column} has another type, where equal values differ`,
   function: () => "it is over an expression that a kind cannot declare",
   columns: () => "it is over several columns",
+  nullsNotDistinct: () =>
+    "it treats empty values as equal (NULLS NOT DISTINCT), which no unique rule of a kind is proven to do",
 }
 
 function uniqueAdvice(exit: UniqueExit): Advice {

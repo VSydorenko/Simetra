@@ -539,10 +539,12 @@ const lostRuleSchema: z.ZodType<LostRule> = z.discriminatedUnion(
           cause: z
             .union([
               z.strictObject({
-                reason: z.enum(["untaken", "computed", "otherType"]),
+                reason: z.enum(["computed", "otherType"]),
                 column: z.string(),
               }),
-              z.strictObject({ reason: z.enum(["function", "columns"]) }),
+              z.strictObject({
+                reason: z.enum(["function", "columns", "nullsNotDistinct"]),
+              }),
             ])
             .optional(),
         }),

@@ -1142,23 +1142,12 @@ describe("the way to keep a unique rule", () => {
         now: { sku: {} },
         rules: [unique("goods", ["code"], { nullsNotDistinct: true })],
       },
-      { form: "none", over: ["code"] },
-      plain("sku"),
-      "lost",
-    ],
-    [
-      "a column that no attribute takes",
-      {
-        old: { ...code, kind: { bare: [] } },
-        now: { sku: {} },
-        rules: [unique("goods", ["code", "kind"], { nullsNotDistinct: true })],
-      },
       {
         form: "none",
-        over: ["code", "kind"],
-        cause: { reason: "untaken", column: "kind" },
+        over: ["code"],
+        cause: { reason: "nullsNotDistinct" },
       },
-      {},
+      plain("sku"),
       "lost",
     ],
   ])("%s", (_, world, exit, advised, then) => {
@@ -1169,6 +1158,77 @@ describe("the way to keep a unique rule", () => {
       then === "lost" ? 1 : 0
     )
   })
+
+  const single = (old: World["old"], rules: GroupRule[]): World => ({
+    old,
+    now: { sku: {} },
+    rules,
+  })
+
+  it.each<[string, World, object | undefined, World]>([
+    [
+      "NULLS NOT DISTINCT",
+      single(code, [unique("goods", ["code"], { nullsNotDistinct: true })]),
+      { reason: "nullsNotDistinct" },
+      single(code, [unique("goods", ["code"])]),
+    ],
+    [
+      "a column that only an expression reads",
+      single({ code: { only: ["sku"] } }, [unique("goods", ["code"])]),
+      { reason: "computed", column: "code" },
+      single(code, [unique("goods", ["code"])]),
+    ],
+    [
+      "another type",
+      single({ n: { type: "integer", bare: ["sku"] } }, [
+        unique("goods", [key("n", "int4_ops")]),
+      ]),
+      { reason: "otherType", column: "n" },
+      single(code, [unique("goods", ["code"])]),
+    ],
+    [
+      "another function",
+      single(code, [
+        unique("goods", [EXPRESSION], lowered("code", "upper(code)")),
+      ]),
+      { reason: "function" },
+      single(code, [unique("goods", ["code"])]),
+    ],
+    [
+      "several columns of a scoped object",
+      {
+        old: { ...code, kind: { bare: ["kind"] } },
+        now: { ...scoped, kind: {} },
+        origins: { org_id: SCOPE },
+        rules: [unique("goods", ["code", "kind"])],
+      },
+      { reason: "columns" },
+      {
+        old: code,
+        now: scoped,
+        origins: { org_id: SCOPE },
+        rules: [unique("goods", ["code"])],
+      },
+    ],
+    [
+      // Дві перешкоди разом: жодна сама порадою не є
+      "NULLS NOT DISTINCT over another type",
+      single({ n: { type: "integer", bare: ["sku"] } }, [
+        unique("goods", [key("n", "int4_ops")], { nullsNotDistinct: true }),
+      ]),
+      undefined,
+      single(code, [unique("goods", ["code"])]),
+    ],
+  ])(
+    "names a cause only when the rule has a way without it: %s",
+    (_, world, cause, without) => {
+      const [line] = judge(world).lost
+      expect(line).toHaveProperty("exit.form", "none")
+      expect((line as { exit: { cause?: object } }).exit.cause).toEqual(cause)
+      for (const rest of judge(without).lost)
+        expect(rest).not.toHaveProperty("exit.form", "none")
+    }
+  )
 
   it("says the same of a primary key", () => {
     const world: World = {

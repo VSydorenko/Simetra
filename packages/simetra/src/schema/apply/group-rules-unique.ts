@@ -204,10 +204,13 @@ export type UniqueExit = {
     | { form: "none"; cause?: UniqueCause }
   )
 
-/** Чому жодне `unique` виду не тримає старий ключ, коли план це знає. */
+/**
+ * Чому жодне `unique` виду не тримає старий ключ: причина, без якої вихід був
+ * би. Кілька перешкод разом причини не дають — неправда в пункті згоди гірша.
+ */
 export type UniqueCause =
-  | { reason: "untaken" | "computed" | "otherType"; column: string }
-  | { reason: "function" | "columns" }
+  | { reason: "computed" | "otherType"; column: string }
+  | { reason: "function" | "columns" | "nullsNotDistinct" }
 
 /**
  * Кожну форму компілятора (`addField`) тут судить той самий суд, що й справжнє
@@ -219,10 +222,6 @@ export function uniqueExit(
   was: KeyFacts,
   variants: readonly ReplayOutcome[]
 ): UniqueExit {
-  const table = tableAt(c.physical.tables, {
-    schema: s.table.schema,
-    table: s.table.to,
-  })
   const trees = indexTrees(was.definition, c.parse)
   const keyColumns = [
     ...new Set(
@@ -238,14 +237,38 @@ export function uniqueExit(
       ? {}
       : { over: keyColumns }
   const none = (): UniqueExit => {
-    const cause = noExitCause(c, s, was, trees)
+    const cause = causeOf(c, s, was, trees, variants)
     return {
       form: "none",
       ...over(),
       ...(cause === undefined ? {} : { cause }),
     }
   }
-  if (table === undefined || !isObjectTable(table)) return none()
+  const exits = keptForms(c, s, was, trees, variants)
+  // Спершу та сама форма, далі чесне «лишиться», строгіше правило — наостанок
+  const rank = (e: UniqueExit): number =>
+    "stricter" in e
+      ? 4
+      : ["unique", "withinOwner", "scope", "withinParent"].indexOf(e.form)
+  const best = exits.sort((a, b) => rank(a) - rank(b))[0]
+  return best === undefined || best.form === "none"
+    ? none()
+    : { ...best, ...over(best.column) }
+}
+
+/** Форми `unique` виду, за яких суд щось каже про старий ключ. */
+function keptForms(
+  c: Court,
+  s: Sides,
+  was: KeyFacts,
+  trees: ReturnType<typeof indexTrees>,
+  variants: readonly ReplayOutcome[]
+): UniqueExit[] {
+  const table = tableAt(c.physical.tables, {
+    schema: s.table.schema,
+    table: s.table.to,
+  })
+  if (table === undefined || !isObjectTable(table)) return []
   const standard = (name: string): string[] =>
     table.origin.tabularSectionId !== undefined
       ? []
@@ -323,38 +346,53 @@ export function uniqueExit(
         exits.push({ form: "unique", ...at, stricter: true })
     }
   }
-  // Спершу та сама форма, далі чесне «лишиться», строгіше правило — наостанок
-  const rank = (e: UniqueExit): number =>
-    "stricter" in e
-      ? 4
-      : ["unique", "withinOwner", "scope", "withinParent"].indexOf(e.form)
-  const best = exits.sort((a, b) => rank(a) - rank(b))[0]
-  return best === undefined || best.form === "none"
-    ? none()
-    : { ...best, ...over(best.column) }
+  return exits
 }
 
-/** Перша колонка ключа, яка сама не дає форми; без неї — чи колонок кілька. */
-function noExitCause(
+function causeOf(
   c: Court,
   s: Sides,
   was: KeyFacts,
-  trees: ReturnType<typeof indexTrees>
+  trees: ReturnType<typeof indexTrees>,
+  variants: readonly ReplayOutcome[]
 ): UniqueCause | undefined {
-  for (const [i, key] of was.keys.entries()) {
-    const column = key.column ?? loweredColumn(trees.keys[i])
-    if (column === undefined) return { reason: "function" }
-    const images = bareOf(c, s, column)
-    if (images.length === 0) {
-      const read = s.table.deferred.some(
-        (d) => d.from === column && d.use === "read"
-      )
-      return { reason: read ? "computed" : "untaken", column }
-    }
-    if (images.every((to) => typeChange(c, s, column, to).type === "other"))
-      return { reason: "otherType", column }
+  /** Чи дав би форму ключ без перешкоди. */
+  const would = (
+    changed: Partial<KeyFacts>,
+    its: ReturnType<typeof indexTrees> = trees,
+    replayed: readonly ReplayOutcome[] = variants
+  ): boolean =>
+    keptForms(c, s, { ...was, ...changed }, its, replayed).length > 0
+  const plain = { keys: [undefined], where: trees.where }
+  if (was.nullsNotDistinct)
+    return would({ nullsNotDistinct: false })
+      ? { reason: "nullsNotDistinct" }
+      : undefined
+  const [key, ...more] = was.keys
+  if (more.length > 0)
+    return was.keys.some(
+      // Повтор стоїть за місцем ключа, тож для одного ключа його немає
+      (one) =>
+        one.column !== null &&
+        would({ keys: [one], columns: [one.column] }, plain, [])
+    )
+      ? { reason: "columns" }
+      : undefined
+  const [tree] = trees.keys
+  const column = key!.column ?? loweredColumn(tree)
+  if (column === undefined) {
+    const [only, ...others] = tree === undefined ? [] : (columnsOf(tree) ?? [])
+    return only !== undefined &&
+      others.length === 0 &&
+      would({ keys: [{ ...key!, column: only }], columns: [only] }, plain, [])
+      ? { reason: "function" }
+      : undefined
   }
-  return was.keys.length > 1 ? { reason: "columns" } : undefined
+  const images = bareOf(c, s, column)
+  if (images.length === 0) return { reason: "computed", column }
+  return images.every((to) => typeChange(c, s, column, to).type === "other")
+    ? { reason: "otherType", column }
+    : undefined
 }
 
 const isText = (column: CatalogColumn): boolean =>

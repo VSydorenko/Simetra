@@ -261,13 +261,13 @@ it("removalItems gives one item per table and one line per rule", () => {
 
 it.each<[string, UniqueExit, string]>([
   [
-    "a column nobody takes",
+    "empty values that are equal",
     {
       form: "none",
       over: ["code", "Kind"],
-      cause: { reason: "untaken", column: "Kind" },
+      cause: { reason: "nullsNotDistinct" },
     },
-    'values of "code", "Kind" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: no attribute takes "Kind".',
+    'values of "code", "Kind" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: it treats empty values as equal (NULLS NOT DISTINCT), which no unique rule of a kind is proven to do.',
   ],
   [
     "an expression of the description",
@@ -276,7 +276,7 @@ it.each<[string, UniqueExit, string]>([
       over: ["code"],
       cause: { reason: "computed", column: "code" },
     },
-    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: the attribute takes "code" by an expression.',
+    'values of "code" may repeat: unique rule k [UNIQUE (code)] goes. No unique rule of a kind matches it: no attribute takes "code" as it is.',
   ],
   [
     "another type",
