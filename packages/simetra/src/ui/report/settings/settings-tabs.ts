@@ -174,6 +174,10 @@ const TOTALS = {
   top: "report.totalTop",
 } as const satisfies Record<(typeof REPORT_TOTALS)[number], MessageKey>
 
+/** Rows without a group inside a group: only such a table has stripes. */
+const isFlat = ({ rows = [] }: SettingsDraft["settings"]["parts"][number]) =>
+  rows.length > 0 && rows.every((node) => (node.rows ?? []).length === 0)
+
 /** The look of the sheet: the palette, the place of the groups and of the total. */
 export function LookTab(props: SettingsTabProps): ReactElement {
   const { draft, onChange } = props
@@ -242,8 +246,8 @@ export function LookTab(props: SettingsTabProps): ReactElement {
       ...(["report.total", TOTALS, REPORT_TOTALS, view.total] as const),
       (total) => onChange(setView(draft, { total }))
     ),
-    // Кольорові рядки смуг не мають, а вибір людини чекає на «Без кольору».
-    view.palette !== "none"
+    // Кольорові рядки й групи смуг не мають, а вибір людини їх чекає.
+    view.palette !== "none" || !draft.settings.parts.some(isFlat)
       ? null
       : createElement(
           "label",
