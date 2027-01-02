@@ -232,6 +232,18 @@ describe("the title", () => {
     expect(await stored(o)).toEqual({ fields: ["due", "name"] })
   })
 
+  it("of another tab takes the place of the one typed and written here", async () => {
+    const o = await start({ fields: ["due"] })
+    const input = part(o, "due", "title")!
+    await type(input, "Here ")
+    await o.wait(1_000)
+    await o.readKept({
+      ...{ kind: "listVariant", format: 4 },
+      screen: { fields: ["due"], titles: { due: "There" } },
+    })
+    expect(input.value).toBe("There")
+  })
+
   it.each<[string, (input: HTMLInputElement) => Promise<void> | void]>([
     ["leaving it", (input) => act(() => input.blur())],
     ["`Enter`", (input) => void fireEvent.keyDown(input, { key: "Enter" })],
@@ -257,11 +269,15 @@ describe("«Restore defaults»", () => {
       { fields: ["name", "due"], titles: { name: "Words" } },
       { filter }
     )
+    const note = () =>
+      o.settings()!.textContent!.includes(en["filter.usualNote"])
+    expect(note()).toBe(true)
     action(o, "usual-fields")!.focus()
     await o.press(action(o, "usual-fields")!)
     expect(over(o)).toEqual([])
     expect(o.latest()).toEqual(filter)
     expect(o.filters()).toEqual([filter])
+    expect(note()).toBe(false)
     expect(action(o, "usual-fields")).toBeNull()
     expect(focused()).toBe(action(o, "reset-conditions"))
     await o.wait(1_000)

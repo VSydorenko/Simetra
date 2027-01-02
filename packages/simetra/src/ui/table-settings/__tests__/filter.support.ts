@@ -82,9 +82,16 @@ interface BarProps {
   hasChoice: boolean
   fields: readonly ScreenField[] | undefined
   /** Instead of the two above: the choice a person has kept, and what is written. */
-  kept?: { first: object | undefined; written: unknown[] } | undefined
+  kept?: KeptChoice | undefined
   /** The place of the list has given this column its value. */
   fixed?: string | undefined
+}
+
+interface KeptChoice {
+  first: object | undefined
+  written: unknown[]
+  /** Another tab has written: the choice is read anew. */
+  read?(body: object): void
 }
 
 type Body = DocumentBody<"listVariant">
@@ -96,6 +103,8 @@ function KeptBar(props: BarProps) {
   const [{ body, version }, setRead] = useState({
     ...{ body: first as Body | undefined, version: 1 },
   })
+  props.kept!.read = (next) =>
+    setRead({ body: next as Body, version: version + 1 })
   const choice = useMemo<ChosenDocumentChoice<"listVariant">>(() => {
     const write = async (next: Body | undefined) => {
       written.push(next)
@@ -217,7 +226,7 @@ export async function opened(
   let date: string | undefined
   let isThere = true
   const written: (Body | undefined)[] = []
-  const kept =
+  const kept: KeptChoice | undefined =
     options.kept === undefined
       ? undefined
       : { first: options.kept ?? undefined, written }
@@ -295,6 +304,8 @@ export async function opened(
   return {
     ...{ runtime, fake, written, replaced, press, settings, card, mark, table },
     ...{ field, popup },
+    /** Another tab has written this choice. */
+    readKept: (body: object) => act(async () => kept!.read!(body)),
     /** The choice of the person gives other fields. */
     setFields: (next: readonly ScreenField[]) =>
       act(async () => {

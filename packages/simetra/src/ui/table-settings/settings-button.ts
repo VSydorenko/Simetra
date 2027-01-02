@@ -267,7 +267,8 @@ function TableWindow(
         screen: edit?.screen && { ...edit.screen, save: edit.save },
         ...{ live, area, hasHeader },
       }),
-      about: null,
+      about:
+        edit?.screen?.isChanged === true ? about("filter.usualNote") : null,
       actions: createElement(
         Fragment,
         null,

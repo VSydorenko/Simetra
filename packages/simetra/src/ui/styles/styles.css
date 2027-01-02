@@ -5155,6 +5155,7 @@
     overflow-wrap: anywhere;
   }
 
+  .simetra-filter-card .simetra-settings__check > input,
   .simetra-table-settings__field > input {
     flex: none;
     width: calc(var(--spacing) * 4);

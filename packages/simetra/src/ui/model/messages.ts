@@ -239,6 +239,8 @@ export const en = {
   "filter.moveLeft": "Move left",
   "filter.moveRight": "Move right",
   "filter.screenTitle": "Title over the list: {name}",
+  "filter.usualNote":
+    "“Restore defaults” removes your fields over the list with their order and titles. The conditions stay.",
   "filter.remove": "Remove filter",
   "filter.noValue": "Enter a value",
   "filter.refused": "This value does not fit the field",
@@ -995,6 +997,8 @@ export const uk: Record<MessageKey, string> = {
   "filter.moveLeft": "Лівіше",
   "filter.moveRight": "Правіше",
   "filter.screenTitle": "Назва над списком: {name}",
+  "filter.usualNote":
+    "«Повернути стандартні» знімає ваші поля над списком, їхній порядок і назви. Умови лишаються.",
   "filter.remove": "Прибрати відбір",
   "filter.noValue": "Задайте значення",
   "filter.refused": "Таке значення полю не підходить",
