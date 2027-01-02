@@ -85,6 +85,7 @@ const FIELDS = {
       "cells",
       "cellReads",
       "cellsAsked",
+      "rereadRows",
       "cellsFlight",
       "pagesWaiting",
       "targetState",

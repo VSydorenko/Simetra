@@ -333,11 +333,11 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         object.info,
         entry.keyName
       )
-      const plain = {
-        ...spec,
-        ...(where === undefined ? {} : { where }),
-        ...(spec.orderBy === undefined ? {} : { orderBy }),
-      }
+      // Без змін — той самий об'єкт: за ним діагностика впізнає вигляд.
+      const plain =
+        where === spec.where && orderBy === (spec.orderBy ?? orderBy)
+          ? spec
+          : { ...spec, where, orderBy }
       const test =
         plain.where === undefined
           ? all
