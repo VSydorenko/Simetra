@@ -135,6 +135,7 @@ const models = async () => ({
       col(35, "uid", "uid", { type: "UUID" }),
       col(36, "doc", "doc", { type: "Json" }),
       col(37, "digits", "digits", text),
+      col(43, "share", "share", { type: "Raw", pgType: "real" }),
     ]),
     [ct("NodeRow")]: old(7612, "NodeRow", "node_rows", [
       col(38, "nodeId", "node_id", { type: "UUID", notNull: true }),
@@ -185,6 +186,7 @@ const models = async () => ({
         col(40, "price", "price", { type: "Numeric", precision: 6, scale: 2 }),
         col(41, "huge", "huge", { type: "Numeric" }),
         col(42, "same", "same", { type: "Json" }),
+        col(44, "part", "part", { type: "Numeric" }),
       ],
       tabularSections: [
         {
@@ -266,6 +268,7 @@ const NODE = {
   price: "digits",
   huge: "CASE must WHEN 9 THEN '1.7976931348623157e308'::float8 WHEN 1 THEN 0.5 END",
   same: "doc::json",
+  part: "round(share::numeric, 1)",
 }
 const group = [
   moved("nodes", NODE),
@@ -346,6 +349,8 @@ insert into app.nodes (id, grp, up, size, must, day, uid, doc, digits) values
   ('${u(88)}', false, null, 1, 1, null, null, null, '007'),
   ('${u(89)}', false, null, 1, 1, null, null, null, '5.678'),
   ('${u(90)}', false, null, 1, 9, null, null, null, null);
+update app.nodes set share = 19.9 where id = '${u(82)}';
+update app.nodes set share = 19.99 where id = '${u(83)}';
 insert into app.node_rows (id, node_id) values ('${u(91)}', '${u(80)}'), ('${u(92)}', '${u(82)}');
 insert into app.logs (id, item_id) values ('${u(71)}', '${u(20)}'), ('${u(72)}', '${u(96)}');
 insert into app.rates (id, zone, at) values
@@ -568,6 +573,8 @@ it("names every row the desired state would refuse, and the query for a person g
       ["renumbered", "item_rows", "line_number", 20],
       ["changed", "nodes", "huge", 82, 83, 85, 86, 87, 88, 89, 90],
       ["changed", "nodes", "whole", 83, 89],
+      // 19.9 типу `real` — те саме число
+      ["changed", "nodes", "part", 83],
     ]
     expect(sorted(shownInfo(stopped.rows!))).toEqual(
       sorted(information(52, 53))

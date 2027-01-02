@@ -524,11 +524,14 @@ function differs(value: string, type: string, was: string, old: string) {
   const text = (x: string) => `${x}::pg_catalog.text COLLATE pg_catalog."C"`
   if (STRING.test(type) && STRING.test(old))
     return `${text(value)} IS DISTINCT FROM ${text(was)}`
-  return (NUMBER.test(type) && NUMBER.test(old)) ||
-    (type === old && !INCOMPARABLE.test(type))
-    ? `${value} IS DISTINCT FROM ${was}`
-    : // Різні типи порівняння не мають: видно лише, що значення зникло
-      `${value} IS NULL`
+  if (type === old && !INCOMPARABLE.test(type))
+    return `${value} IS DISTINCT FROM ${was}`
+  // Крізь текст: `19.99` типу `real`, розширене до `float8`, вже не 19.99
+  const number = (x: string) => `${x}::pg_catalog.text::pg_catalog.numeric`
+  if (NUMBER.test(type) && NUMBER.test(old))
+    return `${number(value)} IS DISTINCT FROM ${number(was)}`
+  // Різні типи порівняння не мають: видно лише, що значення зникло
+  return `${value} IS NULL`
 }
 
 /** «До відома» таблиці групи: воля розробника, а не вада. */
