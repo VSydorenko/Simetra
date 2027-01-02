@@ -29,6 +29,7 @@ import {
   type RehearsalProof,
   type RehearsalReport,
   type RowCheck,
+  type InfoCheck,
   type RowCount,
 } from "simetra/schema"
 import type { DefaultPrivilege } from "../default-privileges"
@@ -2237,7 +2238,7 @@ describe("executePlan", () => {
       ...plan,
       steps,
       group: { tables: [] },
-      groupRows: { checks: [], byRow: [] },
+      groupRows: { checks: [], info: [], byRow: [] },
       plpgsqlCheck: "transient",
     }
 
@@ -2316,6 +2317,13 @@ describe("executePlan", () => {
         sql: "EMPTY",
         data: "write",
       })
+      const INFO: InfoCheck = {
+        kind: "changed",
+        table: { schema: "app", name: "old" },
+        columns: ["a"],
+        sql: "INFO",
+        rest: "INFO",
+      }
       const move: GroupMove = {
         tables: [
           {
@@ -2335,7 +2343,7 @@ describe("executePlan", () => {
       const judged: ExecutablePlan = {
         ...withGroup,
         group: move,
-        groupRows: { checks: [LOSS, EMPTY], byRow: ["BY ROW"] },
+        groupRows: { checks: [LOSS, EMPTY], info: [INFO], byRow: ["BY ROW"] },
       }
       const counted = (rows: number): RehearsalReport =>
         groupReport({ rows: [{ schema: "app", table: "old", rows }] })
@@ -2357,13 +2365,22 @@ describe("executePlan", () => {
       })
       /** Рядки, які назвала кожна перевірка; решта відповідей — «усе гаразд». */
       const answers =
-        (found: { loss?: number; empty?: number; keys?: object } = {}) =>
+        (
+          found: {
+            loss?: number
+            empty?: number
+            info?: number
+            keys?: object
+          } = {}
+        ) =>
         (sql: string): Record<string, unknown>[] | undefined => {
           const total = sql.includes("(LOSS)")
             ? (found.loss ?? 0)
             : sql.includes("(EMPTY)")
               ? (found.empty ?? 0)
-              : undefined
+              : sql.includes("(INFO)")
+                ? (found.info ?? 0)
+                : undefined
           if (total !== undefined)
             return sql.includes(" ORDER BY s.key LIMIT ")
               ? total === 0
@@ -2442,7 +2459,7 @@ describe("executePlan", () => {
           diagnostics: [],
           losses: [{ ...LOST, rows: 9 }],
         })
-        expect(log.filter((l) => /(LOSS|EMPTY)/.test(l))).toEqual([
+        expect(log.filter((l) => /(LOSS|EMPTY|INFO)/.test(l))).toEqual([
           "SELECT pg_catalog.count(*) AS total FROM (LOSS) AS s",
           "SELECT pg_catalog.count(*) AS total FROM (EMPTY) AS s",
         ])
@@ -2631,6 +2648,87 @@ describe("executePlan", () => {
           },
         ])
         expect(JSON.stringify(outcome)).not.toContain(MARK)
+      })
+
+      // Вид, якого немає серед втрат, спинив би репетицію, а його час —
+      // завищив би зупинку й тайм-аут застосування
+      it("rehearses on with the information rows, outside the consent, the evidence and the time", async () => {
+        const steps = async (info: number) => {
+          const fake = clocked({ answer: answers({ info }) })
+          const outcome = await executePlan(fake.db, target, judged, {
+            ...withMode("rehearse"),
+            clock: fake.clock,
+          })
+          if (outcome.status !== "rolledBack") throw new Error(outcome.status)
+          expect(outcome.diagnostics).toEqual([])
+          expect(outcome.evidence.losses).toEqual([])
+          expect(outcome.rows).toMatchObject({
+            findings: [],
+            info:
+              info === 0
+                ? []
+                : [
+                    {
+                      kind: "changed",
+                      schema: "app",
+                      table: "old",
+                      columns: ["a"],
+                      rows: info,
+                      examples: [{ key: { id: MARK }, was: { a: MARK } }],
+                    },
+                  ],
+          })
+          expect(fake.log.some((l) => l.includes("(INFO)"))).toBe(true)
+          return outcome.evidence.durations.steps.filter(
+            (s) => s.phase === "rows"
+          ).length
+        }
+        const bare = clocked({ answer: answers() })
+        const without = await executePlan(
+          bare.db,
+          target,
+          { ...judged, groupRows: { ...judged.groupRows!, info: [] } },
+          { ...withMode("rehearse"), clock: bare.clock }
+        )
+        if (without.status !== "rolledBack") throw new Error(without.status)
+        const measured = without.evidence.durations.steps.filter(
+          (s) => s.phase === "rows"
+        ).length
+        expect(await steps(0)).toBe(measured)
+        expect(await steps(4)).toBe(measured)
+      })
+
+      it("says an information query failed and rehearses on, and shows the rest next to a defect", async () => {
+        const failing = fakeDb({
+          answer: answers(),
+          fail: (label) =>
+            label.includes("(INFO)")
+              ? new ApplyDbError(MARK, "42883")
+              : undefined,
+        })
+        const outcome = await executePlan(
+          failing.db,
+          target,
+          judged,
+          withMode("rehearse")
+        )
+        expect(outcome).toMatchObject({
+          status: "rolledBack",
+          rows: { info: [{ rows: { failed: "42883" }, examples: [] }] },
+        })
+        const back = failing.log.indexOf("ROLLBACK TO SAVEPOINT simetra_info")
+        expect(back).toBeGreaterThan(-1)
+        expect(failing.log[back + 1]).toBe("RELEASE SAVEPOINT simetra_info")
+        expect(JSON.stringify(outcome)).not.toContain(MARK)
+
+        const defect = fakeDb({ answer: answers({ empty: 1, info: 2 }) })
+        expect(
+          await executePlan(defect.db, target, judged, withMode("rehearse"))
+        ).toMatchObject({
+          status: "refused",
+          diagnostics: [{ params: { items: "empty app.old (a): 1" } }],
+          rows: { findings: [{ kind: "empty" }], info: [{ rows: 2 }] },
+        })
       })
 
       it("keeps the rows of a rehearsal out of its evidence", async () => {

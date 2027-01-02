@@ -401,6 +401,7 @@ describe("the row findings of a group rehearsal as text", () => {
           checked: 1,
           notChecked: [],
           findings: [],
+          info: [],
           settings: [{ name: "search_path", value: "pg_catalog" }],
           allow: [],
           ...rows,
@@ -440,6 +441,50 @@ describe("the row findings of a group rehearsal as text", () => {
     expect(text).toContain("1 of 25 rows shown; there is no query")
     expect(text).not.toContain("the query for all of them")
     expect(text).not.toContain("set_config")
+  })
+
+  it("prints the information after the findings, in units a person knows, and asks for nothing", () => {
+    const info = {
+      schema: "app",
+      table: "items",
+      examples: [{ key: { id: "1" }, was: { qty: "3" } }],
+      query: "SELECT the rest",
+    }
+    const all = [
+      { ...info, kind: "changed" as const, columns: ["qty"], rows: 1 },
+      { ...info, kind: "unnumbered" as const, columns: ["code"], rows: 5 },
+      {
+        ...info,
+        kind: "renumbered" as const,
+        table: "item_rows",
+        columns: ["line_number"],
+        owner: "Document Order",
+        rows: 12,
+      },
+      {
+        ...info,
+        kind: "changed" as const,
+        columns: ["at"],
+        rows: { failed: "42883" },
+        examples: [],
+      },
+    ]
+    const clean = render({ info: all })
+    expect(clean).toContain("row findings: none")
+    expect(clean).not.toContain("apply needs these permissions")
+    expect(clean).toContain("for information (4)")
+    expect(clean).toContain("5 row(s) without a number")
+    expect(clean).toContain(
+      "in 12 record(s) of Document Order the lines get new numbers"
+    )
+    expect(clean).toContain("1 of 12 records shown; the query for all of them")
+    expect(clean).toContain("not counted, the query failed with SQLSTATE 42883")
+    expect(clean.match(/set_config/g)).toHaveLength(1)
+    const both = render({ info: all, findings: [finding] })
+    expect(both.indexOf("row findings (1)")).toBeLessThan(
+      both.indexOf("for information")
+    )
+    expect(render({})).not.toContain("for information")
   })
 
   it("says nothing was checked rather than no findings when every table is empty", () => {

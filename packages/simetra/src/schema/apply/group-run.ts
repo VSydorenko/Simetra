@@ -21,10 +21,12 @@ import {
   isRowFailure,
   LOSS_KINDS,
   type GroupRows,
+  type InfoCheck,
   type RowCheck,
   type RowCount,
   type RowFinding,
   type RowFindings,
+  type RowInfo,
 } from "./group-rows"
 import { ApplyDbError, type ApplyTransaction } from "./port"
 import { countOf, lossTokens } from "./rehearsal"
@@ -69,7 +71,9 @@ export const countsOnly = (f: RowFindings["findings"][number]): RowCount => ({
  * Обчислення значень групи й звірка майбутніх рядків (спека промоції §8.2), до
  * першої зміни бази. Репетиція називає всі вади разом із прикладами рядків;
  * застосування читає лише кількості. Вада, яку треба виправити, спиняє обидва
- * режими, а втрата без згоди — лише застосування.
+ * режими, а втрата без згоди — лише застосування. `unmeasured` — те саме
+ * з'єднання повз вимірювач, ним ідуть запити «до відома»: застосування їх не
+ * робить, і зупинка за звітом вийшла б завелика (спека промоції §8.4).
  */
 export async function judgeGroup(
   tx: ApplyTransaction,
@@ -81,7 +85,8 @@ export async function judgeGroup(
     counts: readonly TableRows[]
   },
   o: { mode: string; allow: readonly string[] },
-  phase: Mark
+  phase: Mark,
+  unmeasured: ApplyTransaction
 ): Promise<RowFindings> {
   const rehearse = o.mode === "rehearse"
   const fell = await computeGroup(tx, group, rehearse, phase)
@@ -97,6 +102,7 @@ export async function judgeGroup(
       .filter((t) => t.rows === 0)
       .map(({ schema, table }) => ({ schema, table })),
     findings,
+    info: rehearse ? await readInfo(unmeasured, group.rows.info) : [],
   }
   if (blocking.length > 0)
     throw new AttemptStop(
@@ -195,14 +201,50 @@ async function judgeRows(
           ...(c.period === undefined ? {} : { period: c.period }),
           ...(c.length === undefined ? {} : { length: c.length }),
           rows: total,
-          examples: examples
-            ? rows.map(({ key, was }) => ({ key: key!, was: was! }))
-            : [],
+          examples: examples ? examplesOf(rows) : [],
         })
       }
     })
   return checks.flatMap((c) => found.get(c) ?? [])
 }
+
+/**
+ * «До відома»: рядків без нуля. Збій запиту не сміє спинити перехід, якому він
+ * нічого не забороняє, тож кожен — у своїй точці збереження.
+ */
+const readInfo = (
+  tx: ApplyTransaction,
+  checks: readonly InfoCheck[]
+): Promise<RowInfo[]> =>
+  withLocalSettings(tx, DATA_SETTINGS, async () => {
+    const out: RowInfo[] = []
+    for (const { kind, table, columns, owner, sql } of checks) {
+      const answer = (
+        rows: RowInfo["rows"],
+        examples: RowFinding[]
+      ): RowInfo => ({
+        kind,
+        schema: table.schema,
+        table: table.name,
+        columns,
+        ...(owner === undefined ? {} : { owner }),
+        rows,
+        examples,
+      })
+      await tx.query("SAVEPOINT simetra_info")
+      try {
+        const rows = await tx.query<CheckRow>(withExamples(sql))
+        const total = countOf(rows[0]?.total ?? 0)
+        if (total > 0) out.push(answer(total, examplesOf(rows)))
+      } catch (error) {
+        if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+        await tx.query("ROLLBACK TO SAVEPOINT simetra_info")
+        out.push(answer({ failed: error.sqlstate ?? "unknown" }, []))
+      }
+      await tx.query("RELEASE SAVEPOINT simetra_info")
+    }
+    return out
+  })
 
 type CheckRow = { total: string | number } & Partial<RowFinding>
 
@@ -214,6 +256,12 @@ type CheckRow = { total: string | number } & Partial<RowFinding>
 const asText = (object: string): string =>
   `(SELECT coalesce(pg_catalog.jsonb_object_agg(e.key, e.value), '{}') FROM pg_catalog.jsonb_each_text(${object}) AS e)`
 
+const withExamples = (sql: string): string =>
+  `SELECT ${asText("s.key")} AS key, ${asText("s.was")} AS was, pg_catalog.count(*) OVER () AS total FROM (${sql}) AS s ORDER BY s.key LIMIT ${ROW_EXAMPLES}`
+
+const examplesOf = (rows: readonly CheckRow[]): RowFinding[] =>
+  rows.map(({ key, was }) => ({ key: key!, was: was! }))
+
 /** Порівняння може впасти на самих даних; текст бази тоді несе значення. */
 async function checkQuery(
   tx: ApplyTransaction,
@@ -223,7 +271,7 @@ async function checkQuery(
   try {
     return await tx.query<CheckRow>(
       examples
-        ? `SELECT ${asText("s.key")} AS key, ${asText("s.was")} AS was, pg_catalog.count(*) OVER () AS total FROM (${c.sql}) AS s ORDER BY s.key LIMIT ${ROW_EXAMPLES}`
+        ? withExamples(c.sql)
         : `SELECT pg_catalog.count(*) AS total FROM (${c.sql}) AS s`
     )
   } catch (error) {
