@@ -19,8 +19,8 @@ import {
   type Court,
   type Sides,
   type TypeChange,
+  strings,
 } from "./group-rules-expressions"
-import { strings } from "./promotion/replacements"
 
 /** Суд унікальності групи (спека промоції §8.1). */
 

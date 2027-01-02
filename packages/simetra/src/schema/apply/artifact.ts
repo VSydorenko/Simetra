@@ -37,13 +37,14 @@ import {
   type LiveForeignKey,
   type TableLock,
 } from "./locks"
-import { DATA_TRIGGER_MODES, type DataTable } from "./promotion/data"
 import type { ServerFacts } from "./server"
 import {
   PERMISSION_KINDS,
   STEP_CLASSES,
   type PermissionItem,
   type PlanStep,
+  DATA_TRIGGER_MODES,
+  type DataTable,
 } from "./steps"
 
 /**

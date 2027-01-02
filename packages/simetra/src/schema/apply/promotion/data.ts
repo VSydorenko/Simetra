@@ -1,13 +1,10 @@
 import {
-  DATA_STEP_KINDS,
   fillCalls,
   modelFunctions,
   NOW_FUNCTIONS,
   recordedFillKind,
   type CompiledModel,
-  type DiagnosticParams,
   type PromotionRecord,
-  type RuleCode,
   type SqlParser,
 } from "simetra/compiler"
 import {
@@ -16,10 +13,9 @@ import {
   type PhysicalSnapshot,
 } from "simetra/model"
 import type { EngineDiagnostic } from "../../engine"
-import { applyDiagnostic } from "../diagnostic"
 import { ApplyDbError, type ApplyTransaction } from "../port"
 import { DATA_SETTINGS, withLocalSettings } from "../settings"
-import type { PlanStep } from "../steps"
+import type { PlanStep, DataTable, DataColumn } from "../steps"
 import { planChange } from "../step-subject"
 import { tableKey } from "../table-key"
 import {
@@ -28,63 +24,24 @@ import {
   stringsOf,
   typeOf,
 } from "../type-guard"
-
-export type DataStepKind = (typeof DATA_STEP_KINDS)[number]
-
-/** Режими тригера користувача, які раннер вимикає на час запису. */
-export const DATA_TRIGGER_MODES = ["O", "A"] as const
-
-/**
- * Таблиця кроків даних секції промоції: одна
- * тимчасова таблиця й один `UPDATE` на таблицю одиниці. Кроки даних — не
- * `PlanStep`: між операторами є умови (звірка тригерів, рівність
- * лічильників), тож SQL рендерять функції нижче з цих полів — одне джерело
- * правди для раннера й виводу `plan`.
- */
-export interface DataTable {
-  /** `simetra_fill_<n>`: `n` — порядок таблиці серед таблиць із кроками. */
-  temp: string
-  /** Старі імена: обчислення йде до кроків наміру. */
-  before: { schema: string; table: string; key: string }
-  /** Нові імена: запис іде після кроків наміру. */
-  after: { schema: string; table: string; key: string }
-  columns: {
-    /** `d<N>` наскрізно в порядку `record.dataSteps`. */
-    step: string
-    /** Нове ім'я колонки-цілі. */
-    column: string
-    /** Тип колонки на момент запису, форма `record.typeChanges`. */
-    type: string
-    /** Вираз у старих іменах. */
-    expression: string
-    kind: DataStepKind
-    /** SQL сторожа приведення до `type` (спека промоції §7.2). */
-    guard: string
-  }[]
-  /** Тригери користувача, які запис вимикає, за іменем. */
-  triggers: { name: string; enabled: (typeof DATA_TRIGGER_MODES)[number] }[]
-}
-
-type DataColumn = DataTable["columns"][number]
+import { multiline, castExpression } from "../group-move"
+import {
+  qualified,
+  error,
+  unsupported,
+  type WriteFacts,
+  type WriteTable,
+  readWriteFacts,
+  type DataOrigin,
+  writeFactRefusals,
+  refusedTables,
+  isCatalog,
+  functionName,
+} from "../write-facts"
+import { functionChangeRefusals } from "../backfill"
 
 /** Таблиця кроків даних до читання тригерів цілі. */
 export type PlannedDataTable = Omit<DataTable, "triggers">
-
-/** Запис промоції й файл, які називають відмови. */
-export interface DataOrigin {
-  objectId: string
-  file: string
-}
-
-const qualified = (schema: string, name: string): string =>
-  `${quoteIdent(schema)}.${quoteIdent(name)}`
-
-const multiline = (expression: string): string => `(\n${expression}\n)`
-
-/** Вираз кроку, приведений до типу запису, — та сама форма в CTAS і замірі. */
-export const castExpression = (
-  c: Pick<DataColumn, "expression" | "type">
-): string => `(${multiline(c.expression)}::${c.type})`
 
 /**
  * Форма сторожа приведення (спека промоції §7.2): `compare` — порівняння в типах, які
@@ -136,50 +93,6 @@ export function dataWriteSql(t: PlannedDataTable): string {
   const sets = t.columns.map((c, i) => `${quoteIdent(c.column)} = d.v${i + 1}`)
   return `WITH u AS (UPDATE ${qualified(t.after.schema, t.after.table)} AS t SET ${sets.join(", ")} FROM pg_temp.${quoteIdent(t.temp)} AS d WHERE t.${quoteIdent(t.after.key)} OPERATOR(pg_catalog.=) d.k RETURNING 1) SELECT pg_catalog.count(*) AS written FROM u`
 }
-
-/**
- * Вимкнення (`on = false`) чи повернення тригерів таблиці в нових іменах,
- * поштучно: `ENABLE TRIGGER` дав би завжди ввімкненому тригеру режим `O`.
- */
-export function triggerSql(
-  t: Pick<DataTable, "after" | "triggers">,
-  on: boolean
-): string[] {
-  const table = qualified(t.after.schema, t.after.table)
-  return t.triggers.map(
-    (g) =>
-      `ALTER TABLE ${table} ${
-        !on ? "DISABLE" : g.enabled === "A" ? "ENABLE ALWAYS" : "ENABLE"
-      } TRIGGER ${quoteIdent(g.name)}`
-  )
-}
-
-const error = (code: RuleCode, params: DiagnosticParams) =>
-  applyDiagnostic(code, "error", params)
-
-/**
- * Хто пише в таблицю цілі (спека промоції §4): крок даних запису промоції
- * чи заповнення перед `SET NOT NULL` (платформна спека §6.6). Передумови й
- * коди відмов у них спільні, а відмова називає свій запис.
- */
-export type DataWriter = DataOrigin | "backfill"
-
-/** Параметри, якими відмова називає запис. */
-const writerParams = (writer: DataWriter): DiagnosticParams =>
-  writer === "backfill"
-    ? { write: "backfill" }
-    : { objectId: writer.objectId, file: writer.file }
-
-const unsupported = (
-  writer: DataWriter,
-  reason: string,
-  extra: DiagnosticParams
-): EngineDiagnostic =>
-  error("plan.promotion-unsupported", {
-    ...writerParams(writer),
-    reason,
-    ...extra,
-  })
 
 /**
  * Ідентичність типу структурно, за правилом `typeOf`: голе ім'я — тип
@@ -428,34 +341,6 @@ export function dataPlan(p: {
 }
 
 /**
- * Таблиця запису для спільних фактів (спека промоції §4): вихідне ім'я, id,
- * яким відмова таблиці називає запис, і колонки запису. `column` — ім'я,
- * яке показує відмова; `source` — вихідне ім'я колонки, на яку дивиться
- * вхідний FK (немає — FK не питається).
- */
-export interface WriteTable {
-  before: { schema: string; table: string }
-  step: string
-  columns: { step: string; column: string; source?: string }[]
-}
-
-/**
- * Факти цілі, спільні для кроків даних промоції й заповнення перед
- * `SET NOT NULL` (спека промоції §4), прочитані в `READ ONLY`. Ключі мап —
- * `tableKey` вихідного імені; `cascading` — id кроків, на колонку яких
- * посилається вхідний FK з `ON UPDATE CASCADE | SET NULL | SET DEFAULT`.
- */
-export interface WriteFacts {
-  triggers: Map<string, DataTable["triggers"]>
-  inherited: string[]
-  /** Таблиці з правилом перезапису `UPDATE` (спека промоції §4). */
-  ruled: string[]
-  tempPrivilege: boolean
-  replicationRole: string
-  cascading: string[]
-}
-
-/**
  * Факти цілі для кроків даних (спека промоції §4, §7.2), прочитані до
  * копії: спільні факти запису плюс `types` — тип запису (текст секції) →
  * наявність у вихідному стані — і прямі виклики виразів.
@@ -470,89 +355,6 @@ export interface DataFacts extends WriteFacts {
     exists: boolean
   }[]
 }
-
-const byCodeUnit = (a: string, b: string): number =>
-  a < b ? -1 : a > b ? 1 : 0
-
-const TRIGGERS_SQL = `
-select t.tgname::text as name, t.tgenabled::text as enabled
-from pg_catalog.pg_trigger t
-join pg_catalog.pg_class c on c.oid = t.tgrelid
-join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-where n.nspname = $1 and c.relname = $2
-  and not t.tgisinternal and t.tgenabled in ('O', 'A')
-`
-
-/**
- * Тригери користувача таблиці, які запис вимикає: не внутрішні (FK
- * працюють) і ввімкнені (`O`) чи завжди ввімкнені (`A`); за іменем у
- * порядку кодових одиниць. Той самий запит раннер звіряє перед вимкненням.
- */
-export async function readUserTriggers(
-  tx: ApplyTransaction,
-  table: { schema: string; table: string }
-): Promise<DataTable["triggers"]> {
-  const rows = await tx.query<{ name: string; enabled: "O" | "A" }>(
-    TRIGGERS_SQL,
-    [table.schema, table.table]
-  )
-  return rows
-    .map((r) => ({ name: r.name, enabled: r.enabled }))
-    .sort((a, b) => byCodeUnit(a.name, b.name))
-}
-
-const INHERITED_SQL = `
-select x.schema, x.name,
-  pg_catalog.format('%s.%s', pg_catalog.quote_ident(hn.nspname), pg_catalog.quote_ident(hc.relname)) as child,
-  hc.oid is not null as "hasChild"
-from pg_catalog.json_to_recordset($1::pg_catalog.json) as x(schema text, name text)
-join pg_catalog.pg_namespace n on n.nspname = x.schema
-join pg_catalog.pg_class c on c.relnamespace = n.oid and c.relname = x.name
-left join pg_catalog.pg_inherits h on h.inhparent = c.oid
-left join pg_catalog.pg_class hc on hc.oid = h.inhrelid
-left join pg_catalog.pg_namespace hn on hn.oid = hc.relnamespace
-where c.relkind = 'p' or h.inhrelid is not null
-`
-
-/**
- * Таблиці з нащадками за успадкуванням чи партиціями й самі нащадки, у будь-якій
- * схемі; партиціонована без партицій — порожній перелік. Ключ — `tableKey`.
- * Один читач для кроків даних, заповнення й промоції.
- */
-export async function readDescendants(
-  tx: ApplyTransaction,
-  tables: readonly { schema: string; name: string }[]
-): Promise<Map<string, string[]>> {
-  const rows = await tx.query<{
-    schema: string
-    name: string
-    child: string
-    hasChild: boolean
-  }>(INHERITED_SQL, [
-    JSON.stringify(tables.map((t) => ({ schema: t.schema, name: t.name }))),
-  ])
-  const found = new Map<string, string[]>()
-  for (const row of rows) {
-    const key = tableKey(row.schema, row.name)
-    found.set(key, [
-      ...(found.get(key) ?? []),
-      ...(row.hasChild ? [row.child] : []),
-    ])
-  }
-  for (const children of found.values()) children.sort(byCodeUnit)
-  return found
-}
-
-// Будь-яке правило `UPDATE` — і `ALSO`, і `INSTEAD`: запис мусить бути саме
-// тим `UPDATE`, чий лічильник звіряється з обчисленим (спека промоції §4)
-const RULED_SQL = `
-select x.schema, x.name
-from pg_catalog.json_to_recordset($1::pg_catalog.json) as x(schema text, name text)
-join pg_catalog.pg_namespace n on n.nspname = x.schema
-join pg_catalog.pg_class c on c.relnamespace = n.oid and c.relname = x.name
-where exists (
-  select 1 from pg_catalog.pg_rewrite r where r.ev_class = c.oid and r.ev_type = '2')
-`
 
 const TYPES_SQL = `
 select x.i, exists (
@@ -571,34 +373,6 @@ left join pg_catalog.pg_namespace n on n.nspname = x.schema
 left join pg_catalog.pg_proc p on p.pronamespace = n.oid and p.proname = x.name
 group by x.i
 `
-
-const CASCADING_SQL = `
-select distinct x.step
-from pg_catalog.json_to_recordset($1::pg_catalog.json)
-  as x(step text, schema text, "table" text, "column" text)
-join pg_catalog.pg_namespace n on n.nspname = x.schema
-join pg_catalog.pg_class c on c.relnamespace = n.oid and c.relname = x."table"
-join pg_catalog.pg_attribute a
-  on a.attrelid = c.oid and a.attname = x."column" and not a.attisdropped
-join pg_catalog.pg_constraint k
-  on k.contype = 'f' and k.confrelid = c.oid and a.attnum = any (k.confkey)
- and k.confupdtype in ('c', 'n', 'd')
-`
-
-const SESSION_SQL = `
-select pg_catalog.has_database_privilege(pg_catalog.current_database(), 'TEMP') as temp,
-  pg_catalog.current_setting('session_replication_role') as role
-`
-
-/** Чи має роль право `TEMP` і режим реплікації сесії: їх просить запис значень. */
-export async function readWriteSession(
-  tx: ApplyTransaction
-): Promise<{ temp: boolean; role: string }> {
-  const [session] = await tx.query<{ temp: boolean; role: string }>(SESSION_SQL)
-  if (session === undefined)
-    throw new Error("the session facts returned no row")
-  return session
-}
 
 /**
  * Наявність типу у вихідному стані цілі: `unparsed` — тип, якого не назвати
@@ -643,78 +417,6 @@ export async function readTypePresence(
           : "missing",
     ])
   )
-}
-
-/** Функція виразу питається як функція каталогу: голе ім'я чи `pg_catalog`. */
-const isCatalog = (schema: string | undefined): boolean =>
-  schema === undefined || schema === "pg_catalog"
-
-/**
- * Спільні факти запису (спека промоції §4); викликач відкриває транзакцію
- * `READ ONLY` на цілі. Нова передумова, додана тут, діє для обох записів.
- */
-export async function readWriteFacts(
-  tx: ApplyTransaction,
-  tables: readonly WriteTable[]
-): Promise<WriteFacts> {
-  const triggers = new Map<string, DataTable["triggers"]>()
-  for (const t of tables)
-    triggers.set(
-      tableKey(t.before.schema, t.before.table),
-      await readUserTriggers(tx, t.before)
-    )
-
-  const names = JSON.stringify(
-    tables.map((t) => ({ schema: t.before.schema, name: t.before.table }))
-  )
-  const tablesOf = async (sql: string): Promise<string[]> =>
-    (await tx.query<{ schema: string; name: string }>(sql, [names]))
-      .map((r) => tableKey(r.schema, r.name))
-      .sort(byCodeUnit)
-  const inherited = [
-    ...(
-      await readDescendants(
-        tx,
-        tables.map((t) => ({ schema: t.before.schema, name: t.before.table }))
-      )
-    ).keys(),
-  ].sort(byCodeUnit)
-  const ruled = await tablesOf(RULED_SQL)
-
-  const targets = tables.flatMap((t) =>
-    t.columns.flatMap((c) =>
-      c.source === undefined
-        ? []
-        : [
-            {
-              step: c.step,
-              schema: t.before.schema,
-              table: t.before.table,
-              column: c.source,
-            },
-          ]
-    )
-  )
-  const cascading =
-    targets.length === 0
-      ? []
-      : (
-          await tx.query<{ step: string }>(CASCADING_SQL, [
-            JSON.stringify(targets),
-          ])
-        )
-          .map((r) => r.step)
-          .sort(byCodeUnit)
-
-  const session = await readWriteSession(tx)
-  return {
-    triggers,
-    inherited,
-    ruled,
-    tempPrivilege: session.temp,
-    replicationRole: session.role,
-    cascading,
-  }
 }
 
 /**
@@ -794,62 +496,6 @@ export async function readDataFacts(
   })
 
   return { ...write, types, functions }
-}
-
-const functionName = (f: { schema?: string; name: string }): string =>
-  f.schema === undefined ? quoteIdent(f.name) : qualified(f.schema, f.name)
-
-/** Таблиці з нащадками, партиціоновані чи з правилом `UPDATE`. */
-const refusedTables = (facts: WriteFacts): Set<string> =>
-  new Set([...facts.inherited, ...facts.ruled])
-
-/**
- * Відмови зі спільних фактів запису (спека промоції §4): таблиця з
- * нащадками, партиціонована чи з правилом `UPDATE`, вхідний FK з каскадом
- * оновлення на колонку запису й `session_replication_role` не `origin`.
- * Обидва записи відмовляють тут тими самими кодами.
- */
-export function writeFactRefusals(
-  tables: readonly WriteTable[],
-  facts: WriteFacts,
-  writer: DataWriter
-): EngineDiagnostic[] {
-  if (tables.length === 0) return []
-  const out: EngineDiagnostic[] = []
-  const inherited = new Set(facts.inherited)
-  const refused = refusedTables(facts)
-  const cascading = new Set(facts.cascading)
-  for (const t of tables) {
-    const table = qualified(t.before.schema, t.before.table)
-    const key = tableKey(t.before.schema, t.before.table)
-    if (refused.has(key)) {
-      out.push(
-        unsupported(writer, "dataStepTable", {
-          step: t.step,
-          table,
-          ...(inherited.has(key) ? {} : { detail: "rule" }),
-        })
-      )
-      continue
-    }
-    for (const c of t.columns)
-      if (cascading.has(c.step))
-        out.push(
-          unsupported(writer, "dataStepReferenced", {
-            step: c.step,
-            table,
-            column: quoteIdent(c.column),
-          })
-        )
-  }
-  if (facts.replicationRole !== "origin")
-    out.push(
-      error("plan.replication-role", {
-        value: facts.replicationRole,
-        ...(writer === "backfill" ? { write: "backfill" } : {}),
-      })
-    )
-  return out
 }
 
 /**
@@ -948,38 +594,6 @@ export function dataStepRefusals(
     }
   }
   return out
-}
-
-/**
- * Функції моделі виразу запису, які змінює крок плану (спека промоції §4):
- * запис порахував би старе тіло. Спільне для кроку даних і заповнення.
- */
-export function functionChangeRefusals(
-  step: string,
-  expression: string,
-  steps: readonly PlanStep[],
-  parse: SqlParser,
-  writer: DataWriter
-): EngineDiagnostic[] {
-  return fillCalls(expression, parse).flatMap((f) => {
-    if (f.schema === undefined || isCatalog(f.schema)) return []
-    const change = planChange(
-      steps,
-      { kind: "routine", schema: f.schema, name: f.name },
-      parse
-    )
-    return change === undefined
-      ? []
-      : [
-          error("plan.data-step-function-changed", {
-            step,
-            function: functionName(f),
-            detail: change.verdict,
-            by: change.step,
-            ...(writer === "backfill" ? { write: "backfill" } : {}),
-          }),
-        ]
-  })
 }
 
 /** Ім'я підготовленого оператора проби форми; префікс платформи. */

@@ -35,9 +35,9 @@ import {
   type GroupMove,
   type GroupTable,
   type OwnType,
+  castExpression,
 } from "./group-move"
 import { ApplyDbError, type ApplyTransaction } from "./port"
-import { castExpression } from "./promotion/data"
 import { DATA_SETTINGS, withLocalSettings } from "./settings"
 import { folderStructureFrom, type PlanStep } from "./steps"
 import { tableKey } from "./table-key"

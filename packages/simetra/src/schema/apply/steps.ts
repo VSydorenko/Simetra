@@ -4,6 +4,7 @@ import {
   accessPolicyNames,
   unitIdentity,
   type SqlParser,
+  DATA_STEP_KINDS,
 } from "simetra/compiler"
 import {
   deletionMarkColumn,
@@ -20,7 +21,6 @@ import type {
 } from "../engine"
 import { isDerivedDrop } from "./derived-columns"
 import { applyDiagnostic } from "./diagnostic"
-import type { DataTable } from "./promotion/data"
 import type { DriftReport } from "./drift"
 import { harmlessDrops, type OwnState } from "./harmless-drops"
 import {
@@ -1528,3 +1528,41 @@ export function checkPermissions(
       : []),
   ]
 }
+
+export type DataStepKind = (typeof DATA_STEP_KINDS)[number]
+
+/** Режими тригера користувача, які раннер вимикає на час запису. */
+export const DATA_TRIGGER_MODES = ["O", "A"] as const
+
+/**
+ * Таблиця кроків даних секції промоції: одна
+ * тимчасова таблиця й один `UPDATE` на таблицю одиниці. Кроки даних — не
+ * `PlanStep`: між операторами є умови (звірка тригерів, рівність
+ * лічильників), тож SQL рендерять функції нижче з цих полів — одне джерело
+ * правди для раннера й виводу `plan`.
+ */
+export interface DataTable {
+  /** `simetra_fill_<n>`: `n` — порядок таблиці серед таблиць із кроками. */
+  temp: string
+  /** Старі імена: обчислення йде до кроків наміру. */
+  before: { schema: string; table: string; key: string }
+  /** Нові імена: запис іде після кроків наміру. */
+  after: { schema: string; table: string; key: string }
+  columns: {
+    /** `d<N>` наскрізно в порядку `record.dataSteps`. */
+    step: string
+    /** Нове ім'я колонки-цілі. */
+    column: string
+    /** Тип колонки на момент запису, форма `record.typeChanges`. */
+    type: string
+    /** Вираз у старих іменах. */
+    expression: string
+    kind: DataStepKind
+    /** SQL сторожа приведення до `type` (спека промоції §7.2). */
+    guard: string
+  }[]
+  /** Тригери користувача, які запис вимикає, за іменем. */
+  triggers: { name: string; enabled: (typeof DATA_TRIGGER_MODES)[number] }[]
+}
+
+export type DataColumn = DataTable["columns"][number]

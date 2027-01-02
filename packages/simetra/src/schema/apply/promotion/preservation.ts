@@ -6,14 +6,10 @@ import { stringsOf } from "../type-guard"
 import type { EngineDiagnostic } from "../../engine"
 import { applyDiagnostic } from "../diagnostic"
 import { planChange } from "../step-subject"
-import type { PlanStep } from "../steps"
-import {
-  castExpression,
-  typeIdentity,
-  type DataTable,
-  type TypePresence,
-} from "./data"
+import type { PlanStep, DataTable } from "../steps"
+import { typeIdentity, type TypePresence } from "./data"
 import type { RenameIntent } from "./intent"
+import { castExpression } from "../group-move"
 
 /**
  * Що заміри збереження порівнюють (спека промоції §7.2): для кожної

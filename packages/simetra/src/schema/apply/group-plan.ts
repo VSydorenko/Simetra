@@ -1,8 +1,16 @@
-import type { SqlParser } from "simetra/compiler"
+import {
+  type SqlParser,
+  readSqlUnits,
+  defaultPrivilegeFacts,
+  unitTargets,
+  granteeNames,
+  PUBLIC,
+} from "simetra/compiler"
 import {
   quoteIdent,
   type CatalogModel,
   type PhysicalSnapshot,
+  type CatalogDifference,
 } from "simetra/model"
 import type {
   DbConnection,
@@ -28,11 +36,11 @@ import { withOwnTypes } from "./group-rows"
 import { readGroupRules, type GroupRule } from "./group-rules-facts"
 import { ownSequences, readTableParts, type TablePart } from "./group-summary"
 import { ApplyDbError, type ApplyDatabase } from "./port"
-import { groupDriftRefusal, unrealizedObjects } from "./promotion"
-import { readDescendants, readWriteSession } from "./promotion/data"
 import { DATA_SETTINGS, withLocalSettings } from "./settings"
 import { stepId, type PlanStep } from "./steps"
 import { tableKey } from "./table-key"
+import { readDescendants, readWriteSession } from "./write-facts"
+import type { Node } from "libpg-query"
 
 /**
  * Група у звичайному плані (спека промоції §7.2): відмови цілі, перехід з його
@@ -355,4 +363,196 @@ export async function readGroup(p: {
       steps: steps.map((s, i) => ({ ...s, id: stepId(i) })),
     }
   })
+}
+
+/** Таблиці й колонки, які перехід зберіг, у нових назвах. */
+export function unrealizedObjects(
+  steps: readonly PlanStep[],
+  kept: {
+    tables: readonly { schema: string; name: string }[]
+    columns: readonly { schema: string; table: string; name: string }[]
+    /** Перехід групи: відмова каже про неї, а не про запис промоції. */
+    group?: true
+  }
+): EngineDiagnostic[] {
+  const objects = [
+    ...kept.tables.map((t) => ({
+      text: `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`,
+      ref: { kind: "table", schema: t.schema, name: t.name },
+    })),
+    ...kept.columns.map((c) => ({
+      text: `${quoteIdent(c.schema)}.${quoteIdent(c.table)}.${quoteIdent(c.name)}`,
+      ref: { kind: "column", schema: c.schema, table: c.table, name: c.name },
+    })),
+  ]
+  const hit = new Set<string>()
+  for (const step of steps) {
+    if (step.origin !== "engine") continue
+    for (const r of objects) {
+      const destroyed = step.destroyed.some((d) => sameRef(d, r.ref))
+      // Лише структурні форми: рядкова ідентичність
+      // двигуна в T2 не відтворюється. `DROP COLUMN` адаптер називає
+      // вжитою саму таблицю: втрату тоді несе знята колонка, і її перевіряє
+      // рядок колонки — інакше зняття вилученої колонки
+      // (очікуване) назвало б нереалізованою перейменовану таблицю
+      const lossy =
+        step.dataLoss &&
+        step.consumed.some((d) => sameRef(d, r.ref)) &&
+        !(r.ref.kind === "table" && dropsColumnOf(step, r.ref))
+      if (destroyed || lossy) hit.add(r.text)
+    }
+  }
+  const lost = objects.map((r) => r.text).filter((t) => hit.has(t))
+  return lost.length === 0
+    ? []
+    : [
+        applyDiagnostic("plan.rename-not-realized", "error", {
+          objects: lost.join(", "),
+          ...(kept.group === true ? { group: "yes" } : {}),
+        }),
+      ]
+}
+
+/** Крок знімає колонку таблиці `table`. */
+const dropsColumnOf = (step: PlanStep, table: EngineObjectRef): boolean =>
+  step.destroyed.some(
+    (d) =>
+      d.kind === "column" && d.schema === table.schema && d.table === table.name
+  )
+
+export const sameRef = (a: EngineObjectRef, b: EngineObjectRef): boolean =>
+  a.kind === b.kind &&
+  a.schema === b.schema &&
+  (a.table ?? "") === (b.table ?? "") &&
+  a.name === b.name
+
+/** Скільки об'єктів називає відмова; про решту вона каже числом. */
+const NAMED_LIMIT = 20
+
+const UNIT = "units."
+
+const isGrant = (path: string): boolean =>
+  path.startsWith(`${UNIT}grant:`) ||
+  path.startsWith(`${UNIT}defaultPrivileges:`)
+
+/**
+ * Дрейф таблиць групи (спека промоції §7.2): перехід будується від marker, тож
+ * таблиця групи мусить бути такою, якою її marker знає. Решту бази судить
+ * звичайний гейт з дозволом `drift`. Різниця без жодного названого об'єкта може
+ * бути й у таблиці групи — тож теж відмова.
+ */
+export function groupDriftRefusal(
+  p: DriftSubject
+): EngineDiagnostic | undefined {
+  const { verdict } = p
+  if (verdict.proven) return undefined
+  if (unverified(verdict))
+    return applyDiagnostic("plan.promotion-drift", "error", {
+      cause: "unverified",
+    })
+  const { own, named } = differenceReader(p)
+  const ours = verdict.differences.filter(own)
+  if (ours.length === 0 && verdict.differences.length > 0) return undefined
+  return applyDiagnostic("plan.promotion-drift", "error", {
+    cause: "drift",
+    ...named(ours),
+    elsewhere: "no",
+  })
+}
+
+type ProvenVerdict = Extract<DriftVerdict, { ok: true }>
+
+/** Відбитки не порівняно, а моделі різниці не показали: рівності не доведено. */
+export const unverified = (verdict: ProvenVerdict): boolean =>
+  verdict.differences.length === 0 && verdict.drift?.reason !== "drift"
+
+/** Чия відмінність і як її назвати у відмові — одне для обох форм переходу. */
+export function differenceReader(p: {
+  verdict: ProvenVerdict
+  tables: readonly { schema: string; name: string }[]
+  applied: CatalogModel | undefined
+  live: CatalogModel
+  parse: SqlParser
+}) {
+  const { verdict, parse } = p
+  const units = new Map(
+    [...(p.applied?.units ?? []), ...p.live.units].map((u) => [u.identity, u])
+  )
+  const statement = (path: string) => {
+    const unit = path.startsWith(UNIT)
+      ? units.get(path.slice(UNIT.length))
+      : undefined
+    if (unit === undefined) return undefined
+    const [read] = readSqlUnits(
+      [{ file: unit.identity, text: unit.sql, schema: "" }],
+      parse,
+      []
+    ).units
+    return { unit, read }
+  }
+  const own = (d: CatalogDifference): boolean => {
+    const found = statement(d.path)
+    // Типові привілеї схеми на `TABLES` діють і на таблиці одиниці в ній
+    const schemas =
+      found?.read === undefined
+        ? []
+        : defaultPrivilegeFacts([found.read])
+            .filter((f) => f.objtype === "OBJECT_TABLE")
+            .flatMap((f) => f.schemas)
+    return p.tables.some(({ schema, name }) => {
+      const table = `tables.${schema}.${name}`
+      if (d.path === table || d.path.startsWith(`${table}.`)) return true
+      if (found === undefined) return false
+      const { unit } = found
+      return (
+        schemas.includes(schema) ||
+        (unit.class === "replicaIdentity" &&
+          unit.schema === schema &&
+          unit.name === name) ||
+        unitTargets(unit, parse).some(
+          (t) => t.kind === "table" && t.schema === schema && t.object === name
+        )
+      )
+    })
+  }
+  const rolesOf = (paths: readonly string[]) =>
+    new Set(
+      paths.filter(isGrant).flatMap((path) => {
+        const tree = statement(path)?.read?.tree as
+          | {
+              GrantStmt?: { grantees?: Node[] }
+              AlterDefaultPrivilegesStmt?: { action?: { grantees?: Node[] } }
+            }
+          | undefined
+        return granteeNames(
+          (tree?.GrantStmt ?? tree?.AlterDefaultPrivilegesStmt?.action)
+            ?.grantees
+        ).map((role) => (role === PUBLIC ? role : quoteIdent(role)))
+      })
+    )
+  const named = (differences: readonly CatalogDifference[]) => {
+    const paths = differences.map((d) => d.path)
+    const ordered = [
+      ...paths.filter(isGrant),
+      ...paths.filter((path) => !isGrant(path)),
+    ]
+    return {
+      sections: (verdict.drift?.sections ?? []).join(", "),
+      objects: ordered.slice(0, NAMED_LIMIT).join(", "),
+      omitted: Math.max(0, ordered.length - NAMED_LIMIT),
+      roles: [...rolesOf(paths)].sort().join(", "),
+    }
+  }
+  return { own, named }
+}
+
+/** Що судить дрейф: вердикт, таблиці й обидва каталоги. */
+export interface DriftSubject {
+  verdict: Extract<DriftVerdict, { ok: true }>
+  /** Таблиці одиниці в старих іменах. */
+  tables: readonly { schema: string; name: string }[]
+  /** Застосований каталог і каталог цілі: з них — ролі й цілі одиниць. */
+  applied: CatalogModel | undefined
+  live: CatalogModel
+  parse: SqlParser
 }

@@ -1,5 +1,5 @@
 import type { SqlParser } from "simetra/compiler"
-import { sameLabelList } from "../../src/schema/apply/promotion/replacements"
+
 import type {
   CatalogColumn,
   CatalogConstraint,
@@ -8,6 +8,7 @@ import type {
   CatalogShape,
   CatalogTable,
 } from "./catalog"
+import { sameLabelList } from "../../src/schema/apply/group-rules-expressions"
 
 /**
  * Класи об'єктів, які рендерить П2 і порівнює паперовий тест (спека П2

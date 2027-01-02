@@ -5,8 +5,7 @@ import {
   type CatalogEnumType,
 } from "simetra/model"
 import type { GroupMove } from "./group-move"
-import { markerTables } from "./promotion"
-import type { ApplyState } from "./state"
+import { type ApplyState, markerTables } from "./state"
 import { tableKey } from "./table-key"
 
 /**

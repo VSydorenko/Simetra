@@ -65,6 +65,7 @@ import {
   withShownTriggers,
   type BackfillInput,
   type BackfillTarget,
+  withoutRowTextCasts,
 } from "./backfill"
 import { planDerivedColumns } from "./derived-columns"
 import {
@@ -116,6 +117,8 @@ import {
   replayGroupRules,
   type ReplayInput,
   type RuleReplay,
+  readEquivalenceObjects,
+  type EquivalenceObject,
 } from "./group-rules-replay"
 import { DATA_SETTINGS, withLocalSettings } from "./settings"
 import { desiredForApply, type ApplyDesired } from "./desired"
@@ -175,24 +178,19 @@ import {
   dataStepRefusals,
   dataTableStep,
   foreignSequenceRefusals,
-  markerTables,
   platformReplacements,
   propertyReproductions,
   updateOfNarrowings,
-  withoutRowTextCasts,
   preservationPlan,
   promotionPermissionItems,
   promotionTransition,
   readAccessDependents,
   readDataFacts,
-  readEquivalenceObjects,
-  readWriteFacts,
   readTypePresence,
   preservationTypeRefusals,
   preservationTypeStepRefusals,
   readReservedNames,
   promotionDriftRefusal,
-  readDescendants,
   renameIntent,
   withFreedColumns,
   stepConversions,
@@ -201,10 +199,7 @@ import {
   valueElementColumns,
   withTempNames,
   withTriggers,
-  writeFactRefusals,
   type CanonicalRename,
-  type DataOrigin,
-  type EquivalenceObject,
   type PlannedDataTable,
   type PromotionInput,
   type TypePresence,
@@ -224,6 +219,7 @@ import {
   readLedgerHead,
   type AppliedCatalog,
   type ApplyState,
+  markerTables,
 } from "./state"
 import {
   classifySteps,
@@ -253,6 +249,12 @@ import { planRowVersionSteps, rowVersionFirstTables } from "./row-version"
 import { appliedStorageSource, storageTables } from "./storage-facts"
 import { tableKey } from "./table-key"
 import { typeChangeRefusals, typeGuards, type TypeChange } from "./type-guard"
+import {
+  readWriteFacts,
+  readDescendants,
+  writeFactRefusals,
+  type DataOrigin,
+} from "./write-facts"
 
 export interface PlanDatabases {
   /** Ціль і тіні — лише читання. */

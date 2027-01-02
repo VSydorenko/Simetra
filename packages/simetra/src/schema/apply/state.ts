@@ -26,6 +26,9 @@ import {
   type CatalogUnit,
   PLATFORM_VERSION,
   type RuntimeCatalog,
+  metadataKindSchema,
+  type MetadataKind,
+  type PhysicalTable,
 } from "simetra/model"
 import type {
   EngineDiagnostic,
@@ -44,6 +47,7 @@ import {
   SEQUENCE_ID,
 } from "./row-version"
 import { RAISE_SYNCHRONOUS_COMMIT_PLPGSQL } from "./settings"
+import { z } from "zod"
 
 /**
  * Форма стану застосування (платформна спека §6.1). Читач приймає лише її:
@@ -820,3 +824,107 @@ export function applyStateOwnership(
       (path.startsWith("units.") && owns(path.slice("units.".length))),
   }
 }
+
+/**
+ * Знімок marker читається вузько: лише поля, з яких виявляється перехід і
+ * виводяться факти. Решту знімка T2 не тлумачить, тож зміна інших його
+ * частин не ламає читання.
+ */
+const markerSnapshotSchema = z.looseObject({
+  objects: z.array(
+    z.looseObject({
+      id: z.string(),
+      kind: metadataKindSchema,
+      name: z.string(),
+    })
+  ),
+  physical: z.looseObject({
+    tables: z.array(
+      z.looseObject({
+        schema: z.string(),
+        name: z.string(),
+        // Походження з об'єкта чи платформне без об'єкта (outbox сигналів).
+        origin: z.union([
+          z.looseObject({
+            objectId: z.string(),
+            tabularSectionId: z.string().optional(),
+            part: z.string().optional(),
+          }),
+          z.looseObject({
+            part: z.enum(["signalOutbox", "storage", "numbering"]),
+          }),
+        ]),
+        rowLevelSecurity: z.string(),
+        columns: z.array(
+          z.looseObject({
+            name: z.string(),
+            type: z.string(),
+            notNull: z.boolean(),
+            origin: z.looseObject({
+              elementId: z.string().optional(),
+              // Копія носія (`docs/architecture/rights.md` «Копії носіїв»,
+              // спека промоції §7.2): бажана копія, що не була копією з тим
+              // самим джерелом, отримує крок даних плану
+              copyOf: z
+                .looseObject({
+                  table: z.looseObject({
+                    schema: z.string(),
+                    name: z.string(),
+                  }),
+                  column: z.string(),
+                  through: z.string(),
+                })
+                .optional(),
+            }),
+          })
+        ),
+        primaryKey: z.looseObject({ name: z.string() }).optional(),
+        foreignKeys: z.array(
+          z.looseObject({
+            columns: z.array(z.string()),
+            onDelete: z.string(),
+          })
+        ),
+      })
+    ),
+  }),
+})
+
+export interface MarkerSnapshot {
+  objects: readonly { id: string; kind: MetadataKind; name: string }[]
+  kinds: ReadonlyMap<string, MetadataKind>
+  tables: PhysicalTable[]
+}
+
+/**
+ * Reads the marker snapshot narrowly: object kinds by id and the physical
+ * tables. A snapshot of another shape throws: the platform writes it, so
+ * another shape is a platform defect, not a state of the target.
+ */
+export function markerSnapshot(
+  marker: Pick<MarkerRecord, "snapshot">
+): MarkerSnapshot {
+  const parsed = markerSnapshotSchema.safeParse(marker.snapshot)
+  // Знімок пише сама платформа під перевіреною формою стану: інша форма —
+  // помилка платформи, а не стан цілі, який план уміє назвати.
+  if (!parsed.success)
+    throw new Error(
+      `marker snapshot does not have the canonical form: ${parsed.error.message}`
+    )
+  return {
+    objects: parsed.data.objects.map(({ id, kind, name }) => ({
+      id,
+      kind,
+      name,
+    })),
+    kinds: new Map(parsed.data.objects.map((o) => [o.id, o.kind])),
+    tables: parsed.data.physical.tables as unknown as PhysicalTable[],
+  }
+}
+
+/**
+ * Фізичні таблиці знімка marker: стан останнього застосування, з яким план
+ * звіряє копії носіїв (`docs/architecture/rights.md` «Копії носіїв»).
+ */
+export const markerTables = (marker: MarkerRecord): PhysicalTable[] =>
+  markerSnapshot(marker).tables

@@ -15,9 +15,9 @@ import {
   comparePermissionItems,
   type PermissionItem,
   type PermissionToken,
+  type DataTable,
 } from "../steps"
 import { tableKey } from "../table-key"
-import type { DataTable } from "./data"
 import type { RenameIntent } from "./intent"
 import type { Removal } from "./removals"
 import { policiesOn } from "./replacements"

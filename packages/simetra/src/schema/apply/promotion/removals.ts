@@ -12,7 +12,6 @@ import {
 } from "simetra/compiler"
 import {
   parseStandardElementId,
-  quoteIdent,
   type CatalogColumn,
   type CatalogModel,
   type CatalogTable,
@@ -27,9 +26,10 @@ import type {
 import { applyDiagnostic } from "../diagnostic"
 import { constraintNames, stepId, type PlanStep } from "../steps"
 import { tableKey } from "../table-key"
-import type { EquivalenceObject } from "./equivalence"
 import { addedColumns, type RenameIntent } from "./intent"
-import { sameLabelList } from "./replacements"
+import type { EquivalenceObject } from "../group-rules-replay"
+import { sameLabelList } from "../group-rules-expressions"
+import { unrealizedObjects } from "../group-plan"
 
 /**
  * Чим покрите видалення (спека промоції §8): клас конверсії з запису,
@@ -239,67 +239,6 @@ export function unrealizedRenames(
       .map((c) => ({ schema: c.schema, table: c.table, name: c.to })),
   })
 }
-
-/** Таблиці й колонки, які перехід зберіг, у нових назвах. */
-export function unrealizedObjects(
-  steps: readonly PlanStep[],
-  kept: {
-    tables: readonly { schema: string; name: string }[]
-    columns: readonly { schema: string; table: string; name: string }[]
-    /** Перехід групи: відмова каже про неї, а не про запис промоції. */
-    group?: true
-  }
-): EngineDiagnostic[] {
-  const objects = [
-    ...kept.tables.map((t) => ({
-      text: `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`,
-      ref: { kind: "table", schema: t.schema, name: t.name },
-    })),
-    ...kept.columns.map((c) => ({
-      text: `${quoteIdent(c.schema)}.${quoteIdent(c.table)}.${quoteIdent(c.name)}`,
-      ref: { kind: "column", schema: c.schema, table: c.table, name: c.name },
-    })),
-  ]
-  const hit = new Set<string>()
-  for (const step of steps) {
-    if (step.origin !== "engine") continue
-    for (const r of objects) {
-      const destroyed = step.destroyed.some((d) => sameRef(d, r.ref))
-      // Лише структурні форми: рядкова ідентичність
-      // двигуна в T2 не відтворюється. `DROP COLUMN` адаптер називає
-      // вжитою саму таблицю: втрату тоді несе знята колонка, і її перевіряє
-      // рядок колонки — інакше зняття вилученої колонки
-      // (очікуване) назвало б нереалізованою перейменовану таблицю
-      const lossy =
-        step.dataLoss &&
-        step.consumed.some((d) => sameRef(d, r.ref)) &&
-        !(r.ref.kind === "table" && dropsColumnOf(step, r.ref))
-      if (destroyed || lossy) hit.add(r.text)
-    }
-  }
-  const lost = objects.map((r) => r.text).filter((t) => hit.has(t))
-  return lost.length === 0
-    ? []
-    : [
-        applyDiagnostic("plan.rename-not-realized", "error", {
-          objects: lost.join(", "),
-          ...(kept.group === true ? { group: "yes" } : {}),
-        }),
-      ]
-}
-
-/** Крок знімає колонку таблиці `table`. */
-const dropsColumnOf = (step: PlanStep, table: EngineObjectRef): boolean =>
-  step.destroyed.some(
-    (d) =>
-      d.kind === "column" && d.schema === table.schema && d.table === table.name
-  )
-
-const sameRef = (a: EngineObjectRef, b: EngineObjectRef): boolean =>
-  a.kind === b.kind &&
-  a.schema === b.schema &&
-  (a.table ?? "") === (b.table ?? "") &&
-  a.name === b.name
 
 /** Види об'єктів без даних, що висять на таблиці (спека промоції §8). */
 const ADOPTED_KINDS: ReadonlySet<string> = new Set([
